@@ -66,31 +66,18 @@ pub const Microtask = struct {
     context: ?*anyopaque,
 };
 
-/// HTML §8.1.7.2 "Task sources": every task comes from a specific task source,
-/// and for each event loop every task source is associated with a specific task
-/// queue so tasks from the same source execute in FIFO order.
+/// HTML 8.1.7.1: every task comes from a specific task source, "used within
+/// standards to separate logically-different types of tasks"; each event loop
+/// associates every source with a task queue, and a task queue may hold
+/// several sources ("Task queues are used by user agents to coalesce task
+/// sources").
 ///
 /// Spec: https://html.spec.whatwg.org/multipage/webappapis.html#task-source
 ///
-/// Inter-source scheduling priority (Golden Rule 2):
-/// - Blink (`third_party/blink/renderer/platform/scheduler/main_thread/
-///   frame_scheduler_impl.cc` & `base/task/sequence_manager/
-///   task_queue_selector.cc`): `TaskType::kUserInteraction` runs at
-///   `kHighPriority`, preempting normal-priority sources up to
-///   `kMaxStarvationTasks = 5` consecutive tasks when a lower-priority queue
-///   has runnable work; DOM manipulation, networking, navigation/history,
-///   posted/port/broadcast messages, immediate/low-nesting timers, media,
-///   WebSocket, IndexedDB, and performance timeline run at `kNormalPriority`
-///   and break ties by monotonic `EnqueueOrder` (FIFO across equal-priority
-///   queues).
-/// - Gecko (`xpcom/threads/TaskController.cpp`, `PrioritizedEventQueue`):
-///   `InputHigh`/`InputNormal` (user interaction) preempts `Normal` (DOM,
-///   network, timers, media, IPC/messages) with a consecutive-input cap
-///   (`mProcessHighPriorityQueue`) so normal queues never starve.
-/// - WebKit (`Source/WebCore/dom/EventLoop.cpp`, `Source/WebCore/dom/
-///   TaskSource.h`): per-source queues preserving FIFO per source; user
-///   interaction prioritized ahead of timers/normal work without starvation,
-///   and equal-priority sources serviced in enqueue order.
+/// Which queue runs next is the loop's choice (HTML 8.1.7.3 step 2.1, "in an
+/// implementation-defined manner"); the window and worker loops run the page's
+/// sources as one queue, oldest first, as all three browsers do
+/// (src/browser/event_loop.zig `tasks` cites them). A source is no priority.
 pub const TaskSource = enum(u8) {
     /// HTML §8.1.7.3 "The user interaction task source": keyboard, mouse,
     /// focus, visibility, close watchers, HTML image buttons.
@@ -127,41 +114,9 @@ pub const TaskSource = enum(u8) {
     /// Uncategorized / generic spec task source (default for unspecified callers).
     generic,
 
-    /// Number of distinct HTML task sources (fits in a 32-bit ready bitmask).
+    /// Number of distinct task sources.
     pub const count: usize = std.meta.tags(TaskSource).len;
-
-    /// Scheduling priority tier across task queues (see module doc / Golden Rule 2).
-    pub const Priority = enum(u2) {
-        high = 0,
-        normal = 1,
-    };
-
-    /// Maximum consecutive high-priority tasks executed while a normal-priority
-    /// queue also has a runnable task waiting before servicing one normal task
-    /// (Chromium `TaskQueueSelector::kMaxStarvationTasks = 5`).
-    pub const max_starvation_tasks: u8 = 5;
-
-    /// Comptime bitmask of high-priority task sources.
-    pub const high_priority_mask: u32 = blk: {
-        var mask: u32 = 0;
-        for (std.meta.tags(TaskSource)) |src| {
-            if (src.priority() == .high) mask |= (@as(u32, 1) << @backingInt(src));
-        }
-        break :blk mask;
-    };
-
-    pub inline fn priority(self: TaskSource) Priority {
-        return switch (self) {
-            .user_interaction => .high,
-            else => .normal,
-        };
-    }
 };
-
-comptime {
-    // Per-source queue ready masks use u32 bitsets.
-    std.debug.assert(TaskSource.count <= 32);
-}
 
 /// Task - Normal-priority work (I/O callbacks, timers, etc.)
 ///
