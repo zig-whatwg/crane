@@ -923,6 +923,9 @@ fn detach(realm: Context, state: *WindowRealmState) void {
         cache.detach(global);
     }
     if (realm.realm) |record_of_realm| realm_v8.weakenIntrinsics(record_of_realm);
+    // Its module scripts' records: a module keeps its environment, and so
+    // its native context (protocol_modules.weakenRealmRecords; lane rc10).
+    @import("protocol_modules.zig").weakenRealmRecords(state.isolate, realm);
     // The callbacks this realm's objects store - its targets' listeners and
     // event handlers, whatever realm their functions are of - are kept from
     // the retained store too: a listener a parent registered on a frame's
