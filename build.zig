@@ -4198,12 +4198,14 @@ pub fn build(b: *std.Build) void {
     const crane_webdriver_step = b.step("crane-webdriver", "Build Crane WebDriver browser (zig-out/bin/crane-webdriver)");
     crane_webdriver_step.dependOn(&install_crane_webdriver.step);
 
-    // crane without a binary: all of src/webdriver and the target platform's
-    // graph analysed, the engine adapter's C++ compiled, nothing linked. Nothing else
-    // compiles either for the build machine - every test binds `testing` -
-    // which is how src/webdriver sat out the Zig 0.16 migration.
+    // The shipped programs without a binary: crane-webdriver (src/webdriver)
+    // here and the crane CLI (tools/crane.zig, `crane_cli_check` below), with
+    // the target platform's graph analysed and the engine adapter's C++
+    // compiled, nothing linked. Nothing else compiles them for the build
+    // machine - every test binds `testing` - which is how src/webdriver sat
+    // out the Zig 0.16 migration.
     const crane_check = addCompileCheck(b, "crane_check", "src/webdriver/main.zig", target, optimize, &crane_webdriver_imports, &engine);
-    const crane_check_step = b.step("crane-check", "Compile crane (tools/crane + src/webdriver + the target platform's graph) without linking");
+    const crane_check_step = b.step("crane-check", "Compile the crane CLI (tools/crane.zig) and crane-webdriver (src/webdriver) for the target, with its platform's graph, without linking");
     crane_check_step.dependOn(&crane_check.step);
     check_target_step.dependOn(&crane_check.step);
     // Part of the whole test run (the integrator, 2026-10-23: about 78 s and
