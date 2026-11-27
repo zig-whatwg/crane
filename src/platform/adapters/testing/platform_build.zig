@@ -2,7 +2,8 @@
 //! the operating systems it answers for - none - and the extra kit parts it
 //! builds in. kit/sqlite, the storage engine of a Browser with a profile
 //! directory (the user's ruling, 2026-11-21: SQLite on every platform with
-//! one), over the system's libsqlite3.
+//! one), over the kit's own SQLite, compiled in, as the shipped platforms'
+//! (kit/sqlite/sqlite_build.zig).
 const std = @import("std");
 const platform_build = @import("../../platform_build_protocol.zig");
 const KitPart = platform_build.KitPart;
@@ -18,7 +19,7 @@ pub fn ownsTarget(target: std.Target) bool {
 
 pub fn kitParts(target: std.Target) []const KitPart {
     _ = target;
-    return &.{.{ .name = "sqlite", .system_libraries = &.{"sqlite3"} }};
+    return &.{.{ .name = "sqlite", .kit_libraries = &.{.sqlite} }};
 }
 
 pub const facts: platform_build.Facts = .{

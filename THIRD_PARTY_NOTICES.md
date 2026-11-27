@@ -123,6 +123,8 @@ Versions and commits for the image codecs are in `src/platform/kit/image_codecs/
 
 - curl (the curl license, MIT-style: `COPYING` in its tree), pinned in `build.zig.zon` as Crane's fork, https://github.com/zig-whatwg/curl branch `crane/8.18.0` at `8300fa889e5e2177068328fcf14eec240375cbc1`: curl 8.18.0 (tag `curl-8_18_0`) plus three commits - the Zig packaging of allyourcodebase/curl at `5184bb9ff29cb0878be7983734c6852602570ea5` (MIT License (Expat), Copyright (c) contributors; text in the fork's `zig/LICENSE-allyourcodebase-curl`), a CONNECT_ONLY connection left without curl's HTTP/2 filter, and `CURLOPT_HTTP_LENIENT`. The two curl changes are Crane's own code, drafted for upstream curl.
 
+- SQLite 3.54.1 (public domain: https://www.sqlite.org/copyright.html - "Anyone is free to copy, modify, publish, use, compile, sell, or distribute the original SQLite code, either in source code form or as a compiled binary, for any purpose, commercial or non-commercial, and by any means"), compiled into Crane from sqlite.org's amalgamation, pinned in `build.zig.zon` as `https://www.sqlite.org/2026/sqlite-autoconf-3540100.tar.gz` (SHA3-256 `b6ced585c750916b1052667239a12c25a7ff34e7f06e1e6e01ecb0427657d9c4`, the one sqlite.org publishes), built by `src/platform/kit/sqlite/sqlite_build.zig`.
+
 ## License texts
 
 ### A. BSD-2-Clause (Apple), as it appears in the Blink editing files

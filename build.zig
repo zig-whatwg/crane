@@ -2193,6 +2193,7 @@ pub fn build(b: *std.Build) void {
         "wpt_runner",
         "hr_time",
         "webdriver",
+        "release",
     };
     if (spec_filter) |spec| {
         var is_valid = engine_spec != null and std.mem.eql(u8, spec, engine_spec.?);
@@ -2708,16 +2709,30 @@ pub fn build(b: *std.Build) void {
     const versions_test = kit_build.versions_test;
     recordSuiteDir(b, test_selection, versions_test.dir);
     if (libraries.linkedTls()) |library| {
-        const deps_test_mod = versions_test.module(b, target, platform_build.prepareC(target), library, testing_graph.fetch);
-        const run_deps_tests = addSuiteRun(b, launch, b.addTest(.{ .root_module = deps_test_mod }), versions_test.suite, null);
-        b.step(versions_test.step_name, versions_test.step_description).dependOn(&run_deps_tests.step);
-        if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) {
-            test_step.dependOn(&run_deps_tests.step);
+        if (libraries.sqlite) |sqlite_library| {
+            const deps_test_mod = versions_test.module(b, target, platform_build.prepareC(target), library, sqlite_library, testing_graph.fetch);
+            const run_deps_tests = addSuiteRun(b, launch, b.addTest(.{ .root_module = deps_test_mod }), versions_test.suite, null);
+            b.step(versions_test.step_name, versions_test.step_description).dependOn(&run_deps_tests.step);
+            if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) {
+                test_step.dependOn(&run_deps_tests.step);
+            }
         }
     }
 
     const test_all = spec_filter == null or std.mem.eql(u8, spec_filter.?, "all");
     const test_infra = test_all or (spec_filter != null and std.mem.eql(u8, spec_filter.?, "infra"));
+    const test_release = test_all or (spec_filter != null and std.mem.eql(u8, spec_filter.?, "release"));
+
+    // tests/release/: the release tooling's own tests (tools/release/), std
+    // only - what a release binary may load (linkage.zig).
+    if (test_release) {
+        const release_imports = [_]std.Build.Module.Import{
+            .{ .name = "release_linkage", .module = b.createModule(.{ .root_source_file = b.path("tools/release/linkage.zig"), .target = target, .optimize = optimize }) },
+        };
+        addTestFilesFromDir(b, test_step, "tests/release", target, &release_imports, false, test_selection) catch |err| {
+            std.debug.print("Warning: Failed to add release test files: {}\n", .{err});
+        };
+    }
     const test_process = test_all or (spec_filter != null and std.mem.eql(u8, spec_filter.?, "process"));
     const test_webidl = test_all or (spec_filter != null and std.mem.eql(u8, spec_filter.?, "webidl"));
     const test_dom = test_all or (spec_filter != null and std.mem.eql(u8, spec_filter.?, "dom"));
@@ -4484,6 +4499,34 @@ pub fn build(b: *std.Build) void {
 
     const crane_release_step = b.step("crane-release", "Build Crane release CLI (ReleaseSafe, debug symbols preserved, static libs, CDP+MCP enabled)");
     crane_release_step.dependOn(&install_crane_release.step);
+
+    // What the release binary loads at run time, read from the file itself
+    // (tools/release/linkage.zig): the system's C library and frameworks
+    // only - the user, 2026-11-26: "all external libs statically compiled
+    // into crane" - and, when the target names a glibc version (the
+    // -Dtarget triple's `<abi>.<version>`), no GLIBC_x.y above it, so the
+    // binary starts on every system with that glibc or newer.
+    const release_linkage_exe = b.addExecutable(.{
+        .name = "release_linkage",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/release/linkage.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+        }),
+    });
+    const check_release_linkage = b.addRunArtifact(release_linkage_exe);
+    check_release_linkage.addArtifactArg(crane_release_exe);
+    if (target.query.glibc_version) |floor| check_release_linkage.addArg(b.fmt("--max-glibc={d}.{d}", .{ floor.major, floor.minor }));
+    // A target that names its oldest OS version (the triple's
+    // `<os>.<version>`): a binary that records the OS version it needs may
+    // need no newer one (the tool reads it where the object format has it).
+    switch (target.query.os_version_min orelse .none) {
+        .semver => |floor| check_release_linkage.addArg(b.fmt("--max-os-version={d}.{d}", .{ floor.major, floor.minor })),
+        else => {},
+    }
+    const check_release_linkage_step = b.step("check-release-linkage", "Fail when the release crane loads a library that is not the system's, or needs a glibc above -Dtarget's (tools/release/linkage.zig)");
+    check_release_linkage_step.dependOn(&check_release_linkage.step);
+
 
     // ========================================================================
     // REPL TOOL
