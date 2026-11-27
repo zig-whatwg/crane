@@ -80,6 +80,11 @@ pub fn afterTestBuild(b: *std.Build, test_exe: *std.Build.Step.Compile, run: *st
     _ = .{ b, test_exe, run, name };
 }
 
+/// A program's DWARF is in its ELF file: nothing beside it.
+pub fn installDebugInfo(b: *std.Build, exe: *std.Build.Step.Compile, install: *std.Build.Step.InstallArtifact) void {
+    _ = .{ b, exe, install };
+}
+
 /// Whether a compile for `target` has no sysroot here to find the system
 /// libraries its graph names in (`addStandIns`): a target of the
 /// system the stand-ins are built for whose query names its OS or ABI. What

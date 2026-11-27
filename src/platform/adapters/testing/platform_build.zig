@@ -67,6 +67,11 @@ pub fn afterTestBuild(b: *std.Build, test_exe: *std.Build.Step.Compile, run: *st
     _ = .{ b, test_exe, run, name };
 }
 
+/// It answers for no target: never asked.
+pub fn installDebugInfo(b: *std.Build, exe: *std.Build.Step.Compile, install: *std.Build.Step.InstallArtifact) void {
+    _ = .{ b, exe, install };
+}
+
 /// Its system libraries are found where Zig looks for them: no stand-ins.
 pub fn needsStandIns(target: std.Build.ResolvedTarget) bool {
     _ = target;

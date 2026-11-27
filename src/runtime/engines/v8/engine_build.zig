@@ -534,31 +534,13 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
     // -Dsnapshot-generator-optimize builds another for a diagnosis.
     const snapshot_generator_optimize = snapshot_generator_mode.snapshotGeneratorMode(options.snapshot_generator_optimize);
 
-    // Snapshot Generator tool for creating V8 heap snapshots with WebIDL interfaces
-    const snapshot_gen_exe = b.addExecutable(.{
-        .name = "snapshot_generator",
-        .root_module = b.createModule(.{
-            // Snapshots are V8's by nature (engine.capabilities.restores_snapshots),
-            // so the generator lives inside the V8 adapter.
-            .root_source_file = b.path(snapshot_generator_source),
-            // Build-time tool: must run on the HOST. It is executed via
-            // `b.addRunArtifact` below, so building it for `target` means
-            // a build for an aarch64-ios target produces a phone binary and then
-            // tries to run it here. The same fix landed for codegen, the IDL
-            // scanner and the three cldr tools; this one was missed, and it would
-            // have been the next failure after the V8 blocker is lifted.
-            .target = b.graph.host,
-            .optimize = snapshot_generator_optimize,
-            .imports = engine_build.importsByName(b, &.{ "runtime", facts.module_name, "interfaces", "namespaces" }, request.modules, "the V8 snapshot generator's module (engine_build.zig addStartupData)"),
-        }),
-    });
-
-    // The engine, linked as the test executables link it.
-    request.link.into(b, snapshot_gen_exe.root_module);
-
-    // A ReleaseSafe generator (-Dsnapshot-generator-optimize) over the
-    // Debug-built C libraries links the full UBSan runtime they call into.
-    if (snapshot_generator_mode.sanitizeC(snapshot_generator_optimize)) |sanitizer| snapshot_gen_exe.root_module.sanitize_c = sanitizer;
+    // Snapshot Generator tool for creating V8 heap snapshots with WebIDL
+    // interfaces. Build-time tool: this one runs on the HOST - the manual
+    // step's and the tests' (tests/v8 runs here). Built for `target`, a
+    // build for an aarch64-ios target would produce a phone binary and then
+    // try to run it here (the same fix landed for codegen, the IDL scanner
+    // and the three cldr tools).
+    const snapshot_gen_exe = snapshotGenerator(b, b.graph.host, snapshot_generator_optimize, request);
 
     // Add run step for Snapshot Generator (manual use)
     const run_snapshot_gen = engine_build.startupRun(b, snapshot_gen_exe, request);
@@ -576,7 +558,23 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
     // step failed with FileNotFound there (server1's first native run,
     // 2026-11-07); crane-remote.sh's `mkdir -p zig-out/bin` hid it on the
     // pool's hosts.
-    const gen_snapshot = engine_build.startupRun(b, snapshot_gen_exe, request);
+    //
+    // The installed blob is the PRODUCTS' - the programs built for the
+    // build's target - and a snapshot is a function of the V8 build that
+    // writes it and of its architecture: it comes from a generator built for
+    // the target its modules are built for, linking the target's archives
+    // (-Dv8-dir), run here (`productGenerator`): natively, or for another
+    // architecture of this machine's OS under Rosetta 2 (an x86_64 macOS
+    // generator on Apple silicon) or qemu-user (an aarch64 Linux one on
+    // x86_64, which the build runner adds at make time with `-fqemu
+    // --libc-runtimes <dir>` - without them the step fails, naming -fqemu,
+    // rather than a binary shipping without its startup data). Until lane
+    // rel2 a cross build installed none: the linux-arm64 and macos-x86_64
+    // nightlies of 2026-11-27 shipped without whatwg_snapshot.bin. A target
+    // of another OS (an iOS phone) runs nothing here: no startup data is
+    // installed for it, and its programs start V8 without one.
+    const product_gen_exe = productGenerator(b, snapshot_gen_exe, snapshot_generator_optimize, request);
+    const gen_snapshot = engine_build.startupRun(b, product_gen_exe orelse snapshot_gen_exe, request);
     expectQuietSuccess(gen_snapshot);
     const install_snapshot = b.addInstallBinFile(gen_snapshot.addOutputFileArg("whatwg_snapshot.bin"), "whatwg_snapshot.bin");
 
@@ -599,7 +597,43 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
         prepare_run(b, run_snapshot_gen);
     }
     request.test_options.addOptionPath("path", gen_test_snapshot.addOutputFileArg("whatwg_snapshot.bin"));
+    // A target of another OS gets no installed startup data (see above).
+    if (product_gen_exe == null) return null;
     return &install_snapshot.step;
+}
+
+/// The snapshot generator, built for `target`, linking the engine as the
+/// test executables do (it shares their modules).
+fn snapshotGenerator(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, request: engine_build.StartupRequest) *std.Build.Step.Compile {
+    const exe = b.addExecutable(.{
+        .name = "snapshot_generator",
+        .root_module = b.createModule(.{
+            // Snapshots are V8's by nature (engine.capabilities.restores_snapshots),
+            // so the generator lives inside the V8 adapter.
+            .root_source_file = b.path(snapshot_generator_source),
+            .target = target,
+            .optimize = optimize,
+            .imports = engine_build.importsByName(b, &.{ "runtime", facts.module_name, "interfaces", "namespaces" }, request.modules, "the V8 snapshot generator's module (engine_build.zig addStartupData)"),
+        }),
+    });
+    // The engine, linked as the test executables link it.
+    request.link.into(b, exe.root_module);
+    // A ReleaseSafe generator (-Dsnapshot-generator-optimize) over the
+    // Debug-built C libraries links the full UBSan runtime they call into.
+    if (snapshot_generator_mode.sanitizeC(optimize)) |sanitizer| exe.root_module.sanitize_c = sanitizer;
+    return exe;
+}
+
+/// The generator that writes the products' startup data: built for the
+/// target the products' modules are built for (the build's -Dtarget) when
+/// this machine runs that OS - `host_exe` itself when that target is the
+/// host's own - and null for a target of another OS, which nothing here
+/// can run.
+fn productGenerator(b: *std.Build, host_exe: *std.Build.Step.Compile, optimize: std.builtin.OptimizeMode, request: engine_build.StartupRequest) ?*std.Build.Step.Compile {
+    const target = (if (request.modules.len > 0) request.modules[0].module.resolved_target else null) orelse return host_exe;
+    if (target.query.isNative()) return host_exe;
+    if (target.result.os.tag != b.graph.host.result.os.tag) return null;
+    return snapshotGenerator(b, target, optimize, request);
 }
 
 /// A build-time run of the snapshot generator succeeds only by exiting 0

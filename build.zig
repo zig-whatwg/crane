@@ -4445,17 +4445,15 @@ pub fn build(b: *std.Build) void {
     engine.link(b, crane_exe.root_module, .{});
     platform_build.linkArtifact(crane_exe.root_module, target);
 
-    // Cross-compiled builds cannot generate target-architecture engine startup
-    // data on the host (the startup generator runs on b.graph.host and the
-    // serialized blob is architecture-specific). Crane boots cleanly without
-    // prebuilt startup data via fresh isolate initialization.
-    const is_cross_target = !target.query.isNativeOs() or
-        target.result.cpu.arch != b.graph.host.result.cpu.arch;
-
+    // The engine's startup data beside it, written by the engine adapter's
+    // generator for this target (its `addStartupData`: built for the target
+    // and run here, natively or under the OS's emulator); none for a target
+    // this machine's OS cannot run, which starts its engine without it.
     const install_crane_exe = b.addInstallArtifact(crane_exe, .{});
-    if (!is_cross_target) {
-        if (engine_startup_install) |startup_install| install_crane_exe.step.dependOn(startup_install);
-    }
+    if (engine_startup_install) |startup_install| install_crane_exe.step.dependOn(startup_install);
+    // Its debug information beside it, as its OS keeps it, so the crash
+    // banner's trace names source lines on a machine that did not build it.
+    platform_build.installDebugInfo(b, crane_exe, install_crane_exe);
     browser_step.dependOn(&install_crane_exe.step);
 
     const crane_step = b.step("crane", "Build Crane headless browser CLI (zig-out/bin/crane)");
@@ -4497,9 +4495,8 @@ pub fn build(b: *std.Build) void {
     platform_build.linkArtifact(crane_release_exe.root_module, target);
 
     const install_crane_release = b.addInstallArtifact(crane_release_exe, .{});
-    if (!is_cross_target) {
-        if (engine_startup_install) |startup_install| install_crane_release.step.dependOn(startup_install);
-    }
+    if (engine_startup_install) |startup_install| install_crane_release.step.dependOn(startup_install);
+    platform_build.installDebugInfo(b, crane_release_exe, install_crane_release);
 
     const crane_release_step = b.step("crane-release", "Build Crane release CLI (ReleaseSafe, debug symbols preserved, static libs, CDP+MCP enabled)");
     crane_release_step.dependOn(&install_crane_release.step);

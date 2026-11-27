@@ -32,6 +32,7 @@
 //!   pub fn prepareC(target: std.Build.ResolvedTarget) ?kit.PrepareC
 //!   pub fn linkArtifact(module: *std.Build.Module, target: std.Build.ResolvedTarget) void
 //!   pub fn afterTestBuild(b: *std.Build, test_exe: *std.Build.Step.Compile, run: *std.Build.Step.Run, name: []const u8) void
+//!   pub fn installDebugInfo(b: *std.Build, exe: *std.Build.Step.Compile, install: *std.Build.Step.InstallArtifact) void
 //!   pub fn needsStandIns(target: std.Build.ResolvedTarget) bool
 //!   pub fn addStandIns(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void
 //!
@@ -148,6 +149,7 @@ fn checkAdapter(comptime name: []const u8, comptime A: type) void {
     conforms(who, A, "prepareC", fn (std.Build.ResolvedTarget) ?kit.PrepareC);
     conforms(who, A, "linkArtifact", fn (*std.Build.Module, std.Build.ResolvedTarget) void);
     conforms(who, A, "afterTestBuild", fn (*std.Build, *std.Build.Step.Compile, *std.Build.Step.Run, []const u8) void);
+    conforms(who, A, "installDebugInfo", fn (*std.Build, *std.Build.Step.Compile, *std.Build.Step.InstallArtifact) void);
     conforms(who, A, "needsStandIns", fn (std.Build.ResolvedTarget) bool);
     conforms(who, A, "addStandIns", fn (*std.Build, *std.Build.Module, std.Build.ResolvedTarget) void);
     conforms(who, A, "bind", fn (*std.Build.Module, std.Build.ResolvedTarget, BindRequest) void);
@@ -274,6 +276,19 @@ pub fn afterTestBuild(b: *std.Build, test_exe: *std.Build.Step.Compile, run: *st
     inline for (comptime std.meta.fieldNames(@TypeOf(adapters))) |adapter| {
         const A = @field(adapters, adapter);
         if (A.ownsTarget(test_exe.rootModuleTarget())) return A.afterTestBuild(b, test_exe, run, name);
+    }
+}
+
+/// What a shipped program's debug information needs beside it when it is
+/// installed, so that a crash on a machine that did not build it names its
+/// source lines (tools/crash_handler.zig prints std.debug's trace), as the
+/// adapter that answers for the program's target says: on darwin a dSYM
+/// bundle (the DWARF otherwise stays in the build machine's object files),
+/// on Linux nothing (the DWARF is in the ELF file). `install` waits for it.
+pub fn installDebugInfo(b: *std.Build, exe: *std.Build.Step.Compile, install: *std.Build.Step.InstallArtifact) void {
+    inline for (comptime std.meta.fieldNames(@TypeOf(adapters))) |adapter| {
+        const A = @field(adapters, adapter);
+        if (A.ownsTarget(exe.rootModuleTarget())) return A.installDebugInfo(b, exe, install);
     }
 }
 
