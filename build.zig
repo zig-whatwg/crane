@@ -2728,6 +2728,10 @@ pub fn build(b: *std.Build) void {
     if (test_release) {
         const release_imports = [_]std.Build.Module.Import{
             .{ .name = "release_linkage", .module = b.createModule(.{ .root_source_file = b.path("tools/release/linkage.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = target, .optimize = optimize, .link_libc = true }) },
         };
         addTestFilesFromDir(b, test_step, "tests/release", target, &release_imports, false, test_selection) catch |err| {
             std.debug.print("Warning: Failed to add release test files: {}\n", .{err});
@@ -4526,6 +4530,31 @@ pub fn build(b: *std.Build) void {
     }
     const check_release_linkage_step = b.step("check-release-linkage", "Fail when the release crane loads a library that is not the system's, or needs a glibc above -Dtarget's (tools/release/linkage.zig)");
     check_release_linkage_step.dependOn(&check_release_linkage.step);
+
+    // The nightly's own tool (tools/release/main.zig, `crane_release`), for
+    // this machine: the systemd unit builds it from the checkout it releases
+    // (tools/release/systemd/), and the nightly builds it on the macOS host
+    // from the same commit. std and libc only.
+    const release_tool = b.addExecutable(.{
+        .name = "crane_release",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/release/main.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "release_linkage", .module = b.createModule(.{ .root_source_file = b.path("tools/release/linkage.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true }) },
+                .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "window_common", .module = b.createModule(.{ .root_source_file = b.path("tools/window_common.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+            },
+        }),
+    });
+    b.step("release-tool", "Build the nightly's tool, crane_release (tools/release/main.zig), for this machine").dependOn(&b.addInstallArtifact(release_tool, .{}).step);
+    // `zig build test` compiles it: a tool no gate builds rots unseen.
+    if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all") or std.mem.eql(u8, spec_filter.?, "release")) test_step.dependOn(&release_tool.step);
 
 
     // ========================================================================
