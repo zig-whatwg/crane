@@ -2732,6 +2732,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = target, .optimize = optimize, .link_libc = true }) },
+            .{ .name = "release_workflows", .module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = target, .optimize = optimize }) },
         };
         addTestFilesFromDir(b, test_step, "tests/release", target, &release_imports, false, test_selection) catch |err| {
             std.debug.print("Warning: Failed to add release test files: {}\n", .{err});
@@ -4553,6 +4554,19 @@ pub fn build(b: *std.Build) void {
     // `zig build test` compiles it: a tool no gate builds rots unseen.
     if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all") or std.mem.eql(u8, spec_filter.?, "release")) test_step.dependOn(&release_tool.step);
 
+    // The self-hosted CI runner's security rule (tools/release/workflows.zig):
+    // a workflow on it starts only from a push to main or by hand, never from
+    // a pull request - the repository is public and the runner is server1.
+    const lint_workflows_exe = b.addExecutable(.{
+        .name = "lint_workflows",
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = b.graph.host, .optimize = .Debug }),
+    });
+    const lint_workflows = b.addRunArtifact(lint_workflows_exe);
+    // It reads .github/workflows/, which the build graph does not track.
+    lint_workflows.has_side_effects = true;
+    lint_workflows.setCwd(b.path("."));
+    b.step("lint-workflows", "Fail when a workflow on the self-hosted runner can start from a pull request (tools/release/workflows.zig)").dependOn(&lint_workflows.step);
+    if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all") or std.mem.eql(u8, spec_filter.?, "release")) test_step.dependOn(&lint_workflows.step);
 
     // ========================================================================
     // REPL TOOL
