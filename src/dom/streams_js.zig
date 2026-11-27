@@ -406,6 +406,24 @@ pub const slot = struct {
     /// transform (core/streams/transferable_streams.cc).
     pub const port: engine.TracedSlot = .{ .name = "streams:port" };
     pub const cross_realm_controller: engine.TracedSlot = .{ .name = "streams:crossRealmController" };
+    /// A stream's [[storedError]], a ReadableStream's or a WritableStream's
+    /// (Blink's ReadableStream::Trace and WritableStream::Trace visit
+    /// stored_error_). An error routinely reaches its stream - through its
+    /// stack trace's closures, or a property - so a strong handle on it kept
+    /// an errored stream, and every realm its error reached, for its realm's
+    /// life (lane rc10: streams/readable-byte-streams/crashtests/
+    /// from-cross-realm-error.html).
+    pub const stored_error: engine.TracedSlot = .{ .name = "streams:storedError" };
+    /// A reader's or a writer's [[closedPromise]], and a writer's
+    /// [[readyPromise]] (Blink: ReadableStreamGenericReader::Trace visits
+    /// closed_resolver_, WritableStreamDefaultWriter::Trace closed_resolver_
+    /// and ready_resolver_): the promise a Deferred keeps once its object
+    /// traces it (`Deferred.traceFrom`).
+    pub const closed_promise: engine.TracedSlot = .{ .name = "streams:closedPromise" };
+    pub const ready_promise: engine.TracedSlot = .{ .name = "streams:readyPromise" };
+    /// A ReadableStreamBYOBRequest's [[view]] (Blink:
+    /// ReadableStreamBYOBRequest::Trace visits view_).
+    pub const view: engine.TracedSlot = .{ .name = "streams:view" };
     /// The algorithms' JavaScript values: the underlying source's, sink's or
     /// transformer's `this` and callbacks, and the strategy's size function.
     pub const this: engine.TracedSlot = .{ .name = "streams:algorithms:this" };
@@ -757,6 +775,15 @@ pub const Deferred = struct {
     /// Allocated with `allocator`.
     settled: *bool,
     allocator: std.mem.Allocator,
+    /// The streams object that keeps the promise, and where (`traceFrom`):
+    /// `promise` holds no handle then - only its realm - and every read of
+    /// the promise goes through the object's slot (`promiseOf`).
+    traced: ?Traced = null,
+
+    pub const Traced = struct {
+        owner: *runtime.Instance,
+        slot: engine.TracedSlot,
+    };
 
     pub fn init(realm: Realm) Error!Deferred {
         var capability = engine.createPromise(realm.ctx) catch |err| return fromEngineError(err);
@@ -831,8 +858,40 @@ pub const Deferred = struct {
         return !self.settled.*;
     }
 
+    /// From now on `owner` keeps the promise, traced in its slot `at`
+    /// (keepTraced), and the Deferred lets go of its own hold: a streams
+    /// object's promise slot - a reader's or a writer's [[closedPromise]], a
+    /// writer's [[readyPromise]] - lives as long as its object, as the
+    /// object's algorithms do, and a promise whose result (a stored error)
+    /// or reactions reach back to the object no longer keeps it from the
+    /// collector. While the promise is pending its capability still holds it
+    /// (realm-tagged: protocol_realms weakens it at the realm's detach).
+    /// `owner` is wrapped already (every streams object is, from its setup:
+    /// traceBoth); one `deinit` ends the slot.
+    pub fn traceFrom(self: *Deferred, owner: *runtime.Instance, at: engine.TracedSlot) void {
+        if (self.traced != null) return;
+        keepTraced(owner, at, self.promise);
+        dispose(self.promise);
+        self.promise = .{ .value = .undefined, .realm = self.promise.realm };
+        self.traced = .{ .owner = owner, .slot = at };
+    }
+
+    /// The promise, OWNED (dispose it): a second hold for an untraced
+    /// Deferred, a read of the slot for a traced one; null when there is
+    /// none to give (out of memory, or the owner's realm went).
+    pub fn promiseOf(self: Deferred) ?Value {
+        if (self.traced) |t| return readTraced(.{ .ctx = self.promise.realm }, t.owner, t.slot);
+        return clone(self.promise) catch null;
+    }
+
     /// Set [[PromiseIsHandled]] to true.
     pub fn markHandled(self: Deferred) void {
+        if (self.traced != null) {
+            const promise = self.promiseOf() orelse return;
+            defer dispose(promise);
+            engine.markPromiseAsHandled(promise.realm, promise.value);
+            return;
+        }
         engine.markPromiseAsHandled(self.promise.realm, self.promise.value);
     }
 
@@ -841,12 +900,13 @@ pub const Deferred = struct {
     /// promise is handed over: the caller still releases the rest
     /// (`deinitResolverOnly`).
     pub fn returnOwned(self: Deferred) runtime.JSValue {
+        std.debug.assert(self.traced == null);
         return toReturnOwned(self.promise);
     }
 
     pub fn deinit(self: Deferred) void {
         self.deinitResolverOnly();
-        dispose(self.promise);
+        if (self.traced) |t| forgetTraced(t.owner, t.slot) else dispose(self.promise);
     }
 
     /// Release the capability, if the promise is still pending, and the

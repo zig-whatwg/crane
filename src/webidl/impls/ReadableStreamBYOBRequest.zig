@@ -33,12 +33,12 @@ pub fn deinit(instance: *runtime.Instance) void {
 
 /// `view` - § 4.8.3: Return this.[[view]]. The IDL type is `Uint8Array?`
 /// (the view is always the Uint8Array ReadableByteStreamControllerGetBYOBRequest
-/// constructs), which binds as a JSValue. The request keeps its handle, so
-/// the view goes back over a hold of the binding's own.
+/// constructs), which binds as a JSValue. The request traces its view
+/// (js.slot.view): a read of the slot goes back, handed to the binding.
 pub fn get_view(instance: *runtime.Instance) anyerror!?runtime.JSValue {
     const request = srd.byobRequestOf(instance) orelse return error.TypeError;
-    const view = request.view orelse return null;
-    return try js.toReturnKept(view);
+    const view = srd.viewOf(request) orelse return null;
+    return js.toReturnOwned(view);
 }
 
 /// `respond(bytesWritten)` - § 4.8.3.
@@ -47,7 +47,8 @@ pub fn call_respond(instance: *runtime.Instance, bytesWritten: u64) anyerror!voi
     // Step 1: an invalidated request is a TypeError.
     const controller = request.controller orelse return error.TypeError;
     // Step 2: so is one whose buffer was detached.
-    const view = request.view orelse return error.TypeError;
+    const view = srd.viewOf(request) orelse return error.TypeError;
+    defer js.dispose(view);
     const info = js.describeView(view) orelse return error.TypeError;
     if (info.buffer_detached) return error.TypeError;
     // Step 5: Perform ? ReadableByteStreamControllerRespond(controller, bytesWritten).

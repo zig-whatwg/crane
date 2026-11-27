@@ -38,9 +38,13 @@ pub const StreamState = enum { readable, closed, errored };
 /// § 4.2.2 ReadableStream internal slots.
 pub const Stream = struct {
     allocator: std.mem.Allocator,
+    /// The ReadableStream these are the slots of.
+    instance: *runtime.Instance,
     state: StreamState = .readable,
-    /// [[storedError]], owned.
-    stored_error: ?Value = null,
+    /// [[storedError]] is set: traced from `instance` (js.slot.stored_error;
+    /// `storedError`), never held strongly - an error that reaches its stream
+    /// (its stack's closures, a property) kept both for the realm's life.
+    has_stored_error: bool = false,
     /// A ReadableStreamDefaultReader or ReadableStreamBYOBReader instance;
     /// a traced edge both ways (js.slot.reader, js.slot.stream) while set.
     reader: ?*runtime.Instance = null,
@@ -54,10 +58,20 @@ pub const Stream = struct {
     detached: bool = false,
 
     pub fn deinit(self: *Stream) void {
-        js.disposeOptional(&self.stored_error);
+        if (self.has_stored_error) js.forgetTraced(self.instance, js.slot.stored_error);
         self.allocator.destroy(self);
     }
 };
+
+/// stream.[[storedError]], OWNED (dispose it): undefined when none is kept -
+/// never set, or its stream's realm gone.
+pub fn storedError(stream: *const Stream) Value {
+    const realm: Realm = .{ .ctx = stream.instance.ctx };
+    if (stream.has_stored_error) {
+        if (js.readTraced(realm, stream.instance, js.slot.stored_error)) |e| return e;
+    }
+    return .{ .value = .undefined, .realm = stream.instance.ctx };
+}
 
 /// § 4.4.2 read request: exactly one of the steps runs, once, and it owns
 /// `ctx` from then on. `drop` releases `ctx` when none will (teardown).
@@ -91,6 +105,8 @@ pub const ReaderKind = enum { default, byob };
 /// § 4.3.2 / 4.4.2 / 4.5.2 reader internal slots, for both reader classes.
 pub const Reader = struct {
     allocator: std.mem.Allocator,
+    /// The reader these are the slots of.
+    instance: *runtime.Instance,
     kind: ReaderKind,
     stream: ?*runtime.Instance = null,
     closed_promise: ?Deferred = null,
@@ -223,15 +239,28 @@ pub const ByteController = struct {
 /// § 4.8.2 ReadableStreamBYOBRequest internal slots.
 pub const ByobRequest = struct {
     allocator: std.mem.Allocator,
+    /// The ReadableStreamBYOBRequest these are the slots of.
+    instance: *runtime.Instance,
     controller: ?*runtime.Instance = null,
-    /// [[view]], owned; null once invalidated.
-    view: ?Value = null,
+    /// [[view]] is set: traced from `instance` (js.slot.view; `viewOf`),
+    /// never held strongly - the view of a pull-into descriptor's buffer,
+    /// an ArrayBuffer of the reader's realm, kept that realm for as long as
+    /// the request lived (lane rc10: streams/readable-byte-streams/
+    /// crashtests/from-cross-realm.html). Unset once invalidated.
+    has_view: bool = false,
 
     pub fn deinit(self: *ByobRequest) void {
-        js.disposeOptional(&self.view);
+        if (self.has_view) js.forgetTraced(self.instance, js.slot.view);
         self.allocator.destroy(self);
     }
 };
+
+/// request.[[view]], OWNED (dispose it); null once the request is
+/// invalidated, or its view could not be read (its realm gone).
+pub fn viewOf(request: *const ByobRequest) ?Value {
+    if (!request.has_view) return null;
+    return js.readTraced(.{ .ctx = request.instance.ctx }, request.instance, js.slot.view);
+}
 
 // ============================================================================
 // Slot access (brand-checked)
@@ -489,7 +518,7 @@ pub fn newStream(ctx: runtime.Context) !*runtime.Instance {
     errdefer runtime.Instance.deinit(instance);
     const slots = try ctx.allocator.create(Stream);
     // Steps 1-3: readable, no reader, no stored error, not disturbed.
-    slots.* = .{ .allocator = ctx.allocator };
+    slots.* = .{ .allocator = ctx.allocator, .instance = instance };
     instance.getState(interfaces.ReadableStream.State).own._internal = slots;
     return instance;
 }
@@ -522,7 +551,7 @@ pub fn newReader(ctx: runtime.Context, kind: ReaderKind) !*runtime.Instance {
     };
     errdefer runtime.Instance.deinit(instance);
     const slots = try ctx.allocator.create(Reader);
-    slots.* = .{ .allocator = ctx.allocator, .kind = kind };
+    slots.* = .{ .allocator = ctx.allocator, .instance = instance, .kind = kind };
     switch (kind) {
         .default => instance.getState(interfaces.ReadableStreamDefaultReader.State).own._internal = slots,
         .byob => instance.getState(interfaces.ReadableStreamBYOBReader.State).own._internal = slots,
@@ -604,7 +633,11 @@ pub fn cancel(realm: Realm, stream_instance: *runtime.Instance, reason: Value) j
     // Step 2: closed: resolved with undefined.
     if (stream.state == .closed) return realm.promiseResolvedWithUndefined();
     // Step 3: errored: rejected with the stored error.
-    if (stream.state == .errored) return realm.promiseRejectedWith(stream.stored_error.?);
+    if (stream.state == .errored) {
+        const stored_error = storedError(stream);
+        defer js.dispose(stored_error);
+        return realm.promiseRejectedWith(stored_error);
+    }
     // Step 4: Perform ! ReadableStreamClose(stream).
     close(realm, stream_instance);
     // Step 6: a BYOB reader's pending reads complete with undefined.
@@ -685,9 +718,9 @@ pub fn errorStream(realm: Realm, stream_instance: *runtime.Instance, e: Value) v
     const stream = streamSlots(stream_instance);
     // Steps 1-2: Assert readable; set errored.
     stream.state = .errored;
-    // Step 3: Set stream.[[storedError]] to e.
-    js.disposeOptional(&stream.stored_error);
-    stream.stored_error = js.clone(e) catch null;
+    // Step 3: Set stream.[[storedError]] to e - traced from the stream.
+    js.keepTraced(stream_instance, js.slot.stored_error, e);
+    stream.has_stored_error = true;
     // Steps 4-5: nothing more without a reader.
     const reader_instance = stream.reader orelse return;
     const reader = readerSlots(reader_instance);
@@ -782,15 +815,21 @@ fn readerGenericInitialize(realm: Realm, reader_instance: *runtime.Instance, str
     reader.stream = stream_instance;
     stream.reader = reader_instance;
     // Steps 3-5: the closed promise follows the stream's state.
-    reader.closed_promise = switch (stream.state) {
+    var closed = switch (stream.state) {
         .readable => try Deferred.init(realm),
         .closed => try Deferred.initResolved(realm),
         .errored => blk: {
-            const d = try Deferred.initRejected(realm, stream.stored_error.?);
+            const stored_error = storedError(stream);
+            defer js.dispose(stored_error);
+            const d = try Deferred.initRejected(realm, stored_error);
             d.markHandled();
             break :blk d;
         },
     };
+    // Kept traced from the reader (js.slot.closed_promise), which its stream's
+    // edge wrapped above.
+    closed.traceFrom(reader_instance, js.slot.closed_promise);
+    reader.closed_promise = closed;
 }
 
 /// ReadableStreamReaderGenericRelease(reader)
@@ -805,9 +844,12 @@ fn readerGenericRelease(realm: Realm, reader_instance: *runtime.Instance) void {
         // Step 4: readable: reject the pending closed promise.
         if (stream.state == .readable and reader.closed_promise != null and reader.closed_promise.?.isPending()) {
             reader.closed_promise.?.reject(realm, e);
-        } else if (Deferred.initRejected(realm, e)) |fresh| {
-            // Step 5: otherwise a new promise rejected with a TypeError.
+        } else if (Deferred.initRejected(realm, e)) |fresh_promise| {
+            // Step 5: otherwise a new promise rejected with a TypeError, in
+            // the old one's slot.
+            var fresh = fresh_promise;
             if (reader.closed_promise) |old| old.deinit();
+            fresh.traceFrom(reader_instance, js.slot.closed_promise);
             reader.closed_promise = fresh;
         } else |_| {}
     }
@@ -838,7 +880,9 @@ pub fn byobReaderRead(realm: Realm, reader: *Reader, view: Value, min: u64, requ
     stream.disturbed = true;
     // Step 4: errored: the error steps, given the stored error.
     if (stream.state == .errored) {
-        request.vtable.err(request.ctx, realm, stream.stored_error.?);
+        const stored_error = storedError(stream);
+        defer js.dispose(stored_error);
+        request.vtable.err(request.ctx, realm, stored_error);
         return;
     }
     // Step 5: Perform ! ReadableByteStreamControllerPullInto(controller, view, min, readIntoRequest).
@@ -873,7 +917,11 @@ pub fn defaultReaderRead(realm: Realm, reader: *Reader, request: ReadRequest) vo
         // Step 4
         .closed => request.vtable.close(request.ctx, realm),
         // Step 5
-        .errored => request.vtable.err(request.ctx, realm, stream.stored_error.?),
+        .errored => {
+            const stored_error = storedError(stream);
+            defer js.dispose(stored_error);
+            request.vtable.err(request.ctx, realm, stored_error);
+        },
         // Step 6: Perform ! stream.[[controller]].[[PullSteps]](readRequest).
         .readable => pullSteps(realm, stream.controller.?, request),
     }
@@ -1607,16 +1655,14 @@ pub fn byteGetByobRequest(realm: Realm, controller_instance: *runtime.Instance) 
         const first = c.pending_pull_intos.items[0];
         // 1.2 Construct(%Uint8Array%, « buffer, byteOffset + bytesFilled, byteLength − bytesFilled »)
         const view = js.newView(.uint8, first.buffer, first.byte_offset + first.bytes_filled, first.byte_length - first.bytes_filled) catch return null;
+        defer js.dispose(view);
         // 1.3-1.6
-        const request = interfaces.ReadableStreamBYOBRequest.init(c.allocator, controller_instance.ctx) catch {
-            js.dispose(view);
-            return null;
-        };
+        const request = interfaces.ReadableStreamBYOBRequest.init(c.allocator, controller_instance.ctx) catch return null;
         const slots = c.allocator.create(ByobRequest) catch {
-            js.dispose(view);
+            runtime.Instance.deinit(request);
             return null;
         };
-        slots.* = .{ .allocator = c.allocator, .controller = controller_instance, .view = view };
+        slots.* = .{ .allocator = c.allocator, .instance = request, .controller = controller_instance };
         request.getState(interfaces.ReadableStreamBYOBRequest.State).own._internal = slots;
         // The controller and its request keep each other until it is
         // invalidated; the edge makes the request's wrapper, the cache's -
@@ -1626,6 +1672,9 @@ pub fn byteGetByobRequest(realm: Realm, controller_instance: *runtime.Instance) 
             request.releaseIfUnwrapped(request_generation);
             return null;
         };
+        // Its view, traced from the request's wrapper (just made).
+        js.keepTraced(request, js.slot.view, view);
+        slots.has_view = true;
         c.byob_request = request;
     }
     // Step 2
@@ -1660,7 +1709,8 @@ fn byteInvalidateByobRequest(c: *ByteController) void {
     if (byobRequestOf(request_instance)) |request| {
         // Steps 2-3
         request.controller = null;
-        js.disposeOptional(&request.view);
+        if (request.has_view) js.forgetTraced(request.instance, js.slot.view);
+        request.has_view = false;
     }
     // Step 4 - and neither keeps the other any more.
     c.byob_request = null;
@@ -2150,28 +2200,26 @@ pub fn pipeTo(
     // Step 15, "errors must be propagated forward".
     const source_slots = streamSlots(source);
     if (source_slots.state == .errored) {
-        pipeSourceErrored(state, source_slots.stored_error.?);
+        const stored_error = storedError(source_slots);
+        defer js.dispose(stored_error);
+        pipeSourceErrored(state, stored_error);
     } else if (readerSlots(reader).closed_promise) |closed| {
-        realm.react(closed.promise, PipeState, state.retain(), pipeIgnore, onPipeSourceErrored, pipeDropped) catch {
-            state.refs -= 1;
-        };
+        reactToClosed(realm, closed, state, pipeIgnore, onPipeSourceErrored);
     }
     // "Errors must be propagated backward".
     const dest_slots = sw.streamOf(dest).?;
     if (dest_slots.state == .errored) {
-        pipeDestErrored(state, dest_slots.stored_error.?);
+        const stored_error = sw.storedError(dest_slots);
+        defer js.dispose(stored_error);
+        pipeDestErrored(state, stored_error);
     } else if (sw.writerOf(writer).?.closed_promise) |closed| {
-        realm.react(closed.promise, PipeState, state.retain(), pipeIgnore, onPipeDestErrored, pipeDropped) catch {
-            state.refs -= 1;
-        };
+        reactToClosed(realm, closed, state, pipeIgnore, onPipeDestErrored);
     }
     // "Closing must be propagated forward".
     if (source_slots.state == .closed) {
         pipeSourceClosed(state);
     } else if (readerSlots(reader).closed_promise) |closed| {
-        realm.react(closed.promise, PipeState, state.retain(), onPipeSourceClosed, pipeIgnore, pipeDropped) catch {
-            state.refs -= 1;
-        };
+        reactToClosed(realm, closed, state, onPipeSourceClosed, pipeIgnore);
     }
     // "Closing must be propagated backward".
     if (sw.closeQueuedOrInFlight(dest_slots) or dest_slots.state == .closed) {
@@ -2200,6 +2248,17 @@ fn pipeDropped(state: *PipeState) void {
 }
 
 /// "Errors must be propagated forward".
+/// React to a reader's or writer's [[closedPromise]], or a writer's
+/// [[readyPromise]], for the pipe (its promise read from the object's slot
+/// for the reaction).
+fn reactToClosed(realm: Realm, closed: Deferred, state: *PipeState, comptime on_fulfilled: fn (*PipeState, Value) void, comptime on_rejected: fn (*PipeState, Value) void) void {
+    const promise = closed.promiseOf() orelse return;
+    defer js.dispose(promise);
+    realm.react(promise, PipeState, state.retain(), on_fulfilled, on_rejected, pipeDropped) catch {
+        state.refs -= 1;
+    };
+}
+
 fn pipeSourceErrored(state: *PipeState, stored_error: Value) void {
     if (!state.prevent_abort) {
         pipeShutdownWithAction(state, .abort_dest, stored_error);
@@ -2302,9 +2361,7 @@ fn pipeStep(state: *PipeState) void {
     if (desired > 0) return pipeRead(state);
     const realm = Realm.of(state.source) catch return;
     const ready = writer.ready_promise orelse return;
-    realm.react(ready.promise, PipeState, state.retain(), pipeReadyFulfilled, pipeIgnore, pipeDropped) catch {
-        state.refs -= 1;
-    };
+    reactToClosed(realm, ready, state, pipeReadyFulfilled, pipeIgnore);
 }
 
 /// The writer is ready: the loop's next turn asks the desired size again.
@@ -2725,8 +2782,10 @@ fn defaultTee(realm: Realm, stream_instance: *runtime.Instance, clone_for_branch
     teeBranches(stream_instance, state.branch1.?, state.branch2.?);
     // Step 19: upon rejection of reader.[[closedPromise]], error both branches.
     if (readerSlots(reader).closed_promise) |closed| {
+        const closed_promise = closed.promiseOf() orelse return error.OutOfMemory;
+        defer js.dispose(closed_promise);
         state.closed_hold = js.Hold.take(stream_instance);
-        realm.react(closed.promise, DefaultTee, state.retain(), defaultTeeClosedFulfilled, defaultTeeClosedRejected, defaultTeeDropped) catch |err| {
+        realm.react(closed_promise, DefaultTee, state.retain(), defaultTeeClosedFulfilled, defaultTeeClosedRejected, defaultTeeDropped) catch |err| {
             giveClosedHold(state);
             state.release();
             return err;
@@ -3026,9 +3085,11 @@ const ForwardError = struct {
 /// Step 14: forwardReaderError(thisReader).
 fn byteTeeForwardReaderError(realm: Realm, state: *ByteTee, this_reader: *runtime.Instance) void {
     const closed = readerSlots(this_reader).closed_promise orelse return;
+    const closed_promise = closed.promiseOf() orelse return;
+    defer js.dispose(closed_promise);
     const ctx = state.allocator.create(ForwardError) catch return;
     ctx.* = .{ .state = state.retain(), .this_reader = this_reader, .holds = .{ js.Hold.take(state.stream), js.Hold.take(this_reader) } };
-    realm.react(closed.promise, ForwardError, ctx, forwardErrorFulfilled, forwardErrorRejected, forwardErrorDropped) catch ctx.finish();
+    realm.react(closed_promise, ForwardError, ctx, forwardErrorFulfilled, forwardErrorRejected, forwardErrorDropped) catch ctx.finish();
 }
 
 fn forwardErrorFulfilled(ctx: *ForwardError, _: Value) void {
@@ -3067,7 +3128,10 @@ fn byteTeePull(realm: Realm, state: *ByteTee, second: bool) void {
     const byob_request = byteGetByobRequest(realm, streamSlots(branch).controller.?);
     if (byob_request) |req| {
         if (byobRequestOf(req)) |slots| {
-            if (slots.view) |view| return byteTeePullWithByobReader(realm, state, view, second);
+            if (viewOf(slots)) |view| {
+                defer js.dispose(view);
+                return byteTeePullWithByobReader(realm, state, view, second);
+            }
         }
     }
     byteTeePullWithDefaultReader(realm, state);
