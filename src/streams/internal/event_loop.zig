@@ -79,40 +79,110 @@ pub const Microtask = struct {
 /// sources as one queue, oldest first, as all three browsers do
 /// (src/browser/event_loop.zig `tasks` cites them). A source is no priority.
 pub const TaskSource = enum(u8) {
-    /// HTML §8.1.7.3 "The user interaction task source": keyboard, mouse,
-    /// focus, visibility, close watchers, HTML image buttons.
-    user_interaction,
-    /// HTML §8.1.7.3 "The DOM manipulation task source": non-blocking reactions
-    /// to DOM mutations, animations, view transitions, inspector revalidation.
+    // HTML 8.1.7.4 "Generic task sources".
+
+    /// The DOM manipulation task source: "features that react to DOM
+    /// manipulations" - and, by HTML 8.1.7.5, the generic source a step
+    /// takes when its spec queues a task but names no source ("pick one of
+    /// the generic task sources that sounds most applicable").
     dom_manipulation,
-    /// HTML §8.1.7.3 "The networking task source": fetch, XHR, EventSource,
-    /// subresource completion.
+    /// The user interaction task source: "features that react to user
+    /// interaction". Events sent in response to user input from outside the
+    /// page are `user_input` (below); this is the source's other tasks.
+    user_interaction,
+    /// The networking task source: "features that trigger in response to
+    /// network activity".
     networking,
-    /// HTML §8.1.7.3 "The navigation and traversal task source": navigation
-    /// and session history application steps.
+    /// The navigation and traversal task source: navigation and history
+    /// traversal.
     navigation_and_traversal,
-    /// History traversal events (`hashchange`, `popstate`, `history.back/go`).
-    history_traversal,
-    /// HTML "posted message task source" (`Window.postMessage`).
-    posted_message,
-    /// HTML "timer task source" (`setTimeout` / `setInterval`).
+    /// The rendering task source: "used solely to update the rendering".
+    rendering,
+
+    // HTML's other task sources.
+
+    /// The timer task source (8.6 Timers).
     timer,
-    /// Performance Timeline task source (`PerformanceObserver`).
-    performance_timeline,
-    /// Fallback task source when a microtask defers to a task queue.
-    microtask_fallback,
-    /// HTML "media element event task source" (media playback / tracks).
-    media_element,
-    /// IndexedDB "database access task source".
-    database_access,
-    /// WebSockets "WebSocket task source".
+    /// The posted message task source (9.3.3, window.postMessage).
+    posted_message,
+    /// A MessagePort's port message queue (9.4.4): each port's is a task
+    /// source of its own; they share this tag, and the loop's one queue
+    /// keeps each port's order.
+    port_message_queue,
+    /// The media element event task source (4.8.11.1).
+    media_element_event,
+    /// The microtask task source: a microtask that spun the event loop and
+    /// so became a task (8.1.7.2).
+    microtask,
+    /// The embed task source (4.8.6).
+    embed,
+    /// The bitmap task source (8.10, createImageBitmap).
+    bitmap,
+    /// The canvas blob serialization task source (4.12.5, toBlob).
+    canvas_blob_serialization,
+    /// The remote event task source (9.2, server-sent events).
+    remote_event,
+    /// The speculation rules task source (7.6).
+    speculation_rules,
+    /// The JavaScript engine task source (8.1.6.1, HostEnqueueGenericJob).
+    javascript_engine,
+
+    // Other specifications' task sources.
+
+    /// WebSockets: the WebSocket task source.
     websocket,
-    /// HTML "broadcast channel task source" (`BroadcastChannel.postMessage`).
-    broadcast_channel,
-    /// HTML "port message queue" (`MessagePort.postMessage`).
-    port_message,
-    /// Uncategorized / generic spec task source (default for unspecified callers).
-    generic,
+    /// IndexedDB: the database access task source.
+    database_access,
+    /// Performance Timeline: the performance timeline task source.
+    performance_timeline,
+    /// Storage: the storage task source.
+    storage,
+    /// Fetch: the deferred fetch task source.
+    deferred_fetch,
+    /// File API: the file reading task source.
+    file_reading,
+    /// CSS Font Loading: the font loading task source.
+    font_loading,
+    /// Geolocation: the geolocation task source.
+    geolocation,
+    /// requestIdleCallback: the idle-task task source.
+    idle_task,
+    /// IntersectionObserver: the IntersectionObserver task source.
+    intersection_observer,
+    /// Permissions: the permissions task source.
+    permissions,
+    /// Web Locks: the web locks tasks source.
+    web_locks,
+    /// WebCrypto: the crypto task source.
+    crypto,
+    /// Service Workers: a client's client message queue.
+    client_message_queue,
+    /// Service Workers: the handle fetch task source.
+    handle_fetch,
+
+    /// HTML's user interaction task source, for the events sent in response
+    /// to user input that comes from OUTSIDE the page - the platform's input,
+    /// WebDriver's actions, CDP's Input domain - which a window event loop
+    /// queues apart from the source's other tasks and orders by its own rule
+    /// (src/browser/event_loop.zig). Stated deviation, approved by the
+    /// integrator 2026-11-27 (golden rule 2, browsers differ from the spec
+    /// text, no newer spec): HTML gives a task source one queue, FIFO; the
+    /// two prioritising browsers raise only the input events themselves -
+    /// Chromium runs them on the widget's input queue at kHighestPriority
+    /// (third_party/blink/renderer/platform/scheduler/main_thread/
+    /// widget_scheduler_impl.cc WidgetSchedulerImpl, QueueType::kInput;
+    /// main_thread_scheduler_impl.cc ComputePriority, kInput) while the
+    /// kUserInteraction tasks Blink posts itself stay kNormalPriority
+    /// (frame_scheduler_impl.cc CreateQueueTraitsForTaskType; Chromium
+    /// 461c62b66d7c), and Gecko raises only input-priority IPC through its
+    /// InputTaskManager (xpcom/threads/InputTaskManager.cpp; firefox
+    /// ac1fc4756876) while DOM runnables stay Normal - WebKit raises nothing.
+    /// So an input event can pass an older task of the same source.
+    user_input,
+    /// A task no specification queues: a host's command, the devtools
+    /// protocol's messages, the engine's own work, a teardown (Blink's
+    /// kInternal* task types, WebKit's TaskSource::InternalAsyncTask).
+    internal,
 
     /// Number of distinct task sources.
     pub const count: usize = std.meta.tags(TaskSource).len;
@@ -171,9 +241,11 @@ pub const Task = struct {
     /// its slot reused, while the task waits.
     document_generation: u64 = 0,
 
-    /// HTML §8.1.7.2 task source for this task. Tasks from the same source
-    /// share a FIFO queue on their event loop; defaults to `.generic`.
-    source: TaskSource = .generic,
+    /// HTML 8.1.7.1: the task source this task comes from - what its spec's
+    /// "queue a task on the X task source" names. The page's sources share
+    /// one queue, so a source orders nothing by itself; `user_input` and
+    /// `rendering` are queued by their own rules (src/browser/event_loop.zig).
+    source: TaskSource = .internal,
 };
 
 /// Event Loop Interface
