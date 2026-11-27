@@ -190,7 +190,14 @@ pub fn main(init: std.process.Init) !u8 {
         .arena = arena,
         .io = io,
         .env = init.environ_map,
-        .paths = try .init(arena, home),
+        .paths = paths: {
+            var paths: Paths = try .init(arena, home);
+            // A run outside the nightly (a lane's checkout, CI) keeps its own
+            // Zig caches: a cache's manifests record some inputs by absolute
+            // path, so two checkouts must not share one.
+            if (init.environ_map.get("CRANE_RELEASE_CACHES")) |dir| paths.caches = dir;
+            break :paths paths;
+        },
         .log = &log,
         .zig = init.environ_map.get("CRANE_RELEASE_ZIG") orelse "zig",
         .gh = init.environ_map.get("CRANE_RELEASE_GH") orelse try std.fs.path.join(arena, &.{ home, ".local", "bin", "gh" }),
