@@ -160,10 +160,11 @@ pub fn addCredential(allocator: Allocator, tab: *TabState, random: Random, authe
     // 1.
     if (parameters != .object) return fail(.invalid_argument, "parameters must be a JSON object");
     const p = parameters.object;
-    // 2-3. credentialId.
+    // 2-3. credentialId. The parameters are decoded with `allocator`; what
+    // the credential keeps is copied into the authenticator's own allocator
+    // below (a Browser's heap frees only blocks it issued).
     const credential_id = (try decodeMember(allocator, p, "credentialId")) orelse return fail(.invalid_argument, "credentialId must be a base64url encoded string");
-    var credential_id_owned = true;
-    defer if (credential_id_owned) allocator.free(credential_id);
+    defer allocator.free(credential_id);
     // 4-5. isResidentCredential.
     const is_resident = switch (p.get("isResidentCredential") orelse return fail(.invalid_argument, "isResidentCredential is required")) {
         .bool => |b| b,
@@ -177,7 +178,10 @@ pub fn addCredential(allocator: Allocator, tab: *TabState, random: Random, authe
     if (!try rp_id.isValidDomain(allocator, rp)) return fail(.invalid_argument, "rpId must be a valid RP ID");
     // 8-10. privateKey: an RFC 5958 package with one P-256 ECDSA key.
     const private_bytes = (try decodeMember(allocator, p, "privateKey")) orelse return fail(.invalid_argument, "privateKey must be a base64url encoded string");
-    defer allocator.free(private_bytes);
+    defer {
+        std.crypto.secureZero(u8, private_bytes);
+        allocator.free(private_bytes);
+    }
     const key = keys.PrivateKey.fromPkcs8(private_bytes) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidKey => return fail(.invalid_argument, "privateKey must hold one ECDSA P-256 private key"),
@@ -185,8 +189,7 @@ pub fn addCredential(allocator: Allocator, tab: *TabState, random: Random, authe
     if (key != .es256) return fail(.invalid_argument, "privateKey must hold one ECDSA P-256 private key");
     // 11-12. userHandle.
     var user_handle: ?[]u8 = null;
-    var user_handle_owned = true;
-    defer if (user_handle_owned) if (user_handle) |h| allocator.free(h);
+    defer if (user_handle) |h| allocator.free(h);
     if (p.get("userHandle")) |value| {
         if (value != .string) return fail(.invalid_argument, "userHandle must be a base64url encoded string");
         user_handle = base64url.decode(allocator, value.string) catch |err| switch (err) {
@@ -204,8 +207,7 @@ pub fn addCredential(allocator: Allocator, tab: *TabState, random: Random, authe
     if (is_resident and !va.model.options.has_resident_key) return fail(.invalid_argument, "the authenticator has no resident key support");
     // 16-17. largeBlob, when the authenticator supports the extension.
     var large_blob: ?[]u8 = null;
-    var large_blob_owned = true;
-    defer if (large_blob_owned) if (large_blob) |b| allocator.free(b);
+    defer if (large_blob) |b| allocator.free(b);
     if (va.model.options.has_large_blob) {
         if (p.get("largeBlob")) |value| {
             if (value != .string) return fail(.invalid_argument, "largeBlob must be a base64url encoded string");
@@ -240,42 +242,38 @@ pub fn addCredential(allocator: Allocator, tab: *TabState, random: Random, authe
         .none => null,
         .invalid => return fail(.invalid_argument, "signCount must be an unsigned 32-bit integer or null"),
     };
-    // 26-28, 34-35. The credential, stored in the authenticator.
+    // 26-28, 34-35. The credential, stored in the authenticator: every
+    // byte of it the authenticator's.
     const a = va.model.allocator;
     const credential = try a.create(authenticator.Credential);
     credential.* = .{
-        .id = credential_id,
+        .id = &.{},
         .key = key,
         .rp_id = &.{},
-        .user_handle = user_handle,
+        .user_handle = null,
         .user_name = &.{},
         .user_display_name = &.{},
         .resident = is_resident,
         .sign_count = sign_count,
         .backup_eligible = backup_eligibility,
         .backup_state = backup_state,
-        .large_blob = large_blob,
     };
-    credential_id_owned = false;
-    user_handle_owned = false;
-    large_blob_owned = false;
-    credential.rp_id = a.dupe(u8, rp) catch |err| {
-        credential.deinit(a);
-        return err;
-    };
-    credential.user_name = a.dupe(u8, user_name) catch |err| {
-        credential.deinit(a);
-        return err;
-    };
-    credential.user_display_name = a.dupe(u8, user_display_name) catch |err| {
-        credential.deinit(a);
-        return err;
-    };
-    // The spec's database keeps one credential per ID; storing a second
-    // with an ID it has fails, as Chromium's (RegistrationsMap::emplace).
-    if (!try va.model.store(credential)) return fail(.invalid_argument, "a credential with this credentialId already exists");
-    // 36.
-    return successNull(allocator);
+    fill: {
+        credential.id = a.dupe(u8, credential_id) catch break :fill;
+        credential.rp_id = a.dupe(u8, rp) catch break :fill;
+        if (user_handle) |h| credential.user_handle = a.dupe(u8, h) catch break :fill;
+        credential.user_name = a.dupe(u8, user_name) catch break :fill;
+        credential.user_display_name = a.dupe(u8, user_display_name) catch break :fill;
+        if (large_blob) |b| credential.large_blob = a.dupe(u8, b) catch break :fill;
+        // The spec's database keeps one credential per ID; storing a second
+        // with an ID it has fails, as Chromium's (RegistrationsMap::emplace).
+        // `store` ends the credential when it does not keep it.
+        if (!try va.model.store(credential)) return fail(.invalid_argument, "a credential with this credentialId already exists");
+        // 36.
+        return successNull(allocator);
+    }
+    credential.deinit(a);
+    return error.OutOfMemory;
 }
 
 const SignCount = union(enum) { counter: u32, none, invalid };

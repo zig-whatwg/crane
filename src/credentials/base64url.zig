@@ -38,6 +38,18 @@ pub fn decode(allocator: Allocator, text: []const u8) (Allocator.Error || error{
     return out;
 }
 
+/// The bytes `text` encodes as WebAuthn's Base64url Encoding exactly - no
+/// '=' padding - or `error.Invalid`. The page-facing decodings use it: the
+/// prf extension's evalByCredential keys (10.1.4 authentication step 2, "a
+/// valid base64url encoding"; Blink's validateGetPublicKeyCredentialPRF
+/// Extension decodes them with Base64UnpaddedUrlDecode, and
+/// webauthn/getcredential-prf.https.html wants "Zm9v=" refused).
+/// Caller owns them.
+pub fn decodeUnpadded(allocator: Allocator, text: []const u8) (Allocator.Error || error{Invalid})![]u8 {
+    if (std.mem.indexOfScalar(u8, text, '=') != null) return error.Invalid;
+    return decode(allocator, text);
+}
+
 test "base64url round-trips without padding" {
     const a = std.testing.allocator;
     const cases = [_]struct { bytes: []const u8, text: []const u8 }{
@@ -66,4 +78,14 @@ test "base64url decoding takes padding, refuses the standard alphabet and junk" 
     try std.testing.expectError(error.Invalid, decode(a, "Z"));
     try std.testing.expectError(error.Invalid, decode(a, "Zm9v!"));
     try std.testing.expectError(error.Invalid, decode(a, "Z==="));
+}
+
+test "decodeUnpadded refuses padding that decode takes" {
+    const a = std.testing.allocator;
+    const plain = try decodeUnpadded(a, "Zm9v");
+    defer a.free(plain);
+    try std.testing.expectEqualStrings("foo", plain);
+    try std.testing.expectError(error.Invalid, decodeUnpadded(a, "Zm9v="));
+    try std.testing.expectError(error.Invalid, decodeUnpadded(a, "Zg=="));
+    try std.testing.expectError(error.Invalid, decodeUnpadded(a, "not valid base64url"));
 }

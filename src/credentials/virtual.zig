@@ -238,9 +238,12 @@ pub const TabState = struct {
         env.random.fill(&bytes);
         formatUuid(bytes, &va.id);
         try env.authenticators.append(self.allocator, va);
-        var i: usize = 0;
-        while (i < self.waiters.items.len) : (i += 1) {
-            const w = self.waiters.items[i];
+        // A waiter can settle and leave the list as it hears: tell the ones
+        // waiting now, from a copy.
+        const waiting = try self.allocator.dupe(Waiter, self.waiters.items);
+        defer self.allocator.free(waiting);
+        for (waiting) |w| {
+            if (!self.isWaiting(w.context)) continue;
             w.became_available(w.context, va);
         }
         return va;
@@ -256,6 +259,11 @@ pub const TabState = struct {
             va.destroy(self.allocator);
             return true;
         }
+        return false;
+    }
+
+    fn isWaiting(self: *const TabState, context: *anyopaque) bool {
+        for (self.waiters.items) |w| if (w.context == context) return true;
         return false;
     }
 

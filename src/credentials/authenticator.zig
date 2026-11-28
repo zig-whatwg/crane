@@ -173,6 +173,12 @@ pub const Salts = struct {
     second: ?[32]u8 = null,
 };
 
+/// One credential's PRF salts (GetAssertionExtensions).
+pub const CredentialSalts = struct {
+    id: []const u8,
+    salts: Salts,
+};
+
 pub const MakeCredentialExtensions = struct {
     /// CTAP 2.1 12.5 hmac-secret: the credential gets its CredRandom.
     hmac_secret: bool = false,
@@ -216,6 +222,10 @@ pub const MakeCredentialOutput = struct {
     credential: *Credential,
     /// Unsigned and client-relevant extension results.
     hmac_secret_output: ?[]u8 = null,
+    /// The "hmac-secret" authenticator extension output (true when the
+    /// credential got its CredRandom; WebAuthn 10.1.4 registration step
+    /// 3.3 reads it as prf's `enabled`).
+    hmac_secret: bool = false,
     cred_blob_stored: ?bool = null,
     large_blob_supported: bool = false,
     rk: bool = false,
@@ -239,6 +249,11 @@ pub const MakeCredentialResult = union(enum) {
 pub const GetAssertionExtensions = struct {
     /// CTAP 2.1 12.5 hmac-secret salts.
     hmac_secret: ?Salts = null,
+    /// Salts for particular credentials, used in place of `hmac_secret`
+    /// when the selected credential is listed (WebAuthn 10.1.4
+    /// authentication step 4.1: evalByCredential's entry for "the
+    /// credential ID that will be returned").
+    hmac_secret_by_credential: []const CredentialSalts = &.{},
     /// CTAP 2.1 12.2 getCredBlob.
     get_cred_blob: bool = false,
 };
@@ -263,6 +278,10 @@ pub const GetAssertionOutput = struct {
     user_handle: ?[]u8,
     credential: *Credential,
     hmac_secret_output: ?[]u8 = null,
+    /// CTAP 2.1 12.2 getCredBlob: the credential's blob (empty when it has
+    /// none), when asked of an authenticator that supports credBlob - the
+    /// value the authenticator data's "credBlob" output carries.
+    cred_blob: ?[]u8 = null,
 
     pub fn deinit(self: *GetAssertionOutput, allocator: Allocator) void {
         allocator.free(self.credential_id);
@@ -270,6 +289,7 @@ pub const GetAssertionOutput = struct {
         allocator.free(self.signature);
         if (self.user_handle) |h| allocator.free(h);
         if (self.hmac_secret_output) |o| allocator.free(o);
+        if (self.cred_blob) |b| allocator.free(b);
     }
 };
 
@@ -477,6 +497,7 @@ pub const Authenticator = struct {
         var hmac_output: ?[]u8 = null;
         errdefer if (hmac_output) |o| self.allocator.free(o);
         var cred_blob_stored: ?bool = null;
+        var hmac_secret = false;
         if (self.options.protocol == .ctap2) {
             if (self.options.has_cred_blob) {
                 if (input.extensions.cred_blob) |blob| {
@@ -492,6 +513,7 @@ pub const Authenticator = struct {
                 random.fill(std.mem.asBytes(&r));
                 credential.cred_random = r;
                 try ext.putTextKey("hmac-secret", "\xf5");
+                hmac_secret = true;
                 if (input.extensions.hmac_secret_mc) |salts| {
                     if (self.options.has_hmac_secret_mc or self.options.has_prf) {
                         hmac_output = try hmacSecretOutput(self.allocator, r, input.require_user_verification, salts);
@@ -573,6 +595,7 @@ pub const Authenticator = struct {
             .algorithm = chosen.cose(),
             .credential = credential,
             .hmac_secret_output = hmac_output,
+            .hmac_secret = hmac_secret,
             .cred_blob_stored = cred_blob_stored,
             .large_blob_supported = large_blob_supported,
             .rk = credential.resident,
@@ -749,14 +772,21 @@ pub const Authenticator = struct {
         defer ext.deinit();
         var hmac_output: ?[]u8 = null;
         errdefer if (hmac_output) |o| a.free(o);
+        var cred_blob: ?[]u8 = null;
+        errdefer if (cred_blob) |b| a.free(b);
         if (self.options.protocol == .ctap2) {
             if (self.options.has_cred_blob and input.extensions.get_cred_blob) {
                 var buf: std.ArrayListUnmanaged(u8) = .empty;
                 defer buf.deinit(a);
                 try (cbor.Writer{ .allocator = a, .out = &buf }).bytes(selected.cred_blob orelse "");
                 try ext.putTextKey("credBlob", buf.items);
+                cred_blob = try a.dupe(u8, selected.cred_blob orelse "");
             }
-            if (input.extensions.hmac_secret) |salts| {
+            var chosen_salts = input.extensions.hmac_secret;
+            for (input.extensions.hmac_secret_by_credential) |entry| {
+                if (std.mem.eql(u8, entry.id, selected.id)) chosen_salts = entry.salts;
+            }
+            if (chosen_salts) |salts| {
                 if (self.options.hmacSecret()) {
                     if (selected.cred_random) |r| {
                         hmac_output = try hmacSecretOutput(a, r, input.require_user_verification, salts);
@@ -804,7 +834,26 @@ pub const Authenticator = struct {
             .user_handle = user_handle,
             .credential = selected,
             .hmac_secret_output = hmac_output,
+            .cred_blob = cred_blob,
         } };
+    }
+
+    /// Whether `credential` can hold a large blob (CTAP 2.1 6.10
+    /// authenticatorLargeBlobs, which WebAuthn 10.1.5 uses): a CTAP2
+    /// authenticator with large blob storage keeps them for discoverable
+    /// credentials only (Chromium's webauthn_handler.cc AddCredential
+    /// refuses a large blob on a non-resident credential,
+    /// kRequiresResidentKey).
+    pub fn largeBlobSupported(self: *const Authenticator, credential: *const Credential) bool {
+        return self.options.protocol == .ctap2 and self.options.has_large_blob and credential.resident;
+    }
+
+    /// Stores `blob` as `credential`'s large blob, replacing any earlier one
+    /// (the caller checked largeBlobSupported).
+    pub fn setLargeBlob(self: *Authenticator, credential: *Credential, blob: []const u8) Allocator.Error!void {
+        const copy = try self.allocator.dupe(u8, blob);
+        if (credential.large_blob) |old| self.allocator.free(old);
+        credential.large_blob = copy;
     }
 
     /// 6.3.5 silentCredentialDiscovery: the discoverable credentials scoped
@@ -1252,4 +1301,132 @@ test "credentials are kept in ID order and removed by ID" {
     try std.testing.expect(auth.remove("\x02"));
     try std.testing.expect(!auth.remove("\x02"));
     try std.testing.expectEqual(@as(usize, 2), auth.credentials.items.len);
+}
+
+test "getCredBlob returns the stored blob, or an empty one, and large blobs are kept per discoverable credential" {
+    const a = std.testing.allocator;
+    var stream: TestRandom = .{ .seed = 9 };
+    var auth = testAuthenticator(.{ .protocol = .ctap2, .ctap2_version = .ctap2_1, .has_resident_key = true, .has_cred_blob = true, .has_large_blob = true });
+    defer auth.deinit();
+    const base: MakeCredentialInput = .{
+        .client_data_hash = hashOf("create"),
+        .rp_id = "web-platform.test",
+        .user_id = "user-1",
+        .require_resident_key = true,
+        .require_user_verification = false,
+        .algorithms = &.{-7},
+    };
+    var with_blob_input = base;
+    with_blob_input.extensions = .{ .cred_blob = "sixteen bytes!!!", .large_blob_key = true };
+    var with_blob = switch (try auth.makeCredential(stream.random(), with_blob_input)) {
+        .ok => |o| o,
+        else => return error.TestUnexpectedResult,
+    };
+    defer with_blob.deinit(a);
+    try std.testing.expectEqual(@as(?bool, true), with_blob.cred_blob_stored);
+    try std.testing.expect(with_blob.large_blob_supported);
+
+    var got = switch (try auth.getAssertion(.{
+        .rp_id = "web-platform.test",
+        .client_data_hash = hashOf("get"),
+        .allow = &.{.{ .id = with_blob.credential_id }},
+        .require_user_verification = false,
+        .extensions = .{ .get_cred_blob = true },
+    })) {
+        .ok => |o| o,
+        else => return error.TestUnexpectedResult,
+    };
+    defer got.deinit(a);
+    try std.testing.expectEqualSlices(u8, "sixteen bytes!!!", got.cred_blob.?);
+
+    // Large blobs: none yet; one written is read back; a non-discoverable
+    // credential cannot hold one.
+    const credential = auth.lookup(with_blob.credential_id).?;
+    try std.testing.expect(auth.largeBlobSupported(credential));
+    try std.testing.expect(credential.large_blob == null);
+    try auth.setLargeBlob(credential, "a certificate");
+    try auth.setLargeBlob(credential, "a newer certificate");
+    try std.testing.expectEqualSlices(u8, "a newer certificate", credential.large_blob.?);
+
+    var plain_input = base;
+    plain_input.require_resident_key = false;
+    plain_input.user_id = "user-2";
+    var plain = switch (try auth.makeCredential(stream.random(), plain_input)) {
+        .ok => |o| o,
+        else => return error.TestUnexpectedResult,
+    };
+    defer plain.deinit(a);
+    try std.testing.expect(!auth.largeBlobSupported(auth.lookup(plain.credential_id).?));
+    var no_blob = switch (try auth.getAssertion(.{
+        .rp_id = "web-platform.test",
+        .client_data_hash = hashOf("get"),
+        .allow = &.{.{ .id = plain.credential_id }},
+        .require_user_verification = false,
+        .extensions = .{ .get_cred_blob = true },
+    })) {
+        .ok => |o| o,
+        else => return error.TestUnexpectedResult,
+    };
+    defer no_blob.deinit(a);
+    try std.testing.expectEqualSlices(u8, "", no_blob.cred_blob.?);
+}
+
+test "hmac-secret: enabled at creation, evaluated there with salts, and per credential at assertion" {
+    const a = std.testing.allocator;
+    var stream: TestRandom = .{ .seed = 10 };
+    var auth = testAuthenticator(.{ .protocol = .ctap2, .ctap2_version = .ctap2_1, .has_prf = true });
+    defer auth.deinit();
+    const one: Salts = .{ .first = @splat(1) };
+    const two: Salts = .{ .first = @splat(1), .second = @splat(2) };
+    var made = switch (try auth.makeCredential(stream.random(), .{
+        .client_data_hash = hashOf("create"),
+        .rp_id = "web-platform.test",
+        .user_id = "user-1",
+        .require_resident_key = false,
+        .require_user_verification = false,
+        .algorithms = &.{-7},
+        .extensions = .{ .hmac_secret = true, .hmac_secret_mc = two },
+    })) {
+        .ok => |o| o,
+        else => return error.TestUnexpectedResult,
+    };
+    defer made.deinit(a);
+    try std.testing.expect(made.hmac_secret);
+    try std.testing.expectEqual(@as(usize, 64), made.hmac_secret_output.?.len);
+
+    const assert_with = struct {
+        fn run(au: *Authenticator, id: []const u8, ext: GetAssertionExtensions) ![]u8 {
+            var got = switch (try au.getAssertion(.{
+                .rp_id = "web-platform.test",
+                .client_data_hash = hashOf("get"),
+                .allow = &.{.{ .id = id }},
+                .require_user_verification = false,
+                .extensions = ext,
+            })) {
+                .ok => |o| o,
+                else => return error.TestUnexpectedResult,
+            };
+            defer got.deinit(std.testing.allocator);
+            return std.testing.allocator.dupe(u8, got.hmac_secret_output.?);
+        }
+    }.run;
+    const by_eval = try assert_with(&auth, made.credential_id, .{ .hmac_secret = one });
+    defer a.free(by_eval);
+    try std.testing.expectEqual(@as(usize, 32), by_eval.len);
+    // The same salt evaluates the same at creation and at assertion.
+    try std.testing.expectEqualSlices(u8, made.hmac_secret_output.?[0..32], by_eval);
+    // An entry for the selected credential wins over eval.
+    const by_credential = try assert_with(&auth, made.credential_id, .{
+        .hmac_secret = one,
+        .hmac_secret_by_credential = &.{.{ .id = made.credential_id, .salts = .{ .first = @splat(3) } }},
+    });
+    defer a.free(by_credential);
+    try std.testing.expect(!std.mem.eql(u8, by_eval, by_credential));
+    // An entry for another credential does not.
+    const other = try assert_with(&auth, made.credential_id, .{
+        .hmac_secret = one,
+        .hmac_secret_by_credential = &.{.{ .id = "another", .salts = .{ .first = @splat(3) } }},
+    });
+    defer a.free(other);
+    try std.testing.expectEqualSlices(u8, by_eval, other);
 }
