@@ -71,6 +71,17 @@ pub const Implementation = struct {
     /// `scope` has in its registration map (the WPT runner's question: a
     /// file that leaves one gets a fresh Browser after it).
     registration_count: *const fn (scope: *runtime.BrowserScope) usize,
+    /// "Terminate Service Worker" for every service worker the Browser whose
+    /// scope is `scope` is starting or running; how many. TEST HARNESS
+    /// ONLY: the WPT runner's bug-finding settle (tests/wpt_runner/
+    /// wpt_browser.zig settleForHandleGate) ends a closed page's service
+    /// workers before it reads V8's live handles, as Chromium's web-test
+    /// harness - test-only code too - stops every starting or running
+    /// version before its leak detector counts (content/web_test/browser/
+    /// web_test_control_host.cc OnTestFinished ->
+    /// ServiceWorkerContext::ClearAllServiceWorkersForTest). No production
+    /// step calls it.
+    terminate_running: *const fn (scope: *runtime.BrowserScope) usize,
     /// The browsing context of `realm`'s document was focused at `at_ns` (the
     /// platform's monotonic clock, nanoseconds), as html.focus's focus update
     /// steps report it: Clients' matchAll() order (Service Workers 4.3.4
@@ -129,6 +140,15 @@ pub fn registrationCount(scope: *runtime.BrowserScope) usize {
     return impl.registration_count(scope);
 }
 
+/// "Terminate Service Worker" for every service worker the Browser whose
+/// scope is `scope` is starting or running (Implementation.terminate_running:
+/// the WPT runner's bug-finding settle, test harness only); how many - 0
+/// with nothing installed.
+pub fn terminateRunning(scope: *runtime.BrowserScope) usize {
+    const impl = implementation.get() orelse return 0;
+    return impl.terminate_running(scope);
+}
+
 /// The route `global`'s requests take, while a service worker controls it.
 pub fn routeForGlobal(global: *runtime.Instance) ?fetch.internal.ServiceWorkerRoute {
     const impl = implementation.get() orelse return null;
@@ -161,4 +181,5 @@ test "with nothing installed, no client is reserved and no request is routed" {
     var scope = runtime.BrowserScope.init(std.testing.allocator);
     defer scope.deinit();
     try std.testing.expectEqual(@as(usize, 0), registrationCount(&scope));
+    try std.testing.expectEqual(@as(usize, 0), terminateRunning(&scope));
 }

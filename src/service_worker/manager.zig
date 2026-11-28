@@ -3478,6 +3478,12 @@ pub const Manager = struct {
     fn terminateWorker(ctx: *anyopaque, worker: *registry_mod.Worker) void {
         const self = ofCtx(ctx);
         const entry = self.findRunning(worker.id) orelse return;
+        terminateEntry(entry);
+    }
+
+    /// Terminate Service Worker for the worker `entry` runs, locked: on its
+    /// thread when it has one, or once its thread exists.
+    fn terminateEntry(entry: *Running) void {
         const started = entry.started orelse {
             entry.terminate_requested = true;
             return;
@@ -3486,6 +3492,35 @@ pub const Manager = struct {
         // tasks discarded, the running script aborted - "terminate a worker"
         // on its thread. Its end comes back as reportEnded.
         if (started.link) |link| _ = link.terminate();
+    }
+
+    /// "Terminate Service Worker" for every service worker the manager is
+    /// starting or running (Service Workers 2.1.1: "A user agent may
+    /// terminate service workers at any time it has no event to handle" -
+    /// the idle timeout's step, `IdleCheck.fire`, taken now); how many. Each
+    /// end comes back as `reportEnded`, as at the idle timeout. Nothing is
+    /// unregistered: a registration's next event starts its worker again
+    /// (Run Service Worker).
+    ///
+    /// TEST HARNESS ONLY - the WPT runner's bug-finding settle (tests/
+    /// wpt_runner/wpt_browser.zig settleForHandleGate, through
+    /// dom.service_worker_clients.terminateRunning) ends a closed page's
+    /// service workers before it reads V8's live handles, as Chromium's
+    /// web-test harness, test-only code too, does before its leak detector
+    /// counts: content/web_test/browser/web_test_control_host.cc
+    /// OnTestFinished -> ServiceWorkerContext::ClearAllServiceWorkersForTest
+    /// -> content/browser/service_worker/service_worker_context_core.cc
+    /// ClearAllServiceWorkersHelper::DidGetAllRegistrations: StopWorker on
+    /// every live version that is kStarting or kRunning (chromium/src
+    /// 1fc0d8a8496083c28bf3116fba4600c14226591d). That harness also
+    /// unregisters every registration; the runner does not, since it ends its
+    /// Browser after any file that left one (journal.Status.restartsBrowser).
+    /// No production step calls it.
+    pub fn terminateRunning(self: *Manager) usize {
+        self.lock();
+        defer self.unlock();
+        for (self.running.items) |*entry| terminateEntry(entry);
+        return self.running.items.len;
     }
 
     fn dispatchLifecycle(ctx: *anyopaque, worker: *registry_mod.Worker, event: LifecycleEvent, op: u64) void {

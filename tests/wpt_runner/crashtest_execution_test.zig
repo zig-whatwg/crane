@@ -416,7 +416,12 @@ test "settleForHandleGate: a shared worker in its extended lifetime is closed be
     allocator.free(started);
     try waitForScript(wb, "globalThis.state === 'pong:ping'");
 
+    const shared = wb.browser.scope.existing(@import("html_full").worker_host.SharedWorkerManager) orelse return error.NoSharedWorkers;
     const settle = wb.settleForHandleGate(null);
     try testing.expect(!settle.pending_work);
     try testing.expect(settle.settled);
+    // The orphan's timer was cleared and its record freed with it (the
+    // test's allocator reports a record left behind as a leak).
+    try testing.expectEqual(@as(usize, 0), shared.orphan_timers.items.len);
+    try testing.expectEqual(@as(usize, 0), shared.entries.items.len);
 }

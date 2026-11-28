@@ -1190,7 +1190,7 @@ pub fn executeTests(
                 if (!settle.settled) {
                     var unsettled_buf: [1024]u8 = undefined;
                     var unsettled: std.Io.Writer = .fixed(&unsettled_buf);
-                    handle_gate.writeUnsettled(&unsettled, test_file.path, settle.pending_work, settle.extra_agents, settle.rounds) catch {};
+                    handle_gate.writeUnsettled(&unsettled, test_file.path, settle.pending_work, settle.extra_agents, settle.rounds, settle.kept_pages) catch {};
                     print("{s}\n", .{unsettled.buffered()});
                 }
                 // One line per OK file, written as it ends: a runner process
@@ -1202,7 +1202,7 @@ pub fn executeTests(
                     const check = handle_baseline.check(test_file.path, handle_before.?, after.?);
                     handle_tally.record(check);
                     if (check.leaked) {
-                        handle_gate.writeDiagnostic(&line, test_file.path, check) catch {};
+                        handle_gate.writeDiagnostic(&line, test_file.path, check, settle.kept_pages) catch {};
                         print("warning(handle): {s}\n", .{line.buffered()});
                     } else {
                         handle_gate.writeChecked(&line, test_file.path) catch {};

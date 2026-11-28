@@ -79,6 +79,9 @@ pub const SharedWorkerManager = struct {
     /// link's terminate or a post.
     mutex: std.Io.Mutex = .init,
     entries: std.ArrayListUnmanaged(*Entry) = .empty,
+    /// The armed timers of extended lifetimes (`OrphanTimer`), under
+    /// `mutex`: what `closeOrphansNow` clears.
+    orphan_timers: std.ArrayListUnmanaged(OrphanTimer) = .empty,
 
     /// What a SharedWorker constructor's steps match a worker against.
     /// Every slice BORROWED.
@@ -107,6 +110,23 @@ pub const SharedWorkerManager = struct {
         /// A reference, the caller's to release.
         link: *WorkerLink,
         epoch: u64,
+    };
+
+    /// The timer an extended lifetime's owner set armed on its loop (the
+    /// worker host's ExtendedOrphan), noted here (`noteOrphanTimer`) so the
+    /// worker can be closed before it fires (`closeOrphansNow`).
+    pub const OrphanTimer = struct {
+        /// The worker's link, BORROWED: the timer's record holds a
+        /// reference until it is freed.
+        link: *WorkerLink,
+        /// The loop the timer is armed on (the ending owner realm's: its
+        /// Browser's window loop), and its id there.
+        timer: runtime.TimerInterface,
+        id: runtime.TimerId,
+        /// The timer's record, which clearing the timer hands back: `free`
+        /// frees it and releases its link reference.
+        record: *anyopaque,
+        free: *const fn (record: ?*anyopaque) void,
     };
 
     /// One SharedWorkerGlobalScope the manager knows.
@@ -190,6 +210,8 @@ pub const SharedWorkerManager = struct {
     pub fn deinit(self: *SharedWorkerManager) void {
         for (self.entries.items) |entry| self.destroyEntry(entry);
         self.entries.deinit(self.allocator);
+        // Each timer's record was dropped with its loop, which forgot it.
+        self.orphan_timers.deinit(self.allocator);
     }
 
     /// The manager of the Browser `realm` belongs to; null for a realm with
@@ -549,6 +571,83 @@ pub const SharedWorkerManager = struct {
         }
         _ = entry.link.requestClose();
         return .{ .doomed = realms };
+    }
+
+    /// Note the timer an extended lifetime armed for its orphan (the worker
+    /// host's ExtendedOrphan.arm), for `closeOrphansNow`. Unnoted when there
+    /// is no memory for it: the timer then simply fires.
+    pub fn noteOrphanTimer(self: *SharedWorkerManager, timer: OrphanTimer) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        self.orphan_timers.append(self.allocator, timer) catch {};
+    }
+
+    /// The timer whose record is `record` fired, or was dropped with its
+    /// loop: no longer armed.
+    pub fn forgetOrphanTimer(self: *SharedWorkerManager, record: *const anyopaque) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        for (self.orphan_timers.items, 0..) |timer, index| {
+            if (timer.record != record) continue;
+            _ = self.orphan_timers.swapRemove(index);
+            return;
+        }
+    }
+
+    /// Close every worker whose owner set is empty now - one in its
+    /// extended lifetime too, before its timer fires, which is cleared (its
+    /// record freed) - and say how many. Its epoch moves on, so nothing
+    /// armed for the emptying that made it an orphan closes it again.
+    ///
+    /// TEST HARNESS ONLY - the WPT runner's bug-finding settle (tests/
+    /// wpt_runner/wpt_browser.zig settleForHandleGate) ends a closed page's
+    /// shared workers before it reads V8's live handles, as Chromium's
+    /// web-test harness, test-only code too, terminates every shared worker
+    /// before its leak detector counts: content/web_test/browser/
+    /// web_test_control_host.cc OnTestFinished -> TerminateAllSharedWorkers
+    /// (content/test/storage_partition_test_helpers.cc) ->
+    /// TestSharedWorkerServiceImpl::TerminateAllWorkers (chromium/src
+    /// 1fc0d8a8496083c28bf3116fba4600c14226591d). At that point every
+    /// shared worker of the Browser is an orphan: its page is gone. No
+    /// production step calls it.
+    pub fn closeOrphansNow(self: *SharedWorkerManager) usize {
+        var closing: std.ArrayListUnmanaged(*WorkerLink) = .empty;
+        defer closing.deinit(self.allocator);
+        var timers: std.ArrayListUnmanaged(OrphanTimer) = .empty;
+        defer timers.deinit(self.allocator);
+        {
+            std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+            defer std.Io.Threaded.mutexUnlock(&self.mutex);
+            closing.ensureTotalCapacity(self.allocator, self.entries.items.len) catch return 0;
+            timers.ensureTotalCapacity(self.allocator, self.orphan_timers.items.len) catch return 0;
+            for (self.entries.items) |entry| {
+                if (entry.owners.items.len != 0) continue;
+                entry.orphan_epoch +%= 1;
+                closing.appendAssumeCapacity(entry.link.retain());
+            }
+            var index: usize = 0;
+            while (index < self.orphan_timers.items.len) {
+                const timer = self.orphan_timers.items[index];
+                const closes = for (closing.items) |link| {
+                    if (link == timer.link) break true;
+                } else false;
+                if (!closes) {
+                    index += 1;
+                    continue;
+                }
+                timers.appendAssumeCapacity(self.orphan_timers.swapRemove(index));
+            }
+        }
+        // Outside the lock: clearing hands each record back, and its free
+        // releases a link reference.
+        for (timers.items) |timer| {
+            if (timer.timer.clearTimeout(timer.id)) timer.free(timer.record);
+        }
+        for (closing.items) |link| {
+            _ = link.terminate();
+            link.release();
+        }
+        return closing.items.len;
     }
 
     /// The extended lifetime shared worker timeout has passed since the owner

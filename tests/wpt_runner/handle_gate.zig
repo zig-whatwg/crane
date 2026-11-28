@@ -280,10 +280,12 @@ fn fail(diag: *ParseDiagnostic, line: usize, reason: []const u8) ParseError {
 }
 
 /// Format a clear, machine-scannable diagnostic line for a file whose handle
-/// delta exceeded its baseline.
-pub fn writeDiagnostic(w: *std.Io.Writer, path: []const u8, result: CheckResult) std.Io.Writer.Error!void {
+/// delta exceeded its baseline. `kept_pages`: the pages the back/forward
+/// cache kept at the reading (wpt_browser.zig Settle.kept_pages), last on
+/// the line so the deltas parse as before.
+pub fn writeDiagnostic(w: *std.Io.Writer, path: []const u8, result: CheckResult, kept_pages: usize) std.Io.Writer.Error!void {
     try w.print(
-        "handle leak: {s}: live_object_globals {s}{d} (max {d}), wrapper_cache_entries {s}{d} (max {d}), global_handle_bytes {s}{d}, node_wrappers {s}{d}",
+        "handle leak: {s}: live_object_globals {s}{d} (max {d}), wrapper_cache_entries {s}{d} (max {d}), global_handle_bytes {s}{d}, node_wrappers {s}{d}, bfcache pages {d}",
         .{
             path,
             signPrefix(result.delta.object_globals),
@@ -296,6 +298,7 @@ pub fn writeDiagnostic(w: *std.Io.Writer, path: []const u8, result: CheckResult)
             result.delta.global_handle_bytes,
             signPrefix(result.delta.node_wrappers),
             result.delta.node_wrappers,
+            kept_pages,
         },
     );
 }
@@ -371,8 +374,9 @@ pub const unread_line_marker = "handle unread: ";
 /// check line follows as usual): `handle unsettled: <path>: <why>`.
 pub const unsettled_line_marker = "handle unsettled: ";
 
-pub fn writeUnsettled(w: *std.Io.Writer, path: []const u8, pending_work: bool, extra_agents: u64, rounds: usize) std.Io.Writer.Error!void {
-    try w.print(unsettled_line_marker ++ "{s}: after {d} rounds the event loop {s} pending work and {d} agent(s) beyond the clean reading are alive", .{ path, rounds, if (pending_work) "has" else "has no", extra_agents });
+/// `kept_pages`: as for `writeDiagnostic`.
+pub fn writeUnsettled(w: *std.Io.Writer, path: []const u8, pending_work: bool, extra_agents: u64, rounds: usize, kept_pages: usize) std.Io.Writer.Error!void {
+    try w.print(unsettled_line_marker ++ "{s}: after {d} rounds the event loop {s} pending work and {d} agent(s) beyond the clean reading are alive; the back/forward cache keeps {d} page(s)", .{ path, rounds, if (pending_work) "has" else "has no", extra_agents, kept_pages });
 }
 
 /// The file an unsettled line names, or null.
@@ -566,11 +570,31 @@ test "writeDiagnostic emits a clear handle leak line" {
     try testing.expect(res.leaked);
     var buf: [512]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
-    try writeDiagnostic(&w, "service-workers/router.html", res);
+    try writeDiagnostic(&w, "service-workers/router.html", res, 0);
     try testing.expectEqualStrings(
-        "handle leak: service-workers/router.html: live_object_globals +5 (max 0), wrapper_cache_entries +2 (max 0), global_handle_bytes +40, node_wrappers 0",
+        "handle leak: service-workers/router.html: live_object_globals +5 (max 0), wrapper_cache_entries +2 (max 0), global_handle_bytes +40, node_wrappers 0, bfcache pages 0",
         w.buffered(),
     );
+}
+
+test "the settle's kept back/forward cache pages are on the leak and unsettled lines, and the lines still parse" {
+    var base = Baseline.empty(testing.allocator);
+    defer base.deinit();
+    var buf: [512]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    try writeDiagnostic(&w, "html/a.html", base.check("html/a.html", .{}, .{ .live_object_globals = 2, .wrapper_cache_entries = 9 }), 3);
+    try testing.expect(std.mem.endsWith(u8, w.buffered(), ", bfcache pages 3"));
+    const l = parseLeakLine(w.buffered()).?;
+    try testing.expectEqualStrings("html/a.html", l.path);
+    try testing.expectEqual(@as(i64, 2), l.delta.object_globals);
+    try testing.expectEqual(@as(i64, 9), l.delta.wrapper_cache_entries);
+    w = .fixed(&buf);
+    try writeUnsettled(&w, "html/b.html", false, 1, 80, 2);
+    try testing.expectEqualStrings(
+        "handle unsettled: html/b.html: after 80 rounds the event loop has no pending work and 1 agent(s) beyond the clean reading are alive; the back/forward cache keeps 2 page(s)",
+        w.buffered(),
+    );
+    try testing.expectEqualStrings("html/b.html", unsettledPath(w.buffered()).?);
 }
 
 test "checked-in tools/wpt_handle_leaks_baseline.txt exists and parses cleanly" {
@@ -649,10 +673,10 @@ test "each OK file's check line round-trips its path: clean, unread, or a leak" 
     var base = Baseline.empty(testing.allocator);
     defer base.deinit();
     w = .fixed(&buf);
-    try writeDiagnostic(&w, "dom/nodes/c.html", base.check("dom/nodes/c.html", .{}, .{ .live_object_globals = 1 }));
+    try writeDiagnostic(&w, "dom/nodes/c.html", base.check("dom/nodes/c.html", .{}, .{ .live_object_globals = 1 }), 0);
     try testing.expectEqualStrings("dom/nodes/c.html", leakPath(w.buffered()).?);
     w = .fixed(&buf);
-    try writeUnsettled(&w, "dom/nodes/d.any.worker.html", true, 1, 80);
+    try writeUnsettled(&w, "dom/nodes/d.any.worker.html", true, 1, 80, 0);
     try testing.expectEqualStrings("dom/nodes/d.any.worker.html", unsettledPath(w.buffered()).?);
     try testing.expect(checkedPath(w.buffered()) == null);
     // The run's summary is none of them.
@@ -667,13 +691,13 @@ test "a leak line's path and deltas parse back from writeDiagnostic's text" {
     defer base.deinit();
     var buf: [512]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
-    try writeDiagnostic(&w, "html/bfcache/a.html", base.check("html/bfcache/a.html", .{ .live_object_globals = 10, .wrapper_cache_entries = 100 }, .{ .live_object_globals = 12, .wrapper_cache_entries = 186 }));
+    try writeDiagnostic(&w, "html/bfcache/a.html", base.check("html/bfcache/a.html", .{ .live_object_globals = 10, .wrapper_cache_entries = 100 }, .{ .live_object_globals = 12, .wrapper_cache_entries = 186 }), 0);
     const l = parseLeakLine(w.buffered()).?;
     try testing.expectEqualStrings("html/bfcache/a.html", l.path);
     try testing.expectEqual(@as(i64, 2), l.delta.object_globals);
     try testing.expectEqual(@as(i64, 86), l.delta.wrapper_cache_entries);
     w = .fixed(&buf);
-    try writeDiagnostic(&w, "dom/b.html", base.check("dom/b.html", .{ .wrapper_cache_entries = 5 }, .{ .live_object_globals = 1 }));
+    try writeDiagnostic(&w, "dom/b.html", base.check("dom/b.html", .{ .wrapper_cache_entries = 5 }, .{ .live_object_globals = 1 }), 0);
     const m = parseLeakLine(w.buffered()).?;
     try testing.expectEqual(@as(i64, 1), m.delta.object_globals);
     try testing.expectEqual(@as(i64, -5), m.delta.wrapper_cache_entries);

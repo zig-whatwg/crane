@@ -50,6 +50,9 @@ const clock = @import("clock");
 const engine = @import("engine");
 const runtime = @import("runtime");
 const dom = @import("dom");
+/// The shared workers' manager (html.worker_host.SharedWorkerManager), for
+/// the settle.
+const html = @import("html_full");
 const interfaces = @import("interfaces");
 const script_deadline = @import("script_deadline.zig");
 
@@ -200,6 +203,11 @@ pub const WptBrowser = struct {
         pending_work: bool,
         /// Live agents beyond `target_agents` when it ended (0 when settled).
         extra_agents: u64,
+        /// The pages the back/forward cache keeps at the reading - 0 so far
+        /// in every reading (lane hsettle1's probe, 2026-11-28: the settle's
+        /// close of the file's popups and its navigation evict them all), so
+        /// a later path that keeps one shows on the file's line.
+        kept_pages: usize = 0,
     };
 
     /// The bound: rounds of one event-loop turn of at most 25 ms each.
@@ -219,10 +227,35 @@ pub const WptBrowser = struct {
     /// Lane gate2: the earlier settle (about:blank + 2 GCs, no turn of the
     /// loop) read a page whose worker was still ending as a +1 leak - 515 of
     /// 631 handle-leak lines of a FULL bug-finding run were .any.js files.
+    ///
+    /// Before the loop, the closed page's workers that outlive it by design
+    /// are ended, as Chromium's web-test harness ends a test's workers
+    /// before its leak detector counts (content/web_test/browser/
+    /// web_test_control_host.cc OnTestFinished, chromium/src
+    /// 1fc0d8a8496083c28bf3116fba4600c14226591d; Blink's own detector,
+    /// third_party/blink/renderer/controller/blink_leak_detector.cc
+    /// PerformLeakDetection, refuses to count while any worker thread runs):
+    /// - its service workers, which live on for their idle timeout (30 s):
+    ///   "Terminate Service Worker" for every one the Browser is starting or
+    ///   running (dom.service_worker_clients.terminateRunning; the harness's
+    ///   ClearAllServiceWorkersForTest -> StopWorker), their registrations
+    ///   kept - the runner ends its Browser after a file that left one;
+    /// - its shared workers in their extended lifetime (10 s): closed now,
+    ///   their timers cleared (SharedWorkerManager.closeOrphansNow; the
+    ///   harness's TerminateAllSharedWorkers).
+    /// The back/forward cache needs no flush (the harness's
+    /// BackForwardCache::Flush): closeOldWindows' closes evict their
+    /// popups' pages, Browser.navigate evicts every page before it unloads
+    /// the file's, and the host's own page is never kept - lane hsettle1's
+    /// probe read 0 kept pages at every reading. `kept_pages` says so per
+    /// file. Bug-finding run only: the runner calls this under
+    /// `comptime !wpt_options.production`.
     pub fn settleForHandleGate(self: *WptBrowser, target_agents: ?u64) Settle {
         var out: Settle = .{ .settled = false, .rounds = 0, .pending_work = false, .extra_agents = 0 };
         self.closeOldWindows();
         self.browser.navigateWithOptions("about:blank", .window, .{ .skip_load = true }) catch return out;
+        _ = dom.service_worker_clients.terminateRunning(self.browser.scope);
+        if (self.browser.scope.existing(html.worker_host.SharedWorkerManager)) |shared| _ = shared.closeOrphansNow();
         const page = self.browser.current_context orelse return out;
         const window = page.window_instance orelse return out;
         const agent = window.ctx.agent orelse return out;
@@ -245,6 +278,8 @@ pub const WptBrowser = struct {
             engine.requestGarbageCollection(agent);
             self.browser.agent_host.deferred_teardown.drainAll();
         }
+        // Every page the cache holds, those whose eviction is queued too.
+        if (self.browser.scope.existing(browser_mod.back_forward_cache.BackForwardCache)) |cache| out.kept_pages = cache.entries.items.len;
         return out;
     }
 
