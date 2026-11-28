@@ -724,7 +724,7 @@ const Command = struct {
         const task = self.driver.allocator.create(StartTask) catch return false;
         task.* = .{ .allocator = self.driver.allocator, .command = self };
         self.start_task = task;
-        loop.queueTask(.{ .callback = StartTask.run, .context = task, .drop = StartTask.drop });
+        loop.queueTask(.{ .callback = StartTask.run, .context = task, .drop = StartTask.drop, .source = .internal });
         return true;
     }
 

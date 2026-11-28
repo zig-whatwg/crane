@@ -47,7 +47,7 @@ test "a Browser's window loop holds what a task frees until the task ends" {
         }
     };
     var probe: Probe = .{ .scope = browser.scope, .engine = engine };
-    loop.eventLoop().queueTask(.{ .callback = Probe.run, .context = &probe });
+    loop.eventLoop().queueTask(.{ .callback = Probe.run, .context = &probe, .source = .internal });
     _ = try browser.runEventLoopBlocking(50);
     try testing.expect(probe.active);
     try testing.expect(probe.held);
@@ -115,7 +115,7 @@ test "new work resets heap_decommit_due_ms so a prior State span does not block 
     };
     var work: Work = .{ .engine = engine };
     const before_decomm = engine.stats().bytes.spans_decommitted;
-    loop.eventLoop().queueTask(.{ .callback = Work.run, .context = &work });
+    loop.eventLoop().queueTask(.{ .callback = Work.run, .context = &work, .source = .internal });
     _ = loop.runOnceBlocking(50);
     try testing.expect(engine.stats().bytes.spans_empty >= 1);
 

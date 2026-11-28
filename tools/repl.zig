@@ -2345,7 +2345,7 @@ pub const Terminal = struct {
         // The request is the task's until it has run or been dropped: either
         // sets `done`. The terminal keeps its own reference until then.
         request.refs.store(2, .release);
-        _ = sink.post(.{ .run = CompletionRequest.run, .drop = CompletionRequest.drop, .data = request });
+        _ = sink.post(.{ .run = CompletionRequest.run, .drop = CompletionRequest.drop, .data = request, .source = .internal });
         request.done.waitUncancelable(self.io);
         const completions = request.result orelse return;
         std.Io.Threaded.mutexLockUncancelable(&self.console.out_mutex);
@@ -2377,7 +2377,7 @@ pub const Terminal = struct {
             return;
         };
         const event_loop = self.browser.event_loop orelse return InputTask.drop(task);
-        _ = event_loop.taskSink().post(.{ .run = InputTask.run, .drop = InputTask.drop, .data = task });
+        _ = event_loop.taskSink().post(.{ .run = InputTask.run, .drop = InputTask.drop, .data = task, .source = .internal });
     }
 };
 

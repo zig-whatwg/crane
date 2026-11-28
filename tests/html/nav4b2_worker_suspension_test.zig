@@ -144,7 +144,7 @@ const Counter = struct {
     }
 
     fn task(self: *Counter) runtime.CrossThreadTask {
-        return .{ .run = run, .drop = drop, .data = self };
+        return .{ .run = run, .drop = drop, .data = self, .source = .internal };
     }
 
     /// Wait, bounded, until `n` tasks have run.
@@ -236,7 +236,7 @@ test "a suspended worker's timers do not fire; they fire once it is resumed" {
     }
 
     var arm: ArmTimer = .{ .loop = &loop };
-    try testing.expect(link.worker_sink.post(.{ .run = ArmTimer.run, .drop = ArmTimer.noop, .data = &arm }));
+    try testing.expect(link.worker_sink.post(.{ .run = ArmTimer.run, .drop = ArmTimer.noop, .data = &arm, .source = .internal }));
     var waited: u64 = 0;
     while (!arm.armed.load(.acquire)) : (waited += 1) {
         if (waited > 5000) return error.TimedOut;

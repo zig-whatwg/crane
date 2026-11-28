@@ -45,7 +45,7 @@ pub const CrossThreadTask = struct {
     data: ?*anyopaque,
     /// The task source of the task it becomes on the receiving loop
     /// (`Task.source`).
-    source: TaskSource = .internal,
+    source: TaskSource,
 };
 
 /// What a test build counts, for the tests that pin how a loop waits

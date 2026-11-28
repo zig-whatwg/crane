@@ -89,6 +89,7 @@ const Probe = struct {
             .drop = &drop,
             .document = document,
             .document_generation = generation,
+            .source = .internal,
         };
     }
 };

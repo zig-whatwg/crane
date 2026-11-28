@@ -245,7 +245,7 @@ pub const Task = struct {
     /// "queue a task on the X task source" names. The page's sources share
     /// one queue, so a source orders nothing by itself; `user_input` and
     /// `rendering` are queued by their own rules (src/browser/event_loop.zig).
-    source: TaskSource = .internal,
+    source: TaskSource,
 };
 
 /// Event Loop Interface

@@ -64,7 +64,7 @@ test "EventLoop CPU throttling slows queued tasks proportionally and accumulates
 
     // Baseline: 5 tasks x 5 ms = 25 ms work at rate 1.0.
     var work: SpinTask = .{ .spin_ns = 5 * std.time.ns_per_ms };
-    for (0..5) |_| loop.eventLoop().queueTask(.{ .callback = &SpinTask.run, .context = &work });
+    for (0..5) |_| loop.eventLoop().queueTask(.{ .callback = &SpinTask.run, .context = &work, .source = .internal });
     const t0 = realNs();
     _ = loop.runOnceBlocking(0);
     const base_ns = realNs() - t0;
@@ -74,7 +74,7 @@ test "EventLoop CPU throttling slows queued tasks proportionally and accumulates
     // Throttled 4x: 25 ms work + 75 ms throttle sleep = ~100 ms.
     loop.setCpuThrottlingRate(4.0);
     work.ran = 0;
-    for (0..5) |_| loop.eventLoop().queueTask(.{ .callback = &SpinTask.run, .context = &work });
+    for (0..5) |_| loop.eventLoop().queueTask(.{ .callback = &SpinTask.run, .context = &work, .source = .internal });
     const t1 = realNs();
     _ = loop.runOnceBlocking(0);
     const throttled_ns = realNs() - t1;
@@ -85,7 +85,7 @@ test "EventLoop CPU throttling slows queued tasks proportionally and accumulates
     // Burst of 50 tiny 200 us tasks (10 ms total work) at 4x: ~40 ms total,
     // confirming debt accumulation avoids sleeping once per microsecond task.
     var tiny: SpinTask = .{ .spin_ns = 200 * std.time.ns_per_us };
-    for (0..50) |_| loop.eventLoop().queueTask(.{ .callback = &SpinTask.run, .context = &tiny });
+    for (0..50) |_| loop.eventLoop().queueTask(.{ .callback = &SpinTask.run, .context = &tiny, .source = .internal });
     const t2 = realNs();
     _ = loop.runOnceBlocking(0);
     const tiny_ns = realNs() - t2;
@@ -95,7 +95,7 @@ test "EventLoop CPU throttling slows queued tasks proportionally and accumulates
     // Reset to 1.0: debt cleared and speed restored.
     loop.setCpuThrottlingRate(1.0);
     work.ran = 0;
-    for (0..5) |_| loop.eventLoop().queueTask(.{ .callback = &SpinTask.run, .context = &work });
+    for (0..5) |_| loop.eventLoop().queueTask(.{ .callback = &SpinTask.run, .context = &work, .source = .internal });
     const t3 = realNs();
     _ = loop.runOnceBlocking(0);
     const reset_ns = realNs() - t3;
