@@ -14,20 +14,47 @@
 //! unhandledrejection event, and a test waiting on one waited out the harness
 //! timeout.
 //!
-//! Deviation, stated: a global's "outstanding rejected promises weak set" holds
-//! its promises STRONGLY here, released when the global goes away (or, past a
-//! cap, oldest first). Weak engine handles carry teardown obligations (AGENTS.md
-//! "Whoever ends a weak arm inherits V8's Reset obligation") that are not worth
-//! taking on for a set whose only purpose is to notice a late handler. What it
-//! changes: a promise nobody will ever handle stays alive until its page does.
+//! Deviation, stated: a LIVE global's "outstanding rejected promises weak set"
+//! holds its promises STRONGLY here, bounded (`max_outstanding`, oldest first),
+//! and released when the global is discarded or goes away. HTML's set is weak,
+//! and so is Blink's: RejectedPromises::ProcessQueueNow makes each reported
+//! Message's promise and exception weak (MakePromiseWeak) before it keeps it
+//! in reported_as_errors_ (third_party/blink/renderer/bindings/core/v8/
+//! rejected_promises.cc, chromium/src 1fc0d8a84960; BSD-3 - reproduced, not
+//! copied). A weak set needs a weak value handle the engine protocol does not
+//! have yet (queued with the integrator, 2026-11-28). What it changes while
+//! the global lives: a promise nobody will ever handle stays alive until its
+//! global is discarded.
 //!
-//! Lane rc9 evaluation (integrator ruling, 2026-11-26): intentionally kept
-//! bounded-strong (`max_outstanding = 1024`, freed on `forgetGlobal` and
-//! `releaseAgent`). `engine.TracedHold` is not a weak reference: an untraced
-//! hold is swept on full GC even while script still holds the promise (which
-//! would drop late `.catch()` -> `rejectionhandled` notifications), whereas
-//! tracing it from Window is equivalent to holding it strongly for realm
-//! lifetime. There is no owner cycle here.
+//! A DISCARDED global keeps nothing (`globalDiscarded`, a global teardown step
+//! of dom.unloading_cleanup, lane hleakoac1): its document destroyed with no
+//! successor in it, or its realm detached - a closed popup's, a removed
+//! frame's, a document a navigation replaced - its whole record is released.
+//! Before, the record went only when the global went away, and the global of
+//! a detached realm goes away only when the collector takes the realm - which
+//! the strong promise and reason kept from it: a cycle through a root. A
+//! closed popup with one unhandled rejection kept its Window, its realm and
+//! its record (dom.auxiliary_navigables.Popups) for its Browser's life: a heap
+//! snapshot of html/cross-origin-opener-policy/reporting/access-reporting/
+//! property-opener-set.https.html named, for each leaked popup, one
+//! (Global handles) -> Promise root and one -> DOMException root, the promise
+//! rejected with that DOMException (tests/html/hleakoac1_closed_popup_window_
+//! test.zig). The note that stood here - "Lane rc9 evaluation (integrator
+//! ruling, 2026-11-26)", calling the hold bounded-strong with "no owner cycle"
+//! - was made during the 2026-11-25..27 Antigravity period and was no user
+//! ruling; the snapshot disproves it. Releasing the record changes nothing a
+//! page can see: no task of a discarded global runs again (HTML "destroy a
+//! document" step 7; engine.runTaskInRealm refuses a detached realm), so
+//! "notify about rejected promises" can fire neither unhandledrejection nor
+//! rejectionhandled at it. A rejection in a detached realm is queued and
+//! dropped (its notification's task fails runTaskInRealm and releases it),
+//! so nothing reaches a detached realm's outstanding set - `notifyOne` runs
+//! only inside a task that runs - and one between a document's destroy and
+//! its realm's detach is released at the detach, which runs this step again.
+//! A page the back/forward cache keeps is not discarded, and keeps its
+//! record. Blink comes to the same: a Message reads IsCollected()
+//! once its context is disposed (`!script_state_->ContextIsValid()`), and is
+//! then neither reported nor kept (rejected_promises.cc, as above).
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -184,6 +211,22 @@ pub fn forgetGlobal(global: *runtime.Instance) void {
         break;
     }
     if (list.items.len == 0) list.clearAndFree(hl.allocator);
+}
+
+/// The global teardown step (dom.unloading_cleanup.installGlobalTeardown,
+/// installed by PromiseRejectionEvent's installHooks): `environment`'s global
+/// is discarded - its document destroyed with no successor in it, or its
+/// realm detached (protocol_realms detach step 1, through the window
+/// operations' windowDestroyed) - so its record goes: the promises and
+/// reasons of its about-to-be-notified list and of its outstanding set. A
+/// realm detached and still alive (script holds its WindowProxy) is collected
+/// once nothing else reaches it; the record kept it from that (the module doc
+/// says how). A worker's end has released its agent's records already
+/// (worker_host, releaseAgent): nothing is found. Running it again finds
+/// nothing.
+pub fn globalDiscarded(environment: runtime.Context) void {
+    const global = globalOf(environment) orelse return;
+    forgetGlobal(global);
 }
 
 /// The bookkeeping for `global`, created on first use. Entries of the agent
