@@ -63,11 +63,12 @@ fn expectString(browser: *browser_mod.Browser, source: []const u8, expected: []c
     try testing.expectEqualStrings(expected, got);
 }
 
-/// The completed frame since `before` with an event-listener script named
-/// `name`, if there is one.
+/// The completed frame since `before`, queued to `document`, with an
+/// event-listener script named `name`, if there is one.
 fn frameWithListener(document: *runtime.Instance, before: usize, name: []const u8) ?dom.frame_timing.CompletedFrame {
     const frames = dom.frame_timing.completedFrames(document);
     for (frames[@min(before, frames.len)..]) |frame| {
+        if (!frame.document.isLive() or frame.document.instance != document) continue;
         for (frame.scripts) |script| {
             if (script.invoker_type == .event_listener and std.mem.eql(u8, script.attribution.source_function_name, name)) return frame;
         }
@@ -141,4 +142,59 @@ test "an idle callback a parent window made runs in the iframe's idle task: the 
     // "false:none" would be an idle period that never came; "true:none"
     // the entry queued to the page instead.
     try expectString(browser, "done + ':' + seen", "true:ancestor:true");
+}
+
+fn yesNo(b: bool) []const u8 {
+    return if (b) "yes" else "no";
+}
+
+test "an input task in a same-origin iframe that asks for no rendering ends its frame there: the iframe's entry, not its parent's" {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try loadPage(browser, "<iframe srcdoc='<body>child</body>'></iframe>");
+    try testing.expect(try truthy(browser, "frames.length === 1 && frames[0].document.readyState === 'complete'"));
+
+    // loaf-pointer-without-render-iframe.html's frame, its own listener long,
+    // the iframe focused by the page (which would not arm the parent's
+    // frame: the answers below say so).
+    _ = try browser.evaluateScript(
+        \\frames[0].eval("document.body.addEventListener('pointerdown', function frame_pointerdown() { parent.busy(60); }); 0");
+        \\document.querySelector("iframe").focus();
+    );
+    try loop_settle.settle(browser);
+    const top = try platformObject(browser, "document");
+    const inner = try platformObject(browser, "frames[0].document");
+    const body = try platformObject(browser, "frames[0].document.body");
+    const top_before = dom.frame_timing.completedFrames(top).len;
+    const inner_before = dom.frame_timing.completedFrames(inner).len;
+
+    // Record task end time step 8: no rendering update is coming after any
+    // of the input tasks, so the pointerdown's long frame ends with its task
+    // and is queued to the task's document, the iframe's (step 8.4) - the
+    // root's frame timing info, the parent's, is the one it used. The answer
+    // after each input task is recorded for the iframe's document (and, for
+    // the failure message, the parent's).
+    var pointer = html.user_input.Pointer{};
+    var buffer: [256]u8 = undefined;
+    var parent_answers: [3]bool = undefined;
+    var inner_answers: [3]bool = undefined;
+    html.user_input.pointerMove(&pointer, body, .{});
+    inner_answers[0] = dom.update_the_rendering.renderingExpected(inner);
+    parent_answers[0] = dom.update_the_rendering.renderingExpected(top);
+    html.user_input.pointerDown(&pointer, 0, .{});
+    inner_answers[1] = dom.update_the_rendering.renderingExpected(inner);
+    parent_answers[1] = dom.update_the_rendering.renderingExpected(top);
+    html.user_input.pointerUp(&pointer, 0, .{});
+    inner_answers[2] = dom.update_the_rendering.renderingExpected(inner);
+    parent_answers[2] = dom.update_the_rendering.renderingExpected(top);
+    var turns: usize = 0;
+    while ((dom.frame_timing.hasActiveFrameTimingInfo(top) or dom.frame_timing.hasActiveFrameTimingInfo(inner)) and turns < 50) : (turns += 1) try loop_settle.settle(browser);
+
+    const got = try std.fmt.bufPrint(&buffer, "iframe expects a render: move {s}, down {s}, up {s}; entry in iframe {s}, in parent {s}", .{
+        yesNo(inner_answers[0]),                                                    yesNo(inner_answers[1]),                                                yesNo(inner_answers[2]),
+        yesNo(frameWithListener(inner, inner_before, "frame_pointerdown") != null), yesNo(frameWithListener(top, top_before, "frame_pointerdown") != null),
+    });
+    const expected = "iframe expects a render: move no, down no, up no; entry in iframe yes, in parent no";
+    if (!std.mem.eql(u8, got, expected)) std.debug.print("parent expects a render: move {s}, down {s}, up {s}\n", .{ yesNo(parent_answers[0]), yesNo(parent_answers[1]), yesNo(parent_answers[2]) });
+    try testing.expectEqualStrings(expected, got);
 }
