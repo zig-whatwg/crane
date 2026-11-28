@@ -3785,9 +3785,13 @@ pub fn call_open(this: *runtime.Instance, url: webidl.Opt(runtime.USVString), ta
 
     // Steps 3-4: "Set urlRecord to the result of encoding-parsing a URL given
     // url, relative to sourceDocument"; failure throws a "SyntaxError".
+    // sourceDocument's base URL and character encoding (HTML "encoding-parsing
+    // a URL" steps 1-2): a windows-1252 entry document encodes U+00E5 in the
+    // query as %E5. Chrome 157, Firefox 160 and Safari 27.2 all pass
+    // query-encoding/windows-1252.html?include=window-open (wpt.fyi
+    // 2358bd4835).
     const url_str: []const u8 = if (url.wasPassed()) url.getValue() else "";
-    // Deviation, stated (encoding-parse-utf8): the query is encoded as UTF-8, not with the document's encoding - queued.
-    const url_record: ?[]const u8 = if (url_str.len == 0) null else try parseUrlRelativeTo(source_document, url_str, allocator);
+    const url_record: ?[]const u8 = if (url_str.len == 0) null else (try @import("dom").encoding_parse.encodingParseAndSerializeWithAllocator(allocator, source_document, url_str)) orelse return error.SyntaxError;
     defer if (url_record) |u| allocator.free(u);
 
     // Step 5: "If target is the empty string, then set target to "_blank"."
@@ -4276,22 +4280,6 @@ fn windowOfRealm(realm: ?runtime.Context) ?*runtime.Instance {
     const global: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return null));
     if (global.stateAs(State) == null) return null;
     return global;
-}
-
-/// `url` parsed against `document`'s base URL, serialized; owned. Failure is
-/// a "SyntaxError".
-fn parseUrlRelativeTo(document: *runtime.Instance, url: []const u8, allocator: Allocator) ![]const u8 {
-    const base = interfaces.Node.get_baseURI(document) catch "";
-    defer if (base.len > 0) document.ctx.allocator.free(base);
-    const base_arg = if (base.len > 0)
-        webidl.Opt(runtime.USVString).passed(base)
-    else
-        webidl.Opt(runtime.USVString).notPassed();
-    const parsed = (interfaces.URL.call_static_parse(document, url, base_arg) catch null) orelse return error.SyntaxError;
-    defer runtime.Instance.deinit(parsed);
-    const href = try interfaces.URL.get_href(parsed);
-    defer document.ctx.allocator.free(href);
-    return allocator.dupe(u8, href);
 }
 
 /// HTML "tokenize the features argument" (window.open()), and the three
