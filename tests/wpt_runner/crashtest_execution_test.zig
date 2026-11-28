@@ -363,3 +363,65 @@ test "runCrashtest: append mutated in iframe unload does not crash or leak (one-
     defer allocator.free(parent_id);
     try testing.expectEqualStrings("evilParent", parent_id);
 }
+
+/// Turn `wb`'s loop until `source` reads "true": a condition, never wall time.
+fn waitForScript(wb: *WptBrowser, source: []const u8) !void {
+    const ctx = wb.browser.current_context orelse return error.NoContext;
+    var turns: usize = 0;
+    while (turns < 3000) : (turns += 1) {
+        const value = try ctx.evaluateScriptToString(source, testing.allocator);
+        defer testing.allocator.free(value);
+        if (std.mem.eql(u8, value, "true")) return;
+        _ = try wb.browser.runEventLoopBlocking(10);
+    }
+    std.debug.print("timed out waiting for: {s}\n", .{source});
+    return error.TimedOut;
+}
+
+// The bug-finding run's settle (WptBrowser.settleForHandleGate) reads a
+// file's V8 handles once the closed page is gone: the loop has no pending
+// work. A shared worker made with extendedLifetime outlives its last owner
+// for the extended lifetime shared worker timeout (shared_worker_manager.zig
+// extended_lifetime_timeout_ms, 10 s), past the settle's bound, so the
+// reading never settled (workers/SharedWorker-extendedLifetime*.html in
+// tools/wpt_handle_unsettled.txt). Chromium's web-test harness ends every
+// shared worker before its leak detector counts (content/web_test/browser/
+// web_test_control_host.cc OnTestFinished -> TerminateAllSharedWorkers,
+// content/test/storage_partition_test_helpers.cc); the settle closes the
+// orphans now, their timers with them - leak-checked: the timer's record is
+// freed when it is cleared.
+test "settleForHandleGate: a shared worker in its extended lifetime is closed before the reading, its timer with it" {
+    try requireWptTestWait();
+    const allocator = testing.allocator;
+
+    const wb = try WptBrowser.init(allocator, wpt_root, false);
+    defer wb.deinit();
+    // The clean reading the runner takes before its first file.
+    _ = wb.settleForHandleGate(null);
+
+    const page = "https://settle.test/page.html";
+    try wb.browser.navigateWithOptions(page, .window, .{ .skip_load = true });
+    const ctx = wb.browser.current_context orelse return error.NoContext;
+    try ctx.loadHTML("<!doctype html><body></body>", .{ .base_url = page });
+    const started = try ctx.evaluateScriptToString(
+        \\globalThis.state = "none";
+        \\const source = "onconnect = e => { const p = e.ports[0]; p.onmessage = m => p.postMessage('pong:' + m.data); };";
+        \\const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+        \\const worker = new SharedWorker(url, { extendedLifetime: true });
+        \\worker.port.onmessage = e => { globalThis.state = e.data; };
+        \\worker.onerror = () => { globalThis.state = "error"; };
+        \\worker.port.postMessage("ping");
+        \\"started"
+    , allocator);
+    allocator.free(started);
+    try waitForScript(wb, "globalThis.state === 'pong:ping'");
+
+    const shared = wb.browser.scope.existing(@import("html_full").worker_host.SharedWorkerManager) orelse return error.NoSharedWorkers;
+    const settle = wb.settleForHandleGate(null);
+    try testing.expect(!settle.pending_work);
+    try testing.expect(settle.settled);
+    // The orphan's timer was cleared and its record freed with it (the
+    // test's allocator reports a record left behind as a leak).
+    try testing.expectEqual(@as(usize, 0), shared.orphan_timers.items.len);
+    try testing.expectEqual(@as(usize, 0), shared.entries.items.len);
+}

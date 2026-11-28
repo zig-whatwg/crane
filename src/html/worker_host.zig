@@ -2552,10 +2552,16 @@ const ExtendedOrphan = struct {
         const timer = realm.getOptionalTimer() orelse return closeNow(manager, orphan);
         const self = manager.allocator.create(ExtendedOrphan) catch return closeNow(manager, orphan);
         self.* = .{ .manager = manager, .orphan = orphan };
-        if (timer.setTimeoutOwned(SharedWorkerManager.extended_lifetime_timeout_ms, fire, self, drop) == 0) {
+        const id = timer.setTimeoutOwned(SharedWorkerManager.extended_lifetime_timeout_ms, fire, self, drop);
+        if (id == 0) {
             manager.allocator.destroy(self);
             closeNow(manager, orphan);
+            return;
         }
+        // Noted, so the manager can close the orphan before the timer fires
+        // (SharedWorkerManager.closeOrphansNow, the WPT runner's bug-finding
+        // settle only - Chromium's web-test harness TerminateAllWorkers).
+        manager.noteOrphanTimer(.{ .link = orphan.link, .timer = timer, .id = id, .record = self, .free = drop });
     }
 
     fn closeNow(manager: *SharedWorkerManager, orphan: SharedWorkerManager.Orphan) void {
@@ -2568,16 +2574,20 @@ const ExtendedOrphan = struct {
         const self: *ExtendedOrphan = @ptrCast(@alignCast(data.?));
         const manager = self.manager;
         const orphan = self.orphan;
+        manager.forgetOrphanTimer(self);
         manager.allocator.destroy(self);
         closeNow(manager, orphan);
     }
 
     /// Never fired: its loop ended (the Browser's end, which terminates
-    /// every worker itself).
+    /// every worker itself) - or the manager cleared it
+    /// (SharedWorkerManager.closeOrphansNow, which closes the worker).
     fn drop(data: ?*anyopaque) void {
         const self: *ExtendedOrphan = @ptrCast(@alignCast(data.?));
         const link = self.orphan.link;
-        self.manager.allocator.destroy(self);
+        const manager = self.manager;
+        manager.forgetOrphanTimer(self);
+        manager.allocator.destroy(self);
         link.release();
     }
 };

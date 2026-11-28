@@ -55,6 +55,10 @@ pub fn installHooks() void {
         .release = &service_worker.realm.releaseReserved,
         .route_for_global = &service_worker.realm.routeForGlobal,
         .registration_count = &service_worker.realm.registrationCount,
+        // Test harness only: the WPT runner's bug-finding settle, as
+        // Chromium's web-test harness stops every running version before
+        // its leak detector counts (dom.service_worker_clients says more).
+        .terminate_running = &service_worker.realm.terminateRunning,
         .focused = &service_worker.realm.documentFocused,
         .client_id = &service_worker.realm.clientIdOfRealm,
     });
