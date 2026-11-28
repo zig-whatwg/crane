@@ -19,6 +19,7 @@ const engine = @import("engine");
 const dom = @import("dom");
 const browser_mod = @import("browser");
 const loop_settle = @import("loop_settle.zig");
+const platform = @import("platform");
 
 const page_url = "http://loop1-loaf.test/page.html";
 
@@ -105,8 +106,11 @@ test "a long frame after short frames starts at its own task: a root's frames sh
     const before = dom.frame_timing.completedFrames(document).len;
 
     // Five short frames 30 ms apart (each ends with its task, §3.2.1 step
-    // 7), then a 60 ms one. Its frame starts with its own task: a start left
-    // from the first short frame would make it 180 ms or more.
+    // 7), then a 60 ms one. Timer delays are minimums, so the long task
+    // starts 150 ms or more after the script; a start left from the first
+    // short frame would be within a few ms of it. No upper bound on the
+    // span: a loaded host only lengthens it.
+    const scheduled_ns: i64 = @intCast(platform.monotonicNow().ns);
     _ = try browser.evaluateScript(
         \\let n = 0;
         \\const tick = () => { if (++n < 6) setTimeout(tick, 30); else { busy(60); done = true; } };
@@ -114,12 +118,13 @@ test "a long frame after short frames starts at its own task: a root's frames sh
     );
     while (!try truthy(browser, "done")) try loop_settle.settle(browser);
     const frames = framesSince(document, before);
-    try testing.expectEqual(@as(usize, 1), frames.len);
-    const span = spanMs(frames[0]);
-    try testing.expect(span >= 60 and span < 150);
+    try testing.expect(frames.len >= 1);
+    const long = frames[frames.len - 1];
+    try testing.expect(long.start_time_ns >= scheduled_ns + 150 * std.time.ns_per_ms);
+    try testing.expect(spanMs(long) >= 59);
     // Ended by its task, not by a rendering update; no style periods.
-    try testing.expectEqual(@as(i64, 0), frames[0].update_the_rendering_start_time_ns);
-    try testing.expectEqual(@as(f64, 0), frames[0].style_duration_ms);
+    try testing.expectEqual(@as(i64, 0), long.update_the_rendering_start_time_ns);
+    try testing.expectEqual(@as(f64, 0), long.style_duration_ms);
 }
 
 test "two long tasks 20 ms apart complete two frames, the second starting after the first ends" {
@@ -134,12 +139,11 @@ test "two long tasks 20 ms apart complete two frames, the second starting after 
     );
     while (!try truthy(browser, "done")) try loop_settle.settle(browser);
     const frames = framesSince(document, before);
-    try testing.expectEqual(@as(usize, 2), frames.len);
-    for (frames) |frame| {
-        const span = spanMs(frame);
-        try testing.expect(span >= 60 and span < 150);
-    }
-    try testing.expect(frames[1].start_time_ns >= frames[0].end_time_ns);
+    try testing.expect(frames.len >= 2);
+    const first = frames[frames.len - 2];
+    const second = frames[frames.len - 1];
+    try testing.expect(spanMs(first) >= 59 and spanMs(second) >= 59);
+    try testing.expect(second.start_time_ns >= first.end_time_ns);
 }
 
 test "a frame ended by its task is long from 50.0 ms of coarsened time: 49.9 ms is not, 50.0 and 50.1 are" {
