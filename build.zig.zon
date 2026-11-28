@@ -80,6 +80,16 @@
             .hash = "N-V-__8AACay2gDbHrByjNGWvyH8G9Gp30uRgZqobYOF1nhb",
             .lazy = true,
         },
+        // SQLite - kit/sqlite's storage engine, compiled in by
+        // src/platform/kit/sqlite/sqlite_build.zig (the user, 2026-11-26: every
+        // external library statically compiled into crane). sqlite.org's
+        // 3.54.1 autoconf tarball, the amalgamation; its SHA3-256, b6ced585...
+        // 7d9c4, is the one sqlite.org's download page publishes. Public domain.
+        .sqlite = .{
+            .url = "https://www.sqlite.org/2026/sqlite-autoconf-3540100.tar.gz",
+            .hash = "N-V-__8AAIAUxgDw-ekdWkSyn-UlfnooAhAFgfPfuwjTrMp-",
+            .lazy = true,
+        },
         // zlib - libcurl's HTTP content decoding (gzip, deflate). Like mbedTLS,
         // linked into libcurl in place of the curl package's own pin (1.3.1).
         .zlib = .{

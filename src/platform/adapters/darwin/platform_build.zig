@@ -2,7 +2,9 @@
 //! the operating systems it answers for and the extra kit parts it builds
 //! in. kit/sqlite, the storage engine of a Browser with a profile directory
 //! (the user's ruling, 2026-11-21: SQLite on every platform with one), over
-//! the system's libsqlite3 (macOS and iOS ship it: libsqlite3.tbd in the SDKs).
+//! the kit's own SQLite, compiled in (kit/sqlite/sqlite_build.zig; the user,
+//! 2026-11-26: every external library statically compiled into crane) -
+//! not the system's libsqlite3, which macOS and iOS also ship.
 const std = @import("std");
 const platform_build = @import("../../platform_build_protocol.zig");
 const KitPart = platform_build.KitPart;
@@ -19,7 +21,7 @@ pub fn ownsTarget(target: std.Target) bool {
 
 pub fn kitParts(target: std.Target) []const KitPart {
     _ = target;
-    return &.{.{ .name = "sqlite", .system_libraries = &.{"sqlite3"} }};
+    return &.{.{ .name = "sqlite", .kit_libraries = &.{.sqlite} }};
 }
 
 pub const facts: platform_build.Facts = .{
@@ -91,6 +93,14 @@ pub fn resolve(b: *std.Build, target: std.Build.ResolvedTarget, options: Options
     } else if (target.result.os.tag == .macos) {
         if (options.macos_sdk) |sdk| {
             b.addNamedLazyPath(sdk_root_name, .{ .cwd_relative = sdk });
+        } else if (!target.query.isNativeOs() and b.graph.host.result.os.tag.isDarwin()) {
+            // A macOS target that names its OS (a release's oldest macOS,
+            // -Dtarget=aarch64-macos.13.0, or another architecture's) is no
+            // native target to Zig, which then searches no SDK for the
+            // system frameworks ("unable to find system framework
+            // CoreFoundation ... searched paths: none"): the macOS SDK's root,
+            // asked at make time as the iPhoneOS SDK's is.
+            _ = recordSdkRoot(b, target, null, macos_sdk_option_name, probe);
         }
     }
 }
@@ -249,6 +259,35 @@ pub fn afterTestBuild(b: *std.Build, test_exe: *std.Build.Step.Compile, run: *st
         _ = dsym.captureStdErr(.{});
         run.step.dependOn(&dsym.step);
     }
+}
+
+/// What a shipped program needs beside it on darwin for its stack traces
+/// on another machine: a dSYM bundle, `<program>.dSYM`, installed beside it.
+/// A Mach-O program keeps no DWARF of its own - the linker leaves a debug
+/// map naming the object files, which exist only in the build machine's
+/// cache - so a crash on a user's machine printed `???:?:?` frames (the
+/// 2026-11-27 nightlies); dsymutil collects the DWARF from those objects
+/// into the bundle while they exist, and std.debug reads a bundle beside
+/// the executable whose UUID matches (std/debug/MachOFile.zig,
+/// loadAdjacentDsym). Built where the program is: a darwin machine has
+/// dsymutil, as the ThreadSanitizer bundles above use it.
+pub fn installDebugInfo(b: *std.Build, exe: *std.Build.Step.Compile, install: *std.Build.Step.InstallArtifact) void {
+    if (!exe.rootModuleTarget().os.tag.isDarwin() or !b.graph.host.result.os.tag.isDarwin()) return;
+    const dsym = b.addSystemCommand(&.{"dsymutil"});
+    dsym.setName(b.fmt("dsymutil {s}", .{exe.name}));
+    dsym.addArtifactArg(exe);
+    dsym.addArg("-o");
+    const bundle = dsym.addOutputDirectoryArg(b.fmt("{s}.dSYM", .{exe.name}));
+    // Its warnings about objects without debug information (the engine's
+    // prebuilt archives, built with symbol_level = 0) are not the build's.
+    _ = dsym.captureStdErr(.{});
+    dsym.expectExitCode(0);
+    const install_bundle = b.addInstallDirectory(.{
+        .source_dir = bundle,
+        .install_dir = .bin,
+        .install_subdir = b.fmt("{s}.dSYM", .{exe.name}),
+    });
+    install.step.dependOn(&install_bundle.step);
 }
 
 /// Its system libraries are found where Zig looks for them: no stand-ins.
