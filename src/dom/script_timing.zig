@@ -203,6 +203,51 @@ pub fn startRecordingTaskTimeIfNeeded(settings: runtime.Context) ?PseudoTask {
     return .{ .document = same_object.Link.to(document) };
 }
 
+/// An input event the user agent dispatched (src/html/user_input.zig), timed
+/// as the task it is: for its end, "record task end time" given its
+/// document.
+pub const InputTask = struct {
+    document: same_object.Link,
+};
+
+/// HTML 8.1.7.3 step 2.4 for an input event: "record task start time" given
+/// the unsafe shared current time and `document`, the hit target's node
+/// document. The user agent queues each input event as a task of its own on
+/// the user interaction task source, owned by the target's document, so the
+/// event's time is one of its frame's task durations - also while an
+/// earlier task's frame waits for its rendering update, when the
+/// fire-an-event pseudo-task (start recording task time if needed step 3)
+/// records nothing. Blink brackets every main-thread task the same way
+/// (third_party/blink/renderer/core/frame/animation_frame_timing_monitor.cc
+/// at Chromium 0fcbac3e6eb0, AnimationFrameTimingMonitor::WillProcessTask
+/// and OnTaskCompleted; BSD-3, reproduced, not copied). Null - nothing to
+/// end - when no frame timing info is recorded for it, or when a task whose
+/// time is being recorded already runs it (an embedder that dispatches
+/// input from inside a timed task): that task's time is the event's, and a
+/// second span would count it twice.
+pub fn beginInputTask(document: *Instance) ?InputTask {
+    if (frame_timing.relevantFrameTimingInfo(document)) |found| {
+        if (found.info().task_open) return null;
+    }
+    frame_timing.recordTaskStartTime(document, nowNs());
+    if (frame_timing.relevantFrameTimingInfo(document) == null) return null;
+    return .{ .document = same_object.Link.to(document) };
+}
+
+/// HTML 8.1.7.3 step 4.4 for the input task `beginInputTask` began: "record
+/// task end time" given the unsafe shared current time and its document.
+/// Nothing for null, or a document the event destroyed.
+pub fn endInputTask(task: ?InputTask) void {
+    const t = task orelse return;
+    if (!t.document.isLive()) return;
+    frame_timing.recordPseudoTaskEndTime(t.document.instance, nowNs());
+    // The input task's span is closed: no open task stays behind it to
+    // count a later one's time twice.
+    if (std.debug.runtime_safety) {
+        if (frame_timing.relevantFrameTimingInfo(t.document.instance)) |found| std.debug.assert(!found.info().task_open);
+    }
+}
+
 /// DOM "fire an event" step 7.2 for the pseudo-task step 1 began: record
 /// task end time given the unsafe shared current time and the document - the
 /// spec's "target's relevant settings object" (step 7.1 asserts it is a

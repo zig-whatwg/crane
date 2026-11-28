@@ -3340,7 +3340,12 @@ const InvokeIdleCallbacks = struct {
             self.allocator.destroy(self);
             return;
         };
-        loop.queueTask(.{ .callback = &run, .context = self, .drop = &drop, .source = .idle_task });
+        // "Queue a global task on the idle-task task source given window":
+        // a global task's document is the window's associated Document
+        // (HTML 8.1.7.1), whose frame the task's time is (Long Animation
+        // Frames "record task start time"; lane loaf1).
+        const document: ?*runtime.Instance = if (windowOfRealm(self.realm)) |window| (get_document(window) catch null) else null;
+        loop.queueTask(.{ .callback = &run, .context = self, .drop = &drop, .document = if (document) |d| @ptrCast(d) else null, .document_generation = if (document) |d| runtime.SlabAllocator.generationOf(d) else 0, .source = .idle_task });
     }
 
     fn drop(context: ?*anyopaque) void {
@@ -3469,7 +3474,10 @@ const IdleTimeout = struct {
         self.id = 0;
         if (!self.realm.hasEngine()) return self.allocator.destroy(self);
         const loop = self.realm.getOptionalEventLoop() orelse return self.allocator.destroy(self);
-        loop.queueTask(.{ .callback = &run, .context = self, .drop = &drop, .source = .idle_task });
+        // A global task given the window: its associated Document (HTML
+        // 8.1.7.1), as InvokeIdleCallbacks' task.
+        const document: ?*runtime.Instance = if (windowOfRealm(self.realm)) |window| (get_document(window) catch null) else null;
+        loop.queueTask(.{ .callback = &run, .context = self, .drop = &drop, .document = if (document) |d| @ptrCast(d) else null, .document_generation = if (document) |d| runtime.SlabAllocator.generationOf(d) else 0, .source = .idle_task });
     }
 
     fn drop(context: ?*anyopaque) void {

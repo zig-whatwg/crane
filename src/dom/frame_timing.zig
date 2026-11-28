@@ -206,6 +206,11 @@ pub const FrameTimingInfo = struct {
     /// Unsafe monotonic timestamps (ns).
     start_time_ns: i64 = 0,
     current_task_start_time_ns: i64 = 0,
+    /// A task's time is being recorded: "record task start time" set its
+    /// current task start time and "record task end time" has not yet
+    /// appended its duration. An input task begun inside such a task is
+    /// that task's time already (script_timing.beginInputTask).
+    task_open: bool = false,
     update_the_rendering_start_time_ns: i64 = 0,
     style_and_layout_start_time_ns: i64 = 0,
     end_time_ns: i64 = 0,
@@ -492,6 +497,7 @@ pub fn recordTaskStartTime(document: *Instance, unsafe_task_start_ns: i64) void 
     if (!entry.live) entry.begin(state.allocator, unsafe_task_start_ns);
     // 5. Set its current task start time to unsafeTaskStartTime.
     entry.info.current_task_start_time_ns = unsafe_task_start_ns;
+    entry.info.task_open = true;
 }
 
 /// Long Animation Frames §3.2.1 "record task end time" given
@@ -514,6 +520,7 @@ pub fn recordTaskEndTime(document: *Instance, unsafe_task_end_ns: i64, rendering
     // its start and end given document's relevant global: kept as the two
     // moments, measured when read (FrameTimingInfo.taskDurationMs).
     info.task_durations.append(state.allocator, .{ .start_ns = info.current_task_start_time_ns, .end_ns = unsafe_task_end_ns }) catch {};
+    info.task_open = false;
     // 7. Set timingInfo's script initiated to false.
     info.script_initiated = false;
     // 8. No visible effect from updating the rendering: the frame ends here.
@@ -697,11 +704,9 @@ pub fn markPaintTiming(document: *Instance, frame: update_the_rendering.Frame) v
     queueLongAnimationFrameEntry(state, document, info, paint_timing_info);
 }
 
-/// Long Animation Frames §3.2.1 "queue a long animation frame entry".
-/// TODO(loaf): create and queue a `PerformanceLongAnimationFrameTiming` entry
-/// in `document`'s performance timeline once `PerformanceLongAnimationFrameTiming`
-/// and `PerformanceScriptTiming` are enabled in V8 bindings and
-/// `"long-animation-frame"` is added to `PerformanceObserver.supportedEntryTypes`.
+/// Long Animation Frames §3.2.1 "queue a long animation frame entry": the
+/// frame's PerformanceLongAnimationFrameTiming on `document`'s performance
+/// timeline (queueTimelineEntry), each script's window attribution taken now.
 fn queueLongAnimationFrameEntry(state: *State, document: *Instance, info: *FrameTimingInfo, paint: PaintTimingInfo) void {
     // 1. Assert: timingInfo's style and layout stack is empty - no style
     //    recalculation, layout or script is in progress. It holds by the
@@ -709,7 +714,9 @@ fn queueLongAnimationFrameEntry(state: *State, document: *Instance, info: *Frame
     //    microtask checkpoint finished its pending script (event_loop.zig
     //    runTask: the task, `after` - the checkpoint - then record task end
     //    time), at a pseudo-task's end, after "finish the pending script"
-    //    popped its script (dom.script_timing), or at the rendering update's
+    //    popped its script (dom.script_timing), at an input task's end, after
+    //    its listeners' checkpoints (dom.script_timing.endInputTask), or at
+    //    the rendering update's
     //    steps 20-21, after the checkpoint that follows the animation frame
     //    callbacks and the style step's matched end (browser/rendering.zig).
     std.debug.assert(info.style_and_layout_stack.items.len == 0);
