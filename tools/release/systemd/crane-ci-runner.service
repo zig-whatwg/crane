@@ -5,7 +5,11 @@
 # ~/actions-runner with a token from the gh already authenticated here and
 # installs this file into ~/.config/systemd/user/. The user's linger keeps it
 # running with no session. Workflows on it start only from a push to main or
-# by hand (`zig build lint-workflows`).
+# by hand (`zig build lint-workflows`). Every job holds a pool build slot for
+# its whole length, whatever its workflow defines: install-runner writes the
+# runner's job hooks (ACTIONS_RUNNER_HOOK_JOB_STARTED / _COMPLETED in
+# ~/actions-runner/.env, run as `crane_release ci-hook`), read when run.sh
+# starts.
 [Unit]
 Description=Crane GitHub Actions runner (self-hosted, crane-server1)
 After=network-online.target

@@ -2806,6 +2806,9 @@ fn adoptHeld(
         // or headingreset attribute - the new document has seen them if the
         // old one had (once per adoption, not per descendant).
         if (oldDocument) |old_base| heading_offsets.adopted(old_base, document);
+        // dom.svg_use_shadow: likewise a moved <use> element or referenced
+        // subtree - the new document checks its mutations if the old did.
+        if (oldDocument) |old_base| @import("svg_use_shadow.zig").adopted(old_base, document);
 
         // Step 3.1: For each shadow-including inclusive descendant in tree order
         for (0..descendants.len) |idx| {

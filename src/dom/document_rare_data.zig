@@ -125,6 +125,11 @@ pub const DocumentRareData = struct {
     /// Empty for a document with no SVG animation.
     smil: @import("smil/document_animations.zig").DocumentState = .{},
 
+    /// SVG 2 5.5.1: the document's <use> elements with a built or pending
+    /// shadow tree, weak links, and the queued rebuild (dom.svg_use_shadow).
+    /// Empty for a document with no <use> tree.
+    use_shadow: @import("svg_use_shadow.zig").DocumentState = .{},
+
     /// Intersection Observer's IntersectionObserverTaskQueued flag ("Each
     /// document has an IntersectionObserverTaskQueued flag which is
     /// initialized to false"): a "notify intersection observers" task is
@@ -182,6 +187,7 @@ pub const DocumentRareData = struct {
         self.parser_form_associations.deinit(allocator);
         self.lazy_load_targets.deinit(allocator);
         self.smil.deinit(allocator);
+        self.use_shadow.deinit(allocator);
         if (self.counted_in) |memory| memory.sub(@sizeOf(DocumentRareData));
         allocator.destroy(self);
     }

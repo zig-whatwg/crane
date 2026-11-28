@@ -423,8 +423,13 @@ pub fn execCommand(document: *Instance, command: Command, value: []const u8) boo
     }
     var edit = (beginEdit(document, arena.allocator()) catch return false) orelse return false;
     // selectAll changes no node: no editing host, no input event (steps
-    // 5-8 alone).
-    if (command == .select_all) return runAction(&edit, command, value) catch |err| {
+    // 5-8 alone). Its selectstart comes first, as the shortcut's does:
+    // Blink's ExecuteSelectAll and the shortcut both run
+    // FrameSelection::SelectAll (core/editing/frame_selection.cc), which
+    // dispatches selectstart at its select-start target before selecting;
+    // WebKit's FrameSelection::selectAll does the same, and Firefox 161
+    // fires it too (headless probes, lane blk9).
+    if (command == .select_all) return selectAllAfterSelectStart(&edit) catch |err| {
         log.debug("selectAll: {}", .{err});
         return false;
     };
@@ -748,16 +753,22 @@ pub fn selectAllByKey(target: *Instance) void {
     var arena = std.heap.ArenaAllocator.init(document.ctx.allocator);
     defer arena.deinit();
     var edit = (beginEdit(document, arena.allocator()) catch return) orelse return;
-    const node = (select_all.target(&edit) catch return) orelse {
-        _ = select_all.action(&edit) catch {};
-        return;
-    };
+    _ = selectAllAfterSelectStart(&edit) catch |err| log.debug("selectAll by key: {}", .{err});
+}
+
+/// The selectAll command's action after its selectstart, for the shortcut
+/// and for execCommand("selectAll") alike: selectstart at the node whose
+/// children it selects, when the selection was empty or collapsed; a
+/// cancelled one leaves the selection alone and the command still returns
+/// true (Blink's ExecuteSelectAll returns true whatever SelectAll did).
+fn selectAllAfterSelectStart(edit: *Edit) !bool {
+    const node = (try select_all.target(edit)) orelse return try select_all.action(edit);
     if (edit.rangeCollapsed() catch true) {
-        if (!fireSelectStart(node)) return;
+        if (!fireSelectStart(node)) return true;
         // A listener may have changed the selection or the tree: the
         // action decides again.
     }
-    _ = select_all.action(&edit) catch |err| log.debug("selectAll by key: {}", .{err});
+    return try select_all.action(edit);
 }
 
 /// Fire a selectstart Event (bubbles, cancelable) at `target`; whether it
