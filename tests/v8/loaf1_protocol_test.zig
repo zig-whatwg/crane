@@ -7,8 +7,9 @@
 //!   step 3, between creating and evaluating the script);
 //! - HostHooks `recordTimingInfoForUserCallback` (WebIDL "invoke a callback
 //!   function" / "call a user object's operation", with the identifier the
-//!   caller gave) and `recordTimingInfoForPromiseResolver` (WebIDL "resolve
-//!   / reject a promise").
+//!   caller gave - a Promise-returning callback's too) and
+//!   `recordTimingInfoForPromiseResolver` (WebIDL "resolve / reject a
+//!   promise").
 //!
 //! The values are made as the bindings make them: functions from script,
 //! inline primitives, a bound function, a callback interface object.
@@ -347,6 +348,29 @@ test "recordTimingInfoForUserCallback: a callback interface records the operatio
     try testing.expectEqualStrings("NodeFilter", host.seenIdentifier());
     try testing.expectEqualStrings("accept_node", host.seenName());
     try testing.expect(!host.ran_before_hook);
+}
+
+test "recordTimingInfoForUserCallback: a Promise-returning callback hands the hook its identifier, under both resolutions" {
+    var host: Host = .{};
+    const page = try Page.open(&host);
+    defer page.close(&host);
+
+    const function = try page.eval("(function intercept_handler() { globalThis.ran = true; })");
+    defer function.release();
+    const callback: protocol.CallbackFunction = .{ .function = .{ .value = function.value }, .context = page.realm };
+    const webidl = try protocol.invokeCallbackFunctionToPromise(.webidl, "NavigationInterceptHandler", page.realm, &callback, .undefined, .{});
+    webidl.release();
+    try testing.expectEqual(@as(usize, 1), host.user_callbacks);
+    try testing.expectEqualStrings("NavigationInterceptHandler", host.seenIdentifier());
+    try testing.expect(host.callback_realm.? == page.realm);
+    try testing.expectEqualStrings("intercept_handler", host.seenName());
+    try testing.expect(!host.ran_before_hook);
+    try testing.expect(host.ran());
+
+    const resolved = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, "ViewTransitionUpdateCallback", page.realm, &callback, .undefined, .{});
+    resolved.release();
+    try testing.expectEqual(@as(usize, 2), host.user_callbacks);
+    try testing.expectEqualStrings("ViewTransitionUpdateCallback", host.seenIdentifier());
 }
 
 test "recordTimingInfoForPromiseResolver: resolvePromise and rejectPromise call it first, with the promise's realm" {

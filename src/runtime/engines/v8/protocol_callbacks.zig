@@ -1008,6 +1008,7 @@ pub fn invokeCallbackFunctionAs(
 /// in a rejected `%Promise%` in F's associated realm.
 pub fn invokeCallbackFunctionToPromise(
     comptime resolution: engine.PromiseResolution,
+    comptime identifier: []const u8,
     realm: Context,
     callback: *const engine.CallbackFunction,
     this_arg: engine.CallbackThis,
@@ -1031,9 +1032,8 @@ pub fn invokeCallbackFunctionToPromise(
     defer ffi.v8_Context_Dispose(callback_realm.context);
     if (!callback_realm.runnable()) return error.OperationFailed;
     // LoAF 4.1: record timing info for user callback given F and relevant
-    // settings. (Its generated callers name no identifier yet: the
-    // generated helpers pass theirs once codegen emits it.)
-    callback_realm.recordUserCallback(entered.isolate, "", function.?);
+    // settings, with the callback type's identifier.
+    callback_realm.recordUserCallback(entered.isolate, identifier, function.?);
 
     const receiver = try Receiver.of(entered, this_arg);
     defer receiver.release();

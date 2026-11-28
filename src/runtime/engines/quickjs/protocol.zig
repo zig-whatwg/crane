@@ -381,7 +381,7 @@ pub fn callUserObjectOperation(_: Context, _: []const u8, _: *const engine.Callb
 pub fn invokeCallbackFunctionAs(comptime R: type, comptime _: engine.ReturnOptions, _: Context, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: anytype, _: engine.ExceptionBehavior, _: std.mem.Allocator) Error!engine.Returned(R) {
     return error.NotSupported;
 }
-pub fn invokeCallbackFunctionToPromise(comptime _: engine.PromiseResolution, _: Context, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: anytype) Error!Owned {
+pub fn invokeCallbackFunctionToPromise(comptime _: engine.PromiseResolution, comptime _: []const u8, _: Context, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: anytype) Error!Owned {
     return error.NotSupported;
 }
 pub fn constructCallbackFunctionAs(comptime R: type, comptime _: engine.ReturnOptions, _: Context, _: *const engine.CallbackFunction, _: anytype, _: std.mem.Allocator) Error!engine.Returned(R) {

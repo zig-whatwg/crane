@@ -2534,15 +2534,19 @@ pub const PromiseResolution = enum { webidl, promise_resolve };
 /// completion (from the call or from `Get(V, "constructor")` under
 /// `.promise_resolve`) into a promise rejected with the thrown value in F's
 /// associated realm. Never returns a JS throw; the returned `Owned` is OWNED.
+/// `identifier` is the callback type's, for HostHooks.
+/// recordTimingInfoForUserCallback (as `ReturnOptions.identifier` is for the
+/// typed invocations); "" for none.
 pub inline fn invokeCallbackFunctionToPromise(
     comptime resolution: PromiseResolution,
+    comptime identifier: []const u8,
     realm: Context,
     callback: *const CallbackFunction,
     this_arg: CallbackThis,
     args: anytype,
 ) Error!Owned {
     runtime.native_holds.assertNone(realm.agent, "invokeCallbackFunctionToPromise");
-    return impl.invokeCallbackFunctionToPromise(resolution, realm, callback, this_arg, args);
+    return impl.invokeCallbackFunctionToPromise(resolution, identifier, realm, callback, this_arg, args);
 }
 
 /// WebIDL "construct a callback function" (3.12) with typed arguments (step 9)
