@@ -1,0 +1,787 @@
+//! `crane_release`: Crane's nightly - and, when the user tags one, release -
+//! builds, from server1 (the user, 2026-11-27: "after these 8 are built we
+//! should change this to use server1 to build. I also want to have a
+//! nightly task to build `main` on github and release a nightly tarball").
+//! It replaces the host-only crane-release.sh (bash and inline Python) that
+//! lived in ~/crane-release-assets/bin on server1 (tools/AGENTS.md, "Tools
+//! are Zig").
+//!
+//!     crane_release nightly [--dry-run] [--targets=<t>,...]
+//!     crane_release build-target <target> --tag=<tag> --sha=<short> --out=<dir> [--repo=<dir>]
+//!     crane_release prune [--dry-run]
+//!     crane_release install-units [--dry-run]
+//!     crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
+//!     crane_release install-runner [--dry-run]
+//!
+//! `nightly` (server1, from the systemd timer in tools/release/systemd/):
+//! fetches main into ~/crane-nightly/repo, builds each target where it is
+//! built (tools/release/targets.zig: the Linux ones here, the macOS ones on
+//! the macOS host over ssh, with this tool built there from the same
+//! commit), checks and runs each binary there (`build-target`), gathers the
+//! assets and their SHA256SUMS in ~/crane-release-assets/builds/<tag>/,
+//! publishes the GitHub pre-release with notes that say where each asset
+//! was built and how it was checked, and prunes (tools/release/retention.zig:
+//! tonight's and the two nights before; a per-target Zig cache over its cap
+//! is deleted whole; the macOS host's dist/ is emptied after each copy).
+//!
+//! `build-target`: one target, in the checkout `--repo` (default: the
+//! current directory), with the warm per-target Zig cache
+//! ~/crane-release-assets/caches/<target> and the V8 archives
+//! ~/crane-release-assets/v8/<version>/<target>-static: `zig build
+//! crane-release` and `crane-lib-release`, the linkage check and floors
+//! (tools/release/linkage.zig), the smoke (tools/release/smoke.zig) where
+//! the binary can run, then the asset and its record in `--out`.
+//!
+//! `package-check`: crane-lib as a downstream project gets it - fetched by
+//! URL and hash, not by path. The source tarball (what `git archive` of the
+//! commit gives, which is what `zig fetch git+https://...#<ref>` unpacks:
+//! no submodules) is fetched with `zig fetch file://...`, which keeps only
+//! build.zig.zon's `.paths`; a copy of examples/zig-consumer names it by
+//! that URL and hash and runs `zig build test`, which builds and runs the
+//! Zig-module consumer and the C-ABI consumer (both print "ran 42"). The
+//! example in the tree names crane by `.path = "../.."`, which sees the
+//! whole checkout, so it never showed what a fetched package lacks.
+//!
+//! `install-runner` (server1, once): the self-hosted GitHub Actions runner
+//! CI runs on (.github/workflows/test.yml; the user's CI decision,
+//! 2026-11-27): GitHub's runner release for linux-x64, its SHA-256 checked
+//! against the one its release notes publish, registered for this
+//! repository with the labels `self-hosted, Linux, X64, crane-server1` (a
+//! registration token from the gh authenticated here), and run by the user
+//! unit tools/release/systemd/crane-ci-runner.service.
+//!
+//! There is no `release <tag>` mode: the user tags v0.1 and cuts its
+//! release (2026-11-26: "when we can cleanly release our target builds and
+//! have everything stated here done then we will tag v0.1 and cut a 0.1
+//! release"); until then nothing here publishes anything but a nightly.
+
+const std = @import("std");
+const Io = std.Io;
+const Allocator = std.mem.Allocator;
+const linkage = @import("release_linkage");
+const package = @import("release_package");
+const retention = @import("release_retention");
+const smoke = @import("release_smoke");
+const targets = @import("release_targets");
+const window_common = @import("window_common");
+
+const repo_slug = "zig-whatwg/crane";
+const repo_url = "https://github.com/" ++ repo_slug ++ ".git";
+const engine_version = "15.7.112.43";
+
+const Paths = struct {
+    home: []const u8,
+    assets: []const u8,
+    repo: []const u8,
+    engine_root: []const u8,
+    caches: []const u8,
+    builds: []const u8,
+    logs: []const u8,
+    dist: []const u8,
+    tool_prefix: []const u8,
+
+    fn init(a: Allocator, home: []const u8) !Paths {
+        const assets = try std.fs.path.join(a, &.{ home, "crane-release-assets" });
+        return .{
+            .home = home,
+            .assets = assets,
+            .repo = try std.fs.path.join(a, &.{ home, "crane-nightly", "repo" }),
+            .engine_root = try std.fs.path.join(a, &.{ assets, "v8", engine_version }),
+            .caches = try std.fs.path.join(a, &.{ assets, "caches" }),
+            .builds = try std.fs.path.join(a, &.{ assets, "builds" }),
+            .logs = try std.fs.path.join(a, &.{ assets, "logs" }),
+            .dist = try std.fs.path.join(a, &.{ assets, "dist" }),
+            .tool_prefix = try std.fs.path.join(a, &.{ assets, "tool" }),
+        };
+    }
+};
+
+/// What a run prints, to stdout (the journal under systemd) and to its log
+/// file, each line stamped with the US Eastern time.
+const Log = struct {
+    io: Io,
+    file: ?Io.File = null,
+
+    fn line(log: *Log, comptime fmt: []const u8, args: anytype) void {
+        var stamp_buffer: [40]u8 = undefined;
+        const stamp = window_common.easternTime(&stamp_buffer, nowSeconds(log.io), false);
+        var buffer: [4096]u8 = undefined;
+        const text = std.fmt.bufPrint(&buffer, "[{s}] " ++ fmt ++ "\n", .{stamp} ++ args) catch return;
+        Io.File.stdout().writeStreamingAll(log.io, text) catch {};
+        if (log.file) |f| f.writeStreamingAll(log.io, text) catch {};
+    }
+};
+
+fn nowSeconds(io: Io) i64 {
+    return @intCast(@divFloor(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s));
+}
+
+const Context = struct {
+    gpa: Allocator,
+    arena: Allocator,
+    io: Io,
+    env: *const std.process.Environ.Map,
+    paths: Paths,
+    log: *Log,
+    zig: []const u8,
+    gh: []const u8,
+    mac_host: []const u8,
+    dry_run: bool = false,
+
+    /// Run `argv` in `cwd`, its output to this run's stdout; error.CommandFailed
+    /// unless it exits 0.
+    fn exec(c: *Context, cwd: ?[]const u8, argv: []const []const u8) !void {
+        c.log.line("$ {s}", .{try std.mem.join(c.arena, " ", argv)});
+        var child = try std.process.spawn(c.io, .{
+            .argv = argv,
+            .cwd = if (cwd) |d| .{ .path = d } else .inherit,
+            .stdin = .ignore,
+        });
+        const term = try child.wait(c.io);
+        switch (term) {
+            .exited => |code| if (code == 0) return else c.log.line("  exited {d}", .{code}),
+            else => c.log.line("  ended: {any}", .{term}),
+        }
+        return error.CommandFailed;
+    }
+
+    /// Run `argv` and answer its stdout, trimmed; error.CommandFailed
+    /// unless it exits 0.
+    fn capture(c: *Context, cwd: ?[]const u8, argv: []const []const u8) ![]const u8 {
+        const result = try std.process.run(c.arena, c.io, .{
+            .argv = argv,
+            .cwd = if (cwd) |d| .{ .path = d } else .inherit,
+        });
+        switch (result.term) {
+            .exited => |code| if (code == 0) return std.mem.trim(u8, result.stdout, " \t\r\n"),
+            else => {},
+        }
+        c.log.line("$ {s}: failed: {s}", .{ try std.mem.join(c.arena, " ", argv), std.mem.trim(u8, result.stderr, " \t\r\n") });
+        return error.CommandFailed;
+    }
+};
+
+const usage =
+    \\usage: crane_release nightly [--dry-run] [--targets=<target>,...]
+    \\       crane_release build-target <target> --tag=<tag> --sha=<short sha> --out=<dir> [--repo=<dir>]
+    \\       crane_release prune [--dry-run]
+    \\       crane_release install-units [--dry-run]
+    \\       crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
+    \\       crane_release install-runner [--dry-run]
+    \\targets: linux-x86_64, linux-arm64, macos-arm64, macos-x86_64
+    \\
+;
+
+pub fn main(init: std.process.Init) !u8 {
+    const arena = init.arena.allocator();
+    const io = init.io;
+    const args = try init.minimal.args.toSlice(arena);
+    var log: Log = .{ .io = io };
+    if (args.len < 2) {
+        try Io.File.stderr().writeStreamingAll(io, usage);
+        return 2;
+    }
+    const home = init.environ_map.get("HOME") orelse {
+        log.line("crane_release: HOME is not set", .{});
+        return 2;
+    };
+    var c: Context = .{
+        .gpa = std.heap.c_allocator,
+        .arena = arena,
+        .io = io,
+        .env = init.environ_map,
+        .paths = paths: {
+            var paths: Paths = try .init(arena, home);
+            // A run outside the nightly (a lane's checkout, CI) keeps its own
+            // Zig caches: a cache's manifests record some inputs by absolute
+            // path, so two checkouts must not share one.
+            if (init.environ_map.get("CRANE_RELEASE_CACHES")) |dir| paths.caches = dir;
+            break :paths paths;
+        },
+        .log = &log,
+        .zig = init.environ_map.get("CRANE_RELEASE_ZIG") orelse "zig",
+        .gh = init.environ_map.get("CRANE_RELEASE_GH") orelse try std.fs.path.join(arena, &.{ home, ".local", "bin", "gh" }),
+        .mac_host = init.environ_map.get("CRANE_MAC_HOST") orelse "chat.local",
+    };
+    const command = args[1];
+    var target_list: ?[]const u8 = null;
+    var tag: ?[]const u8 = null;
+    var sha: ?[]const u8 = null;
+    var out: ?[]const u8 = null;
+    var repo: ?[]const u8 = null;
+    var positional: ?[]const u8 = null;
+    var source: ?[]const u8 = null;
+    var engine: ?[]const u8 = null;
+    for (args[2..]) |arg| {
+        if (std.mem.eql(u8, arg, "--dry-run")) {
+            c.dry_run = true;
+        } else if (std.mem.startsWith(u8, arg, "--targets=")) {
+            target_list = arg["--targets=".len..];
+        } else if (std.mem.startsWith(u8, arg, "--tag=")) {
+            tag = arg["--tag=".len..];
+        } else if (std.mem.startsWith(u8, arg, "--sha=")) {
+            sha = arg["--sha=".len..];
+        } else if (std.mem.startsWith(u8, arg, "--out=")) {
+            out = arg["--out=".len..];
+        } else if (std.mem.startsWith(u8, arg, "--repo=")) {
+            repo = arg["--repo=".len..];
+        } else if (std.mem.startsWith(u8, arg, "--source=")) {
+            source = arg["--source=".len..];
+        } else if (std.mem.startsWith(u8, arg, "--engine=")) {
+            engine = arg["--engine=".len..];
+        } else if (positional == null and !std.mem.startsWith(u8, arg, "-")) {
+            positional = arg;
+        } else {
+            log.line("crane_release: {s}: unknown argument", .{arg});
+            try Io.File.stderr().writeStreamingAll(io, usage);
+            return 2;
+        }
+    }
+    if (std.mem.eql(u8, command, "nightly")) return nightly(&c, target_list);
+    if (std.mem.eql(u8, command, "build-target")) {
+        const t = targets.byName(positional orelse "") orelse {
+            log.line("crane_release: build-target needs one of the targets", .{});
+            return 2;
+        };
+        if (tag == null or sha == null or out == null) {
+            log.line("crane_release: build-target needs --tag, --sha and --out", .{});
+            return 2;
+        }
+        buildTarget(&c, t, repo orelse ".", tag.?, sha.?, out.?) catch |err| {
+            log.line("{s}: FAILED: {t}", .{ t.name, err });
+            return 1;
+        };
+        return 0;
+    }
+    if (std.mem.eql(u8, command, "prune")) {
+        prune(&c) catch |err| {
+            log.line("prune: FAILED: {t}", .{err});
+            return 1;
+        };
+        return 0;
+    }
+    if (std.mem.eql(u8, command, "package-check")) {
+        if (source == null or engine == null) {
+            log.line("crane_release: package-check needs --source and --engine", .{});
+            return 2;
+        }
+        packageCheck(&c, repo orelse ".", source.?, engine.?, null) catch |err| {
+            log.line("package-check: FAILED: {t}", .{err});
+            return 1;
+        };
+        return 0;
+    }
+    if (std.mem.eql(u8, command, "install-runner")) {
+        installRunner(&c, repo orelse c.paths.repo) catch |err| {
+            log.line("install-runner: FAILED: {t}", .{err});
+            return 1;
+        };
+        return 0;
+    }
+    if (std.mem.eql(u8, command, "install-units")) {
+        installUnits(&c) catch |err| {
+            log.line("install-units: FAILED: {t}", .{err});
+            return 1;
+        };
+        return 0;
+    }
+    try Io.File.stderr().writeStreamingAll(io, usage);
+    return 2;
+}
+
+/// The nightly: see the file's comment.
+fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
+    const io = c.io;
+    try Io.Dir.cwd().createDirPath(io, c.paths.logs);
+    try Io.Dir.cwd().createDirPath(io, c.paths.builds);
+
+    // One run at a time (the timer's, a run by hand).
+    const lock_path = try std.fs.path.join(c.arena, &.{ c.paths.assets, "release.lock" });
+    var lock = try Io.Dir.cwd().createFile(io, lock_path, .{ .truncate = false });
+    defer lock.close(io);
+    if (!try lock.tryLock(io, .exclusive)) {
+        c.log.line("crane_release: another run holds {s}", .{lock_path});
+        return 1;
+    }
+
+    // Tonight's tag: the US Eastern date.
+    const now = nowSeconds(io);
+    const local = now + window_common.easternOffsetHours(now) * 3600;
+    const es: std.time.epoch.EpochSeconds = .{ .secs = @intCast(local) };
+    const yd = es.getEpochDay().calculateYearDay();
+    const md = yd.calculateMonthDay();
+    var tag_buffer: [32]u8 = undefined;
+    const tag = try c.arena.dupe(u8, try retention.nightlyTag(&tag_buffer, yd.year, md.month.numeric(), md.day_index + 1));
+
+    var stamp_buffer: [24]u8 = undefined;
+    const log_path = try std.fmt.allocPrint(c.arena, "{s}/{s}-{s}.log", .{ c.paths.logs, tag, window_common.utcStamp(&stamp_buffer, now) });
+    c.log.file = try Io.Dir.cwd().createFile(io, log_path, .{ .truncate = true });
+    defer if (c.log.file) |f| f.close(io);
+    c.log.line("=== Crane nightly {s} ({s}) ===", .{ tag, if (c.dry_run) "dry run: nothing is published or pruned on GitHub" else "publishing" });
+
+    // main, fetched.
+    if (Io.Dir.cwd().access(io, try std.fs.path.join(c.arena, &.{ c.paths.repo, ".git" }), .{})) |_| {} else |_| {
+        try c.exec(null, &.{ "git", "clone", "--depth", "1", repo_url, c.paths.repo });
+    }
+    try c.exec(c.paths.repo, &.{ "git", "fetch", "--depth", "1", "origin", "main" });
+    try c.exec(c.paths.repo, &.{ "git", "reset", "--hard", "FETCH_HEAD" });
+    const full_sha = try c.capture(c.paths.repo, &.{ "git", "rev-parse", "HEAD" });
+    const short_sha = try c.capture(c.paths.repo, &.{ "git", "rev-parse", "--short=9", "HEAD" });
+    c.log.line("main is {s} ({s})", .{ short_sha, full_sha });
+
+    const staging = try std.fmt.allocPrint(c.arena, "{s}/{s}.staging", .{ c.paths.builds, tag });
+    Io.Dir.cwd().deleteTree(io, staging) catch {};
+    try Io.Dir.cwd().createDirPath(io, staging);
+
+    var chosen: std.ArrayList(targets.Target) = .empty;
+    if (target_list) |list| {
+        var it = std.mem.splitScalar(u8, list, ',');
+        while (it.next()) |name| try chosen.append(c.arena, targets.byName(name) orelse {
+            c.log.line("crane_release: {s}: not a target", .{name});
+            return 2;
+        });
+    } else try chosen.appendSlice(c.arena, &targets.all);
+
+    var failed: usize = 0;
+    // crane-lib as a dependent project fetches it (`package-check`), first:
+    // a nightly whose package does not build for a consumer is not published.
+    package: {
+        const t = targets.byName("linux-x86_64").?;
+        var engine_buffer: [std.fs.max_path_bytes]u8 = undefined;
+        const engine_dir = try c.arena.dupe(u8, try targets.engineDir(&engine_buffer, c.paths.engine_root, t));
+        const source = try std.fmt.allocPrint(c.arena, "{s}/crane-src-{s}.tar.gz", .{ staging, short_sha });
+        const archive = c.capture(c.paths.repo, &.{ "git", "archive", "--format=tar.gz", "--prefix=crane/", "-o", source, "HEAD" });
+        if (archive) |_| {} else |err| {
+            c.log.line("package-check: git archive: {t}", .{err});
+            failed += 1;
+            break :package;
+        }
+        packageCheck(c, c.paths.repo, source, engine_dir, try std.fs.path.join(c.arena, &.{ c.paths.caches, "package-check" })) catch |err| {
+            c.log.line("package-check: FAILED: {t}", .{err});
+            failed += 1;
+        };
+        Io.Dir.cwd().deleteFile(io, source) catch {};
+    }
+    for (chosen.items) |t| {
+        const ok = switch (t.builder) {
+            .linux => if (buildTarget(c, t, c.paths.repo, tag, short_sha, staging)) true else |err| fail: {
+                c.log.line("{s}: FAILED: {t}", .{ t.name, err });
+                break :fail false;
+            },
+            .macos => if (buildOnMac(c, t, tag, full_sha, short_sha, staging)) true else |err| fail: {
+                c.log.line("{s}: FAILED on {s}: {t}", .{ t.name, c.mac_host, err });
+                break :fail false;
+            },
+        };
+        if (!ok) failed += 1;
+    }
+    if (failed != 0) {
+        c.log.line("=== {d} failed (of {d} targets and the package check): nothing is published; the assets that built are in {s} ===", .{ failed, chosen.items.len, staging });
+        return 1;
+    }
+
+    // SHA256SUMS.txt over the assets, in name order, as sha256sum -c reads it.
+    var sums: std.ArrayList(u8) = .empty;
+    var notes: std.ArrayList(u8) = .empty;
+    try notes.print(c.arena, "Automated nightly build of `main` at `{s}` ({s}). Not a release: Crane 0.1 is not tagged yet.\n\nEach asset was built, checked and run on its own host:\n\n", .{ short_sha, full_sha });
+    std.mem.sort(targets.Target, chosen.items, {}, struct {
+        fn lessThan(_: void, a: targets.Target, b: targets.Target) bool {
+            return std.mem.order(u8, a.name, b.name) == .lt;
+        }
+    }.lessThan);
+    for (chosen.items) |t| {
+        const asset = try std.fmt.allocPrint(c.arena, "crane-{s}-{s}.tar.gz", .{ tag, t.name });
+        var hex: [64]u8 = undefined;
+        try window_common.sha256File(io, try std.fs.path.join(c.arena, &.{ staging, asset }), &hex);
+        try sums.print(c.arena, "{s}  {s}\n", .{ &hex, asset });
+        const record = Io.Dir.cwd().readFileAlloc(io, try std.fmt.allocPrint(c.arena, "{s}/crane-{s}-{s}.info", .{ staging, tag, t.name }), c.arena, .limited(64 << 10)) catch "";
+        try notes.print(c.arena, "- `{s}`: {s}\n", .{ asset, field(record, "summary") orelse "(no build record)" });
+    }
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "SHA256SUMS.txt" }), .data = sums.items });
+    var built_buffer: [40]u8 = undefined;
+    try notes.print(c.arena, "\nGathered on server1 at {s}. Verify with `sha256sum -c SHA256SUMS.txt` (macOS: `shasum -a 256 -c SHA256SUMS.txt`).\n", .{window_common.easternTime(&built_buffer, nowSeconds(io), true)});
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "NOTES.md" }), .data = notes.items });
+
+    const final = try std.fs.path.join(c.arena, &.{ c.paths.builds, tag });
+    Io.Dir.cwd().deleteTree(io, final) catch {};
+    try Io.Dir.cwd().rename(staging, Io.Dir.cwd(), final, io);
+    c.log.line("assets in {s}", .{final});
+
+    if (c.dry_run) {
+        c.log.line("=== DRY RUN done: nothing published; GitHub not pruned ===", .{});
+        try pruneLocal(c);
+        return 0;
+    }
+    try publish(c, tag, full_sha, final, chosen.items);
+    try prune(c);
+    c.log.line("=== DONE {s} ===", .{tag});
+    return 0;
+}
+
+/// `key=value` lines: the value of `key`.
+fn field(record: []const u8, key: []const u8) ?[]const u8 {
+    var lines = std.mem.splitScalar(u8, record, '\n');
+    while (lines.next()) |line| {
+        if (line.len > key.len and std.mem.startsWith(u8, line, key) and line[key.len] == '=') return line[key.len + 1 ..];
+    }
+    return null;
+}
+
+/// The macOS targets are built on the macOS host, by this tool built there
+/// from the same commit, and their assets copied back.
+fn buildOnMac(c: *Context, t: targets.Target, tag: []const u8, full_sha: []const u8, short_sha: []const u8, staging: []const u8) !void {
+    const zig = "$HOME/crane-toolchains/zig-0.17.1-dev+77c319a0f0/bin/zig";
+    const remote = try std.fmt.allocPrint(c.arena,
+        \\set -e
+        \\R="$HOME/crane-nightly/repo"
+        \\[ -d "$R/.git" ] || git clone --depth 1 {s} "$R"
+        \\git -C "$R" fetch --depth 1 origin {s}
+        \\git -C "$R" reset --hard FETCH_HEAD
+        \\test "$(git -C "$R" rev-parse HEAD)" = {s}
+        \\mkdir -p "$HOME/crane-release-assets/dist" "$HOME/crane-release-assets/caches/release-tool"
+        \\rm -f "$HOME/crane-release-assets/dist/"crane-*
+        \\cd "$R"
+        \\{s} build release-tool -j2 --cache-dir "$HOME/crane-release-assets/caches/release-tool" --prefix "$HOME/crane-release-assets/tool"
+        \\CRANE_RELEASE_ZIG={s} "$HOME/crane-release-assets/tool/bin/crane_release" build-target {s} --tag={s} --sha={s} --out="$HOME/crane-release-assets/dist"
+    , .{ repo_url, full_sha, full_sha, zig, zig, t.name, tag, short_sha });
+    c.log.line("--- {s}: on {s} ---", .{ t.name, c.mac_host });
+    try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", c.mac_host, remote });
+    for ([_][]const u8{ "tar.gz", "info" }) |ext| {
+        const name = try std.fmt.allocPrint(c.arena, "crane-{s}-{s}.{s}", .{ tag, t.name, ext });
+        try c.exec(null, &.{ "scp", "-q", "-o", "BatchMode=yes", try std.fmt.allocPrint(c.arena, "{s}:crane-release-assets/dist/{s}", .{ c.mac_host, name }), try std.fs.path.join(c.arena, &.{ staging, name }) });
+    }
+    // The macOS host keeps no assets: they live on server1 (and GitHub).
+    try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", c.mac_host, "rm -f \"$HOME/crane-release-assets/dist/\"crane-*" });
+}
+
+/// The size of everything under `path`, in bytes (0 when it is absent).
+fn treeSize(arena: Allocator, io: Io, path: []const u8) !u64 {
+    var dir = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |err| switch (err) {
+        error.FileNotFound => return 0,
+        else => return err,
+    };
+    defer dir.close(io);
+    var walker = try dir.walk(arena);
+    defer walker.deinit();
+    var total: u64 = 0;
+    while (try walker.next(io)) |entry| {
+        if (entry.kind != .file) continue;
+        const stat = entry.dir.statFile(io, entry.basename, .{}) catch continue;
+        total += stat.size;
+    }
+    return total;
+}
+
+fn hostDescription(c: *Context) ![]const u8 {
+    const uts = std.posix.uname();
+    const node = std.mem.sliceTo(&uts.nodename, 0);
+    const machine = std.mem.sliceTo(&uts.machine, 0);
+    if (Io.Dir.cwd().readFileAlloc(c.io, "/etc/os-release", c.arena, .limited(64 << 10))) |text| {
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        while (lines.next()) |line| if (std.mem.startsWith(u8, line, "PRETTY_NAME=")) {
+            return std.fmt.allocPrint(c.arena, "{s} ({s}, {s})", .{ node, std.mem.trim(u8, line["PRETTY_NAME=".len..], "\""), machine });
+        };
+    } else |_| {}
+    const version = c.capture(null, &.{ "sw_vers", "-productVersion" }) catch "?";
+    return std.fmt.allocPrint(c.arena, "{s} (macOS {s}, {s})", .{ node, version, machine });
+}
+
+/// One target: see the file's comment.
+fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8, short_sha: []const u8, out: []const u8) !void {
+    const io = c.io;
+    const a = c.arena;
+    c.log.line("--- {s}: building in {s} ---", .{ t.name, repo });
+    const cache = try std.fs.path.join(a, &.{ c.paths.caches, t.name });
+    const size = try treeSize(a, io, cache);
+    if (retention.cacheOverCap(size, retention.cache_cap_bytes)) {
+        c.log.line("{s}: its Zig cache is {d} MB, over the {d} MB cap: deleted whole (the build fills it again)", .{ t.name, size >> 20, retention.cache_cap_bytes >> 20 });
+        try Io.Dir.cwd().deleteTree(io, cache);
+    } else c.log.line("{s}: Zig cache {s}, {d} MB", .{ t.name, cache, size >> 20 });
+    var engine_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const engine_dir = try a.dupe(u8, try targets.engineDir(&engine_buffer, c.paths.engine_root, t));
+    const zig_out = try std.fs.path.join(a, &.{ repo, "zig-out" });
+    Io.Dir.cwd().deleteTree(io, zig_out) catch {};
+    try Io.Dir.cwd().createDirPath(io, out);
+
+    const zig_args = try targets.zigArgs(a, t, engine_dir, tag, short_sha);
+    for ([_][]const u8{ "crane-release", "crane-lib-release" }) |step| {
+        var argv: std.ArrayList([]const u8) = .empty;
+        // Under qemu-user the target's C library comes from QEMU_LD_PREFIX:
+        // with qemu registered in binfmt_misc the kernel starts a foreign
+        // program itself, and the build runner's own `qemu -L` (-fqemu
+        // --libc-runtimes) is never used ("qemu-aarch64: Could not open
+        // '/lib/ld-linux-aarch64.so.1'", server1 2026-11-27).
+        if (t.run == .qemu) try argv.appendSlice(a, &.{ "env", try std.fmt.allocPrint(a, "QEMU_LD_PREFIX={s}", .{try t.qemuLdPrefix(a)}) });
+        try argv.appendSlice(a, &.{ c.zig, "build", step, "-j2", "--cache-dir", cache });
+        try argv.appendSlice(a, zig_args);
+        try c.exec(repo, argv.items);
+    }
+
+    // What the binary loads, and its floors.
+    const binary = try std.fs.path.join(a, &.{ zig_out, "bin", "crane" });
+    const bytes = try Io.Dir.cwd().readFileAlloc(io, binary, a, .limited(4 << 30));
+    const linked = try linkage.read(a, bytes);
+    var summary_text: Io.Writer.Allocating = .init(a);
+    try linkage.summary(linked, &summary_text.writer);
+    c.log.line("{s}: {s}", .{ t.name, std.mem.trim(u8, summary_text.written(), "\n") });
+    var problems_text: Io.Writer.Allocating = .init(a);
+    const floors: linkage.Floors = .{
+        .glibc = if (t.glibcFloor()) |f| linkage.parseVersion(f) else null,
+        .macos = if (t.macosFloor()) |f| linkage.parseVersion(f) else null,
+    };
+    if (try linkage.check(linked, floors, &problems_text.writer) != 0) {
+        c.log.line("{s}: {s}", .{ t.name, problems_text.written() });
+        return error.Linkage;
+    }
+
+    // Run it, as the user would: here, under Rosetta, or under qemu-user.
+    const log_path = try std.fmt.allocPrint(a, "{s}/crane-{s}-{s}.smoke.log", .{ out, tag, t.name });
+    var ran: []const u8 = "";
+    switch (t.run) {
+        .native, .rosetta => {
+            const result = try smoke.run(c.gpa, io, &.{}, binary, log_path);
+            defer c.gpa.free(result.banner);
+            c.log.line("{s}: smoke: {s}; exit status after SIGINT: {?d}; banner: {s}", .{ t.name, if (result.ran) "ran 42" else "NO ran 42", result.exit_status, result.banner });
+            if (!result.passed()) return error.Smoke;
+            ran = if (t.run == .native) "ran here" else "ran under Rosetta 2";
+        },
+        .qemu => {
+            const libc = try t.qemuLdPrefix(a);
+            if (Io.Dir.cwd().access(io, libc, .{})) |_| {
+                const result = try smoke.run(c.gpa, io, &.{ "qemu-aarch64", "-L", libc }, binary, log_path);
+                defer c.gpa.free(result.banner);
+                c.log.line("{s}: smoke under qemu-aarch64: {s}; exit status after SIGINT: {?d}", .{ t.name, if (result.ran) "ran 42" else "NO ran 42", result.exit_status });
+                if (!result.passed()) return error.Smoke;
+                ran = "ran under qemu-aarch64";
+            } else |_| {
+                c.log.line("{s}: NOT RUN: no {s} (Ubuntu's libc6-arm64-cross) for qemu-aarch64", .{ t.name, libc });
+                ran = "NOT RUN (no arm64 C library for qemu-user on the builder)";
+            }
+        },
+    }
+
+    // The asset.
+    const name = try std.fmt.allocPrint(a, "crane-{s}-{s}", .{ tag, t.name });
+    const host = try hostDescription(c);
+    const zig_version = c.capture(null, &.{ c.zig, "version" }) catch "?";
+    const provenance = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ engine_dir, "PROVENANCE" }), a, .limited(64 << 10)) catch "";
+    const engine_line = std.mem.sliceTo(provenance, '\n');
+    var floor_text: []const u8 = "";
+    if (t.glibcFloor()) |f| floor_text = try std.fmt.allocPrint(a, "glibc {s}+", .{f});
+    if (t.macosFloor()) |f| floor_text = try std.fmt.allocPrint(a, "macOS {s}+", .{f});
+    // Run under an emulator: the builder is another architecture.
+    const cross = t.run != .native;
+    const summary_line = try std.fmt.allocPrint(a, "{s} on {s}; runs on {s}; loads system libraries only; {s}", .{ if (cross) "cross-compiled" else "built", host, floor_text, ran });
+    const build_info = try std.fmt.allocPrint(a,
+        \\target={s}
+        \\tag={s}
+        \\commit={s}
+        \\built_on={s}
+        \\zig={s}
+        \\v8={s}
+        \\floor={s}
+        \\linkage={s}
+        \\run={s}
+        \\summary={s}
+        \\
+    , .{ t.name, tag, short_sha, host, zig_version, engine_line, floor_text, std.mem.trim(u8, summary_text.written(), "\n"), ran, summary_line });
+    const info_path = try std.fmt.allocPrint(a, "{s}/{s}.info", .{ out, name });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = info_path, .data = build_info });
+
+    const bin = try std.fs.path.join(a, &.{ zig_out, "bin" });
+    const entries = [_]package.Entry{
+        .{ .from = binary, .to = "bin/crane" },
+        .{ .from = try std.fs.path.join(a, &.{ bin, "whatwg_snapshot.bin" }), .to = "bin/whatwg_snapshot.bin" },
+        .{ .from = try std.fs.path.join(a, &.{ bin, "crane.dSYM" }), .to = "bin/crane.dSYM", .optional = t.builder != .macos },
+        .{ .from = try std.fs.path.join(a, &.{ zig_out, "lib", "libcrane.a" }), .to = "lib/libcrane.a" },
+        .{ .from = try std.fs.path.join(a, &.{ zig_out, "include", "crane.h" }), .to = "include/crane.h" },
+        .{ .from = try std.fs.path.join(a, &.{ repo, "LICENSE" }), .to = "LICENSE" },
+        .{ .from = try std.fs.path.join(a, &.{ repo, "THIRD_PARTY_NOTICES.md" }), .to = "THIRD_PARTY_NOTICES.md" },
+        .{ .from = info_path, .to = "BUILD_INFO.txt" },
+    };
+    try Io.Dir.cwd().createDirPath(io, out);
+    const asset = try std.fmt.allocPrint(a, "{s}/{s}.tar.gz", .{ out, name });
+    const files = try package.write(c.gpa, io, asset, name, &entries);
+    const stat = try Io.Dir.cwd().statFile(io, asset, .{});
+    c.log.line("{s}: {s} ({d} files, {d} MB)", .{ t.name, asset, files, stat.size >> 20 });
+}
+
+/// The nightly pre-release on GitHub, created or (a second run the same
+/// night) updated.
+fn publish(c: *Context, tag: []const u8, full_sha: []const u8, dir: []const u8, published: []const targets.Target) !void {
+    var assets: std.ArrayList([]const u8) = .empty;
+    for (published) |t| try assets.append(c.arena, try std.fmt.allocPrint(c.arena, "{s}/crane-{s}-{s}.tar.gz", .{ dir, tag, t.name }));
+    try assets.append(c.arena, try std.fs.path.join(c.arena, &.{ dir, "SHA256SUMS.txt" }));
+    const notes = try std.fs.path.join(c.arena, &.{ dir, "NOTES.md" });
+    const exists = if (c.capture(null, &.{ c.gh, "release", "view", tag, "--repo", repo_slug, "--json", "tagName" })) |_| true else |_| false;
+    var argv: std.ArrayList([]const u8) = .empty;
+    if (exists) {
+        try argv.appendSlice(c.arena, &.{ c.gh, "release", "upload", tag });
+        try argv.appendSlice(c.arena, assets.items);
+        try argv.appendSlice(c.arena, &.{ "--repo", repo_slug, "--clobber" });
+        try c.exec(null, argv.items);
+        try c.exec(null, &.{ c.gh, "release", "edit", tag, "--repo", repo_slug, "--notes-file", notes });
+    } else {
+        try argv.appendSlice(c.arena, &.{ c.gh, "release", "create", tag });
+        try argv.appendSlice(c.arena, assets.items);
+        const title = try std.fmt.allocPrint(c.arena, "Crane Nightly ({s})", .{tag["nightly-".len..]});
+        try argv.appendSlice(c.arena, &.{ "--repo", repo_slug, "--target", full_sha, "--prerelease", "--title", title, "--notes-file", notes });
+        try c.exec(null, argv.items);
+    }
+    c.log.line("published https://github.com/{s}/releases/tag/{s}", .{ repo_slug, tag });
+}
+
+/// GitHub's nightlies beyond the kept ones, with their tags, then the local
+/// archives the same way.
+fn prune(c: *Context) !void {
+    const listed = try c.capture(null, &.{ c.gh, "release", "list", "--repo", repo_slug, "--limit", "200", "--json", "tagName" });
+    const Release = struct { tagName: []const u8 };
+    const releases = try std.json.parseFromSliceLeaky([]const Release, c.arena, listed, .{ .ignore_unknown_fields = true });
+    var tags: std.ArrayList([]const u8) = .empty;
+    for (releases) |r| try tags.append(c.arena, r.tagName);
+    const old = try retention.nightliesToPrune(c.arena, tags.items, retention.keep_nightlies);
+    for (old) |tag| {
+        if (c.dry_run) {
+            c.log.line("prune (dry run): would delete the GitHub release and tag {s}", .{tag});
+            continue;
+        }
+        c.log.line("prune: deleting the GitHub release and tag {s}", .{tag});
+        try c.exec(null, &.{ c.gh, "release", "delete", tag, "--repo", repo_slug, "--yes", "--cleanup-tag" });
+    }
+    try pruneLocal(c);
+}
+
+/// ~/crane-release-assets/builds/: the kept nightlies only.
+fn pruneLocal(c: *Context) !void {
+    const io = c.io;
+    var dir = Io.Dir.cwd().openDir(io, c.paths.builds, .{ .iterate = true }) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    defer dir.close(io);
+    var names: std.ArrayList([]const u8) = .empty;
+    var it = dir.iterate();
+    while (try it.next(io)) |entry| if (entry.kind == .directory) try names.append(c.arena, try c.arena.dupe(u8, entry.name));
+    const old = try retention.nightliesToPrune(c.arena, names.items, retention.keep_nightlies);
+    for (old) |name| {
+        if (c.dry_run) {
+            c.log.line("prune (dry run): would delete {s}/{s}", .{ c.paths.builds, name });
+            continue;
+        }
+        c.log.line("prune: deleting {s}/{s}", .{ c.paths.builds, name });
+        try dir.deleteTree(io, name);
+    }
+}
+
+/// The units in tools/release/systemd/, into the user's systemd directory,
+/// and the timer enabled.
+fn installUnits(c: *Context) !void {
+    const io = c.io;
+    const dest = try std.fs.path.join(c.arena, &.{ c.paths.home, ".config", "systemd", "user" });
+    try Io.Dir.cwd().createDirPath(io, dest);
+    for ([_][]const u8{ "crane-nightly.service", "crane-nightly.timer" }) |unit| {
+        const from = try std.fs.path.join(c.arena, &.{ c.paths.repo, "tools", "release", "systemd", unit });
+        const to = try std.fs.path.join(c.arena, &.{ dest, unit });
+        if (c.dry_run) {
+            c.log.line("install-units (dry run): would copy {s} to {s}", .{ from, to });
+            continue;
+        }
+        try Io.Dir.cwd().copyFile(from, Io.Dir.cwd(), to, io, .{});
+        c.log.line("install-units: {s}", .{to});
+    }
+    if (c.dry_run) return;
+    try c.exec(null, &.{ "systemctl", "--user", "daemon-reload" });
+    try c.exec(null, &.{ "systemctl", "--user", "enable", "--now", "crane-nightly.timer" });
+    try c.exec(null, &.{ "systemctl", "--user", "list-timers", "crane-nightly.timer" });
+}
+
+/// crane-lib fetched as a dependency by URL and hash: see the file's comment.
+fn packageCheck(c: *Context, repo: []const u8, source: []const u8, engine_dir: []const u8, cache: ?[]const u8) !void {
+    const io = c.io;
+    const a = c.arena;
+    const cwd = try Io.Dir.cwd().realPathFileAlloc(io, ".", a);
+    const abs_source = if (std.fs.path.isAbsolute(source)) source else try std.fs.path.join(a, &.{ cwd, source });
+    const abs_repo = if (std.fs.path.isAbsolute(repo)) repo else try std.fs.path.join(a, &.{ cwd, repo });
+    const work = try std.fs.path.join(a, &.{ abs_repo, "tmp", "package-check" });
+    Io.Dir.cwd().deleteTree(io, work) catch {};
+    const consumer = try std.fs.path.join(a, &.{ work, "consumer" });
+    try Io.Dir.cwd().createDirPath(io, try std.fs.path.join(a, &.{ consumer, "src" }));
+    const example = try std.fs.path.join(a, &.{ abs_repo, "examples", "zig-consumer" });
+    for ([_][]const u8{ "build.zig", "src/main.zig", "src/capi_main.zig" }) |file| {
+        try Io.Dir.cwd().copyFile(try std.fs.path.join(a, &.{ example, file }), Io.Dir.cwd(), try std.fs.path.join(a, &.{ consumer, file }), io, .{});
+    }
+    const url = try std.fmt.allocPrint(a, "file://{s}", .{abs_source});
+    // The hash from a throwaway global cache: Zig 0.17's `zig fetch` reports
+    // the hash of the package with its tarball's one top-level directory
+    // stripped, but stores the unstripped tree in the cache's p/, where the
+    // consumer's build then finds it, unpacks it with the extra directory
+    // and fails on a hash mismatch (lane rel2, 2026-11-27, with sqlite.org's
+    // tarball). The consumer's build fetches the URL itself, and stores it
+    // right.
+    const fetch_cache = try std.fs.path.join(a, &.{ work, "fetch-cache" });
+    const fetched = try c.capture(consumer, &.{ "env", try std.fmt.allocPrint(a, "ZIG_GLOBAL_CACHE_DIR={s}", .{fetch_cache}), c.zig, "fetch", url });
+    const hash = std.mem.trim(u8, fetched[(std.mem.lastIndexOfScalar(u8, fetched, '\n') orelse 0)..], " \n");
+    c.log.line("package-check: {s} is {s}", .{ url, hash });
+    // The example's build.zig.zon, with crane named by URL and hash.
+    const zon = try Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ example, "build.zig.zon" }), a, .limited(64 << 10));
+    const by_path = ".path = \"../..\",";
+    const at = std.mem.indexOf(u8, zon, by_path) orelse return error.ExampleNamesCraneOtherwise;
+    const by_hash = try std.fmt.allocPrint(a, ".url = \"{s}\",\n            .hash = \"{s}\",", .{ url, hash });
+    const rewritten = try std.mem.concat(a, u8, &.{ zon[0..at], by_hash, zon[at + by_path.len ..] });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ consumer, "build.zig.zon" }), .data = rewritten });
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(a, &.{ c.zig, "build", "test", "-j2", try std.fmt.allocPrint(a, "-Dv8-dir={s}", .{engine_dir}) });
+    if (cache) |dir| try argv.appendSlice(a, &.{ "--cache-dir", dir });
+    try c.exec(consumer, argv.items);
+    c.log.line("package-check: OK - crane fetched by URL and hash built both consumers, and both ran", .{});
+    Io.Dir.cwd().deleteTree(io, work) catch {};
+}
+
+/// The runner's label, the one tools/release/workflows.zig holds the
+/// workflows to.
+const runner_label = "crane-server1";
+
+/// The self-hosted runner: see the file's comment.
+fn installRunner(c: *Context, repo: []const u8) !void {
+    const io = c.io;
+    const a = c.arena;
+    const dir = try std.fs.path.join(a, &.{ c.paths.home, "actions-runner" });
+    const configured = if (Io.Dir.cwd().access(io, try std.fs.path.join(a, &.{ dir, ".runner" }), .{})) |_| true else |_| false;
+    if (!configured) {
+        // GitHub's runner release: its tag and the SHA-256 its notes give for
+        // the linux-x64 tarball (`<!-- BEGIN SHA linux-x64 -->...<!-- END SHA
+        // linux-x64 -->`).
+        const release_json = try c.capture(null, &.{ c.gh, "api", "repos/actions/runner/releases/latest" });
+        const Release = struct { tag_name: []const u8, body: []const u8 };
+        const release = try std.json.parseFromSliceLeaky(Release, a, release_json, .{ .ignore_unknown_fields = true });
+        const version = if (std.mem.startsWith(u8, release.tag_name, "v")) release.tag_name[1..] else release.tag_name;
+        const begin = "<!-- BEGIN SHA linux-x64 -->";
+        const at = std.mem.indexOf(u8, release.body, begin) orelse return error.NoPublishedSha;
+        const sha = release.body[at + begin.len ..][0..64];
+        const tarball = try std.fmt.allocPrint(a, "actions-runner-linux-x64-{s}.tar.gz", .{version});
+        const url = try std.fmt.allocPrint(a, "https://github.com/actions/runner/releases/download/v{s}/{s}", .{ version, tarball });
+        c.log.line("install-runner: {s} (published SHA-256 {s})", .{ url, sha });
+        if (c.dry_run) return;
+        try Io.Dir.cwd().createDirPath(io, dir);
+        const path = try std.fs.path.join(a, &.{ dir, tarball });
+        try c.exec(null, &.{ "curl", "-fsSL", "-o", path, url });
+        var hex: [64]u8 = undefined;
+        try window_common.sha256File(io, path, &hex);
+        if (!std.mem.eql(u8, &hex, sha)) {
+            c.log.line("install-runner: {s} has SHA-256 {s}, not the published {s}", .{ tarball, &hex, sha });
+            return error.ShaMismatch;
+        }
+        try c.exec(dir, &.{ "tar", "-xzf", tarball });
+        try Io.Dir.cwd().deleteFile(io, path);
+        const token = try c.capture(null, &.{ c.gh, "api", "-X", "POST", "repos/" ++ repo_slug ++ "/actions/runners/registration-token", "--jq", ".token" });
+        try c.exec(dir, &.{ "./config.sh", "--unattended", "--url", "https://github.com/" ++ repo_slug, "--token", token, "--name", "server1", "--labels", runner_label, "--work", "_work", "--replace" });
+    } else c.log.line("install-runner: {s} is configured already", .{dir});
+    if (c.dry_run) return;
+    const dest = try std.fs.path.join(a, &.{ c.paths.home, ".config", "systemd", "user" });
+    try Io.Dir.cwd().createDirPath(io, dest);
+    const unit = "crane-ci-runner.service";
+    try Io.Dir.cwd().copyFile(try std.fs.path.join(a, &.{ repo, "tools", "release", "systemd", unit }), Io.Dir.cwd(), try std.fs.path.join(a, &.{ dest, unit }), io, .{});
+    try c.exec(null, &.{ "systemctl", "--user", "daemon-reload" });
+    try c.exec(null, &.{ "systemctl", "--user", "enable", "--now", unit });
+    try c.exec(null, &.{ "systemctl", "--user", "--no-pager", "status", unit });
+}

@@ -697,6 +697,7 @@ pub const UploadPump = struct {
                 .drop = cancelTaskDropped,
                 .document = window,
                 .document_generation = if (window) |w| runtime.SlabAllocator.generationOf(w) else 0,
+                .source = .internal,
             });
             return;
         }
@@ -1367,6 +1368,7 @@ const PipeStream = struct {
             .drop = dropTask,
             .document = window,
             .document_generation = if (window) |w| runtime.SlabAllocator.generationOf(w) else 0,
+            .source = .networking,
         });
     }
 

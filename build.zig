@@ -1955,6 +1955,24 @@ fn graphModule(b: *std.Build, public: bool, name: []const u8, options: std.Build
     return if (public) b.addModule(name, options) else b.createModule(options);
 }
 
+/// tools/browser_cli.zig - the command line, first window, Browser
+/// configuration and stdio MCP server the crane CLI and the console share -
+/// as a module of one graph. One per graph: a test executable that joins
+/// both front ends' tests (-Dtest-binaries=engine joins tests/cli and
+/// tests/repl) must see the file in one module, not in each front end's.
+fn browserCliModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode, browser: *std.Build.Module, devtools: *std.Build.Module, platform: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("tools/browser_cli.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "browser", .module = browser },
+            .{ .name = "devtools", .module = devtools },
+            .{ .name = "platform", .module = platform },
+        },
+    });
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -2194,6 +2212,7 @@ pub fn build(b: *std.Build) void {
         "wpt_runner",
         "hr_time",
         "webdriver",
+        "release",
     };
     if (spec_filter) |spec| {
         var is_valid = engine_spec != null and std.mem.eql(u8, spec, engine_spec.?);
@@ -2718,9 +2737,11 @@ pub fn build(b: *std.Build) void {
     // library option: there is no library artifact of the kit's to ask.
     const versions_test = kit_build.versions_test;
     recordSuiteDir(b, test_selection, versions_test.dir);
-    if (libraries.linkedTls()) |library| {
-        const deps_test_mod = versions_test.module(b, target, platform_build.prepareC(target), library, testing_graph.fetch);
-        const run_deps_tests = addSuiteRun(b, launch, b.addTest(.{ .root_module = deps_test_mod }), versions_test.suite, null);
+    if (versions_test.module(b, target, platform_build.prepareC(target), libraries, testing_graph.fetch)) |deps_test_mod| {
+        const deps_test_exe = b.addTest(.{ .root_module = deps_test_mod });
+        const run_deps_tests = addSuiteRun(b, launch, deps_test_exe, versions_test.suite, null);
+        // test-verify -Dverify-files=tests/linked_libraries/versions_test.zig.
+        addTestVerify(b, launch, deps_test_exe, versions_test.suite, versions_test.dir, &.{"versions_test.zig"});
         b.step(versions_test.step_name, versions_test.step_description).dependOn(&run_deps_tests.step);
         if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) {
             test_step.dependOn(&run_deps_tests.step);
@@ -2729,6 +2750,23 @@ pub fn build(b: *std.Build) void {
 
     const test_all = spec_filter == null or std.mem.eql(u8, spec_filter.?, "all");
     const test_infra = test_all or (spec_filter != null and std.mem.eql(u8, spec_filter.?, "infra"));
+    const test_release = test_all or (spec_filter != null and std.mem.eql(u8, spec_filter.?, "release"));
+
+    // tests/release/: the release tooling's own tests (tools/release/), std
+    // only - what a release binary may load (linkage.zig).
+    if (test_release) {
+        const release_imports = [_]std.Build.Module.Import{
+            .{ .name = "release_linkage", .module = b.createModule(.{ .root_source_file = b.path("tools/release/linkage.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = target, .optimize = optimize, .link_libc = true }) },
+            .{ .name = "release_workflows", .module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = target, .optimize = optimize }) },
+        };
+        addTestFilesFromDir(b, test_step, "tests/release", target, &release_imports, false, test_selection) catch |err| {
+            std.debug.print("Warning: Failed to add release test files: {}\n", .{err});
+        };
+    }
     const test_process = test_all or (spec_filter != null and std.mem.eql(u8, spec_filter.?, "process"));
     const test_webidl = test_all or (spec_filter != null and std.mem.eql(u8, spec_filter.?, "webidl"));
     const test_dom = test_all or (spec_filter != null and std.mem.eql(u8, spec_filter.?, "dom"));
@@ -4192,12 +4230,14 @@ pub fn build(b: *std.Build) void {
     const crane_webdriver_step = b.step("crane-webdriver", "Build Crane WebDriver browser (zig-out/bin/crane-webdriver)");
     crane_webdriver_step.dependOn(&install_crane_webdriver.step);
 
-    // crane without a binary: all of src/webdriver and the target platform's
-    // graph analysed, the engine adapter's C++ compiled, nothing linked. Nothing else
-    // compiles either for the build machine - every test binds `testing` -
-    // which is how src/webdriver sat out the Zig 0.16 migration.
+    // The shipped programs without a binary: crane-webdriver (src/webdriver)
+    // here and the crane CLI (tools/crane.zig, `crane_cli_check` below), with
+    // the target platform's graph analysed and the engine adapter's C++
+    // compiled, nothing linked. Nothing else compiles them for the build
+    // machine - every test binds `testing` - which is how src/webdriver sat
+    // out the Zig 0.16 migration.
     const crane_check = addCompileCheck(b, "crane_check", "src/webdriver/main.zig", target, optimize, &crane_webdriver_imports, &engine);
-    const crane_check_step = b.step("crane-check", "Compile crane (tools/crane + src/webdriver + the target platform's graph) without linking");
+    const crane_check_step = b.step("crane-check", "Compile the crane CLI (tools/crane.zig) and crane-webdriver (src/webdriver) for the target, with its platform's graph, without linking");
     crane_check_step.dependOn(&crane_check.step);
     check_target_step.dependOn(&crane_check.step);
     // Part of the whole test run (the integrator, 2026-10-23: about 78 s and
@@ -4425,6 +4465,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "devtools", .module = crane_graph.devtools },
         .{ .name = "crash_handler", .module = crash_handler_mod },
         .{ .name = "crane_options", .module = crane_cli_options_mod },
+        .{ .name = "browser_cli", .module = browserCliModule(b, target, optimize, crane_graph.browser, crane_graph.devtools, crane_graph.platform) },
     };
     const crane_exe = b.addExecutable(.{
         .name = "crane",
@@ -4440,17 +4481,15 @@ pub fn build(b: *std.Build) void {
     engine.link(b, crane_exe.root_module, .{});
     platform_build.linkArtifact(crane_exe.root_module, target);
 
-    // Cross-compiled builds cannot generate target-architecture engine startup
-    // data on the host (the startup generator runs on b.graph.host and the
-    // serialized blob is architecture-specific). Crane boots cleanly without
-    // prebuilt startup data via fresh isolate initialization.
-    const is_cross_target = !target.query.isNativeOs() or
-        target.result.cpu.arch != b.graph.host.result.cpu.arch;
-
+    // The engine's startup data beside it, written by the engine adapter's
+    // generator for this target (its `addStartupData`: built for the target
+    // and run here, natively or under the OS's emulator); none for a target
+    // this machine's OS cannot run, which starts its engine without it.
     const install_crane_exe = b.addInstallArtifact(crane_exe, .{});
-    if (!is_cross_target) {
-        if (engine_startup_install) |startup_install| install_crane_exe.step.dependOn(startup_install);
-    }
+    if (engine_startup_install) |startup_install| install_crane_exe.step.dependOn(startup_install);
+    // Its debug information beside it, as its OS keeps it, so the crash
+    // banner's trace names source lines on a machine that did not build it.
+    platform_build.installDebugInfo(b, crane_exe, install_crane_exe);
     browser_step.dependOn(&install_crane_exe.step);
 
     const crane_step = b.step("crane", "Build Crane headless browser CLI (zig-out/bin/crane)");
@@ -4483,6 +4522,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "devtools", .module = production_graph.devtools },
                 .{ .name = "crash_handler", .module = crash_handler_release_mod },
                 .{ .name = "crane_options", .module = crane_cli_options_mod },
+                .{ .name = "browser_cli", .module = browserCliModule(b, target, .ReleaseSafe, production_graph.browser, production_graph.devtools, production_graph.platform) },
             },
         }),
     });
@@ -4492,12 +4532,77 @@ pub fn build(b: *std.Build) void {
     platform_build.linkArtifact(crane_release_exe.root_module, target);
 
     const install_crane_release = b.addInstallArtifact(crane_release_exe, .{});
-    if (!is_cross_target) {
-        if (engine_startup_install) |startup_install| install_crane_release.step.dependOn(startup_install);
-    }
+    if (engine_startup_install) |startup_install| install_crane_release.step.dependOn(startup_install);
+    platform_build.installDebugInfo(b, crane_release_exe, install_crane_release);
 
     const crane_release_step = b.step("crane-release", "Build Crane release CLI (ReleaseSafe, debug symbols preserved, static libs, CDP+MCP enabled)");
     crane_release_step.dependOn(&install_crane_release.step);
+
+    // What the release binary loads at run time, read from the file itself
+    // (tools/release/linkage.zig): the system's C library and frameworks
+    // only - the user, 2026-11-26: "all external libs statically compiled
+    // into crane" - and, when the target names a glibc version (the
+    // -Dtarget triple's `<abi>.<version>`), no GLIBC_x.y above it, so the
+    // binary starts on every system with that glibc or newer.
+    const release_linkage_exe = b.addExecutable(.{
+        .name = "release_linkage",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/release/linkage.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+        }),
+    });
+    const check_release_linkage = b.addRunArtifact(release_linkage_exe);
+    check_release_linkage.addArtifactArg(crane_release_exe);
+    if (target.query.glibc_version) |floor| check_release_linkage.addArg(b.fmt("--max-glibc={d}.{d}", .{ floor.major, floor.minor }));
+    // A target that names its oldest OS version (the triple's
+    // `<os>.<version>`): a binary that records the OS version it needs may
+    // need no newer one (the tool reads it where the object format has it).
+    switch (target.query.os_version_min orelse .none) {
+        .semver => |floor| check_release_linkage.addArg(b.fmt("--max-os-version={d}.{d}", .{ floor.major, floor.minor })),
+        else => {},
+    }
+    const check_release_linkage_step = b.step("check-release-linkage", "Fail when the release crane loads a library that is not the system's, or needs a glibc above -Dtarget's (tools/release/linkage.zig)");
+    check_release_linkage_step.dependOn(&check_release_linkage.step);
+
+    // The nightly's own tool (tools/release/main.zig, `crane_release`), for
+    // this machine: the systemd unit builds it from the checkout it releases
+    // (tools/release/systemd/), and the nightly builds it on its other build host
+    // from the same commit. std and libc only.
+    const release_tool = b.addExecutable(.{
+        .name = "crane_release",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/release/main.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "release_linkage", .module = b.createModule(.{ .root_source_file = b.path("tools/release/linkage.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true }) },
+                .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "window_common", .module = b.createModule(.{ .root_source_file = b.path("tools/window_common.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+            },
+        }),
+    });
+    b.step("release-tool", "Build the nightly's tool, crane_release (tools/release/main.zig), for this machine").dependOn(&b.addInstallArtifact(release_tool, .{}).step);
+    // `zig build test` compiles it: a tool no gate builds rots unseen.
+    if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all") or std.mem.eql(u8, spec_filter.?, "release")) test_step.dependOn(&release_tool.step);
+
+    // The self-hosted CI runner's security rule (tools/release/workflows.zig):
+    // a workflow on it starts only from a push to main or by hand, never from
+    // a pull request - the repository is public and the runner is server1.
+    const lint_workflows_exe = b.addExecutable(.{
+        .name = "lint_workflows",
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = b.graph.host, .optimize = .Debug }),
+    });
+    const lint_workflows = b.addRunArtifact(lint_workflows_exe);
+    // It reads .github/workflows/, which the build graph does not track.
+    lint_workflows.has_side_effects = true;
+    lint_workflows.setCwd(b.path("."));
+    b.step("lint-workflows", "Fail when a workflow on the self-hosted runner can start from a pull request (tools/release/workflows.zig)").dependOn(&lint_workflows.step);
+    if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all") or std.mem.eql(u8, spec_filter.?, "release")) test_step.dependOn(&lint_workflows.step);
 
     // ========================================================================
     // REPL TOOL
@@ -4548,6 +4653,8 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "platform", .module = repl_graph.platform },
                 // Chrome's --remote-debugging-port (src/devtools; -Dcdp).
                 .{ .name = "devtools", .module = repl_graph.devtools },
+                // The command line, shared with the crane CLI.
+                .{ .name = "browser_cli", .module = browserCliModule(b, target, repl_optimize, repl_graph.browser, repl_graph.devtools, repl_graph.platform) },
             },
         }),
     });
@@ -4657,6 +4764,8 @@ pub fn build(b: *std.Build) void {
     // Selected with the Browser's own spec name, -Dspec=browser (tests/console/
     // is the Console Standard's suite, without the engine).
     if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all") or std.mem.eql(u8, spec_filter.?, "browser")) {
+        // One module of the shared command line for both front ends' tests.
+        const browser_cli_test_mod = browserCliModule(b, target, null, testing_graph.browser, testing_graph.devtools, testing_graph.platform);
         const repl_test_mod = b.createModule(.{
             .root_source_file = b.path("tools/repl.zig"),
             .target = target,
@@ -4666,6 +4775,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "console", .module = testing_graph.console },
                 .{ .name = "platform", .module = testing_graph.platform },
                 .{ .name = "devtools", .module = testing_graph.devtools },
+                .{ .name = "browser_cli", .module = browser_cli_test_mod },
             },
         });
         const console_test_imports = [_]std.Build.Module.Import{
@@ -4698,6 +4808,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "devtools", .module = testing_graph.devtools },
                 .{ .name = "crash_handler", .module = crash_handler_test_mod },
                 .{ .name = "crane_options", .module = crane_cli_options_mod },
+                .{ .name = "browser_cli", .module = browser_cli_test_mod },
             },
         });
         const crash_fixture_handler_mod = b.createModule(.{

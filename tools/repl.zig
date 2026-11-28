@@ -81,16 +81,14 @@ const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
 const BrowserConfig = browser_mod.BrowserConfig;
 
-/// The console is the headless browser: its Browser's general memory is its
-/// heap's (BrowserConfig.general_memory = .crane, allocator-hardening batch
-/// B), never the embedder option `.host`.
-fn requireProductionMemory(config: BrowserConfig) error{GeneralMemoryNotProduction}!void {
-    if (config.general_memory != .crane) return error.GeneralMemoryNotProduction;
-}
 const printer = @import("console").printer;
 const developer_console = Browser.developer_console;
 /// Chrome's remote debugging (src/devtools; -Dcdp).
 const devtools = @import("devtools");
+/// The command line, the first window, the Browser's configuration and the
+/// stdio MCP server: the CLI's (tools/crane.zig) and the console's, one
+/// copy (tools/browser_cli.zig).
+const browser_cli = @import("browser_cli");
 
 /// No debug log lines in a Debug build of the console: the console's output
 /// is what the user reads (tools/gc_bench.zig does the same).
@@ -106,111 +104,9 @@ pub const std_options: std.Options = .{ .log_level = .warn, .signal_stack_size =
 // The command line
 // ============================================================================
 
-/// What the command line asks for.
-pub const Options = struct {
-    /// The first tab's URL.
-    url: []const u8 = "about:blank",
-    /// The Browser's user agent string (BrowserConfig.user_agent).
-    user_agent: ?[]const u8 = null,
-    /// Where requests go (BrowserConfig.proxy): system (the environment's
-    /// http_proxy, https_proxy, no_proxy), direct, or one proxy for every
-    /// scheme.
-    proxy: BrowserConfig.Proxy = .system,
-    /// TLS certificates are not verified (WebDriver's acceptInsecureCerts).
-    accept_insecure_certs: bool = false,
-    /// A PEM bundle of certificate authorities trusted besides the system's
-    /// (BrowserConfig.ca_bundle_path): WPT's tools/certs/cacert.pem.
-    ca_bundle: ?[]const u8 = null,
-    /// How long a load or an evaluation is waited for, in ms.
-    timeout_ms: u64 = Console.default_deadline_ms,
-    /// On a terminal too, an input that leaves the tab navigating holds the
-    /// next prompt until the navigation settles (piped input always does).
-    wait_for_navigation: bool = false,
-    /// `--profile=<dir>`, which the console refuses (`profile_refusal`).
-    profile: ?[]const u8 = null,
-    /// `--check-leaks`: a leak-checking allocator (std's DebugAllocator,
-    /// no per-allocation stack traces unless CRANE_LEAK_TRACES=1) instead of
-    /// libc malloc; what leaked is reported when the console exits.
-    check_leaks: bool = false,
-    /// `--memory-map`: print the per-interface byte table and 4-partition
-    /// Browser heap summary (`[ARCH] 7.3`, Batch C item 5) before exiting.
-    memory_map: bool = false,
-    /// `--help`.
-    help: bool = false,
-    /// Chrome's `--remote-debugging-port=<n>` (0: any free port): the
-    /// console serves the Chrome DevTools Protocol (`serveDevtools`).
-    remote_debugging_port: ?u16 = null,
-    /// Chrome's `--remote-debugging-pipe`: CDP on the inherited descriptors
-    /// 3 (read) and 4 (write), NUL-delimited (decision D8).
-    remote_debugging_pipe: bool = false,
-    /// `--mcp`: the console serves the Model Context Protocol on stdin and
-    /// stdout - Crane's built-in chrome-devtools-mcp tools (lane mcp1,
-    /// devtools.mcp; `serveMcp`).
-    mcp: bool = false,
-    /// `--mcp-port=<n>` (0: any free port): serve MCP over Streamable HTTP on
-    /// TCP (`devtools.mcp.http`; `serveMcpHttp`).
-    mcp_port: ?u16 = null,
-    /// `--mcp-host=<addr>`: bind address for `--mcp-port` (default 127.0.0.1;
-    /// non-loopback always requires TLS).
-    mcp_host: []const u8 = "127.0.0.1",
-    /// `--mcp-tls`: enable TLS on loopback too (non-loopback always enables TLS).
-    mcp_tls: bool = false,
-    /// `--mcp-cert=<pem>` and `--mcp-key=<pem>`: optional host-supplied TLS
-    /// certificate and private key files (default: ephemeral self-signed cert).
-    mcp_cert: ?[]const u8 = null,
-    mcp_key: ?[]const u8 = null,
-    /// chrome-devtools-mcp's `--isolated`: profile-less in-memory Browser.
-    isolated: bool = false,
-    /// chrome-devtools-mcp's `--viewport=<WxH>`: initial top-level viewport size.
-    viewport: ?Viewport = null,
-    /// chrome-devtools-mcp's `--filesystemRoot` / `--workspace` (repeatable;
-    /// also `--filesystem-root`; the value after `=` or as the next
-    /// argument): the directories MCP tools may read and write. None: the
-    /// OS temp directory (devtools.mcp.paths).
-    filesystem_roots: [max_filesystem_roots][]const u8 = undefined,
-    filesystem_root_count: usize = 0,
-    /// chrome-devtools-mcp's `--allow-unrestricted-paths`
-    /// (`--allowUnrestrictedPaths`): no path check while the MCP client has
-    /// listed no roots.
-    allow_unrestricted_paths: bool = false,
-    /// chrome-devtools-mcp's `--memoryDebugging` (`--memory-debugging`):
-    /// enable MCP heap snapshot analysis tools.
-    memory_debugging: bool = false,
-    /// chrome-devtools-mcp's `--categoryNetworkMocks`
-    /// (`--category-network-mocks`): enable network mocking tools.
-    category_network_mocks: bool = false,
-    /// chrome-devtools-mcp's `--slim`: expose only the slim tool set.
-    slim: bool = false,
-    /// Chrome's `--remote-allow-origins=<a,b>` (or `*`): origins whose
-    /// WebSocket connections are served.
-    remote_allow_origins: ?[]const u8 = null,
-    /// Chrome's `--user-data-dir=<dir>`: the Browser's profile directory
-    /// (BrowserConfig.profile_dir, decision D6), where DevToolsActivePort is
-    /// written too.
-    user_data_dir: ?[]const u8 = null,
-    /// Chrome's `--headless[=new|old]`: Crane always is.
-    headless: bool = false,
-    /// Chrome's `--proxy-server=<rules>` (switches::kProxyServer): Chrome's
-    /// proxy rules (ProxyRules::ParseFromString) for every request, over
-    /// `--proxy`. Playwright's launch-level proxy passes it.
-    proxy_server: ?[]const u8 = null,
-    /// Chrome's `--proxy-bypass-list=<rules>` (switches::kProxyBypassList),
-    /// with --proxy-server.
-    proxy_bypass_list: ?[]const u8 = null,
-    /// Chrome's `--no-startup-window` (switches::kNoStartupWindow): the
-    /// browser starts with no window - no first tab - and a client makes the
-    /// tabs it wants (Playwright passes it for a launch that is not
-    /// persistent, playwright-core chromium.ts _innerDefaultArgs).
-    no_startup_window: bool = false,
-
-    pub const Viewport = struct { width: i32, height: i32 };
-
-    /// Whether the command line asks for remote debugging: then Chrome's
-    /// other switches are accepted and ignored, as a launcher passes many.
-    pub fn remoteDebugging(self: *const Options) bool {
-        return self.remote_debugging_port != null or self.remote_debugging_pipe;
-    }
-};
+/// What the command line asks for (tools/browser_cli.zig): the console's
+/// mode adds --timeout, --wait-for-navigation, --profile and --memory-map.
+pub const Options = browser_cli.Options;
 
 pub const usage =
     \\usage: repl [<url>] [--user-agent=<s>] [--proxy=system|direct|<url>]
@@ -264,191 +160,23 @@ pub const usage =
 /// Why `--profile` is refused.
 pub const profile_refusal = "profiles are not supported yet: Crane's stores (cookies, localStorage, IndexedDB, the Cache API, the HTTP cache) are in memory only, so a profile directory would keep nothing";
 
-pub const OptionsError = error{ UnknownOption, MissingValue, InvalidTimeout, TooManyArguments, InvalidPort, InvalidViewport, RefusedOption };
+pub const OptionsError = browser_cli.OptionsError;
 
 /// How many --workspace directories the console takes.
-pub const max_filesystem_roots = 16;
-
-/// The MCP root flags' names (chrome-devtools-mcp's yargs option
-/// `filesystemRoot`, alias `workspace`, and the kebab-case spelling).
-const filesystem_root_flags = [_][]const u8{ "--filesystem-root", "--filesystemRoot", "--workspace" };
-
-/// chrome-devtools-mcp external-browser flags that have no meaning in-process
-/// and are refused by name (tmp/plans/mcp1-design.md 2.2).
-const refused_flags = [_][]const u8{
-    "--executablePath",
-    "--executable-path",
-    "--browserUrl",
-    "--browser-url",
-    "--wsEndpoint",
-    "--ws-endpoint",
-    "--autoConnect",
-    "--auto-connect",
-    "--channel",
-};
-
-fn isRefusedFlag(arg: []const u8) bool {
-    for (refused_flags) |flag| {
-        if (std.mem.eql(u8, arg, flag) or valueOf(arg, flag) != null) return true;
-    }
-    return false;
-}
-
-fn parseViewport(text: []const u8) OptionsError!Options.Viewport {
-    const sep = std.mem.indexOfAny(u8, text, "xX") orelse return error.InvalidViewport;
-    const w = std.fmt.parseUnsigned(i32, text[0..sep], 10) catch return error.InvalidViewport;
-    const h = std.fmt.parseUnsigned(i32, text[sep + 1 ..], 10) catch return error.InvalidViewport;
-    if (w <= 0 or h <= 0) return error.InvalidViewport;
-    return .{ .width = w, .height = h };
-}
-
-/// Read `<flag>=<value>` or `<flag> <value>` from `args[index..]`.
-fn takeFlagValue(args: []const []const u8, index: *usize, flag: []const u8) OptionsError!?[]const u8 {
-    const arg = args[index.*];
-    if (valueOf(arg, flag)) |value| {
-        if (value.len == 0) return error.MissingValue;
-        return value;
-    }
-    if (std.mem.eql(u8, arg, flag)) {
-        index.* += 1;
-        if (index.* >= args.len) return error.MissingValue;
-        if (args[index.*].len == 0) return error.MissingValue;
-        return args[index.*];
-    }
-    return null;
-}
+pub const max_filesystem_roots = browser_cli.max_filesystem_roots;
 
 /// The options `args` (without the program name) ask for. Every slice is
 /// borrowed from `args`. `bad` is set to the argument a failure is about.
 pub fn parseOptions(args: []const []const u8, bad: *[]const u8) OptionsError!Options {
-    var options: Options = .{};
-    var url_seen = false;
-    // Chrome's launchers (Puppeteer, chromedriver) pass many switches the
-    // console has no use for: with remote debugging asked for, an unknown
-    // switch is accepted and ignored, as Chrome ignores one it does not
-    // know (base::CommandLine keeps every switch; nothing reads it).
-    const chrome_mode = for (args) |arg| {
-        if (valueOf(arg, "--remote-debugging-port") != null or std.mem.eql(u8, arg, "--remote-debugging-pipe")) break true;
-    } else false;
-    var index: usize = 0;
-    while (index < args.len) : (index += 1) {
-        const arg = args[index];
-        bad.* = arg;
-        if (isRefusedFlag(arg)) return error.RefusedOption;
-        // --workspace=<dir> or --workspace <dir> (yargs takes both).
-        const root: ?[]const u8 = for (filesystem_root_flags) |flag| {
-            if (try takeFlagValue(args, &index, flag)) |value| break value;
-        } else null;
-        if (root) |dir| {
-            if (options.filesystem_root_count == max_filesystem_roots) return error.TooManyArguments;
-            options.filesystem_roots[options.filesystem_root_count] = dir;
-            options.filesystem_root_count += 1;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--mcp-port")) |value| {
-            options.mcp_port = std.fmt.parseUnsigned(u16, value, 10) catch return error.InvalidPort;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--mcp-host")) |value| {
-            options.mcp_host = value;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--mcp-cert")) |value| {
-            options.mcp_cert = value;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--mcp-key")) |value| {
-            options.mcp_key = value;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--viewport")) |value| {
-            options.viewport = try parseViewport(value);
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--userDataDir") orelse try takeFlagValue(args, &index, "--user-data-dir")) |value| {
-            options.user_data_dir = value;
-            continue;
-        }
-        if (std.mem.eql(u8, arg, "--mcp-tls")) {
-            options.mcp_tls = true;
-            continue;
-        }
-        if (std.mem.eql(u8, arg, "--isolated")) {
-            options.isolated = true;
-            continue;
-        }
-        if (std.mem.eql(u8, arg, "--categoryNetworkMocks") or std.mem.eql(u8, arg, "--category-network-mocks")) {
-            options.category_network_mocks = true;
-            continue;
-        }
-        if (std.mem.eql(u8, arg, "--slim")) {
-            options.slim = true;
-            continue;
-        }
-        if (std.mem.eql(u8, arg, "--allow-unrestricted-paths") or std.mem.eql(u8, arg, "--allowUnrestrictedPaths")) {
-            options.allow_unrestricted_paths = true;
-            continue;
-        }
-        if (std.mem.eql(u8, arg, "--memoryDebugging") or std.mem.eql(u8, arg, "--memory-debugging")) {
-            options.memory_debugging = true;
-            continue;
-        }
-        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            options.help = true;
-        } else if (std.mem.eql(u8, arg, "--accept-insecure-certs") or std.mem.eql(u8, arg, "--acceptInsecureCerts")) {
-            options.accept_insecure_certs = true;
-        } else if (valueOf(arg, "--acceptInsecureCerts")) |value| {
-            options.accept_insecure_certs = !std.mem.eql(u8, value, "false") and !std.mem.eql(u8, value, "0");
-        } else if (std.mem.eql(u8, arg, "--wait-for-navigation")) {
-            options.wait_for_navigation = true;
-        } else if (std.mem.eql(u8, arg, "--check-leaks")) {
-            options.check_leaks = true;
-        } else if (std.mem.eql(u8, arg, "--memory-map")) {
-            options.memory_map = true;
-        } else if (valueOf(arg, "--user-agent")) |value| {
-            options.user_agent = value;
-        } else if (valueOf(arg, "--proxy")) |value| {
-            if (value.len == 0) return error.MissingValue;
-            options.proxy = if (std.mem.eql(u8, value, "system"))
-                .system
-            else if (std.mem.eql(u8, value, "direct"))
-                .direct
-            else
-                .{ .manual = .{ .http = value, .https = value } };
-        } else if (valueOf(arg, "--ca-bundle")) |value| {
-            if (value.len == 0) return error.MissingValue;
-            options.ca_bundle = value;
-        } else if (valueOf(arg, "--timeout")) |value| {
-            options.timeout_ms = std.fmt.parseUnsigned(u64, value, 10) catch return error.InvalidTimeout;
-        } else if (valueOf(arg, "--profile")) |value| {
-            if (value.len == 0) return error.MissingValue;
-            options.profile = value;
-        } else if (valueOf(arg, "--remote-debugging-port")) |value| {
-            options.remote_debugging_port = std.fmt.parseUnsigned(u16, value, 10) catch return error.InvalidPort;
-        } else if (std.mem.eql(u8, arg, "--remote-debugging-pipe")) {
-            options.remote_debugging_pipe = true;
-        } else if (std.mem.eql(u8, arg, "--mcp")) {
-            options.mcp = true;
-        } else if (valueOf(arg, "--remote-allow-origins")) |value| {
-            options.remote_allow_origins = value;
-        } else if (std.mem.eql(u8, arg, "--headless") or valueOf(arg, "--headless") != null) {
-            options.headless = true;
-        } else if (valueOf(arg, "--proxy-server")) |value| {
-            options.proxy_server = value;
-        } else if (valueOf(arg, "--proxy-bypass-list")) |value| {
-            options.proxy_bypass_list = value;
-        } else if (std.mem.eql(u8, arg, "--no-startup-window")) {
-            options.no_startup_window = true;
-        } else if (std.mem.startsWith(u8, arg, "-")) {
-            if (chrome_mode) continue;
-            return error.UnknownOption;
-        } else {
-            if (url_seen) return error.TooManyArguments;
-            url_seen = true;
-            options.url = arg;
-        }
-    }
-    return options;
+    return browser_cli.parse(.repl, args, bad);
+}
+
+/// The first window of a remote-debugging browser (tools/browser_cli.zig).
+pub const openFirstWindow = browser_cli.openFirstWindow;
+
+comptime {
+    // The console's default wait is the one --timeout overrides.
+    std.debug.assert(browser_cli.default_timeout_ms == Console.default_deadline_ms);
 }
 
 /// Chrome's remote debugging (decision D2, the user 2026-11-21): with
@@ -462,22 +190,9 @@ pub fn parseOptions(args: []const []const u8, bad: *[]const u8) OptionsError!Opt
 /// no input and waits until Browser.close, the pipe's end, or a signal ends
 /// the process.
 fn serveDevtools(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.Writer) !u8 {
-    var config: BrowserConfig = .{
-        .ca_bundle_path = options.ca_bundle,
-        .user_agent = options.user_agent,
-        .proxy = options.proxy,
-        .accept_insecure_certs = options.accept_insecure_certs,
-    };
-    // --proxy-server: the Browser's, and every context the client makes
-    // (Chrome's off-the-record profiles take the command line's proxy).
-    var proxy_rules = try chromeProxyRules(allocator, options);
+    var proxy_rules = try browser_cli.chromeProxyRules(allocator, options);
     defer if (proxy_rules) |*rules| rules.deinit();
-    if (proxy_rules) |*rules| config.proxy = .{ .rules = rules };
-    // Decision D6 (the user, 2026-11-21): --user-data-dir is the Browser's
-    // profile directory (lane life1's profile persistence). --isolated forces
-    // an in-memory profile-less Browser.
-    if (comptime @hasField(BrowserConfig, "profile_dir")) config.profile_dir = if (options.isolated) null else options.user_data_dir;
-    try requireProductionMemory(config);
+    const config = browser_cli.browserConfig(options, if (proxy_rules) |*rules| rules else null);
     const host = devtools.host_bridge.BrowserHost.start(allocator, config) catch |err| {
         try err_out.print("repl: the browser could not start: {t}\n", .{err});
         try err_out.flush();
@@ -491,20 +206,11 @@ fn serveDevtools(allocator: std.mem.Allocator, options: Options, err_out: *std.I
         return 1;
     };
 
-    var origins: [32][]const u8 = undefined;
-    var origin_count: usize = 0;
-    if (options.remote_allow_origins) |list| {
-        var it = std.mem.tokenizeScalar(u8, list, ',');
-        while (it.next()) |origin| {
-            if (origin_count == origins.len) break;
-            origins[origin_count] = std.mem.trim(u8, origin, " ");
-            origin_count += 1;
-        }
-    }
+    var origins_buffer: [32][]const u8 = undefined;
     const server = devtools.Server.start(allocator, .{
         .port = options.remote_debugging_port,
         .pipe = if (options.remote_debugging_pipe) .{} else null,
-        .allowed_origins = origins[0..origin_count],
+        .allowed_origins = browser_cli.allowedOrigins(options, &origins_buffer),
         .user_data_dir = options.user_data_dir,
         .user_agent = options.user_agent orelse "",
         .default_host = host,
@@ -524,119 +230,10 @@ fn serveDevtools(allocator: std.mem.Allocator, options: Options, err_out: *std.I
     return 0;
 }
 
-/// The first window of a remote-debugging browser, before the server starts:
-/// the client finds it as an existing target, as it finds Chrome's first
-/// window - the Browser's own first page, the one page there is, navigated
-/// (as the browser's UI navigates) to the command line's URL. Headless Chrome
-/// starts with that one window; a tab opened beside it was a second page no
-/// browser has (lane mcp1's differential pass, main 2:44 PM ET 2026-11-23).
-/// --no-startup-window: none (Chrome starts with no browser window; the
-/// client's Target.createTarget makes the first tab).
-pub fn openFirstWindow(host: *devtools.host_bridge.BrowserHost, options: Options) !void {
-    if (options.no_startup_window) return;
-    const need_nav = !std.mem.eql(u8, options.url, "about:blank");
-    if (!need_nav and options.viewport == null) return;
-    const FirstWindow = struct {
-        url: []const u8,
-        need_nav: bool,
-        viewport: ?Options.Viewport,
-        failed: bool = false,
-        fn run(context: ?*anyopaque, b: *Browser) void {
-            const self: *@This() = @ptrCast(@alignCast(context.?));
-            const id = b.hostTraversableId() orelse {
-                self.failed = true;
-                return;
-            };
-            if (self.viewport) |vp| {
-                browser_mod.viewport.setWindowBounds(b.scope, id, .{ .width = vp.width, .height = vp.height }) catch {};
-            }
-            if (self.need_nav) {
-                b.navigateTraversable(id, self.url) catch {
-                    self.failed = true;
-                };
-            }
-        }
-    };
-    var first: FirstWindow = .{ .url = options.url, .need_nav = need_nav, .viewport = options.viewport };
-    host.call(&first, FirstWindow.run) catch return error.FirstWindow;
-    if (first.failed) return error.FirstWindow;
-}
-
-/// `--mcp` (lane mcp1; design tmp/plans/mcp1-design.md 2.2): Crane's own MCP
-/// server on stdin/stdout - what an agent's MCP configuration starts instead
-/// of `npx chrome-devtools-mcp`. The Browser runs on a thread of its own with
-/// its first page (the command line's URL, else about:blank, as Chrome's first
-/// window: openFirstWindow); the devtools server runs with no listener, the MCP server being
-/// its in-process client; stdout carries MCP messages only (logs go to
-/// stderr). Input's end ends the console.
-fn serveMcp(allocator: std.mem.Allocator, io: std.Io, options: Options, err_out: *std.Io.Writer) !u8 {
-    // stdio goes through the platform's pipe reads (devtools.mcp.server.Stdio).
-    _ = io;
-    var config: BrowserConfig = .{
-        .ca_bundle_path = options.ca_bundle,
-        .user_agent = options.user_agent,
-        .proxy = options.proxy,
-        .accept_insecure_certs = options.accept_insecure_certs,
-    };
-    if (comptime @hasField(BrowserConfig, "profile_dir")) config.profile_dir = if (options.isolated) null else options.user_data_dir;
-    try requireProductionMemory(config);
-    const host = devtools.host_bridge.BrowserHost.start(allocator, config) catch |err| {
-        try err_out.print("repl: the browser could not start: {t}\n", .{err});
-        try err_out.flush();
-        return 1;
-    };
-    defer host.stop();
-    // The browser's first page is the one page there is, as Chrome starts:
-    // the command line's URL loads in it, else it stays blank.
-    openFirstWindow(host, options) catch {
-        try err_out.print("repl: the first page could not open\n", .{});
-        try err_out.flush();
-        return 1;
-    };
-    // stdin and stdout as the remote end reads --remote-debugging-pipe: a
-    // reader thread waiting on stdin and a wake, so a shutdown ends a read
-    // blocked on a client that keeps stdin open (devtools.mcp.server.Stdio;
-    // its buffers are the allocator's, never the stack). Its deinit, last
-    // of the defers, joins the reader on every way out: the input's end,
-    // an error, Browser.close (the server's on_close stops it).
-    const pipe = @import("platform").devtoolsOpenInheritedPipe(0, 1) catch |err| {
-        try err_out.print("repl: --mcp: stdin and stdout: {t}\n", .{err});
-        try err_out.flush();
-        return 1;
-    };
-    const stdio = devtools.mcp.server.Stdio.start(allocator, pipe) catch |err| {
-        try err_out.print("repl: --mcp: {t}\n", .{err});
-        try err_out.flush();
-        return 1;
-    };
-    defer stdio.deinit();
-    const server = devtools.Server.start(allocator, .{
-        .user_agent = options.user_agent orelse "",
-        .default_host = host,
-        .context_config = config,
-        .on_close = stdio.closeCallback(),
-    }) catch |err| {
-        try err_out.print("repl: the MCP server could not start: {t}\n", .{err});
-        try err_out.flush();
-        return 1;
-    };
-    defer server.stop();
-    devtools.mcp.server.serveStdio(allocator, server, stdio, .{
-        .filesystem_roots = if (options.filesystem_root_count > 0) options.filesystem_roots[0..options.filesystem_root_count] else null,
-        .allow_unrestricted_paths = options.allow_unrestricted_paths,
-        .memory_debugging = options.memory_debugging,
-        .category_network_mocks = options.category_network_mocks,
-        .slim = options.slim,
-    }) catch |err| {
-        try err_out.print("repl: --mcp: {t}\n", .{err});
-        try err_out.flush();
-        return 1;
-    };
-    return 0;
-}
-
 /// Async-signal-safe wake pipe fd for Ctrl+C / SIGTERM shutdown in
 /// `serveMcpHttp`. Written only by `serveMcpHttp` while active.
+// SIGINT and SIGTERM are the process's; their handler can reach only a global.
+// process-wide: the process's signals' wake pipe; set and cleared by serveMcpHttp on the main thread around its wait (atomic).
 var mcp_signal_wake_fd: std.atomic.Value(i64) = .init(-1);
 
 fn mcpSignalHandler(_: std.posix.SIG) callconv(.c) void {
@@ -671,17 +268,9 @@ fn serveMcpHttp(allocator: std.mem.Allocator, options: Options, err_out: *std.Io
     }) else try allocator.alloc(u8, 0);
     defer allocator.free(key_pem);
 
-    var config: BrowserConfig = .{
-        .ca_bundle_path = options.ca_bundle,
-        .user_agent = options.user_agent,
-        .proxy = options.proxy,
-        .accept_insecure_certs = options.accept_insecure_certs,
-    };
-    var proxy_rules = try chromeProxyRules(allocator, options);
+    var proxy_rules = try browser_cli.chromeProxyRules(allocator, options);
     defer if (proxy_rules) |*rules| rules.deinit();
-    if (proxy_rules) |*rules| config.proxy = .{ .rules = rules };
-    if (comptime @hasField(BrowserConfig, "profile_dir")) config.profile_dir = if (options.isolated) null else options.user_data_dir;
-    try requireProductionMemory(config);
+    const config = browser_cli.browserConfig(options, if (proxy_rules) |*rules| rules else null);
 
     const host = devtools.host_bridge.BrowserHost.start(allocator, config) catch |err| {
         try err_out.print("repl: the browser could not start: {t}\n", .{err});
@@ -724,16 +313,7 @@ fn serveMcpHttp(allocator: std.mem.Allocator, options: Options, err_out: *std.Io
     };
     defer dt_server.stop();
 
-    var origins: [32][]const u8 = undefined;
-    var origin_count: usize = 0;
-    if (options.remote_allow_origins) |list| {
-        var it = std.mem.tokenizeScalar(u8, list, ',');
-        while (it.next()) |origin| {
-            if (origin_count == origins.len) break;
-            origins[origin_count] = std.mem.trim(u8, origin, " ");
-            origin_count += 1;
-        }
-    }
+    var origins_buffer: [32][]const u8 = undefined;
 
     const http_srv = devtools.mcp.http.HttpServer.start(allocator, dt_server, .{
         .host = options.mcp_host,
@@ -741,14 +321,8 @@ fn serveMcpHttp(allocator: std.mem.Allocator, options: Options, err_out: *std.Io
         .tls = if (options.mcp_tls) .required else .auto,
         .cert_pem = cert_pem,
         .key_pem = key_pem,
-        .allowed_origins = origins[0..origin_count],
-        .mcp = .{
-            .filesystem_roots = if (options.filesystem_root_count > 0) options.filesystem_roots[0..options.filesystem_root_count] else null,
-            .allow_unrestricted_paths = options.allow_unrestricted_paths,
-            .memory_debugging = options.memory_debugging,
-            .category_network_mocks = options.category_network_mocks,
-            .slim = options.slim,
-        },
+        .allowed_origins = browser_cli.allowedOrigins(options, &origins_buffer),
+        .mcp = options.mcpOptions(),
     }) catch |err| {
         try err_out.print("repl: --mcp-port: {t}\n", .{err});
         try err_out.flush();
@@ -783,24 +357,6 @@ fn serveMcpHttp(allocator: std.mem.Allocator, options: Options, err_out: *std.Io
     var byte: [1]u8 = undefined;
     _ = plat.devtoolsRead(.{ .handle = sig_wake.read }, &byte) catch {};
     return 0;
-}
-
-/// Chrome's `--proxy-server` and `--proxy-bypass-list`, parsed as Chrome
-/// parses them (fetch/network/proxy_rules.zig); null without
-/// --proxy-server. OWNED: `deinit`.
-fn chromeProxyRules(allocator: std.mem.Allocator, options: Options) !?ProxyRules {
-    const server = options.proxy_server orelse return null;
-    return try ProxyRules.parse(allocator, server, options.proxy_bypass_list orelse "");
-}
-
-/// fetch.network.NetworkContext.ProxyRules, as BrowserConfig names it.
-const ProxyRules = @typeInfo(@FieldType(BrowserConfig.Proxy, "rules")).pointer.child;
-
-/// `arg`'s value when it is `<name>=<value>`.
-fn valueOf(arg: []const u8, name: []const u8) ?[]const u8 {
-    if (!std.mem.startsWith(u8, arg, name)) return null;
-    if (arg.len == name.len or arg[name.len] != '=') return null;
-    return arg[name.len + 1 ..];
 }
 
 // ============================================================================
@@ -2345,7 +1901,7 @@ pub const Terminal = struct {
         // The request is the task's until it has run or been dropped: either
         // sets `done`. The terminal keeps its own reference until then.
         request.refs.store(2, .release);
-        _ = sink.post(.{ .run = CompletionRequest.run, .drop = CompletionRequest.drop, .data = request });
+        _ = sink.post(.{ .run = CompletionRequest.run, .drop = CompletionRequest.drop, .data = request, .source = .internal });
         request.done.waitUncancelable(self.io);
         const completions = request.result orelse return;
         std.Io.Threaded.mutexLockUncancelable(&self.console.out_mutex);
@@ -2377,7 +1933,7 @@ pub const Terminal = struct {
             return;
         };
         const event_loop = self.browser.event_loop orelse return InputTask.drop(task);
-        _ = event_loop.taskSink().post(.{ .run = InputTask.run, .drop = InputTask.drop, .data = task });
+        _ = event_loop.taskSink().post(.{ .run = InputTask.run, .drop = InputTask.drop, .data = task, .source = .internal });
     }
 };
 
@@ -2541,25 +2097,32 @@ pub fn main(init: std.process.Init) !u8 {
         std.Io.Dir.cwd().access(io, path, .{}) catch break :blk false;
         break :blk true;
     } else false;
-    var process = try browser_mod.Process.init(.{ .snapshot_path = if (has_snapshot) snapshot else null });
+    // Only the snapshot beside this executable, never one in the current
+    // directory, which may be any build's (Chrome's rule: gin/v8_initializer.cc
+    // GetV8FilePath, DIR_ASSETS). "" is none.
+    var process = try browser_mod.Process.init(.{ .snapshot_path = if (has_snapshot) snapshot else "" });
     defer process.deinit();
+    if (!browser_mod.Process.hasSnapshot()) {
+        if (has_snapshot) {
+            std.log.warn("{s} was not used; starting without a snapshot (each page's realm is built from scratch: a slower start)", .{snapshot.?});
+        } else {
+            std.log.warn("no whatwg_snapshot.bin beside this executable; starting without a snapshot (each page's realm is built from scratch: a slower start)", .{});
+        }
+    }
 
     if (comptime devtools.enabled) {
         if (options.mcp_port != null) return serveMcpHttp(allocator, options, err_out);
-        if (options.mcp) return serveMcp(allocator, io, options, err_out);
+        if (options.mcp) return browser_cli.serveMcpStdio(allocator, "repl", options, err_out);
         if (options.remoteDebugging()) return serveDevtools(allocator, options, err_out);
     }
 
     // In memory (BrowserConfig's default): nothing is written to disk.
-    var proxy_rules = try chromeProxyRules(allocator, options);
+    var proxy_rules = try browser_cli.chromeProxyRules(allocator, options);
     defer if (proxy_rules) |*rules| rules.deinit();
-    const console_config: BrowserConfig = .{
-        .ca_bundle_path = options.ca_bundle,
-        .user_agent = options.user_agent,
-        .proxy = if (proxy_rules) |*rules| .{ .rules = rules } else options.proxy,
-        .accept_insecure_certs = options.accept_insecure_certs,
-    };
-    try requireProductionMemory(console_config);
+    // The console's Browser keeps no profile: --profile is refused above.
+    var console_options = options;
+    console_options.user_data_dir = null;
+    const console_config = browser_cli.browserConfig(console_options, if (proxy_rules) |*rules| rules else null);
     const browser = try Browser.init(allocator, console_config);
     defer browser.deinit();
     if (options.viewport) |vp| {

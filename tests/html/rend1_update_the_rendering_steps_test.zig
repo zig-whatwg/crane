@@ -249,7 +249,11 @@ fn idleStepsAreLazy() !void {
     const scope = runtime.BrowserScope.ofInstance(document);
     try testing.expect(scope.existing(dom.scroll_events.Pending) == null);
     try testing.expect(scope.existing(dom.canvas_2d.PendingLost) == null);
-    try testing.expect(scope.existing(dom.frame_timing.State) == null);
+    // Frame timing is recorded for every task with a document (HTML 8.1.7.3
+    // steps 2.4 and 4.4, lane loop1), so its state exists; an idle frame
+    // leaves no frame timing info active and completes no frame.
+    try testing.expect(!dom.frame_timing.hasActiveFrameTimingInfo(document));
+    try testing.expectEqual(@as(usize, 0), dom.frame_timing.completedFrames(document).len);
     try testing.expect((try dom.top_layer.ofDocument(document, false)) == null);
 }
 

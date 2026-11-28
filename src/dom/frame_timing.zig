@@ -85,9 +85,26 @@ pub const FrameTimingInfo = struct {
     layout_duration_ms: f64 = 0,
     cross_origin_isolated: bool = false,
     periods: std.ArrayListUnmanaged(StyleAndLayoutPeriod) = .empty,
+    /// LoAF §3.1 "task durations", appended by "record task end time": each
+    /// task's start and end, unsafe monotonic ns. The duration between their
+    /// relative high resolution times (§3.2.1 steps 4-6) is a pure function
+    /// of the two moments and the global's time origin, so it is taken when
+    /// a reader needs it (`taskDurationMs`) - not per task, where nothing
+    /// reads it.
+    task_durations: std.ArrayListUnmanaged(TaskSpan) = .empty,
+
+    pub const TaskSpan = struct { start_ns: i64, end_ns: i64 };
 
     pub fn deinit(self: *FrameTimingInfo, allocator: Allocator) void {
         self.periods.deinit(allocator);
+        self.task_durations.deinit(allocator);
+    }
+
+    /// §3.2.1 steps 4-6 for task `i`: the duration between the relative high
+    /// resolution times of its start and end, given `realm`'s global.
+    pub fn taskDurationMs(self: *const FrameTimingInfo, realm: runtime.Context, i: usize) f64 {
+        const span = self.task_durations.items[i];
+        return @max(0.0, relativeMs(realm, span.end_ns) - relativeMs(realm, span.start_ns));
     }
 };
 
@@ -105,9 +122,39 @@ pub const CompletedFrame = struct {
     paint: PaintTimingInfo,
 };
 
+/// A root's frame timing slot. The root's "current frame timing info" is
+/// `info` while `live`, null otherwise: the slot outlives a frame, so a root
+/// whose frames each end with their task (§3.2.1 step 7: a timer batch with
+/// no rendering update coming) reuses one entry and its lists' capacity
+/// rather than allocating and freeing them per task (lane loop1's cost pair:
+/// timers.set-timeout-batch read 1.21x instructions with an entry per frame).
+/// Blink keeps one AnimationFrameTimingMonitor per local root frame the same
+/// way (third_party/blink/renderer/core/timing/animation_frame_timing_monitor.h).
 const ActiveEntry = struct {
     root: same_object.Link,
     info: FrameTimingInfo,
+    live: bool,
+    /// root's relevant settings object's cross-origin isolated capability
+    /// (§3.2.1 record task start time step 4), read once when the slot is
+    /// made: a settings object's capability is fixed when it is created.
+    cross_origin_isolated: bool,
+
+    /// §3.2.1 record task start time step 4: a new frame timing info whose
+    /// start time is `start_ns`. The lists keep their capacity.
+    fn begin(self: *ActiveEntry, start_ns: i64) void {
+        var periods = self.info.periods;
+        var task_durations = self.info.task_durations;
+        periods.clearRetainingCapacity();
+        task_durations.clearRetainingCapacity();
+        self.info = .{
+            .start_time_ns = start_ns,
+            .current_task_start_time_ns = start_ns,
+            .cross_origin_isolated = self.cross_origin_isolated,
+            .periods = periods,
+            .task_durations = task_durations,
+        };
+        self.live = true;
+    }
 };
 
 /// Per-Browser supplement holding active `current frame timing info` per
@@ -133,12 +180,26 @@ pub const State = struct {
         self.completed.deinit(self.allocator);
     }
 
-    fn findActiveIndex(self: *const State, root: *Instance) ?usize {
+    /// The index of root's slot, live or not.
+    fn findSlotIndex(self: *const State, root: *Instance) ?usize {
         const gen = runtime.SlabAllocator.generationOf(root);
         for (self.active.items, 0..) |entry, i| {
             if (entry.root.instance == root and entry.root.generation == gen) return i;
         }
         return null;
+    }
+
+    /// The index of root's slot when root's current frame timing info is
+    /// non-null.
+    fn findActiveIndex(self: *const State, root: *Instance) ?usize {
+        const i = self.findSlotIndex(root) orelse return null;
+        return if (self.active.items[i].live) i else null;
+    }
+
+    /// Set the slot's root's current frame timing info to null; the slot and
+    /// its lists' capacity stay for the root's next frame.
+    fn endFrame(self: *State, idx: usize) void {
+        self.active.items[idx].live = false;
     }
 
     fn pruneDead(self: *State) void {
@@ -222,24 +283,77 @@ pub fn recordTaskStartTime(document: *Instance, unsafe_task_start_ns: i64) void 
     const state = scope.of(State) catch return;
     state.pruneDead();
 
-    // 4-5. Ensure current frame timing info on root, then update current task start time.
-    if (state.findActiveIndex(root)) |idx| {
-        state.active.items[idx].info.current_task_start_time_ns = unsafe_task_start_ns;
-        return;
-    }
-    const cross_origin_isolated = blk: {
-        const window = (interfaces.Document.get_defaultView(root) catch null) orelse break :blk false;
-        const settings = global_settings.of(window) orelse break :blk false;
-        break :blk settings.cross_origin_isolated(window);
-    };
-    state.active.append(state.allocator, .{
-        .root = same_object.Link.to(root),
-        .info = .{
-            .start_time_ns = unsafe_task_start_ns,
-            .current_task_start_time_ns = unsafe_task_start_ns,
+    // 4. If root's current frame timing info is null, set it to a new frame
+    //    timing info whose start time is unsafeTaskStartTime (and whose
+    //    cross-origin isolated capability is root's settings object's).
+    const idx = state.findSlotIndex(root) orelse blk: {
+        const cross_origin_isolated = coi: {
+            const window = (interfaces.Document.get_defaultView(root) catch null) orelse break :coi false;
+            const settings = global_settings.of(window) orelse break :coi false;
+            break :coi settings.cross_origin_isolated(window);
+        };
+        state.active.append(state.allocator, .{
+            .root = same_object.Link.to(root),
+            .info = .{},
+            .live = false,
             .cross_origin_isolated = cross_origin_isolated,
-        },
-    }) catch {};
+        }) catch return;
+        break :blk state.active.items.len - 1;
+    };
+    const entry = &state.active.items[idx];
+    if (!entry.live) entry.begin(unsafe_task_start_ns);
+    // 5. Set its current task start time to unsafeTaskStartTime.
+    entry.info.current_task_start_time_ns = unsafe_task_start_ns;
+}
+
+/// Long Animation Frames §3.2.1 "record task end time" given
+/// `unsafe_task_end_ns` and `document` - HTML 8.1.7.3 step 4.4, for a task
+/// whose document is `document`. `rendering_expected`: the user agent
+/// believes updating the rendering of `document`'s node navigable would have
+/// a visible effect - a frame is armed or its rendering task queued (the
+/// window event loop knows: src/browser/event_loop.zig `frameArmed`); with
+/// none, the frame ends with the task (step 7). Read-only when no frame
+/// timing info is active.
+pub fn recordTaskEndTime(document: *Instance, unsafe_task_end_ns: i64, rendering_expected: bool) void {
+    const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return;
+    if (state.active.items.len == 0) return;
+    // 1-2. Let timingInfo be document's relevant frame timing info (its
+    // nearest same-origin root's current one); if null, return.
+    const root = nearestSameOriginRoot(document);
+    const idx = state.findActiveIndex(root) orelse return;
+    const info = &state.active.items[idx].info;
+    // 3-6. The task's duration between the relative high resolution times of
+    // its start and end given document's relevant global: kept as the two
+    // moments, measured when read (FrameTimingInfo.taskDurationMs).
+    info.task_durations.append(state.allocator, .{ .start_ns = info.current_task_start_time_ns, .end_ns = unsafe_task_end_ns }) catch {};
+    // 7. No visible effect from updating the rendering: the frame ends here.
+    if (rendering_expected) return;
+    // 7.1-7.2. Root's current frame timing info is set to null; its end time
+    // is unsafeTaskEndTime.
+    info.end_time_ns = unsafe_task_end_ns;
+    state.endFrame(idx);
+    // 7.3-7.4. The frame is long when the duration between the relative high
+    // resolution times of its start and safeTaskEndTime is 50 ms or more.
+    // Coarsening floors each moment onto a grid of 125 us at most
+    // (src/hr_time/coarsen.zig DEFAULT_RESOLUTION_NS), so a raw span under
+    // 49 ms cannot reach 50 ms coarsened: the relative times are taken only
+    // near or over the threshold.
+    const raw_ms = @as(f64, @floatFromInt(unsafe_task_end_ns - info.start_time_ns)) / std.time.ns_per_ms;
+    if (raw_ms < long_frame_threshold_ms - 1.0) return;
+    const frame_duration_ms = relativeMs(document.ctx, unsafe_task_end_ns) - relativeMs(document.ctx, info.start_time_ns);
+    if (frame_duration_ms >= long_frame_threshold_ms) queueLongAnimationFrameEntry(state, document, info, .{});
+}
+
+/// The Document a window event loop task names: HTML 8.1.7.1's task
+/// document, which Crane's tasks give as the Document itself or, for a global
+/// task, its Window (runtime.EventLoopTask.document) - null when it is
+/// neither, or gone.
+pub fn documentOfTask(task_document: *anyopaque, generation: u64) ?*Instance {
+    const instance: *Instance = @ptrCast(@alignCast(task_document));
+    if (runtime.SlabAllocator.generationOf(instance) != generation) return null;
+    if (std.mem.eql(u8, instance.vtable.name, "Window")) return interfaces.Window.get_document(instance) catch null;
+    if (instance.implements(interfaces.Document.State)) return instance;
+    return null;
 }
 
 /// Append a style or layout period (with coarsened ms timestamps) to `document`'s
@@ -261,8 +375,7 @@ pub fn recordStyleOrLayoutPeriod(document: *Instance, kind: StyleOrLayoutKind, s
 pub fn clearCurrentFrameTimingInfo(document: *Instance) void {
     const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return;
     const idx = state.findActiveIndex(document) orelse return;
-    var removed = state.active.orderedRemove(idx);
-    removed.info.deinit(state.allocator);
+    state.endFrame(idx);
 }
 
 /// Read-only: whether `document` currently has an active frame timing info.
@@ -304,8 +417,7 @@ pub fn recordRenderingTime(document: *Instance, frame: update_the_rendering.Fram
     // 7. If frameDuration is less than 50 milliseconds, set root's current
     //    frame timing info to null and return.
     if (frame_duration_ms < long_frame_threshold_ms) {
-        var removed = state.active.orderedRemove(idx);
-        removed.info.deinit(state.allocator);
+        state.endFrame(idx);
         return;
     }
 
@@ -336,10 +448,9 @@ pub fn recordRenderingTime(document: *Instance, frame: update_the_rendering.Fram
     //     13.3 Queue a long animation frame entry given root, timingInfo, and
     //          a new (zero) paint timing info.
     if (!isPaintTimingEligible(root)) {
-        var removed = state.active.orderedRemove(idx);
-        defer removed.info.deinit(state.allocator);
-        removed.info.end_time_ns = now_ns;
-        queueLongAnimationFrameEntry(state, root, &removed.info, .{});
+        state.endFrame(idx);
+        info.end_time_ns = now_ns;
+        queueLongAnimationFrameEntry(state, root, info, .{});
     }
     // Otherwise root is paint-timing eligible: leave current frame timing info
     // on root so step 21 ("mark paint timing") completes and queues it with
@@ -363,8 +474,8 @@ pub fn markPaintTiming(document: *Instance, frame: update_the_rendering.Frame) v
     // set document's current frame timing info to null.
     const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return;
     const idx = state.findActiveIndex(document) orelse return;
-    var removed = state.active.orderedRemove(idx);
-    defer removed.info.deinit(state.allocator);
+    state.endFrame(idx);
+    const info = &state.active.items[idx].info;
 
     // Step 2: Let paintTimingInfo be a new paint timing info whose rendering
     // update end time is the current high resolution time given document's
@@ -379,7 +490,7 @@ pub fn markPaintTiming(document: *Instance, frame: update_the_rendering.Frame) v
     // times, so flushPaintTimings runs synchronously now.
     // Step 10.5: Since frameTimingInfo is not null, queue a long animation
     // frame entry given document, frameTimingInfo, and paintTimingInfo.
-    queueLongAnimationFrameEntry(state, document, &removed.info, paint_timing_info);
+    queueLongAnimationFrameEntry(state, document, info, paint_timing_info);
 }
 
 /// Long Animation Frames §3.2.1 "queue a long animation frame entry".

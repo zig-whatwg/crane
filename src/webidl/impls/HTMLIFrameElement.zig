@@ -2307,7 +2307,7 @@ fn queueNavigationTask(integration: *IFrameIntegration, id: u64, callback: *cons
         return endLoadDelay(integration);
     };
     const ticket = Ticket.create(list, id) orelse return;
-    loop.queueTask(.{ .callback = callback, .context = ticket, .drop = &Ticket.dropTask });
+    loop.queueTask(.{ .callback = callback, .context = ticket, .drop = &Ticket.dropTask, .source = .navigation_and_traversal });
 }
 
 /// Whether navigation `id` is still `integration`'s ongoing navigation.
@@ -6193,7 +6193,7 @@ fn queueHashChange(integration: *IFrameIntegration, old_url: []const u8, new_url
     // A task, never run in the caller: a window no event loop runs gets no
     // hashchange (lane life1; it ran inline for test-built contexts).
     const loop = window.ctx.getOptionalEventLoop() orelse return task.destroy();
-    loop.queueTask(.{ .callback = &runHashChange, .context = task, .drop = &dropHashChange });
+    loop.queueTask(.{ .callback = &runHashChange, .context = task, .drop = &dropHashChange, .source = .dom_manipulation });
 }
 
 fn dropHashChange(context: ?*anyopaque) void {
@@ -7564,6 +7564,9 @@ fn queueIframeLoadEventSteps(element: *runtime.Instance) void {
 
 const IframeLoadEventTask = struct {
     pub const held_count = 1;
+    /// HTML "completely finish loading" (html.md:155109) runs the iframe load event steps from an
+    /// element task on the DOM manipulation task source.
+    pub const task_source: @import("runtime").EventLoopTask.Source = .dom_manipulation;
 
     pub fn steps(_: *IframeLoadEventTask, held: []const dom_module.node_holds.TaskHold) void {
         const element = held[0].get() orelse return;

@@ -389,7 +389,7 @@ pub const BackForwardCache = struct {
         const task = self.allocator.create(EvictionTask) catch return;
         task.* = .{ .cache = self, .document = entry.page.document, .generation = entry.page.document_generation };
         self.queued.appendAssumeCapacity(task);
-        loop.eventLoop().queueTask(.{ .callback = &EvictionTask.run, .context = task, .drop = &EvictionTask.drop });
+        loop.eventLoop().queueTask(.{ .callback = &EvictionTask.run, .context = task, .drop = &EvictionTask.drop, .source = .internal });
     }
 
     /// The queued eviction of `document`'s page has been run by other means.

@@ -355,7 +355,7 @@ fn queueNotification(global: *runtime.Instance, kind: Kind, promises: []const Re
         .kind = kind,
         .promises = copy,
     };
-    loop.queueTask(.{ .callback = &runNotification, .context = task, .drop = &dropNotification });
+    loop.queueTask(.{ .callback = &runNotification, .context = task, .drop = &dropNotification, .source = .dom_manipulation });
 }
 
 /// The queued global task: its steps run as a task of the global's realm -

@@ -133,7 +133,7 @@ pub const BrowserStore = struct {
         if (entry.sink) |sink| {
             // post owns the record even when it immediately drops it.
             // Drop releases bytes/counts only, never this mutex.
-            _ = sink.post(.{ .run = Delivery.run, .drop = Delivery.drop, .data = delivery });
+            _ = sink.post(.{ .run = Delivery.run, .drop = Delivery.drop, .data = delivery, .source = .permissions });
         } else if (entry.thread == std.Thread.getCurrentId()) {
             local.append(self.allocator, delivery) catch Delivery.drop(delivery);
         } else {

@@ -539,6 +539,10 @@ pub fn insertionSteps(node: *NodeBase) void {
     if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return;
     const element: *runtime.Instance = @ptrCast(@alignCast(instance_bridge.getInstance(node) orelse return));
     const data = element_data.of(element) orelse return;
+    // An inserted feImage fetches the image its href names (Blink's
+    // SVGFEImageElement::InsertedInto). Here, in the one insertion step
+    // every element already takes, rather than in a step of its own.
+    if (std.mem.eql(u8, data.localName(), "feImage") and std.mem.eql(u8, data.namespaceSlice() orelse "", svg_resources.svg_namespace)) fetchFeImageReference(element);
     var attributes = data.attributeIterator();
     while (attributes.next()) |attribute| {
         if (attribute.namespace_uri != null) continue;
@@ -723,6 +727,19 @@ fn selectStyleResources(state: *State, style: *const css.computed_style.Computed
     // (service-workers/service-worker/fetch-request-css-images.https.html,
     // wpt.fyi at 2358bd4835: 4/4 each).
     try fetchStyleImage(state, style.get(.shape_outside), .cors, .same_origin);
+    // CSS Backgrounds 3 §6.1 border-image-source (all elements), CSS Lists 3
+    // §3.2 list-style-image (list items: a display of list-item), and CSS UI
+    // 4 §5.1.1 cursor's image alternatives: each an <image> fetched as
+    // background-image's is ("fetch a style resource", no-cors). Chrome 157,
+    // Firefox 160 and Safari 27.2 fetch all three: query-encoding/
+    // utf-8.html?include=css's border-image-source, list-style-image and
+    // cursor rows pass in each (wpt.fyi 2358bd4835).
+    try fetchStyleImage(state, style.get(.border_image_source), .no_cors, .include);
+    if (style.display().list_item) try fetchStyleImage(state, style.get(.list_style_image), .no_cors, .include);
+    const cursor = style.get(.cursor);
+    if (cursor == .cursor) for (cursor.cursor.candidates) |candidate| {
+        try fetchStyleImage(state, candidate.image, .no_cors, .include);
+    };
     const content = style.get(.content);
     if (content == .content) {
         // Content 3: the optional slash-delimited alternative is text for
@@ -793,6 +810,64 @@ fn selectSvgReferences(state: *State, element: *runtime.Instance, style: *const 
             try fetchSvgDocument(state, occurrence);
         }
     }
+}
+
+/// Filter Effects 1 §15.13 feImage: an `href` naming an image in another
+/// document is fetched for the element's node document, through this
+/// document's cache of style resources (a request equal to one already made
+/// is not made again; the document's teardown cancels it). `href` is
+/// encoding-parsed against the node document (its base URL and character
+/// encoding: Blink's Document::CompleteURL). A reference to this document -
+/// a fragment naming one of its elements - fetches nothing (SVG 2
+/// §16.1.7.1). `cors` is the crossorigin attribute's value (a CORS settings
+/// attribute, Filter Effects 1 §15.13): none is no-cors.
+///
+/// Golden rule 2 (wpt.fyi 2358bd4835, query-encoding/*.html?include=svg,
+/// "SVG <feImage>"): Chrome 157 and Firefox 160 fetch it, whether or not the
+/// filter is ever painted; Safari 27.2 times out. Blink's
+/// SVGFEImageElement::BuildPendingResource fetches on insertion and on an
+/// href change when the href names no element of this document
+/// (third_party/blink/renderer/core/svg/svg_fe_image_element.cc, read at
+/// 157.0.8103.78), and dispatches no load or error event; WebKit's
+/// SVGFEImageElement dispatches none either. Reached through
+/// `fetchFeImageReference`.
+pub fn fetchReferencedImage(element: *runtime.Instance, href: []const u8, cors: ?[]const u8) Allocator.Error!void {
+    const node = instance_bridge.getNodeBase(element) orelse return;
+    if (!node.is_connected) return;
+    const document = nodeDocument(node, element) orelse return;
+    if (!document_activity.fullyActive(document, runtime.SlabAllocator.generationOf(document))) return;
+    const url = (try @import("../encoding_parse.zig").encodingParseAndSerialize(element, href)) orelse return;
+    defer element.ctx.allocator.free(url);
+    if (document.ctx.documentUrl()) |document_url| {
+        if (svg_resources.sameDocument(url, document_url)) return;
+    }
+    const style_engine = hooks.engineOf(document) orelse return;
+    const state = try style_engine.ensureResourceState(document);
+    var key: RequestKey = .{ .url = url };
+    switch (@import("available_images.zig").CorsSetting.fromAttribute(cors)) {
+        .none => {},
+        .anonymous => {
+            key.mode = .cors;
+            key.credentials = .same_origin;
+        },
+        .use_credentials => key.mode = .cors,
+    }
+    const cached = try state.cache.getOrPut(key);
+    if (cached.found_existing) return;
+    cached.entry.start(document, .image) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {}, // A failed request stays failed in this document's cache.
+    };
+}
+
+/// An feImage element's href (href over xlink:href, SVG 2 §16.1.2) with its
+/// crossorigin attribute, fetched by `fetchReferencedImage`: from the
+/// insertion steps above and the element's own attribute change steps.
+pub fn fetchFeImageReference(element: *runtime.Instance) void {
+    const href = svg_resources.href(element) orelse return;
+    const data = element_data.of(element) orelse return;
+    const cors = if (data.findAttribute(null, "crossorigin")) |attribute| attribute.value else null;
+    fetchReferencedImage(element, href, cors) catch {};
 }
 
 /// SVG 2 §16.1.7.2 for one reference: the document it names, through the

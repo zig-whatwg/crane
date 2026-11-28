@@ -847,8 +847,21 @@ fn clickFocusableAncestor(target: *Instance) ?*Instance {
 /// Press `button` on `pointer` (a mouse or a pen) over the element under
 /// it - or, while the pointer is captured, at its capture target (Pointer
 /// Events 3.1.3).
+/// A discrete input event - a press or release of a button, a key or a touch
+/// point - is about to be dispatched in `node`'s realm: its event loop raises
+/// the next frame (src/browser/event_loop.zig `noteDiscreteInput`; Chromium's
+/// MainThreadSchedulerImpl::DidHandleInputEventOnMainThread for
+/// WebInputEvent::IsWebInteractionEvent - mouse down and up, key down, up and
+/// char, tap, pointer down and up, touch start and end:
+/// third_party/blink/public/common/input/web_input_event.h; lane loop1).
+fn noteDiscreteInput(node: *Instance) void {
+    const loop = node.ctx.getOptionalEventLoop() orelse return;
+    loop.noteDiscreteInput();
+}
+
 pub fn pointerDown(pointer: *Pointer, button: u3, modifiers: Modifiers) void {
     const hit = pointer.currentTarget() orelse return;
+    noteDiscreteInput(hit);
     const bit = buttonBit(button);
     if (pointer.buttons & bit != 0) return;
     const first = pointer.buttons == 0;
@@ -1040,6 +1053,7 @@ fn commonAncestor(a: *Instance, b: *Instance) ?*Instance {
 pub fn pointerUp(pointer: *Pointer, button: u3, modifiers: Modifiers) void {
     const bit = buttonBit(button);
     if (pointer.buttons & bit == 0) return;
+    if (pointer.currentTarget()) |over| noteDiscreteInput(over);
     if (pointer.drag != null) {
         // HTML 6.11.5: the release ends the drag - the drop, or its
         // failure - and its pointerup, mouseup and click are suppressed.
@@ -1400,6 +1414,7 @@ fn touchPressed(point: *Pointer, modifiers: Modifiers) void {
     // Nothing of a document that has gone can be touched (as `pointerMove`
     // says of the mouse).
     const target = liveTarget(point.touch_hit) orelse return;
+    noteDiscreteInput(target);
     if (!isConnected(target)) return;
     const pointers = activePointersOf(target) orelse return;
     // A contact that went with its document is no active pointer.
@@ -1458,6 +1473,7 @@ fn touchMoved(point: *Pointer, modifiers: Modifiers) void {
 
 fn touchLifted(point: *Pointer, modifiers: Modifiers, cancelled: bool) void {
     if (!point.in_contact) return;
+    if (liveTarget(point.touch_hit) orelse liveTarget(point.touch_start)) |touched| noteDiscreteInput(touched);
     const start = liveTarget(point.touch_start);
     const hit = liveTarget(point.touch_hit) orelse start orelse {
         point.in_contact = false;
@@ -1760,6 +1776,7 @@ pub fn keyDown(keyboard: *Keyboard, document: *Instance, key: Key, modifiers: Mo
     // was left of that document's realm (`Pointer.currentTarget` says what
     // that read; tests/html/tl1_key_to_dead_document_test.zig).
     if (!isFullyActive(document)) return;
+    noteDiscreteInput(document);
     const target = keyTarget(document) orelse return;
     // HTML 6.10.1: on desktop platforms Esc is a close request, "the key
     // being pressed down" - targeted at the document the key goes to. Its
@@ -1895,6 +1912,7 @@ fn treeRootOf(node: *Instance) *Instance {
 pub fn keyUp(keyboard: *Keyboard, document: *Instance, key: Key, modifiers: Modifiers) void {
     // As keyDown: no key is routed for a document that is not fully active.
     if (!isFullyActive(document)) return;
+    noteDiscreteInput(document);
     const target = keyTarget(document) orelse return;
     // Fullscreen 6: releasing a held Esc key decides its long press too
     // (html.fullscreen.escapeKey), for a platform that sends no repeats.

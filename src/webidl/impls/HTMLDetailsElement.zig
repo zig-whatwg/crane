@@ -308,6 +308,9 @@ fn ensureExclusivityClosingGiven(element: *runtime.Instance) void {
 const DetailsToggle = struct {
     /// The element the task is queued given.
     pub const held_count = 1;
+    /// HTML "queue a details toggle event task" (html.md:92575): the DOM manipulation task
+    /// source.
+    pub const task_source: @import("runtime").EventLoopTask.Source = .dom_manipulation;
     /// Queued given the element's relevant global (HTML "queue an element
     /// task"): a details in a DOMParser document still toggles
     /// (the-details-element/toggleEvent.html, "Setting open from the parser

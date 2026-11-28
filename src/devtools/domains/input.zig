@@ -45,10 +45,107 @@ const I = protocol.Input;
 pub const State = struct {
     keyboard: user_input.Keyboard = .{},
     pointer: user_input.Pointer = .{},
+    /// The input events this session queued that have not run yet
+    /// (`InputEvent`): the session's end detaches them.
+    queued: std.ArrayListUnmanaged(*InputEvent) = .empty,
 };
 
 pub fn sessionEnded(session: *PageSession) void {
     user_input.pointerGone(&session.states.Input.pointer);
+    const state = &session.states.Input;
+    for (state.queued.items) |event| event.session = null;
+    state.queued.deinit(session.allocator);
+}
+
+/// One Input.dispatchKeyEvent or Input.dispatchMouseEvent, queued as an input
+/// event's task on the page's window event loop (TaskSource.user_input) and
+/// answered once it ran, as Chrome answers it: its InputHandler sends the
+/// event through the widget to the renderer's input queue and replies when
+/// the renderer acknowledged it (content/browser/devtools/protocol/
+/// input_handler.cc DispatchKeyEvent/DispatchMouseEvent with their callbacks;
+/// the renderer's queue: third_party/blink/renderer/platform/widget/input/
+/// widget_input_handler_manager.cc, the widget scheduler's InputTaskRunner).
+/// The loop orders it by its input rule (src/browser/event_loop.zig
+/// `inputFirst`; lane loop1). OWNED by the loop's task until it runs or is
+/// dropped; the session's end detaches it (it then answers nothing).
+const InputEvent = struct {
+    allocator: std.mem.Allocator,
+    session: ?*PageSession,
+    what: union(enum) {
+        key: struct { params: I.dispatchKeyEvent.Params, reply: dispatch_mod.Reply(I.dispatchKeyEvent) },
+        mouse: struct { params: I.dispatchMouseEvent.Params, reply: dispatch_mod.Reply(I.dispatchMouseEvent) },
+    },
+    /// The strings `what` borrows, owned here.
+    strings: [4]?[]u8 = @splat(null),
+
+    fn queue(session: *PageSession, event: *InputEvent) !void {
+        const document = tabDocument(session) orelse return session.fail("Target closed");
+        const loop = document.ctx.getOptionalEventLoop() orelse return session.fail("Target closed");
+        try session.states.Input.queued.append(session.allocator, event);
+        loop.queueTask(.{ .callback = run, .context = event, .drop = drop, .source = .user_input });
+    }
+
+    fn forget(self: *InputEvent) void {
+        const session = self.session orelse return;
+        const queued = &session.states.Input.queued;
+        for (queued.items, 0..) |event, i| {
+            if (event != self) continue;
+            _ = queued.swapRemove(i);
+            break;
+        }
+    }
+
+    fn run(context: ?*anyopaque) void {
+        const self: *InputEvent = @ptrCast(@alignCast(context.?));
+        defer self.destroy();
+        self.forget();
+        const session = self.session orelse return self.dropReply();
+        switch (self.what) {
+            .key => |k| {
+                const result = dispatchKeyNow(session, k.params) catch return answerFailure(session, k.reply);
+                k.reply.ok(result);
+            },
+            .mouse => |m| {
+                const result = dispatchMouseNow(session, m.params) catch return answerFailure(session, m.reply);
+                m.reply.ok(result);
+            },
+        }
+    }
+
+    fn drop(context: ?*anyopaque) void {
+        const self: *InputEvent = @ptrCast(@alignCast(context.?));
+        self.forget();
+        self.dropReply();
+        self.destroy();
+    }
+
+    fn dropReply(self: *InputEvent) void {
+        switch (self.what) {
+            inline else => |w| w.reply.drop(),
+        }
+    }
+
+    fn destroy(self: *InputEvent) void {
+        for (self.strings) |string| if (string) |bytes| self.allocator.free(bytes);
+        self.allocator.destroy(self);
+    }
+};
+
+/// The allocator a queued input event comes from: its Browser's, which
+/// outlives every task of the Browser's loop (the loop's end drops them),
+/// where the session may end first.
+fn eventAllocator(session: *PageSession) ?std.mem.Allocator {
+    const b = session.browser orelse return null;
+    return b.allocator;
+}
+
+/// Answer `reply` with the failure the dispatch recorded on `session`, as the
+/// dispatcher answers a handler's error.
+fn answerFailure(session: *PageSession, reply: anytype) void {
+    defer session.failure.len = 0;
+    const message = if (session.failure.len != 0) session.failure.message() else "Input dispatch failed";
+    dispatch_mod.sendError(reply.link, reply.id, session.failure.code, message, null);
+    reply.link.release();
 }
 
 /// CDP's modifiers bit field: Alt=1, Ctrl=2, Meta/Command=4, Shift=8.
@@ -66,7 +163,28 @@ fn tabDocument(session: *PageSession) ?*runtime.Instance {
     return @ptrCast(@alignCast(document));
 }
 
-pub fn dispatchKeyEvent(session: *PageSession, params: I.dispatchKeyEvent.Params) !I.dispatchKeyEvent.Result {
+pub fn dispatchKeyEvent(session: *PageSession, params: I.dispatchKeyEvent.Params, reply: dispatch_mod.Reply(I.dispatchKeyEvent)) !void {
+    const allocator = eventAllocator(session) orelse return session.fail("Target closed");
+    const event = try allocator.create(InputEvent);
+    event.* = .{ .allocator = allocator, .session = session, .what = .{ .key = .{ .params = params, .reply = reply } } };
+    errdefer event.destroy();
+    // The params' strings live in the command's arena: the event keeps its
+    // own copies.
+    var copy = params;
+    inline for (.{ "key", "code", "text", "unmodifiedText" }, 0..) |field, i| {
+        if (comptime @hasField(@TypeOf(params), field)) {
+            if (@field(params, field)) |text| {
+                const owned = try allocator.dupe(u8, text);
+                event.strings[i] = owned;
+                @field(copy, field) = owned;
+            }
+        }
+    }
+    event.what.key.params = copy;
+    try InputEvent.queue(session, event);
+}
+
+fn dispatchKeyNow(session: *PageSession, params: I.dispatchKeyEvent.Params) !I.dispatchKeyEvent.Result {
     const document = tabDocument(session) orelse return session.fail("Target closed");
     const modifiers = modifiersOf(params.modifiers);
     // Chrome's InputHandler: a key named nowhere is "Unidentified".
@@ -125,8 +243,17 @@ fn checkMouseParams(session: *PageSession, params: I.dispatchMouseEvent.Params) 
     if (params.twist) |t| if (!(t >= 0 and t <= 359)) return session.failWithCode(.invalid_params, "'twist' should be in the range of [0,359]");
 }
 
-pub fn dispatchMouseEvent(session: *PageSession, params: I.dispatchMouseEvent.Params) !I.dispatchMouseEvent.Result {
+pub fn dispatchMouseEvent(session: *PageSession, params: I.dispatchMouseEvent.Params, reply: dispatch_mod.Reply(I.dispatchMouseEvent)) !void {
+    // Chrome checks the params before it sends the event.
     try checkMouseParams(session, params);
+    const allocator = eventAllocator(session) orelse return session.fail("Target closed");
+    const event = try allocator.create(InputEvent);
+    event.* = .{ .allocator = allocator, .session = session, .what = .{ .mouse = .{ .params = params, .reply = reply } } };
+    errdefer event.destroy();
+    try InputEvent.queue(session, event);
+}
+
+fn dispatchMouseNow(session: *PageSession, params: I.dispatchMouseEvent.Params) !I.dispatchMouseEvent.Result {
     const document = tabDocument(session) orelse return session.fail("Target closed");
     const hit = hitAt(document, params.x, params.y) orelse return .{};
     const modifiers = modifiersOf(params.modifiers);

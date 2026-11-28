@@ -248,6 +248,19 @@ fn updateStyleSheet(instance: *runtime.Instance) void {
     const title = attributes.get("title") orelse "";
     if (std.mem.eql(u8, attributes.get("alternate") orelse "", "yes") and title.len == 0) return;
     if (attributes.get("type")) |mime| if (mime.len != 0 and !std.ascii.eqlIgnoreCase(mime, "text/css")) return;
+    // Steps 8-13: parse href against the document base URL. Deviation,
+    // stated (golden rule 2, no newer spec; integrator ruling 2026-11-28
+    // 4:04 AM ET): step 12 runs the plain URL parser (UTF-8 query), but the
+    // loader encoding-parses href with the DOCUMENT's encoding, as all three
+    // browsers do - Blink processing_instruction.cc CheckStyleSheet
+    // (GetDocument().CompleteURL(href)), WebKit ProcessingInstruction.cpp
+    // checkStyleSheet (document->encodingParseURL(href)), Gecko
+    // XMLStylesheetProcessingInstruction.cpp GetStyleSheetInfo (NS_NewURI with
+    // doc->GetDocumentCharacterSet()). Chrome 157, Firefox 160 and Safari 27.2
+    // fail query-encoding/windows-125{1,2}.html?include=xml identically
+    // (expected "%C3%A5", got the document encoding's bytes; wpt.fyi
+    // 2358bd4835). CSSOM's text is csswg-drafts 5fb3697769 (2013-06-07),
+    // unchanged since: the browsers never followed it.
     // XML's stack-local parser cannot suspend yet. The load is asynchronous
     // and delays load, but enters no parser-blocking set until the XML
     // parser gains its document-load continuation (streamnav).

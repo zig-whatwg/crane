@@ -161,5 +161,5 @@ fn post(context: *anyopaque, ms: u64, run: *const fn (?*anyopaque) void, data: ?
     const loop = loopOf(context);
     const posted = loop.allocator.create(Posted) catch return drop(data);
     posted.* = .{ .loop = loop, .ms = ms, .run = run, .data = data, .drop = drop };
-    _ = loop.taskSink().post(.{ .run = Posted.runPosted, .drop = Posted.dropPosted, .data = posted });
+    _ = loop.taskSink().post(.{ .run = Posted.runPosted, .drop = Posted.dropPosted, .data = posted, .source = .internal });
 }

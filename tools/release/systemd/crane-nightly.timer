@@ -1,0 +1,13 @@
+# The nightly at 2:00 AM US Eastern (the user, 2026-11-27: "a nightly task
+# to build `main` ... and release a nightly tarball"). Persistent: a night
+# the host was down runs at the next boot.
+[Unit]
+Description=Crane nightly at 2:00 AM ET (tools/release)
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 America/New_York
+Persistent=true
+Unit=crane-nightly.service
+
+[Install]
+WantedBy=timers.target

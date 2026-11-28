@@ -41,9 +41,20 @@ pub const CrashKind = union(enum) {
 };
 
 const max_command_len = 1024;
+// What the crash banner names (version, commit, OS): a fatal signal's handler
+// can reach no other state.
+// process-wide: one per process; init-once by installSignalHandlers in main before any thread exists, read only while crashing.
 var active_info: BuildInfo = .{};
+// The process's own command line for the banner, formatted once at start-up
+// so a crash prints it without allocating.
+// process-wide: init-once by recordCommandLine in main before any thread; command_len publishes it (release/acquire).
 var command_buf: [max_command_len]u8 = undefined;
+// process-wide: command_buf's length, the publication of the one write.
 var command_len: std.atomic.Value(usize) = .init(0);
+// Which crash is being reported - a panic or a fatal signal on any thread - so
+// a second one on another thread, or a fault inside the report, does not
+// recurse.
+// process-wide: one crash report per process; an atomic swap decides which thread reports.
 var crash_stage: std.atomic.Value(u8) = .init(0);
 
 /// Record the sanitized process command line once at startup into static

@@ -43,8 +43,9 @@ pub const CrossThreadTask = struct {
     /// The task will never run: free `data`. May run on any thread.
     drop: *const fn (data: ?*anyopaque) void,
     data: ?*anyopaque,
-    /// HTML §8.1.7.2 task source for this cross-thread task (defaults to `.generic`).
-    source: TaskSource = .generic,
+    /// The task source of the task it becomes on the receiving loop
+    /// (`Task.source`).
+    source: TaskSource,
 };
 
 /// What a test build counts, for the tests that pin how a loop waits

@@ -260,6 +260,9 @@ pub fn sendSelectUpdateNotifications(select: *Instance) void {
 
 const SelectUpdate = struct {
     pub const held_count = 1;
+    /// HTML "send select update notifications" (html.md:81487): an element task on the user
+    /// interaction task source.
+    pub const task_source: @import("runtime").EventLoopTask.Source = .user_interaction;
 
     pub fn steps(_: *SelectUpdate, held: []const dom.node_holds.TaskHold) void {
         // A teardown freed the select: nothing to notify.

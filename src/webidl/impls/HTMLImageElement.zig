@@ -1344,7 +1344,7 @@ fn queueImageTask(instance: *runtime.Instance, generation: u64, outcome: Outcome
         .outcome = owned,
         .allocator = allocator,
     };
-    var task: runtime.EventLoopTask = .{ .callback = fireEventTaskCallback, .context = task_ctx, .drop = dropImageEvent };
+    var task: runtime.EventLoopTask = .{ .callback = fireEventTaskCallback, .context = task_ctx, .drop = dropImageEvent, .source = .dom_manipulation };
     if (getInternal(instance)) |internal| if (internal.document) |document| {
         task.document = document.instance;
         task.document_generation = document.generation;
@@ -1741,7 +1741,7 @@ fn settleDecodes(instance: *runtime.Instance, internal: *InternalState, settleme
         DecodeTask.run(task);
         return;
     };
-    var queued: runtime.EventLoopTask = .{ .callback = DecodeTask.run, .context = task, .drop = DecodeTask.drop };
+    var queued: runtime.EventLoopTask = .{ .callback = DecodeTask.run, .context = task, .drop = DecodeTask.drop, .source = .dom_manipulation };
     if (internal.document) |document| {
         queued.document = document.instance;
         queued.document_generation = document.generation;

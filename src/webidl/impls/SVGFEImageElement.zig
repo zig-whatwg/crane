@@ -21,6 +21,28 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
+/// Filter Effects 1 §15.13: an href (or xlink:href, which an href attribute
+/// overrides - SVG 2 §16.1.2) or crossorigin change fetches the image the
+/// href names, as Blink's SVGFEImageElement::SvgAttributeChanged rebuilds its
+/// pending resource. The insertion half is the style resource insertion step
+/// every element takes (dom.style.engine.resource_loading.insertionSteps);
+/// the fetch itself, and its golden-rule-2 evidence, is
+/// resource_loading.fetchReferencedImage.
+pub fn installHooks() void {
+    @import("dom").attribute_change_steps.installForSvgElement("feImage", &attributeChangeSteps);
+}
+
+fn attributeChangeSteps(instance: *runtime.Instance, local_name: []const u8, _: ?[]const u8, _: ?[]const u8, namespace: ?[]const u8) void {
+    const dom = @import("dom");
+    const svg_resources = dom.style.engine.resource_loading.svg_resources;
+    if (namespace) |ns| {
+        if (!std.mem.eql(u8, local_name, "href") or !std.mem.eql(u8, ns, svg_resources.xlink_namespace)) return;
+        const data = dom.element_data.of(instance) orelse return;
+        if (data.findAttribute(null, "href") != null) return;
+    } else if (!std.mem.eql(u8, local_name, "href") and !std.mem.eql(u8, local_name, "crossorigin")) return;
+    dom.style.engine.resource_loading.fetchFeImageReference(instance);
+}
+
 /// Getter for preserveAspectRatio
 pub fn get_preserveAspectRatio(instance: *runtime.Instance) anyerror!*runtime.Instance {
     _ = instance;

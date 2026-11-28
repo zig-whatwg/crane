@@ -394,7 +394,7 @@ fn queueStorageEvent(window: *runtime.Instance, kind: WebStorageType, key: ?[]co
     // opener-noopener.html (lane wrap1 b2;
     // docs/lessons/architecture-a-task-queued-on-a-loop-that-never-runs-again-leaks-its-data.md).
     if (window.ctx.getOptionalEventLoop()) |loop| {
-        loop.queueTask(.{ .callback = StorageTask.run, .context = task, .drop = StorageTask.drop });
+        loop.queueTask(.{ .callback = StorageTask.run, .context = task, .drop = StorageTask.drop, .source = .dom_manipulation });
         return;
     }
     // A realm with no event loop (an engine test's): its timer, owned by

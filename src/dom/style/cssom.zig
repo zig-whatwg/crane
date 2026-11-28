@@ -304,7 +304,10 @@ pub fn replace(object: *runtime.Instance, record: *SheetRecord, text: []const u8
     record.ref();
     engine.keepPlatformObjectAlive(object);
     if (realm.getOptionalEventLoop()) |loop| {
-        loop.queueTask(.{ .callback = ReplaceTask.run, .context = task, .drop = ReplaceTask.drop });
+        // CSSOM replace() resolves its promise from steps run in parallel and queues no task, so
+        // names no task source; the task is the way back to the realm, and HTML 8.1.7.5 picks a
+        // generic source.
+        loop.queueTask(.{ .callback = ReplaceTask.run, .context = task, .drop = ReplaceTask.drop, .source = .dom_manipulation });
     } else ReplaceTask.run(task);
     return promise.take();
 }

@@ -296,47 +296,112 @@ pub const SnapshotError = error{
     OutOfMemory,
 };
 
-/// The build stamp the snapshot generator appends to every blob: `stamp_magic`
-/// and then its external-reference count, a little-endian u64.
+/// The build stamp the snapshot generator appends to every blob: the
+/// identity of the V8 build it linked (`build_id_len` bytes, zero-padded),
+/// then `stamp_magic`, then its external-reference count (a little-endian
+/// u64).
 ///
 /// V8 resolves each callback in a snapshot by its index in the embedder's
 /// external-reference table, so a blob restored against another build's table
 /// wires callbacks to whatever sits at those indices now, and V8 cannot tell.
 /// A January snapshot tracked in git was restored that way by every run from
 /// the repo root for nine months (docs/lessons/
-/// debugging-a-tracked-build-artifact-shadows-the-build.md). A blob with no
-/// stamp, or with a count other than the runtime's, is refused. The count is
-/// a cheap proxy for "the same table": a build that adds or removes a
-/// callback changes it.
-pub const stamp_magic = "CRANESNP";
-pub const stamp_len = stamp_magic.len + 8;
+/// debugging-a-tracked-build-artifact-shadows-the-build.md). The count is a
+/// cheap proxy for "the same table": a build that adds or removes a callback
+/// changes it.
+///
+/// The engine build's identity is what V8 itself does not check: it
+/// compares only its version string (src/snapshot/snapshot.cc
+/// SnapshotImpl::CheckVersion) and so takes the blob of another build of
+/// the same version, then CHECK-fails while deserializing it ("Check
+/// failed: table->address(index) == table->address(encoded_index)" in
+/// StartupDeserializer::DeserializeAndCheckExternalReferenceTable - a
+/// component build's blob beside a static build, chat.local 2026-11-27).
+/// Chromium never offers V8 a foreign blob - gin/v8_initializer.cc
+/// V8Initializer::LoadV8Snapshot reads snapshot_blob.bin from the
+/// executable's own directory (GetV8FilePath, DIR_ASSETS) - but a file
+/// beside a binary can still be another build's, so the stamp says whose it
+/// is and the loader refuses it before V8 sees it: a warning, and the
+/// process starts without a snapshot.
+pub const stamp_magic = "CRANESN2";
+/// The stamp before the engine build's identity (magic, then the count):
+/// refused - it cannot say which V8 made it.
+pub const old_stamp_magic = "CRANESNP";
+pub const build_id_len = 32;
+pub const stamp_len = build_id_len + stamp_magic.len + 8;
+
+/// This build's engine identity (engine_build.zig `engineBuildId`, given to
+/// the generator and to every program that restores a snapshot).
+pub const build_id: []const u8 = adapter_options.engine_build_id;
 
 pub const Stamped = struct {
     /// V8's bytes, without the stamp.
     blob: []const u8,
     reference_count: u64,
+    /// The engine build that made it; empty for an old stamp.
+    build_id: []const u8 = "",
+    /// An old stamp, with no engine build identity.
+    old: bool = false,
 };
 
 /// Split a stamped blob, or null when it carries no stamp.
 pub fn splitStamp(data: []const u8) ?Stamped {
+    if (data.len >= old_stamp_magic.len + 8) {
+        const tail = data[data.len - old_stamp_magic.len - 8 ..];
+        if (std.mem.eql(u8, tail[0..old_stamp_magic.len], old_stamp_magic)) return .{
+            .blob = data[0 .. data.len - old_stamp_magic.len - 8],
+            .reference_count = std.mem.readInt(u64, tail[old_stamp_magic.len..][0..8], .little),
+            .old = true,
+        };
+    }
     if (data.len < stamp_len) return null;
     const tail = data[data.len - stamp_len ..];
-    if (!std.mem.eql(u8, tail[0..stamp_magic.len], stamp_magic)) return null;
+    const id_field = tail[0..build_id_len];
+    if (!std.mem.eql(u8, tail[build_id_len..][0..stamp_magic.len], stamp_magic)) return null;
     return .{
         .blob = data[0 .. data.len - stamp_len],
-        .reference_count = std.mem.readInt(u64, tail[stamp_magic.len..][0..8], .little),
+        .reference_count = std.mem.readInt(u64, tail[build_id_len + stamp_magic.len ..][0..8], .little),
+        .build_id = std.mem.sliceTo(id_field, 0),
     };
 }
 
-/// The stamp for a blob made with `reference_count` external references.
-pub fn writeStamp(out: *[stamp_len]u8, reference_count: u64) void {
-    @memcpy(out[0..stamp_magic.len], stamp_magic);
-    std.mem.writeInt(u64, out[stamp_magic.len..][0..8], reference_count, .little);
+/// The stamp for a blob made with `reference_count` external references by
+/// the engine build `engine_build_id` (at most `build_id_len` bytes).
+pub fn writeStamp(out: *[stamp_len]u8, reference_count: u64, engine_build_id: []const u8) void {
+    @memset(out[0..build_id_len], 0);
+    const n = @min(engine_build_id.len, build_id_len);
+    @memcpy(out[0..n], engine_build_id[0..n]);
+    @memcpy(out[build_id_len..][0..stamp_magic.len], stamp_magic);
+    std.mem.writeInt(u64, out[build_id_len + stamp_magic.len ..][0..8], reference_count, .little);
 }
 
-/// Whether a stamped blob was made against a table of `runtime_count`.
-pub fn stampMatches(stamped: Stamped, runtime_count: usize) bool {
-    return stamped.reference_count == runtime_count;
+/// Why a stamped blob cannot be restored here, or `.none`.
+pub const Mismatch = enum { none, old_stamp, other_engine_build, other_references };
+
+/// Whether a stamped blob was made by this engine build (`runtime_build_id`)
+/// against a table of `runtime_count`, and if not, why.
+pub fn mismatch(stamped: Stamped, runtime_count: usize, runtime_build_id: []const u8) Mismatch {
+    if (stamped.old) return .old_stamp;
+    const ours = runtime_build_id[0..@min(runtime_build_id.len, build_id_len)];
+    if (!std.mem.eql(u8, stamped.build_id, ours)) return .other_engine_build;
+    if (stamped.reference_count != runtime_count) return .other_references;
+    return .none;
+}
+
+/// Whether a stamped blob can be restored here.
+pub fn stampMatches(stamped: Stamped, runtime_count: usize, runtime_build_id: []const u8) bool {
+    return mismatch(stamped, runtime_count, runtime_build_id) == .none;
+}
+
+/// Warn why the blob is not used - each id named - and that the process
+/// starts without it (slower).
+pub fn warnRefused(stamped: Stamped, runtime_count: usize, runtime_build_id: []const u8) void {
+    switch (mismatch(stamped, runtime_count, runtime_build_id)) {
+        .none => {},
+        .old_stamp => std.log.warn("the snapshot was made by an older Crane build (its stamp names no engine build); not using it - starting without a snapshot", .{}),
+        .other_engine_build => std.log.warn("the snapshot was made by another build of the engine (V8 archives {s}), not this one's ({s}); not using it - V8 would abort on it - starting without a snapshot", .{ if (stamped.build_id.len > 0) stamped.build_id else "unknown", runtime_build_id }),
+        .other_references => std.log.warn("the snapshot was made against {d} external references and this build has {d}; not using it - starting without a snapshot", .{ stamped.reference_count, runtime_count }),
+    }
 }
 
 /// Initialize V8 from a snapshot if available, otherwise fall back to fresh initialization.
@@ -455,8 +520,8 @@ fn initFromSnapshotData(stamped_data: []const u8, log_performance: bool) !?Snaps
     const external_refs = @import("external_references.zig");
     external_refs.registerAllExternalReferences();
     const stats = external_refs.getExternalReferenceStats();
-    if (!stampMatches(stamped, stats.count)) {
-        std.log.warn("snapshot was made against {d} external references and this build has {d}; not using it", .{ stamped.reference_count, stats.count });
+    if (!stampMatches(stamped, stats.count, build_id)) {
+        warnRefused(stamped, stats.count, build_id);
         return null;
     }
     const refs_ptr: ?[*]const isize = external_refs.getRuntimeExternalReferencesPtr();
