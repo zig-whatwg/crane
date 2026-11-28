@@ -131,10 +131,13 @@ pub fn get_hid(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return error.NotImplemented;
 }
 
-/// Getter for credentials
+/// Getter for credentials: Credential Management 2.3 - "When a Navigator
+/// object (navigator) is created, the user agent MUST create a new
+/// CredentialsContainer object, using navigator's relevant Realm, and
+/// associate it with navigator." Made at the first read; the binding keeps
+/// it ([SameObject]).
 pub fn get_credentials(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.CredentialsContainer.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// Getter for wakeLock

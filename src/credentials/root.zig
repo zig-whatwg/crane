@@ -7,7 +7,7 @@
 //! `src-credentials` suite. The steps that run in a realm - the
 //! CredentialsContainer algorithms, [[Create]] and
 //! [[DiscoverFromExternalSource]], the ceremony on the event loop - are in
-//! client.zig and ceremony.zig, which the impls delegate to.
+//! client.zig, which the impls delegate to.
 
 pub const cbor = @import("cbor.zig");
 pub const base64url = @import("base64url.zig");
@@ -17,6 +17,14 @@ pub const authenticator = @import("authenticator.zig");
 pub const virtual = @import("virtual.zig");
 pub const automation = @import("automation.zig");
 pub const rp_id = @import("rp_id.zig");
+pub const client_data = @import("client_data.zig");
+/// The client extensions' processing (WebAuthn 9.4, 10.1).
+pub const extensions = @import("extensions.zig");
+/// parseCreationOptionsFromJSON() / parseRequestOptionsFromJSON() (5.1.8-9).
+pub const options_json = @import("options_json.zig");
+/// The steps that run in a realm (not part of the src-credentials suite:
+/// they need an engine; tests/credentials and the WPT files cover them).
+pub const client = @import("client.zig");
 
 test {
     _ = cbor;
@@ -27,4 +35,7 @@ test {
     _ = virtual;
     _ = automation;
     _ = rp_id;
+    _ = client_data;
+    _ = extensions;
+    _ = options_json;
 }

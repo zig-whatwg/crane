@@ -3210,6 +3210,9 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "browser", .module = testing_graph.browser },
                 .{ .name = "engine", .module = testing_graph.engine },
                 .{ .name = "platform", .module = testing_graph.platform },
+                // The Browser's WebAuthn ceremonies, which lane webauthn1's
+                // tests count (webauthn1_ceremony_test.zig).
+                .{ .name = "credentials", .module = testing_graph.credentials },
             };
             addTestFilesFromDir(b, test_step, "tests/devtools", target, &devtools_imports, true, test_selection) catch |err| {
                 std.debug.print("Warning: Failed to add devtools test files: {}\n", .{err});
@@ -4905,6 +4908,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "browser", .module = testing_graph.browser },
             .{ .name = "cookiestore", .module = testing_graph.cookiestore },
             .{ .name = "permissions", .module = testing_graph.permissions },
+            .{ .name = "credentials", .module = testing_graph.credentials },
         };
         if (test_selection.file == null or std.mem.eql(u8, test_selection.file.?, command_lifetime_test)) {
             _ = addTestRoot(b, test_step, command_lifetime_test, "ar3-command-lifetime", null, target, &command_test_imports, true, launch, tests_engine_link);
@@ -7068,6 +7072,9 @@ fn addWptRunner(b: *std.Build, which: runner_build_mode.RunnerBuild, config: run
         .{ .name = "cookiestore", .module = graph.cookiestore },
         // Permissions, for testdriver's set_permission (test_driver.zig).
         .{ .name = "permissions", .module = graph.permissions },
+        // WebAuthn's WebDriver extension commands, for testdriver's virtual
+        // authenticator commands (test_driver.zig; lane webauthn1).
+        .{ .name = "credentials", .module = graph.credentials },
     }) catch @panic("OOM");
 
     const exe = b.addExecutable(.{
@@ -8488,6 +8495,8 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     credentials_mod.addImport("dom", dom_mod);
     credentials_mod.addImport("html", html_mod);
     credentials_mod.addImport("platform", platform_mod);
+    credentials_mod.addImport("interfaces", interfaces_mod);
+    credentials_mod.addImport("dictionaries", dictionaries_mod);
     impls_mod.addImport("credentials", credentials_mod);
 
     // Browser module - the browser implementation the WPT runner drives
