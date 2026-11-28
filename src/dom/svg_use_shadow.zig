@@ -141,6 +141,10 @@ pub fn forget(use: *Instance, document: *Instance) void {
 const RebuildPayload = struct {
     pub const held_count = 1;
     pub const queued_given_relevant_global = true;
+    /// No spec step queues it (Blink and WebKit rebuild at their next style
+    /// update); a DOM change asked for it, so the DOM manipulation task
+    /// source.
+    pub const task_source: runtime.EventLoopTask.Source = .dom_manipulation;
 
     reason: Reason,
 
