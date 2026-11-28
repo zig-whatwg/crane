@@ -41,12 +41,25 @@ pub fn installHooks() void {
     // A namespace-wide poster step: "video"'s own element steps are
     // HTMLMediaElement's (its src), which one element entry would replace.
     dom.attribute_change_steps.installForAttribute("http://www.w3.org/1999/xhtml", "poster", .{ .change = &posterChangeSteps });
+    // HTML 4.8.11.2 step 6: the loading attribute turning Eager runs a
+    // video's poster lazy load resumption steps (the media element's own
+    // steps, 1-5, are HTMLMediaElement's).
+    dom.attribute_change_steps.installForAttribute("http://www.w3.org/1999/xhtml", "loading", .{ .change = &loadingChangeSteps });
     dom.orphan_states.installRegistrySweep(Registry);
     dom.document_fetches.install(.{ .discard = discardRealm, .prepare_abort = prepareAbort, .abort = abortDocument });
     // A video whose poster waits on lazy loading is observed once it is
     // connected (Blink HTMLMediaElement::InsertedInto: StartMonitoring for
     // a deferred element); the observer drops a removed one.
     dom.mutation.registerInsertionStepsCallback(insertionSteps) catch {};
+}
+
+fn loadingChangeSteps(instance: *runtime.Instance, _: []const u8, old_value: ?[]const u8, value: ?[]const u8, namespace: ?[]const u8) void {
+    if (namespace != null) return;
+    const data = dom.element_data.of(instance) orelse return;
+    if (!std.mem.eql(u8, data.localName(), "video")) return;
+    const was_lazy = if (old_value) |v| std.ascii.eqlIgnoreCase(v, "lazy") else false;
+    const is_lazy = if (value) |v| std.ascii.eqlIgnoreCase(v, "lazy") else false;
+    if (was_lazy and !is_lazy) resumePoster(instance);
 }
 
 fn insertionSteps(node: *dom.NodeBase) void {

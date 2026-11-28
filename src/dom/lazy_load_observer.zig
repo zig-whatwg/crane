@@ -32,9 +32,9 @@
 //! iframes, audio and video observe through here (img still loads at once).
 //! A video has two sets of steps, its lazy load resumption steps and its
 //! poster lazy load resumption steps, owned by two impls (HTMLMediaElement,
-//! HTMLVideoElement): a target keeps both, and the callback - or
-//! `resumeNow`, for the loading attribute turning Eager and play() - invokes
-//! them in HTML's order (the callback's steps 7 then 8).
+//! HTMLVideoElement): a target keeps both, and the callback invokes them in
+//! HTML's order (its steps 7 then 8). The loading attribute turning Eager
+//! and play() invoke an owner's steps directly.
 //!
 //! lint-impls: hook for HTMLIFrameElement, HTMLMediaElement, HTMLVideoElement
 
@@ -112,45 +112,6 @@ pub fn startObservingFor(document: *runtime.Instance, element: *runtime.Instance
     targets.append(allocator, target) catch return false;
     update_the_rendering.requestFrame(document);
     return true;
-}
-
-/// Run `element`'s observed resumption steps now - the media element's
-/// lazy load resumption steps, then a video's poster ones (HTML 4.8.11.2,
-/// the loading attribute turning Eager, steps 1-6) - and stop observing it.
-/// Each owner's steps read and clear its own pending work, so steps with
-/// nothing pending do nothing.
-pub fn resumeNow(document: *runtime.Instance, element: *runtime.Instance) void {
-    const targets = targetsOf(document, false) orelse return;
-    var resume_steps: ?Resume = null;
-    var poster_steps: ?Resume = null;
-    var index: usize = 0;
-    while (index < targets.items.len) {
-        const target = targets.items[index];
-        if (target.element.isLive() and target.element.instance == element) {
-            resume_steps = target.resume_steps;
-            poster_steps = target.poster_steps;
-            _ = targets.orderedRemove(index);
-            continue;
-        }
-        index += 1;
-    }
-    if (resume_steps) |steps| steps(element);
-    if (poster_steps) |steps| steps(element);
-}
-
-/// "Stop intersection-observing a lazy loading element" `element`: unobserve
-/// it in `document`'s observer (nothing when it is not observed).
-pub fn stopObserving(document: *runtime.Instance, element: *runtime.Instance) void {
-    const targets = targetsOf(document, false) orelse return;
-    var index: usize = 0;
-    while (index < targets.items.len) {
-        const target = targets.items[index];
-        if (target.element.isLive() and target.element.instance == element) {
-            _ = targets.orderedRemove(index);
-            continue;
-        }
-        index += 1;
-    }
 }
 
 /// HTML 2.5.7 "will lazy load element steps" for `element`: 1. false when
