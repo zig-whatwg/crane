@@ -1822,6 +1822,17 @@ pub const Manager = struct {
         return self.registry.registrations.items.len;
     }
 
+    /// How many service workers the manager runs (`running`: started or
+    /// starting, until each thread's end reaches the job thread). A read
+    /// for tests only - tests/service_worker/hsettle1_terminate_running_test
+    /// .zig, which pins what the WPT runner's bug-finding settle relies on;
+    /// no production step reads it.
+    pub fn runningCount(self: *Manager) usize {
+        self.lock();
+        defer self.unlock();
+        return self.running.items.len;
+    }
+
     /// The route a reserved client's request takes to Handle Fetch.
     pub fn routeOfReserved(self: *Manager) service_worker_fetch.Route {
         return .{ .context = self, .client = 0, .handle = handleFetchRoute };
