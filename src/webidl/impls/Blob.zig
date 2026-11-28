@@ -394,12 +394,136 @@ fn readErrorMessage(err: file.FileReadError) []const u8 {
     };
 }
 
-fn rejectWithReadError(realm: runtime.Context, err: file.FileReadError) !runtime.JSValue {
-    if (err == error.OutOfMemory) return error.OutOfMemory;
-    const dom_err = try engine.createDOMException(realm, readErrorName(err), readErrorMessage(err));
-    defer dom_err.release();
-    const promise = try engine.createRejectedPromise(realm, dom_err.value);
+/// What text(), bytes() and arrayBuffer() make of the bytes "read all
+/// bytes" gives (each method's step 4, "transforming promise").
+const ReadAs = enum { text, bytes, array_buffer };
+
+/// FileAPI text(), bytes() and arrayBuffer() steps 1-4: get stream, get a
+/// reader, read all bytes - a new promise its success steps resolve once
+/// the stream's chunks, enqueued by tasks on the file reading task source,
+/// are read (Streams "read all bytes", WebIDL "resolve a promise") - and
+/// transform it. Crane reads the blob's bytes in one task on the file
+/// reading task source and resolves the promise the method returns with the
+/// transformed value, as Blink does: Blob::text / arrayBuffer / bytes
+/// resolve their ScriptPromiseResolver from the task its FileReaderLoader
+/// completes in (third_party/blink/renderer/core/fileapi/blob.cc at
+/// Chromium 0fcbac3e6eb0, BlobFileReaderClient::DidFinishLoading and
+/// DidFail on the kFileReading task runner; BSD-3, reproduced, not
+/// copied). So the promise is
+/// pending when the method returns, settles in a later task, and its
+/// resolution is a script entry point (Long Animation Frames "record timing
+/// info for promise resolver"). A read error rejects it the same way.
+fn readAllBytes(instance: *runtime.Instance, as: ReadAs) anyerror!runtime.JSValue {
+    const internal = getInternal(instance) orelse return error.InvalidState;
+    const realm = engine.currentRealm() orelse instance.ctx;
+    var capability = try engine.createPromise(realm);
+    errdefer engine.releasePromiseCapability(&capability);
+    const promise = try engine.retainValue(realm, capability.promise);
+    errdefer promise.release();
+    const task = try realm.allocator.create(ReadTask);
+    task.* = .{
+        .allocator = realm.allocator,
+        .realm = realm,
+        .capability = capability,
+        .blob_data = internal.blob_data.retain(),
+        .as = as,
+    };
+    task.enqueue();
     return promise.take();
+}
+
+/// One read of `readAllBytes`: the blob's data (a reference of its own) and
+/// the promise to settle, from the call to its task's end.
+const ReadTask = struct {
+    allocator: std.mem.Allocator,
+    realm: runtime.Context,
+    capability: engine.PromiseCapability,
+    blob_data: *file.BlobData,
+    as: ReadAs,
+
+    fn enqueue(self: *ReadTask) void {
+        // A realm with no event loop (an engine-less test's) reads now.
+        const loop = self.realm.getOptionalEventLoop() orelse return run(self);
+        // The realm's Window, so the task is its document's: dropped with
+        // it, and timed as its task (Long Animation Frames).
+        const window = windowOf(self.realm);
+        loop.queueTask(.{
+            .callback = run,
+            .context = self,
+            .drop = drop,
+            .document = window,
+            .document_generation = if (window) |w| runtime.SlabAllocator.generationOf(w) else 0,
+            .source = .file_reading,
+        });
+    }
+
+    fn run(data: ?*anyopaque) void {
+        const self: *ReadTask = @ptrCast(@alignCast(data.?));
+        defer self.finish();
+        if (!self.realm.hasEngine()) return;
+        engine.runTaskInRealm(self.realm, steps, self) catch {};
+    }
+
+    fn drop(data: ?*anyopaque) void {
+        const self: *ReadTask = @ptrCast(@alignCast(data.?));
+        self.finish();
+    }
+
+    fn steps(data: ?*anyopaque) void {
+        const self: *ReadTask = @ptrCast(@alignCast(data.?));
+        const realm = self.realm;
+        var materialized = self.blob_data.readBytes(realm.allocator) catch |err| {
+            // A read error: the promise is rejected with the error's
+            // DOMException (FileAPI "read operation" failure reasons).
+            const dom_err = engine.createDOMException(realm, readErrorName(err), readErrorMessage(err)) catch return;
+            defer dom_err.release();
+            engine.rejectPromise(&self.capability, dom_err.value) catch {};
+            return;
+        };
+        defer materialized.deinit();
+        const value = transform(realm, self.as, materialized.slice) catch {
+            engine.rejectPromise(&self.capability, runtime.JSValue.fromStringRef("The blob could not be read.")) catch {};
+            return;
+        };
+        defer value.release();
+        engine.resolvePromise(&self.capability, value.value) catch {};
+    }
+
+    fn finish(self: *ReadTask) void {
+        engine.releasePromiseCapability(&self.capability);
+        self.blob_data.deinit();
+        self.allocator.destroy(self);
+    }
+};
+
+/// Each method's step 4: the value its promise is transformed to, OWNED.
+fn transform(realm: runtime.Context, as: ReadAs, bytes: []const u8) !engine.Owned {
+    switch (as) {
+        // text(): UTF-8 decode on its first argument.
+        .text => {
+            const text = try utf8Decode(realm.allocator, bytes);
+            defer realm.allocator.free(text);
+            return engine.retainValue(realm, runtime.JSValue.fromStringRef(text));
+        },
+        // bytes(): a new Uint8Array wrapping an ArrayBuffer containing its
+        // first argument.
+        .bytes => {
+            const buffer = try engine.createArrayBuffer(realm, bytes);
+            defer buffer.release();
+            return engine.createArrayBufferView(realm, .uint8_array, buffer.value, 0, bytes.len);
+        },
+        // arrayBuffer(): a new ArrayBuffer whose contents are its first
+        // argument.
+        .array_buffer => return engine.createArrayBuffer(realm, bytes),
+    }
+}
+
+/// The Window `realm`'s global is, or null.
+fn windowOf(realm: runtime.Context) ?*runtime.Instance {
+    const record = realm.getRealm() orelse return null;
+    const global: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return null));
+    if (global.stateAs(interfaces.Window.State) == null) return null;
+    return global;
 }
 
 /// Operation: text
@@ -413,15 +537,7 @@ fn rejectWithReadError(realm: runtime.Context, err: file.FileReadError) !runtime
 /// 3. Let promise be the result of reading all bytes from stream with reader.
 /// 4. Return the result of transforming promise with UTF-8 decode.
 pub fn call_text(instance: *runtime.Instance) anyerror!runtime.JSValue {
-    const internal = getInternal(instance) orelse return error.InvalidState;
-    const realm = engine.currentRealm() orelse instance.ctx;
-    var materialized = internal.blob_data.readBytes(realm.allocator) catch |err| return rejectWithReadError(realm, err);
-    defer materialized.deinit();
-    // 4. ... UTF-8 decode on its first argument.
-    const text = try utf8Decode(realm.allocator, materialized.slice);
-    defer realm.allocator.free(text);
-    const promise = try engine.createResolvedPromise(realm, runtime.JSValue.fromStringRef(text));
-    return promise.take();
+    return readAllBytes(instance, .text);
 }
 
 /// Encoding "UTF-8 decode" of `bytes` - a leading BOM stripped, each invalid
@@ -597,18 +713,7 @@ const BlobStream = struct {
 /// 3. Let promise be the result of reading all bytes from stream with reader.
 /// 4. Return the result of transforming promise to create Uint8Array from bytes.
 pub fn call_bytes(instance: *runtime.Instance) anyerror!runtime.JSValue {
-    const internal = getInternal(instance) orelse return error.InvalidState;
-    const realm = engine.currentRealm() orelse instance.ctx;
-    var materialized = internal.blob_data.readBytes(realm.allocator) catch |err| return rejectWithReadError(realm, err);
-    defer materialized.deinit();
-    // 4. ... a new Uint8Array wrapping an ArrayBuffer containing its first
-    //    argument.
-    const buffer = try engine.createArrayBuffer(realm, materialized.slice);
-    defer buffer.release();
-    const view = try engine.createArrayBufferView(realm, .uint8_array, buffer.value, 0, materialized.slice.len);
-    defer view.release();
-    const promise = try engine.createResolvedPromise(realm, view.value);
-    return promise.take();
+    return readAllBytes(instance, .bytes);
 }
 
 /// Operation: arrayBuffer
@@ -622,15 +727,7 @@ pub fn call_bytes(instance: *runtime.Instance) anyerror!runtime.JSValue {
 /// 3. Let promise be the result of reading all bytes from stream with reader.
 /// 4. Return the result of transforming promise to create ArrayBuffer from bytes.
 pub fn call_arrayBuffer(instance: *runtime.Instance) anyerror!runtime.JSValue {
-    const internal = getInternal(instance) orelse return error.InvalidState;
-    const realm = engine.currentRealm() orelse instance.ctx;
-    var materialized = internal.blob_data.readBytes(realm.allocator) catch |err| return rejectWithReadError(realm, err);
-    defer materialized.deinit();
-    // 4. ... a new ArrayBuffer whose contents are its first argument.
-    const buffer = try engine.createArrayBuffer(realm, materialized.slice);
-    defer buffer.release();
-    const promise = try engine.createResolvedPromise(realm, buffer.value);
-    return promise.take();
+    return readAllBytes(instance, .array_buffer);
 }
 
 // ============================================================================

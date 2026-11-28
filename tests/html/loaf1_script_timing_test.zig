@@ -188,6 +188,22 @@ test "a microtask the timer handler queued runs inside its script: the entry end
     try testing.expect(spanMs(script) >= 59);
 }
 
+test "Blob.text()'s promise, resolved when all its bytes are read (FileAPI), opens a resolve-promise script" {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try loadPage(browser, "");
+    const document = try platformObject(browser, "document");
+    const before = dom.frame_timing.completedFrames(document).len;
+
+    // FileAPI text(): read all bytes, whose success steps resolve a new
+    // promise (WebIDL "resolve a promise") - in a task after the reads, as
+    // Blink's ScriptPromiseResolver resolves it ("Blob.text.then").
+    try run(browser, "new Blob(['abc']).text().then(() => { busy(60); done = true; });");
+    const script = try onlyScript(document, before, .resolve_promise);
+    try testing.expectEqualStrings("Promise", script.attribution.invoker_name);
+    try testing.expect(spanMs(script) >= 59);
+}
+
 test "a WebIDL promise resolved from a task opens a resolve-promise script, named Promise by default" {
     const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
