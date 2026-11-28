@@ -162,7 +162,15 @@ pub const InternalState = struct {
         const loop = instance.ctx.getOptionalEventLoop() orelse return error.NotSupportedError;
         const task = try self.allocator.create(Task);
         task.* = .{ .source = self, .kind = kind, .generation = self.generation };
-        var queued: runtime.EventLoopTask = .{ .callback = Task.run, .context = task, .drop = Task.drop };
+        // HTML 9.2: the fetch's data is processed in its tasks, on the
+        // networking task source; every other EventSource task - announcing
+        // the connection, dispatching a message, failing or reestablishing
+        // it, the reconnection - is queued on the remote event task source.
+        const source: runtime.EventLoopTask.Source = switch (kind) {
+            .read => .networking,
+            else => .remote_event,
+        };
+        var queued: runtime.EventLoopTask = .{ .callback = Task.run, .context = task, .drop = Task.drop, .source = source };
         if (globalOf(instance.ctx)) |global| {
             if (std.mem.eql(u8, global.vtable.name, "Window")) {
                 queued.document = global;
