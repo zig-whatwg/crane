@@ -158,25 +158,28 @@ fn expectRefused(name: []const u8, reason_part: []const u8) !void {
     inline for (forms) |form| {
         const arg = try std.fmt.allocPrint(a, form, .{name});
         defer a.free(arg);
-        inline for (.{ cli.Mode.crane, cli.Mode.repl }) |mode| {
-            var bad: []const u8 = "";
-            cli.parse(mode, &.{arg}, &bad) catch |err| {
-                try testing.expectEqual(error.RefusedOption, err);
-                try testing.expectEqualStrings(arg, bad);
-                var out: std.Io.Writer.Allocating = .init(a);
-                defer out.deinit();
-                try cli.writeOptionsError(&out.writer, "repl", err, bad, "");
-                if (!std.mem.startsWith(u8, out.written(), "repl: ") or
-                    std.mem.indexOf(u8, out.written(), arg) == null or
-                    std.mem.indexOf(u8, out.written(), "not supported") == null or
-                    std.mem.indexOf(u8, out.written(), reason_part) == null)
-                {
-                    std.log.err("{s}: {s}", .{ arg, out.written() });
-                    return error.TestUnexpectedResult;
-                }
-                continue;
-            };
-            std.log.err("{s} was accepted", .{arg});
+        try expectRefusedIn(.crane, arg, reason_part);
+        try expectRefusedIn(.repl, arg, reason_part);
+    }
+}
+
+fn expectRefusedIn(mode: cli.Mode, arg: []const u8, reason_part: []const u8) !void {
+    var bad: []const u8 = "";
+    if (cli.parse(mode, &.{arg}, &bad)) |_| {
+        std.log.err("{s} was accepted", .{arg});
+        return error.TestUnexpectedResult;
+    } else |err| {
+        try testing.expectEqual(error.RefusedOption, err);
+        try testing.expectEqualStrings(arg, bad);
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try cli.writeOptionsError(&out.writer, "repl", err, bad, "");
+        if (!std.mem.startsWith(u8, out.written(), "repl: ") or
+            std.mem.indexOf(u8, out.written(), arg) == null or
+            std.mem.indexOf(u8, out.written(), "not supported") == null or
+            std.mem.indexOf(u8, out.written(), reason_part) == null)
+        {
+            std.log.err("{s}: {s}", .{ arg, out.written() });
             return error.TestUnexpectedResult;
         }
     }
