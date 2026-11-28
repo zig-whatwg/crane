@@ -52,7 +52,7 @@ const Entry = struct {
         const self: *Entry = @ptrCast(@alignCast(ctx.?));
         self.trace.order.append(self.trace.allocator, self.tag) catch {};
         if (self.discrete) if (self.loop) |loop| {
-            if (comptime @hasDecl(EventLoop, "noteDiscreteInput")) loop.noteDiscreteInput();
+            loop.noteDiscreteInput();
         };
     }
 
@@ -146,7 +146,7 @@ test "a discrete input event raises the next frame ahead of the page's older tas
         loop: *EventLoop,
         fn run(ctx: ?*anyopaque) void {
             const self: *@This() = @ptrCast(@alignCast(ctx.?));
-            if (comptime @hasDecl(EventLoop, "noteDiscreteInput")) self.loop.noteDiscreteInput();
+            self.loop.noteDiscreteInput();
             const held = self.browser.evaluateScript("armFrame()") catch return;
             held.release();
         }
