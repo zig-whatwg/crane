@@ -152,7 +152,7 @@ pub const WorkerThread = struct {
             return;
         };
         task.* = .{ .allocator = self.allocator, .owner = self.owner, .link = self.link.retain() };
-        _ = self.link.owner_sink.post(.{ .run = Ended.run, .drop = Ended.drop, .data = task });
+        _ = self.link.owner_sink.post(.{ .run = Ended.run, .drop = Ended.drop, .data = task, .source = .internal });
     }
 };
 

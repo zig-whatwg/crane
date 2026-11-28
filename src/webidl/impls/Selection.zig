@@ -1055,6 +1055,7 @@ fn scheduleSelectionchange(selection: *runtime.Instance) !void {
         .drop = &SelectionchangeTask.drop,
         .document = document,
         .document_generation = task.document.generation,
+        .source = .user_interaction,
     });
     // task may already be destroyed; never access it after queueTask.
 }

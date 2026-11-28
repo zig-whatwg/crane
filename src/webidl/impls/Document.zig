@@ -4457,6 +4457,7 @@ fn queueScriptDeliveryContinuation(document: *runtime.Instance, removed_parser_b
         .drop = &dropLifecycleTask,
         .document = document,
         .document_generation = task.generation,
+        .source = .internal,
     });
 }
 
@@ -5159,7 +5160,7 @@ fn queueLifecycleTaskWith(target: *runtime.Instance, step: LifecycleStep, load_t
         runLifecycleTask(task);
         return;
     };
-    loop.queueTask(.{ .callback = &runLifecycleTask, .context = task, .drop = &dropLifecycleTask });
+    loop.queueTask(.{ .callback = &runLifecycleTask, .context = task, .drop = &dropLifecycleTask, .source = .dom_manipulation });
 }
 
 fn dropLifecycleTask(context: ?*anyopaque) void {

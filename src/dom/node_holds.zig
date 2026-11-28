@@ -551,6 +551,11 @@ pub fn ElementTask(comptime Payload: type) type {
         const Self = @This();
         pub const held_count: usize = Payload.held_count;
         const kind: []const u8 = @typeName(Payload);
+        // The task source "queue an element task on the X task source"
+        // names, which every Payload states (`pub const task_source`).
+        comptime {
+            if (!@hasDecl(Payload, "task_source")) @compileError(@typeName(Payload) ++ " must declare its task source: pub const task_source: runtime.EventLoopTask.Source");
+        }
 
         entry: ElementTasks.Entry = .{ .kind = kind },
         /// The books of the Browser it was queued in; null for a realm with
@@ -610,6 +615,7 @@ pub fn ElementTask(comptime Payload: type) type {
                 .drop = &drop,
                 .document = document,
                 .document_generation = if (document) |d| runtime.SlabAllocator.generationOf(d) else 0,
+                .source = Payload.task_source,
             });
             return true;
         }

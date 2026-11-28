@@ -737,12 +737,12 @@ pub fn queueRemovedFrameRealmEnd(container: *runtime.Instance, integration: *IFr
     // Every retired realm here was retired with the navigation machinery's
     // `retired_realm_destroy`, whose only input is the realm.
     for (integration.retired_realms.items) |retired| {
-        loop.queueTask(.{ .callback = endRetiredRealm, .context = retired.data, .drop = null });
+        loop.queueTask(.{ .callback = endRetiredRealm, .context = retired.data, .drop = null, .source = .internal });
     }
     integration.retired_realms.clearRetainingCapacity();
     const data = integration.context_cleanup_data orelse return;
     integration.context_cleanup_data = null;
-    loop.queueTask(.{ .callback = endRemovedFrameRealm, .context = data, .drop = null });
+    loop.queueTask(.{ .callback = endRemovedFrameRealm, .context = data, .drop = null, .source = .internal });
 }
 
 /// Detached, unless its parent's detach took it first - a navigation of the

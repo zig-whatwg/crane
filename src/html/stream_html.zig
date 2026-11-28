@@ -655,7 +655,7 @@ const StreamParser = struct {
         }
         if (self.parser) |parser| parser.on_resumed_after_end = &deferredScriptReady;
         self.retain();
-        loop.queueTask(.{ .callback = &runDeferredScripts, .context = self, .drop = &dropDeferredScripts });
+        loop.queueTask(.{ .callback = &runDeferredScripts, .context = self, .drop = &dropDeferredScripts, .source = .dom_manipulation });
     }
 
     fn runDeferredScripts(context: ?*anyopaque) void {

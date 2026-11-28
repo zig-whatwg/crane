@@ -1835,7 +1835,7 @@ pub const WorkerHost = struct {
             return;
         };
         // A closed sink - the owner's loop has ended - drops it.
-        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report });
+        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report, .source = .dom_manipulation });
     }
 
     // ------------------------------------------------------------------
@@ -2331,7 +2331,7 @@ pub fn connectSharedWorker(request: SharedWorkerRequest) !void {
     // cache keeps before it runs connects once it is shown again - its
     // Document joins the owner set fully active - or never (dropped with the
     // page).
-    var connect_task: runtime.EventLoopTask = .{ .callback = SharedConnect.run, .context = task, .drop = SharedConnect.drop };
+    var connect_task: runtime.EventLoopTask = .{ .callback = SharedConnect.run, .context = task, .drop = SharedConnect.drop, .source = .internal };
     if (request.owner_realm.isWindow()) {
         if (request.owner_realm.getRealm()) |record| if (record.global_object) |object| {
             const global: *runtime.Instance = @ptrCast(@alignCast(object));
@@ -2794,7 +2794,7 @@ const SharedConnect = struct {
     fn fireError(self: *SharedConnect) void {
         const loop = self.owner_realm.getOptionalEventLoop() orelse return;
         const report = ErrorReport.startFailed(self.allocator, self.ownerWorker()) catch return;
-        loop.queueTask(.{ .callback = ErrorReport.run, .context = report, .drop = ErrorReport.drop });
+        loop.queueTask(.{ .callback = ErrorReport.run, .context = report, .drop = ErrorReport.drop, .source = .dom_manipulation });
         // The SharedWorker's pending activity is the error task's now: it
         // ends when the event has fired. (A hold is a flag, not a count.)
         self.hold_passed = true;
@@ -2869,7 +2869,7 @@ fn postConnect(allocator: Allocator, link: *WorkerLink, host: *anyopaque, end: *
     const task = allocator.create(Connect) catch return message_ports.discard(end);
     task.* = .{ .allocator = allocator, .thread_host = @ptrCast(@alignCast(host)), .end = end };
     // A closed sink drops it.
-    _ = link.worker_sink.post(.{ .run = Connect.run, .drop = Connect.drop, .data = task });
+    _ = link.worker_sink.post(.{ .run = Connect.run, .drop = Connect.drop, .data = task, .source = .dom_manipulation });
 }
 
 /// A `connect` for a shared worker, as a task of its loop: the channel end
@@ -3608,7 +3608,7 @@ pub const CspRelay = struct {
         const self: *CspRelay = @ptrCast(@alignCast(context));
         const copy = RelayedTiming.create(self.allocator, self.owner, report) catch return;
         // A closed sink - the owner's loop has ended - drops it.
-        _ = self.sink.post(.{ .run = RelayedTiming.run, .drop = RelayedTiming.drop, .data = copy });
+        _ = self.sink.post(.{ .run = RelayedTiming.run, .drop = RelayedTiming.drop, .data = copy, .source = .networking });
     }
 
     /// On the fetching thread.
@@ -3616,7 +3616,9 @@ pub const CspRelay = struct {
         const self: *CspRelay = @ptrCast(@alignCast(context));
         const copy = RelayedViolation.create(self.allocator, self.owner, violation) catch return;
         // A closed sink - the owner's loop has ended - drops it.
-        _ = self.sink.post(.{ .run = RelayedViolation.run, .drop = RelayedViolation.drop, .data = copy });
+        // CSP "report a violation" step 3 queues a task but names no task source; HTML 8.1.7.5:
+        // "pick one of the generic task sources that sounds most applicable".
+        _ = self.sink.post(.{ .run = RelayedViolation.run, .drop = RelayedViolation.drop, .data = copy, .source = .dom_manipulation });
     }
 };
 
@@ -3853,7 +3855,7 @@ pub const ErrorReport = struct {
     fn run(data: ?*anyopaque) void {
         const self: *ErrorReport = @ptrCast(@alignCast(data.?));
         const worker = self.owner.live() orelse return destroy(self);
-        if (@import("dom").document_activity.queuedUntilFullyActive(worker, run, drop, self)) return;
+        if (@import("dom").document_activity.queuedUntilFullyActive(worker, .dom_manipulation, run, drop, self)) return;
         defer destroy(self);
         switch (self.kind) {
             .exception => self.owner.steps.error_reported(worker, &self.info),
@@ -4485,14 +4487,14 @@ const ThreadHost = struct {
             return;
         };
         // A closed sink - the owner's loop has ended - drops it.
-        _ = link.owner_sink.post(.{ .run = InheritanceViolation.run, .drop = InheritanceViolation.drop, .data = task });
+        _ = link.owner_sink.post(.{ .run = InheritanceViolation.run, .drop = InheritanceViolation.drop, .data = task, .source = .internal });
     }
 
     /// Post "run a worker" onComplete 1.1 to the worker object's loop.
     fn reportStartFailure(self: *ThreadHost, link: *WorkerLink) void {
         const report = ErrorReport.startFailed(self.allocator, self.start.owner_worker) catch return;
         // A closed sink - the owner's loop has ended - drops it.
-        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report });
+        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report, .source = .dom_manipulation });
     }
 
     /// Post the worker's start - its script has run - to the worker object's
@@ -4500,7 +4502,7 @@ const ThreadHost = struct {
     fn reportStarted(self: *ThreadHost, link: *WorkerLink) void {
         const report = ErrorReport.started(self.allocator, self.start.owner_worker) catch return;
         // A closed sink - the owner's loop has ended - drops it.
-        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report });
+        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report, .source = .internal });
     }
 
     /// The realm's end, with the agent alive and the loop's tasks dropped
@@ -4677,7 +4679,7 @@ pub fn postServiceTask(allocator: Allocator, link: *WorkerLink, handle: *anyopaq
     const box = allocator.create(ServiceTaskBox) catch return task.drop(task.data);
     box.* = .{ .allocator = allocator, .thread_host = @ptrCast(@alignCast(handle)), .task = task };
     // A closed sink drops it.
-    _ = link.worker_sink.post(.{ .run = ServiceTaskBox.run, .drop = ServiceTaskBox.drop, .data = box });
+    _ = link.worker_sink.post(.{ .run = ServiceTaskBox.run, .drop = ServiceTaskBox.drop, .data = box, .source = .internal });
 }
 
 const ServiceTaskBox = struct {

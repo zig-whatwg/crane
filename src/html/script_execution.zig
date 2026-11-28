@@ -845,7 +845,7 @@ fn queueMarkAsReady(script_element: *runtime.Instance, document: *runtime.Instan
     // The element's GCReachableRef (refcount step 5d): the keep this task
     // always took, and a counted reference.
     if (dom.instance_bridge.getNodeBase(script_element)) |base| task.hold.take(script_element, base);
-    loop.queueTask(.{ .callback = &runQueuedMarkAsReady, .context = task, .drop = &dropQueuedMarkAsReady });
+    loop.queueTask(.{ .callback = &runQueuedMarkAsReady, .context = task, .drop = &dropQueuedMarkAsReady, .source = .networking });
 }
 
 /// No event loop to queue on (a context built for tests): the result is still
@@ -2006,7 +2006,7 @@ fn queueSvgScriptRun(element: *runtime.Instance, body: ?[]const u8, url: []const
         task.delayed_document_generation = runtime.SlabAllocator.generationOf(document);
         dom.document_lifecycle.delayLoadEvent(document);
     }
-    loop.queueTask(.{ .callback = &runQueuedSvgScript, .context = task, .drop = &dropQueuedSvgScript });
+    loop.queueTask(.{ .callback = &runQueuedSvgScript, .context = task, .drop = &dropQueuedSvgScript, .source = .networking });
 }
 
 fn dropQueuedSvgScript(data: ?*anyopaque) void {
@@ -2388,7 +2388,7 @@ fn loadImport(realm: runtime.Context, base: ImportBase, specifier: []const u8, t
         };
         return;
     }
-    loop.queueTask(.{ .callback = &runDynamicImport, .context = task, .drop = &dropDynamicImport });
+    loop.queueTask(.{ .callback = &runDynamicImport, .context = task, .drop = &dropDynamicImport, .source = .internal });
 }
 
 /// FinishLoadingImportedModule with ThrowCompletion(a new TypeError).
@@ -2472,7 +2472,7 @@ pub const deferred_import_test_cases = if (@import("builtin").is_test) struct {
         const task = try DynamicImportTask.create(realm, window, "https://sc2.test/imported.js", .javascript, .{ .nonce = "sc2-native-nonce" }, request, "https://sc2.test/referring.js");
         errdefer task.destroy();
         try retainedOptions(task);
-        return .{ .callback = &runDynamicImport, .context = task, .drop = &dropDynamicImport };
+        return .{ .callback = &runDynamicImport, .context = task, .drop = &dropDynamicImport, .source = .internal };
     }
 
     pub fn retainedOptions(data: ?*anyopaque) !void {
@@ -3196,7 +3196,7 @@ fn queueErrorEventTask(script_element: *runtime.Instance) void {
     // collection in between (crane/rc6-script-error-event-gc.html). Refcount
     // step 5d: the shadow-mode GCReachableRef.
     task.hold.take(script_element);
-    loop.queueTask(.{ .callback = &runQueuedErrorEvent, .context = task, .drop = &dropQueuedErrorEvent });
+    loop.queueTask(.{ .callback = &runQueuedErrorEvent, .context = task, .drop = &dropQueuedErrorEvent, .source = .dom_manipulation });
 }
 
 /// A queued error event task: its element, held (`hold`) from queueing to
@@ -3865,7 +3865,7 @@ fn fetchDone(context: *anyopaque, outcome: fetch.algorithms.FetchError!fetch.alg
     const loop = if (self.elementIsLive()) self.element.ctx.getOptionalEventLoop() else null;
     const event_loop = loop orelse return finishFetch(self, .teardown);
     self.task_queued = true;
-    event_loop.queueTask(.{ .callback = &runFetchedTask, .context = self, .drop = &dropFetchedTask });
+    event_loop.queueTask(.{ .callback = &runFetchedTask, .context = self, .drop = &dropFetchedTask, .source = .networking });
 }
 
 /// The networking task: onComplete - "mark as ready el given result".

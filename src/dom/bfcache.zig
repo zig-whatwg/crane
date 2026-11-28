@@ -480,7 +480,7 @@ pub fn doomRealms(scope: *runtime.BrowserScope, realms: []const *const anyopaque
 pub fn queueRealmEvictions(scope: *runtime.BrowserScope, sink: *runtime.TaskSink, realms: []const *const anyopaque, reason: Reason) void {
     const task = RealmEvictions.create(scope, realms, reason) catch return;
     // A closed sink - the loop, and the Browser with it, ending - drops it.
-    _ = sink.post(.{ .run = RealmEvictions.run, .drop = RealmEvictions.drop, .data = task });
+    _ = sink.post(.{ .run = RealmEvictions.run, .drop = RealmEvictions.drop, .data = task, .source = .internal });
 }
 
 /// `queueRealmEvictions`' task, on the Browser's window thread.

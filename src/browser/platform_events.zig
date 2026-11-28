@@ -159,7 +159,7 @@ pub const PlatformEvents = struct {
         const change = self.allocator.create(WindowRectChange) catch return;
         change.* = .{ .allocator = self.allocator, .scope = scope, .tab = tab, .rect = rect };
         // The sink takes the task whatever happens (see postSystemVisibility).
-        _ = held.post(.{ .run = WindowRectChange.run, .drop = WindowRectChange.drop, .data = change });
+        _ = held.post(.{ .run = WindowRectChange.run, .drop = WindowRectChange.drop, .data = change, .source = .internal });
     }
 
     /// `screen_changed(tab, screen)`: one task for the window's loop, which
@@ -175,7 +175,7 @@ pub const PlatformEvents = struct {
         const change = self.allocator.create(ScreenChange) catch return;
         change.* = .{ .allocator = self.allocator, .scope = scope, .tab = tab, .screen = screen };
         // The sink takes the task whatever happens (see postSystemVisibility).
-        _ = held.post(.{ .run = ScreenChange.run, .drop = ScreenChange.drop, .data = change });
+        _ = held.post(.{ .run = ScreenChange.run, .drop = ScreenChange.drop, .data = change, .source = .internal });
     }
 
     /// `position(watch, position)`: one task for the window's loop, delivering
@@ -190,7 +190,7 @@ pub const PlatformEvents = struct {
         const scope = self.scope orelse return;
         const update = self.allocator.create(PositionUpdate) catch return;
         update.* = .{ .allocator = self.allocator, .scope = scope, .watch = watch, .position = position };
-        _ = held.post(.{ .run = PositionUpdate.run, .drop = PositionUpdate.drop, .data = update });
+        _ = held.post(.{ .run = PositionUpdate.run, .drop = PositionUpdate.drop, .data = update, .source = .geolocation });
     }
 
     /// `visibility_changed(tab, visibility)`: one task for the window's
@@ -208,7 +208,7 @@ pub const PlatformEvents = struct {
         // The sink takes the task whatever happens: a closed one drops it
         // here (its `drop` frees the change), a loop that ends with it still
         // posted drops it there.
-        _ = held.post(.{ .run = SystemVisibilityChange.run, .drop = SystemVisibilityChange.drop, .data = change });
+        _ = held.post(.{ .run = SystemVisibilityChange.run, .drop = SystemVisibilityChange.drop, .data = change, .source = .internal });
     }
 
     /// Critical memory pressure: one task for the window's loop, one for
@@ -225,7 +225,7 @@ pub const PlatformEvents = struct {
         // The task's data is the loop itself: a task runs only inside its
         // loop's turn, and a loop that ends closes its sink, which drops
         // the task without touching the data.
-        _ = held.post(.{ .run = collectAndRelease, .drop = dropNothing, .data = loop });
+        _ = held.post(.{ .run = collectAndRelease, .drop = dropNothing, .data = loop, .source = .internal });
         // The workers, each through its own sink. (A Browser that never
         // made a worker has no registry.)
         const scope = self.scope orelse return;

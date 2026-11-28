@@ -446,6 +446,9 @@ pub fn setStateForNewControls(document: *Instance, bytes: []const u8) void {
 
 const RestoreTask = struct {
     pub const held_count: usize = 1;
+    /// No spec step queues this task: Crane restores form state after the parse, a task of its
+    /// own.
+    pub const task_source: @import("runtime").EventLoopTask.Source = .internal;
 
     pub fn steps(_: *RestoreTask, held: []const dom.node_holds.TaskHold) void {
         const document = held[0].get() orelse return;

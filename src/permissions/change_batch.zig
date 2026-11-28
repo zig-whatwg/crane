@@ -69,7 +69,7 @@ const TestTask = struct {
     }
 
     fn task(self: *TestTask) runtime.CrossThreadTask {
-        return .{ .run = run, .drop = drop, .data = self };
+        return .{ .run = run, .drop = drop, .data = self, .source = .internal };
     }
 };
 

@@ -324,7 +324,10 @@ pub const Observer = struct {
         const task = try self.allocator.create(ObserverTask);
         task.* = .{ .allocator = self.allocator, .observer = self, .link = Link.of(self.instance) };
         if (self.instance.ctx.getOptionalEventLoop()) |loop| {
-            loop.queueTask(.{ .callback = ObserverTask.run, .context = task, .drop = ObserverTask.drop });
+            // Reporting "add report to observer" queues a task to invoke the observers but names no
+            // task source; HTML 8.1.7.5: "pick one of the generic task sources that sounds most
+            // applicable".
+            loop.queueTask(.{ .callback = ObserverTask.run, .context = task, .drop = ObserverTask.drop, .source = .dom_manipulation });
             return; // A queue handoff may already have dropped task.
         }
         // With no event loop there is nowhere to schedule a notification.
@@ -660,7 +663,9 @@ pub fn generate(global: *runtime.Instance, kind: []const u8, destination: []cons
     const task = try allocator.create(DeliveryTask);
     task.* = .{ .allocator = allocator, .global = Link.of(global) };
     state.delivery_queued = true;
-    loop.queueTask(.{ .callback = DeliveryTask.run, .context = task, .drop = DeliveryTask.drop });
+    // Reporting "send reports" queues a task to fetch each request but names no task source; HTML
+    // 8.1.7.5 picks a generic one - networking, as the delivery is a fetch.
+    loop.queueTask(.{ .callback = DeliveryTask.run, .context = task, .drop = DeliveryTask.drop, .source = .networking });
 }
 
 /// A report made for a URL with no settings object: what the queue for an
@@ -726,7 +731,9 @@ pub fn queueForEndpoint(sender: *runtime.Instance, report: Detached) !void {
         .timestamp_ms = platform.wallMillis(),
         .user_agent = if (@import("browser_state.zig").networkOf(sender.ctx)) |network| network.userAgent() else fetch.internal.user_agent.default_user_agent,
     });
-    loop.queueTask(.{ .callback = DetachedTask.run, .context = task, .drop = DetachedTask.drop });
+    // Reporting "send reports" queues a task to fetch each request but names no task source; HTML
+    // 8.1.7.5 picks a generic one - networking, as the delivery is a fetch.
+    loop.queueTask(.{ .callback = DetachedTask.run, .context = task, .drop = DetachedTask.drop, .source = .networking });
 }
 
 /// `queueForEndpoint`'s upload: Reporting §3.5.2 for one report, its
