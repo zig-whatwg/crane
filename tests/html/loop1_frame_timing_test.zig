@@ -141,3 +141,36 @@ test "two long tasks 20 ms apart complete two frames, the second starting after 
     }
     try testing.expect(frames[1].start_time_ns >= frames[0].end_time_ns);
 }
+
+test "a frame ended by its task is long from 50.0 ms of coarsened time: 49.9 ms is not, 50.0 and 50.1 are" {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try loadPage(browser);
+    const document = try documentOf(browser);
+    try testing.expect(!dom.frame_timing.hasActiveFrameTimingInfo(document));
+
+    // §3.2.1 record task end time step 7.3-7.4, with no rendering update
+    // coming: the frame is long when the duration between the relative high
+    // resolution times of its start and the task's end is 50 ms or more.
+    // Times are coarsened onto a 125 us grid here (not cross-origin
+    // isolated, src/hr_time/coarsen.zig), and the start is on it: 49.9 ms
+    // reads 49.875, 50.0 reads 50.0, 50.1 reads 50.0. b31278d71 takes the
+    // relative times only within 1 ms of the threshold; this pins both sides.
+    const cases = [_]struct { span_ns: i64, long: bool }{
+        .{ .span_ns = 48_900_000, .long = false },
+        .{ .span_ns = 49_900_000, .long = false },
+        .{ .span_ns = 50_000_000, .long = true },
+        .{ .span_ns = 50_100_000, .long = true },
+    };
+    var start_ns: i64 = 1_000_000_000_000; // a multiple of 125 us
+    for (cases) |case| {
+        const before = dom.frame_timing.completedFrames(document).len;
+        dom.frame_timing.recordTaskStartTime(document, start_ns);
+        try testing.expect(dom.frame_timing.hasActiveFrameTimingInfo(document));
+        dom.frame_timing.recordTaskEndTime(document, start_ns + case.span_ns, false);
+        try testing.expect(!dom.frame_timing.hasActiveFrameTimingInfo(document));
+        const after = dom.frame_timing.completedFrames(document).len;
+        try testing.expectEqual(@as(usize, if (case.long) 1 else 0), after - before);
+        start_ns += 1_000_000_000;
+    }
+}
