@@ -179,6 +179,25 @@ pub const EventLoop = struct {
     /// one vsync for every tab, as Chrome's per-display BeginFrameSource.
     frame_origin_ns: i64,
 
+    /// HTML 8.1.7.3's rendering task source: how many "update the
+    /// rendering" tasks wait in `tasks` (`queueRenderingTask`).
+    rendering_queued: u32 = 0,
+    /// When the last rendering task ended (the loop's clock, ns; the loop's
+    /// creation before the first): Chromium's `last_frame_time`, initially
+    /// the scheduler's creation (main_thread_scheduler_impl.cc).
+    last_frame_end_ns: i64 = 0,
+    /// A discrete input event ran since the last frame: the next rendering
+    /// task runs ahead of the page's tasks (Chromium's
+    /// kWaitingForInputResponse; set by the input queue, lane loop1 Q2).
+    waiting_for_input_response: bool = false,
+    /// Where the rendering task of the refresh moment `render_mark_due_ns`
+    /// goes in `tasks` - behind the tasks queued before that moment, ahead
+    /// of those queued after it - when the moment passed during this turn's
+    /// drain (`drainTasks`); null otherwise (it is appended). Valid until the
+    /// turn ends.
+    render_mark: ?usize = null,
+    render_mark_due_ns: i64 = 0,
+
     /// The Browser's clock (platform.browserClock): what the loop's idle
     /// periods, its frame clock and its timers measure time with. The
     /// platform's own clocks, unless the Browser's is virtual (the testing
@@ -262,6 +281,7 @@ pub const EventLoop = struct {
             .frozen = false,
             .owner_thread = std.Thread.getCurrentId(),
             .frame_origin_ns = @intCast(browser_clock.monotonicNow().ns),
+            .last_frame_end_ns = @intCast(browser_clock.monotonicNow().ns),
             .browser_clock = browser_clock,
             .memory_gate = memory_release.processGate(),
         };
@@ -1102,13 +1122,32 @@ pub const EventLoop = struct {
         self.draining = true;
         self.drain_kept = 0;
         self.drain_read = 0;
+        self.render_mark = null;
         defer {
             self.draining = false;
             self.drain_kept = 0;
             self.drain_read = 0;
         }
+        // While a frame is armed, where its refresh moment falls among the
+        // tasks this drain runs (`markRefresh`): a count of the tasks queued
+        // meanwhile.
+        var mark: ?usize = null;
+        var mark_due: i64 = 0;
+        // Whether `[drain_read, end)` may still hold a rendering task.
+        var rendering_in_drain = self.rendering_queued != 0;
         var progressed = false;
         while (self.drain_read < end) {
+            // A rendering task the browsers run ahead of the page's tasks,
+            // out of its place (`renderingRaised`).
+            if (rendering_in_drain and self.renderingRaised()) {
+                if (self.takeRenderingTask(end)) |task| {
+                    self.runTask(task, after);
+                    progressed = true;
+                    rendering_in_drain = self.rendering_queued != 0;
+                    continue;
+                }
+                rendering_in_drain = false;
+            }
             // Read afresh each time: a task that ran may have queued one,
             // and the queue's storage moved.
             const task = self.tasks.items[self.drain_read];
@@ -1135,16 +1174,29 @@ pub const EventLoop = struct {
                     progressed = true;
                 },
                 .fully_active => {
-                    if (self.cpu_throttling_rate > 1.0) {
-                        @branchHint(.unlikely);
-                        const task_start = realMonotonicNs();
-                        task.callback(task.context);
-                        after(self);
-                        self.throttleAfterWork(realMonotonicNs() - task_start);
-                    } else {
-                        task.callback(task.context);
-                        after(self);
+                    if (mark == null and self.frame_clocks.items.len != 0) {
+                        if (rendering.nextRenderDeadlineOf(self)) |due| {
+                            const meanwhile = self.tasks.items.len - end;
+                            if (self.nowNs() >= due) {
+                                // The moment passed before this task began:
+                                // everything queued so far is ahead of it.
+                                mark = meanwhile;
+                                mark_due = due;
+                            } else {
+                                self.runTask(task, after);
+                                // The moment passed while the task ran: what
+                                // it queued counts as after it (Chromium
+                                // posts BeginMainFrame mid-task).
+                                if (self.nowNs() >= due) {
+                                    mark = meanwhile;
+                                    mark_due = due;
+                                }
+                                progressed = true;
+                                continue;
+                            }
+                        }
                     }
+                    self.runTask(task, after);
                     progressed = true;
                 },
             }
@@ -1158,7 +1210,75 @@ pub const EventLoop = struct {
             self.tasks.shrinkRetainingCapacity(kept + queued_meanwhile);
         }
         self.waiting = kept;
+        if (mark) |count| {
+            self.render_mark = kept + count;
+            self.render_mark_due_ns = mark_due;
+        }
         return progressed;
+    }
+
+    /// Run one task of the drain - fully active, or no document - then
+    /// `after` (its microtask checkpoint). A rendering task ending is a
+    /// frame (`last_frame_end_ns`).
+    inline fn runTask(self: *Self, task: Task, after: AfterTask) void {
+        if (self.cpu_throttling_rate > 1.0) {
+            @branchHint(.unlikely);
+            const task_start = realMonotonicNs();
+            task.callback(task.context);
+            after(self);
+            self.throttleAfterWork(realMonotonicNs() - task_start);
+        } else {
+            task.callback(task.context);
+            after(self);
+        }
+        if (task.source == .rendering) {
+            @branchHint(.unlikely);
+            self.frameEnded();
+        }
+    }
+
+    /// A rendering task ran: the frame Chromium's starvation and
+    /// input-response rules count from (main_thread_scheduler_impl.cc,
+    /// UpdateRenderingPrioritizationStateOnTaskCompleted: "A main frame task
+    /// resets the rendering prioritization state").
+    fn frameEnded(self: *Self) void {
+        self.rendering_queued -|= 1;
+        self.last_frame_end_ns = self.nowNs();
+        self.waiting_for_input_response = false;
+    }
+
+    /// How long without a frame starves rendering: Chromium's
+    /// kDefaultRenderingStarvationThreshold
+    /// (third_party/blink/renderer/platform/scheduler/main_thread/
+    /// main_thread_scheduler_impl.h; Chromium 461c62b66d7c).
+    pub const rendering_starvation_ns: i64 = 100 * std.time.ns_per_ms;
+
+    /// Whether a queued rendering task runs ahead of the page's tasks
+    /// (golden rule 2, the integrator's ruling of 2026-11-27, Chromium's
+    /// model): it waits its turn at normal priority, FIFO with the page's
+    /// tasks (the compositor queue's kNormalPriority,
+    /// MainThreadSchedulerImpl::ComputeCompositorPriority), unless a discrete
+    /// input ran since the last frame (kWaitingForInputResponse: the
+    /// compositor queue at kHighestPriority until the next frame) or the last
+    /// frame ended `rendering_starvation_ns` ago or more (kRenderingStarved:
+    /// kVeryHighPriority) - ComputeCompositorPriorityForMainFrame.
+    fn renderingRaised(self: *const Self) bool {
+        if (self.waiting_for_input_response) return true;
+        return self.nowNs() - self.last_frame_end_ns >= rendering_starvation_ns;
+    }
+
+    /// Take the first rendering task among the drain's `[drain_read, end)`
+    /// out of its place, leaving a task that does nothing in its slot; null
+    /// when the drain holds none (the one queued is for the next turn).
+    fn takeRenderingTask(self: *Self, end: usize) ?Task {
+        var at = self.drain_read;
+        while (at < end) : (at += 1) {
+            const task = self.tasks.items[at];
+            if (task.source != .rendering) continue;
+            self.tasks.items[at] = .{ .callback = discardedTask, .context = null, .source = .internal };
+            return task;
+        }
+        return null;
     }
 
     /// HTML 8.1.7.1: "A task is runnable if its document is either null or
@@ -1464,6 +1584,9 @@ pub const EventLoop = struct {
         // A task with a document may be dropped without running (drainTasks):
         // it must be able to free what it carries.
         std.debug.assert(task.document == null or task.drop != null);
+        // "Update the rendering" is queued by `queueRenderingTask`, which
+        // places it at its refresh moment.
+        std.debug.assert(task.source != .rendering);
         self.tasks.append(self.allocator, task) catch {
             // The interface cannot fail, so the task is dropped - and a task
             // that will never run frees what it carries, as at the loop's end:
@@ -1471,6 +1594,38 @@ pub const EventLoop = struct {
             if (task.drop) |drop| drop(task.context);
             std.log.debug("event loop: out of memory queueing a task; dropped", .{});
         };
+    }
+
+    /// HTML 8.1.7.3, the window event loop's in-parallel steps, step 3: at
+    /// a rendering opportunity - the refresh moment `due_ns` - "queue a
+    /// global task on the rendering task source ... to update the
+    /// rendering". The task takes its place at that moment: behind the tasks
+    /// queued before it and ahead of those queued after it, as Chromium's
+    /// BeginMainFrame, posted when the vsync arrives, takes the enqueue order
+    /// of that moment (base/task/sequence_manager/task_queue_selector.cc
+    /// SelectWorkQueueToService, oldest first within a priority). When the
+    /// moment passed during this turn's drain, the drain marked the place
+    /// (`render_mark`); otherwise it is the end of the queue. `task.source`
+    /// is `.rendering`.
+    pub fn queueRenderingTask(self: *Self, task: Task, due_ns: i64) void {
+        std.debug.assert(task.source == .rendering);
+        std.debug.assert(task.document == null);
+        const at = blk: {
+            // A drain walks the queue by index: never insert under it.
+            if (self.draining) break :blk self.tasks.items.len;
+            const mark = self.render_mark orelse break :blk self.tasks.items.len;
+            if (self.render_mark_due_ns != due_ns) break :blk self.tasks.items.len;
+            break :blk @min(@max(mark, self.waiting), self.tasks.items.len);
+        };
+        self.tasks.insert(self.allocator, at, task) catch {
+            if (task.drop) |drop| drop(task.context);
+            return;
+        };
+        // The marked place now follows this task.
+        if (self.render_mark) |mark| {
+            if (mark >= at) self.render_mark = mark + 1;
+        }
+        self.rendering_queued += 1;
     }
 
     fn runMicrotasks(ptr: *anyopaque) void {

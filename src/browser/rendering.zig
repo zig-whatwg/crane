@@ -32,9 +32,13 @@
 //! ## The rendering task
 //!
 //! HTML queues "update the rendering" as a task on the rendering task source
-//! (whatwg/html#10007). Here the clock's timer callback IS that task: timer
-//! callbacks are tasks of the Browser loop, each followed by a microtask
-//! checkpoint (event_loop.zig `runOnceBlocking` step 4).
+//! (whatwg/html#10007): the clock's timer is the in-parallel wait for a
+//! rendering opportunity, and when it fires it queues that task
+//! (`queueRenderingTask`), which the loop places at the refresh moment and
+//! orders as Chromium orders BeginMainFrame (event_loop.zig
+//! `queueRenderingTask`, `renderingRaised`; lane loop1, golden rule 2). One
+//! rendering task per clock at a time - HTML lets an implementation queue it
+//! "only ... when it is not already queued" - and no timer while it waits.
 //!
 //! ## Per tab
 //!
@@ -170,6 +174,9 @@ pub const Frames = struct {
     timer_due_ns: i64 = 0,
     /// How many rendering opportunities have begun.
     frame_number: u64 = 0,
+    /// The queued rendering task, until it runs or is dropped: it names
+    /// these frames through this record, which the frames' end detaches.
+    rendering_task: ?*RenderingTask = null,
     /// Every document's map of animation frame callbacks, interleaved in
     /// registration order. An entry stays here until its document's turn
     /// snapshots its handles (HTML "run the animation frame callbacks" 1-2).
@@ -267,6 +274,7 @@ pub const Frames = struct {
             self.animations.endPage();
         }
         self.timer_id = null;
+        self.detachRenderingTask();
         for (self.running) |*entry| entry.cancelled = true;
         for (self.pending.items) |*entry| entry.deinit();
         self.pending.deinit(self.allocator);
@@ -282,6 +290,7 @@ pub const Frames = struct {
     pub fn loopEnded(self: *Frames) void {
         self.event_loop = null;
         self.timer_id = null;
+        self.detachRenderingTask();
         for (self.running) |*entry| entry.cancelled = true;
         for (self.pending.items) |*entry| entry.deinit();
         self.pending.clearAndFree(self.allocator);
@@ -289,6 +298,14 @@ pub const Frames = struct {
         self.identifiers.clearAndFree(self.allocator);
         self.animations.deinit();
         self.animations = dom_mod.animations.Registry.init(self.allocator);
+    }
+
+    /// The queued rendering task no longer names these frames: when the loop
+    /// runs or drops it, it frees only itself.
+    fn detachRenderingTask(self: *Frames) void {
+        const task = self.rendering_task orelse return;
+        task.frames = null;
+        self.rendering_task = null;
     }
 
     /// The first refresh moment at or after `at_ns`.
@@ -569,6 +586,8 @@ fn retireAnimationFrameCallbacks(frames: *Frames) void {
 fn schedule(frames: *Frames) void {
     retireRequests(frames);
     if (frames.timer_id != null) return;
+    // The rendering task is queued: it asks again when it has run.
+    if (frames.rendering_task != null) return;
     // A document turn may add callbacks to a later document this frame, but
     // nested loop pumping must never start another rendering turn.
     if (frames.dispatch_token != null) return;
@@ -648,8 +667,50 @@ fn frameTimerFired(data: ?*anyopaque) void {
     // latest refresh moment - the one the timer was armed for, or a later
     // one when the loop was busy past it.
     frames.last_render_opportunity_ns = frames.latestRefreshAtOrBefore(now);
-    updateTheRendering(frames);
+    // Step 3: "queue a global task on the rendering task source".
+    queueRenderingTask(frames, frames.timer_due_ns);
 }
+
+/// HTML 8.1.7.3, the in-parallel steps, step 3: the rendering task, queued
+/// on the Browser loop at the refresh moment `due_ns` (EventLoop
+/// .queueRenderingTask places it). Its document is null - a tab's clock
+/// visits all its documents, each of which `updateTheRendering` filters - so
+/// it is always runnable.
+fn queueRenderingTask(frames: *Frames, due_ns: i64) void {
+    if (frames.rendering_task != null) return;
+    const loop = frames.event_loop orelse return;
+    // The loop's allocator, not the tab's: the task may outlive the tab
+    // (its close detaches it), never the loop, whose end drops it.
+    const task = loop.allocator.create(RenderingTask) catch {
+        // No memory for the task: the frame is missed, and the next request
+        // asks again.
+        return;
+    };
+    task.* = .{ .frames = frames, .allocator = loop.allocator };
+    frames.rendering_task = task;
+    loop.queueRenderingTask(.{ .callback = RenderingTask.run, .context = task, .drop = RenderingTask.drop, .source = .rendering }, due_ns);
+}
+
+/// A queued rendering task: the frames it updates, until their end detaches
+/// it (`Frames.detachRenderingTask`).
+const RenderingTask = struct {
+    frames: ?*Frames,
+    allocator: Allocator,
+
+    fn run(context: ?*anyopaque) void {
+        const self: *RenderingTask = @ptrCast(@alignCast(context.?));
+        const frames = self.frames;
+        if (frames) |f| f.rendering_task = null;
+        self.allocator.destroy(self);
+        if (frames) |f| updateTheRendering(f);
+    }
+
+    fn drop(context: ?*anyopaque) void {
+        const self: *RenderingTask = @ptrCast(@alignCast(context.?));
+        if (self.frames) |f| f.rendering_task = null;
+        self.allocator.destroy(self);
+    }
+};
 
 // ============================================================================
 // Update the rendering
