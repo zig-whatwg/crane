@@ -669,7 +669,7 @@ pub fn drainDeferredTeardown(agent: *Agent) void {
 fn engineWakeTask(_: ?*anyopaque) void {}
 fn wakeEngineLoop(data: ?*anyopaque) callconv(.c) void {
     const sink: *runtime.TaskSink = @ptrCast(@alignCast(data.?));
-    _ = sink.post(.{ .run = engineWakeTask, .drop = engineWakeTask, .data = null });
+    _ = sink.post(.{ .run = engineWakeTask, .drop = engineWakeTask, .data = null, .source = .internal });
 }
 fn releaseEngineSink(data: ?*anyopaque) callconv(.c) void {
     const sink: *runtime.TaskSink = @ptrCast(@alignCast(data.?));

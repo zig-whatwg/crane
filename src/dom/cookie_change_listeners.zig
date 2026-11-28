@@ -189,7 +189,7 @@ pub const CookieChangeListeners = struct {
                 // `post` drops a task it cannot take - its loop has ended.
                 const sink = entry.sink orelse continue;
                 const delivery = Delivery.create(self, entry, change_type, cookie) catch continue;
-                _ = sink.post(.{ .run = Delivery.run, .drop = Delivery.drop, .data = delivery });
+                _ = sink.post(.{ .run = Delivery.run, .drop = Delivery.drop, .data = delivery, .source = .internal });
             }
             // Step 2: the service worker registrations, told under the lock
             // (`RegistrationsHook`).

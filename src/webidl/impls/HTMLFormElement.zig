@@ -1890,7 +1890,7 @@ fn planNavigationWith(form: *runtime.Instance, submitter: *runtime.Instance, url
     internal.pending_navigations.append(internal.pending_allocator.?, .{ .token = task.token, .navigable = navigable }) catch return task.destroy();
     internal.planned_navigation = task.token;
     // Step 4: queue a task that navigates.
-    event_loop.queueTask(.{ .callback = &runPlannedNavigation, .context = task, .drop = &dropPlannedNavigation });
+    event_loop.queueTask(.{ .callback = &runPlannedNavigation, .context = task, .drop = &dropPlannedNavigation, .source = .dom_manipulation });
 }
 
 /// A closing queue still releases everything the task owns, its holds

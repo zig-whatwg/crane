@@ -71,8 +71,8 @@ test "a promise a native task resolves has its reaction run before the next task
     defer closeProbe(&probe);
 
     const loop = probe.realm.getOptionalEventLoop() orelse return error.NoEventLoop;
-    loop.queueTask(.{ .callback = Probe.resolve, .context = &probe });
-    loop.queueTask(.{ .callback = Probe.observe, .context = &probe });
+    loop.queueTask(.{ .callback = Probe.resolve, .context = &probe, .source = .internal });
+    loop.queueTask(.{ .callback = Probe.observe, .context = &probe, .source = .internal });
     _ = try browser.runEventLoopBlocking(50);
 
     // Observed at all (a read that failed leaves null), and after the reaction.

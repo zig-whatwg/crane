@@ -250,7 +250,7 @@ fn sharedFontRequests(comptime scenario: SharingCase) !void {
     };
     var probe: Probe = .{ .browser = browser, .first = first, .second = second };
     const loop = realm.getOptionalEventLoop() orelse return error.NoEventLoop;
-    loop.queueTask(.{ .callback = Probe.run, .context = &probe });
+    loop.queueTask(.{ .callback = Probe.run, .context = &probe, .source = .internal });
     _ = try browser.runEventLoopBlocking(100);
     // chat shares CPU with other builds. Bound completion, without making
     // network failure depend on fitting every queued turn into one 100ms run.

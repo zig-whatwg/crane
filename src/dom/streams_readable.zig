@@ -38,9 +38,13 @@ pub const StreamState = enum { readable, closed, errored };
 /// § 4.2.2 ReadableStream internal slots.
 pub const Stream = struct {
     allocator: std.mem.Allocator,
+    /// The ReadableStream these are the slots of.
+    instance: *runtime.Instance,
     state: StreamState = .readable,
-    /// [[storedError]], owned.
-    stored_error: ?Value = null,
+    /// [[storedError]] is set: traced from `instance` (js.slot.stored_error;
+    /// `storedError`), never held strongly - an error that reaches its stream
+    /// (its stack's closures, a property) kept both for the realm's life.
+    has_stored_error: bool = false,
     /// A ReadableStreamDefaultReader or ReadableStreamBYOBReader instance;
     /// a traced edge both ways (js.slot.reader, js.slot.stream) while set.
     reader: ?*runtime.Instance = null,
@@ -54,10 +58,20 @@ pub const Stream = struct {
     detached: bool = false,
 
     pub fn deinit(self: *Stream) void {
-        js.disposeOptional(&self.stored_error);
+        if (self.has_stored_error) js.forgetTraced(self.instance, js.slot.stored_error);
         self.allocator.destroy(self);
     }
 };
+
+/// stream.[[storedError]], OWNED (dispose it): undefined when none is kept -
+/// never set, or its stream's realm gone.
+pub fn storedError(stream: *const Stream) Value {
+    const realm: Realm = .{ .ctx = stream.instance.ctx };
+    if (stream.has_stored_error) {
+        if (js.readTraced(realm, stream.instance, js.slot.stored_error)) |e| return e;
+    }
+    return .{ .value = .undefined, .realm = stream.instance.ctx };
+}
 
 /// § 4.4.2 read request: exactly one of the steps runs, once, and it owns
 /// `ctx` from then on. `drop` releases `ctx` when none will (teardown).
@@ -91,6 +105,8 @@ pub const ReaderKind = enum { default, byob };
 /// § 4.3.2 / 4.4.2 / 4.5.2 reader internal slots, for both reader classes.
 pub const Reader = struct {
     allocator: std.mem.Allocator,
+    /// The reader these are the slots of.
+    instance: *runtime.Instance,
     kind: ReaderKind,
     stream: ?*runtime.Instance = null,
     closed_promise: ?Deferred = null,
@@ -167,10 +183,90 @@ pub const DefaultController = struct {
 
 pub const ReaderType = enum { default, byob, none };
 
+/// A byte controller's ArrayBuffer - a pull-into descriptor's, a queue
+/// entry's: traced from the controller while it is in the controller's lists
+/// (Blink: ReadableByteStreamController::Trace visits pending_pull_intos_ and
+/// queue_, PullIntoDescriptor::Trace and QueueEntry::Trace their buffer -
+/// core/streams/readable_byte_stream_controller.cc), held strongly once taken
+/// out of them for the steps that consume it.
+///
+/// Held strongly in the lists, a buffer kept its realm - for a BYOB read the
+/// reader's, whose view's buffer was transferred - for as long as the
+/// controller lived, and the controller lived while anything of that realm
+/// reached its stream: an opener's module scope reading a popup's byte stream
+/// kept both realms (lane rc10: streams/readable-byte-streams/crashtests/
+/// from-cross-realm.html, (Global handles) -> ArrayBuffer in a heap
+/// snapshot). A descriptor or entry out of the lists is traced by nothing,
+/// so it holds its buffer strongly until it is consumed: a full collection
+/// while the steps run would otherwise empty the hold.
+pub const BufferRef = union(enum) {
+    /// OWNED: a strong hold.
+    strong: Value,
+    /// OWNED: traced from the controller (ByteController.traceHeldNodes).
+    traced: Traced,
+
+    pub const Traced = struct { hold: engine.TracedValueHold, realm: runtime.Context };
+
+    /// The buffer, BORROWED while this lives.
+    pub fn get(self: BufferRef) Value {
+        return switch (self) {
+            .strong => |v| v,
+            .traced => |t| .{ .value = t.hold.value(), .realm = t.realm },
+        };
+    }
+
+    pub fn release(self: BufferRef) void {
+        switch (self) {
+            .strong => |v| js.dispose(v),
+            .traced => |t| t.hold.release(),
+        }
+    }
+
+    /// Into the controller `owner`'s lists: traced from it. Out of memory, it
+    /// stays a strong hold - a root, as it always was.
+    fn toTraced(self: *BufferRef, owner: *runtime.Instance) void {
+        const v = switch (self.*) {
+            .strong => |v| v,
+            .traced => return,
+        };
+        const hold = engine.keepValueTracedFor(owner, v.realm, v.value) catch return;
+        js.dispose(v);
+        self.* = .{ .traced = .{ .hold = hold, .realm = v.realm } };
+    }
+
+    /// Out of the lists: a strong hold of its own. Out of memory, it stays
+    /// traced.
+    fn toStrong(self: *BufferRef) void {
+        const t = switch (self.*) {
+            .traced => |t| t,
+            .strong => return,
+        };
+        const held = js.clone(.{ .value = t.hold.value(), .realm = t.realm }) catch return;
+        t.hold.release();
+        self.* = .{ .strong = held };
+    }
+
+    fn trace(self: BufferRef, tracer: *engine.Tracer) void {
+        switch (self) {
+            .strong => {},
+            .traced => |t| t.hold.trace(tracer),
+        }
+    }
+
+    /// Release this buffer and hold `moved` (OWNED) in its place, as it was
+    /// held: traced from `owner` when it was traced.
+    fn replace(self: *BufferRef, owner: *runtime.Instance, moved: Value) void {
+        const was_traced = self.* == .traced;
+        self.release();
+        self.* = .{ .strong = moved };
+        if (was_traced) self.toTraced(owner);
+    }
+};
+
 /// § 4.7.2 pull-into descriptor.
 pub const PullInto = struct {
-    /// Owned ArrayBuffer.
-    buffer: Value,
+    /// Its ArrayBuffer (`BufferRef`).
+    buffer: BufferRef,
     buffer_byte_length: usize,
     byte_offset: usize,
     byte_length: usize,
@@ -183,8 +279,8 @@ pub const PullInto = struct {
 
 /// § 4.7.2 readable byte stream queue entry.
 pub const ByteEntry = struct {
-    /// Owned ArrayBuffer.
-    buffer: Value,
+    /// Its ArrayBuffer (`BufferRef`).
+    buffer: BufferRef,
     byte_offset: usize,
     byte_length: usize,
 };
@@ -214,24 +310,65 @@ pub const ByteController = struct {
         byteClearAlgorithms(self);
         byteResetQueue(self);
         self.queue.deinit(self.allocator);
-        for (self.pending_pull_intos.items) |p| js.dispose(p.buffer);
+        for (self.pending_pull_intos.items) |p| p.buffer.release();
         self.pending_pull_intos.deinit(self.allocator);
         self.allocator.destroy(self);
+    }
+
+    /// VTable.trace_held_nodes (runtime.lifetime.heldNodesOf): the buffers
+    /// in the controller's lists, traced from its wrapper's anchor.
+    pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
+        const self = byteControllerOf(instance) orelse return;
+        for (self.pending_pull_intos.items) |p| p.buffer.trace(tracer);
+        for (self.queue.items) |entry| entry.buffer.trace(tracer);
+    }
+
+    /// Append `descriptor` to [[pendingPullIntos]]; its buffer is traced
+    /// from the controller from then on. On failure it stays the caller's.
+    fn appendPullInto(self: *ByteController, descriptor: PullInto) error{OutOfMemory}!void {
+        try self.pending_pull_intos.append(self.allocator, descriptor);
+        self.pending_pull_intos.items[self.pending_pull_intos.items.len - 1].buffer.toTraced(self.instance);
+    }
+
+    /// Append `entry` to [[queue]], as `appendPullInto`.
+    fn appendEntry(self: *ByteController, entry: ByteEntry) error{OutOfMemory}!void {
+        try self.queue.append(self.allocator, entry);
+        self.queue.items[self.queue.items.len - 1].buffer.toTraced(self.instance);
+    }
+
+    /// Remove [[queue]]'s first entry, its buffer held strongly by the caller.
+    fn shiftEntry(self: *ByteController) ByteEntry {
+        var entry = self.queue.orderedRemove(0);
+        entry.buffer.toStrong();
+        return entry;
     }
 };
 
 /// § 4.8.2 ReadableStreamBYOBRequest internal slots.
 pub const ByobRequest = struct {
     allocator: std.mem.Allocator,
+    /// The ReadableStreamBYOBRequest these are the slots of.
+    instance: *runtime.Instance,
     controller: ?*runtime.Instance = null,
-    /// [[view]], owned; null once invalidated.
-    view: ?Value = null,
+    /// [[view]] is set: traced from `instance` (js.slot.view; `viewOf`),
+    /// never held strongly - the view of a pull-into descriptor's buffer,
+    /// an ArrayBuffer of the reader's realm, kept that realm for as long as
+    /// the request lived (lane rc10: streams/readable-byte-streams/
+    /// crashtests/from-cross-realm.html). Unset once invalidated.
+    has_view: bool = false,
 
     pub fn deinit(self: *ByobRequest) void {
-        js.disposeOptional(&self.view);
+        if (self.has_view) js.forgetTraced(self.instance, js.slot.view);
         self.allocator.destroy(self);
     }
 };
+
+/// request.[[view]], OWNED (dispose it); null once the request is
+/// invalidated, or its view could not be read (its realm gone).
+pub fn viewOf(request: *const ByobRequest) ?Value {
+    if (!request.has_view) return null;
+    return js.readTraced(.{ .ctx = request.instance.ctx }, request.instance, js.slot.view);
+}
 
 // ============================================================================
 // Slot access (brand-checked)
@@ -474,7 +611,7 @@ fn defaultResetQueue(c: *DefaultController) void {
 }
 
 fn byteResetQueue(c: *ByteController) void {
-    for (c.queue.items) |entry| js.dispose(entry.buffer);
+    for (c.queue.items) |entry| entry.buffer.release();
     c.queue.clearRetainingCapacity();
     c.queue_total_size = 0;
 }
@@ -489,7 +626,7 @@ pub fn newStream(ctx: runtime.Context) !*runtime.Instance {
     errdefer runtime.Instance.deinit(instance);
     const slots = try ctx.allocator.create(Stream);
     // Steps 1-3: readable, no reader, no stored error, not disturbed.
-    slots.* = .{ .allocator = ctx.allocator };
+    slots.* = .{ .allocator = ctx.allocator, .instance = instance };
     instance.getState(interfaces.ReadableStream.State).own._internal = slots;
     return instance;
 }
@@ -522,7 +659,7 @@ pub fn newReader(ctx: runtime.Context, kind: ReaderKind) !*runtime.Instance {
     };
     errdefer runtime.Instance.deinit(instance);
     const slots = try ctx.allocator.create(Reader);
-    slots.* = .{ .allocator = ctx.allocator, .kind = kind };
+    slots.* = .{ .allocator = ctx.allocator, .instance = instance, .kind = kind };
     switch (kind) {
         .default => instance.getState(interfaces.ReadableStreamDefaultReader.State).own._internal = slots,
         .byob => instance.getState(interfaces.ReadableStreamBYOBReader.State).own._internal = slots,
@@ -604,7 +741,11 @@ pub fn cancel(realm: Realm, stream_instance: *runtime.Instance, reason: Value) j
     // Step 2: closed: resolved with undefined.
     if (stream.state == .closed) return realm.promiseResolvedWithUndefined();
     // Step 3: errored: rejected with the stored error.
-    if (stream.state == .errored) return realm.promiseRejectedWith(stream.stored_error.?);
+    if (stream.state == .errored) {
+        const stored_error = storedError(stream);
+        defer js.dispose(stored_error);
+        return realm.promiseRejectedWith(stored_error);
+    }
     // Step 4: Perform ! ReadableStreamClose(stream).
     close(realm, stream_instance);
     // Step 6: a BYOB reader's pending reads complete with undefined.
@@ -685,9 +826,9 @@ pub fn errorStream(realm: Realm, stream_instance: *runtime.Instance, e: Value) v
     const stream = streamSlots(stream_instance);
     // Steps 1-2: Assert readable; set errored.
     stream.state = .errored;
-    // Step 3: Set stream.[[storedError]] to e.
-    js.disposeOptional(&stream.stored_error);
-    stream.stored_error = js.clone(e) catch null;
+    // Step 3: Set stream.[[storedError]] to e - traced from the stream.
+    js.keepTraced(stream_instance, js.slot.stored_error, e);
+    stream.has_stored_error = true;
     // Steps 4-5: nothing more without a reader.
     const reader_instance = stream.reader orelse return;
     const reader = readerSlots(reader_instance);
@@ -782,15 +923,21 @@ fn readerGenericInitialize(realm: Realm, reader_instance: *runtime.Instance, str
     reader.stream = stream_instance;
     stream.reader = reader_instance;
     // Steps 3-5: the closed promise follows the stream's state.
-    reader.closed_promise = switch (stream.state) {
+    var closed = switch (stream.state) {
         .readable => try Deferred.init(realm),
         .closed => try Deferred.initResolved(realm),
         .errored => blk: {
-            const d = try Deferred.initRejected(realm, stream.stored_error.?);
+            const stored_error = storedError(stream);
+            defer js.dispose(stored_error);
+            const d = try Deferred.initRejected(realm, stored_error);
             d.markHandled();
             break :blk d;
         },
     };
+    // Kept traced from the reader (js.slot.closed_promise), which its stream's
+    // edge wrapped above.
+    closed.traceFrom(reader_instance, js.slot.closed_promise);
+    reader.closed_promise = closed;
 }
 
 /// ReadableStreamReaderGenericRelease(reader)
@@ -805,9 +952,12 @@ fn readerGenericRelease(realm: Realm, reader_instance: *runtime.Instance) void {
         // Step 4: readable: reject the pending closed promise.
         if (stream.state == .readable and reader.closed_promise != null and reader.closed_promise.?.isPending()) {
             reader.closed_promise.?.reject(realm, e);
-        } else if (Deferred.initRejected(realm, e)) |fresh| {
-            // Step 5: otherwise a new promise rejected with a TypeError.
+        } else if (Deferred.initRejected(realm, e)) |fresh_promise| {
+            // Step 5: otherwise a new promise rejected with a TypeError, in
+            // the old one's slot.
+            var fresh = fresh_promise;
             if (reader.closed_promise) |old| old.deinit();
+            fresh.traceFrom(reader_instance, js.slot.closed_promise);
             reader.closed_promise = fresh;
         } else |_| {}
     }
@@ -838,7 +988,9 @@ pub fn byobReaderRead(realm: Realm, reader: *Reader, view: Value, min: u64, requ
     stream.disturbed = true;
     // Step 4: errored: the error steps, given the stored error.
     if (stream.state == .errored) {
-        request.vtable.err(request.ctx, realm, stream.stored_error.?);
+        const stored_error = storedError(stream);
+        defer js.dispose(stored_error);
+        request.vtable.err(request.ctx, realm, stored_error);
         return;
     }
     // Step 5: Perform ! ReadableByteStreamControllerPullInto(controller, view, min, readIntoRequest).
@@ -873,7 +1025,11 @@ pub fn defaultReaderRead(realm: Realm, reader: *Reader, request: ReadRequest) vo
         // Step 4
         .closed => request.vtable.close(request.ctx, realm),
         // Step 5
-        .errored => request.vtable.err(request.ctx, realm, stream.stored_error.?),
+        .errored => {
+            const stored_error = storedError(stream);
+            defer js.dispose(stored_error);
+            request.vtable.err(request.ctx, realm, stored_error);
+        },
         // Step 6: Perform ! stream.[[controller]].[[PullSteps]](readRequest).
         .readable => pullSteps(realm, stream.controller.?, request),
     }
@@ -949,7 +1105,7 @@ fn releaseSteps(controller: *runtime.Instance) void {
     // from any reader.
     if (c.pending_pull_intos.items.len == 0) return;
     c.pending_pull_intos.items[0].reader_type = .none;
-    for (c.pending_pull_intos.items[1..]) |p| js.dispose(p.buffer);
+    for (c.pending_pull_intos.items[1..]) |p| p.buffer.release();
     c.pending_pull_intos.shrinkRetainingCapacity(1);
 }
 
@@ -1358,7 +1514,7 @@ fn byteClearPendingPullIntos(c: *ByteController) void {
     // Step 1
     byteInvalidateByobRequest(c);
     // Step 2
-    for (c.pending_pull_intos.items) |p| js.dispose(p.buffer);
+    for (c.pending_pull_intos.items) |p| p.buffer.release();
     c.pending_pull_intos.clearRetainingCapacity();
 }
 
@@ -1408,9 +1564,9 @@ fn byteCommitPullIntoDescriptor(realm: Realm, stream: *Stream, descriptor: PullI
 /// ReadableByteStreamControllerConvertPullIntoDescriptor(pullIntoDescriptor).
 /// Consumes the descriptor's buffer; returns an owned view.
 fn byteConvertPullIntoDescriptor(descriptor: PullInto) ?Value {
-    defer js.dispose(descriptor.buffer);
+    defer descriptor.buffer.release();
     // Step 5: Let buffer be ! TransferArrayBuffer(pullIntoDescriptor's buffer).
-    const buffer = js.transferBuffer(descriptor.buffer) orelse return null;
+    const buffer = js.transferBuffer(descriptor.buffer.get()) orelse return null;
     defer js.dispose(buffer);
     // Step 6: Construct(view constructor, « buffer, byte offset, bytesFilled ÷ elementSize »).
     return js.newView(descriptor.view_kind, buffer, descriptor.byte_offset, descriptor.bytes_filled / descriptor.element_size) catch null;
@@ -1437,13 +1593,12 @@ pub fn byteControllerEnqueue(realm: Realm, controller_instance: *runtime.Instanc
     if (c.pending_pull_intos.items.len > 0) {
         const first = &c.pending_pull_intos.items[0];
         // 8.2
-        if (js.isDetachedBuffer(first.buffer)) return throwTypeError(realm, "The BYOB request's buffer has been detached");
+        if (js.isDetachedBuffer(first.buffer.get())) return throwTypeError(realm, "The BYOB request's buffer has been detached");
         // 8.3
         byteInvalidateByobRequest(c);
         // 8.4
-        const moved = js.transferBuffer(first.buffer) orelse return throwTypeError(realm, "The BYOB request's buffer cannot be transferred");
-        js.dispose(first.buffer);
-        first.buffer = moved;
+        const moved = js.transferBuffer(first.buffer.get()) orelse return throwTypeError(realm, "The BYOB request's buffer cannot be transferred");
+        first.buffer.replace(c.instance, moved);
         // 8.5
         if (first.reader_type == .none) try byteEnqueueDetachedPullIntoToQueue(realm, controller_instance, c);
     }
@@ -1458,7 +1613,7 @@ pub fn byteControllerEnqueue(realm: Realm, controller_instance: *runtime.Instanc
             // 9.3.2: a default-reader pull-into is superseded by this chunk.
             if (c.pending_pull_intos.items.len > 0) {
                 const shifted = byteShiftPendingPullInto(c);
-                js.dispose(shifted.buffer);
+                shifted.buffer.release();
             }
             // 9.3.3-9.3.4
             const view = try js.newView(.uint8, transferred, info.byte_offset, info.byte_length);
@@ -1485,7 +1640,7 @@ pub fn byteControllerEnqueue(realm: Realm, controller_instance: *runtime.Instanc
 /// ReadableByteStreamControllerEnqueueChunkToQueue(controller, buffer, byteOffset, byteLength).
 /// Takes ownership of `buffer`.
 fn byteEnqueueChunkToQueue(c: *ByteController, buffer: Value, byte_offset: usize, byte_length: usize) void {
-    c.queue.append(c.allocator, .{ .buffer = buffer, .byte_offset = byte_offset, .byte_length = byte_length }) catch {
+    c.appendEntry(.{ .buffer = .{ .strong = buffer }, .byte_offset = byte_offset, .byte_length = byte_length }) catch {
         js.dispose(buffer);
         return;
     };
@@ -1515,10 +1670,10 @@ fn byteEnqueueClonedChunkToQueue(realm: Realm, controller_instance: *runtime.Ins
 fn byteEnqueueDetachedPullIntoToQueue(realm: Realm, controller_instance: *runtime.Instance, c: *ByteController) js.Error!void {
     const first = c.pending_pull_intos.items[0];
     // Step 2
-    if (first.bytes_filled > 0) try byteEnqueueClonedChunkToQueue(realm, controller_instance, c, first.buffer, first.byte_offset, first.bytes_filled);
+    if (first.bytes_filled > 0) try byteEnqueueClonedChunkToQueue(realm, controller_instance, c, first.buffer.get(), first.byte_offset, first.bytes_filled);
     // Step 3
     const shifted = byteShiftPendingPullInto(c);
-    js.dispose(shifted.buffer);
+    shifted.buffer.release();
 }
 
 /// ReadableByteStreamControllerError(controller, e)
@@ -1553,22 +1708,22 @@ fn byteFillPullIntoDescriptorFromQueue(c: *ByteController, descriptor: *PullInto
         total_remaining = max_aligned - descriptor.bytes_filled;
         ready = true;
     }
-    const dest = js.bufferBytes(descriptor.buffer) orelse return ready;
+    const dest = js.bufferBytes(descriptor.buffer.get()) orelse return ready;
     // Step 11
     while (total_remaining > 0 and c.queue.items.len > 0) {
         const head = &c.queue.items[0];
         const bytes_to_copy = @min(total_remaining, head.byte_length);
         const dest_start = descriptor.byte_offset + descriptor.bytes_filled;
         // 11.7-11.8: CanCopyDataBlockBytes, then CopyDataBlockBytes.
-        if (js.bufferBytes(head.buffer)) |src| {
+        if (js.bufferBytes(head.buffer.get())) |src| {
             if (dest_start + bytes_to_copy <= dest.len and head.byte_offset + bytes_to_copy <= src.len) {
                 @memcpy(dest[dest_start..][0..bytes_to_copy], src[head.byte_offset..][0..bytes_to_copy]);
             }
         }
         // 11.9-11.10
         if (head.byte_length == bytes_to_copy) {
-            const entry = c.queue.orderedRemove(0);
-            js.dispose(entry.buffer);
+            const entry = c.shiftEntry();
+            entry.buffer.release();
         } else {
             head.byte_offset += bytes_to_copy;
             head.byte_length -= bytes_to_copy;
@@ -1585,13 +1740,13 @@ fn byteFillPullIntoDescriptorFromQueue(c: *ByteController, descriptor: *PullInto
 /// ReadableByteStreamControllerFillReadRequestFromQueue(controller, readRequest)
 fn byteFillReadRequestFromQueue(realm: Realm, c: *ByteController, request: ReadRequest) void {
     // Steps 2-4
-    const entry = c.queue.orderedRemove(0);
-    defer js.dispose(entry.buffer);
+    const entry = c.shiftEntry();
+    defer entry.buffer.release();
     c.queue_total_size -= entry.byte_length;
     // Step 5
     byteHandleQueueDrain(realm, c);
     // Steps 6-7
-    const view = js.newView(.uint8, entry.buffer, entry.byte_offset, entry.byte_length) catch return request.vtable.drop(request.ctx);
+    const view = js.newView(.uint8, entry.buffer.get(), entry.byte_offset, entry.byte_length) catch return request.vtable.drop(request.ctx);
     defer js.dispose(view);
     request.vtable.chunk(request.ctx, realm, view);
 }
@@ -1606,17 +1761,15 @@ pub fn byteGetByobRequest(realm: Realm, controller_instance: *runtime.Instance) 
     if (c.byob_request == null and c.pending_pull_intos.items.len > 0) {
         const first = c.pending_pull_intos.items[0];
         // 1.2 Construct(%Uint8Array%, « buffer, byteOffset + bytesFilled, byteLength − bytesFilled »)
-        const view = js.newView(.uint8, first.buffer, first.byte_offset + first.bytes_filled, first.byte_length - first.bytes_filled) catch return null;
+        const view = js.newView(.uint8, first.buffer.get(), first.byte_offset + first.bytes_filled, first.byte_length - first.bytes_filled) catch return null;
+        defer js.dispose(view);
         // 1.3-1.6
-        const request = interfaces.ReadableStreamBYOBRequest.init(c.allocator, controller_instance.ctx) catch {
-            js.dispose(view);
-            return null;
-        };
+        const request = interfaces.ReadableStreamBYOBRequest.init(c.allocator, controller_instance.ctx) catch return null;
         const slots = c.allocator.create(ByobRequest) catch {
-            js.dispose(view);
+            runtime.Instance.deinit(request);
             return null;
         };
-        slots.* = .{ .allocator = c.allocator, .controller = controller_instance, .view = view };
+        slots.* = .{ .allocator = c.allocator, .instance = request, .controller = controller_instance };
         request.getState(interfaces.ReadableStreamBYOBRequest.State).own._internal = slots;
         // The controller and its request keep each other until it is
         // invalidated; the edge makes the request's wrapper, the cache's -
@@ -1626,6 +1779,9 @@ pub fn byteGetByobRequest(realm: Realm, controller_instance: *runtime.Instance) 
             request.releaseIfUnwrapped(request_generation);
             return null;
         };
+        // Its view, traced from the request's wrapper (just made).
+        js.keepTraced(request, js.slot.view, view);
+        slots.has_view = true;
         c.byob_request = request;
     }
     // Step 2
@@ -1660,7 +1816,8 @@ fn byteInvalidateByobRequest(c: *ByteController) void {
     if (byobRequestOf(request_instance)) |request| {
         // Steps 2-3
         request.controller = null;
-        js.disposeOptional(&request.view);
+        if (request.has_view) js.forgetTraced(request.instance, js.slot.view);
+        request.has_view = false;
     }
     // Step 4 - and neither keeps the other any more.
     c.byob_request = null;
@@ -1677,7 +1834,7 @@ fn byteProcessPullIntoDescriptorsUsingQueue(c: *ByteController) std.ArrayList(Pu
         const descriptor = &c.pending_pull_intos.items[0];
         if (byteFillPullIntoDescriptorFromQueue(c, descriptor)) {
             const shifted = byteShiftPendingPullInto(c);
-            filled.append(c.allocator, shifted) catch js.dispose(shifted.buffer);
+            filled.append(c.allocator, shifted) catch shifted.buffer.release();
         }
     }
     return filled;
@@ -1720,7 +1877,7 @@ fn bytePullInto(realm: Realm, controller_instance: *runtime.Instance, view: Valu
     };
     // Step 13
     var descriptor = PullInto{
-        .buffer = buffer,
+        .buffer = .{ .strong = buffer },
         .buffer_byte_length = info.buffer_byte_length,
         .byte_offset = info.byte_offset,
         .byte_length = info.byte_length,
@@ -1732,8 +1889,8 @@ fn bytePullInto(realm: Realm, controller_instance: *runtime.Instance, view: Valu
     };
     // Step 14: behind other pending reads.
     if (c.pending_pull_intos.items.len > 0) {
-        c.pending_pull_intos.append(c.allocator, descriptor) catch {
-            js.dispose(buffer);
+        c.appendPullInto(descriptor) catch {
+            descriptor.buffer.release();
             return request.vtable.drop(request.ctx);
         };
         addReadIntoRequest(stream, request);
@@ -1757,7 +1914,7 @@ fn bytePullInto(realm: Realm, controller_instance: *runtime.Instance, view: Valu
         }
         // 16.2: nothing more is coming.
         if (c.close_requested) {
-            js.dispose(descriptor.buffer);
+            descriptor.buffer.release();
             const e = realm.typeError("Insufficient bytes to fill elements in the given buffer") catch return request.vtable.drop(request.ctx);
             defer js.dispose(e);
             byteControllerError(realm, controller_instance, e);
@@ -1765,8 +1922,8 @@ fn bytePullInto(realm: Realm, controller_instance: *runtime.Instance, view: Valu
         }
     }
     // Steps 17-19
-    c.pending_pull_intos.append(c.allocator, descriptor) catch {
-        js.dispose(descriptor.buffer);
+    c.appendPullInto(descriptor) catch {
+        descriptor.buffer.release();
         return request.vtable.drop(request.ctx);
     };
     addReadIntoRequest(stream, request);
@@ -1785,8 +1942,8 @@ fn bytePullSteps(realm: Realm, controller_instance: *runtime.Instance, c: *ByteC
             defer js.dispose(e);
             return request.vtable.err(request.ctx, realm, e);
         };
-        c.pending_pull_intos.append(c.allocator, .{
-            .buffer = buffer,
+        c.appendPullInto(.{
+            .buffer = .{ .strong = buffer },
             .buffer_byte_length = @intCast(size),
             .byte_offset = 0,
             .byte_length = @intCast(size),
@@ -1825,9 +1982,8 @@ pub fn byteRespond(realm: Realm, controller_instance: *runtime.Instance, bytes_w
         }
     }
     // Step 6: Set firstDescriptor's buffer to ! TransferArrayBuffer(its buffer).
-    const moved = js.transferBuffer(first.buffer) orelse return throwTypeError(realm, "The BYOB request's buffer cannot be transferred");
-    js.dispose(first.buffer);
-    first.buffer = moved;
+    const moved = js.transferBuffer(first.buffer.get()) orelse return throwTypeError(realm, "The BYOB request's buffer cannot be transferred");
+    first.buffer.replace(c.instance, moved);
     // Step 7
     try byteRespondInternal(realm, controller_instance, @intCast(bytes_written));
 }
@@ -1838,7 +1994,7 @@ fn byteRespondInClosedState(realm: Realm, c: *ByteController) void {
     // Step 2: a detached pull-into just goes.
     if (c.pending_pull_intos.items[0].reader_type == .none) {
         const shifted = byteShiftPendingPullInto(c);
-        js.dispose(shifted.buffer);
+        shifted.buffer.release();
     }
     // Step 4: each BYOB read completes, empty.
     if (hasByobReader(stream)) {
@@ -1873,8 +2029,8 @@ fn byteRespondInReadableState(realm: Realm, controller_instance: *runtime.Instan
     const remainder = shifted.bytes_filled % shifted.element_size;
     if (remainder > 0) {
         const end = shifted.byte_offset + shifted.bytes_filled;
-        byteEnqueueClonedChunkToQueue(realm, controller_instance, c, shifted.buffer, end - remainder, remainder) catch |err| {
-            js.dispose(shifted.buffer);
+        byteEnqueueClonedChunkToQueue(realm, controller_instance, c, shifted.buffer.get(), end - remainder, remainder) catch |err| {
+            shifted.buffer.release();
             return err;
         };
     }
@@ -1923,8 +2079,7 @@ pub fn byteRespondWithNewView(realm: Realm, controller_instance: *runtime.Instan
     const view_buffer = try js.viewBuffer(view);
     defer js.dispose(view_buffer);
     const moved = js.transferBuffer(view_buffer) orelse return throwTypeError(realm, "The view's buffer cannot be transferred");
-    js.dispose(first.buffer);
-    first.buffer = moved;
+    first.buffer.replace(c.instance, moved);
     // Step 12
     try byteRespondInternal(realm, controller_instance, info.byte_length);
 }
@@ -1937,7 +2092,10 @@ fn throwRange(realm: Realm, message: []const u8) js.Error {
 
 /// ReadableByteStreamControllerShiftPendingPullInto(controller)
 fn byteShiftPendingPullInto(c: *ByteController) PullInto {
-    return c.pending_pull_intos.orderedRemove(0);
+    // Out of the list: its buffer held strongly by the caller (BufferRef).
+    var descriptor = c.pending_pull_intos.orderedRemove(0);
+    descriptor.buffer.toStrong();
+    return descriptor;
 }
 
 /// ReadableByteStreamControllerShouldCallPull(controller)
@@ -2150,28 +2308,26 @@ pub fn pipeTo(
     // Step 15, "errors must be propagated forward".
     const source_slots = streamSlots(source);
     if (source_slots.state == .errored) {
-        pipeSourceErrored(state, source_slots.stored_error.?);
+        const stored_error = storedError(source_slots);
+        defer js.dispose(stored_error);
+        pipeSourceErrored(state, stored_error);
     } else if (readerSlots(reader).closed_promise) |closed| {
-        realm.react(closed.promise, PipeState, state.retain(), pipeIgnore, onPipeSourceErrored, pipeDropped) catch {
-            state.refs -= 1;
-        };
+        reactToClosed(realm, closed, state, pipeIgnore, onPipeSourceErrored);
     }
     // "Errors must be propagated backward".
     const dest_slots = sw.streamOf(dest).?;
     if (dest_slots.state == .errored) {
-        pipeDestErrored(state, dest_slots.stored_error.?);
+        const stored_error = sw.storedError(dest_slots);
+        defer js.dispose(stored_error);
+        pipeDestErrored(state, stored_error);
     } else if (sw.writerOf(writer).?.closed_promise) |closed| {
-        realm.react(closed.promise, PipeState, state.retain(), pipeIgnore, onPipeDestErrored, pipeDropped) catch {
-            state.refs -= 1;
-        };
+        reactToClosed(realm, closed, state, pipeIgnore, onPipeDestErrored);
     }
     // "Closing must be propagated forward".
     if (source_slots.state == .closed) {
         pipeSourceClosed(state);
     } else if (readerSlots(reader).closed_promise) |closed| {
-        realm.react(closed.promise, PipeState, state.retain(), onPipeSourceClosed, pipeIgnore, pipeDropped) catch {
-            state.refs -= 1;
-        };
+        reactToClosed(realm, closed, state, onPipeSourceClosed, pipeIgnore);
     }
     // "Closing must be propagated backward".
     if (sw.closeQueuedOrInFlight(dest_slots) or dest_slots.state == .closed) {
@@ -2200,6 +2356,17 @@ fn pipeDropped(state: *PipeState) void {
 }
 
 /// "Errors must be propagated forward".
+/// React to a reader's or writer's [[closedPromise]], or a writer's
+/// [[readyPromise]], for the pipe (its promise read from the object's slot
+/// for the reaction).
+fn reactToClosed(realm: Realm, closed: Deferred, state: *PipeState, comptime on_fulfilled: fn (*PipeState, Value) void, comptime on_rejected: fn (*PipeState, Value) void) void {
+    const promise = closed.promiseOf() orelse return;
+    defer js.dispose(promise);
+    realm.react(promise, PipeState, state.retain(), on_fulfilled, on_rejected, pipeDropped) catch {
+        state.refs -= 1;
+    };
+}
+
 fn pipeSourceErrored(state: *PipeState, stored_error: Value) void {
     if (!state.prevent_abort) {
         pipeShutdownWithAction(state, .abort_dest, stored_error);
@@ -2302,9 +2469,7 @@ fn pipeStep(state: *PipeState) void {
     if (desired > 0) return pipeRead(state);
     const realm = Realm.of(state.source) catch return;
     const ready = writer.ready_promise orelse return;
-    realm.react(ready.promise, PipeState, state.retain(), pipeReadyFulfilled, pipeIgnore, pipeDropped) catch {
-        state.refs -= 1;
-    };
+    reactToClosed(realm, ready, state, pipeReadyFulfilled, pipeIgnore);
 }
 
 /// The writer is ready: the loop's next turn asks the desired size again.
@@ -2725,8 +2890,10 @@ fn defaultTee(realm: Realm, stream_instance: *runtime.Instance, clone_for_branch
     teeBranches(stream_instance, state.branch1.?, state.branch2.?);
     // Step 19: upon rejection of reader.[[closedPromise]], error both branches.
     if (readerSlots(reader).closed_promise) |closed| {
+        const closed_promise = closed.promiseOf() orelse return error.OutOfMemory;
+        defer js.dispose(closed_promise);
         state.closed_hold = js.Hold.take(stream_instance);
-        realm.react(closed.promise, DefaultTee, state.retain(), defaultTeeClosedFulfilled, defaultTeeClosedRejected, defaultTeeDropped) catch |err| {
+        realm.react(closed_promise, DefaultTee, state.retain(), defaultTeeClosedFulfilled, defaultTeeClosedRejected, defaultTeeDropped) catch |err| {
             giveClosedHold(state);
             state.release();
             return err;
@@ -3026,9 +3193,11 @@ const ForwardError = struct {
 /// Step 14: forwardReaderError(thisReader).
 fn byteTeeForwardReaderError(realm: Realm, state: *ByteTee, this_reader: *runtime.Instance) void {
     const closed = readerSlots(this_reader).closed_promise orelse return;
+    const closed_promise = closed.promiseOf() orelse return;
+    defer js.dispose(closed_promise);
     const ctx = state.allocator.create(ForwardError) catch return;
     ctx.* = .{ .state = state.retain(), .this_reader = this_reader, .holds = .{ js.Hold.take(state.stream), js.Hold.take(this_reader) } };
-    realm.react(closed.promise, ForwardError, ctx, forwardErrorFulfilled, forwardErrorRejected, forwardErrorDropped) catch ctx.finish();
+    realm.react(closed_promise, ForwardError, ctx, forwardErrorFulfilled, forwardErrorRejected, forwardErrorDropped) catch ctx.finish();
 }
 
 fn forwardErrorFulfilled(ctx: *ForwardError, _: Value) void {
@@ -3067,7 +3236,10 @@ fn byteTeePull(realm: Realm, state: *ByteTee, second: bool) void {
     const byob_request = byteGetByobRequest(realm, streamSlots(branch).controller.?);
     if (byob_request) |req| {
         if (byobRequestOf(req)) |slots| {
-            if (slots.view) |view| return byteTeePullWithByobReader(realm, state, view, second);
+            if (viewOf(slots)) |view| {
+                defer js.dispose(view);
+                return byteTeePullWithByobReader(realm, state, view, second);
+            }
         }
     }
     byteTeePullWithDefaultReader(realm, state);

@@ -559,7 +559,7 @@ const TransactionTask = struct {
         // before calling this (lesson
         // architecture-a-queue-handoff-may-drop-the-task-before-return).
         self.queued = true;
-        _ = dom.indexeddb.queueDatabaseTask(self.realm, .{ .callback = run, .context = self, .drop = drop }) catch |err| {
+        _ = dom.indexeddb.queueDatabaseTask(self.realm, .{ .callback = run, .context = self, .drop = drop, .source = .database_access }) catch |err| {
             // A queue error never calls run or drop: self is still ours.
             self.queued = false;
             return err;

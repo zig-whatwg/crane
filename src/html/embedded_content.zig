@@ -377,7 +377,7 @@ fn queueTask(content: *Content, step: Step, id: u64, response: ?ResponseSummary)
         return;
     };
     if (step != .process and id == content.current) content.resource_tasks += 1;
-    loop.queueTask(.{ .callback = &runTask, .context = task, .drop = &dropTask });
+    loop.queueTask(.{ .callback = &runTask, .context = task, .drop = &dropTask, .source = .internal });
 }
 
 /// Queue the element's processing: a newer one supersedes whatever is

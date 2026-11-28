@@ -756,6 +756,7 @@ fn queueIntersectionObserverTask(document: *runtime.Instance) void {
         .drop = dropNotifyTask,
         .document = document,
         .document_generation = generation,
+        .source = .intersection_observer,
     });
 }
 

@@ -509,6 +509,7 @@ fn queueStartRequest(allocator: std.mem.Allocator, scope: *runtime.BrowserScope,
         .drop = StartTask.drop,
         .document = @ptrCast(req.document),
         .document_generation = req.document_generation,
+        .source = .internal,
     });
 }
 
@@ -814,7 +815,7 @@ const PlatformReplyCtx = struct {
                 .acq_seq = acq_seq,
                 .result = result,
             };
-            _ = held.post(.{ .run = PlatformReplyTask.run, .drop = PlatformReplyTask.drop, .data = task });
+            _ = held.post(.{ .run = PlatformReplyTask.run, .drop = PlatformReplyTask.drop, .data = task, .source = .internal });
         } else if (std.Thread.getCurrentId() == request_thread) {
             handlePlatformReply(scope, request_id, acq_seq, result);
         }
@@ -1307,6 +1308,7 @@ fn queueErrorCallback(
             .drop = ErrorTask.drop,
             .document = null,
             .document_generation = 0,
+            .source = .geolocation,
         });
     } else {
         const window = user_activation.windowOfRealm(realm);
@@ -1317,6 +1319,7 @@ fn queueErrorCallback(
             .drop = ErrorTask.drop,
             .document = if (doc) |d| @ptrCast(d) else null,
             .document_generation = if (doc) |d| runtime.SlabAllocator.generationOf(d) else 0,
+            .source = .geolocation,
         });
     }
 }
@@ -1450,6 +1453,7 @@ fn queueSuccessCallback(
         .drop = SuccessTask.drop,
         .document = @ptrCast(document),
         .document_generation = document_generation,
+        .source = .geolocation,
     });
 }
 

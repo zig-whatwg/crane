@@ -658,13 +658,18 @@ const Failure = struct {
 const StartTask = struct {
     allocator: std.mem.Allocator,
     command: ?*Command,
+    /// A tick of actions, queued as an input event's task: its events are
+    /// dispatched when it runs.
+    tick: bool = false,
 
     fn run(context: ?*anyopaque) void {
         const self: *StartTask = @ptrCast(@alignCast(context.?));
         const command = self.command;
+        const tick = self.tick;
         self.allocator.destroy(self);
         const owner = command orelse return;
         owner.start_task = null;
+        owner.tick_queued = tick;
         Command.fire(owner);
     }
 
@@ -707,8 +712,11 @@ const Command = struct {
     permission_origin: ?[]u8 = null,
     permission_batch: ?*permissions.ChangeBatch = null,
     geolocation_override: ?html.geolocation.GeolocationOverride = null,
-    /// The queued task of the command's first step, until it runs.
+    /// The queued task of the command's first step, or of its next tick,
+    /// until it runs.
     start_task: ?*StartTask = null,
+    /// `fire` runs from the tick's input task (`queueTick`): dispatch it.
+    tick_queued: bool = false,
 
     /// Queue the command's first step as a task on its realm's event loop.
     /// A WebDriver command reaches the page from outside it: wptrunner's
@@ -724,7 +732,25 @@ const Command = struct {
         const task = self.driver.allocator.create(StartTask) catch return false;
         task.* = .{ .allocator = self.driver.allocator, .command = self };
         self.start_task = task;
-        loop.queueTask(.{ .callback = StartTask.run, .context = task, .drop = StartTask.drop });
+        loop.queueTask(.{ .callback = StartTask.run, .context = task, .drop = StartTask.drop, .source = .internal });
+        return true;
+    }
+
+    /// Queue the next tick's dispatch as a task of the window event loop's
+    /// input queue (TaskSource.user_input): a WebDriver action reaches the
+    /// page as the browser's input does - Chrome's remote end injects each
+    /// event through the browser process into the renderer's input queue
+    /// (third_party/blink/renderer/platform/widget/input/
+    /// widget_input_handler_manager.cc, the widget scheduler's
+    /// InputTaskRunner), where the loop orders it by its input rule
+    /// (src/browser/event_loop.zig `inputFirst`; lane loop1). Whether it was
+    /// queued: false with no event loop (the tick is dispatched now).
+    fn queueTick(self: *Command) bool {
+        const loop = self.realm.getOptionalEventLoop() orelse return false;
+        const task = self.driver.allocator.create(StartTask) catch return false;
+        task.* = .{ .allocator = self.driver.allocator, .command = self, .tick = true };
+        self.start_task = task;
+        loop.queueTask(.{ .callback = StartTask.run, .context = task, .drop = StartTask.drop, .source = .user_input });
         return true;
     }
 
@@ -834,6 +860,9 @@ const Command = struct {
             return self.resolve(JSValue.jsNull);
         }
         if (self.next_tick < self.ticks.items.len) {
+            // The tick's events are an input event's task (`queueTick`).
+            if (!self.tick_queued and self.queueTick()) return;
+            self.tick_queued = false;
             const tick = &self.ticks.items[self.next_tick];
             self.next_tick += 1;
             if (self.dispatchTick(tick)) |failure| return self.reject(failure);

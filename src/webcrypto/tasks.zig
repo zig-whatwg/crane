@@ -145,7 +145,7 @@ const Task = struct {
         // runs its own loop on its own thread), whose end drops the task
         // through `Task.drop`.
         if (self.realm.getOptionalEventLoop()) |loop| {
-            loop.queueTask(.{ .callback = callback, .context = self, .drop = Task.drop });
+            loop.queueTask(.{ .callback = callback, .context = self, .drop = Task.drop, .source = .crypto });
             return;
         }
         // A bare realm with no event loop (a unit test's) must still settle,

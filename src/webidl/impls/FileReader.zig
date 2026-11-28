@@ -329,7 +329,7 @@ const ReadOperation = struct {
         const ctx = self.reader.ctx;
         if (ctx.getOptionalEventLoop()) |loop| {
             self.queued += 1;
-            loop.queueTask(.{ .callback = Task.run, .context = task, .drop = Task.drop });
+            loop.queueTask(.{ .callback = Task.run, .context = task, .drop = Task.drop, .source = .file_reading });
             return;
         }
         // Nowhere to queue it (a bare realm with no event loop - a unit

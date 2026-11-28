@@ -153,7 +153,10 @@ pub fn settledInTask(realm: runtime.Context, outcome: Outcome) engine.Error!JSVa
     };
     task.* = .{ .realm = realm, .capability = capability, .outcome = outcome };
     if (realm.getOptionalEventLoop()) |loop| {
-        loop.queueTask(.{ .callback = SettleTask.run, .context = task, .drop = SettleTask.drop });
+        // Cookie Store settles its promise from in-parallel steps and names no task source; HTML
+        // 8.1.7.5 picks a generic one - DOM manipulation, the change event's own (cookie-
+        // store.md:1577).
+        loop.queueTask(.{ .callback = SettleTask.run, .context = task, .drop = SettleTask.drop, .source = .dom_manipulation });
         return p.take();
     }
     SettleTask.run(task);

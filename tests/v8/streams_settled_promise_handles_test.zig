@@ -1,6 +1,8 @@
-//! A streams promise (streams_js.Deferred) that is settled keeps one global
-//! handle - its own hold on the promise - and a pending one its three: the
-//! capability's resolver and promise as well, which settling it needs.
+//! A streams promise (streams_js.Deferred) that a reader or writer keeps is
+//! traced from it (lane rc10): settled, it keeps no global handle; pending,
+//! the capability's resolver and promise, which settling it needs. (Before
+//! rc10 the Deferred's own hold on the promise was a third, kept for as long
+//! as its object lived.)
 //!
 //! Settling ends the capability's use: a settled Deferred never settles
 //! again (resolve and reject return at once), so its resolver and its
@@ -20,7 +22,7 @@ const rounds_lib = @import("handle_rounds.zig");
 
 const rounds = 100;
 
-test "a settled streams promise keeps one handle, a pending one its three" {
+test "a settled streams promise keeps no handle, a pending one its capability's two" {
     var page: rounds_lib.Page = undefined;
     try page.start("https://settled-promises.test");
     defer page.end();
@@ -46,11 +48,16 @@ test "a settled streams promise keeps one handle, a pending one its three" {
 
     const reader_kept = with_reader - closed_stream;
     const writer_kept = with_writer - writable;
-    // The wrapper, and 1 handle for the settled [[closedPromise]].
-    const reader_expected = global + global;
-    // The wrapper, 1 handle for the settled [[readyPromise]], 3 for the
-    // pending [[closedPromise]].
-    const writer_expected = global + global + 3 * global;
+    // The wrapper, and nothing for the settled [[closedPromise]]: a reader's
+    // and a writer's promises are traced from their object since lane rc10
+    // (streams_js.Deferred.traceFrom, js.slot.closed_promise /
+    // ready_promise) - the Deferred's own Global went, so a settled one keeps
+    // no handle at all.
+    const reader_expected = global;
+    // The wrapper, nothing for the settled [[readyPromise]], 2 for the
+    // pending [[closedPromise]]: its capability's resolver and promise,
+    // which settling it needs (realm-tagged; their own Global went too).
+    const writer_expected = global + 2 * global;
     if (reader_kept != reader_expected or writer_kept != writer_expected) {
         std.debug.print("handle bytes kept a call: {d} by a reader of a closed stream (expected {d}), {d} by a writer (expected {d})\n", .{ reader_kept, reader_expected, writer_kept, writer_expected });
         return error.SettledPromisesKept;

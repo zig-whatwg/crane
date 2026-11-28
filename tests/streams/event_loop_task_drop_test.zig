@@ -34,7 +34,7 @@ test "TestEventLoop.deinit drops a task that never ran" {
     var loop = TestEventLoop.init(allocator);
     const payload = try allocator.create(Payload);
     payload.* = .{ .allocator = allocator, .ran = &ran, .dropped = &dropped };
-    loop.eventLoop().queueTask(.{ .callback = &runPayload, .context = payload, .drop = &dropPayload });
+    loop.eventLoop().queueTask(.{ .callback = &runPayload, .context = payload, .drop = &dropPayload, .source = .internal });
     loop.deinit();
 
     try std.testing.expect(!ran);
@@ -50,7 +50,7 @@ test "a task that runs is not dropped as well" {
     defer loop.deinit();
     const payload = try allocator.create(Payload);
     payload.* = .{ .allocator = allocator, .ran = &ran, .dropped = &dropped };
-    loop.eventLoop().queueTask(.{ .callback = &runPayload, .context = payload, .drop = &dropPayload });
+    loop.eventLoop().queueTask(.{ .callback = &runPayload, .context = payload, .drop = &dropPayload, .source = .internal });
     _ = loop.eventLoop().runOnce();
 
     try std.testing.expect(ran);
@@ -58,6 +58,6 @@ test "a task that runs is not dropped as well" {
 }
 
 test "Task.drop defaults to null, so existing tasks own nothing" {
-    const task: event_loop.Task = .{ .callback = &runPayload, .context = null };
+    const task: event_loop.Task = .{ .callback = &runPayload, .context = null, .source = .internal };
     try std.testing.expect(task.drop == null);
 }

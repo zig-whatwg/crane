@@ -340,6 +340,8 @@ fn fireEvent(dialog: *Instance, comptime event_type: []const u8, cancelable: boo
 const DialogToggle = struct {
     /// The dialog (the task is queued given it) and the source.
     pub const held_count = 2;
+    /// HTML "queue a dialog toggle event task" (html.md:94536): the DOM manipulation task source.
+    pub const task_source: @import("runtime").EventLoopTask.Source = .dom_manipulation;
     old_state: []const u8,
     new_state: []const u8,
 
@@ -386,6 +388,9 @@ fn queueToggleEventTask(element: *Instance, old_state_given: []const u8, new_sta
 /// until the task runs or is dropped.
 const DialogClose = struct {
     pub const held_count = 1;
+    /// HTML dialog "close the dialog" (html.md:94457): close is fired from an element task on the
+    /// user interaction task source.
+    pub const task_source: @import("runtime").EventLoopTask.Source = .user_interaction;
 
     pub fn steps(_: *DialogClose, held: []const dom.node_holds.TaskHold) void {
         const dialog = held[0].get() orelse return;

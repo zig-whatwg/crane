@@ -20,7 +20,7 @@ const Probe = struct {
     fn noop(_: ?*anyopaque) void {}
     fn wake(data: ?*anyopaque) callconv(.c) void {
         const sink: *runtime.TaskSink = @ptrCast(@alignCast(data.?));
-        _ = sink.post(.{ .run = noop, .drop = noop, .data = null });
+        _ = sink.post(.{ .run = noop, .drop = noop, .data = null, .source = .internal });
     }
     fn release(data: ?*anyopaque) callconv(.c) void {
         const sink: *runtime.TaskSink = @ptrCast(@alignCast(data.?));

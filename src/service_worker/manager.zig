@@ -308,6 +308,22 @@ pub const Delivery = union(enum) {
     /// The registration's update via cache mode changed.
     update_via_cache: struct { registration: u64, mode: registry_mod.UpdateViaCache },
 
+    /// The task source of the task that carries this delivery to its realm:
+    /// Client.postMessage adds its task to the client's client message
+    /// queue (Service Workers 4.2.6, specs/w3c/ServiceWorker.md:2104),
+    /// WindowClient.navigate queues on the user interaction task source
+    /// (4.2.11, :2283); every promise settled and every registry change is
+    /// queued on the DOM manipulation task source (the algorithms' "queue a
+    /// task ... using the DOM manipulation task source"; a step that names
+    /// none takes it by HTML 8.1.7.5).
+    pub fn taskSource(self: Delivery) @import("runtime").EventLoopTask.Source {
+        return switch (self) {
+            .client_message => .client_message_queue,
+            .navigate => .user_interaction,
+            else => .dom_manipulation,
+        };
+    }
+
     /// `message`, copied - with the registry's lock held (its borrowed
     /// strings are valid until then). `registration`: the record a
     /// registration message names, for its storage key.
@@ -1129,7 +1145,7 @@ pub const Manager = struct {
         const endpoint = endpointOfEnvironment(environment) orelse return owned.deinit(self.allocator);
         const task = self.allocator.create(DeliveryTask) catch return owned.deinit(self.allocator);
         task.* = .{ .manager = self, .environment = id, .delivery = owned };
-        _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task });
+        _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task, .source = .dom_manipulation });
     }
 
     /// Whether the service worker `id` is its registration's active worker
@@ -1435,7 +1451,7 @@ pub const Manager = struct {
             return;
         };
         task.* = .{ .manager = self, .report = owned };
-        self.postToJobThread(.{ .run = ReportTask.run, .drop = ReportTask.drop, .data = task });
+        self.postToJobThread(.{ .run = ReportTask.run, .drop = ReportTask.drop, .data = task, .source = .internal });
     }
 
     const ReportTask = struct {
@@ -2621,7 +2637,7 @@ pub const Manager = struct {
         const task = self.allocator.create(DeliveryTask) catch return owned.deinit(self.allocator);
         task.* = .{ .manager = self, .environment = environment.id, .delivery = owned };
         // A closed sink - the realm's loop has ended - drops it.
-        _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task });
+        _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task, .source = owned.taskSource() });
     }
 
     /// Post `delivery` (taken) to the environment `id`, if it is still there.
@@ -2896,7 +2912,7 @@ pub const Manager = struct {
         for (requests) |request| {
             // A closed sink - the client's loop has ended - drops it, which
             // reports the client as not enumerable.
-            _ = request.sink.post(.{ .run = WindowDataTask.run, .drop = WindowDataTask.drop, .data = request.task });
+            _ = request.sink.post(.{ .run = WindowDataTask.run, .drop = WindowDataTask.drop, .data = request.task, .source = .user_interaction });
             request.sink.release();
         }
     }
@@ -3452,7 +3468,7 @@ pub const Manager = struct {
             },
         };
         // A closed sink - the realm's loop has ended - drops it.
-        _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task });
+        _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task, .source = .dom_manipulation });
     }
 
     fn queueRunJob(ctx: *anyopaque, queue_key: []const u8) void {
@@ -3462,7 +3478,7 @@ pub const Manager = struct {
             self.allocator.destroy(task);
             return;
         } };
-        self.postToJobThread(.{ .run = RunJobTask.run, .drop = RunJobTask.drop, .data = task });
+        self.postToJobThread(.{ .run = RunJobTask.run, .drop = RunJobTask.drop, .data = task, .source = .internal });
     }
 
     fn startWorker(ctx: *anyopaque, worker: *registry_mod.Worker, force_bypass_cache: bool) void {
@@ -3472,7 +3488,7 @@ pub const Manager = struct {
         self.running.append(self.allocator, .{ .worker_id = worker.id }) catch {};
         const task = self.allocator.create(StartTask) catch return;
         task.* = .{ .manager = self, .worker_id = worker.id, .force_bypass_cache = force_bypass_cache };
-        self.postToJobThread(.{ .run = StartTask.run, .drop = StartTask.drop, .data = task });
+        self.postToJobThread(.{ .run = StartTask.run, .drop = StartTask.drop, .data = task, .source = .internal });
     }
 
     fn terminateWorker(ctx: *anyopaque, worker: *registry_mod.Worker) void {
@@ -3532,7 +3548,7 @@ pub const Manager = struct {
         // Its timeout, armed on the job thread.
         const task = self.allocator.create(LifecycleTimeout) catch return;
         task.* = .{ .manager = self, .op = op, .worker_id = worker.id };
-        self.postToJobThread(.{ .run = LifecycleTimeout.arm, .drop = LifecycleTimeout.dropPosted, .data = task });
+        self.postToJobThread(.{ .run = LifecycleTimeout.arm, .drop = LifecycleTimeout.dropPosted, .data = task, .source = .internal });
     }
 
     /// ServiceWorker.postMessage step 6.1's answer: the worker started (or
@@ -3614,7 +3630,7 @@ pub const Manager = struct {
         const entry = self.findRunning(worker.id) orelse return;
         const task = self.allocator.create(IdleCheck) catch return;
         task.* = .{ .manager = self, .worker_id = worker.id, .epoch = entry.epoch };
-        self.postToJobThread(.{ .run = IdleCheck.arm, .drop = IdleCheck.dropPosted, .data = task });
+        self.postToJobThread(.{ .run = IdleCheck.arm, .drop = IdleCheck.dropPosted, .data = task, .source = .internal });
     }
 };
 

@@ -359,10 +359,15 @@ pub fn call_define(instance: *runtime.Instance, name: runtime.DOMString, constru
     var registered = false;
     errdefer if (!registered) def.deinit();
 
+    // The registry traces its definitions' callbacks (lane rc9): registered
+    // first as an owner its collections trace while it has no wrapper, so
+    // that a registration that cannot be recorded (out of memory) fails
+    // define() before step 16 and leaves no half-added definition. Nothing
+    // script can observe happens in it: the spec's step order is unchanged.
+    try engine.noteUnwrappedTracedOwner(instance);
     // Step 16: "Append definition to this's custom element definition set."
     try internal.addDefinition(def);
     registered = true;
-    engine.noteUnwrappedTracedOwner(instance);
     def.setRegistry(instance);
     if (@import("html").custom_elements.stateForRealm(instance.ctx)) |agent_state| {
         def.agent_definition_count = &agent_state.definition_count;
