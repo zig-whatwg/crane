@@ -146,3 +146,53 @@ test "after its page closed, an idle service worker runs until terminateRunning 
     try waitFor(browser, "globalThis.reply === 'pong:again'");
     try testing.expectEqual(@as(usize, 1), manager.runningCount());
 }
+
+// The WPT runner's bug-finding sweeps ran service-workers/service-worker/
+// client-url-creation-url.https.html right after add-routes.https.html in
+// one runner process: add-routes registers a service worker and unregisters
+// it in its cleanup, so no registration is left and the Browser is not
+// restarted; the settle ends what still runs (terminateRunning); the next
+// file registers at another scope. On the tip that next file timed out in
+// 2 of 2 such sweeps, on main in 0 of 2 (lane hsettle1, 2026-11-28). The
+// next registration must still install and activate.
+test "a service worker unregistered just before the settle ends with it, and the next page's registration at another scope activates" {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try openPage(browser, "/page.html");
+    const realm = browser.getRealm() orelse return error.NoRealm;
+    const manager = sw.Manager.of(realm) orelse return error.NoManager;
+    manager.host = &test_host;
+    manager.idle_timeout_ms = 10 * 60_000;
+
+    const first = try browser.evaluateScript(
+        \\globalThis.state = "none";
+        \\navigator.serviceWorker.register("/a/sw.js", { scope: "/a/" }).then(async r => {
+        \\  const w = r.installing || r.waiting || r.active;
+        \\  if (w.state !== "activated") await new Promise(res => w.addEventListener("statechange", () => { if (w.state === "activated") res(); }));
+        \\  globalThis.state = "activated";
+        \\  await r.unregister();
+        \\  globalThis.state = "unregistered";
+        \\}, e => { globalThis.state = "rejected " + e.name; });
+    );
+    first.release();
+    try waitFor(browser, "globalThis.state === 'unregistered'");
+    try testing.expectEqual(@as(usize, 0), dom.service_worker_clients.registrationCount(browser.scope));
+
+    // The settle: the page closes, what still runs is ended.
+    try browser.navigateWithOptions("about:blank", .window, .{ .skip_load = true });
+    _ = terminateRunning(browser);
+    try waitForRunning(browser, manager, 0);
+
+    // The next file's registration, at another scope, in the same Browser.
+    try openPage(browser, "/next.html");
+    const next = try browser.evaluateScript(
+        \\globalThis.state = "none";
+        \\navigator.serviceWorker.register("/b/sw.js", { scope: "/b/" }).then(r => {
+        \\  const w = r.installing || r.waiting || r.active;
+        \\  if (w.state === "activated") { globalThis.state = "activated"; return; }
+        \\  w.addEventListener("statechange", () => { if (w.state === "activated") globalThis.state = "activated"; });
+        \\}, e => { globalThis.state = "rejected " + e.name; });
+    );
+    next.release();
+    try waitFor(browser, "globalThis.state === 'activated'");
+}
