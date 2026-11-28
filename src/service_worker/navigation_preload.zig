@@ -153,7 +153,7 @@ const PreloadCall = struct {
         self.outcome = outcome;
         self.task_holds = true;
         if (self.realm.getOptionalEventLoop()) |loop| {
-            loop.queueTask(.{ .callback = settle, .context = self, .drop = drop });
+            loop.queueTask(.{ .callback = settle, .context = self, .drop = drop, .source = .networking });
             return;
         }
         settle(self);

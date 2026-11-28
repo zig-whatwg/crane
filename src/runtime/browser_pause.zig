@@ -173,8 +173,8 @@ test "a dialog pause leaves session messages queued; a debugger pause runs them 
     defer log.ran.deinit(testing.allocator);
     var a: Log.Entry = .{ .log = &log, .tag = 'a' };
     var b: Log.Entry = .{ .log = &log, .tag = 'b' };
-    try testing.expect(pause.postMessage(.{ .run = Log.run, .drop = Log.drop, .data = &a }));
-    try testing.expect(pause.postMessage(.{ .run = Log.run, .drop = Log.drop, .data = &b }));
+    try testing.expect(pause.postMessage(.{ .run = Log.run, .drop = Log.drop, .data = &a, .source = .internal }));
+    try testing.expect(pause.postMessage(.{ .run = Log.run, .drop = Log.drop, .data = &b, .source = .internal }));
     // A dialog already answered returns at once and runs nothing.
     var answered = true;
     pause.pauseUntil(.{ .context = &answered, .met = Log.answered }, .dialog);

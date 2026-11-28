@@ -982,7 +982,7 @@ fn realmCollected(data: ?*anyopaque, _: usize) callconv(.c) void {
     // Its page's event loop. With none, the page's end ends it.
     const loop = record.realm.getOptionalEventLoop() orelse return;
     record.task_queued = true;
-    loop.queueTask(.{ .callback = endCollectedRealm, .context = record, .drop = dropCollectedRealm });
+    loop.queueTask(.{ .callback = endCollectedRealm, .context = record, .drop = dropCollectedRealm, .source = .internal });
 }
 
 fn endCollectedRealm(data: ?*anyopaque) void {
