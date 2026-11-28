@@ -21,7 +21,12 @@ Environment=CRANE_RELEASE_ZIG=%h/crane-bin/zig
 ExecStartPre=/bin/sh -c 'test -d %h/crane-nightly/repo/.git || git clone --depth 1 https://github.com/zig-whatwg/crane.git %h/crane-nightly/repo'
 ExecStartPre=/usr/bin/git -C %h/crane-nightly/repo fetch --depth 1 origin main
 ExecStartPre=/usr/bin/git -C %h/crane-nightly/repo reset --hard FETCH_HEAD
-ExecStartPre=/bin/sh -c 'cd %h/crane-nightly/repo && %h/crane-bin/zig build release-tool -j2 --cache-dir %h/crane-release-assets/caches/release-tool --prefix %h/crane-release-assets/tool'
+# The tool's own build holds a pool build slot under the installed build of
+# the tool (`slot-exec`, run from a copy the build may replace), so it waits
+# out a timed window; each of the nightly's builds then takes its own
+# (tools/release/pool_slot.zig). The shell's own variables are $$-escaped
+# from systemd's expansion.
+ExecStartPre=/bin/sh -c 'cd %h/crane-nightly/repo || exit 1; T=%h/crane-release-assets/tool/bin/crane_release; S=%h/crane-nightly/crane_release-slot; set -- %h/crane-bin/zig build release-tool -j2 --cache-dir %h/crane-release-assets/caches/release-tool --prefix %h/crane-release-assets/tool; if [ -x "$$T" ]; then cp "$$T" "$$S" && "$$S" slot-exec --name=release-tool -- "$$@"; else "$$@"; fi; rc=$$?; rm -f "$$S"; exit $$rc'
 ExecStart=%h/crane-release-assets/tool/bin/crane_release nightly
 # A whole nightly - four targets, two hosts - takes about an hour warm.
 TimeoutStartSec=6h

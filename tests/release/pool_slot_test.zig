@@ -1,0 +1,180 @@
+//! tools/release/pool_slot.zig: the release tool's builds hold a pool build
+//! slot the way a crane-remote.sh job does - they wait while a timed window
+//! holds the host, queue FIFO behind older waiters, reclaim a dead holder's
+//! slot, give theirs back, and never take a second one inside a slot or a
+//! window (main's ruling, 2026-11-28). Each test is a throwaway home.
+
+const std = @import("std");
+const testing = std.testing;
+const Io = std.Io;
+const pool_slot = @import("release_pool_slot");
+
+const Home = struct {
+    tmp: testing.TmpDir,
+    arena: std.heap.ArenaAllocator,
+    host: pool_slot.Host,
+
+    fn init() !Home {
+        var tmp = testing.tmpDir(.{});
+        errdefer tmp.cleanup();
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        errdefer arena.deinit();
+        const home = try tmp.dir.realPathFileAlloc(testing.io, ".", arena.allocator());
+        return .{ .tmp = tmp, .arena = arena, .host = .{ .home = home } };
+    }
+
+    fn deinit(h: *Home) void {
+        h.arena.deinit();
+        h.tmp.cleanup();
+    }
+
+    fn write(h: *Home, path: []const u8, data: []const u8) !void {
+        if (std.fs.path.dirname(path)) |d| try h.tmp.dir.createDirPath(testing.io, d);
+        try h.tmp.dir.writeFile(testing.io, .{ .sub_path = path, .data = data });
+    }
+
+    fn exists(h: *Home, path: []const u8) bool {
+        h.tmp.dir.access(testing.io, path, .{}) catch return false;
+        return true;
+    }
+
+    fn read(h: *Home, path: []const u8) ![]const u8 {
+        return h.tmp.dir.readFileAlloc(testing.io, path, h.arena.allocator(), .limited(1 << 16));
+    }
+
+    fn attempt(h: *Home, name: []const u8, ticket: []const u8) !pool_slot.Attempt {
+        return pool_slot.attempt(h.arena.allocator(), testing.io, h.host, name, ticket, pool_slot.ownPid(), 1_000);
+    }
+};
+
+/// A pid no process has: kill(2) answers ESRCH.
+const dead_pid = 999_999_999;
+
+const Lines = struct {
+    text: std.ArrayList(u8) = .empty,
+    pub fn line(self: *Lines, comptime fmt: []const u8, args: anytype) void {
+        self.text.print(testing.allocator, fmt ++ "\n", args) catch {};
+    }
+};
+
+test "a host closed for a timed window makes a build wait; once it opens the build takes slot 1" {
+    var h: Home = try .init();
+    defer h.deinit();
+    try h.write("crane-max-jobs", "2\n");
+    try h.write("crane-pool-closed", "- 2:00 AM ET sweep (owner gen-l): timed window\n");
+    const waiting = try h.attempt("nightly", "10.1");
+    try testing.expect(waiting == .wait);
+    try testing.expect(std.mem.indexOf(u8, waiting.wait, "closed for a timed window: - 2:00 AM ET sweep (owner gen-l)") != null);
+    try testing.expect(!h.exists("crane-slots/1"));
+
+    try h.tmp.dir.deleteFile(testing.io, "crane-pool-closed");
+    const took = try h.attempt("nightly", "10.1");
+    try testing.expectEqual(@as(u32, 1), took.took);
+    const holder = try h.read("crane-slots/1/holder");
+    const want = try std.fmt.allocPrint(h.arena.allocator(), "{d} nightly ", .{pool_slot.ownPid()});
+    try testing.expect(std.mem.startsWith(u8, holder, want));
+}
+
+test "FIFO: a live older waiter goes first for the one free slot" {
+    var h: Home = try .init();
+    defer h.deinit();
+    try h.write("crane-max-jobs", "1");
+    const me = pool_slot.ownPid();
+    const older = try std.fmt.allocPrint(h.arena.allocator(), "5.{d}", .{me});
+    const mine = try std.fmt.allocPrint(h.arena.allocator(), "9.{d}", .{me});
+    try h.write(try std.fmt.allocPrint(h.arena.allocator(), "crane-slotq/{s}", .{older}), "");
+    try h.write(try std.fmt.allocPrint(h.arena.allocator(), "crane-slotq/{s}", .{mine}), "");
+    const behind = try h.attempt("nightly", mine);
+    try testing.expectEqualStrings("0 of 1 build slots busy, 1 waiting ahead", behind.wait);
+    // The older waiter itself takes it.
+    try testing.expectEqual(@as(u32, 1), (try h.attempt("crane-remote", older)).took);
+}
+
+test "a dead holder's slot and a dead waiter's ticket are reclaimed" {
+    var h: Home = try .init();
+    defer h.deinit();
+    try h.write("crane-max-jobs", "1");
+    try h.write("crane-slots/1/holder", std.fmt.comptimePrint("{d} gone-l Sat Nov 28 2026\n", .{dead_pid}));
+    try h.write(std.fmt.comptimePrint("crane-slotq/1.{d}", .{dead_pid}), "");
+    try h.write("crane-slotq/not-a-ticket", "");
+    const mine = try std.fmt.allocPrint(h.arena.allocator(), "9.{d}", .{pool_slot.ownPid()});
+    try testing.expectEqual(@as(u32, 1), (try h.attempt("nightly", mine)).took);
+    try testing.expect(!h.exists(std.fmt.comptimePrint("crane-slotq/1.{d}", .{dead_pid})));
+    try testing.expect(!h.exists("crane-slotq/not-a-ticket"));
+}
+
+test "a build inside a slot or a timed window takes none" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    var env: std.process.Environ.Map = .init(testing.allocator);
+    defer env.deinit();
+    try testing.expect(try pool_slot.inherited(a, testing.io, h.host, &env) == null);
+
+    try env.put("CRANE_POOL_SLOT", "3");
+    try testing.expectEqualStrings("CRANE_POOL_SLOT=3", (try pool_slot.inherited(a, testing.io, h.host, &env)).?);
+    _ = env.swapRemove("CRANE_POOL_SLOT");
+
+    try env.put("CRANE_WQ_JID", "20261128T082045-26170-3931");
+    try testing.expect(try pool_slot.inherited(a, testing.io, h.host, &env) != null);
+    _ = env.swapRemove("CRANE_WQ_JID");
+
+    // A crane-remote job: its mirror's cache names a slot a live process
+    // holds (this test's own pid stands in for the job's shell).
+    try env.put("ZIG_LOCAL_CACHE_DIR", "/home/x/crane-caches/rel2-l");
+    try h.write("crane-slots/2/holder", try std.fmt.allocPrint(a, "{d} rel2-l Sat Nov 28 2026\n", .{pool_slot.ownPid()}));
+    try testing.expectEqualStrings("crane-remote job rel2-l (slot 2)", (try pool_slot.inherited(a, testing.io, h.host, &env)).?);
+    // ... and not once that holder is dead, nor for another mirror's slot.
+    try h.write("crane-slots/2/holder", std.fmt.comptimePrint("{d} rel2-l Sat Nov 28 2026\n", .{dead_pid}));
+    try testing.expect(try pool_slot.inherited(a, testing.io, h.host, &env) == null);
+    try h.write("crane-slots/2/holder", try std.fmt.allocPrint(a, "{d} other-l Sat Nov 28 2026\n", .{pool_slot.ownPid()}));
+    try testing.expect(try pool_slot.inherited(a, testing.io, h.host, &env) == null);
+}
+
+test "claim takes a slot and logs it; release gives it back only while it is still this process's" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    var env: std.process.Environ.Map = .init(testing.allocator);
+    defer env.deinit();
+    var lines: Lines = .{};
+    defer lines.text.deinit(testing.allocator);
+    const held = try pool_slot.claim(a, testing.io, h.host, &env, "nightly-linux-x86_64", &lines);
+    try testing.expectEqual(@as(?u32, 1), held.slot);
+    try testing.expect(h.exists("crane-slots/1/holder"));
+    try testing.expect(std.mem.indexOf(u8, lines.text.items, "nightly-linux-x86_64 holds build slot 1") != null);
+    // Its ticket is gone once it holds the slot.
+    var q = try h.tmp.dir.openDir(testing.io, "crane-slotq", .{ .iterate = true });
+    defer q.close(testing.io);
+    var it = q.iterate();
+    try testing.expect(try it.next(testing.io) == null);
+
+    pool_slot.release(a, testing.io, h.host, held, &lines);
+    try testing.expect(!h.exists("crane-slots/1"));
+    const waits = try h.read("crane-waits.log");
+    try testing.expect(std.mem.indexOf(u8, waits, "slot mirror=nightly-linux-x86_64 slot=1 waited=") != null);
+    try testing.expect(std.mem.indexOf(u8, waits, "slot-release mirror=nightly-linux-x86_64 slot=1 held=") != null);
+
+    // A slot another live process holds now (the parent stands in) stays.
+    try h.write("crane-slots/1/holder", try std.fmt.allocPrint(a, "{d} someone-l x\n", .{std.posix.getppid()}));
+    pool_slot.release(a, testing.io, h.host, held, &lines);
+    try testing.expect(h.exists("crane-slots/1/holder"));
+}
+
+test "claim inside a slot takes none, so a window between the two cannot deadlock it" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    var env: std.process.Environ.Map = .init(testing.allocator);
+    defer env.deinit();
+    try env.put("CRANE_POOL_SLOT", "4");
+    // The host is closed: a claim that did not see its inherited slot would
+    // wait here for good.
+    try h.write("crane-pool-closed", "- 3:00 AM ET cost (owner x-c)\n");
+    var lines: Lines = .{};
+    defer lines.text.deinit(testing.allocator);
+    const held = try pool_slot.claim(a, testing.io, h.host, &env, "nightly-package-check", &lines);
+    try testing.expectEqual(@as(?u32, null), held.slot);
+    try testing.expect(!h.exists("crane-slots"));
+    pool_slot.release(a, testing.io, h.host, held, &lines);
+}

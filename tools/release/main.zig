@@ -12,6 +12,17 @@
 //!     crane_release install-units [--dry-run]
 //!     crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
 //!     crane_release install-runner [--dry-run]
+//!     crane_release slot-exec --name=<holder> -- <command...>
+//!
+//! Every build this tool runs on a pool host - a target, the package check
+//! - holds a pool build slot on that host first, the way a crane-remote.sh
+//! job does, so it waits out a timed window (an overnight sweep, a cost
+//! pair) and a window's drain waits for it (main's ruling, 2026-11-28;
+//! tools/release/pool_slot.zig). A build already inside a slot (a
+//! crane-remote job, the CI job, `slot-exec`) or a window takes none.
+//! `slot-exec` holds one around another command: the systemd unit and the
+//! macOS host's script build this tool itself under the previous build of
+//! it.
 //!
 //! `nightly` (server1, from the systemd timer in tools/release/systemd/):
 //! fetches main into ~/crane-nightly/repo, builds each target where it is
@@ -60,6 +71,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const linkage = @import("release_linkage");
 const package = @import("release_package");
+const pool_slot = @import("release_pool_slot");
 const retention = @import("release_retention");
 const smoke = @import("release_smoke");
 const targets = @import("release_targets");
@@ -102,7 +114,7 @@ const Log = struct {
     io: Io,
     file: ?Io.File = null,
 
-    fn line(log: *Log, comptime fmt: []const u8, args: anytype) void {
+    pub fn line(log: *Log, comptime fmt: []const u8, args: anytype) void {
         var stamp_buffer: [40]u8 = undefined;
         const stamp = window_common.easternTime(&stamp_buffer, nowSeconds(log.io), false);
         var buffer: [4096]u8 = undefined;
@@ -127,6 +139,16 @@ const Context = struct {
     gh: []const u8,
     mac_host: []const u8,
     dry_run: bool = false,
+
+    /// A pool build slot on this host for the build `name`, or the one this
+    /// run already holds (tools/release/pool_slot.zig).
+    fn slot(c: *Context, name: []const u8) !pool_slot.Held {
+        return pool_slot.claim(c.arena, c.io, .{ .home = c.paths.home }, c.env, name, c.log);
+    }
+
+    fn releaseSlot(c: *Context, held: pool_slot.Held) void {
+        pool_slot.release(c.arena, c.io, .{ .home = c.paths.home }, held, c.log);
+    }
 
     /// Run `argv` in `cwd`, its output to this run's stdout; error.CommandFailed
     /// unless it exits 0.
@@ -168,6 +190,7 @@ const usage =
     \\       crane_release install-units [--dry-run]
     \\       crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
     \\       crane_release install-runner [--dry-run]
+    \\       crane_release slot-exec --name=<holder> -- <command...>
     \\targets: linux-x86_64, linux-arm64, macos-arm64, macos-x86_64
     \\
 ;
@@ -204,6 +227,7 @@ pub fn main(init: std.process.Init) !u8 {
         .mac_host = init.environ_map.get("CRANE_MAC_HOST") orelse "chat.local",
     };
     const command = args[1];
+    if (std.mem.eql(u8, command, "slot-exec")) return slotExec(&c, args[2..]);
     var target_list: ?[]const u8 = null;
     var tag: ?[]const u8 = null;
     var sha: ?[]const u8 = null;
@@ -428,7 +452,10 @@ fn field(record: []const u8, key: []const u8) ?[]const u8 {
 }
 
 /// The macOS targets are built on the macOS host, by this tool built there
-/// from the same commit, and their assets copied back.
+/// from the same commit, and their assets copied back. There, too, each
+/// build holds a pool build slot: the tool's own build under the previous
+/// build of the tool (`slot-exec`, run from a copy so the build can replace
+/// it), then `build-target`, which takes its own.
 fn buildOnMac(c: *Context, t: targets.Target, tag: []const u8, full_sha: []const u8, short_sha: []const u8, staging: []const u8) !void {
     const zig = "$HOME/crane-toolchains/zig-0.17.1-dev+77c319a0f0/bin/zig";
     const remote = try std.fmt.allocPrint(c.arena,
@@ -441,9 +468,14 @@ fn buildOnMac(c: *Context, t: targets.Target, tag: []const u8, full_sha: []const
         \\mkdir -p "$HOME/crane-release-assets/dist" "$HOME/crane-release-assets/caches/release-tool"
         \\rm -f "$HOME/crane-release-assets/dist/"crane-*
         \\cd "$R"
-        \\{s} build release-tool -j2 --cache-dir "$HOME/crane-release-assets/caches/release-tool" --prefix "$HOME/crane-release-assets/tool"
-        \\CRANE_RELEASE_ZIG={s} "$HOME/crane-release-assets/tool/bin/crane_release" build-target {s} --tag={s} --sha={s} --out="$HOME/crane-release-assets/dist"
-    , .{ repo_url, full_sha, full_sha, zig, zig, t.name, tag, short_sha });
+        \\T="$HOME/crane-release-assets/tool/bin/crane_release"
+        \\S="$HOME/crane-nightly/crane_release-slot"
+        \\trap 'rm -f "$S"' EXIT
+        \\C="$HOME/crane-release-assets/caches/release-tool"; P="$HOME/crane-release-assets/tool"
+        \\if [ -x "$T" ]; then cp "$T" "$S"; "$S" slot-exec --name=release-tool -- {s} build release-tool -j2 --cache-dir "$C" --prefix "$P"
+        \\else {s} build release-tool -j2 --cache-dir "$C" --prefix "$P"; fi
+        \\CRANE_RELEASE_ZIG={s} "$T" build-target {s} --tag={s} --sha={s} --out="$HOME/crane-release-assets/dist"
+    , .{ repo_url, full_sha, full_sha, zig, zig, zig, t.name, tag, short_sha });
     c.log.line("--- {s}: on {s} ---", .{ t.name, c.mac_host });
     try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", c.mac_host, remote });
     for ([_][]const u8{ "tar.gz", "info" }) |ext| {
@@ -487,10 +519,43 @@ fn hostDescription(c: *Context) ![]const u8 {
 }
 
 /// One target: see the file's comment.
+/// `slot-exec --name=<holder> -- <command...>`: the command, holding a pool
+/// build slot on this host (or the one this run inherits); the command sees
+/// CRANE_POOL_SLOT, so a build inside it takes no second slot. Its exit
+/// status is the command's.
+fn slotExec(c: *Context, args: []const []const u8) !u8 {
+    var name: ?[]const u8 = null;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if (std.mem.eql(u8, args[i], "--")) break;
+        if (std.mem.startsWith(u8, args[i], "--name=")) name = args[i]["--name=".len..] else {
+            c.log.line("crane_release: slot-exec: {s}: unknown argument", .{args[i]});
+            return 2;
+        }
+    }
+    if (name == null or i + 1 >= args.len) {
+        c.log.line("crane_release: slot-exec needs --name=<holder> -- <command...>", .{});
+        return 2;
+    }
+    const argv = args[i + 1 ..];
+    const held = try c.slot(name.?);
+    defer c.releaseSlot(held);
+    var env = try c.env.clone(c.arena);
+    if (held.slot) |n| try env.put(pool_slot.env_slot, try std.fmt.allocPrint(c.arena, "{d}", .{n}));
+    var child = try std.process.spawn(c.io, .{ .argv = argv, .environ_map = &env });
+    const term = try child.wait(c.io);
+    return switch (term) {
+        .exited => |code| code,
+        else => 1,
+    };
+}
+
 fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8, short_sha: []const u8, out: []const u8) !void {
     const io = c.io;
     const a = c.arena;
     c.log.line("--- {s}: building in {s} ---", .{ t.name, repo });
+    const held = try c.slot(try std.fmt.allocPrint(a, "release-{s}", .{t.name}));
+    defer c.releaseSlot(held);
     const cache = try std.fs.path.join(a, &.{ c.paths.caches, t.name });
     const size = try treeSize(a, io, cache);
     if (retention.cacheOverCap(size, retention.cache_cap_bytes)) {
@@ -699,6 +764,8 @@ fn installUnits(c: *Context) !void {
 fn packageCheck(c: *Context, repo: []const u8, source: []const u8, engine_dir: []const u8, cache: ?[]const u8) !void {
     const io = c.io;
     const a = c.arena;
+    const held = try c.slot("release-package-check");
+    defer c.releaseSlot(held);
     const cwd = try Io.Dir.cwd().realPathFileAlloc(io, ".", a);
     const abs_source = if (std.fs.path.isAbsolute(source)) source else try std.fs.path.join(a, &.{ cwd, source });
     const abs_repo = if (std.fs.path.isAbsolute(repo)) repo else try std.fs.path.join(a, &.{ cwd, repo });
