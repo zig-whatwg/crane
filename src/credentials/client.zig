@@ -538,9 +538,10 @@ pub const Ceremony = struct {
     /// user-interface option to cancel the process ... throw a
     /// NotAllowedError" (5.1.3 step 22, 5.1.4.1 step 20).
     ///
-    /// The spec's loop would only drop that authenticator from
-    /// issuedRequests and wait for lifetimeTimer. The browsers end the
-    /// request (AGENTS.md golden rule 2, no newer spec involved): Chromium
+    /// A stated deviation from the spec's loop, which would only drop that
+    /// authenticator from issuedRequests and wait for lifetimeTimer (the
+    /// integrator's confirmation, 2026-11-28 5:15 AM ET). The browsers end
+    /// the request (AGENTS.md golden rule 2, no newer spec involved): Chromium
     /// reports each such touch to its request UI, which ends the request
     /// with NOT_ALLOWED_ERROR, at once for a virtual authenticator
     /// (content/browser/webauth/authenticator_common_impl.cc,
@@ -551,7 +552,9 @@ pub const Ceremony = struct {
     /// requests nothing could answer, with no short timeout:
     /// createcredential-resident-key Chrome 158 15/15, Firefox 161 14/15;
     /// getcredential-allowcredentials 6/6 and 6/6;
-    /// createcredential-large-blob-not-supported Chrome 6/6.
+    /// createcredential-large-blob-not-supported Chrome 6/6. Never for an
+    /// authenticator whose user does not consent: nothing was touched
+    /// (`declinedBy`; tests/devtools/webauthn1_ceremony_test.zig pins both).
     fn userCancelled(self: *Ceremony) void {
         self.fail(domFailure("NotAllowedError", not_allowed_message));
     }
@@ -1295,8 +1298,16 @@ pub fn get(container: *Instance, options: dictionaries.CredentialRequestOptions)
     const pk_options = options.publicKey orelse return rejected(realm, domFailure("NotSupportedError", "This credential type is not supported."));
     const mediation = options.mediation orelse ._optional_;
     // 12.1. PublicKeyCredential supports conditional mediation.
-    // 12.2. uiMode "immediate": WebAuthn Level 3 defines no immediate
-    // mediation for PublicKeyCredential, so it does not support it.
+    // 12.2. uiMode "immediate": PublicKeyCredential does not support it -
+    // WebAuthn (Editor's Draft of 25 August 2026) defines no immediate
+    // mediation, so this is a TypeError, as the merged specs say. Its
+    // definition is w3c/webauthn PR #2291 ("Add Immediate uiMode", open,
+    // L4 milestone); Chrome ships it (148), and Mozilla's and WebKit's
+    // standards positions (mozilla/standards-positions#1239,
+    // WebKit/standards-positions#504) are open. An open PR is not a newer
+    // spec under golden rule 2 (integrator ruling, 2026-11-28 5:15 AM ET);
+    // revisit when #2291 merges. webauthn/getcredential-ui-mode-
+    // immediate.https.html tests Chrome's behaviour.
     if (options.uiMode) |mode| {
         if (std.mem.eql(u8, mode.asSlice(), "immediate")) return rejected(realm, .{ .type_error = "PublicKeyCredential does not support uiMode 'immediate'." });
     }
@@ -1493,6 +1504,11 @@ pub fn clientCapabilities(realm: runtime.Context, out: *[capability_count]Capabi
         }
     }
     const entries = [capability_count]Capability{
+        // false: 5.1.3 step 19 runs, but Crane has no password manager -
+        // nothing through which the user recently consented to an
+        // authentication - so a conditional create can only end with
+        // NotAllowedError. Firefox reports false too (integrator ruling,
+        // 2026-11-28 5:15 AM ET).
         .{ .key = "conditionalCreate", .value = false },
         .{ .key = "conditionalGet", .value = true },
         // The extensions whose client processing extensions.zig carries

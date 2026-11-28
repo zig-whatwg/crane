@@ -217,3 +217,49 @@ test "a tab closed mid-ceremony drops its ceremony" {
     try f.host.closeTab(f.tab, .{});
     try testing.expectEqual(@as(usize, 0), try f.pending());
 }
+
+test "an authenticator the user touches that cannot do the request ends the ceremony at once; one never touched leaves it waiting" {
+    // Integrator ruling Q3 (2026-11-28 5:15 AM ET): Chrome's
+    // SignalFailureToRequestDelegate ends such a request with
+    // NotAllowedError at once - never for a user who does not consent.
+    var gpa = LeakChecked.init;
+    defer testing.expectEqual(.ok, gpa.deinit()) catch {};
+    var f = try Fixture.open(gpa.allocator());
+    defer f.close();
+    // A user who never consents, on an authenticator with no resident
+    // keys: a request for one waits.
+    try f.silentAuthenticator(f.session);
+    const waiting = try f.evaluate(f.session,
+        \\(() => {
+        \\  window.controller = new AbortController();
+        \\  const p = navigator.credentials.create(
+    ++ options ++
+        \\ authenticatorSelection: {residentKey: "required"}, timeout: 60000}, signal: controller.signal}).then(() => 'resolved', e => e.name);
+        \\  return Promise.race([p, new Promise(r => setTimeout(() => r('waiting'), 200))]);
+        \\})()
+    );
+    defer f.allocator.free(waiting);
+    try testing.expectEqualStrings("waiting", waiting);
+    try testing.expectEqual(@as(usize, 1), try f.pending());
+    const aborted = try f.evaluate(f.session, "(controller.abort(), new Promise(r => setTimeout(() => r('aborted'), 10)))");
+    defer f.allocator.free(aborted);
+    try testing.expectEqualStrings("aborted", aborted);
+    try testing.expectEqual(@as(usize, 0), try f.pending());
+
+    // A user who consents (automatic presence) on the same kind of
+    // authenticator: the touch ends the request, long before its timeout.
+    try f.call(f.session, "WebAuthn.disable", "{}");
+    try f.call(f.session, "WebAuthn.enable", "{}");
+    try f.call(f.session, "WebAuthn.addVirtualAuthenticator", "{\"options\":{\"protocol\":\"ctap2\",\"transport\":\"usb\",\"automaticPresenceSimulation\":true}}");
+    const ended = try f.evaluate(f.session,
+        \\(() => {
+        \\  const start = Date.now();
+        \\  return navigator.credentials.create(
+    ++ options ++
+        \\ authenticatorSelection: {residentKey: "required"}, timeout: 60000}}).then(() => 'resolved', e => e.name + (Date.now() - start < 10000 ? ' at once' : ' late'));
+        \\})()
+    );
+    defer f.allocator.free(ended);
+    try testing.expectEqualStrings("NotAllowedError at once", ended);
+    try testing.expectEqual(@as(usize, 0), try f.pending());
+}
