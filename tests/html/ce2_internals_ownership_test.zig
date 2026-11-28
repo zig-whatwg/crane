@@ -13,10 +13,10 @@ fn exercise() !void {
     defer context.deinit();
     const target = try interfaces.HTMLElement.init(testing.allocator, &context);
     defer dom.node_creation.destroyUninserted(target);
-    // This native ownership fixture never invokes its constructor. Undefined
-    // owns no engine resource (engine.Owned's release contract).
-    const definition = try dom.custom_elements.Definition.init(testing.allocator, "ce2-native-form", "ce2-native-form", .{
-        .function = .{ .value = .undefined },
+    // This native ownership fixture never invokes its constructor: a hold
+    // of no value owns no engine resource (engine.TracedHold).
+    const definition = try dom.custom_elements.Definition.initTraced(testing.allocator, "ce2-native-form", "ce2-native-form", .{
+        .hold = .{},
         .context = null,
     });
     defer definition.deinit();

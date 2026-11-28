@@ -382,7 +382,7 @@ pub fn queueBlockingMayHaveEnded(document: *runtime.Instance) void {
         .allocator = allocator,
         .pin = pin,
     };
-    loop.queueTask(.{ .callback = &BlockingWake.run, .context = task, .drop = &BlockingWake.drop, .document = document, .document_generation = task.generation });
+    loop.queueTask(.{ .callback = &BlockingWake.run, .context = task, .drop = &BlockingWake.drop, .document = document, .document_generation = task.generation, .source = .internal });
 }
 
 const BlockingWake = struct {
@@ -1013,7 +1013,7 @@ fn complete(load: *Load) void {
     if (!otherEventQueued(load)) engine.keepPlatformObjectAlive(load.element);
     load.event_ref.take(load.element, dom.instance_bridge.getNodeBase(load.element));
     load.event_queued = true;
-    loop.queueTask(.{ .callback = &runEventTask, .context = load, .drop = &dropEventTask });
+    loop.queueTask(.{ .callback = &runEventTask, .context = load, .drop = &dropEventTask, .source = .networking });
 }
 
 /// Whether another load of `load`'s element has its event task queued.

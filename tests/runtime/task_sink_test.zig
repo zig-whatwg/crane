@@ -27,7 +27,7 @@ const Counter = struct {
     }
 
     fn task(self: *Counter) CrossThreadTask {
-        return .{ .run = run, .drop = drop, .data = self };
+        return .{ .run = run, .drop = drop, .data = self, .source = .internal };
     }
 };
 
@@ -148,7 +148,7 @@ const Poster = struct {
     fn run(self: *Poster) void {
         defer self.sink.release();
         for (self.items) |*item| {
-            _ = self.sink.post(.{ .run = Item.run, .drop = Item.drop, .data = item });
+            _ = self.sink.post(.{ .run = Item.run, .drop = Item.drop, .data = item, .source = .internal });
         }
     }
 };

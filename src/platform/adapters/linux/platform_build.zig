@@ -2,7 +2,8 @@
 //! the operating system it answers for and the extra kit parts it builds
 //! in. kit/sqlite, the storage engine of a Browser with a profile directory
 //! (the user's ruling, 2026-11-21: SQLite on every platform with one), over
-//! the system's libsqlite3.
+//! the kit's own SQLite, compiled in (kit/sqlite/sqlite_build.zig; the user,
+//! 2026-11-26: every external library statically compiled into crane).
 const std = @import("std");
 const platform_build = @import("../../platform_build_protocol.zig");
 const KitPart = platform_build.KitPart;
@@ -16,7 +17,7 @@ pub fn ownsTarget(target: std.Target) bool {
 
 pub fn kitParts(target: std.Target) []const KitPart {
     _ = target;
-    return &.{.{ .name = "sqlite", .system_libraries = &.{"sqlite3"} }};
+    return &.{.{ .name = "sqlite", .kit_libraries = &.{.sqlite} }};
 }
 
 pub const facts: platform_build.Facts = .{
@@ -79,6 +80,11 @@ pub fn afterTestBuild(b: *std.Build, test_exe: *std.Build.Step.Compile, run: *st
     _ = .{ b, test_exe, run, name };
 }
 
+/// A program's DWARF is in its ELF file: nothing beside it.
+pub fn installDebugInfo(b: *std.Build, exe: *std.Build.Step.Compile, install: *std.Build.Step.InstallArtifact) void {
+    _ = .{ b, exe, install };
+}
+
 /// Whether a compile for `target` has no sysroot here to find the system
 /// libraries its graph names in (`addStandIns`): a target of the
 /// system the stand-ins are built for whose query names its OS or ABI. What
@@ -89,8 +95,9 @@ pub fn needsStandIns(target: std.Build.ResolvedTarget) bool {
     return target.result.os.tag == .linux and names_os_or_abi;
 }
 
-/// The system libraries a module graph names (kit/sqlite's sqlite3, through
-/// the platform's build declaration) are resolved when the compiler starts, even
+/// The system libraries a module graph names (a kit part's, through the
+/// platform's build declaration - none since kit/sqlite links the kit's own
+/// SQLite) are resolved when the compiler starts, even
 /// for a compile that links nothing (-fno-emit-bin). The compiler searches
 /// the build machine's own library directories only for a target that leaves
 /// both its OS and its ABI to the build machine; a target that names either
@@ -115,12 +122,12 @@ pub fn needsStandIns(target: std.Build.ResolvedTarget) bool {
 pub fn addStandIns(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
     if (!needsStandIns(target)) return;
     const empty = b.addWriteFiles().add("stub.zig", "");
-    for ([_][]const u8{"sqlite3"}) |library| {
+    for (kitParts(target.result)) |part| for (part.system_libraries) |library| {
         const stub = b.addLibrary(.{
             .name = library,
             .linkage = .dynamic,
             .root_module = b.createModule(.{ .root_source_file = empty, .target = target }),
         });
         module.addLibraryPath(stub.getEmittedBinDirectory());
-    }
+    };
 }

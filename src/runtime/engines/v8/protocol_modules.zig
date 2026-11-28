@@ -46,11 +46,69 @@ const Record = struct {
     identity_hash: c_int,
     /// Its agent's isolate: the agent whose `Records` it is on.
     isolate: *ffi.Isolate,
+    /// Its realm was detached (`weakenRealmRecords`): `module` is a weak
+    /// handle from then on, and reads empty once the collector took it.
+    weak: bool = false,
 };
 
 fn recordOf(record: *engine.ModuleRecord) *Record {
     return @ptrCast(@alignCast(record));
 }
+
+/// The record's module - null once the collector took a weak one (its realm
+/// detached and nothing reached the module any more), when no operation can
+/// use it: whatever asks for it fails as it would in an ended realm.
+fn liveModule(r: *const Record) ?*ffi.Module {
+    if (r.weak and ffi.v8_Global_IsEmpty(@ptrCast(r.module))) return null;
+    return r.module;
+}
+
+/// A Window realm is detached (protocol_realms.detach: HTML "destroy a child
+/// navigable", or "destroy a document" for one a navigation replaced): its
+/// module scripts' records stop being roots. A SourceTextModule keeps its
+/// module environment, whose chain ends in the realm's native context, so a
+/// strong record kept the realm - and everything its module scope names, a
+/// popup's WindowProxy, an opener's streams - for as long as its document's
+/// module map lived, and the map lives with the realm: neither could go
+/// (tools/wpt_handle_leaks_baseline.txt held five such files, lane rc10).
+///
+/// Each record of the realm goes weak, as the realm's intrinsics and tagged
+/// handles do at the same step: the module lives exactly as long as script
+/// reaches it - one of its functions, its namespace, an importer - and its
+/// record, import.meta included, answers while it does. Blink lets a
+/// detached context's module map go at the same moment: LocalWindowProxy::
+/// DisposeContext calls ScriptState::DisposePerContextData, and the context's
+/// Modulator - its module map - is held only in that V8PerContextData
+/// (Modulator::From/SetModulator, kPerContextDataKey "Modulator"), while a
+/// ModuleScript keeps its v8::Module as a TraceWrapperV8Reference<v8::Data>
+/// record_, never a root (Chromium 3ce178b971b5, main of 2026-11-27:
+/// third_party/blink/renderer/bindings/core/v8/local_window_proxy.cc,
+/// core/script/modulator.cc, core/script/module_script.h). Unlike Blink, whose
+/// Modulator::From answers null from then on, the module map is kept: only an
+/// operation that needs a record the collector took fails (`liveModule`), as
+/// it would in an ended realm - a document that is not fully active fetches
+/// nothing anyway.
+pub fn weakenRealmRecords(isolate: *ffi.Isolate, realm: Context) void {
+    const records = protocol_agents.modulesOf(isolate) orelse return;
+    var lists = records.valueIterator();
+    while (lists.next()) |list| {
+        for (list.items) |r| {
+            if (r.realm == realm) weaken(r);
+        }
+    }
+}
+
+fn weaken(r: *Record) void {
+    if (r.weak) return;
+    r.weak = true;
+    // Released as before (releaseModuleRecord): v8_Module_Dispose ends the
+    // weak arm with the handle.
+    ffi.v8_Global_SetWeak(@ptrCast(r.module), null, moduleCollected);
+}
+
+/// The collector took a weak record's module (V8's first pass: no engine
+/// call). The handle reads empty; the record stays its host's to release.
+fn moduleCollected(_: ?*anyopaque, _: usize) callconv(.c) void {}
 
 /// One agent's module records alive, by their module's identity hash (which
 /// V8 does not promise unique: a collision is told apart with Equals): a
@@ -101,7 +159,8 @@ fn find(isolate: *ffi.Isolate, module: *ffi.Module, identity_hash: c_int) ?*Reco
     const records = protocol_agents.modulesOf(isolate) orelse return null;
     const list = records.get(identity_hash) orelse return null;
     for (list.items) |r| {
-        if (ffi.v8_Module_Equals(r.module, module)) return r;
+        const live = liveModule(r) orelse continue;
+        if (ffi.v8_Module_Equals(live, module)) return r;
     }
     return null;
 }
@@ -119,6 +178,8 @@ fn newRecord(isolate: *ffi.Isolate, module: *ffi.Module, realm: Context, host_de
         .isolate = isolate,
     };
     try register(record);
+    // A record made in a realm detached already is no root from the start.
+    if (@import("protocol_realms.zig").isDetached(realm)) weaken(record);
     return @ptrCast(record);
 }
 
@@ -221,8 +282,9 @@ pub fn moduleRequests(record: *engine.ModuleRecord, allocator: Allocator) Error!
     const r = recordOf(record);
     const entered = try support.enter(r.realm);
     defer entered.leave();
+    const module = liveModule(r) orelse return error.OperationFailed;
 
-    const count: usize = @intCast(@max(ffi.v8_Module_GetModuleRequestsLength(r.module), 0));
+    const count: usize = @intCast(@max(ffi.v8_Module_GetModuleRequestsLength(module), 0));
     const requests = try allocator.alloc(engine.ModuleRequest, count);
     var filled: usize = 0;
     errdefer {
@@ -231,10 +293,10 @@ pub fn moduleRequests(record: *engine.ModuleRecord, allocator: Allocator) Error!
     }
     while (filled < count) : (filled += 1) {
         const index: c_int = @intCast(filled);
-        const specifier_z = ffi.v8_Module_GetModuleRequest(r.module, index) orelse return error.OperationFailed;
+        const specifier_z = ffi.v8_Module_GetModuleRequest(module, index) orelse return error.OperationFailed;
         defer ffi.v8_FreeString(specifier_z);
         var status: c_int = 0;
-        const type_z = ffi.v8_Module_GetModuleRequestType(r.module, index, &status);
+        const type_z = ffi.v8_Module_GetModuleRequestType(module, index, &status);
         defer ffi.v8_FreeString(type_z);
         const specifier = try allocator.dupe(u8, std.mem.span(specifier_z));
         errdefer allocator.free(specifier);
@@ -266,7 +328,7 @@ const Resolving = struct {
             .specifier = specifier[0..@intCast(specifier_len)],
             .type_attribute = if (type_attribute) |t| std.mem.span(t) else null,
         }) orelse return null;
-        return recordOf(resolved).module;
+        return liveModule(recordOf(resolved));
     }
 };
 
@@ -279,9 +341,10 @@ const Resolving = struct {
 pub fn linkModule(realm: Context, record: *engine.ModuleRecord, resolve: engine.ResolveModule, data: ?*anyopaque) Error!?Owned {
     const entered = try support.enter(realm);
     defer entered.leave();
+    const module = liveModule(recordOf(record)) orelse return error.OperationFailed;
     var resolving = Resolving{ .resolve = resolve, .data = data };
     var exception: ?*ffi.Value = null;
-    if (ffi.v8_Module_LinkWithResolver(entered.context(), recordOf(record).module, Resolving.callback, &resolving, &exception)) return null;
+    if (ffi.v8_Module_LinkWithResolver(entered.context(), module, Resolving.callback, &resolving, &exception)) return null;
     const thrown = exception orelse return error.OperationFailed;
     return support.owned(thrown);
 }
@@ -299,7 +362,8 @@ pub fn linkModule(realm: Context, record: *engine.ModuleRecord, resolve: engine.
 pub fn evaluateModule(realm: Context, record: *engine.ModuleRecord) Error!engine.ModuleEvaluation {
     const entered = try support.enter(realm);
     defer entered.leave();
-    var call = EvaluateCall{ .context = entered.context(), .module = recordOf(record).module };
+    const module = liveModule(recordOf(record)) orelse return error.OperationFailed;
+    var call = EvaluateCall{ .context = entered.context(), .module = module };
     ffi.v8_RunWithMicrotasksSuppressed(entered.isolate, EvaluateCall.run, &call);
     return switch (call.outcome) {
         0 => .completed,
@@ -403,7 +467,10 @@ pub fn finishDynamicImport(request: *engine.ImportRequest, outcome: engine.Dynam
     };
     defer entered.leave();
     switch (outcome) {
-        .module => |record| ffi.v8_DynamicImport_ContinueWithModule(pending.context, pending.resolver, recordOf(record).module),
+        .module => |record| if (liveModule(recordOf(record))) |module|
+            ffi.v8_DynamicImport_ContinueWithModule(pending.context, pending.resolver, module)
+        else
+            ffi.v8_DynamicImport_Reject(pending.context, pending.resolver, "", 0),
         .failure => |reason| {
             const value = realm_entry.EngineValue.of(entered.isolate, entered.context(), reason) catch {
                 ffi.v8_DynamicImport_Reject(pending.context, pending.resolver, "", 0);

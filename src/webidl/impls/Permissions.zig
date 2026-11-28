@@ -213,5 +213,6 @@ fn enqueue(realm: runtime.Context, task: *QueryTask) void {
         .drop = QueryTask.drop,
         .document = window,
         .document_generation = if (window) |w| runtime.SlabAllocator.generationOf(w) else 0,
+        .source = .permissions,
     });
 }

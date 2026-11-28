@@ -246,7 +246,7 @@ pub const WorkerLink = struct {
     /// Wake the worker's loop if it waits for work: a post with nothing to
     /// run. A closed sink - the worker already ending - drops it.
     pub fn wake(self: *WorkerLink) void {
-        _ = self.worker_sink.post(.{ .run = noop, .drop = noop, .data = null });
+        _ = self.worker_sink.post(.{ .run = noop, .drop = noop, .data = null, .source = .internal });
     }
 
     fn noop(_: ?*anyopaque) void {}

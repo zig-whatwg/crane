@@ -10,7 +10,8 @@
 //!
 //! Built by build.zig's `test-deps` step (and `test`), which links this module
 //! against the mbedTLS artifact configureStaticLibcurl returns - the one libcurl
-//! and src/webcrypto link - with the same threading macros.
+//! and src/webcrypto link - with the same threading macros, and against the
+//! SQLite artifact kit/sqlite links (src/platform/kit/sqlite/sqlite_build.zig).
 
 const std = @import("std");
 const curl = @import("fetch").network.curl_ffi.c;
@@ -20,6 +21,15 @@ const mbedtls = @import("mbedtls_version_c");
 /// The versions root build.zig.zon pins (`.mbedtls`, `.zlib`). Bump with them.
 const expected_mbedtls = "3.6.6";
 const expected_zlib = "1.3.2";
+/// `.sqlite`'s version, as sqlite_build.zig states it beside the pin.
+const expected_sqlite = @import("sqlite_pin").version;
+
+// sqlite.org/c3ref/libversion.html: the library's own answer, from the code
+// that is linked - not from a header.
+extern fn sqlite3_libversion() [*:0]const u8;
+extern fn sqlite3_libversion_number() c_int;
+extern fn sqlite3_threadsafe() c_int;
+extern fn sqlite3_compileoption_used(name: [*:0]const u8) c_int;
 
 test "libcurl links the mbedTLS and zlib that build.zig.zon pins" {
     const info = curl.curl_version_info(curl.CURLVERSION_NOW);
@@ -41,4 +51,17 @@ test "the mbedTLS headers WebCrypto compiles against match the library it links"
     std.debug.print("linked: mbedtls_version_get_string {s}, MBEDTLS_VERSION_STRING {s}\n", .{ library, mbedtls.MBEDTLS_VERSION_STRING });
     try std.testing.expectEqualStrings(expected_mbedtls, library);
     try std.testing.expectEqualStrings(expected_mbedtls, mbedtls.MBEDTLS_VERSION_STRING);
+}
+
+test "kit/sqlite links the SQLite that build.zig.zon pins, compiled in, not the system's" {
+    const linked = std.mem.span(sqlite3_libversion());
+    std.debug.print("linked: SQLite {s} ({d})\n", .{ linked, sqlite3_libversion_number() });
+    // The system's libsqlite3 (Ubuntu 26.04's, macOS's) is another version:
+    // the 2026-11-27 nightly loaded it on every target.
+    try std.testing.expectEqualStrings(expected_sqlite, linked);
+    // The options sqlite_build.zig compiles it with (Chromium's): serialized
+    // threading, and no run-time extension loading.
+    try std.testing.expectEqual(@as(c_int, 1), sqlite3_threadsafe());
+    try std.testing.expectEqual(@as(c_int, 1), sqlite3_compileoption_used("OMIT_LOAD_EXTENSION"));
+    try std.testing.expectEqual(@as(c_int, 1), sqlite3_compileoption_used("DEFAULT_FILE_PERMISSIONS=0600"));
 }

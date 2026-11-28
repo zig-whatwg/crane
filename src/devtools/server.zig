@@ -332,7 +332,7 @@ pub const Server = struct {
             return false;
         };
         task.* = .{ .server = self, .value = value };
-        return self.inbox.post(.{ .run = Task.run, .drop = Task.drop, .data = task });
+        return self.inbox.post(.{ .run = Task.run, .drop = Task.drop, .data = task, .source = .internal });
     }
 
     fn devtoolsMain(context: ?*anyopaque) callconv(.c) void {

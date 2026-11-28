@@ -45,7 +45,7 @@ const sink_ops: storage.indexeddb.server.SinkOps = .{ .post = postToSink, .relea
 
 fn postToSink(sink: *anyopaque, task: storage.indexeddb.server.Task) bool {
     const target: *runtime.TaskSink = @ptrCast(@alignCast(sink));
-    return target.post(.{ .run = task.run, .drop = task.drop, .data = task.data });
+    return target.post(.{ .run = task.run, .drop = task.drop, .data = task.data, .source = .database_access });
 }
 
 fn releaseSink(sink: *anyopaque) void {
@@ -585,8 +585,9 @@ pub fn agentCleanupList(realm: runtime.Context) ?*CleanupList {
 /// not touch an owned task after a successful call.
 pub fn queueDatabaseTask(realm: runtime.Context, task: runtime.EventLoopTask) !DatabaseTaskHandle {
     const loop = realm.getOptionalEventLoop() orelse return error.NoTaskQueue;
+    // IndexedDB queues its tasks on the database access task source.
     var queued = task;
-    if (queued.source == .generic) queued.source = .database_access;
+    queued.source = .database_access;
     loop.queueTask(queued);
     return .{};
 }
@@ -648,7 +649,7 @@ test "IndexedDB queue can drop a task before returning" {
             flag.* = true;
         }
     };
-    _ = try queueDatabaseTask(&realm, .{ .callback = Drop.run, .context = &dropped, .drop = Drop.drop });
+    _ = try queueDatabaseTask(&realm, .{ .callback = Drop.run, .context = &dropped, .drop = Drop.drop, .source = .database_access });
     try std.testing.expect(loop.dropped);
     try std.testing.expect(dropped);
 }
@@ -663,7 +664,7 @@ test "IndexedDB queue absence does not run a task synchronously" {
             flag.* = true;
         }
     };
-    try std.testing.expectError(error.NoTaskQueue, queueDatabaseTask(&realm, .{ .callback = Callback.run, .context = &ran }));
+    try std.testing.expectError(error.NoTaskQueue, queueDatabaseTask(&realm, .{ .callback = Callback.run, .context = &ran, .source = .database_access }));
     try std.testing.expect(!ran);
 }
 
@@ -691,7 +692,7 @@ test "IndexedDB queues a database task on the event loop only, never on a timer"
         .vtable = &.{ .setTimeout = Timer.set, .clearTimeout = Timer.clear },
     } });
     defer realm.deinit();
-    try std.testing.expectError(error.NoTaskQueue, queueDatabaseTask(&realm, .{ .callback = Timer.run, .context = null }));
+    try std.testing.expectError(error.NoTaskQueue, queueDatabaseTask(&realm, .{ .callback = Timer.run, .context = null, .source = .database_access }));
     try std.testing.expectEqual(@as(usize, 0), timer.armed);
     var handle: DatabaseTaskHandle = .{};
     try std.testing.expect(!cancelDatabaseTask(&handle));

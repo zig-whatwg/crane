@@ -98,7 +98,7 @@ pub const BrowserHost = struct {
         // A CPU throttle's debt being paid ends now (EventLoop.throttleAfterWork).
         if (self.pause) |p| p.interruptThrottle();
         if (self.sink) |sink| {
-            _ = sink.post(.{ .run = stopTask, .drop = ignoreDrop, .data = self });
+            _ = sink.post(.{ .run = stopTask, .drop = ignoreDrop, .data = self, .source = .internal });
         }
         if (self.thread) |thread| platform.joinThread(thread);
         if (self.sink) |sink| sink.release();
@@ -133,7 +133,7 @@ pub const BrowserHost = struct {
             return false;
         };
         command.* = .{ .host = self, .ctx = ctx, .run = run, .drop = drop };
-        return sink.post(.{ .run = PostedCommand.runTask, .drop = PostedCommand.dropTask, .data = command });
+        return sink.post(.{ .run = PostedCommand.runTask, .drop = PostedCommand.dropTask, .data = command, .source = .internal });
     }
 
     /// Post a page session's message (lane cdpt's devtools thread sends
@@ -156,10 +156,10 @@ pub const BrowserHost = struct {
             return false;
         };
         command.* = .{ .host = self, .ctx = ctx, .run = run, .drop = drop };
-        if (!pause.postMessage(.{ .run = PostedCommand.runTask, .drop = PostedCommand.dropTask, .data = command })) return false;
+        if (!pause.postMessage(.{ .run = PostedCommand.runTask, .drop = PostedCommand.dropTask, .data = command, .source = .internal })) return false;
         // The loop's turn for it: runs the oldest queued session message,
         // unless the nested loop of a pause already ran it.
-        _ = sink.post(.{ .run = runNextSessionMessage, .drop = ignoreDrop, .data = self });
+        _ = sink.post(.{ .run = runNextSessionMessage, .drop = ignoreDrop, .data = self, .source = .internal });
         return true;
     }
 
@@ -200,7 +200,7 @@ pub const BrowserHost = struct {
         if (self.isBrowserThread()) return error.WrongThread;
         const sink = self.sink orelse return error.BrowserGone;
         var command: CalledCommand = .{ .host = self, .ctx = ctx, .run = run };
-        _ = sink.post(.{ .run = CalledCommand.runTask, .drop = CalledCommand.dropTask, .data = &command });
+        _ = sink.post(.{ .run = CalledCommand.runTask, .drop = CalledCommand.dropTask, .data = &command, .source = .internal });
         command.done.wait();
         if (command.gone) return error.BrowserGone;
     }

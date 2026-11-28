@@ -372,6 +372,9 @@ pub fn requestFullscreen(this: *Instance, options: dictionaries.FullscreenOption
 /// requestFullscreen steps 8-15, in a task queued given `this`.
 const RequestPayload = struct {
     pub const held_count = 2;
+    /// Fullscreen names no task source for these steps; HTML 8.1.7.5: "pick one of the generic
+    /// task sources that sounds most applicable".
+    pub const task_source: @import("runtime").EventLoopTask.Source = .dom_manipulation;
     pub const queued_given_relevant_global = true;
 
     capability: engine.PromiseCapability,
@@ -532,6 +535,9 @@ fn exitFullscreenSteps(document: *Instance, capability: ?engine.PromiseCapabilit
 /// Exit fullscreen steps 9-16, in a task queued given `doc`.
 const ExitPayload = struct {
     pub const held_count = 1;
+    /// Fullscreen names no task source for these steps; HTML 8.1.7.5: "pick one of the generic
+    /// task sources that sounds most applicable".
+    pub const task_source: @import("runtime").EventLoopTask.Source = .dom_manipulation;
     pub const queued_given_relevant_global = true;
 
     capability: ?engine.PromiseCapability,

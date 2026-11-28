@@ -1,0 +1,12 @@
+# Workflow: qemu in binfmt_misc bypasses Zig's -fqemu and its --libc-runtimes
+
+**Date**: 2026-11-27
+**Lesson**: On a Linux host where qemu-user is registered in binfmt_misc, Zig's build runner runs a foreign-architecture program directly - the kernel hands it to qemu itself - so the build runner's own `qemu-<arch> -L <libc-runtimes>/<arch>-linux-gnu` is never used, and a dynamically linked glibc program dies before main: "qemu-aarch64: Could not open '/lib/ld-linux-aarch64.so.1': No such file or directory". Give qemu the target's C library through the environment instead: `QEMU_LD_PREFIX=/usr/aarch64-linux-gnu`.
+
+**Why**: Zig's Run step (compiler/Maker/Step/Run.zig) first spawns the program as it is and only asks `std.zig.system.getExternalExecutor` for an interpreter when the spawn fails as a foreign binary. With `qemu-user-binfmt` installed the spawn succeeds - the kernel's binfmt handler runs `qemu-aarch64` with no `-L` - so the interpreter path, with `-fqemu --libc-runtimes`, is never reached. qemu then looks for the program's dynamic linker at its absolute path on the HOST, where there is none. qemu-user reads `QEMU_LD_PREFIX` as `-L` from its environment, and a build runner's Run steps inherit the build's environment.
+
+**What Happened**: Lane rel2 built linux-arm64's release on server1 with the snapshot generator built for the target (so the snapshot matches the arm64 V8) and run "under qemu" with `-fqemu --libc-runtimes /usr` (Ubuntu's libc6-arm64-cross keeps `/usr/aarch64-linux-gnu/lib/ld-linux-aarch64.so.1`). The generator step failed with the message above, and the failed command Zig printed had no `qemu-aarch64` in front of it. Running the build with `QEMU_LD_PREFIX=/usr/aarch64-linux-gnu` (tools/release/main.zig build-target, targets.zig `qemuLdPrefix`) wrote the snapshot, and the shipped binary's smoke under `qemu-aarch64 -L /usr/aarch64-linux-gnu` printed `ran 42` and exited 0 on SIGINT.
+
+**Fix**: For a foreign-architecture Linux target, run the build with `QEMU_LD_PREFIX=<sysroot of the target's C library>`; keep `-fqemu --libc-runtimes` for hosts without binfmt registration. When a foreign program fails under a build, read the "failed command" line: no interpreter in front of it means the kernel ran it.
+
+**Takeaway**: **binfmt_misc makes foreign binaries "native" to Zig's build runner: its qemu flags are then dead, and the target's libc must reach qemu through QEMU_LD_PREFIX.**

@@ -105,7 +105,7 @@ const TestHost = struct {
             self.queue_host = .{ .steps = queueHostSteps, .data = self };
             engine.defineBuiltinFunction(made.realm, "queueHost", 0, &self.queue_host) catch return false;
         }
-        if (self.script != null) thread.loop.eventLoop().queueTask(.{ .callback = runScript, .context = self });
+        if (self.script != null) thread.loop.eventLoop().queueTask(.{ .callback = runScript, .context = self, .source = .internal });
         if (self.close_at_start) _ = thread.link.requestClose();
         return true;
     }
@@ -248,7 +248,7 @@ const Probe = struct {
     answer_len: usize = 0,
 
     fn post(self: *Probe, link: *WorkerLink) bool {
-        return link.worker_sink.post(.{ .run = run, .drop = drop, .data = self });
+        return link.worker_sink.post(.{ .run = run, .drop = drop, .data = self, .source = .internal });
     }
 
     fn run(data: ?*anyopaque) void {
@@ -260,7 +260,7 @@ const Probe = struct {
         engine.runClassicScript(realm, .{ .utf8 = "globalThis.order = ['task']; Promise.resolve().then(() => order.push('micro'));" }, "probe.js", null, reporter) catch {};
         const reader = std.heap.page_allocator.create(Reader) catch return;
         reader.* = .{ .probe = self };
-        realm.getOptionalEventLoop().?.queueTask(.{ .callback = Reader.run, .context = reader, .drop = Reader.drop });
+        realm.getOptionalEventLoop().?.queueTask(.{ .callback = Reader.run, .context = reader, .drop = Reader.drop, .source = .internal });
     }
 
     fn drop(_: ?*anyopaque) void {}
@@ -277,7 +277,7 @@ const Probe = struct {
             defer allocator.free(text);
             probe.answer_len = @min(text.len, probe.answer.len);
             @memcpy(probe.answer[0..probe.answer_len], text[0..probe.answer_len]);
-            _ = probe.owner_sink.post(.{ .run = onAnswered, .drop = onAnswered, .data = probe });
+            _ = probe.owner_sink.post(.{ .run = onAnswered, .drop = onAnswered, .data = probe, .source = .internal });
         }
 
         fn drop(data: ?*anyopaque) void {

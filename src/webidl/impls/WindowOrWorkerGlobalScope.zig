@@ -357,7 +357,7 @@ fn settleInTask(global: *runtime.Instance, bitmap: ?*dom.image_bitmaps.Bitmap) !
         BitmapTask.run(task);
         return result.take();
     };
-    var queued: runtime.EventLoopTask = .{ .callback = BitmapTask.run, .context = task, .drop = BitmapTask.drop };
+    var queued: runtime.EventLoopTask = .{ .callback = BitmapTask.run, .context = task, .drop = BitmapTask.drop, .source = .bitmap };
     // "Queue a global task": a Window's runs only while its Document is
     // fully active.
     if (realm.isWindow()) {

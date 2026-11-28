@@ -250,7 +250,7 @@ pub const WorkerRegistry = struct {
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
         var posted: usize = 0;
         for (self.links.items) |link| {
-            if (link.worker_sink.post(.{ .run = collectOnWorkerThread, .drop = dropNothing, .data = link })) posted += 1;
+            if (link.worker_sink.post(.{ .run = collectOnWorkerThread, .drop = dropNothing, .data = link, .source = .internal })) posted += 1;
         }
         return posted;
     }

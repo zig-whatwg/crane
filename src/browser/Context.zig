@@ -643,8 +643,10 @@ fn isTrustedScript(instance: *runtime.Instance) bool {
 /// The engine's end of a window realm: the window goes with its last
 /// document (`clearWindowState`).
 fn clearDiscardedWindowState(realm: runtime.Context) void {
-    // An isolated world realm's end (engine.destroyWorldRealms; the engine
-    // ends every world realm before its main realm): only what that world
+    // An isolated world realm's end (the engine ends a main realm's world
+    // realms with it - at its detach or its end, before it - and never
+    // otherwise: Blink's WindowProxyManager::ClearForNavigation and
+    // ClearForClose end every world of a frame with it): only what that world
     // set goes - its timers, from its Window's map, and its animation frame
     // callbacks. The Window, its document and its unloading cleanup steps
     // are the main realm's, which a world's end must not run (Blink disposes

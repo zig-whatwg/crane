@@ -1198,7 +1198,7 @@ const InternalBodyRead = struct {
         self.pipe.consumer = null;
         // A realm with no event loop (a bare test realm) hears it now.
         const loop = self.op.realm.getOptionalEventLoop() orelse return runTask(self);
-        loop.queueTask(.{ .callback = runTask, .context = self, .drop = dropTask });
+        loop.queueTask(.{ .callback = runTask, .context = self, .drop = dropTask, .source = .internal });
     }
 
     fn runTask(context: ?*anyopaque) void {
@@ -1617,7 +1617,7 @@ const Call = struct {
     fn postAnswer(self: *Call) void {
         // A realm with no loop: its caller settles after `barrier`.
         const sink = self.sink orelse return;
-        _ = sink.post(.{ .run = answerRun, .drop = answerDrop, .data = self });
+        _ = sink.post(.{ .run = answerRun, .drop = answerDrop, .data = self, .source = .dom_manipulation });
     }
 
     fn perform(self: *Call) store_mod.Error!Outcome {
@@ -1687,7 +1687,7 @@ const Call = struct {
         // A Window whose page is in the back/forward cache: the task waits
         // with the page (dom.document_activity).
         if (record.realm.hasEngine()) if (globalOf(record.realm)) |global| {
-            if (dom.document_activity.queuedUntilFullyActive(global, answerAgain, answerDropped, self)) return;
+            if (dom.document_activity.queuedUntilFullyActive(global, .dom_manipulation, answerAgain, answerDropped, self)) return;
         };
         self.settleRecord();
     }

@@ -17,6 +17,21 @@ pub const State = interfaces.HTMLTrackElement.State;
 /// `start`: the processing model's deferred steps 6-10 (`startSteps`); `read`:
 /// a networking task reading the resource; `failure`: a failed-to-load task.
 const Kind = enum(u16) { read, failure, start };
+/// The task source of a track element's task of kind `kind` (HTML 4.8.11.11.3,
+/// "start the track processing model"): the fetched data is processed in the
+/// fetch's tasks, on the networking task source (step 10,
+/// specs/whatwg/html.md:60620-60632); a failure to load - an empty URL, a
+/// failed fetch, the track URL changed - is an element task on the DOM
+/// manipulation task source (:60655-60668, :60740-60752); `start`, step 5's
+/// "await a stable state" run as a task (see `awaitTop`), is queued by no
+/// spec step.
+fn taskSource(kind: u16) runtime.EventLoopTask.Source {
+    return switch (@as(Kind, @fromBackingInt(@intCast(kind)))) {
+        .read => .networking,
+        .failure => .dom_manipulation,
+        .start => .internal,
+    };
+}
 const webvtt = html.webvtt;
 /// A block of the Browser's runtime arena (`arena`), registered in the
 /// Browser's side table while its element lives: queued tasks may hold it
@@ -292,7 +307,7 @@ pub fn init(allocator: std.mem.Allocator, comptime StateType: type, vtable: *con
     const arena = runtime.arenaOf(instance);
     const self = try arena.create(InternalState);
     errdefer arena.destroy(InternalState, self);
-    self.* = .{ .arena = arena, .activity = .{ .allocator = allocator, .instance = instance, .owner = self, .run = runTask, .abort = abortOwner, .free = freeOwner }, .resource = .{ .allocator = allocator, .ctx = ctx, .owner = self, .notify = InternalState.queueRead } };
+    self.* = .{ .arena = arena, .activity = .{ .allocator = allocator, .instance = instance, .owner = self, .run = runTask, .abort = abortOwner, .free = freeOwner, .source_of = taskSource }, .resource = .{ .allocator = allocator, .ctx = ctx, .owner = self, .notify = InternalState.queueRead } };
     try Registry.set(instance, self);
     instance.getState(State).own._internal = self;
     return instance;
