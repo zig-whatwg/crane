@@ -308,6 +308,9 @@ pub const focus = @import("focus.zig");
 /// What the accessibility tree asks HTML: focusable, inert, actually disabled.
 pub const accessibility_host = @import("accessibility_host.zig");
 pub const word_navigation = @import("word_navigation.zig");
+/// window.find(): search the rendered text and select the match (no spec;
+/// Blink's LocalDOMWindow::find).
+pub const find_in_page = @import("find_in_page.zig");
 pub const autofocus = @import("autofocus.zig");
 pub const tables = @import("tables.zig");
 pub const pseudo_classes = @import("pseudo_classes.zig");

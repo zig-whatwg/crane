@@ -310,6 +310,13 @@ pub const Cache = struct {
         return resource;
     }
 
+    /// The completed resource `input` names, without starting one.
+    pub fn find(self: *const Cache, input: RequestKey) ?*Resource {
+        var key = input;
+        key.url = filePart(key.url);
+        return self.entries.get(key);
+    }
+
     pub fn markAbort(self: *Cache) bool {
         var marked = false;
         var it = self.entries.valueIterator();
@@ -325,6 +332,19 @@ pub const Cache = struct {
         while (it.next()) |resource| if (resource.*.abort_marked) resource.*.cancel();
     }
 };
+
+/// SVG 2 5.5: the referenced element of a <use> whose URL `url` (absolute,
+/// with its fragment) names another document - that document's element the
+/// fragment names, or its root without one - once the shared download has
+/// completed (UseLoad starts it; dom.svg_use_shadow clones from it). Null
+/// while loading, after a failure, and when nothing valid is named.
+pub fn externalUseTarget(document: *runtime.Instance, url: []const u8) ?*runtime.Instance {
+    const style_engine = hooks.engineOf(document) orelse return null;
+    const state = style_engine.ensureResourceState(document) catch return null;
+    const resource = state.svg.find(.{ .url = url, .mode = .same_origin, .credentials = .include }) orelse return null;
+    if (resource.status != .complete) return null;
+    return resource.lookup(fragmentPart(url), .use);
+}
 
 /// A use element observes a cache entry only while loading. The pending
 /// native keep ends after its networking task or silent document abort.
@@ -513,6 +533,10 @@ pub const UseLoad = struct {
             const generation = runtime.SlabAllocator.generationOf(event);
             defer event.releaseIfUnwrapped(generation);
             _ = @import("../fire_event.zig").dispatchTrusted(element, event) catch {};
+            // SVG 2 5.5.1: the referenced element now exists: the use-element
+            // shadow tree is (re)built from it (Blink SVGUseElement::
+            // ResourceNotifyFinished -> InvalidateShadowTree).
+            if (self.valid and self.current()) @import("../svg_use_shadow.zig").invalidate(element, .full);
         }
     };
 };

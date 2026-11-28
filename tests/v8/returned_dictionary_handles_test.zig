@@ -213,3 +213,71 @@ test "an inherited dictionary's handed-over member is released too" {
         }
     }.body);
 }
+
+/// PublicKeyCredential.getClientExtensionResults()'s dictionary, which nests
+/// dictionaries: largeBlob's blob is a runtime.JSValue inside a nested
+/// dictionary, prf's results hold BufferSources the impl makes in Zig (lane
+/// webauthn1).
+const ClientOutputs = Returned(interfaces.PublicKeyCredential.call_getClientExtensionResults);
+const PrfOutputs = @typeInfo(@FieldType(ClientOutputs, "prf")).optional.child;
+const PrfValues = @typeInfo(@FieldType(PrfOutputs, "results")).optional.child;
+const BufferSource = @FieldType(PrfValues, "first");
+const ArrayBuffer = @typeInfo(@FieldType(BufferSource, "array_buffer")).pointer.child;
+
+test "a nested dictionary's handed-over member is released too" {
+    // largeBlob.blob: an ArrayBuffer the impl hands over as `.handle`, one
+    // dictionary down.
+    try withEnv(struct {
+        fn body(env: Env) !void {
+            for (0..64) |_| try env.returnDictionary(ClientOutputs, .{ .largeBlob = .{ .blob = try env.promise() } }, true);
+            const before = env.bytes();
+            for (0..rounds) |_| try env.returnDictionary(ClientOutputs, .{ .largeBlob = .{ .blob = try env.promise(), .written = true } }, true);
+            const left = env.bytes() -| before;
+            if (left >= margin) {
+                std.debug.print("{d} returned nested dictionaries left {d} B of global handles\n", .{ rounds, left });
+                return error.HandlesKept;
+            }
+        }
+    }.body);
+}
+
+test "a BufferSource made in Zig converts to a new ArrayBuffer holding a copy of its bytes" {
+    // WebIDL 3.2.26: an ArrayBuffer IDL value converts to a JavaScript
+    // ArrayBuffer. One made in Zig (no JavaScript object behind it) is a new
+    // ArrayBuffer with its bytes, as Blink's ToV8 for a DOMArrayBuffer makes
+    // one; the Global made to pass it into the object is released.
+    try withEnv(struct {
+        fn body(env: Env) !void {
+            var first_bytes = [_]u8{ 1, 2, 3 };
+            var second_bytes = [_]u8{ 9, 8 };
+            var first: ArrayBuffer = .{ .data = &first_bytes, .detached = false };
+            var second: ArrayBuffer = .{ .data = &second_bytes, .detached = false };
+            const value: ClientOutputs = .{ .prf = .{ .enabled = true, .results = .{ .first = .{ .array_buffer = &first }, .second = .{ .array_buffer = &second } } } };
+            const object = try v8.conversions.toV8Value(ClientOutputs, env.isolate, env.context, value);
+            defer ffi.v8_Global_Dispose(object);
+            const global = ffi.v8_Context_Global(env.context) orelse return error.NoGlobal;
+            defer ffi.v8_Object_Dispose(global);
+            const key = ffi.v8_String_NewFromUtf8(env.isolate, "outputs", 7) orelse return error.StringFailed;
+            defer ffi.v8_String_Dispose(key);
+            if (!ffi.v8_Object_Set(global, env.context, @ptrCast(key), object)) return error.SetFailed;
+            try testing.expectEqual(@as(i32, 1), try env.evalInt(
+                \\(outputs.prf.enabled === true &&
+                \\ outputs.prf.results.first instanceof ArrayBuffer &&
+                \\ new Uint8Array(outputs.prf.results.first).join() === "1,2,3" &&
+                \\ new Uint8Array(outputs.prf.results.second).join() === "9,8") ? 1 : 0
+            ));
+            // A copy: the Zig bytes changing later changes nothing.
+            first_bytes[0] = 7;
+            try testing.expectEqual(@as(i32, 1), try env.evalInt("new Uint8Array(outputs.prf.results.first)[0] === 1 ? 1 : 0"));
+            // And no Global per conversion is left behind.
+            for (0..64) |_| try env.returnDictionary(ClientOutputs, value, true);
+            const before = env.bytes();
+            for (0..rounds) |_| try env.returnDictionary(ClientOutputs, value, true);
+            const left = env.bytes() -| before;
+            if (left >= margin) {
+                std.debug.print("{d} conversions of a Zig-made BufferSource left {d} B of global handles\n", .{ rounds, left });
+                return error.HandlesKept;
+            }
+        }
+    }.body);
+}

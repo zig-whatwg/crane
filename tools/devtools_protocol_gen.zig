@@ -47,6 +47,9 @@ pub const full_domains = [_][]const u8{
     "Runtime",
     "Security",
     "Target",
+    // The virtual authenticator environment (lane webauthn1;
+    // src/devtools/domains/webauthn.zig).
+    "WebAuthn",
 };
 
 /// Declarations every generated domain file makes itself; a protocol name

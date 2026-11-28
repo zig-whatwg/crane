@@ -34,6 +34,9 @@ pub fn installHooks() void {
         .svg_parse_resource_document = parseResourceDocument,
     });
     dom.mutation.registerInsertionStepsCallback(insertionSteps) catch {};
+    // SVG 2 5.5.1: a referenced subtree's children and data are reflected
+    // in the shadow trees cloned from it.
+    dom.mutation.registerChildrenChangedCallback(&dom.svg_use_shadow.childrenChanged) catch {};
     dom.mutation.registerRemovingStepsCallback(removingSteps) catch {};
     dom.adopting_steps.install(adoptingSteps);
     dom.orphan_states.installRegistrySweep(Registry);
@@ -72,6 +75,11 @@ fn parseResourceDocument(document: *runtime.Instance, bytes: []const u8, content
 
 fn resourceChanged(instance: *runtime.Instance) void {
     const internal = Registry.get(instance) orelse return;
+    // SVG 2 5.5: "When the href attribute is set ... the user agent must
+    // process the URL": the shadow tree follows the new referenced element
+    // (Blink SvgAttributeChanged -> UpdateTargetReference +
+    // InvalidateShadowTree; InsertedInto -> InvalidateShadowTree).
+    dom.svg_use_shadow.invalidate(instance, .full);
     const source = resources.href(instance) orelse {
         if (internal.load) |load| load.cancel();
         return;
@@ -93,10 +101,16 @@ fn removingSteps(node: *dom.NodeBase, _: ?*dom.NodeBase) void {
     const instance: *runtime.Instance = @ptrCast(@alignCast(dom.instance_bridge.getInstance(node) orelse return));
     const internal = Registry.get(instance) orelse return;
     if (internal.load) |load| load.cancel();
+    // Blink SVGUseElement::RemovedFrom: ClearResourceReference +
+    // CancelShadowTreeRecreation.
+    if (node.getNodeDocument()) |document_node| {
+        if (dom.instance_bridge.getInstanceTyped(runtime.Instance, document_node)) |document| dom.svg_use_shadow.forget(instance, document);
+    }
 }
 
-fn adoptingSteps(instance: *runtime.Instance, _: ?*runtime.Instance) void {
+fn adoptingSteps(instance: *runtime.Instance, old_document: ?*runtime.Instance) void {
     const internal = Registry.get(instance) orelse return;
+    if (old_document) |document| dom.svg_use_shadow.forget(instance, document);
     if (internal.load) |load| load.cancel();
     resourceChanged(instance);
 }
