@@ -109,10 +109,12 @@ test "comments do not count: a commented-out trigger or label is not one" {
 }
 
 // A job on the self-hosted runner runs on server1 beside the pool's builds
-// and timed windows (A/Bs, cost pairs), so it takes a pool build slot first,
+// and timed windows (A/Bs, cost pairs), so it holds a pool build slot first,
 // as a crane-remote job does, and gives it back however the job ends (main's
 // ruling, 2026-11-28: "a full zig build test on server1 during a lane's A/B or
-// timing window would perturb it").
+// timing window would perturb it"). The runner's job hook takes it; the job's
+// own claim and release go through the same `crane_release ci-hook`, so they
+// find the hook's slot and never nest a second one (main, 12:43 PM ET).
 
 fn slotProblemsOf(text: []const u8) !usize {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -134,12 +136,12 @@ test "a self-hosted job takes a pool build slot first and gives it back in an al
         \\      - name: Take a server1 build slot
         \\        id: pool-slot
         \\        run: |
-        \\          echo "lease=1" >> "$GITHUB_OUTPUT"
+        \\          "$HOME/actions-runner/hooks/crane_release" ci-hook started
         \\      - uses: actions/checkout@v4
         \\      - run: zig build test
         \\      - name: Give the build slot back
         \\        if: always()
-        \\        run: kill '${{ steps.pool-slot.outputs.lease }}'
+        \\        run: ~/actions-runner/hooks/crane_release ci-hook completed
     ));
     try testing.expectEqual(@as(usize, 0), try slotProblemsOf(
         \\on: workflow_dispatch
@@ -148,9 +150,9 @@ test "a self-hosted job takes a pool build slot first and gives it back in an al
         \\    runs-on: crane-server1
         \\    steps:
         \\      - id: pool-slot
-        \\        run: claim
+        \\        run: ~/actions-runner/hooks/crane_release ci-hook started
         \\      - if: ${{ always() }}
-        \\        run: release ${{ steps.pool-slot.outputs.lease }}
+        \\        run: ~/actions-runner/hooks/crane_release ci-hook completed
     ));
 }
 
@@ -165,9 +167,9 @@ test "a self-hosted job whose first step is not the slot claim fails" {
         \\    steps:
         \\      - uses: actions/checkout@v4
         \\      - id: pool-slot
-        \\        run: claim
+        \\        run: ~/actions-runner/hooks/crane_release ci-hook started
         \\      - if: always()
-        \\        run: release ${{ steps.pool-slot.outputs.lease }}
+        \\        run: ~/actions-runner/hooks/crane_release ci-hook completed
     ));
     // No claim and no release: both are named.
     try testing.expectEqual(@as(usize, 2), try slotProblemsOf(
@@ -188,9 +190,9 @@ test "a slot taken with no always() step to give it back fails" {
         \\    runs-on: [self-hosted, crane-server1]
         \\    steps:
         \\      - id: pool-slot
-        \\        run: claim
+        \\        run: ~/actions-runner/hooks/crane_release ci-hook started
         \\      - run: zig build test
-        \\      - run: release ${{ steps.pool-slot.outputs.lease }}
+        \\      - run: ~/actions-runner/hooks/crane_release ci-hook completed
     ));
 }
 
@@ -206,9 +208,9 @@ test "a GitHub-hosted job needs no slot; a self-hosted job beside it in the same
         \\    runs-on: [self-hosted, crane-server1]
         \\    steps:
         \\      - id: pool-slot
-        \\        run: claim
+        \\        run: ~/actions-runner/hooks/crane_release ci-hook started
         \\      - if: always()
-        \\        run: release ${{ steps.pool-slot.outputs.lease }}
+        \\        run: ~/actions-runner/hooks/crane_release ci-hook completed
     ));
     try testing.expectEqual(@as(usize, 2), try slotProblemsOf(
         \\on: workflow_dispatch
@@ -217,11 +219,39 @@ test "a GitHub-hosted job needs no slot; a self-hosted job beside it in the same
         \\    runs-on: ubuntu-24.04
         \\    steps:
         \\      - id: pool-slot
-        \\        run: claim
+        \\        run: ~/actions-runner/hooks/crane_release ci-hook started
         \\  server1:
         \\    runs-on: [self-hosted, crane-server1]
         \\    steps:
         \\      - run: zig build test
+    ));
+}
+
+test "a claim of the job's own beside the hook's fails: 997998159's inline claim nests a second slot" {
+    // The job's first step is `id: pool-slot`, but it claims a slot by hand
+    // and its release reads its own lease: beside the runner's hook that is
+    // a second slot, and a window between the two deadlocks.
+    try testing.expectEqual(@as(usize, 2), try slotProblemsOf(
+        \\on:
+        \\  push:
+        \\    branches: [main]
+        \\jobs:
+        \\  test:
+        \\    runs-on: [self-hosted, Linux, X64, crane-server1]
+        \\    steps:
+        \\      - name: Take a server1 build slot (waits out timed windows)
+        \\        id: pool-slot
+        \\        shell: bash
+        \\        run: |
+        \\          name="ci-${GITHUB_RUN_ID}"
+        \\          until mkdir ~/crane-slots/1 2>/dev/null; do sleep 10; done
+        \\          echo "lease=$lease" >> "$GITHUB_OUTPUT"
+        \\      - uses: actions/checkout@v4
+        \\      - name: Give the server1 build slot back
+        \\        if: always()
+        \\        env:
+        \\          LEASE: ${{ steps.pool-slot.outputs.lease }}
+        \\        run: kill "$LEASE"
     ));
 }
 
@@ -235,7 +265,7 @@ test "text inside a run script is not the step's id or condition" {
         \\      - run: |
         \\          echo "id: pool-slot"
         \\          - id: pool-slot
-        \\          echo "if: always() ${{ steps.pool-slot.outputs.lease }}"
+        \\          echo "if: always()"
     ));
 }
 
@@ -264,7 +294,7 @@ test "a definition with a self-hosted job that takes no slot is unsafe on the ru
         \\      - uses: actions/checkout@v4
         \\      - run: zig build test -j2
     ));
-    // ... and as 997998159 defines it.
+    // ... and as it claims now: through the runner's job hook.
     try testing.expect(!try unsafe(
         \\on:
         \\  push:
@@ -275,10 +305,10 @@ test "a definition with a self-hosted job that takes no slot is unsafe on the ru
         \\    steps:
         \\      - name: Take a server1 build slot
         \\        id: pool-slot
-        \\        run: claim
+        \\        run: ~/actions-runner/hooks/crane_release ci-hook started
         \\      - uses: actions/checkout@v4
         \\      - if: always()
-        \\        run: release ${{ steps.pool-slot.outputs.lease }}
+        \\        run: ~/actions-runner/hooks/crane_release ci-hook completed
     ));
     // A workflow on GitHub's runners never reaches this one.
     try testing.expect(!try unsafe(
@@ -299,7 +329,7 @@ test "a definition with a self-hosted job that takes no slot is unsafe on the ru
         \\    runs-on: crane-server1
         \\    steps:
         \\      - id: pool-slot
-        \\        run: claim
+        \\        run: ~/actions-runner/hooks/crane_release ci-hook started
     ));
 }
 
@@ -324,4 +354,23 @@ test "the runs GitHub lists: each run's id, status, commit and workflow file" {
     try testing.expectEqualStrings("Test Suite", runs[1].name);
     try testing.expectEqualStrings("pending", runs[1].status);
     try testing.expectEqual(@as(usize, 0), (try workflows.parseRuns(arena.allocator(), "{\"total_count\":0,\"workflow_runs\":[]}")).len);
+}
+
+test "with the job hook installed, a definition that claims its own slot is unsafe on the runner too (run 46170211407, at 997998159)" {
+    try testing.expect(try unsafe(
+        \\on:
+        \\  push:
+        \\    branches: [main]
+        \\jobs:
+        \\  test:
+        \\    runs-on: [self-hosted, Linux, X64, crane-server1]
+        \\    steps:
+        \\      - id: pool-slot
+        \\        run: |
+        \\          until mkdir ~/crane-slots/1 2>/dev/null; do sleep 10; done
+        \\      - if: always()
+        \\        env:
+        \\          LEASE: ${{ steps.pool-slot.outputs.lease }}
+        \\        run: kill "$LEASE"
+    ));
 }

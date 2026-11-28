@@ -178,3 +178,60 @@ test "claim inside a slot takes none, so a window between the two cannot deadloc
     try testing.expect(!h.exists("crane-slots"));
     pool_slot.release(a, testing.io, h.host, held, &lines);
 }
+
+// The CI runner's job hooks (crane_release ci-hook): every job on the
+// runner holds a slot, whatever its workflow defines - a re-run of an old
+// definition included (main's ruling, 2026-11-28). The holder is the job's
+// Runner.Worker process, so a dead runner's slot is reclaimed like any dead
+// holder's, and the job's own steps see it through the holder's name.
+
+test "a claim on another process's behalf: its pid is the holder, and only a release for that pid gives the slot back" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    var env: std.process.Environ.Map = .init(testing.allocator);
+    defer env.deinit();
+    var lines: Lines = .{};
+    defer lines.text.deinit(testing.allocator);
+    const worker = std.posix.getppid(); // alive: stands in for Runner.Worker
+    const held = try pool_slot.claimAs(a, testing.io, h.host, &env, "ci-46161194646", worker, &lines);
+    try testing.expectEqual(@as(?u32, 1), held.slot);
+    const holder = try h.read("crane-slots/1/holder");
+    try testing.expect(std.mem.startsWith(u8, holder, try std.fmt.allocPrint(a, "{d} ci-46161194646 ", .{worker})));
+    // Found again from its name and holder, as the completed hook finds it.
+    const again = (try pool_slot.heldBy(a, testing.io, h.host, "ci-46161194646", worker)).?;
+    try testing.expectEqual(@as(?u32, 1), again.slot);
+    try testing.expect(again.t1 > 0);
+    try testing.expect(try pool_slot.heldBy(a, testing.io, h.host, "ci-46161194646", worker + 1) == null);
+    pool_slot.release(a, testing.io, h.host, again, &lines);
+    try testing.expect(!h.exists("crane-slots/1"));
+}
+
+test "a job's steps inherit the slot its runner hook holds: a live holder named for the run" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    var env: std.process.Environ.Map = .init(testing.allocator);
+    defer env.deinit();
+    try env.put("GITHUB_RUN_ID", "46170211407");
+    try testing.expect(try pool_slot.inherited(a, testing.io, h.host, &env) == null);
+    try h.write("crane-slots/3/holder", try std.fmt.allocPrint(a, "{d} ci-46170211407 epoch=1\n", .{std.posix.getppid()}));
+    try testing.expectEqualStrings("the CI runner's job hook (slot 3)", (try pool_slot.inherited(a, testing.io, h.host, &env)).?);
+    // Not another run's, and not once its holder is dead.
+    try env.put("GITHUB_RUN_ID", "1");
+    try testing.expect(try pool_slot.inherited(a, testing.io, h.host, &env) == null);
+    try env.put("GITHUB_RUN_ID", "46170211407");
+    try h.write("crane-slots/3/holder", std.fmt.comptimePrint("{d} ci-46170211407 epoch=1\n", .{dead_pid}));
+    try testing.expect(try pool_slot.inherited(a, testing.io, h.host, &env) == null);
+}
+
+test "/proc/<pid>/stat: the command name, parentheses and spaces in it included, and the parent pid" {
+    const w = pool_slot.parseProcStat("2648579 (Runner.Worker) S 2648500 2648579 2648500 0 -1 4194560 21 0 0 0").?;
+    try testing.expectEqualStrings("Runner.Worker", w.comm);
+    try testing.expectEqual(@as(i64, 2648500), w.ppid);
+    const odd = pool_slot.parseProcStat("77 (a b) (c)) R 5 77 5 0").?;
+    try testing.expectEqualStrings("a b) (c)", odd.comm);
+    try testing.expectEqual(@as(i64, 5), odd.ppid);
+    try testing.expect(pool_slot.parseProcStat("garbage") == null);
+    try testing.expect(pool_slot.parseProcStat("1 (x) S") == null);
+}

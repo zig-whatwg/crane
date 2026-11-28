@@ -13,6 +13,7 @@
 //!     crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
 //!     crane_release install-runner [--dry-run]
 //!     crane_release slot-exec --name=<holder> -- <command...>
+//!     crane_release ci-hook started|completed
 //!
 //! Every build this tool runs on a pool host - a target, the package check
 //! - holds a pool build slot on that host first, the way a crane-remote.sh
@@ -22,7 +23,9 @@
 //! crane-remote job, the CI job, `slot-exec`) or a window takes none.
 //! `slot-exec` holds one around another command: the systemd unit and the
 //! macOS host's script build this tool itself under the previous build of
-//! it.
+//! it. `ci-hook` is the CI runner's job hook: every job on the runner holds
+//! a slot, whatever its workflow defines (a re-run of an old definition
+//! included).
 //!
 //! `nightly` (server1, from the systemd timer in tools/release/systemd/):
 //! fetches main into ~/crane-nightly/repo, builds each target where it is
@@ -192,6 +195,7 @@ const usage =
     \\       crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
     \\       crane_release install-runner [--dry-run]
     \\       crane_release slot-exec --name=<holder> -- <command...>
+    \\       crane_release ci-hook started|completed
     \\targets: linux-x86_64, linux-arm64, macos-arm64, macos-x86_64
     \\
 ;
@@ -229,6 +233,7 @@ pub fn main(init: std.process.Init) !u8 {
     };
     const command = args[1];
     if (std.mem.eql(u8, command, "slot-exec")) return slotExec(&c, args[2..]);
+    if (std.mem.eql(u8, command, "ci-hook")) return ciHook(&c, if (args.len > 2) args[2] else "");
     var target_list: ?[]const u8 = null;
     var tag: ?[]const u8 = null;
     var sha: ?[]const u8 = null;
@@ -551,6 +556,99 @@ fn slotExec(c: *Context, args: []const []const u8) !u8 {
     };
 }
 
+/// `ci-hook started|completed`: the GitHub Actions runner's job hooks
+/// (ACTIONS_RUNNER_HOOK_JOB_STARTED / _COMPLETED in ~/actions-runner/.env,
+/// written by install-runner). Every job on the runner holds a pool build
+/// slot for its whole length, whatever its workflow defines: GitHub runs a
+/// workflow as the run's commit defines it, so a re-run of a run queued
+/// before the workflow took a slot would otherwise run unslotted (main's
+/// ruling, 2026-11-28). The holder is the job's Runner.Worker, which lives
+/// exactly as long as the job: a killed runner leaves a dead holder, which
+/// the next claim reclaims. The job's steps find the slot by its holder's
+/// name, `ci-<GITHUB_RUN_ID>` (pool_slot.inherited, and the workflow's own
+/// claim step), and CRANE_POOL_SLOT goes into GITHUB_ENV where the runner
+/// gives the hook one.
+fn ciHook(c: *Context, phase: []const u8) !u8 {
+    const run_id = c.env.get(pool_slot.env_run) orelse {
+        c.log.line("ci-hook: GITHUB_RUN_ID is not set: not a job's hook", .{});
+        return 2;
+    };
+    const name = try pool_slot.ciName(c.arena, run_id);
+    const host: pool_slot.Host = .{ .home = c.paths.home };
+    const worker = try pool_slot.runnerWorkerPid(c.arena, c.io, pool_slot.ownPid()) orelse {
+        c.log.line("ci-hook: no Runner.Worker among this process's ancestors: not run by the runner", .{});
+        return 1;
+    };
+    if (std.mem.eql(u8, phase, "started")) {
+        // Run as the job's first step after the hook: the hook's slot is
+        // this job's already; a second would nest (main, 12:43 PM ET).
+        const slot = if (try pool_slot.liveSlotNamed(c.arena, c.io, host, name)) |n| held: {
+            c.log.line("ci-hook: the runner's job hook holds build slot {d} for {s} already: taking none", .{ n, name });
+            break :held n;
+        } else (try pool_slot.claimAs(c.arena, c.io, host, c.env, name, worker, c.log)).slot orelse return 0;
+        for ([_][]const u8{ "GITHUB_ENV", "GITHUB_OUTPUT" }) |file| if (c.env.get(file)) |path| {
+            const line = if (std.mem.eql(u8, file, "GITHUB_ENV")) try std.fmt.allocPrint(c.arena, "{s}={d}\n", .{ pool_slot.env_slot, slot }) else try std.fmt.allocPrint(c.arena, "slot={d}\n", .{slot});
+            appendFile(c.io, path, line) catch |err| c.log.line("ci-hook: {s}: {t}; the job finds its slot by the holder's name", .{ file, err });
+        };
+        return 0;
+    }
+    if (std.mem.eql(u8, phase, "completed")) {
+        const held = try pool_slot.heldBy(c.arena, c.io, host, name, worker) orelse {
+            c.log.line("ci-hook: {s} holds no build slot here", .{name});
+            return 0;
+        };
+        pool_slot.release(c.arena, c.io, host, held, c.log);
+        return 0;
+    }
+    c.log.line("crane_release: ci-hook started|completed", .{});
+    return 2;
+}
+
+fn appendFile(io: Io, path: []const u8, text: []const u8) !void {
+    var file = try Io.Dir.cwd().createFile(io, path, .{ .truncate = false });
+    defer file.close(io);
+    try file.writePositionalAll(io, text, try file.length(io));
+}
+
+/// The job hooks: this tool's own copy beside them (a later build of the
+/// tool replacing ~/crane-release-assets/tool never changes a hook
+/// mid-job), the two scripts the runner runs, and their names in the
+/// runner's .env (read when run.sh starts).
+fn installHooks(c: *Context, dir: []const u8) !void {
+    const io = c.io;
+    const a = c.arena;
+    const hooks = try std.fs.path.join(a, &.{ dir, "hooks" });
+    const tool = try std.fs.path.join(a, &.{ hooks, "crane_release" });
+    const started = try std.fs.path.join(a, &.{ hooks, "job-started.sh" });
+    const completed = try std.fs.path.join(a, &.{ hooks, "job-completed.sh" });
+    c.log.line("install-runner: job hooks {s} and {s}, running {s}", .{ started, completed, tool });
+    if (c.dry_run) return;
+    try Io.Dir.cwd().createDirPath(io, hooks);
+    const self = try std.process.executablePathAlloc(io, a);
+    try Io.Dir.cwd().copyFile(self, Io.Dir.cwd(), tool, io, .{});
+    for ([_][2][]const u8{ .{ started, "started" }, .{ completed, "completed" } }) |hook| {
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = hook[0], .data = try std.fmt.allocPrint(a,
+            \\#!/bin/bash
+            \\# The runner's job-{s} hook, written by crane_release install-runner
+            \\# (tools/release/main.zig, ci-hook): every job holds a pool build slot.
+            \\exec "{s}" ci-hook {s}
+            \\
+        , .{ hook[1], tool, hook[1] }) });
+    }
+    try c.exec(null, &.{ "chmod", "755", tool, started, completed });
+    // The runner's .env: our two names, the rest as config.sh wrote it.
+    const env_path = try std.fs.path.join(a, &.{ dir, ".env" });
+    const old = Io.Dir.cwd().readFileAlloc(io, env_path, a, .limited(1 << 20)) catch "";
+    var text: std.ArrayList(u8) = .empty;
+    var lines = std.mem.splitScalar(u8, old, '\n');
+    while (lines.next()) |line| {
+        if (line.len == 0 or std.mem.startsWith(u8, line, "ACTIONS_RUNNER_HOOK_JOB_")) continue;
+        try text.print(a, "{s}\n", .{line});
+    }
+    try text.print(a, "ACTIONS_RUNNER_HOOK_JOB_STARTED={s}\nACTIONS_RUNNER_HOOK_JOB_COMPLETED={s}\n", .{ started, completed });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = env_path, .data = text.items });
+}
+
 fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8, short_sha: []const u8, out: []const u8) !void {
     const io = c.io;
     const a = c.arena;
@@ -831,8 +929,10 @@ fn installRunner(c: *Context, repo: []const u8) !void {
         c.log.line("install-runner: {s} (published SHA-256 {s})", .{ url, sha });
         if (!c.dry_run) try downloadAndConfigure(c, dir, tarball, url, sha);
     } else c.log.line("install-runner: {s} is configured already", .{dir});
-    // The runner takes jobs once run.sh starts (the unit below): first, no
-    // queued run whose definition would run here without a pool slot.
+    // The runner takes jobs once run.sh starts (the unit below): first, the
+    // job hooks that give every job a pool slot, and no queued run whose
+    // definition would run here without one.
+    try installHooks(c, dir);
     try cancelUnsafeRuns(c);
     if (c.dry_run) return;
     const dest = try std.fs.path.join(a, &.{ c.paths.home, ".config", "systemd", "user" });
