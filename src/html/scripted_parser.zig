@@ -193,8 +193,10 @@ pub const DocumentParser = struct {
     adapter: DomTreeAdapter,
     script_context: ParserScriptContext,
     base_url: []u8,
-    /// A navigation body's first bytes, kept only while BOM and XML-declaration
-    /// prefix checks are unresolved (`NetworkInput.prefix_checked`).
+    /// A navigation body's first bytes, held undecoded until its encoding is
+    /// decided: while the BOM and XML-declaration prefix checks are
+    /// unresolved (`NetworkInput.prefix_checked`), then while the meta
+    /// charset scan runs (`NetworkInput.meta_done`); released once decoded.
     raw_bytes: std.ArrayListUnmanaged(u8) = .empty,
     /// The response body this navigation parser reads as it arrives, or null
     /// for input given whole (`ParseOptions.body_stream`).
@@ -1019,55 +1021,86 @@ pub const DocumentParser = struct {
     }
 
     /// The byte stream's next `bytes` (`last`: its end), decoded into the
-    /// input stream while the meta charset scan runs in parallel.
+    /// input stream once the encoding is decided.
     ///
-    /// Design & browser evidence (golden rule 2; HTML §13.2.3.2 step 3 &
-    /// §13.2.3.4 step 5):
-    /// - Blink (`third_party/blink/renderer/core/html/parser/text_resource_decoder.cc`
-    ///   `TextResourceDecoder::Decode`, `CheckForBOM`, `CheckForXMLCharset`,
-    ///   `CheckForMetaCharset`; `core/dom/document.cc` `Document::SetEncodingData`):
-    ///   buffers only while BOM (<=3 bytes) or XML declaration (`<?xml...>` /
-    ///   UTF-16 `<?x`) is unresolved. Once resolved, each chunk is scanned by
-    ///   `HTMLMetaCharsetParser` ahead of decoding and immediately decoded and
-    ///   parsed with the active encoding (tentative parent/XML/windows-1252
-    ///   until a meta switches it). A late `<meta charset>` switches the codec
-    ///   on the fly, updates `document.characterSet`, and re-decodes an
-    ///   already-parsed `<title>` if non-ASCII bytes were tentatively decoded
-    ///   as `windows-1252`.
-    /// - WebKit (`Source/WebCore/loader/TextResourceDecoder.cpp` `decode`,
-    ///   `checkForHeadCharset`) buffers all bytes until the meta scan ends;
-    ///   Gecko (`parser/html/nsHtml5StreamParser.cpp` `SniffStreamBytes`,
-    ///   `SwitchDecoderIfAsciiSoFar`, `ProcessLookingForMetaCharset`) buffers
-    ///   speculative tree ops until the meta scan ends and switches in place
-    ///   for ASCII prefixes.
-    /// Following Blink avoids stalling small streamed responses (<1024 B)
-    /// until EOF so early `<title>` and head markup parse immediately.
+    /// HTML 13.2.3.2: a BOM (step 1), the transport layer's encoding (step 4)
+    /// or a UTF-16 XML declaration (the prescan's step 2) decides at once,
+    /// confidence certain. Otherwise the bytes are HELD, undecoded, while the
+    /// meta charset scan (step 5, parser/meta_charset_scan.zig) reads them -
+    /// step 3 lets the user agent wait, and no timer ends the wait - and are
+    /// decoded once, whole, when the scan ends: in the encoding of the meta it
+    /// found (confidence certain), else in the XML declaration's, the
+    /// same-origin parent's (step 6) or the default (step 9), tentative.
+    ///
+    /// Golden rule 2, no newer spec merged, browser majority (ruling of main,
+    /// 12:27 PM ET 2026-11-28): Firefox and Safari hold the bytes, Chrome
+    /// does not.
+    /// - WebKit (ef4af54523, Source/WebCore/loader/TextResourceDecoder.cpp):
+    ///   `checkForHeadCharset` buffers and `decode` returns an empty string
+    ///   until HTMLMetaCharsetParser decides, then decodes the buffer whole.
+    /// - Gecko (firefox 0a8b275f07, parser/html/nsHtml5StreamParser.cpp):
+    ///   `SniffStreamBytes` sends the tree ops to a speculation, no flush
+    ///   timer runs while it speculates (`DoDataAvailable`), and the ops reach
+    ///   the document only at encoding commitment
+    ///   (`ContinueAfterScriptsOrEncodingCommitment`); a meta that disagrees
+    ///   discards the speculation and re-decodes the held bytes
+    ///   (`ProcessLookingForMetaCharset`, `SwitchDecoderIfAsciiSoFar`).
+    /// - Chrome differs: Blink (chromium e256b00939,
+    ///   core/html/parser/text_resource_decoder.cc `TextResourceDecoder::
+    ///   Decode`) scans each chunk, then decodes it at once; a later meta
+    ///   switches the codec for what follows and re-decodes only the title
+    ///   (core/dom/document.cc `Document::SetEncodingData`).
+    /// - Probes (tmp/plans/prescan2-evidence/; Chrome 157, Firefox 161, Safari
+    ///   27): a first chunk's script ran at 6-19 ms in Chrome and at 1506-1542
+    ///   ms - when the rest came, 1.5 s later - in Firefox and Safari (6 s
+    ///   after a 6 s gap); a meta in the window decoded the title, a head
+    ///   attribute and body text and attributes before it in Firefox and
+    ///   Safari, Chrome keeping all but the title in the first encoding; a
+    ///   head that kept arriving held every script until it ended (3.2 s) in
+    ///   Firefox and Safari. wpt.fyi 67903cd58b,
+    ///   html/syntax/speculative-charset/speculative-script.tentative.html:
+    ///   Chrome ran the script before the meta under the first encoding.
+    /// - whatwg/html#6962 and its open PR #7205 specify the same ("without
+    ///   exposing the resulting tree").
+    /// So "change the encoding" (13.2.3.4) never has decoded bytes to undo:
+    /// its steps 5 and 6 (switch on the fly, or navigate again with
+    /// replacement) are unreachable here, and no browser renavigates for a
+    /// meta. A meta only the tree builder sees, after the scan, is ignored
+    /// (tree_builder.zig, stated).
+    ///
+    /// Stated deviation (golden rule 2, single shipper): Firefox also
+    /// tokenizes the held bytes speculatively and starts their fetches under
+    /// the tentative encoding (speculative-script.tentative.html: Firefox 1/1,
+    /// Chrome 0/1, Safari 0/1 at 67903cd58b); Crane, as Safari, starts nothing
+    /// before the scan ends.
     fn receiveBytes(self: *DocumentParser, bytes: []const u8, last: bool) !void {
         const input = &self.network.?;
         var chars: std.ArrayListUnmanaged(u8) = .empty;
         defer chars.deinit(self.allocator);
 
-        var chunk: []const u8 = bytes;
-        var clear_raw = false;
-        defer if (clear_raw) self.raw_bytes.clearAndFree(self.allocator);
+        // Undecided: hold the bytes; `ready` is what is decoded now.
+        const held = !input.prefix_checked or !input.meta_done;
+        if (held) try self.raw_bytes.appendSlice(self.allocator, bytes);
+        var ready: []const u8 = bytes;
+        var to_scan: []const u8 = bytes;
+        var text_start: usize = 0;
 
         if (!input.prefix_checked) {
-            try self.raw_bytes.appendSlice(self.allocator, bytes);
             const prefix = self.raw_bytes.items;
-            // Wait only for BOM (<=3 bytes) and XML declaration (UTF-16 `<?x`
-            // or `<?xml...>`), never for the meta charset scan.
+            // Wait for the BOM (<=3 bytes) and an XML declaration (UTF-16
+            // `<?x` or `<?xml...>`) to be told apart.
             if (!last and encoding_sniffing.mayStartBom(prefix)) return;
             const bom_len = encoding_sniffing.bomLength(prefix);
             if (bom_len == 0 and input.transport == null and !last and encoding_sniffing.mayStartXmlDeclaration(prefix)) {
                 return;
             }
 
-            // HTML §13.2.3.2 initial encoding determination:
+            // HTML 13.2.3.2's initial encoding:
             // Step 1: BOM -> certain (skip XML decl and meta scan).
             // Step 4: transport charset -> certain (skip XML decl and meta scan).
             // Step 5 (UTF-16 XML decl prefix) -> certain (skip meta scan).
             // Otherwise: XML encoding > same-origin non-UTF-16 parent > default
-            // windows-1252, all tentative with the meta scan running in parallel.
+            // windows-1252, all tentative, held while the meta scan runs.
             if (bom_len != 0) {
                 const sniffed = encoding_sniffing.sniff(prefix, .{});
                 input.encoding = sniffed.encoding;
@@ -1092,59 +1125,44 @@ pub const DocumentParser = struct {
 
             input.prefix_checked = true;
             try document_internals.setEncoding(self.document, encoding_sniffing.canonicalName(input.encoding));
-            input.decoder = encoding_sniffing.StreamDecoder.init(input.encoding);
             // Encoding "decode" steps 1-2: a BOM is not part of the text.
-            chunk = prefix[bom_len..];
-            clear_raw = true;
+            text_start = bom_len;
+            to_scan = prefix;
         }
 
-        // Feed the meta charset scanner ahead of decoding this chunk without
-        // blocking on `.need_more` (Blink `TextResourceDecoder::CheckForMetaCharset`).
         if (!input.meta_done) {
             const scanner = input.scanner orelse blk: {
                 const created = try meta_charset_scan.Scanner.create(self.allocator);
                 input.scanner = created;
                 break :blk created;
             };
-            const outcome = try scanner.feed(chunk, last);
-            switch (outcome) {
+            switch (try scanner.feed(to_scan, last)) {
                 .found => |found| {
-                    input.meta_done = true;
-                    input.releaseScanner();
-                    // HTML §13.2.3.4 "change the encoding" (steps 1-5:
-                    // MetaAttributes already mapped UTF-16 -> UTF-8 and
-                    // x-user-defined -> windows-1252; current encoding is
-                    // never UTF-16 here).
+                    // HTML 13.2.3.4 "change the encoding" before any byte is
+                    // decoded (steps 1-3: MetaAttributes already mapped
+                    // UTF-16 to UTF-8 and x-user-defined to windows-1252;
+                    // the encoding in use is never UTF-16 here).
                     if (found != input.encoding) {
-                        const old_encoding = input.encoding;
                         input.encoding = found;
-                        input.decoder = encoding_sniffing.StreamDecoder.init(found);
                         try document_internals.setEncoding(self.document, encoding_sniffing.canonicalName(found));
-                        if (input.decoded_non_ascii and old_encoding == encoding_sniffing.windows_1252) {
-                            self.redecodeTitle(found);
-                        }
                     }
                     input.confidence = .certain;
                 },
-                .none => {
-                    input.meta_done = true;
-                    input.releaseScanner();
-                },
-                .need_more => {},
+                .none => {},
+                // Still undecided: the bytes stay held. (At the end of the
+                // stream the scan always decides.)
+                .need_more => return,
             }
-            if (!input.meta_done and !input.decoded_non_ascii) {
-                for (chunk) |b| {
-                    if (b >= 0x80) {
-                        input.decoded_non_ascii = true;
-                        break;
-                    }
-                }
-            }
+            input.meta_done = true;
+            input.releaseScanner();
         }
 
-        if (input.decoder) |*dec| {
-            try dec.decodeInto(self.allocator, &chars, chunk, last);
-        }
+        // Decided: the held bytes go to the decoder whole, then each chunk
+        // as it comes.
+        if (input.decoder == null) input.decoder = encoding_sniffing.StreamDecoder.init(input.encoding);
+        if (held) ready = self.raw_bytes.items[text_start..];
+        defer if (held) self.raw_bytes.clearAndFree(self.allocator);
+        try input.decoder.?.decodeInto(self.allocator, &chars, ready, last);
         if (last) {
             input.decoder = null;
             input.releaseScanner();
@@ -1158,77 +1176,6 @@ pub const DocumentParser = struct {
         // 13.2.8: "Bytes pushed into the HTML parser's input byte stream must
         // also be pushed into the speculative HTML parser's input byte stream."
         if (self.speculation) |speculation| speculation.append(chars.items);
-    }
-
-    /// Blink `Document::SetEncodingData` (`third_party/blink/renderer/core/dom/
-    /// document.cc:7756-7772`): when a late `<meta charset>` changes tentative
-    /// `windows-1252` after non-ASCII bytes were already parsed into `<title>`,
-    /// reverse the title's text back to its raw bytes and re-decode with
-    /// `new_encoding` so `document.title` and CDP targets show the right text.
-    fn redecodeTitle(self: *DocumentParser, new_encoding: encoding_sniffing.Encoding) void {
-        const title_el = findHtmlTitleElement(self.document) orelse return;
-        // Match Blink's `!ElementTraversal::FirstWithin(*title_element_)`:
-        // skip if script inserted element children inside `<title>`.
-        var single_text_child: ?*runtime.Instance = null;
-        if (dom.instance_bridge.getNodeBase(title_el)) |title_base| {
-            var child = title_base.firstChild();
-            var child_count: usize = 0;
-            while (child) |c| : (child = c.next_sibling) {
-                if (c.node_type == dom.NodeBase.ELEMENT_NODE) return;
-                child_count += 1;
-                if (child_count == 1 and c.node_type == dom.NodeBase.TEXT_NODE) {
-                    single_text_child = dom.instance_bridge.getInstanceTyped(runtime.Instance, c);
-                } else {
-                    single_text_child = null;
-                }
-            }
-        }
-        var content = (interfaces.Node.get_textContent(title_el) catch return) orelse return;
-        defer content.deinit(title_el.ctx.allocator);
-        const text = content.asSlice();
-        if (text.len == 0) return;
-        const raw = (encoding_sniffing.windows1252Reverse(self.allocator, text) catch return) orelse return;
-        defer self.allocator.free(raw);
-        const redecoded = encoding_sniffing.decodeWith(self.allocator, raw, new_encoding) catch return;
-        defer self.allocator.free(redecoded);
-        if (std.mem.eql(u8, text, redecoded)) return;
-        // Update a single Text child in place (DOM replaceData -> children
-        // changed steps -> HTMLTitleElement titleMayHaveChanged) to avoid
-        // detaching/allocating a Text node; fall back to set_textContent for
-        // multi-child titles.
-        if (single_text_child) |text_node| {
-            interfaces.CharacterData.set_data(text_node, runtime.DOMString.initInterned(redecoded)) catch {};
-        } else {
-            interfaces.Node.set_textContent(title_el, runtime.DOMString.initInterned(redecoded)) catch {};
-        }
-    }
-
-    fn nextNodeInTree(node: *dom.NodeBase, root: *dom.NodeBase) ?*dom.NodeBase {
-        if (node.firstChild()) |first| return first;
-        var cur: *dom.NodeBase = node;
-        while (cur != root) {
-            if (cur.next_sibling) |sibling| return sibling;
-            cur = cur.parent_node orelse return null;
-        }
-        return null;
-    }
-
-    fn findHtmlTitleElement(document: *runtime.Instance) ?*runtime.Instance {
-        const root = dom.instance_bridge.getNodeBase(document) orelse return null;
-        const html_ns = "http://www.w3.org/1999/xhtml";
-        var current = nextNodeInTree(root, root);
-        while (current) |node| : (current = nextNodeInTree(node, root)) {
-            if (node.node_type != dom.NodeBase.ELEMENT_NODE) continue;
-            const elem = dom.instance_bridge.getInstanceTyped(runtime.Instance, node) orelse continue;
-            const alloc = elem.ctx.allocator;
-            var local = interfaces.Element.get_localName(elem) catch continue;
-            defer local.deinit(alloc);
-            if (!std.mem.eql(u8, local.asSlice(), "title")) continue;
-            var ns = (interfaces.Element.get_namespaceURI(elem) catch continue) orelse continue;
-            defer ns.deinit(alloc);
-            if (std.mem.eql(u8, ns.asSlice(), html_ns)) return elem;
-        }
-        return null;
     }
 
     /// Stop reading the body: its transfer stops once no reader is left.
@@ -1257,19 +1204,18 @@ const NetworkInput = struct {
     parent: ?encoding_sniffing.Encoding,
     /// A networking task to read the body is queued.
     read_queued: bool = false,
-    /// BOM and XML-declaration prefix checks have concluded: `encoding` and
-    /// `decoder` are active and `raw_bytes` has been released.
+    /// BOM and XML-declaration prefix checks have concluded: `encoding` is
+    /// the initial one.
     prefix_checked: bool = false,
     /// The meta charset scan has finished (found a meta, exhausted its window,
-    /// or was skipped because BOM / transport / UTF-16 XML decl decided).
+    /// or was skipped because BOM / transport / UTF-16 XML decl decided):
+    /// the held bytes have been decoded.
     meta_done: bool = false,
     /// The active character encoding and its HTML §13.2.3.2 confidence.
     encoding: encoding_sniffing.Encoding = encoding_sniffing.default_encoding,
     confidence: encoding_sniffing.Confidence = .tentative,
-    /// Whether any non-ASCII byte (>= 0x80) was decoded while `!meta_done`.
-    decoded_non_ascii: bool = false,
-    /// The decoder of the body's bytes once `prefix_checked`; null before and
-    /// after EOF.
+    /// The decoder of the body's bytes once the encoding is decided; null
+    /// before and after EOF.
     decoder: ?encoding_sniffing.StreamDecoder = null,
     /// The incremental meta charset scanner while `!meta_done`.
     scanner: ?*meta_charset_scan.Scanner = null,
