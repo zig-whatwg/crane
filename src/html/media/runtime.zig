@@ -45,9 +45,9 @@ pub fn hasBrowsingContext(instance: *runtime.Instance) bool {
     const document = documentOf(instance) orelse return false;
     return (interfaces.Document.get_defaultView(document) catch null) != null;
 }
-pub fn queueTask(instance: *runtime.Instance, callback: *const fn (?*anyopaque) void, context: *anyopaque, drop: *const fn (?*anyopaque) void) !void {
+pub fn queueTask(instance: *runtime.Instance, source: runtime.EventLoopTask.Source, callback: *const fn (?*anyopaque) void, context: *anyopaque, drop: *const fn (?*anyopaque) void) !void {
     const loop = instance.ctx.getOptionalEventLoop() orelse return error.NotSupported;
-    var task: runtime.EventLoopTask = .{ .callback = callback, .context = context, .drop = drop, .source = .media_element_event };
+    var task: runtime.EventLoopTask = .{ .callback = callback, .context = context, .drop = drop, .source = source };
     if (globalOf(instance.ctx)) |global| if (std.mem.eql(u8, global.vtable.name, "Window")) {
         task.document = global;
         task.document_generation = runtime.SlabAllocator.generationOf(global);
@@ -246,6 +246,10 @@ pub const Activity = struct {
     run: *const fn (*anyopaque, *Task) void,
     abort: *const fn (*anyopaque) void,
     free: *const fn (*anyopaque) void,
+    /// The task source of a task of kind `kind`: the owner's steps name it
+    /// (a media element's queue media element tasks; a track element's
+    /// queue on the DOM manipulation and networking task sources).
+    source_of: *const fn (kind: u16) runtime.EventLoopTask.Source,
     head: ?*Task = null,
     tail: ?*Task = null,
     microtasks: std.ArrayList(*StableContinuation) = .empty,
@@ -352,7 +356,7 @@ pub const Activity = struct {
         if (self.tail) |tail| tail.next = task else self.head = task;
         self.tail = task;
         self.sync();
-        queueTask(instance, Task.run, task, Task.drop) catch unreachable;
+        queueTask(instance, self.source_of(kind), Task.run, task, Task.drop) catch unreachable;
     }
     /// Load algorithm steps 3–5: immediately settle promises from queued tasks
     /// in their original order - resolving those a task would resolve,

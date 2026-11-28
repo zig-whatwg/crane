@@ -6,6 +6,11 @@ const engine = @import("engine");
 const interfaces = @import("interfaces");
 const dom = @import("dom");
 
+/// A media element's tasks are media element tasks (HTML 4.8.11.1).
+fn mediaSource(_: u16) @import("runtime").EventLoopTask.Source {
+    return .media_element_event;
+}
+
 fn makeWindow(realm: runtime.Context, _: runtime.JSValue, _: ?*anyopaque) ?*runtime.Instance {
     return interfaces.Window.init(testing.allocator, realm) catch null;
 }
@@ -105,7 +110,7 @@ const Record = struct {
     fn init(instance: *runtime.Instance, counts: *Counts) !*Record {
         const self = try testing.allocator.create(Record);
         self.* = .{
-            .activity = .{ .allocator = testing.allocator, .instance = instance, .owner = self, .run = runTask, .abort = abort, .free = free },
+            .activity = .{ .allocator = testing.allocator, .instance = instance, .owner = self, .run = runTask, .abort = abort, .free = free, .source_of = mediaSource },
             .counts = counts,
             .realm = instance.ctx,
         };
@@ -235,6 +240,7 @@ fn failedRegistration(allocator: std.mem.Allocator, node: *runtime.Instance) !vo
         .run = Noop.task,
         .abort = Noop.owner,
         .free = Noop.owner,
+        .source_of = mediaSource,
     };
     defer activity.microtasks.deinit(allocator);
     activity.stable(7, Noop.stable) catch |err| {
