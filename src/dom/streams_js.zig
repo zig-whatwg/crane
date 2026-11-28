@@ -850,6 +850,10 @@ pub const Deferred = struct {
             self.settled.* = false;
             return;
         };
+        // A traced promise goes into its object's slot now, while the
+        // capability still holds it (`traceFrom`): from here on only the
+        // slot does.
+        if (self.traced) |t| keepTraced(t.owner, t.slot, .{ .value = capability.promise, .realm = self.promise.realm });
         engine.releasePromiseCapability(&capability);
     }
 
@@ -858,35 +862,49 @@ pub const Deferred = struct {
         return !self.settled.*;
     }
 
-    /// From now on `owner` keeps the promise, traced in its slot `at`
-    /// (keepTraced), and the Deferred lets go of its own hold: a streams
-    /// object's promise slot - a reader's or a writer's [[closedPromise]], a
-    /// writer's [[readyPromise]] - lives as long as its object, as the
-    /// object's algorithms do, and a promise whose result (a stored error)
-    /// or reactions reach back to the object no longer keeps it from the
-    /// collector. While the promise is pending its capability still holds it
-    /// (realm-tagged: protocol_realms weakens it at the realm's detach).
-    /// `owner` is wrapped already (every streams object is, from its setup:
-    /// traceBoth); one `deinit` ends the slot.
+    /// From now on `owner` keeps the promise, and the Deferred lets go of its
+    /// own hold: a streams object's promise slot - a reader's or a writer's
+    /// [[closedPromise]], a writer's [[readyPromise]] - lives as long as its
+    /// object, as the object's algorithms do, and a promise whose result (a
+    /// stored error) or reactions reach back to the object no longer keeps it
+    /// from the collector. While the promise is pending its capability holds
+    /// it (realm-tagged: protocol_realms weakens it at the realm's detach),
+    /// and it is read from there; it goes into `owner`'s slot `at` - traced
+    /// (keepTraced) - when it settles (`settle`), or now if it has. `owner`
+    /// is wrapped already (every streams object is, from its setup:
+    /// traceBoth).
+    ///
+    /// The slot is never emptied: a later promise of the same slot takes it
+    /// over when it settles, and it goes with the object's wrapper. Setting
+    /// and deleting a private property per promise - a writer's
+    /// [[readyPromise]] is replaced at every change of backpressure - cost a
+    /// pipe ~6% more instructions (lane rc10's cost pair, streams.pipe-
+    /// through-decoder and streams.transform-chain); a pending promise read
+    /// from its capability costs nothing extra.
     pub fn traceFrom(self: *Deferred, owner: *runtime.Instance, at: engine.TracedSlot) void {
         if (self.traced != null) return;
-        keepTraced(owner, at, self.promise);
+        if (self.settled.*) keepTraced(owner, at, self.promise);
         dispose(self.promise);
         self.promise = .{ .value = .undefined, .realm = self.promise.realm };
         self.traced = .{ .owner = owner, .slot = at };
     }
 
     /// The promise, OWNED (dispose it): a second hold for an untraced
-    /// Deferred, a read of the slot for a traced one; null when there is
-    /// none to give (out of memory, or the owner's realm went).
+    /// Deferred; for a traced one, a hold of its capability's promise while
+    /// pending and a read of its object's slot once settled; null when there
+    /// is none to give (out of memory, or the owner's realm went).
     pub fn promiseOf(self: Deferred) ?Value {
-        if (self.traced) |t| return readTraced(.{ .ctx = self.promise.realm }, t.owner, t.slot);
+        if (self.traced) |t| {
+            if (!self.settled.*) return clone(.{ .value = self.capability.promise, .realm = self.promise.realm }) catch null;
+            return readTraced(.{ .ctx = self.promise.realm }, t.owner, t.slot);
+        }
         return clone(self.promise) catch null;
     }
 
     /// Set [[PromiseIsHandled]] to true.
     pub fn markHandled(self: Deferred) void {
         if (self.traced != null) {
+            if (!self.settled.*) return engine.markPromiseAsHandled(self.promise.realm, self.capability.promise);
             const promise = self.promiseOf() orelse return;
             defer dispose(promise);
             engine.markPromiseAsHandled(promise.realm, promise.value);
@@ -904,9 +922,12 @@ pub const Deferred = struct {
         return toReturnOwned(self.promise);
     }
 
+    /// A traced promise's slot is left as it is: the next promise of the
+    /// slot takes it over when it settles, or it goes with its object
+    /// (`traceFrom`).
     pub fn deinit(self: Deferred) void {
         self.deinitResolverOnly();
-        if (self.traced) |t| forgetTraced(t.owner, t.slot) else dispose(self.promise);
+        if (self.traced == null) dispose(self.promise);
     }
 
     /// Release the capability, if the promise is still pending, and the
