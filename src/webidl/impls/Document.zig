@@ -2177,10 +2177,36 @@ pub fn set_designMode(instance: *runtime.Instance, value: runtime.DOMString) any
         internal.design_mode = runtime.DOMString.initInterned("off");
     }
     // Invalid values are ignored per spec
+    const is_on = std.mem.eql(u8, internal.design_mode.asSlice(), "on");
     // A switch makes the document an editing host or not, which
     // :focus-visible (a focused element that takes text input) and
     // :read-write read with no tree mutation: cached styles are stale.
-    if (was_on != std.mem.eql(u8, internal.design_mode.asSlice(), "on")) @import("html").focus.focusVisibleInputsChanged(instance);
+    if (was_on != is_on) @import("html").focus.focusVisibleInputsChanged(instance);
+    if (!was_on and is_on) placeInitialCaret(instance);
+}
+
+/// The caret a document made editable by designMode gets when its selection
+/// has no range. No spec defines one. Integrator ruling (lane blk9,
+/// 2026-11-28 6:44 AM ET, option B): when designMode turns on, as in Gecko,
+/// where HTMLEditor::InitEditorContentAndSelection (editor/libeditor/
+/// HTMLEditSubActionHandler.cpp) runs then and sets up a selection with no
+/// range - Chrome reaches the same result only through when its renderer
+/// learns of frame focus (FrameSelection::FocusedOrActiveStateChanged ->
+/// SetSelectionFromNone), which a page cannot order. The position is where
+/// all three put their initial caret, the start of the body: Blink
+/// FrameSelection::SetSelectionFromNone and WebKit
+/// FrameSelection::setSelectionFromNone collapse to
+/// firstPositionInOrBeforeNode(body), the first HTML body child of the
+/// document element (none without one); Gecko's
+/// MaybeCollapseSelectionAtFirstEditableNode puts it at the first visible
+/// editable character of that body. Collapsing schedules selectionchange
+/// (editing/crashtests/designMode-caret-change.html waits for it).
+fn placeInitialCaret(document: *runtime.Instance) void {
+    const selection = (interfaces.Document.call_getSelection(document) catch return) orelse return;
+    if ((interfaces.Selection.get_rangeCount(selection) catch return) != 0) return;
+    const root = documentElementOf(document) orelse return;
+    const body = firstChildNamed(root, html_namespace, "body") orelse return;
+    interfaces.Selection.call_collapse(selection, body, webidl.Opt(u32).passed(0)) catch |err| log.debug("designMode caret: {}", .{err});
 }
 
 /// Setter for fgColor
