@@ -1098,6 +1098,13 @@ fn runTimerSteps(opaque_data: ?*anyopaque) void {
     data.executing = true;
     defer data.executing = false;
 
+    // Step 8.4 (the timer initialization steps' "6."): record timing info for
+    // timer handler given handler, settings object and repeat (Long
+    // Animation Frames), before the handler runs - for a string handler with
+    // no Function to locate.
+    const timing = dom_mod.script_timing.recordTimingInfoForTimerHandler(data.realm, if (data.handler == .function) data.handler.function else null, data.is_interval);
+    defer dom_mod.script_timing.leave(timing);
+
     switch (data.handler) {
         // Step 8.4: invoke handler given arguments and "report", with callback
         // this value set to thisArg (the WindowProxy).

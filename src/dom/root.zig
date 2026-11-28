@@ -103,6 +103,7 @@ pub const update_the_rendering = @import("update_the_rendering.zig");
 pub const scroll_events = @import("scroll_events.zig");
 /// HTML 8.1.7.3 steps 20–21: Long Animation Frames rendering time and Paint Timing.
 pub const frame_timing = @import("frame_timing.zig");
+pub const script_timing = @import("script_timing.zig");
 /// Web Animations: the timing model, its objects' models, and update animations and send events (lane rendering2).
 pub const animations = @import("animations/root.zig");
 /// SVG animation elements' timing model (SVG Animations 2, SMIL Animation; lane dnd1).

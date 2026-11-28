@@ -31,6 +31,7 @@ const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const platform = @import("platform");
+const engine = @import("engine");
 const same_object = @import("same_object.zig");
 const navigable_container = @import("navigable_container.zig");
 const document_activity = @import("document_activity.zig");
@@ -72,6 +73,134 @@ pub const StyleAndLayoutPeriod = struct {
     end_time_ms: f64,
 };
 
+/// Long Animation Frames §2.2: ScriptInvokerType.
+pub const InvokerType = enum {
+    classic_script,
+    module_script,
+    event_listener,
+    user_callback,
+    resolve_promise,
+    reject_promise,
+
+    /// The IDL enumeration value.
+    pub fn name(self: InvokerType) []const u8 {
+        return switch (self) {
+            .classic_script => "classic-script",
+            .module_script => "module-script",
+            .event_listener => "event-listener",
+            .user_callback => "user-callback",
+            .resolve_promise => "resolve-promise",
+            .reject_promise => "reject-promise",
+        };
+    }
+};
+
+/// Long Animation Frames §3.1: an item of a frame timing info's "style and
+/// layout stack" - the style recalculations, layouts and scripts in
+/// progress, innermost on top.
+pub const StackItem = enum { style, layout, script };
+
+/// The items of a script timing info that say where its script came from
+/// (Long Animation Frames §3.1: invoker name, source url, source function
+/// name, event type, event target element id and src attribute, source
+/// character position, line and column). Strings OWNED by the frame's
+/// allocator; the empty string and -1 are the spec's initial values.
+pub const Attribution = struct {
+    invoker_name: []const u8 = "",
+    source_url: []const u8 = "",
+    source_function_name: []const u8 = "",
+    event_type: []const u8 = "",
+    event_target_element_id: []const u8 = "",
+    event_target_element_src_attribute: []const u8 = "",
+    source_char_position: i64 = -1,
+    source_line: i64 = -1,
+    source_column: i64 = -1,
+
+    pub fn deinit(self: *Attribution, allocator: Allocator) void {
+        inline for (.{ "invoker_name", "source_url", "source_function_name", "event_type", "event_target_element_id", "event_target_element_src_attribute" }) |field| {
+            const text = @field(self, field);
+            if (text.len > 0) allocator.free(text);
+        }
+        self.* = .{};
+    }
+
+    /// A copy of `text` for one of the string items: "" stays unallocated.
+    pub fn dupe(allocator: Allocator, text: []const u8) Allocator.Error![]const u8 {
+        if (text.len == 0) return "";
+        return allocator.dupe(u8, text);
+    }
+};
+
+/// Long Animation Frames §3.1: "script timing info", as a frame keeps it.
+/// Times are unsafe monotonic ns (0: the spec's initial 0); durations ms.
+pub const ScriptTimingInfo = struct {
+    invoker_type: InvokerType,
+    start_ns: i64,
+    end_ns: i64 = 0,
+    execution_start_ns: i64,
+    pause_duration_ms: f64 = 0,
+    forced_style_duration_ms: f64 = 0,
+    forced_layout_duration_ms: f64 = 0,
+    /// "window": a WeakRef to the Window of the entry point's settings
+    /// object - a link the slab's generation checks.
+    window: ?same_object.Link = null,
+    attribution: Attribution = .{},
+    /// The window attribution "queue a long animation frame entry" step 4.2
+    /// gave the script's entry, against the entry's relevant global: taken
+    /// when the entry is queued.
+    window_attribution: WindowAttribution = .other,
+
+    pub fn deinit(self: *ScriptTimingInfo, allocator: Allocator) void {
+        self.attribution.deinit(allocator);
+    }
+};
+
+/// What an entry point was given for its "steps" (Long Animation Frames
+/// §3.2.2), kept raw: the attribution they compute - nodeName, id, src, a
+/// callback's source location - is taken only for a script that ends up
+/// listed (over 5 ms), when it finishes, or when the entry point's
+/// invocation returns with it still pending (`script_timing.leave`).
+/// BORROWED for that invocation, which every one of these has: the host
+/// makes the call itself. (A user callback reaches the host through the
+/// engine's hook, which has no end: its attribution is taken at once, and
+/// nothing of it is kept here.) Blink allocates a ScriptTimingInfo only for
+/// a long script and names it in Did()
+/// (third_party/blink/renderer/core/frame/animation_frame_timing_monitor.cc).
+pub const Inputs = union(enum) {
+    /// The attribution is taken already.
+    none,
+    /// A promise resolver: the promise's "invoker name when created" and the
+    /// rest when created are their defaults (the integrator's ruling R1).
+    promise,
+    /// "Set source url for script block" given the script's exposed source
+    /// URL (null for none) and its muted errors.
+    script_block: struct { url: ?[]const u8, muted: bool },
+    /// "Record timing info for user callback": the callback type's
+    /// identifier (static) and F - taken as the entry point is made
+    /// (`script_timing.createScriptEntryPoint`), never kept.
+    callback: struct { identifier: []const u8, function: runtime.JSValue, realm: runtime.Context },
+    /// "Record timing info for timer handler": repeat, and the handler when
+    /// it is a Function.
+    timer: struct { repeat: bool, function: ?runtime.JSValue, realm: runtime.Context },
+    /// "Record timing info for event listener": the event, its
+    /// currentTarget, and the listener's callback.
+    event_listener: struct { event: *Instance, target: *Instance, callback: runtime.JSValue, realm: runtime.Context },
+};
+
+/// A frame timing info's "pending script": its script timing info, and the
+/// inputs its attribution is taken from.
+pub const PendingScript = struct {
+    info: ScriptTimingInfo,
+    inputs: Inputs,
+    /// Bumped per pending script of the root: what a `script_timing.Entered`
+    /// names, so a leave finds its own entry point's script and no later one.
+    serial: u32 = 0,
+
+    fn release(self: *PendingScript, allocator: Allocator) void {
+        self.info.deinit(allocator);
+    }
+};
+
 /// Long Animation Frames §3.1: `frame timing info` struct.
 pub const FrameTimingInfo = struct {
     /// Unsafe monotonic timestamps (ns).
@@ -92,12 +221,43 @@ pub const FrameTimingInfo = struct {
     /// a reader needs it (`taskDurationMs`) - not per task, where nothing
     /// reads it.
     task_durations: std.ArrayListUnmanaged(TaskSpan) = .empty,
+    /// "First ui event timestamp": a moment on the monotonic clock, ms (the
+    /// event's settings' time origin plus its timeStamp); null for none.
+    first_ui_event_timestamp_ms: ?f64 = null,
+    /// "Style and layout stack".
+    style_and_layout_stack: std.ArrayListUnmanaged(StackItem) = .empty,
+    /// "Style and layout stack change time", kept unsafe (ns) and coarsened
+    /// where a duration is taken from it: coarsening floors onto a fixed
+    /// grid (hr_time/coarsen.zig), so the coarsened times are the spec's.
+    style_and_layout_stack_change_ns: i64 = 0,
+    /// "Scripts": the script timing infos over 5 ms, in the order they ended.
+    scripts: std.ArrayListUnmanaged(ScriptTimingInfo) = .empty,
+    /// "Pending script".
+    pending_script: ?PendingScript = null,
+    /// "Script initiated".
+    script_initiated: bool = false,
+    /// The root's rendering update is running (the rendering task's start
+    /// to "mark paint timing"): Blink's State::kRenderingFrame
+    /// (animation_frame_timing_monitor.cc), the phase in which a promise
+    /// resolver opens no script entry point (dom.script_timing).
+    in_rendering_update: bool = false,
 
     pub const TaskSpan = struct { start_ns: i64, end_ns: i64 };
 
     pub fn deinit(self: *FrameTimingInfo, allocator: Allocator) void {
         self.periods.deinit(allocator);
         self.task_durations.deinit(allocator);
+        self.style_and_layout_stack.deinit(allocator);
+        self.clearScripts(allocator);
+        self.scripts.deinit(allocator);
+    }
+
+    /// The scripts and pending script freed; the lists keep their capacity.
+    pub fn clearScripts(self: *FrameTimingInfo, allocator: Allocator) void {
+        for (self.scripts.items) |*script| script.deinit(allocator);
+        self.scripts.clearRetainingCapacity();
+        if (self.pending_script) |*pending| pending.release(allocator);
+        self.pending_script = null;
     }
 
     /// §3.2.1 steps 4-6 for task `i`: the duration between the relative high
@@ -120,11 +280,26 @@ pub const CompletedFrame = struct {
     style_duration_ms: f64,
     layout_duration_ms: f64,
     paint: PaintTimingInfo,
+    /// The frame's "first ui event timestamp" (a monotonic moment, ms).
+    first_ui_event_timestamp_ms: ?f64 = null,
+    /// The blockingDuration getter's result for the document's global
+    /// (Long Animation Frames §2.1), taken when the frame was queued: a pure
+    /// function of the frame, its paint timing info and the global's time
+    /// origin, which do not change after.
+    blocking_duration_ms: f64 = 0,
+    /// The frame's scripts, OWNED by the record (the frame's allocator).
+    scripts: []ScriptTimingInfo = &.{},
+
+    pub fn deinit(self: *CompletedFrame, allocator: Allocator) void {
+        for (self.scripts) |*script| script.deinit(allocator);
+        if (self.scripts.len > 0) allocator.free(self.scripts);
+        self.scripts = &.{};
+    }
 };
 
 /// A root's frame timing slot. The root's "current frame timing info" is
 /// `info` while `live`, null otherwise: the slot outlives a frame, so a root
-/// whose frames each end with their task (§3.2.1 step 7: a timer batch with
+/// whose frames each end with their task (§3.2.1 step 8: a timer batch with
 /// no rendering update coming) reuses one entry and its lists' capacity
 /// rather than allocating and freeing them per task (lane loop1's cost pair:
 /// timers.set-timeout-batch read 1.21x instructions with an entry per frame).
@@ -141,17 +316,25 @@ const ActiveEntry = struct {
 
     /// §3.2.1 record task start time step 4: a new frame timing info whose
     /// start time is `start_ns`. The lists keep their capacity.
-    fn begin(self: *ActiveEntry, start_ns: i64) void {
+    fn begin(self: *ActiveEntry, allocator: Allocator, start_ns: i64) void {
         var periods = self.info.periods;
         var task_durations = self.info.task_durations;
+        var stack = self.info.style_and_layout_stack;
         periods.clearRetainingCapacity();
         task_durations.clearRetainingCapacity();
+        stack.clearRetainingCapacity();
+        // What a frame that ended unreported kept (its scripts, a pending
+        // script the frame's end dropped) goes now.
+        self.info.clearScripts(allocator);
+        const scripts = self.info.scripts;
         self.info = .{
             .start_time_ns = start_ns,
             .current_task_start_time_ns = start_ns,
             .cross_origin_isolated = self.cross_origin_isolated,
             .periods = periods,
             .task_durations = task_durations,
+            .style_and_layout_stack = stack,
+            .scripts = scripts,
         };
         self.live = true;
     }
@@ -167,6 +350,8 @@ pub const State = struct {
     /// recording cannot grow unbounded before LoAF PerformanceTimeline
     /// integration consumes it.
     completed: std.ArrayListUnmanaged(CompletedFrame) = .empty,
+    /// The last pending script's serial (`nextScriptSerial`).
+    script_serial: u32 = 0,
 
     const max_completed: usize = 64;
 
@@ -177,6 +362,7 @@ pub const State = struct {
     pub fn deinit(self: *State) void {
         for (self.active.items) |*entry| entry.info.deinit(self.allocator);
         self.active.deinit(self.allocator);
+        for (self.completed.items) |*frame| frame.deinit(self.allocator);
         self.completed.deinit(self.allocator);
     }
 
@@ -214,9 +400,11 @@ pub const State = struct {
 
     fn pushCompleted(self: *State, entry: CompletedFrame) void {
         if (self.completed.items.len >= max_completed) {
-            _ = self.completed.orderedRemove(0);
+            var oldest = self.completed.orderedRemove(0);
+            oldest.deinit(self.allocator);
         }
-        self.completed.append(self.allocator, entry) catch {};
+        var kept = entry;
+        self.completed.append(self.allocator, kept) catch kept.deinit(self.allocator);
     }
 };
 
@@ -301,7 +489,7 @@ pub fn recordTaskStartTime(document: *Instance, unsafe_task_start_ns: i64) void 
         break :blk state.active.items.len - 1;
     };
     const entry = &state.active.items[idx];
-    if (!entry.live) entry.begin(unsafe_task_start_ns);
+    if (!entry.live) entry.begin(state.allocator, unsafe_task_start_ns);
     // 5. Set its current task start time to unsafeTaskStartTime.
     entry.info.current_task_start_time_ns = unsafe_task_start_ns;
 }
@@ -326,13 +514,15 @@ pub fn recordTaskEndTime(document: *Instance, unsafe_task_end_ns: i64, rendering
     // its start and end given document's relevant global: kept as the two
     // moments, measured when read (FrameTimingInfo.taskDurationMs).
     info.task_durations.append(state.allocator, .{ .start_ns = info.current_task_start_time_ns, .end_ns = unsafe_task_end_ns }) catch {};
-    // 7. No visible effect from updating the rendering: the frame ends here.
+    // 7. Set timingInfo's script initiated to false.
+    info.script_initiated = false;
+    // 8. No visible effect from updating the rendering: the frame ends here.
     if (rendering_expected) return;
-    // 7.1-7.2. Root's current frame timing info is set to null; its end time
+    // 8.1-8.2. Root's current frame timing info is set to null; its end time
     // is unsafeTaskEndTime.
     info.end_time_ns = unsafe_task_end_ns;
     state.endFrame(idx);
-    // 7.3-7.4. The frame is long when the duration between the relative high
+    // 8.3-8.4. The frame is long when the duration between the relative high
     // resolution times of its start and safeTaskEndTime is 50 ms or more.
     // Coarsening floors each moment onto a grid of 125 us at most
     // (src/hr_time/coarsen.zig DEFAULT_RESOLUTION_NS), so a raw span under
@@ -382,6 +572,20 @@ pub fn clearCurrentFrameTimingInfo(document: *Instance) void {
 pub fn hasActiveFrameTimingInfo(document: *Instance) bool {
     const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return false;
     return state.findActiveIndex(document) != null;
+}
+
+/// Read-only: `document`'s relevant frame timing info's script initiated,
+/// or null when it has none.
+pub fn scriptInitiated(document: *Instance) ?bool {
+    const found = relevantFrameTimingInfo(document) orelse return null;
+    return found.info().script_initiated;
+}
+
+/// Test only: set `document`'s relevant frame timing info's script
+/// initiated, as an entry point that started its pseudo-task does.
+pub fn setScriptInitiatedForTest(document: *Instance, value: bool) void {
+    const found = relevantFrameTimingInfo(document) orelse return;
+    found.info().script_initiated = value;
 }
 
 /// Read-only: the completed frames recorded on `document`'s BrowserScope.
@@ -498,8 +702,34 @@ pub fn markPaintTiming(document: *Instance, frame: update_the_rendering.Frame) v
 /// in `document`'s performance timeline once `PerformanceLongAnimationFrameTiming`
 /// and `PerformanceScriptTiming` are enabled in V8 bindings and
 /// `"long-animation-frame"` is added to `PerformanceObserver.supportedEntryTypes`.
-fn queueLongAnimationFrameEntry(state: *State, document: *Instance, info: *const FrameTimingInfo, paint: PaintTimingInfo) void {
-    state.pushCompleted(.{
+fn queueLongAnimationFrameEntry(state: *State, document: *Instance, info: *FrameTimingInfo, paint: PaintTimingInfo) void {
+    // 1. Assert: timingInfo's style and layout stack is empty - no style
+    //    recalculation, layout or script is in progress. It holds by the
+    //    order of the callers: a frame ends at a task's end, after the task's
+    //    microtask checkpoint finished its pending script (event_loop.zig
+    //    runTask: the task, `after` - the checkpoint - then record task end
+    //    time), at a pseudo-task's end, after "finish the pending script"
+    //    popped its script (dom.script_timing), or at the rendering update's
+    //    steps 20-21, after the checkpoint that follows the animation frame
+    //    callbacks and the style step's matched end (browser/rendering.zig).
+    std.debug.assert(info.style_and_layout_stack.items.len == 0);
+    // The frame's scripts go with its record (the list starts empty for the
+    // root's next frame).
+    const scripts: []ScriptTimingInfo = info.scripts.toOwnedSlice(state.allocator) catch blk: {
+        for (info.scripts.items) |*script| script.deinit(state.allocator);
+        info.scripts.clearRetainingCapacity();
+        break :blk @constCast(@as([]const ScriptTimingInfo, &.{}));
+    };
+    // 2. Let entryWindow be document's relevant global object.
+    // 3-4. For each scriptInfo of timingInfo's scripts: 1. scriptWindow is
+    //      its window, dereferenced; 2. its entry's window attribution is
+    //      the first matching statement's (the entries themselves are made
+    //      when script first reads `scripts`: each is a pure function of its
+    //      script timing info and this attribution).
+    if (performance_timeline.globalOf(document.ctx)) |entry_window| {
+        for (scripts) |*script| script.window_attribution = windowAttribution(entry_window, script.window);
+    }
+    const frame: CompletedFrame = .{
         .document = same_object.Link.to(document),
         .start_time_ns = info.start_time_ns,
         .update_the_rendering_start_time_ns = info.update_the_rendering_start_time_ns,
@@ -508,7 +738,205 @@ fn queueLongAnimationFrameEntry(state: *State, document: *Instance, info: *const
         .style_duration_ms = info.style_duration_ms,
         .layout_duration_ms = info.layout_duration_ms,
         .paint = paint,
-    });
+        .first_ui_event_timestamp_ms = info.first_ui_event_timestamp_ms,
+        .blocking_duration_ms = blockingDurationMs(document.ctx, info, paint),
+        .scripts = scripts,
+    };
+    // 2. Queue a new PerformanceLongAnimationFrameTiming in document's
+    //    relevant realm, whose timing info is timingInfo and whose paint
+    //    timing info is paintTimingInfo (the entry copies what it reads).
+    queueTimelineEntry(document, &frame);
+    state.pushCompleted(frame);
+}
+
+/// "Queue a PerformanceEntry" (Performance Timeline 5.1) a new long
+/// animation frame entry of `frame` on `document`'s relevant global's
+/// timeline. Nothing for a global with no Performance, or before the entry
+/// type's owner installed its constructor (an engine-less test).
+fn queueTimelineEntry(document: *Instance, frame: *const CompletedFrame) void {
+    const realm = document.ctx;
+    if (!realm.hasEngine()) return;
+    const timeline = performance_timeline.timelineOf(realm) orelse return;
+    const entry = performance_timeline.createLongAnimationFrame(realm, frame) catch return;
+    const generation = runtime.SlabAllocator.generationOf(entry);
+    // An entry no buffer and no observer kept is the caller's to free.
+    defer entry.releaseIfUnwrapped(generation);
+    performance_timeline.queueEntry(timeline, entry) catch {};
+}
+
+/// Long Animation Frames §2.1, the blockingDuration getter, for a frame
+/// whose entry's relevant global is `realm`'s.
+fn blockingDurationMs(realm: runtime.Context, info: *const FrameTimingInfo, paint: PaintTimingInfo) f64 {
+    // 1. sortedTaskDurations: only its first (longest) item is changed
+    //    below, and the sum of steps 3-5 does not depend on the order, so
+    //    the longest is found rather than the list sorted.
+    var longest: ?usize = null;
+    for (0..info.task_durations.items.len) |i| {
+        if (longest == null or info.taskDurationMs(realm, i) > info.taskDurationMs(realm, longest.?)) longest = i;
+    }
+    // 2. If the update the rendering start time is not zero: 1. renderEndTime
+    //    is paintTime when not 0, else the relative end time; 2. renderDuration
+    //    the duration from renderStart; 3. appended if there is no task,
+    //    4. else added to the longest.
+    var render_ms: f64 = 0;
+    const rendered = info.update_the_rendering_start_time_ns != 0;
+    if (rendered) {
+        const render_end = if (paint.rendering_update_end_time != 0) paint.rendering_update_end_time else relativeMs(realm, info.end_time_ns);
+        render_ms = @max(0.0, render_end - relativeMs(realm, info.update_the_rendering_start_time_ns));
+    }
+    // 3-5. The sum of each duration over 50, less 50.
+    var total: f64 = 0;
+    if (rendered and longest == null and render_ms > long_frame_threshold_ms) total += render_ms - long_frame_threshold_ms;
+    for (0..info.task_durations.items.len) |i| {
+        var duration = info.taskDurationMs(realm, i);
+        if (rendered and longest == i) duration += render_ms;
+        if (duration > long_frame_threshold_ms) total += duration - long_frame_threshold_ms;
+    }
+    return total;
+}
+
+/// A root's slot, as `relevantFrameTimingInfo` finds it: valid until the
+/// state's slot list changes (a new root's first task, a dead root pruned) -
+/// never kept across script.
+pub const Relevant = struct {
+    state: *State,
+    index: usize,
+    root: *Instance,
+
+    pub fn info(self: Relevant) *FrameTimingInfo {
+        return &self.state.active.items[self.index].info;
+    }
+};
+
+/// Long Animation Frames §3.2.1: `document`'s "relevant frame timing info" -
+/// its nearest same-origin root's current frame timing info - or null.
+pub fn relevantFrameTimingInfo(document: *Instance) ?Relevant {
+    const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return null;
+    if (state.active.items.len == 0) return null;
+    const root = nearestSameOriginRoot(document);
+    const index = state.findActiveIndex(root) orelse return null;
+    return .{ .state = state, .index = index, .root = root };
+}
+
+/// The current frame timing info of `root` (a nearest same-origin root, as
+/// a link), or null - for a root found before script ran.
+pub fn currentFrameTimingInfoOf(root: same_object.Link) ?Relevant {
+    if (!root.isLive()) return null;
+    const state = runtime.BrowserScope.ofInstance(root.instance).existing(State) orelse return null;
+    const index = state.findActiveIndex(root.instance) orelse return null;
+    return .{ .state = state, .index = index, .root = root.instance };
+}
+
+/// Long Animation Frames §2.2: ScriptWindowAttribution.
+pub const WindowAttribution = enum {
+    self,
+    descendant,
+    ancestor,
+    same_page,
+    other,
+
+    /// The IDL enumeration value.
+    pub fn name(self: WindowAttribution) []const u8 {
+        return switch (self) {
+            .self => "self",
+            .descendant => "descendant",
+            .ancestor => "ancestor",
+            .same_page => "same-page",
+            .other => "other",
+        };
+    }
+};
+
+/// The Window whose document contains `window`'s navigable container, or
+/// null for a top-level window's.
+fn parentWindowOf(window: *Instance) ?*Instance {
+    const container = navigable_container.of(window) orelse return null;
+    const parent_document = (interfaces.Node.get_ownerDocument(container) catch null) orelse return null;
+    return interfaces.Document.get_defaultView(parent_document) catch null;
+}
+
+/// Whether `ancestor`'s navigable is among `window`'s ancestor navigables.
+fn isAncestorWindow(ancestor: *Instance, window: *Instance) bool {
+    var current = parentWindowOf(window);
+    var depth: usize = 0;
+    while (current) |w| : (depth += 1) {
+        if (w == ancestor) return true;
+        if (depth >= 64) return false;
+        current = parentWindowOf(w);
+    }
+    return false;
+}
+
+fn topWindowOf(window: *Instance) *Instance {
+    var current = window;
+    var depth: usize = 0;
+    while (parentWindowOf(current)) |parent| : (depth += 1) {
+        if (depth >= 64) break;
+        current = parent;
+    }
+    return current;
+}
+
+/// Whether `window` (live) has an associated Document that is fully active.
+pub fn windowFullyActive(window: same_object.Link) bool {
+    if (!window.isLive()) return false;
+    const document = (interfaces.Window.get_document(window.instance) catch null) orelse return false;
+    return document_activity.fullyActive(document, runtime.SlabAllocator.generationOf(document));
+}
+
+/// Long Animation Frames §2.1, the scripts getter's step 3.2: a script
+/// entry's window attribution, for `entry_window` (the long animation frame
+/// entry's relevant global) and the script timing info's window.
+pub fn windowAttribution(entry_window: *Instance, script_window: ?same_object.Link) WindowAttribution {
+    // scriptWindow is undefined, or its associated Document is not fully
+    // active: "other".
+    const link = script_window orelse return .other;
+    if (!windowFullyActive(link)) return .other;
+    const window = link.instance;
+    // scriptWindow is entryWindow: "self".
+    if (window == entry_window) return .self;
+    // entryWindow's ancestor navigables contain scriptWindow's: "ancestor".
+    if (isAncestorWindow(window, entry_window)) return .ancestor;
+    // scriptWindow's ancestor navigables contain entryWindow's: "descendant".
+    if (isAncestorWindow(entry_window, window)) return .descendant;
+    // The same top-level traversable: "same-page".
+    if (topWindowOf(entry_window) == topWindowOf(window)) return .same_page;
+    return .other;
+}
+
+/// The rendering task began for `document` (browser/rendering.zig, after
+/// "record task start time" for it): its relevant frame timing info enters
+/// its update-the-rendering phase.
+pub fn beginRenderingUpdate(document: *Instance) void {
+    const found = relevantFrameTimingInfo(document) orelse return;
+    found.info().in_rendering_update = true;
+}
+
+/// The rendering task's steps ended for `document`: its frame timing info,
+/// if one is still current (steps 20-21 end a frame), leaves the phase.
+pub fn endRenderingUpdate(document: *Instance) void {
+    const found = relevantFrameTimingInfo(document) orelse return;
+    found.info().in_rendering_update = false;
+}
+
+/// A new serial for a pending script of `state`'s Browser.
+pub fn nextScriptSerial(state: *State) u32 {
+    state.script_serial +%= 1;
+    return state.script_serial;
+}
+
+/// Long Animation Frames §3.2.1 "record task end time" for a task that a
+/// script entry point or an event firing started (§3.2.1 "start recording
+/// task time if needed"): the user agent's belief about the rendering is its
+/// event loop's (update_the_rendering.renderingExpected).
+pub fn recordPseudoTaskEndTime(document: *Instance, unsafe_task_end_ns: i64) void {
+    recordTaskEndTime(document, unsafe_task_end_ns, update_the_rendering.renderingExpected(document));
+}
+
+/// `realm`'s relative high resolution coarse time of the moment `moment_ns`
+/// (unsafe, monotonic ns); the unsafe ms where the realm has no Performance.
+pub fn relativeTimeMs(realm: runtime.Context, moment_ns: i64) f64 {
+    return relativeMs(realm, moment_ns);
 }
 
 fn isVisibleAndFullyActive(document: *Instance) bool {

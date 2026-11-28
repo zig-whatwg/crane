@@ -494,7 +494,17 @@ pub const loop_hooks: update_the_rendering.Loop = .{
     .request_frame = requestFrame,
     .animation_registry = animationRegistryOf,
     .latest_refresh = latestRefreshOf,
+    .rendering_expected = renderingExpectedOf,
 };
+
+/// Whether `document`'s event loop has a frame armed or its rendering task
+/// queued (update_the_rendering's Loop.rendering_expected): what the window
+/// event loop's own task end tells Long Animation Frames (event_loop.zig
+/// runTask, frameArmed).
+fn renderingExpectedOf(document: *runtime.Instance) bool {
+    const loop = EventLoop.of(document.ctx) orelse return false;
+    return loop.renderingArmed();
+}
 
 /// The animations of `realm`'s event loop (update_the_rendering's Loop).
 fn animationRegistryOf(realm: runtime.Context) ?*dom_mod.animations.Registry {
@@ -748,7 +758,18 @@ fn updateTheRendering(frames: *Frames) void {
     // rendering start time. One task serves the tab's documents here.
     const task_start: i64 = @intCast(platform.monotonicNow().ns);
     for (documents.items) |document| {
-        if (document.current()) dom_mod.frame_timing.recordTaskStartTime(document.document, task_start);
+        if (!document.current()) continue;
+        dom_mod.frame_timing.recordTaskStartTime(document.document, task_start);
+        // Its frame is in its update-the-rendering phase until step 21: a
+        // promise resolved there opens no script entry point (Chrome's
+        // single-shipper behaviour - dom.script_timing
+        // recordTimingInfoForPromiseResolver).
+        dom_mod.frame_timing.beginRenderingUpdate(document.document);
+    }
+    defer {
+        for (documents.items) |document| {
+            if (document.current()) dom_mod.frame_timing.endRenderingUpdate(document.document);
+        }
     }
 
     // Step 1: frameTimestamp.

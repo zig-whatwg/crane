@@ -1495,12 +1495,12 @@ fn runClassicScript(script_element: *runtime.Instance, document: *runtime.Instan
     // An inline script's text is embedded in its document: what it reports,
     // it reports at its document lines. An external one is its own resource.
     const text: engine.ScriptSource = if (from_external) .{ .utf8 = source } else .{ .embedded = .{ .utf8 = source, .start = script.start } };
-    runClassicScriptSource(script_element, document, text, url, script.base_url, script.muted_errors, script.credentials_mode);
+    runClassicScriptSource(script_element, document, text, url, script.base_url, if (from_external) url else null, script.muted_errors, script.credentials_mode);
 }
 
 /// `runClassicScriptSource` for text that is a resource of its own.
-fn runClassicScriptText(element: *runtime.Instance, document: *runtime.Instance, source: []const u8, url: []const u8, base_url: []const u8, muted: bool, credentials_mode: fetch.internal.CredentialsMode) void {
-    runClassicScriptSource(element, document, .{ .utf8 = source }, url, base_url, muted, credentials_mode);
+fn runClassicScriptText(element: *runtime.Instance, document: *runtime.Instance, source: []const u8, url: []const u8, base_url: []const u8, original_source_url: ?[]const u8, muted: bool, credentials_mode: fetch.internal.CredentialsMode) void {
+    runClassicScriptSource(element, document, .{ .utf8 = source }, url, base_url, original_source_url, muted, credentials_mode);
 }
 
 /// "Create a classic script" from `source` with `base_url`, and "run a classic
@@ -1510,10 +1510,13 @@ fn runClassicScriptText(element: *runtime.Instance, document: *runtime.Instance,
 /// parse error or a thrown exception through `reportClassicScriptError`, and
 /// cleans up after running script - the microtask checkpoint, when the
 /// JavaScript execution context stack is then empty. `url` is the script's
-/// resource name, the filename of what it throws.
+/// resource name, the filename of what it throws. `original_source_url` is
+/// Long Animation Frames' "original source URL" of the script: the URL an
+/// external script was requested from, before any redirect; null for an
+/// inline one.
 ///
 /// Spec: https://html.spec.whatwg.org/multipage/webappapis.html#run-a-classic-script
-fn runClassicScriptSource(element: *runtime.Instance, document: *runtime.Instance, source: engine.ScriptSource, url: []const u8, base_url: []const u8, muted: bool, credentials_mode: fetch.internal.CredentialsMode) void {
+fn runClassicScriptSource(element: *runtime.Instance, document: *runtime.Instance, source: engine.ScriptSource, url: []const u8, base_url: []const u8, original_source_url: ?[]const u8, muted: bool, credentials_mode: fetch.internal.CredentialsMode) void {
     // Create-a-classic-script's settings object: the node document's
     // relevant settings object, whose realm is the document's own.
     const realm = document.ctx;
@@ -1526,7 +1529,17 @@ fn runClassicScriptSource(element: *runtime.Instance, document: *runtime.Instanc
     const import_base_url = if (muted) "about:blank" else base_url;
     const host_defined: ?*anyopaque = if (classicScriptRecord(document, import_base_url, element, credentials_mode)) |record| &record.script else null;
     var host = ClassicScriptReport{ .realm = realm, .muted = muted };
-    engine.runClassicScriptWithOptions(realm, source, url, .{ .host_defined = host_defined, .muted_errors = muted }, .{
+    // "Create a classic script" step 9: Long Animation Frames "record classic
+    // script creation time" given the script and its original source URL -
+    // its exposed source URL is that, or its base URL for an inline script.
+    // The engine's operation is the script's creation (ParseScript) and its
+    // run, so creation is recorded right before it, and "run a classic
+    // script" step 3 - record classic script execution start time - between
+    // the two (ClassicScriptOptions.evaluation_starting).
+    const created = dom.script_timing.recordClassicScriptCreationTime(realm, original_source_url orelse base_url, muted);
+    defer dom.script_timing.leave(created);
+    var execution_start = ClassicExecutionStart{ .created = created, .muted = muted };
+    engine.runClassicScriptWithOptions(realm, source, url, .{ .host_defined = host_defined, .muted_errors = muted, .evaluation_starting = .{ .steps = ClassicExecutionStart.steps, .data = &execution_start } }, .{
         .report = reportClassicScriptError,
         .host = &host,
     }) catch |err| switch (err) {
@@ -1535,6 +1548,18 @@ fn runClassicScriptSource(element: *runtime.Instance, document: *runtime.Instanc
         else => log.debug("classic script not run: {}", .{err}),
     };
 }
+
+/// "Run a classic script" step 3, the engine's evaluation_starting: Long
+/// Animation Frames "record classic script execution start time".
+const ClassicExecutionStart = struct {
+    created: ?dom.script_timing.Entered,
+    muted: bool,
+
+    fn steps(data: ?*anyopaque) void {
+        const self: *const ClassicExecutionStart = @ptrCast(@alignCast(data orelse return));
+        dom.script_timing.recordClassicScriptExecutionStartTime(self.created, self.muted);
+    }
+};
 
 /// Who "run a classic script" step 8.3 reports to, and how: the global of the
 /// realm the script ran in - its settings object's - with the script's muted
@@ -1902,7 +1927,7 @@ fn prepareSvgScriptElement(allocator: std.mem.Allocator, element: *runtime.Insta
         if (from_parser_end_tag) {
             // A parser-blocking script, whose result is in hand: run it now.
             const body = fetched.body orelse return fireErrorEvent(allocator, element);
-            runSvgScriptSource(document, element, body, response_url, response_url, fetched.muted, credentials_mode);
+            runSvgScriptSource(document, element, body, response_url, response_url, true, fetched.muted, credentials_mode);
             fireLoadEvent(allocator, element);
         } else {
             // A script-inserted one runs from a task, as step 35's force-async
@@ -1916,7 +1941,7 @@ fn prepareSvgScriptElement(allocator: std.mem.Allocator, element: *runtime.Insta
     // (step 34.1) as its base URL and the document's URL as its resource name.
     const base_url = documentBaseUrlAlloc(allocator, document, element) orelse return;
     defer allocator.free(base_url);
-    runSvgScriptSource(document, element, source, documentUrl(document, element), base_url, false, credentials_mode);
+    runSvgScriptSource(document, element, source, documentUrl(document, element), base_url, false, false, credentials_mode);
 }
 
 /// A script-inserted external SVG script's run, queued: the element as
@@ -2024,7 +2049,7 @@ fn runQueuedSvgScript(data: ?*anyopaque) void {
     const document = getNodeDocument(task.element) orelse return;
     const allocator = task.element.ctx.allocator;
     const source = task.source orelse return fireErrorEvent(allocator, task.element);
-    runSvgScriptSource(document, task.element, source, task.url, task.url, task.muted, task.credentials_mode);
+    runSvgScriptSource(document, task.element, source, task.url, task.url, true, task.muted, task.credentials_mode);
     // Again after the script: the task's hold keeps the element through
     // anything the script does, but not through a teardown it starts.
     if (runtime.SlabAllocator.generationOf(task.element) != task.generation) return;
@@ -2056,10 +2081,10 @@ fn scriptingEnabled(document: *runtime.Instance) bool {
 /// errors. The HTMLOrSVGScriptElement currentScript attribute uses the same
 /// execution-entry shadow-root rule as HTML; clean-up's microtask checkpoint
 /// follows. SVG 2, 15.9.1; HTML execute-script classic step 6.2.
-fn runSvgScriptSource(document: *runtime.Instance, element: *runtime.Instance, source: []const u8, url: []const u8, base_url: []const u8, muted: bool, credentials_mode: fetch.internal.CredentialsMode) void {
+fn runSvgScriptSource(document: *runtime.Instance, element: *runtime.Instance, source: []const u8, url: []const u8, base_url: []const u8, external: bool, muted: bool, credentials_mode: fetch.internal.CredentialsMode) void {
     const old_current_script = swapCurrentScript(document, currentScriptAtEntry(element));
     defer _ = swapCurrentScript(document, old_current_script);
-    runClassicScriptText(element, document, source, url, base_url, muted, credentials_mode);
+    runClassicScriptText(element, document, source, url, base_url, if (external) url else null, muted, credentials_mode);
 }
 
 // =============================================================================
@@ -2783,6 +2808,12 @@ fn runModuleScript(script_element: *runtime.Instance, document: *runtime.Instanc
     };
     const env = moduleEnvironment(script_element, document) orelse return;
     const realm = env.realm();
+
+    // Step 3: Long Animation Frames "record module script execution start
+    // time" given script - its entry point; ended by step 9's checkpoint, or
+    // by `leave` after it.
+    const timing = dom.script_timing.recordModuleScriptExecutionStartTime(realm, script.base_url);
+    defer dom.script_timing.leave(timing);
 
     // Step 5: prepare to run script given settings.
     const scope = engine.prepareToRunScript(realm) catch return;
@@ -3888,7 +3919,7 @@ fn svgFetchedSteps(data: ?*anyopaque) void {
     forgetFetch(self);
     const allocator = self.element.ctx.allocator;
     const source = self.body orelse return fireErrorEvent(allocator, self.element);
-    runSvgScriptSource(self.document, self.element, source, self.url, self.url, self.muted, self.credentials_mode);
+    runSvgScriptSource(self.document, self.element, source, self.url, self.url, true, self.muted, self.credentials_mode);
     // Again after the script: the hold keeps the element through anything
     // the script does, but not through a teardown it starts.
     if (!self.elementIsLive()) return;

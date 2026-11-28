@@ -43,6 +43,12 @@ pub fn install(impl: Implementation) void {
 /// made yet there is no document to update.
 pub fn update(document: *runtime.Instance, state: State) void {
     const impl = implementation.get() orelse return;
+    // Long Animation Frames §3.2.1: "Whenever a Document document's
+    // visibility state becomes "hidden" ..., set document's current frame
+    // timing info to null" - before visibilitychange fires, so its listeners
+    // open no frame (record task start time returns for a hidden document).
+    // Nothing for a document that was hidden already: it has none.
+    if (state == .hidden) @import("frame_timing.zig").clearCurrentFrameTimingInfo(document);
     impl.update(document, state);
 }
 

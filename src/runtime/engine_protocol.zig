@@ -810,7 +810,10 @@ pub const HostHooks = struct {
     /// "resolve a promise" and "reject a promise" - `resolvePromise` and
     /// `rejectPromise` call it first, for a promise not yet collected.
     /// `realm` is p's relevant realm. Runs no script. Not installed: nothing
-    /// is called.
+    /// is called. WebIDL "a promise resolved with" / "a promise rejected
+    /// with" (`createResolvedPromise`, `createRejectedPromise`) is not
+    /// "resolve a promise" and calls no hook, as Blink's ScriptPromise::
+    /// CastUndefined and RejectWith* never reach WillHandlePromise.
     recordTimingInfoForPromiseResolver: ?*const fn (host: ?*anyopaque, realm: Context, kind: PromiseResolverKind) void = null,
 };
 

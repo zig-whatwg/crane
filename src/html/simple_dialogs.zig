@@ -285,6 +285,9 @@ pub fn show(allocator: Allocator, window: *runtime.Instance, kind: Kind, message
         .claim = &claim,
     };
     if (bc) |b| user_prompts.opened(b.navigables, &opening);
+    // HTML "pause" step 2: timeBeforePause, the current high resolution
+    // time (a monotonic moment here: step 5 takes only a duration).
+    const time_before_pause_ns: i64 = @intCast(platform.monotonicNow().ns);
     // Nobody claimed it: the platform's own dialog answers.
     if (!claim) askPlatform(realm, window, pending, serial, kind, normalized, default_normalized);
 
@@ -299,6 +302,11 @@ pub fn show(allocator: Allocator, window: *runtime.Instance, kind: Kind, message
     };
     var waiting: Waiting = .{ .pending = pending, .serial = serial };
     pause.pauseUntil(.{ .context = &waiting, .met = Waiting.met }, .dialog);
+    // HTML "pause" step 5: record pause duration given the duration from
+    // timeBeforePause to the current high resolution time (Long Animation
+    // Frames) - for the running script of the window's realm.
+    const paused_ns: i64 = @as(i64, @intCast(platform.monotonicNow().ns)) - time_before_pause_ns;
+    dom.script_timing.recordPauseDuration(realm, @as(f64, @floatFromInt(@max(paused_ns, 0))) / std.time.ns_per_ms);
 
     const answer = pending.finish(allocator);
     // WebDriver BiDi "user prompt closed".
