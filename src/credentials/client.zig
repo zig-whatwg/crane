@@ -1128,9 +1128,19 @@ fn createSteps(c: *Ceremony, global: *Instance, document: *Instance, options: di
     }
     // 4. lifetimeTimer.
     const lifetime_ms: u32 = @min(max_timeout_ms, pk.timeout orelse max_timeout_ms);
-    // 5. user.id: between 1 and 64 bytes.
+    // 5. user.id: at most 64 bytes. The spec says "between 1 and 64"; the
+    // browsers split, and Crane follows the majority (AGENTS.md golden rule
+    // 2, no newer spec involved; the integrator's ruling pending): Chrome
+    // rejects only a user handle over 64 bytes (Blink's
+    // authentication_credentials_container.cc CredentialsContainer::create,
+    // "User handle exceeds 64 bytes.") and so does Firefox (Gecko's
+    // dom/webauthn/WebAuthnHandler.cpp MakeCredential, "user.id is too
+    // long"); WebKit enforces both bounds (AuthenticatorCoordinator.cpp
+    // create, step 5). webauthn/createcredential-nested-frame.https.html
+    // creates with an empty user.id and expects success: Chrome 158 5/5,
+    // Firefox 161 4/5, Safari 27.2 1/5 (wpt.fyi fb385fbf9c, 2026-11-27).
     const user_id = (try copyBytes(a, realm, pk.user.id)) orelse return c.fail(.{ .type_error = "user.id is not a BufferSource." });
-    if (user_id.len < 1 or user_id.len > 64) return c.fail(.{ .type_error = "The length of user.id must be between 1 and 64 bytes." });
+    if (user_id.len > 64) return c.fail(.{ .type_error = "User handle exceeds 64 bytes." });
     // 6. An opaque callerOrigin.
     if (std.mem.eql(u8, settings.origin, "null")) return c.fail(domFailure("NotAllowedError", "The origin of the document is opaque."));
     // 7. effectiveDomain must be a valid domain.
