@@ -27,3 +27,5 @@ The holder is a closed popup's Window and realm, which is hleak-oac1's mechanism
 4. Keep the probe out of the commit. Keep one count on the gate's own line (the settle now prints `bfcache pages N` on every leak and unsettled line), so a later path that keeps a page shows up.
 
 **Takeaway**: **A test directory names what a test exercises, not what holds its leak: probe every candidate holder's count at every settle stage, and name the one that moves one for one with the leak before writing its fix.**
+
+**Status (2026-11-28, later that day)**: by main 2d0ec08eb those closed-popup holders read 0 / 0 on both sides in a base-against-tip measurement (likely rc10's realm-retention fix), and 37 of the 38 left the baseline with 6 others. The same lane's later lesson in the counting: compare a holder base against tip in the same order and at the same load (whole-worklist sweeps, sides alternating) - a file's delta depends on its neighbours and the host's load, so a tip-only rerun or a reordered list proves nothing.

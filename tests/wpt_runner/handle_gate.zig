@@ -307,20 +307,18 @@ fn signPrefix(v: i64) []const u8 {
     return if (v > 0) "+" else "";
 }
 
-/// The most entries tools/wpt_handle_leaks_baseline.txt may hold: the 34
-/// left of the 77 settled holders lane gate2's two FULL bug-finding runs
-/// found (2026-11-27; the integrator's ruling 10:31 PM ET, each with its
-/// owner queue item) - 43 read 0 / 0 on main and on lane hsettle1's tip in
-/// six runs, and in lane hleakoac1's three, and were removed (2026-11-28) -
-/// plus the 3 COOP iframe-popup holders lane webauthn1 measured on main
-/// (the integrator's ruling 2026-11-28 11:04 AM ET) and the base-side
-/// intermittent coop-popup-opener-navigates (3:00 PM ET), and the 5 cross-realm
-/// holders the
+/// The most entries tools/wpt_handle_leaks_baseline.txt may hold: 28 since
+/// 2026-11-28 - lane gate2's 77 settled holders (the integrator's ruling
+/// 2026-11-27 10:31 PM ET, each with its owner queue item) less the 43 that
+/// read 0 / 0 on main and on lane hsettle1's tip in six runs and in lane
+/// hleakoac1's three, less the 10 lane hleakoac1's fix cleared (a discarded
+/// global's rejected promises), plus the 3 COOP iframe-popup holders lane
+/// webauthn1 measured on main (11:04 AM ET) and the base-side intermittent
+/// coop-popup-opener-navigates (3:00 PM ET); the 5 cross-realm holders the
 /// gate was seeded with (522584dbe) were fixed by lane rc10 (9bc5efd97). The
-/// baseline is a ratchet
-/// (tools/AGENTS.md "Known debt only goes down"): lower this as entries go,
-/// never raise it without the integrator.
-pub const max_baseline_entries = 38;
+/// baseline is a ratchet (tools/AGENTS.md "Known debt only goes down"): lower
+/// this as entries go, never raise it without the integrator.
+pub const max_baseline_entries = 28;
 
 /// What marks a leak line (`writeDiagnostic`) in the bug-finding log.
 pub const leak_line_marker = "handle leak: ";
