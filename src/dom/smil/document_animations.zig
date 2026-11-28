@@ -723,6 +723,9 @@ fn dispatchQueued(container: *TimeContainer) void {
 
 const EventTaskPayload = struct {
     pub const held_count = 1;
+    /// SVG Animations names no task source for its timing events; HTML 8.1.7.5: "pick one of the
+    /// generic task sources that sounds most applicable".
+    pub const task_source: @import("runtime").EventLoopTask.Source = .dom_manipulation;
     events: timed.Events,
     repeat: u32,
 

@@ -81,6 +81,9 @@ fn beforeToggle(element: *Instance, opening: bool, source: ?*Instance) !bool {
 const PopoverToggle = struct {
     /// The element (the task is queued given it) and the source.
     pub const held_count = 2;
+    /// HTML "queue a popover toggle event task" (html.md:128662): the DOM manipulation task
+    /// source.
+    pub const task_source: @import("runtime").EventLoopTask.Source = .dom_manipulation;
     old_state: []const u8,
     new_state: []const u8,
 

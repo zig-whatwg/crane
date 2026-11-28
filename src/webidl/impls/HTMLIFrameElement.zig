@@ -7564,6 +7564,9 @@ fn queueIframeLoadEventSteps(element: *runtime.Instance) void {
 
 const IframeLoadEventTask = struct {
     pub const held_count = 1;
+    /// HTML "completely finish loading" (html.md:155109) runs the iframe load event steps from an
+    /// element task on the DOM manipulation task source.
+    pub const task_source: @import("runtime").EventLoopTask.Source = .dom_manipulation;
 
     pub fn steps(_: *IframeLoadEventTask, held: []const dom_module.node_holds.TaskHold) void {
         const element = held[0].get() orelse return;
