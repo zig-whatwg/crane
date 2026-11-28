@@ -21,6 +21,13 @@
 //!   bidi_log_subscribe(emit, global, contexts...)
 //!                                 WebDriver BiDi session.subscribe for log.entryAdded
 //!   bidi_log_unsubscribe(id)      WebDriver BiDi session.unsubscribe
+//!   add_virtual_authenticator(config, ctx) .. set_credential_properties(id,
+//!     credentialId, props, ctx)    WebAuthn 11.3-11.10, the WebDriver
+//!                                 extension commands, on the context's tab
+//!                                 (src/credentials/automation.zig: the
+//!                                 steps src/webdriver runs too); their JSON
+//!                                 parameters are stringified by the vendor
+//!                                 file
 //!
 //! Each returns a promise and runs as tasks: the command's first step is a
 //! task queued on the page's event loop - a command reaches the page from
@@ -60,6 +67,7 @@ const html_core = @import("html");
 const keys = @import("webdriver_keys.zig");
 const cookiestore = @import("cookiestore");
 const permissions = @import("permissions");
+const credentials = @import("credentials");
 
 const Instance = runtime.Instance;
 const JSValue = runtime.JSValue;
@@ -82,7 +90,32 @@ pub const vendor_path = "/resources/testdriver-vendor.js";
 // The driver: its natives, its commands, the session's input state
 // ============================================================================
 
-const Native = enum { click, send_keys, action_sequence, minimize_window, set_window_rect, get_window_rect, get_all_cookies, get_named_cookie, delete_all_cookies, set_permission, get_computed_role, get_computed_label, bidi_log_subscribe, bidi_log_unsubscribe, bidi_set_geolocation_override };
+const Native = enum {
+    click,
+    send_keys,
+    action_sequence,
+    minimize_window,
+    set_window_rect,
+    get_window_rect,
+    get_all_cookies,
+    get_named_cookie,
+    delete_all_cookies,
+    set_permission,
+    get_computed_role,
+    get_computed_label,
+    bidi_log_subscribe,
+    bidi_log_unsubscribe,
+    bidi_set_geolocation_override,
+    // WebAuthn 11.3-11.10, the WebDriver extension commands.
+    add_virtual_authenticator,
+    remove_virtual_authenticator,
+    add_credential,
+    get_credentials,
+    remove_credential,
+    remove_all_credentials,
+    set_user_verified,
+    set_credential_properties,
+};
 
 fn nativeName(comptime native: Native) []const u8 {
     return "__crane_test_driver_" ++ @tagName(native);
@@ -675,7 +708,7 @@ const StartTask = struct {
     }
 };
 
-const Kind = enum { click, send_keys, actions, minimize, restore, get_rect, get_cookies, get_named_cookie, delete_cookies, set_permission, computed_role, computed_label, set_geolocation_override };
+const Kind = enum { click, send_keys, actions, minimize, restore, get_rect, get_cookies, get_named_cookie, delete_cookies, set_permission, computed_role, computed_label, set_geolocation_override, webauthn };
 
 const Command = struct {
     driver: *TestDriver,
@@ -707,6 +740,11 @@ const Command = struct {
     permission_origin: ?[]u8 = null,
     permission_batch: ?*permissions.ChangeBatch = null,
     geolocation_override: ?html.geolocation.GeolocationOverride = null,
+    /// A WebAuthn command: which, and its string arguments - the
+    /// authenticatorId, the credentialId (base64url), the JSON parameters.
+    /// OWNED.
+    webauthn_op: Native = .add_virtual_authenticator,
+    webauthn_args: [3][]u8 = .{ &.{}, &.{}, &.{} },
     /// The queued task of the command's first step, until it runs.
     start_task: ?*StartTask = null,
 
@@ -767,6 +805,7 @@ const Command = struct {
         for (self.ticks.items) |*tick| tick.deinit(allocator);
         self.ticks.deinit(allocator);
         if (self.permission_origin) |origin| allocator.free(origin);
+        for (self.webauthn_args) |arg| allocator.free(arg);
         allocator.free(self.text);
         allocator.destroy(self);
     }
@@ -820,6 +859,7 @@ const Command = struct {
                 .minimize, .restore, .get_rect => return self.resolveWindowRect(),
                 .get_cookies, .get_named_cookie, .delete_cookies => return self.resolveCookies(),
                 .computed_role, .computed_label => return self.resolveAccessibility(),
+                .webauthn => return self.resolveWebAuthn(),
                 else => {},
             }
         }
@@ -853,7 +893,7 @@ const Command = struct {
             .actions => null,
             .minimize => self.setSystemVisibility(.hidden),
             .restore => self.setSystemVisibility(.visible),
-            .get_rect, .get_cookies, .get_named_cookie, .delete_cookies, .computed_role, .computed_label => null,
+            .get_rect, .get_cookies, .get_named_cookie, .delete_cookies, .computed_role, .computed_label, .webauthn => null,
             .set_permission => self.startSetPermission(),
             .set_geolocation_override => self.startSetGeolocationOverride(),
         };
@@ -1428,6 +1468,56 @@ const Command = struct {
     // in the Browser's cookie store (the jar its browsing context shares)
     // ------------------------------------------------------------------------
 
+    /// WebAuthn 11.3-11.10 on the tab of the current browsing context: the
+    /// remote end steps (credentials.automation), which enable its virtual
+    /// authenticator environment first, as chromedriver does. Success
+    /// resolves with the command's data; a WebDriver error rejects.
+    fn resolveWebAuthn(self: *Command) void {
+        const window = (self.target_window orelse return self.reject(noSuchWindow())).get() orelse return self.reject(noSuchWindow());
+        const context = browser_state.browsingContextOf(window) orelse return self.reject(noSuchWindow());
+        if (context.is_closed) return self.reject(noSuchWindow());
+        const tab_scope = context.getTop().tabScope() orelse return self.reject(noSuchWindow());
+        const tab = (credentials.client.tabStateOf(tab_scope) catch return self.reject(outOfMemory())) orelse return self.reject(noSuchWindow());
+        const allocator = self.driver.allocator;
+        const random = credentials.client.random;
+        const automation = credentials.automation;
+        const id = self.webauthn_args[0];
+        var parsed: ?std.json.Parsed(std.json.Value) = null;
+        defer if (parsed) |p| p.deinit();
+        const json_index: ?usize = switch (self.webauthn_op) {
+            .add_virtual_authenticator => 0,
+            .add_credential, .set_user_verified => 1,
+            .set_credential_properties => 2,
+            else => null,
+        };
+        if (json_index) |i| {
+            parsed = std.json.parseFromSlice(std.json.Value, allocator, self.webauthn_args[i], .{}) catch
+                return self.reject(invalid("the parameters are not JSON"));
+        }
+        const parameters: std.json.Value = if (parsed) |p| p.value else .null;
+        const outcome = switch (self.webauthn_op) {
+            .add_virtual_authenticator => automation.addVirtualAuthenticator(allocator, tab, random, parameters),
+            .remove_virtual_authenticator => automation.removeVirtualAuthenticator(allocator, tab, random, id),
+            .add_credential => automation.addCredential(allocator, tab, random, id, parameters),
+            .get_credentials => automation.getCredentials(allocator, tab, random, id),
+            .remove_credential => automation.removeCredential(allocator, tab, random, id, self.webauthn_args[1]),
+            .remove_all_credentials => automation.removeAllCredentials(allocator, tab, random, id),
+            .set_user_verified => automation.setUserVerified(allocator, tab, random, id, parameters),
+            .set_credential_properties => automation.setCredentialProperties(allocator, tab, random, id, self.webauthn_args[1], parameters),
+            else => unreachable,
+        } catch return self.reject(outOfMemory());
+        defer outcome.deinit(allocator);
+        switch (outcome) {
+            .failure => |f| self.reject(.{ .code = f.code.text(), .message = f.message }),
+            .success => |text| {
+                // The command's data, as script sees it.
+                const value = engine.parseJsonToValue(self.realm, text) catch return self.reject(outOfMemory());
+                defer value.release();
+                self.resolve(value.value);
+            },
+        }
+    }
+
     fn resolveCookies(self: *Command) void {
         // Step 1: the current browsing context no longer open: no such window.
         const window = (self.target_window orelse return self.reject(noSuchWindow())).get() orelse return self.reject(noSuchWindow());
@@ -1766,6 +1856,32 @@ fn startCommand(driver: *TestDriver, realm: runtime.Context, native: Native, arg
                 break :blk invalid("invalid geolocation override parameters");
             }
             command.geolocation_override = parsed.override;
+            break :blk null;
+        },
+        .add_virtual_authenticator,
+        .remove_virtual_authenticator,
+        .add_credential,
+        .get_credentials,
+        .remove_credential,
+        .remove_all_credentials,
+        .set_user_verified,
+        .set_credential_properties,
+        => blk: {
+            command.kind = .webauthn;
+            command.webauthn_op = native;
+            // Each native's string arguments, then its context.
+            const arity: usize = switch (native) {
+                .add_virtual_authenticator, .remove_virtual_authenticator, .get_credentials, .remove_all_credentials => 1,
+                .add_credential, .remove_credential, .set_user_verified => 2,
+                else => 3,
+            };
+            for (0..arity) |i| {
+                command.webauthn_args[i] = engine.convertToDOMString(realm, argument(args, i), allocator) catch break :blk invalid("a WebAuthn command argument is not a string");
+            }
+            const context_arg = argument(args, arity);
+            const target = if (context_arg.isNullOrUndefined()) caller else windowArgument(realm, context_arg);
+            command.target_window = if (target) |window| Weak.of(window) else null;
+            if (target == null) break :blk noSuchWindow();
             break :blk null;
         },
         // Answered by `nativeSteps` itself: no command.
