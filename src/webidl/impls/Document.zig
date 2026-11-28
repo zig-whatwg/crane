@@ -2309,15 +2309,15 @@ fn isEditableInDesignMode(element: *runtime.Instance) bool {
 /// replaced and form-control elements whose contents the user never edits,
 /// and every element outside HTML (no HTML content model holds text there).
 fn cannotContainText(element: *runtime.Instance) bool {
-    const names = @import("dom").node_creation.elementNames(element) orelse return true;
-    if (!std.mem.eql(u8, names.namespace orelse "", html_namespace)) return true;
+    const element_names = @import("dom").node_creation.elementNames(element) orelse return true;
+    if (!std.mem.eql(u8, element_names.namespace orelse "", html_namespace)) return true;
     const never = [_][]const u8{
         "area",   "base",   "br",     "col",      "embed", "hr",     "img",      "input",  "keygen", "link",
         "meta",   "param",  "source", "track",    "wbr",   "select", "textarea", "iframe", "video",  "audio",
         "object", "canvas", "meter",  "progress",
     };
     for (never) |name| {
-        if (std.mem.eql(u8, names.local_name, name)) return true;
+        if (std.mem.eql(u8, element_names.local_name, name)) return true;
     }
     return false;
 }
