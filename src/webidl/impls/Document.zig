@@ -2207,7 +2207,32 @@ fn placeInitialCaret(document: *runtime.Instance) void {
         log.debug("designMode caret: {}", .{err});
         return;
     };
-    interfaces.Selection.call_collapse(selection, point.node, webidl.Opt(u32).passed(point.offset)) catch |err| log.debug("designMode caret: {}", .{err});
+    // The editor's own collapse, as Gecko's HTMLEditor makes it: the
+    // selection's range set (selectionchange scheduled) with none of
+    // Selection.collapse()'s editable-focus step - placing the caret focuses
+    // nothing (editing/crashtests/designMode-document-will-be-blurred-by-
+    // focus-event-listener.html waits for the frame window's focus event
+    // after designMode turns on: Chrome, Firefox and Safari pass it).
+    // addRange() sets the range without that step.
+    // The selection keeps an added range (Selection's traced edge, as
+    // collapse() keeps the one it makes); one it did not take is ours to let
+    // go of.
+    const range = interfaces.Document.call_createRange(document) catch return;
+    const generation = runtime.SlabAllocator.generationOf(range);
+    var kept = false;
+    defer if (!kept) range.releaseIfUnwrapped(generation);
+    interfaces.Range.call_setStart(range, point.node, point.offset) catch |err| {
+        log.debug("designMode caret: {}", .{err});
+        return;
+    };
+    interfaces.Range.call_collapse(range, webidl.Opt(bool).passed(true)) catch {};
+    interfaces.Selection.call_addRange(selection, range) catch |err| {
+        log.debug("designMode caret: {}", .{err});
+        return;
+    };
+    if ((interfaces.Selection.get_rangeCount(selection) catch 0) != 0) {
+        kept = (interfaces.Selection.call_getRangeAt(selection, 0) catch null) == range;
+    }
 }
 
 const CaretPoint = struct { node: *runtime.Instance, offset: u32 };
