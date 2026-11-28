@@ -86,3 +86,58 @@ test "a 60 ms task followed by a rendering update completes its frame at the upd
     // Completed at the rendering update: it has the update's start.
     try testing.expect(frames[frames.len - 1].update_the_rendering_start_time_ns != 0);
 }
+
+/// The completed frames after `before`, as (start, end) in ms.
+fn framesSince(document: *runtime.Instance, before: usize) []const dom.frame_timing.CompletedFrame {
+    const frames = dom.frame_timing.completedFrames(document);
+    return frames[@min(before, frames.len)..];
+}
+
+fn spanMs(frame: dom.frame_timing.CompletedFrame) f64 {
+    return @as(f64, @floatFromInt(frame.end_time_ns - frame.start_time_ns)) / std.time.ns_per_ms;
+}
+
+test "a long frame after short frames starts at its own task: a root's frames share no start" {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try loadPage(browser);
+    const document = try documentOf(browser);
+    const before = dom.frame_timing.completedFrames(document).len;
+
+    // Five short frames 30 ms apart (each ends with its task, §3.2.1 step
+    // 7), then a 60 ms one. Its frame starts with its own task: a start left
+    // from the first short frame would make it 180 ms or more.
+    _ = try browser.evaluateScript(
+        \\let n = 0;
+        \\const tick = () => { if (++n < 6) setTimeout(tick, 30); else { busy(60); done = true; } };
+        \\setTimeout(tick, 0);
+    );
+    while (!try truthy(browser, "done")) try loop_settle.settle(browser);
+    const frames = framesSince(document, before);
+    try testing.expectEqual(@as(usize, 1), frames.len);
+    const span = spanMs(frames[0]);
+    try testing.expect(span >= 60 and span < 150);
+    // Ended by its task, not by a rendering update; no style periods.
+    try testing.expectEqual(@as(i64, 0), frames[0].update_the_rendering_start_time_ns);
+    try testing.expectEqual(@as(f64, 0), frames[0].style_duration_ms);
+}
+
+test "two long tasks 20 ms apart complete two frames, the second starting after the first ends" {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try loadPage(browser);
+    const document = try documentOf(browser);
+    const before = dom.frame_timing.completedFrames(document).len;
+
+    _ = try browser.evaluateScript(
+        \\setTimeout(() => { busy(60); setTimeout(() => { busy(60); done = true; }, 20); }, 0);
+    );
+    while (!try truthy(browser, "done")) try loop_settle.settle(browser);
+    const frames = framesSince(document, before);
+    try testing.expectEqual(@as(usize, 2), frames.len);
+    for (frames) |frame| {
+        const span = spanMs(frame);
+        try testing.expect(span >= 60 and span < 150);
+    }
+    try testing.expect(frames[1].start_time_ns >= frames[0].end_time_ns);
+}
