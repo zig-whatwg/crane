@@ -479,6 +479,7 @@ pub fn call(context: *anyopaque, arena: Allocator, name: []const u8, arguments: 
         try logpoints.initUniverse(session, resolved);
         try logpoint_tools.syncSourceMaps(&ctx, resolved);
         if (tool.set_page) response.page = resolved;
+        response.routed_page = resolved;
         if (tool.blocked_by_dialog) if (resolved.dialog) |d| {
             response.error_message = try std.fmt.allocPrint(arena, "A dialog is open ({s}: {s}).", .{ d.type, d.message });
             return try response.finish(session);
@@ -494,6 +495,21 @@ pub fn call(context: *anyopaque, arena: Allocator, name: []const u8, arguments: 
     };
     if (page) |resolved| if (!resolved.closed) {
         logpoint_tools.syncSourceMaps(&ctx, resolved) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+    };
+    // McpResponse.handle's #handleThirdPartyDeveloperTools: the category
+    // on, the tool asked, and the response has a page.
+    if (session.category_experimental_third_party and response.list_third_party_tools) if (response.routed_page) |routed| if (!routed.closed) {
+        response.third_party_tools = third_party_tools.section(&ctx, routed) catch |err| switch (err) {
+            error.ToolFailed => blk: {
+                response.error_message = ctx.failure orelse "Error";
+                break :blk null;
+            },
+            error.OutOfMemory => return error.OutOfMemory,
+            else => blk: {
+                response.error_message = try std.fmt.allocPrint(arena, "{t}", .{err});
+                break :blk null;
+            },
+        };
     };
     try session.initPages();
     return try response.finish(session);

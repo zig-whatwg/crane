@@ -42,22 +42,35 @@ const DiscoveredGroup = struct {
 };
 
 fn listThirdPartyDeveloperTools(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Response) anyerror!void {
+    _ = ctx;
     _ = args;
-    const target = page.?;
-    const groups = try discover(ctx, target);
-    try response.line("## Third-party developer tools", .{});
+    _ = page;
+    // thirdPartyDeveloper.ts: the handler only asks; McpResponse lists them.
+    response.list_third_party_tools = true;
+}
+
+/// McpResponse.format's "## Third-party developer tools" section for
+/// `page` (#handleThirdPartyDeveloperTools: McpPage.discoverThirdPartyDeveloperTools).
+pub fn section(ctx: *Context, page: *Page) ![]const []const u8 {
+    const groups = try discover(ctx, page);
+    var out: std.ArrayList([]const u8) = .empty;
+    try out.append(ctx.arena, "## Third-party developer tools");
     if (groups.len == 0) {
-        try response.line("No third-party developer tools available.", .{});
-        return;
+        try out.append(ctx.arena, "No third-party developer tools available.");
+        return out.items;
     }
     for (groups) |group| {
-        try response.line("{s}: {s}", .{ group.name, group.description orelse "undefined" });
-        try response.line("Available tools:", .{});
+        try out.append(ctx.arena, try std.fmt.allocPrint(ctx.arena, "{s}: {s}", .{ group.name, group.description orelse "undefined" }));
+        try out.append(ctx.arena, "Available tools:");
+        var tools_text: std.ArrayList([]const u8) = .empty;
         for (group.tools) |tool| {
             const schema_json = try std.json.Stringify.valueAlloc(ctx.arena, tool.input_schema, .{});
-            try response.line("name=\"{s}\", description=\"{s}\", inputSchema={s}", .{ tool.name, tool.description, schema_json });
+            try tools_text.append(ctx.arena, try std.fmt.allocPrint(ctx.arena, "name=\"{s}\", description=\"{s}\", inputSchema={s}", .{ tool.name, tool.description, schema_json }));
         }
+        // toolDefinitionsMessage: the group's tools joined by newlines, one push.
+        try out.append(ctx.arena, try std.mem.join(ctx.arena, "\n", tools_text.items));
     }
+    return out.items;
 }
 
 fn executeThirdPartyDeveloperTool(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Response) anyerror!void {
