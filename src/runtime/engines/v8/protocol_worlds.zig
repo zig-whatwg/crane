@@ -548,9 +548,12 @@ pub fn handOnWorldProxies(old_main: Context, new_main: Context) void {
 // Ending world realms
 // ============================================================================
 
-/// engine.destroyWorldRealms: every world realm of `main` ends - the most
-/// recent first - and the WindowProxies kept for them are let go. Implied by
-/// the end and the detach of `main` (protocol_realms).
+/// Every world realm of `main` ends - the most recent first - and the
+/// WindowProxies kept for them are let go: the first step of `main`'s detach
+/// and of its end (protocol_realms), its only callers. No host ends a world
+/// while its main realm lives (lane rc9 removed that host-only operation):
+/// Blink ends every world of a frame with the frame (WindowProxyManager::
+/// ClearForNavigation, ClearForClose).
 pub fn destroyWorldRealms(main: Context) void {
     const worlds = worldsOfRealm(main) orelse return;
     if (!worlds.active) return;
@@ -1177,7 +1180,10 @@ pub fn hasWrapperInOtherWorld(instance: *engine.Instance) bool {
 /// (lane rc9 Part B.2; lesson
 /// architecture-a-has-script-seen-it-check-must-ask-every-world.md).
 fn forEachOtherWorldCache(instance: *engine.Instance, except: *const WrapperCache, comptime op: fn (*WrapperCache, *engine.Instance) void) void {
-    if (std.mem.eql(u8, instance.vtable.name, "Window")) return;
+    // A realm's own Window is every world realm's global's (their globals
+    // wrap it): a keep on it there would keep a world's global itself. Asked
+    // of the realm, not of the type's name.
+    if (isOwnWindow(instance)) return;
     const worlds = worldsOfRealm(instance.ctx) orelse return;
     if (!worlds.active) return;
     const main = mainRealmOf(instance.ctx);
@@ -1190,6 +1196,13 @@ fn forEachOtherWorldCache(instance: *engine.Instance, except: *const WrapperCach
         if (isCache(cache, except) or cache.is_tearing_down) continue;
         op(cache, instance);
     }
+}
+
+/// Whether `instance` is the Window of the Window realm it belongs to
+/// (protocol_realms.windowRealmFacts).
+fn isOwnWindow(instance: *engine.Instance) bool {
+    const facts = @import("protocol_realms.zig").windowRealmFacts(instance.ctx) orelse return false;
+    return facts.window == instance;
 }
 
 /// engine.keepPlatformObjectAlive, the other worlds' half: hold every wrapper

@@ -195,9 +195,9 @@ pub fn keepValueTraced(realm: Context, value: engine.JSValue) engine.Error!engin
 
 /// engine.noteUnwrappedTracedOwner on V8: register an unwrapped owner in its
 /// realm's wrapper cache so full collections trace its TracedHold values until
-/// it receives a wrapper.
-pub fn noteUnwrappedTracedOwner(owner: *Instance) void {
-    @import("wrapper_cache.zig").noteUnwrappedTracedOwner(owner);
+/// it receives a wrapper; error.OutOfMemory when it could not be registered.
+pub fn noteUnwrappedTracedOwner(owner: *Instance) engine.Error!void {
+    return @import("wrapper_cache.zig").noteUnwrappedTracedOwner(owner);
 }
 
 /// engine.forgetUnwrappedTracedOwner on V8: remove a pending unwrapped-owner

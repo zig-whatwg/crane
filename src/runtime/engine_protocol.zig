@@ -2672,10 +2672,15 @@ pub inline fn keepValueTraced(realm: Context, value: JSValue) Error!TracedValueH
 /// Keep `value` as a `TracedValueHold` owned by `owner`: if the hold carries
 /// an engine handle (`.traced`) and `owner` has no wrapper yet, registers
 /// `owner` via `noteUnwrappedTracedOwner` so the value survives full
-/// collections until `owner` is wrapped.
+/// collections until `owner` is wrapped. A registration that fails (out of
+/// memory) fails the keep, and the hold made for it is released: a hold
+/// nothing traces would read empty after the next full collection.
 pub fn keepValueTracedFor(owner: *Instance, realm: Context, value: JSValue) Error!TracedValueHold {
     const hold = try keepValueTraced(realm, value);
-    if (hold == .traced) noteUnwrappedTracedOwner(owner);
+    if (hold == .traced) noteUnwrappedTracedOwner(owner) catch |err| {
+        hold.release();
+        return err;
+    };
     return hold;
 }
 
@@ -2686,9 +2691,12 @@ pub fn keepValueTracedFor(owner: *Instance, realm: Context, value: JSValue) Erro
 /// unwrapped; the instant `owner` receives a wrapper in any world, the
 /// registration ends and the wrapper's anchor takes over tracing so cycles
 /// collect cleanly. No-op if `owner` already has a wrapper, or on an engine
-/// without wrapper tracing.
-pub inline fn noteUnwrappedTracedOwner(owner: *Instance) void {
-    impl.noteUnwrappedTracedOwner(owner);
+/// without wrapper tracing. error.OutOfMemory when the registration could not
+/// be recorded: `owner`'s holds are then traced by nothing until it is
+/// wrapped, and the caller must not rely on them (`keepValueTracedFor`
+/// releases the hold it made).
+pub inline fn noteUnwrappedTracedOwner(owner: *Instance) Error!void {
+    return impl.noteUnwrappedTracedOwner(owner);
 }
 
 /// End any pending unwrapped-owner trace registration for `owner` when `owner`

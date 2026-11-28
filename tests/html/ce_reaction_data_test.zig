@@ -23,6 +23,10 @@ const Engine = struct {
             self.function.release();
         }
     };
+    /// A definition keeps its callbacks traced; none is made here.
+    pub const TracedCallback = struct {
+        pub fn release(_: TracedCallback) void {}
+    };
     pub fn retainValue(context: Runtime.Context, value: Runtime.JSValue) !Owned {
         context.retained += 1;
         // A wrapped platform value remains a JS value after the native

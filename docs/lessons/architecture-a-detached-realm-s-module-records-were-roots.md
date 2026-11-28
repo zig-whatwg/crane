@@ -1,0 +1,12 @@
+# Architecture: A detached realm's module records were roots - every handle class into a context needs its detach step
+
+**Date**: 2026-11-27
+**Lesson**: `protocol_realms.detach` promises that no strong handle into a detached realm's context is left, and it keeps that promise one handle class at a time (the wrapper cache, intrinsics, realm-tagged callbacks and capabilities). The module records were never on the list: a strong Global<Module> keeps its SourceTextModule, the module keeps its environment, and the environment's chain ends in the realm's native context.
+
+**Why**: Nothing ties a new kind of engine handle to the detach step. Each class was added there when a lane found it leaking: the callbacks (tagged handles), the promise capabilities (tagged in engine.zig), the intrinsics (`weakenIntrinsics`). A record kept by a host structure the realm itself owns (a document's module map, the agent's module records) makes a cycle through a root: the realm ends only when the collector takes it, and the collector cannot take it while the record is strong.
+
+**What Happened**: Lane rc10 took the five V8 handle retentions WPT's bug-finding gate had baselined (tools/wpt_handle_leaks_baseline.txt). Four of them - popups-crash (two cross-origin iframes with module scripts, in a closed popup), cross-piping2, both `from-cross-realm` stream crashtests - had one root in common: a heap snapshot showed `(Global handles) -> system / SourceTextModule -> Generator / Error / Promise -> ... -> NativeContext` for every leaked context. A native test (tests/html/rc10_module_record_detach_test.zig: six iframes, each running an inline module, removed) counted 8 native contexts where 2 were expected.
+
+**Fix**: `protocol_modules.weakenRealmRecords`, called from `detach`'s step 2 beside `weakenIntrinsics`: each record of the realm becomes a weak handle, and a record made in a realm already detached is weak from the start. An operation on a record the collector took fails as it would in an ended realm (`liveModule`). Blink reaches the same state by dropping the per-context data that holds the Modulator at `LocalWindowProxy::DisposeContext`, with each ModuleScript's record a `TraceWrapperV8Reference`.
+
+**Takeaway**: **When a context's detach must leave no strong handle into it, list the handle classes the adapter makes for a realm (records, holds, capabilities, intrinsics, caches) and check each one is weakened there. A new class of per-realm handle needs its own line in the detach step, or every realm that made one leaks.**

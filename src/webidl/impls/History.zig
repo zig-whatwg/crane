@@ -38,8 +38,6 @@ const joint_history = html_core.navigation.joint_history;
 const navigate_steps = html_core.navigation.navigate_steps;
 const traversal_queue = html_core.navigation.traversal_queue;
 const apply_history_step = html_core.navigation.apply_history_step;
-const basic_parser = @import("basic_parser");
-const url_serializer = @import("url_serializer");
 const UserInvolvement = @import("dom").history_traversal.UserInvolvement;
 const engine = @import("engine");
 const navigation_entries = @import("navigation_entries");
@@ -625,16 +623,22 @@ fn sharedPushReplaceState(instance: *runtime.Instance, data: runtime.JSValue, ur
     // Step 4: "Let newURL be document's URL."
     const document_url = try documentUrl(document, allocator);
     defer allocator.free(document_url);
-    var new_url: []u8 = try allocator.dupe(u8, document_url);
+    var new_url: []const u8 = try allocator.dupe(u8, document_url);
     defer allocator.free(new_url);
 
-    // Step 5: "If url is not null or the empty string" - parse it relative to
-    // the relevant settings object; failure, or a URL document's URL cannot
-    // be rewritten to, is a SecurityError.
+    // Step 5: "If url is not null or the empty string, then: Set newURL to
+    // the result of encoding-parsing a URL given url, relative to the
+    // relevant settings object of history" - its Window's associated
+    // Document's base URL and character encoding (HTML "encoding-parsing a
+    // URL" steps 1-2), so a windows-1252 document's query is %E5 for U+00E5.
+    // Failure, or a URL document's URL cannot be rewritten to, is a
+    // SecurityError. Firefox 160 and Safari 27.2 pass query-encoding's
+    // history.pushState/replaceState in windows-1252 and windows-1251
+    // documents (wpt.fyi 2358bd4835); Chrome 157 encodes UTF-8 and fails.
     if (url.wasPassed()) {
         if (url.getValue()) |given| {
             if (given.len > 0) {
-                const parsed = try parseRelativeTo(document, given, allocator);
+                const parsed = (try @import("dom").encoding_parse.encodingParseAndSerializeWithAllocator(allocator, document, given)) orelse return error.SecurityError;
                 if (!navigate_steps.canHaveUrlRewritten(document_url, parsed)) {
                     allocator.free(parsed);
                     return error.SecurityError;
@@ -684,17 +688,6 @@ fn sharedPushReplaceState(instance: *runtime.Instance, data: runtime.JSValue, ur
     // newURL, with serializedData set to serializedData and historyHandling
     // set to historyHandling."
     try urlAndHistoryUpdate(internal, still, window, new_url, serialized, handling, true);
-}
-
-/// `url` parsed relative to `document`'s base URL and serialized; owned.
-fn parseRelativeTo(document: *runtime.Instance, url: []const u8, allocator: Allocator) ![]u8 {
-    const base = interfaces.Node.get_baseURI(document) catch "";
-    defer if (base.len > 0) document.ctx.allocator.free(base);
-    var base_record = if (base.len > 0) basic_parser.parse(allocator, base, null) catch null else null;
-    defer if (base_record) |*b| b.deinit();
-    var parsed = basic_parser.parse(allocator, url, if (base_record) |*b| b else null) catch return error.SecurityError;
-    defer parsed.deinit();
-    return @constCast(try url_serializer.serialize(allocator, &parsed, false));
 }
 
 /// HTML "URL and history update steps" given the History's document and

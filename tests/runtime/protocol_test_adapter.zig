@@ -742,7 +742,7 @@ pub fn keepValueTraced(_: Context, value: JSValue) Error!engine.TracedValueHold 
         else => error.NotSupported,
     };
 }
-pub fn noteUnwrappedTracedOwner(_: *Instance) void {}
+pub fn noteUnwrappedTracedOwner(_: *Instance) Error!void {}
 pub fn forgetUnwrappedTracedOwner(_: *Instance) void {}
 pub fn tracedHoldValue(_: engine.TracedHold) JSValue {
     return JSValue.jsUndefined;

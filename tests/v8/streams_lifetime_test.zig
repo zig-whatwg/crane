@@ -157,8 +157,12 @@ test "a pipe read to its end keeps nothing once script drops it" {
 /// no longer keeps the startPromise of its setup (Streams 9.3 "set up a
 /// TransformStream" step 8) - one Global, 32 B - past that setup
 /// (docs/lessons/architecture-a-promise-kept-past-its-algorithm-keeps-what-
-/// waits-on-it.md).
-const unread_pipe_through_hold = 1200;
+/// waits-on-it.md). It is 1,104 B since lane rc10: the reader's and the
+/// writer's promises ([[closedPromise]], [[readyPromise]]) are traced from
+/// their objects, so the three Globals of the Deferreds' own holds (96 B)
+/// went; the pipe's pending work still roots the graph, so the DECLARED
+/// behaviour stands - only its byte count moved.
+const unread_pipe_through_hold = 1104;
 
 test "DECLARED: an unread pipeThrough is held by its pending pipe until its realm ends" {
     var page: rounds_lib.Page = undefined;

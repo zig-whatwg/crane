@@ -468,8 +468,9 @@ pub fn controllerEnqueueCompletion(realm: Realm, controller_instance: *runtime.I
         // 5.1 Perform ! TransformStreamErrorWritableAndUnblockWrite(stream, enqueueResult.[[Value]]).
         errorWritableAndUnblockWrite(realm, c.stream, e);
         // 5.2 Throw stream.[[readable]].[[storedError]].
-        const stored = srd.streamOf(stream.readable.?).?.stored_error orelse return try js.clone(e);
-        return try js.clone(stored);
+        const readable = srd.streamOf(stream.readable.?).?;
+        if (!readable.has_stored_error) return try js.clone(e);
+        return srd.storedError(readable);
     }
     // Steps 6-7: publish backpressure.
     const backpressure = srd.defaultHasBackpressure(srd.defaultControllerOf(readable_controller).?);
@@ -626,7 +627,9 @@ const BackpressureWait = struct {
         const writable = sw.streamOf(streamSlots(self.stream).writable.?).?;
         // 3.3.3 erroring: throw its stored error.
         if (writable.state == .erroring) {
-            self.deferred.reject(realm, writable.stored_error.?);
+            const stored_error = sw.storedError(writable);
+            defer js.dispose(stored_error);
+            self.deferred.reject(realm, stored_error);
             return;
         }
         // 3.3.5 Return ! TransformStreamDefaultControllerPerformTransform(controller, chunk).
@@ -738,7 +741,11 @@ const FinishReaction = struct {
             .abort, .close => {
                 const readable = srd.streamOf(stream.readable.?).?;
                 // 7.1.1 An errored readable side rejects with its error.
-                if (readable.state == .errored) return finish_promise.reject(realm, readable.stored_error.?);
+                if (readable.state == .errored) {
+                    const stored_error = srd.storedError(readable);
+                    defer js.dispose(stored_error);
+                    return finish_promise.reject(realm, stored_error);
+                }
                 // 7.1.2 Otherwise error (abort) or close (close) it, and resolve.
                 const readable_controller = readable.controller.?;
                 if (self.kind == .abort) {
@@ -751,7 +758,11 @@ const FinishReaction = struct {
             .cancel => {
                 const writable = sw.streamOf(stream.writable.?).?;
                 // 7.1.1 An errored writable side rejects with its error.
-                if (writable.state == .errored) return finish_promise.reject(realm, writable.stored_error.?);
+                if (writable.state == .errored) {
+                    const stored_error = sw.storedError(writable);
+                    defer js.dispose(stored_error);
+                    return finish_promise.reject(realm, stored_error);
+                }
                 // 7.1.2 Otherwise error it if needed, unblock, and resolve.
                 sw.controllerErrorIfNeeded(realm, writable.controller.?, self.reason.?);
                 unblockWrite(realm, stream);

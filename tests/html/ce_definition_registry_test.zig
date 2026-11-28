@@ -77,7 +77,7 @@ test "a registry set on a definition is live until its slot is freed" {
             var context = try runtime.ContextData.init(testing.allocator, .{});
             defer context.deinit();
             const registry = try interfaces.CustomElementRegistry.init(testing.allocator, &context);
-            const definition = try dom.custom_elements.Definition.init(testing.allocator, "lf2-def", "lf2-def", .{ .function = .{ .value = .null }, .context = null });
+            const definition = try dom.custom_elements.Definition.initTraced(testing.allocator, "lf2-def", "lf2-def", .{ .hold = .{}, .context = null });
             defer definition.deinit();
             definition.setRegistry(registry);
             try testing.expect(definition.liveRegistry() == registry);

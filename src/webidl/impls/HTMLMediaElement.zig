@@ -236,6 +236,9 @@ pub const InternalState = struct {
             return;
         }
         self.endFetch();
+        // A candidate whose resource was fetched (not one its checks rejected
+        // before any fetch).
+        const fetched = self.load.mode == .children and self.load.phase == .fetching;
         switch (self.load.failCandidate(self.load.generation)) {
             .fetch => unreachable,
             .ignored => {},
@@ -247,6 +250,35 @@ pub const InternalState = struct {
                     self.cancel();
                     return;
                 };
+                // Deviation, stated (golden rule 2, the Chrome + Safari majority;
+                // user ruling 2026-11-28 4:11 AM ET, lane blk8): when a FETCHED
+                // candidate fails and no <source> after the pointer could be a
+                // candidate (havePotentialSourceChild), go straight to children
+                // step 18's waiting, now - the sources skipped get no error
+                // event. HTML's search loop takes each of them as a candidate in
+                // turn and fires error at it (children steps 2-11), as Firefox
+                // 160 does. Blink HTMLMediaElement::MediaLoadingFailed ->
+                // HavePotentialSourceChild -> WaitForSourceChange
+                // (third_party/blink/renderer/core/html/media/
+                // html_media_element.cc, 157.0.8103.78) and WebKit
+                // HTMLMediaElement::mediaLoadingFailed -> havePotentialSourceChild
+                // -> waitForSourceChange (Source/WebCore/html/HTMLMediaElement.cpp,
+                // 0dea5ba29e) - one code path from before the fork; no newer spec
+                // is involved. Chrome 157 and Safari 27.2 fail the seven
+                // resource-selection-pointer-*.html files at "error events on c"
+                // (wpt.fyi 2358bd4835; Safari insert-br at "a").
+                if (fetched and !havePotentialSourceChild(self)) {
+                    _ = self.load.nextCandidate(self.load.generation, false, true);
+                    self.syncDelay();
+                    // Children step 20: queue the end of the load delay, behind
+                    // the failed source's error.
+                    _ = self.queue(.release_delay, null, null) catch {
+                        self.cancel();
+                        return;
+                    };
+                    self.activity.sync();
+                    return;
+                }
                 // Step 11 awaits a stable state. With no <source> left after
                 // the pointer, the search loop reaches step 18 (waiting) in
                 // that stable state - a microtask, before the error task runs
@@ -1359,10 +1391,17 @@ fn selection(self: *InternalState) !void {
     };
     self.candidate = same_object.Link.to(source);
     engine.traceChild(instance, source, .{ .name = "sourceCandidate" });
+    try self.candidateResult(try self.load.candidate(generation, try candidateOf(instance, self.load.allocator, source)));
+}
+/// Children steps 2-9's inputs for the <source> `source` of the media
+/// element `instance`: its URL (null: none, empty or failure), whether its
+/// media attribute matches, and whether its type names one the element
+/// knows it cannot play.
+fn candidateOf(instance: *runtime.Instance, allocator: std.mem.Allocator, source: *runtime.Instance) !LoadState.Candidate {
     var type_value = try interfaces.HTMLSourceElement.get_type(source);
     defer type_value.deinit(source.ctx.allocator);
     var unsupported = false;
-    if (try @import("mimesniff").parseMimeType(self.load.allocator, type_value.asSlice())) |parsed| {
+    if (try @import("mimesniff").parseMimeType(allocator, type_value.asSlice())) |parsed| {
         var mime = parsed;
         defer mime.deinit();
         unsupported = (try call_canPlayType(instance, type_value)) == .__;
@@ -1375,7 +1414,24 @@ fn selection(self: *InternalState) !void {
         defer query.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(query));
         matches = try interfaces.MediaQueryList.get_matches(query);
     };
-    try self.candidateResult(try self.load.candidate(generation, .{ .url = hooks.sourceURL(source), .media_matches = matches, .known_unsupported_type = unsupported }));
+    return .{ .url = hooks.sourceURL(source), .media_matches = matches, .known_unsupported_type = unsupported };
+}
+/// Whether a <source> after the pointer could be the next candidate: a URL
+/// (a non-empty src that parses), media that matches, and no type the
+/// element cannot play - the checks Blink's and WebKit's
+/// SelectNextSourceChild make, here without moving the pointer or queueing
+/// any event (their InvalidURLAction kDoNothing / DoNothing). A check that
+/// cannot be made answers yes: the search then goes on, as HTML's does.
+fn havePotentialSourceChild(self: *InternalState) bool {
+    const instance = self.activity.instance orelse return true;
+    var cursor = sourceAfterPointer(self);
+    while (cursor) |node| : (cursor = child(node, false)) {
+        if (!isSource(node)) continue;
+        const input = candidateOf(instance, self.load.allocator, node) catch return true;
+        const url = input.url orelse continue;
+        if (url.len != 0 and input.media_matches and !input.known_unsupported_type) return true;
+    }
+    return false;
 }
 fn runTask(context: *anyopaque, task: *common.Task) void {
     const self: *InternalState = @ptrCast(@alignCast(context));
@@ -1459,7 +1515,9 @@ fn runTask(context: *anyopaque, task: *common.Task) void {
                 self.candidate = null;
                 engine.forgetTracedChild(instance, .{ .name = "sourceCandidate" });
                 // With an event loop, fail() queued the selection task already.
-                if (!self.hasEventLoop()) self.awaitSelection(task.generation) catch self.cancel();
+                // A selection already waiting (fail()'s Chrome + Safari
+                // shortcut) stays waiting.
+                if (!self.hasEventLoop() and self.load.phase != .waiting) self.awaitSelection(task.generation) catch self.cancel();
             }
         },
         .release_delay => {
