@@ -307,14 +307,14 @@ fn signPrefix(v: i64) []const u8 {
     return if (v > 0) "+" else "";
 }
 
-/// The most entries tools/wpt_handle_leaks_baseline.txt may hold: the 5
-/// cross-realm holders the gate was seeded with (522584dbe, lane rc10's), and
-/// the 77 settled holders lane gate2's two FULL bug-finding runs found
-/// (2026-11-27; the integrator's ruling 10:31 PM ET, each with its owner
-/// queue item). The baseline is a ratchet (tools/AGENTS.md "Known debt only
-/// goes down"): lower this as entries go, never raise it without the
-/// integrator.
-pub const max_baseline_entries = 82;
+/// The most entries tools/wpt_handle_leaks_baseline.txt may hold: the 77
+/// settled holders lane gate2's two FULL bug-finding runs found (2026-11-27;
+/// the integrator's ruling 10:31 PM ET, each with its owner queue item) - the
+/// 5 cross-realm holders the gate was seeded with (522584dbe) were fixed by
+/// lane rc10 and removed (9bc5efd97). The baseline is a ratchet
+/// (tools/AGENTS.md "Known debt only goes down"): lower this as entries go,
+/// never raise it without the integrator.
+pub const max_baseline_entries = 77;
 
 /// What marks a leak line (`writeDiagnostic`) in the bug-finding log.
 pub const leak_line_marker = "handle leak: ";

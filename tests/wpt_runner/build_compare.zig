@@ -497,11 +497,13 @@ pub const HandleCoverage = struct {
 /// (option B, the integrator 2026-11-27 10:31 PM ET).
 pub const default_unsettled_path = "tools/wpt_handle_unsettled.txt";
 
-/// The most entries tools/wpt_handle_unsettled.txt may hold: the 549 files
-/// lane gate2's three FULL bug-finding runs all read unsettled (2026-11-27/28).
-/// It only goes down - lower this as entries go, never raise it without the
+/// The most entries tools/wpt_handle_unsettled.txt may hold: none since lane
+/// hsettle1 (2026-11-28: the settle ends the closed page's service workers
+/// and extended-lifetime shared workers before it reads, and the 549 files
+/// lane gate2's three FULL bug-finding runs read unsettled all settled, clean,
+/// in three runs). It only goes down - never raise it without the
 /// integrator.
-pub const max_unsettled_entries = 549;
+pub const max_unsettled_entries = 0;
 
 /// The unsettled list: one worklist path a line, `#` comments; each path
 /// once. A path followed by a TAB, `intermittent`, a TAB and its evidence
