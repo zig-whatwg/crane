@@ -77,6 +77,9 @@ pub const ElementSteps = struct {
     mark_enqueued: *const fn (*runtime.Instance) void,
     set_registry: *const fn (*runtime.Instance, ?*runtime.Instance) anyerror!void,
     attach_shadow: *const fn (*runtime.Instance, ShadowRootInit, ?*runtime.Instance) anyerror!*runtime.Instance,
+    /// A closed user-agent shadow root on any element (DOM "attach a shadow
+    /// root" steps 4-14 without script's checks; dom.svg_use_shadow).
+    attach_user_agent_shadow: *const fn (*runtime.Instance) anyerror!*runtime.Instance,
 };
 pub const RegistrySelection = union(enum) { default, explicit: ?*runtime.Instance };
 /// A platform object kept by a native pointer that an engine edge keeps
@@ -385,6 +388,12 @@ pub fn setShadowRegistry(shadow: *runtime.Instance, registry: ?*runtime.Instance
 }
 pub fn attachShadow(host: *runtime.Instance, options: ShadowRootInit, registry: ?*runtime.Instance) !*runtime.Instance {
     return (implementation.read().element orelse return error.InvalidStateError).attach_shadow(host, options, registry);
+}
+/// `host`'s user-agent shadow root, attached now if it has none (closed;
+/// Blink's Element::CreateUserAgentShadowRoot). SVG 2 5.5.1's use-element
+/// shadow tree (dom.svg_use_shadow).
+pub fn attachUserAgentShadow(host: *runtime.Instance) !*runtime.Instance {
+    return (implementation.read().element orelse return error.InvalidStateError).attach_user_agent_shadow(host);
 }
 pub fn createShadow(host: *runtime.Instance, options: ShadowRootInit, registry: ?*runtime.Instance) !*runtime.Instance {
     return (implementation.read().shadow orelse return error.InvalidStateError).create(host, options, registry);

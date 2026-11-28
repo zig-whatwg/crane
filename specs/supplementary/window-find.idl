@@ -1,0 +1,28 @@
+// Crane supplementary IDL - not in webref.
+// window.find(). No standard defines it: HTML's Window interface has no find
+// member. All three browsers ship it with this signature (every argument
+// optional), so golden rule 2 (no spec; the browsers agree) adds it:
+//
+// - Blink, third_party/blink/renderer/core/frame/window.idl ("Non-standard
+//   APIs"): boolean find(optional DOMString string = "", optional boolean
+//   caseSensitive = false, optional boolean backwards = false, optional
+//   boolean wrap = false, optional boolean wholeWord = false, optional boolean
+//   searchInFrames = false, optional boolean showDialog = false).
+// - Gecko, dom/webidl/Window.webidl: the same seven arguments (the fourth
+//   named wrapAround).
+// - WebKit, Source/WebCore/page/DOMWindow.idl: the same seven arguments.
+//
+// The steps are Blink's LocalDOMWindow::find (src/html/find_in_page.zig).
+// WPT's editing/ and selection/ crashtests call it
+// (editing/crashtests/insertimage-with-replacing-selection-in-picture-element.html
+// threw "find is not defined" before its animationend listener was added).
+
+partial interface Window {
+  boolean find(optional DOMString string = "",
+               optional boolean caseSensitive = false,
+               optional boolean backwards = false,
+               optional boolean wrap = false,
+               optional boolean wholeWord = false,
+               optional boolean searchInFrames = false,
+               optional boolean showDialog = false);
+};

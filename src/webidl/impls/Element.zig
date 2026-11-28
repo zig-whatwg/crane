@@ -300,6 +300,7 @@ pub fn installHooks() void {
         .mark_enqueued = &markCustomElementEnqueued,
         .set_registry = &setCustomElementRegistry,
         .attach_shadow = &attachShadow,
+        .attach_user_agent_shadow = &attachUserAgentShadow,
     });
 }
 
@@ -1043,6 +1044,10 @@ fn handleAttributeChanges(
     // Step 3: "Run the attribute change steps with element, attribute's local
     // name, oldValue, newValue, and attribute's namespace."
     attributeChangeSteps(instance, local_name, old_value, new_value, namespace);
+    // SVG 2 5.5.1: "all mutations to the referenced document subtree are
+    // reflected in the shadow tree" (Blink SVGElement::InvalidateInstances);
+    // one load of the document's rare data when it has no use tree.
+    dom.svg_use_shadow.attributeChanged(instance, local_name, namespace);
     // HTML 4.10.18.3 / 4.10.19.5: form, id and disabled can change a
     // form-associated custom element's owner or disabled state.
     if (namespace == null and (std.mem.eql(u8, local_name, "form") or std.mem.eql(u8, local_name, "id") or std.mem.eql(u8, local_name, "disabled"))) {
@@ -2908,6 +2913,13 @@ fn attachShadow(instance: *runtime.Instance, init_data: dictionaries.ShadowRootI
         if (definition.disable_shadow) return error.NotSupportedError;
     }
 
+    return attachShadowRootSteps(instance, internal, init_data, registry);
+}
+
+/// DOM "attach a shadow root" steps 4-14, after the checks that guard only
+/// script's attachShadow (steps 1-3): shared by attachShadow and
+/// attachUserAgentShadow.
+fn attachShadowRootSteps(instance: *runtime.Instance, internal: *InternalState, init_data: dictionaries.ShadowRootInit, registry: ?*runtime.Instance) anyerror!*runtime.Instance {
     // Step 4: "If element is a shadow host":
     if (rare_data.keptGet(internal.rareHolder().*, .shadow_root)) |current| {
         // 4.1-4.2: "If currentShadowRoot's declarative is false, or its mode
@@ -2954,6 +2966,19 @@ fn attachShadow(instance: *runtime.Instance, init_data: dictionaries.ShadowRootI
     engine.traceChild(shadow_root, instance, .{ .name = "host" });
 
     return shadow_root;
+}
+
+/// A user-agent shadow root for `host`, whatever its name (Blink
+/// Element::CreateUserAgentShadowRoot; WebKit Element::
+/// ensureUserAgentShadowRoot): DOM "attach a shadow root" steps 4-14 with
+/// mode closed - not clonable, not serializable, no focus delegation, named
+/// slot assignment - and none of steps 1-3, which only script's attachShadow
+/// is held to. SVG 2 5.5.1's use-element shadow tree is the one user
+/// (dom.svg_use_shadow); `host`'s existing shadow root is returned as it is.
+fn attachUserAgentShadow(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    const internal = getInternal(instance) orelse return error.InvalidStateError;
+    if (rare_data.keptGet(internal.rareHolder().*, .shadow_root)) |current| return current;
+    return attachShadowRootSteps(instance, internal, .{ .mode = ._closed_, .delegatesFocus = false, .serializable = false, .slotAssignment = ._named_, .clonable = false }, null);
 }
 
 /// DOM: "A valid shadow host name is: a valid custom element name; "article",
