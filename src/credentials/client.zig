@@ -1130,7 +1130,8 @@ fn createSteps(c: *Ceremony, global: *Instance, document: *Instance, options: di
     const lifetime_ms: u32 = @min(max_timeout_ms, pk.timeout orelse max_timeout_ms);
     // 5. user.id: at most 64 bytes. The spec says "between 1 and 64"; the
     // browsers split, and Crane follows the majority (AGENTS.md golden rule
-    // 2, no newer spec involved; the integrator's ruling pending): Chrome
+    // 2, no newer spec involved; the integrator's ruling, 2026-11-28 6:11 AM
+    // ET: "accept an empty user.id"): Chrome
     // rejects only a user handle over 64 bytes (Blink's
     // authentication_credentials_container.cc CredentialsContainer::create,
     // "User handle exceeds 64 bytes.") and so does Firefox (Gecko's
