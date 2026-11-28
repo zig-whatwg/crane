@@ -436,6 +436,15 @@ legend[align=right i] {
 iframe { border: 2px inset; }
 video { object-fit: contain; }
 
+/* Not a block of the spec's sheet: 15.4.1's prose, "When an audio element is
+ * not exposing a user interface, the user agent is expected to force its
+ * 'display' property to compute to 'none', irrespective of CSS rules", as all
+ * three browsers state it in their own sheets (Blink core/html/resources/
+ * html.css, Gecko layout/style/res/html.css, WebKit css/html.css):
+ * audio:not([controls]) { display: none !important; }. A UA !important beats
+ * every author rule. (lane blk9; integrator grant 2026-11-28 9:16 AM ET) */
+audio:not([controls]) { display: none !important; }
+
 /* 15.4.2 Images */
 @namespace "http://www.w3.org/1999/xhtml";
 

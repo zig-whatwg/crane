@@ -2763,6 +2763,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = target, .optimize = optimize, .link_libc = true }) },
             .{ .name = "release_workflows", .module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_pool_slot", .module = b.createModule(.{ .root_source_file = b.path("tools/release/pool_slot.zig"), .target = target, .optimize = optimize, .link_libc = true }) },
+            .{ .name = "release_remote", .module = b.createModule(.{ .root_source_file = b.path("tools/release/remote.zig"), .target = target, .optimize = optimize }) },
         };
         addTestFilesFromDir(b, test_step, "tests/release", target, &release_imports, false, test_selection) catch |err| {
             std.debug.print("Warning: Failed to add release test files: {}\n", .{err});
@@ -4581,6 +4582,8 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "release_linkage", .module = b.createModule(.{ .root_source_file = b.path("tools/release/linkage.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_pool_slot", .module = b.createModule(.{ .root_source_file = b.path("tools/release/pool_slot.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true }) },
+                .{ .name = "release_workflows", .module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_remote", .module = b.createModule(.{ .root_source_file = b.path("tools/release/remote.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true }) },
                 .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
