@@ -183,10 +183,90 @@ pub const DefaultController = struct {
 
 pub const ReaderType = enum { default, byob, none };
 
+/// A byte controller's ArrayBuffer - a pull-into descriptor's, a queue
+/// entry's: traced from the controller while it is in the controller's lists
+/// (Blink: ReadableByteStreamController::Trace visits pending_pull_intos_ and
+/// queue_, PullIntoDescriptor::Trace and QueueEntry::Trace their buffer -
+/// core/streams/readable_byte_stream_controller.cc), held strongly once taken
+/// out of them for the steps that consume it.
+///
+/// Held strongly in the lists, a buffer kept its realm - for a BYOB read the
+/// reader's, whose view's buffer was transferred - for as long as the
+/// controller lived, and the controller lived while anything of that realm
+/// reached its stream: an opener's module scope reading a popup's byte stream
+/// kept both realms (lane rc10: streams/readable-byte-streams/crashtests/
+/// from-cross-realm.html, (Global handles) -> ArrayBuffer in a heap
+/// snapshot). A descriptor or entry out of the lists is traced by nothing,
+/// so it holds its buffer strongly until it is consumed: a full collection
+/// while the steps run would otherwise empty the hold.
+pub const BufferRef = union(enum) {
+    /// OWNED: a strong hold.
+    strong: Value,
+    /// OWNED: traced from the controller (ByteController.traceHeldNodes).
+    traced: Traced,
+
+    pub const Traced = struct { hold: engine.TracedValueHold, realm: runtime.Context };
+
+    /// The buffer, BORROWED while this lives.
+    pub fn get(self: BufferRef) Value {
+        return switch (self) {
+            .strong => |v| v,
+            .traced => |t| .{ .value = t.hold.value(), .realm = t.realm },
+        };
+    }
+
+    pub fn release(self: BufferRef) void {
+        switch (self) {
+            .strong => |v| js.dispose(v),
+            .traced => |t| t.hold.release(),
+        }
+    }
+
+    /// Into the controller `owner`'s lists: traced from it. Out of memory, it
+    /// stays a strong hold - a root, as it always was.
+    fn toTraced(self: *BufferRef, owner: *runtime.Instance) void {
+        const v = switch (self.*) {
+            .strong => |v| v,
+            .traced => return,
+        };
+        const hold = engine.keepValueTracedFor(owner, v.realm, v.value) catch return;
+        js.dispose(v);
+        self.* = .{ .traced = .{ .hold = hold, .realm = v.realm } };
+    }
+
+    /// Out of the lists: a strong hold of its own. Out of memory, it stays
+    /// traced.
+    fn toStrong(self: *BufferRef) void {
+        const t = switch (self.*) {
+            .traced => |t| t,
+            .strong => return,
+        };
+        const held = js.clone(.{ .value = t.hold.value(), .realm = t.realm }) catch return;
+        t.hold.release();
+        self.* = .{ .strong = held };
+    }
+
+    fn trace(self: BufferRef, tracer: *engine.Tracer) void {
+        switch (self) {
+            .strong => {},
+            .traced => |t| t.hold.trace(tracer),
+        }
+    }
+
+    /// Release this buffer and hold `moved` (OWNED) in its place, as it was
+    /// held: traced from `owner` when it was traced.
+    fn replace(self: *BufferRef, owner: *runtime.Instance, moved: Value) void {
+        const was_traced = self.* == .traced;
+        self.release();
+        self.* = .{ .strong = moved };
+        if (was_traced) self.toTraced(owner);
+    }
+};
+
 /// § 4.7.2 pull-into descriptor.
 pub const PullInto = struct {
-    /// Owned ArrayBuffer.
-    buffer: Value,
+    /// Its ArrayBuffer (`BufferRef`).
+    buffer: BufferRef,
     buffer_byte_length: usize,
     byte_offset: usize,
     byte_length: usize,
@@ -199,8 +279,8 @@ pub const PullInto = struct {
 
 /// § 4.7.2 readable byte stream queue entry.
 pub const ByteEntry = struct {
-    /// Owned ArrayBuffer.
-    buffer: Value,
+    /// Its ArrayBuffer (`BufferRef`).
+    buffer: BufferRef,
     byte_offset: usize,
     byte_length: usize,
 };
@@ -230,9 +310,37 @@ pub const ByteController = struct {
         byteClearAlgorithms(self);
         byteResetQueue(self);
         self.queue.deinit(self.allocator);
-        for (self.pending_pull_intos.items) |p| js.dispose(p.buffer);
+        for (self.pending_pull_intos.items) |p| p.buffer.release();
         self.pending_pull_intos.deinit(self.allocator);
         self.allocator.destroy(self);
+    }
+
+    /// VTable.trace_held_nodes (runtime.lifetime.heldNodesOf): the buffers
+    /// in the controller's lists, traced from its wrapper's anchor.
+    pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
+        const self = byteControllerOf(instance) orelse return;
+        for (self.pending_pull_intos.items) |p| p.buffer.trace(tracer);
+        for (self.queue.items) |entry| entry.buffer.trace(tracer);
+    }
+
+    /// Append `descriptor` to [[pendingPullIntos]]; its buffer is traced
+    /// from the controller from then on. On failure it stays the caller's.
+    fn appendPullInto(self: *ByteController, descriptor: PullInto) error{OutOfMemory}!void {
+        try self.pending_pull_intos.append(self.allocator, descriptor);
+        self.pending_pull_intos.items[self.pending_pull_intos.items.len - 1].buffer.toTraced(self.instance);
+    }
+
+    /// Append `entry` to [[queue]], as `appendPullInto`.
+    fn appendEntry(self: *ByteController, entry: ByteEntry) error{OutOfMemory}!void {
+        try self.queue.append(self.allocator, entry);
+        self.queue.items[self.queue.items.len - 1].buffer.toTraced(self.instance);
+    }
+
+    /// Remove [[queue]]'s first entry, its buffer held strongly by the caller.
+    fn shiftEntry(self: *ByteController) ByteEntry {
+        var entry = self.queue.orderedRemove(0);
+        entry.buffer.toStrong();
+        return entry;
     }
 };
 
@@ -503,7 +611,7 @@ fn defaultResetQueue(c: *DefaultController) void {
 }
 
 fn byteResetQueue(c: *ByteController) void {
-    for (c.queue.items) |entry| js.dispose(entry.buffer);
+    for (c.queue.items) |entry| entry.buffer.release();
     c.queue.clearRetainingCapacity();
     c.queue_total_size = 0;
 }
@@ -997,7 +1105,7 @@ fn releaseSteps(controller: *runtime.Instance) void {
     // from any reader.
     if (c.pending_pull_intos.items.len == 0) return;
     c.pending_pull_intos.items[0].reader_type = .none;
-    for (c.pending_pull_intos.items[1..]) |p| js.dispose(p.buffer);
+    for (c.pending_pull_intos.items[1..]) |p| p.buffer.release();
     c.pending_pull_intos.shrinkRetainingCapacity(1);
 }
 
@@ -1406,7 +1514,7 @@ fn byteClearPendingPullIntos(c: *ByteController) void {
     // Step 1
     byteInvalidateByobRequest(c);
     // Step 2
-    for (c.pending_pull_intos.items) |p| js.dispose(p.buffer);
+    for (c.pending_pull_intos.items) |p| p.buffer.release();
     c.pending_pull_intos.clearRetainingCapacity();
 }
 
@@ -1456,9 +1564,9 @@ fn byteCommitPullIntoDescriptor(realm: Realm, stream: *Stream, descriptor: PullI
 /// ReadableByteStreamControllerConvertPullIntoDescriptor(pullIntoDescriptor).
 /// Consumes the descriptor's buffer; returns an owned view.
 fn byteConvertPullIntoDescriptor(descriptor: PullInto) ?Value {
-    defer js.dispose(descriptor.buffer);
+    defer descriptor.buffer.release();
     // Step 5: Let buffer be ! TransferArrayBuffer(pullIntoDescriptor's buffer).
-    const buffer = js.transferBuffer(descriptor.buffer) orelse return null;
+    const buffer = js.transferBuffer(descriptor.buffer.get()) orelse return null;
     defer js.dispose(buffer);
     // Step 6: Construct(view constructor, « buffer, byte offset, bytesFilled ÷ elementSize »).
     return js.newView(descriptor.view_kind, buffer, descriptor.byte_offset, descriptor.bytes_filled / descriptor.element_size) catch null;
@@ -1485,13 +1593,12 @@ pub fn byteControllerEnqueue(realm: Realm, controller_instance: *runtime.Instanc
     if (c.pending_pull_intos.items.len > 0) {
         const first = &c.pending_pull_intos.items[0];
         // 8.2
-        if (js.isDetachedBuffer(first.buffer)) return throwTypeError(realm, "The BYOB request's buffer has been detached");
+        if (js.isDetachedBuffer(first.buffer.get())) return throwTypeError(realm, "The BYOB request's buffer has been detached");
         // 8.3
         byteInvalidateByobRequest(c);
         // 8.4
-        const moved = js.transferBuffer(first.buffer) orelse return throwTypeError(realm, "The BYOB request's buffer cannot be transferred");
-        js.dispose(first.buffer);
-        first.buffer = moved;
+        const moved = js.transferBuffer(first.buffer.get()) orelse return throwTypeError(realm, "The BYOB request's buffer cannot be transferred");
+        first.buffer.replace(c.instance, moved);
         // 8.5
         if (first.reader_type == .none) try byteEnqueueDetachedPullIntoToQueue(realm, controller_instance, c);
     }
@@ -1506,7 +1613,7 @@ pub fn byteControllerEnqueue(realm: Realm, controller_instance: *runtime.Instanc
             // 9.3.2: a default-reader pull-into is superseded by this chunk.
             if (c.pending_pull_intos.items.len > 0) {
                 const shifted = byteShiftPendingPullInto(c);
-                js.dispose(shifted.buffer);
+                shifted.buffer.release();
             }
             // 9.3.3-9.3.4
             const view = try js.newView(.uint8, transferred, info.byte_offset, info.byte_length);
@@ -1533,7 +1640,7 @@ pub fn byteControllerEnqueue(realm: Realm, controller_instance: *runtime.Instanc
 /// ReadableByteStreamControllerEnqueueChunkToQueue(controller, buffer, byteOffset, byteLength).
 /// Takes ownership of `buffer`.
 fn byteEnqueueChunkToQueue(c: *ByteController, buffer: Value, byte_offset: usize, byte_length: usize) void {
-    c.queue.append(c.allocator, .{ .buffer = buffer, .byte_offset = byte_offset, .byte_length = byte_length }) catch {
+    c.appendEntry(.{ .buffer = .{ .strong = buffer }, .byte_offset = byte_offset, .byte_length = byte_length }) catch {
         js.dispose(buffer);
         return;
     };
@@ -1563,10 +1670,10 @@ fn byteEnqueueClonedChunkToQueue(realm: Realm, controller_instance: *runtime.Ins
 fn byteEnqueueDetachedPullIntoToQueue(realm: Realm, controller_instance: *runtime.Instance, c: *ByteController) js.Error!void {
     const first = c.pending_pull_intos.items[0];
     // Step 2
-    if (first.bytes_filled > 0) try byteEnqueueClonedChunkToQueue(realm, controller_instance, c, first.buffer, first.byte_offset, first.bytes_filled);
+    if (first.bytes_filled > 0) try byteEnqueueClonedChunkToQueue(realm, controller_instance, c, first.buffer.get(), first.byte_offset, first.bytes_filled);
     // Step 3
     const shifted = byteShiftPendingPullInto(c);
-    js.dispose(shifted.buffer);
+    shifted.buffer.release();
 }
 
 /// ReadableByteStreamControllerError(controller, e)
@@ -1601,22 +1708,22 @@ fn byteFillPullIntoDescriptorFromQueue(c: *ByteController, descriptor: *PullInto
         total_remaining = max_aligned - descriptor.bytes_filled;
         ready = true;
     }
-    const dest = js.bufferBytes(descriptor.buffer) orelse return ready;
+    const dest = js.bufferBytes(descriptor.buffer.get()) orelse return ready;
     // Step 11
     while (total_remaining > 0 and c.queue.items.len > 0) {
         const head = &c.queue.items[0];
         const bytes_to_copy = @min(total_remaining, head.byte_length);
         const dest_start = descriptor.byte_offset + descriptor.bytes_filled;
         // 11.7-11.8: CanCopyDataBlockBytes, then CopyDataBlockBytes.
-        if (js.bufferBytes(head.buffer)) |src| {
+        if (js.bufferBytes(head.buffer.get())) |src| {
             if (dest_start + bytes_to_copy <= dest.len and head.byte_offset + bytes_to_copy <= src.len) {
                 @memcpy(dest[dest_start..][0..bytes_to_copy], src[head.byte_offset..][0..bytes_to_copy]);
             }
         }
         // 11.9-11.10
         if (head.byte_length == bytes_to_copy) {
-            const entry = c.queue.orderedRemove(0);
-            js.dispose(entry.buffer);
+            const entry = c.shiftEntry();
+            entry.buffer.release();
         } else {
             head.byte_offset += bytes_to_copy;
             head.byte_length -= bytes_to_copy;
@@ -1633,13 +1740,13 @@ fn byteFillPullIntoDescriptorFromQueue(c: *ByteController, descriptor: *PullInto
 /// ReadableByteStreamControllerFillReadRequestFromQueue(controller, readRequest)
 fn byteFillReadRequestFromQueue(realm: Realm, c: *ByteController, request: ReadRequest) void {
     // Steps 2-4
-    const entry = c.queue.orderedRemove(0);
-    defer js.dispose(entry.buffer);
+    const entry = c.shiftEntry();
+    defer entry.buffer.release();
     c.queue_total_size -= entry.byte_length;
     // Step 5
     byteHandleQueueDrain(realm, c);
     // Steps 6-7
-    const view = js.newView(.uint8, entry.buffer, entry.byte_offset, entry.byte_length) catch return request.vtable.drop(request.ctx);
+    const view = js.newView(.uint8, entry.buffer.get(), entry.byte_offset, entry.byte_length) catch return request.vtable.drop(request.ctx);
     defer js.dispose(view);
     request.vtable.chunk(request.ctx, realm, view);
 }
@@ -1654,7 +1761,7 @@ pub fn byteGetByobRequest(realm: Realm, controller_instance: *runtime.Instance) 
     if (c.byob_request == null and c.pending_pull_intos.items.len > 0) {
         const first = c.pending_pull_intos.items[0];
         // 1.2 Construct(%Uint8Array%, « buffer, byteOffset + bytesFilled, byteLength − bytesFilled »)
-        const view = js.newView(.uint8, first.buffer, first.byte_offset + first.bytes_filled, first.byte_length - first.bytes_filled) catch return null;
+        const view = js.newView(.uint8, first.buffer.get(), first.byte_offset + first.bytes_filled, first.byte_length - first.bytes_filled) catch return null;
         defer js.dispose(view);
         // 1.3-1.6
         const request = interfaces.ReadableStreamBYOBRequest.init(c.allocator, controller_instance.ctx) catch return null;
@@ -1727,7 +1834,7 @@ fn byteProcessPullIntoDescriptorsUsingQueue(c: *ByteController) std.ArrayList(Pu
         const descriptor = &c.pending_pull_intos.items[0];
         if (byteFillPullIntoDescriptorFromQueue(c, descriptor)) {
             const shifted = byteShiftPendingPullInto(c);
-            filled.append(c.allocator, shifted) catch js.dispose(shifted.buffer);
+            filled.append(c.allocator, shifted) catch shifted.buffer.release();
         }
     }
     return filled;
@@ -1770,7 +1877,7 @@ fn bytePullInto(realm: Realm, controller_instance: *runtime.Instance, view: Valu
     };
     // Step 13
     var descriptor = PullInto{
-        .buffer = buffer,
+        .buffer = .{ .strong = buffer },
         .buffer_byte_length = info.buffer_byte_length,
         .byte_offset = info.byte_offset,
         .byte_length = info.byte_length,
@@ -1782,8 +1889,8 @@ fn bytePullInto(realm: Realm, controller_instance: *runtime.Instance, view: Valu
     };
     // Step 14: behind other pending reads.
     if (c.pending_pull_intos.items.len > 0) {
-        c.pending_pull_intos.append(c.allocator, descriptor) catch {
-            js.dispose(buffer);
+        c.appendPullInto(descriptor) catch {
+            descriptor.buffer.release();
             return request.vtable.drop(request.ctx);
         };
         addReadIntoRequest(stream, request);
@@ -1807,7 +1914,7 @@ fn bytePullInto(realm: Realm, controller_instance: *runtime.Instance, view: Valu
         }
         // 16.2: nothing more is coming.
         if (c.close_requested) {
-            js.dispose(descriptor.buffer);
+            descriptor.buffer.release();
             const e = realm.typeError("Insufficient bytes to fill elements in the given buffer") catch return request.vtable.drop(request.ctx);
             defer js.dispose(e);
             byteControllerError(realm, controller_instance, e);
@@ -1815,8 +1922,8 @@ fn bytePullInto(realm: Realm, controller_instance: *runtime.Instance, view: Valu
         }
     }
     // Steps 17-19
-    c.pending_pull_intos.append(c.allocator, descriptor) catch {
-        js.dispose(descriptor.buffer);
+    c.appendPullInto(descriptor) catch {
+        descriptor.buffer.release();
         return request.vtable.drop(request.ctx);
     };
     addReadIntoRequest(stream, request);
@@ -1835,8 +1942,8 @@ fn bytePullSteps(realm: Realm, controller_instance: *runtime.Instance, c: *ByteC
             defer js.dispose(e);
             return request.vtable.err(request.ctx, realm, e);
         };
-        c.pending_pull_intos.append(c.allocator, .{
-            .buffer = buffer,
+        c.appendPullInto(.{
+            .buffer = .{ .strong = buffer },
             .buffer_byte_length = @intCast(size),
             .byte_offset = 0,
             .byte_length = @intCast(size),
@@ -1875,9 +1982,8 @@ pub fn byteRespond(realm: Realm, controller_instance: *runtime.Instance, bytes_w
         }
     }
     // Step 6: Set firstDescriptor's buffer to ! TransferArrayBuffer(its buffer).
-    const moved = js.transferBuffer(first.buffer) orelse return throwTypeError(realm, "The BYOB request's buffer cannot be transferred");
-    js.dispose(first.buffer);
-    first.buffer = moved;
+    const moved = js.transferBuffer(first.buffer.get()) orelse return throwTypeError(realm, "The BYOB request's buffer cannot be transferred");
+    first.buffer.replace(c.instance, moved);
     // Step 7
     try byteRespondInternal(realm, controller_instance, @intCast(bytes_written));
 }
@@ -1888,7 +1994,7 @@ fn byteRespondInClosedState(realm: Realm, c: *ByteController) void {
     // Step 2: a detached pull-into just goes.
     if (c.pending_pull_intos.items[0].reader_type == .none) {
         const shifted = byteShiftPendingPullInto(c);
-        js.dispose(shifted.buffer);
+        shifted.buffer.release();
     }
     // Step 4: each BYOB read completes, empty.
     if (hasByobReader(stream)) {
@@ -1923,8 +2029,8 @@ fn byteRespondInReadableState(realm: Realm, controller_instance: *runtime.Instan
     const remainder = shifted.bytes_filled % shifted.element_size;
     if (remainder > 0) {
         const end = shifted.byte_offset + shifted.bytes_filled;
-        byteEnqueueClonedChunkToQueue(realm, controller_instance, c, shifted.buffer, end - remainder, remainder) catch |err| {
-            js.dispose(shifted.buffer);
+        byteEnqueueClonedChunkToQueue(realm, controller_instance, c, shifted.buffer.get(), end - remainder, remainder) catch |err| {
+            shifted.buffer.release();
             return err;
         };
     }
@@ -1973,8 +2079,7 @@ pub fn byteRespondWithNewView(realm: Realm, controller_instance: *runtime.Instan
     const view_buffer = try js.viewBuffer(view);
     defer js.dispose(view_buffer);
     const moved = js.transferBuffer(view_buffer) orelse return throwTypeError(realm, "The view's buffer cannot be transferred");
-    js.dispose(first.buffer);
-    first.buffer = moved;
+    first.buffer.replace(c.instance, moved);
     // Step 12
     try byteRespondInternal(realm, controller_instance, info.byte_length);
 }
@@ -1987,7 +2092,10 @@ fn throwRange(realm: Realm, message: []const u8) js.Error {
 
 /// ReadableByteStreamControllerShiftPendingPullInto(controller)
 fn byteShiftPendingPullInto(c: *ByteController) PullInto {
-    return c.pending_pull_intos.orderedRemove(0);
+    // Out of the list: its buffer held strongly by the caller (BufferRef).
+    var descriptor = c.pending_pull_intos.orderedRemove(0);
+    descriptor.buffer.toStrong();
+    return descriptor;
 }
 
 /// ReadableByteStreamControllerShouldCallPull(controller)

@@ -1,9 +1,11 @@
 //! A streams object's own values are traced from it, never held strongly
 //! (lane rc10, fix 2): a ReadableStream's and a WritableStream's
 //! [[storedError]], a reader's [[closedPromise]], a writer's
-//! [[closedPromise]] and [[readyPromise]], a BYOB request's [[view]] - as
-//! Blink's ReadableStream, WritableStream, ReadableStreamGenericReader,
-//! WritableStreamDefaultWriter and ReadableStreamBYOBRequest Trace() them.
+//! [[closedPromise]] and [[readyPromise]], a BYOB request's [[view]], and a
+//! byte controller's pull-into and queue buffers (fix 3) - as Blink's
+//! ReadableStream, WritableStream, ReadableStreamGenericReader,
+//! WritableStreamDefaultWriter, ReadableStreamBYOBRequest and
+//! ReadableByteStreamController Trace() them.
 //!
 //! Each was an owned engine handle: a root. A value that reaches back to its
 //! object - an error's stack closures or a property, a promise rejected with
@@ -117,6 +119,22 @@ fn byobViewCycle() !void {
 
 test "a BYOB request whose view reaches it collects" {
     try probe.onFreshThread(byobViewCycle);
+}
+
+fn pullIntoBufferCycle() !void {
+    try expectCollected(
+        \\for (let i = 0; i < 200; i++) {
+        \\  const stream = new ReadableStream({
+        \\    type: 'bytes',
+        \\    pull(c) { const request = c.byobRequest; if (request) request.view.buffer.request = request; },
+        \\  });
+        \\  stream.getReader({ mode: 'byob' }).read(new Uint8Array(16));
+        \\}
+    , "pull-into descriptor's buffer");
+}
+
+test "a pending BYOB read whose pull-into buffer reaches its request collects" {
+    try probe.onFreshThread(pullIntoBufferCycle);
 }
 
 fn tracedValuesSurvive() !void {
