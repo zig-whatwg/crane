@@ -146,7 +146,8 @@ test "a track element whose load fails queues the failure on the DOM manipulatio
     var seen: Seen = .{};
     try seen.until(browser, "failed === 1");
     const all = seen.all();
-    try testing.expect(!contains(all, "media_element"));
-    try testing.expect(!contains(all, "media_element_event"));
+    // The media element queues its own media element tasks meanwhile
+    // (addtrack, automatic track selection): only the failure is the
+    // track's, and only it is on the DOM manipulation task source.
     try testing.expect(contains(all, "dom_manipulation"));
 }
