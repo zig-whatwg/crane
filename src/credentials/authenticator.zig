@@ -431,8 +431,9 @@ pub const Authenticator = struct {
 
     /// 6.3.2 authenticatorMakeCredential.
     pub fn makeCredential(self: *Authenticator, random: Random, input: MakeCredentialInput) Allocator.Error!MakeCredentialResult {
-        // 1. Well-formed parameters.
-        if (input.user_id.len == 0 or input.user_id.len > max_user_handle_length or input.rp_id.len == 0) {
+        // 1. Well-formed parameters: a user handle is at most 64 bytes
+        // (WebAuthn 4 "user handle"; it has no minimum).
+        if (input.user_id.len > max_user_handle_length or input.rp_id.len == 0) {
             return .{ .failed = .unknown };
         }
         // 2. A supported type/algorithm combination.
@@ -1429,4 +1430,32 @@ test "hmac-secret: enabled at creation, evaluated there with salts, and per cred
     });
     defer a.free(other);
     try std.testing.expectEqualSlices(u8, by_eval, other);
+}
+
+test "an empty user handle is well formed; one over 64 bytes is not" {
+    // WebAuthn 4 "user handle": "an opaque byte sequence with a maximum size
+    // of 64 bytes" - no minimum (Chromium's virtual CTAP2 device takes any
+    // user.id); the client accepts an empty user.id (integrator ruling,
+    // 2026-11-28 6:11 AM ET).
+    const a = std.testing.allocator;
+    var stream: TestRandom = .{ .seed = 11 };
+    var auth = testAuthenticator(.{ .protocol = .ctap2, .ctap2_version = .ctap2_1 });
+    defer auth.deinit();
+    const base: MakeCredentialInput = .{
+        .client_data_hash = hashOf("create"),
+        .rp_id = "web-platform.test",
+        .user_id = "",
+        .require_resident_key = false,
+        .require_user_verification = false,
+        .algorithms = &.{-7},
+    };
+    var made = switch (try auth.makeCredential(stream.random(), base)) {
+        .ok => |o| o,
+        else => return error.TestUnexpectedResult,
+    };
+    defer made.deinit(a);
+    var too_long = base;
+    const long_handle: [65]u8 = @splat(1);
+    too_long.user_id = &long_handle;
+    try std.testing.expectEqual(MakeCredentialResult{ .failed = .unknown }, try auth.makeCredential(stream.random(), too_long));
 }
