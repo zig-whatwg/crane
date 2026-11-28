@@ -308,6 +308,22 @@ pub const Delivery = union(enum) {
     /// The registration's update via cache mode changed.
     update_via_cache: struct { registration: u64, mode: registry_mod.UpdateViaCache },
 
+    /// The task source of the task that carries this delivery to its realm:
+    /// Client.postMessage adds its task to the client's client message
+    /// queue (Service Workers 4.2.6, specs/w3c/ServiceWorker.md:2104),
+    /// WindowClient.navigate queues on the user interaction task source
+    /// (4.2.11, :2283); every promise settled and every registry change is
+    /// queued on the DOM manipulation task source (the algorithms' "queue a
+    /// task ... using the DOM manipulation task source"; a step that names
+    /// none takes it by HTML 8.1.7.5).
+    pub fn taskSource(self: Delivery) @import("runtime").EventLoopTask.Source {
+        return switch (self) {
+            .client_message => .client_message_queue,
+            .navigate => .user_interaction,
+            else => .dom_manipulation,
+        };
+    }
+
     /// `message`, copied - with the registry's lock held (its borrowed
     /// strings are valid until then). `registration`: the record a
     /// registration message names, for its storage key.
@@ -2610,7 +2626,7 @@ pub const Manager = struct {
         const task = self.allocator.create(DeliveryTask) catch return owned.deinit(self.allocator);
         task.* = .{ .manager = self, .environment = environment.id, .delivery = owned };
         // A closed sink - the realm's loop has ended - drops it.
-        _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task });
+        _ = endpoint.sink.post(.{ .run = DeliveryTask.run, .drop = DeliveryTask.drop, .data = task, .source = owned.taskSource() });
     }
 
     /// Post `delivery` (taken) to the environment `id`, if it is still there.
