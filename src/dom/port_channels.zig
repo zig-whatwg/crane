@@ -443,7 +443,7 @@ const Notify = struct {
             return;
         };
         task.* = self;
-        _ = sink.post(.{ .run = run, .drop = dropTask, .data = task, .source = .port_message });
+        _ = sink.post(.{ .run = run, .drop = dropTask, .data = task, .source = .port_message_queue });
     }
 
     fn run(data: ?*anyopaque) void {

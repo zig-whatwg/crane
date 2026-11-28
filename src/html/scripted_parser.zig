@@ -852,6 +852,7 @@ pub const DocumentParser = struct {
             .drop = &SpeculationTask.drop,
             .document = self.document,
             .document_generation = self.document_generation,
+            .source = .internal,
         });
     }
 
@@ -1311,6 +1312,7 @@ const NetworkInput = struct {
             .drop = &ReadTask.drop,
             .document = parser.document,
             .document_generation = parser.document_generation,
+            .source = .networking,
         });
     }
 

@@ -97,9 +97,10 @@ pub fn inactiveWindowOf(object: *runtime.Instance) ?*runtime.Instance {
 /// whose Document is not fully active but may be again, the task is queued
 /// again as a global task naming the Window, and the window event loop keeps
 /// it with the page - run at its restore, dropped at its eviction
-/// (src/browser/event_loop.zig, `suspendDocument`). Whether it was queued;
-/// the caller runs the steps now otherwise.
-pub fn queuedUntilFullyActive(object: *runtime.Instance, callback: *const fn (?*anyopaque) void, drop: *const fn (?*anyopaque) void, context: *anyopaque) bool {
+/// (src/browser/event_loop.zig, `suspendDocument`). `source` is the task
+/// source of the task it stands for - the caller's step names it. Whether it
+/// was queued; the caller runs the steps now otherwise.
+pub fn queuedUntilFullyActive(object: *runtime.Instance, source: runtime.EventLoopTask.Source, callback: *const fn (?*anyopaque) void, drop: *const fn (?*anyopaque) void, context: *anyopaque) bool {
     const global = inactiveWindowOf(object) orelse return false;
     const loop = object.ctx.getOptionalEventLoop() orelse return false;
     loop.queueTask(.{
@@ -108,6 +109,7 @@ pub fn queuedUntilFullyActive(object: *runtime.Instance, callback: *const fn (?*
         .drop = drop,
         .document = global,
         .document_generation = runtime.SlabAllocator.generationOf(global),
+        .source = source,
     });
     return true;
 }

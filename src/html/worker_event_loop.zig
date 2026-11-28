@@ -49,22 +49,7 @@ const WorkerLink = @import("worker_link.zig").WorkerLink;
 
 const TimerManager = runtime.native_timer.NativeTimerManager;
 const Task = runtime.EventLoopTask;
-const TaskSource = Task.Source;
 const Microtask = runtime.EventLoopMicrotask;
-
-/// A queued worker task stamped with a monotonic enqueue sequence number for
-/// deterministic FIFO tie-breaking across equal-priority task sources.
-const QueuedTask = struct {
-    task: Task,
-    seq: u64,
-};
-
-/// One HTML §8.1.7.2 per-source task queue on a worker event loop.
-const SourceQueue = struct {
-    items: std.ArrayListUnmanaged(QueuedTask) = .empty,
-    drain_read: usize = 0,
-    drain_end: usize = 0,
-};
 
 /// An agent's fetches on its event loop (on its host: AgentHost.fetches).
 const AgentFetches = @import("fetch").algorithms.AgentFetches;
@@ -93,16 +78,15 @@ pub const WorkerEventLoop = struct {
     /// worker spent suspended. Its own allocation: the loop is returned by
     /// value, and the timer manager keeps a pointer to it.
     suspend_clock: *SuspendClock,
-    /// Per-source HTML §8.1.7.2 task queues. Every task here is the worker's:
-    /// no document, always runnable.
-    queues: [TaskSource.count]SourceQueue = @splat(.{}),
-    /// Total queued tasks across all per-source queues.
-    queued_count: usize = 0,
-    /// Monotonic enqueue sequence number for FIFO across equal-priority sources.
-    next_seq: u64 = 0,
-    /// Consecutive high-priority tasks executed while a normal-priority queue
-    /// had ready work (anti-starvation cap: `TaskSource.max_starvation_tasks`).
-    high_priority_streak: u8 = 0,
+    /// The worker's task queue. Every task here is the worker's: no
+    /// document, always runnable. Every task source is associated with this
+    /// one queue (HTML 8.1.7.1 lets a user agent "coalesce task sources"):
+    /// the oldest task of any source runs first, as the window's
+    /// (src/browser/event_loop.zig `tasks`, the browsers it follows). While a
+    /// drain runs, `[0, drain_read)` holds the tasks it already took out,
+    /// compacted once when it ends (`drainQueuedTasks`).
+    tasks: std.ArrayListUnmanaged(Task) = .empty,
+    drain_read: usize = 0,
     /// For promise allocation (the interface's promiseAllocator).
     promise_arena: std.heap.ArenaAllocator,
     in_turn: bool = false,
@@ -143,7 +127,7 @@ pub const WorkerEventLoop = struct {
         self.sink.close();
         self.timers.deinit();
         self.allocator.destroy(self.suspend_clock);
-        for (&self.queues) |*q| q.items.deinit(self.allocator);
+        self.tasks.deinit(self.allocator);
         self.sink.release();
         self.freeDroppedMicrotasks();
         self.promise_arena.deinit();
@@ -161,15 +145,12 @@ pub const WorkerEventLoop = struct {
     /// Drop every task queued and every task posted: none will run.
     pub fn dropTasks(self: *WorkerEventLoop) void {
         self.takePosted();
-        self.queued_count = 0;
-        for (&self.queues) |*q| {
-            var items = q.items;
-            q.items = .empty;
-            for (items.items) |entry| {
-                if (entry.task.drop) |drop| drop(entry.task.context);
-            }
-            items.deinit(self.allocator);
+        var tasks = self.tasks;
+        self.tasks = .empty;
+        for (tasks.items) |task| {
+            if (task.drop) |drop| drop(task.context);
         }
+        tasks.deinit(self.allocator);
     }
 
     /// The EventLoop interface the worker's realm records
@@ -210,8 +191,7 @@ pub const WorkerEventLoop = struct {
         self.takePosted();
 
         // 2. The tasks queued before this turn, each followed by a
-        // checkpoint; a task they queue waits for the next turn. Per-source
-        // FIFO with priority + anti-starvation (HTML §8.1.7.2 / Golden Rule 2).
+        // checkpoint, oldest first; a task they queue waits for the next turn.
         if (self.drainQueuedTasks()) did_work = true;
         if (!self.link.runsTasks()) return did_work;
         if (self.link.isSuspended()) return did_work;
@@ -241,7 +221,7 @@ pub const WorkerEventLoop = struct {
 
         // 5. Nothing queued: wait for a post, the next timer, or - with work
         // in flight that will not post - a slice.
-        if (self.queued_count == 0) {
+        if (self.tasks.items.len == 0) {
             if (self.waitBound()) |bound| {
                 if (bound > 0) self.sink.waitForWork(bound);
             } else self.sink.waitForWork(null);
@@ -310,110 +290,45 @@ pub const WorkerEventLoop = struct {
         return bound;
     }
 
-    /// Drain all tasks queued before this turn began across all per-source
-    /// queues, compacting each participating queue once on exit (including
-    /// early exit on close or suspension).
+    /// Run the tasks queued before this turn began, oldest first, each
+    /// followed by a checkpoint; a task they queue waits for the next turn.
+    /// The queue is compacted ONCE, when the drain ends - early too, on close
+    /// or suspension - rather than moved for every task (a burst of n tasks
+    /// cost n²/2 copies when each was removed from the front). Whether any ran.
     fn drainQueuedTasks(self: *WorkerEventLoop) bool {
-        var drain_mask: u32 = 0;
-        for (&self.queues, 0..) |*q, i| {
-            if (q.items.items.len == 0) continue;
-            q.drain_read = 0;
-            q.drain_end = q.items.items.len;
-            drain_mask |= (@as(u32, 1) << @intCast(i));
-        }
-        const touched_mask = drain_mask;
-        if (touched_mask == 0) return false;
-
+        const end = self.tasks.items.len;
+        if (end == 0) return false;
+        self.drain_read = 0;
         defer {
-            var m = touched_mask;
-            while (m != 0) {
-                const idx: usize = @ctz(m);
-                m &= m - 1;
-                const q = &self.queues[idx];
-                const read = q.drain_read;
-                if (read > 0) {
-                    const remaining = q.items.items.len - read;
-                    std.mem.copyForwards(QueuedTask, q.items.items[0..remaining], q.items.items[read..]);
-                    q.items.shrinkRetainingCapacity(remaining);
-                    self.queued_count -= read;
-                }
-                q.drain_read = 0;
-                q.drain_end = 0;
+            const read = self.drain_read;
+            if (read > 0) {
+                const remaining = self.tasks.items.len - read;
+                std.mem.copyForwards(Task, self.tasks.items[0..remaining], self.tasks.items[read..]);
+                self.tasks.shrinkRetainingCapacity(remaining);
             }
+            self.drain_read = 0;
         }
-
         var did_work = false;
-        while (drain_mask != 0) {
+        while (self.drain_read < end) {
             // A closing worker runs nothing more: the rest are discarded at
             // the loop's end.
             if (!self.link.runsTasks()) return true;
             // Suspended meanwhile (a task boundary): the rest wait, and the
             // next turn parks.
             if (self.link.isSuspended()) return true;
-
-            const idx = self.selectNextQueue(drain_mask);
-            const q = &self.queues[idx];
-            const entry = q.items.items[q.drain_read];
-            q.drain_read += 1;
-            if (q.drain_read == q.drain_end) {
-                drain_mask &= ~(@as(u32, 1) << @intCast(idx));
-            }
-
-            const is_high = ((@as(u32, 1) << @intCast(idx)) & TaskSource.high_priority_mask) != 0;
-            const lower_ready = (drain_mask & ~TaskSource.high_priority_mask) != 0;
-            if (is_high) {
-                if (lower_ready) {
-                    self.high_priority_streak +|= 1;
-                } else {
-                    self.high_priority_streak = 0;
-                }
-            } else {
-                self.high_priority_streak = 0;
-            }
-
-            entry.task.callback(entry.task.context);
+            // Read afresh: a task that ran may have queued one, and the
+            // queue's storage moved.
+            const task = self.tasks.items[self.drain_read];
+            self.drain_read += 1;
+            task.callback(task.context);
             self.checkpoint();
             did_work = true;
         }
         return did_work;
     }
 
-    /// Choose the next per-source queue to service (same Golden Rule 2 policy
-    /// as `src/browser/event_loop.zig`: single-queue fast path, high-priority
-    /// `user_interaction` with `TaskSource.max_starvation_tasks` cap, and
-    /// oldest `QueuedTask.seq` FIFO across equal-priority queues).
-    inline fn selectNextQueue(self: *const WorkerEventLoop, drain_mask: u32) usize {
-        if (drain_mask & (drain_mask - 1) == 0) {
-            return @ctz(drain_mask);
-        }
-        const high_ready = drain_mask & TaskSource.high_priority_mask;
-        const normal_ready = drain_mask & ~TaskSource.high_priority_mask;
-        const chosen_mask: u32 = if (high_ready != 0 and
-            (normal_ready == 0 or self.high_priority_streak < TaskSource.max_starvation_tasks))
-            high_ready
-        else
-            normal_ready;
-        if (chosen_mask & (chosen_mask - 1) == 0) {
-            return @ctz(chosen_mask);
-        }
-        var m = chosen_mask;
-        var best_idx: usize = @ctz(m);
-        var best_seq: u64 = self.queues[best_idx].items.items[self.queues[best_idx].drain_read].seq;
-        m &= m - 1;
-        while (m != 0) {
-            const idx: usize = @ctz(m);
-            m &= m - 1;
-            const seq = self.queues[idx].items.items[self.queues[idx].drain_read].seq;
-            if (seq < best_seq) {
-                best_seq = seq;
-                best_idx = idx;
-            }
-        }
-        return best_idx;
-    }
-
-    /// Move what other threads posted to the end of their source's task queue,
-    /// in the order it was posted. A task the queue cannot take is dropped.
+    /// Move what other threads posted to the end of the task queue, in the
+    /// order it was posted. A task the queue cannot take is dropped.
     fn takePosted(self: *WorkerEventLoop) void {
         var posted: std.ArrayListUnmanaged(runtime.CrossThreadTask) = .empty;
         defer posted.deinit(self.allocator);
@@ -483,15 +398,10 @@ pub const WorkerEventLoop = struct {
             if (task.drop) |drop| drop(task.context);
             return;
         }
-        const idx = @backingInt(task.source);
-        const seq = self.next_seq;
-        self.next_seq += 1;
-        self.queues[idx].items.append(self.allocator, .{ .task = task, .seq = seq }) catch {
+        self.tasks.append(self.allocator, task) catch {
             if (task.drop) |drop| drop(task.context);
             log.debug("out of memory queueing a task; dropped", .{});
-            return;
         };
-        self.queued_count += 1;
     }
 
     fn runMicrotasks(ptr: *anyopaque) void {

@@ -32,6 +32,7 @@
 //!   pub fn prepareC(target: std.Build.ResolvedTarget) ?kit.PrepareC
 //!   pub fn linkArtifact(module: *std.Build.Module, target: std.Build.ResolvedTarget) void
 //!   pub fn afterTestBuild(b: *std.Build, test_exe: *std.Build.Step.Compile, run: *std.Build.Step.Run, name: []const u8) void
+//!   pub fn installDebugInfo(b: *std.Build, exe: *std.Build.Step.Compile, install: *std.Build.Step.InstallArtifact) void
 //!   pub fn needsStandIns(target: std.Build.ResolvedTarget) bool
 //!   pub fn addStandIns(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget) void
 //!
@@ -41,9 +42,12 @@
 //!
 //! A part is `src/platform/kit/<name>/root.zig`, a module the adapter
 //! imports as `kit_<name>`, made with the platform facade and the platform
-//! options as every kit part is, and linked against `system_libraries`.
-//! kit/sqlite is the first (the user's ruling, 2026-11-21: SQLite on every
-//! platform with a profile directory). A third-party platform
+//! options as every kit part is, and linked against the C libraries the kit
+//! builds for the graph that it names (`kit_libraries`) and the system
+//! libraries it names (`system_libraries`). kit/sqlite is the first (the
+//! user's ruling, 2026-11-21: SQLite on every platform with a profile
+//! directory), over the kit's own SQLite (the user, 2026-11-26: every
+//! external library statically compiled in). A third-party platform
 //! (-Dplatform-module) declares none here.
 //!
 //! Run by `zig build`'s configure step, not compiled into Crane: std and
@@ -90,9 +94,19 @@ pub const tests_platform: Platform = .testing;
 pub const KitPart = struct {
     /// Its directory under src/platform/kit/, and the `kit_<name>` import.
     name: []const u8,
-    /// The system libraries it links (linkSystemLibrary).
+    /// The kit's own C libraries it links: built from source for the graph,
+    /// in its modes, and linked statically (kit.Libraries).
+    kit_libraries: []const KitLibrary = &.{},
+    /// The system libraries it links (linkSystemLibrary). A shipped
+    /// platform names none: what is not the system's C library or its
+    /// frameworks is compiled in (`kit_libraries`), so a release binary
+    /// loads nothing else (tools/release/linkage.zig holds it).
     system_libraries: []const []const u8 = &.{},
 };
+
+/// A C library the kit builds for a graph that a platform's kit part may
+/// link (kit.Libraries' field of the same name).
+pub const KitLibrary = enum { sqlite };
 
 /// What the neutral build asks about an adapter.
 pub const Facts = struct {
@@ -135,6 +149,7 @@ fn checkAdapter(comptime name: []const u8, comptime A: type) void {
     conforms(who, A, "prepareC", fn (std.Build.ResolvedTarget) ?kit.PrepareC);
     conforms(who, A, "linkArtifact", fn (*std.Build.Module, std.Build.ResolvedTarget) void);
     conforms(who, A, "afterTestBuild", fn (*std.Build, *std.Build.Step.Compile, *std.Build.Step.Run, []const u8) void);
+    conforms(who, A, "installDebugInfo", fn (*std.Build, *std.Build.Step.Compile, *std.Build.Step.InstallArtifact) void);
     conforms(who, A, "needsStandIns", fn (std.Build.ResolvedTarget) bool);
     conforms(who, A, "addStandIns", fn (*std.Build, *std.Build.Module, std.Build.ResolvedTarget) void);
     conforms(who, A, "bind", fn (*std.Build.Module, std.Build.ResolvedTarget, BindRequest) void);
@@ -261,6 +276,19 @@ pub fn afterTestBuild(b: *std.Build, test_exe: *std.Build.Step.Compile, run: *st
     inline for (comptime std.meta.fieldNames(@TypeOf(adapters))) |adapter| {
         const A = @field(adapters, adapter);
         if (A.ownsTarget(test_exe.rootModuleTarget())) return A.afterTestBuild(b, test_exe, run, name);
+    }
+}
+
+/// What a shipped program's debug information needs beside it when it is
+/// installed, so that a crash on a machine that did not build it names its
+/// source lines (tools/crash_handler.zig prints std.debug's trace), as the
+/// adapter that answers for the program's target says: on darwin a dSYM
+/// bundle (the DWARF otherwise stays in the build machine's object files),
+/// on Linux nothing (the DWARF is in the ELF file). `install` waits for it.
+pub fn installDebugInfo(b: *std.Build, exe: *std.Build.Step.Compile, install: *std.Build.Step.InstallArtifact) void {
+    inline for (comptime std.meta.fieldNames(@TypeOf(adapters))) |adapter| {
+        const A = @field(adapters, adapter);
+        if (A.ownsTarget(exe.rootModuleTarget())) return A.installDebugInfo(b, exe, install);
     }
 }
 
@@ -705,7 +733,7 @@ pub fn binding(b: *std.Build, target: std.Build.ResolvedTarget, options: Binding
         module.addImport("platform", facade);
         module.addImport("platform_options", options_mod);
         module.addImport("host", options.host);
-        link(module, part);
+        link(module, part, options.libraries);
         impl.addImport(b.fmt("kit_{s}", .{part.name}), module);
     }
     const font_decoding_enabled = for (options.without) |name| {
@@ -726,9 +754,32 @@ pub fn kitParts(platform_name: []const u8, target: std.Target) []const KitPart {
     return &.{};
 }
 
-/// Link `module`, part `part`'s module, against what the part declares.
-pub fn link(module: *std.Build.Module, part: KitPart) void {
+/// Link `module`, part `part`'s module, against what the part declares:
+/// the graph's own build of each kit library it names (`libraries`, from
+/// kit.libraries: a library not built yet - its lazy dependency still to be
+/// fetched - is skipped, as the kit skips it; the build fetches it and
+/// configures again), and the system libraries it names.
+pub fn link(module: *std.Build.Module, part: KitPart, libraries: kit.Libraries) void {
+    for (part.kit_libraries) |library| switch (library) {
+        .sqlite => if (libraries.sqlite) |sqlite| module.linkLibrary(sqlite),
+    };
     for (part.system_libraries) |library| module.linkSystemLibrary(library, .{});
+}
+
+/// The system libraries the kit parts of `platform_name` name for `target`
+/// (KitPart.system_libraries), each once - what a compile for a target with
+/// no sysroot here needs stand-ins for (an adapter's `addStandIns`).
+pub fn systemLibraries(b: *std.Build, platform_name: []const u8, target: std.Target) []const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    for (kitParts(platform_name, target)) |part| {
+        for (part.system_libraries) |library| {
+            const seen = for (names.items) |name| {
+                if (std.mem.eql(u8, name, library)) break true;
+            } else false;
+            if (!seen) names.append(b.allocator, library) catch @panic("OOM");
+        }
+    }
+    return names.items;
 }
 
 const testing = std.testing;
@@ -831,4 +882,22 @@ test "a listed adapter's name is listed; a third party's and an unknown name are
 test "the lint's platform keys are the listed adapters' words; its target keys a branch on the OS" {
     try testing.expectEqualStrings("darwin,macos,word:ios,iphoneos,xcrun,homebrew,linux,.testing", lint_words);
     try testing.expectEqualStrings("os.tag,isDarwin,.abi ==", lint_target_words);
+}
+
+test "every listed platform's kit parts link the kit's own libraries and name no system library" {
+    // The user, 2026-11-26: "Default build of crane bin should include all
+    // external libs statically compiled into crane". kit/sqlite named the
+    // system's sqlite3 until lane rel2: the 2026-11-27 nightly loaded
+    // libsqlite3.so.0 / /usr/lib/libsqlite3.dylib on all four targets.
+    for ([_]std.Target.Os.Tag{ .macos, .ios, .linux }) |tag| {
+        inline for (comptime std.meta.fieldNames(@TypeOf(adapters))) |name| {
+            const parts = kitParts(name, targetFor(tag));
+            for (parts) |part| try testing.expectEqual(@as(usize, 0), part.system_libraries.len);
+            const sqlite = for (parts) |part| {
+                if (std.mem.eql(u8, part.name, "sqlite")) break part;
+            } else return error.NoSqlitePart;
+            try testing.expectEqual(@as(usize, 1), sqlite.kit_libraries.len);
+            try testing.expectEqual(KitLibrary.sqlite, sqlite.kit_libraries[0]);
+        }
+    }
 }

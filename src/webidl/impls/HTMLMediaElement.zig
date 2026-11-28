@@ -19,6 +19,15 @@ const clock = @import("clock");
 const hooks = dom.media_elements;
 pub const State = interfaces.HTMLMediaElement.State;
 const Kind = enum(u16) { event, failure, read, next_source, release_delay, pause, track_event, select_tracks, track_change, progress_tick, stalled, fatal_network, fatal_decode, playing, resolve_play, reached_end, select };
+/// The task source of a media element's task of kind `kind`: HTML queues
+/// every one as a media element task - "queue a media element task", the
+/// media element event task source (4.8.11.1) - except `select`, the
+/// continuation of resource selection after "await a stable state", which no
+/// spec step queues (HTML runs it as a synchronous section in a microtask;
+/// Crane continues it in a task of its own).
+fn taskSource(kind: u16) runtime.EventLoopTask.Source {
+    return if (kind == @backingInt(Kind.select)) .internal else .media_element_event;
+}
 /// "time marches on" fires timeupdate every 15 to 250ms of normal playback
 /// (4.8.11.8 step 6); Chromium and Gecko both use 250ms.
 const timeupdate_interval_ms: u64 = 250;
@@ -1014,7 +1023,7 @@ pub fn init(allocator: std.mem.Allocator, comptime StateType: type, vtable: *con
     const arena = runtime.arenaOf(instance);
     const self = try arena.create(InternalState);
     errdefer arena.destroy(InternalState, self);
-    self.* = .{ .arena = arena, .activity = .{ .allocator = allocator, .instance = instance, .owner = self, .run = runTask, .abort = abortOwner, .free = freeOwner }, .resource = .{ .allocator = allocator, .ctx = ctx, .owner = self, .notify = InternalState.queueRead }, .load = LoadState.init(allocator) };
+    self.* = .{ .arena = arena, .activity = .{ .allocator = allocator, .instance = instance, .owner = self, .run = runTask, .abort = abortOwner, .free = freeOwner, .source_of = taskSource }, .resource = .{ .allocator = allocator, .ctx = ctx, .owner = self, .notify = InternalState.queueRead }, .load = LoadState.init(allocator) };
     try Registry.set(instance, self);
     instance.getState(State).own._internal = self;
     return instance;

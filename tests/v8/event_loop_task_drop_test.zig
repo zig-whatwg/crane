@@ -33,7 +33,7 @@ test "V8EventLoop.deinit drops a task that never ran" {
     var loop = v8.V8EventLoop.initWithoutTimers(unused_isolate, allocator);
     const payload = try allocator.create(Payload);
     payload.* = .{ .allocator = allocator, .dropped = &dropped };
-    loop.eventLoop().queueTask(.{ .callback = &neverRuns, .context = payload, .drop = &dropPayload });
+    loop.eventLoop().queueTask(.{ .callback = &neverRuns, .context = payload, .drop = &dropPayload, .source = .internal });
     loop.deinit();
 
     try std.testing.expect(dropped);
@@ -41,6 +41,6 @@ test "V8EventLoop.deinit drops a task that never ran" {
 
 test "V8EventLoop.deinit leaves a task without a drop alone" {
     var loop = v8.V8EventLoop.initWithoutTimers(@ptrFromInt(0x1000), std.testing.allocator);
-    loop.eventLoop().queueTask(.{ .callback = &neverRuns, .context = null });
+    loop.eventLoop().queueTask(.{ .callback = &neverRuns, .context = null, .source = .internal });
     loop.deinit();
 }

@@ -1,0 +1,69 @@
+//! tools/release/targets.zig: the four release targets, their floors and
+//! the release build's arguments.
+
+const std = @import("std");
+const testing = std.testing;
+const targets = @import("release_targets");
+
+test "four targets, each built where its SDK and runner are, each with its floor" {
+    try testing.expectEqual(@as(usize, 4), targets.all.len);
+    const linux_x64 = targets.byName("linux-x86_64").?;
+    try testing.expectEqual(targets.Builder.linux, linux_x64.builder);
+    try testing.expectEqualStrings("x86_64-linux-gnu.2.31", linux_x64.zig_target);
+    try testing.expectEqualStrings("2.31", linux_x64.glibcFloor().?);
+    try testing.expectEqual(@as(?[]const u8, null), linux_x64.macosFloor());
+
+    const linux_arm = targets.byName("linux-arm64").?;
+    try testing.expectEqualStrings("aarch64-linux-gnu.2.31", linux_arm.zig_target);
+    try testing.expectEqual(targets.Run.qemu, linux_arm.run);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // Ubuntu's libc6-arm64-cross: /usr/aarch64-linux-gnu/lib/ld-linux-aarch64.so.1.
+    try testing.expectEqualStrings("/usr/aarch64-linux-gnu", try linux_arm.qemuLdPrefix(arena.allocator()));
+
+    const mac_arm = targets.byName("macos-arm64").?;
+    try testing.expectEqual(targets.Builder.macos, mac_arm.builder);
+    // The published consoles' CPU (the user): apple_m1, never native.
+    try testing.expectEqualStrings("apple_m1", mac_arm.cpu);
+    try testing.expectEqualStrings("aarch64-macos.13.0", mac_arm.zig_target);
+    try testing.expectEqualStrings("13.0", mac_arm.macosFloor().?);
+
+    const mac_x64 = targets.byName("macos-x86_64").?;
+    try testing.expectEqual(targets.Run.rosetta, mac_x64.run);
+    try testing.expectEqual(@as(?targets.Target, null), targets.byName("windows-x86_64"));
+}
+
+test "every target names its OS version: none builds for the build machine's own" {
+    for (targets.all) |t| {
+        // <arch>-<os>.<version>[-<abi>.<version>]: the OS (or glibc) is
+        // pinned, so the binary does not inherit the builder's.
+        try testing.expect(std.mem.indexOfScalar(u8, t.zig_target, '.') != null);
+    }
+}
+
+test "the build arguments name the target, CPU, V8, the stamp and the generator's emulator" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const arm = try targets.zigArgs(a, targets.byName("linux-arm64").?, "/v8/linux-arm64-static", "nightly-2026-11-28", "abc123def");
+    const want = [_][]const u8{
+        "-Dtarget=aarch64-linux-gnu.2.31",
+        "-Dcpu=baseline",
+        "-Dv8-dir=/v8/linux-arm64-static",
+        "-Dcrane-version=nightly-2026-11-28",
+        "-Dcrane-git-sha=abc123def",
+        "-fqemu",
+        "--libc-runtimes",
+        "/usr",
+    };
+    try testing.expectEqual(want.len, arm.len);
+    for (want, arm) |w, got| try testing.expectEqualStrings(w, got);
+
+    const mac = try targets.zigArgs(a, targets.byName("macos-x86_64").?, "/v8/macos-x86_64-static", "v", "s");
+    try testing.expectEqualStrings("-frosetta", mac[mac.len - 1]);
+    const native = try targets.zigArgs(a, targets.byName("macos-arm64").?, "/v8", "v", "s");
+    try testing.expectEqual(@as(usize, 5), native.len);
+
+    var buffer: [256]u8 = undefined;
+    try testing.expectEqualStrings("/r/v8/15.7.112.43/linux-x86_64-static", try targets.engineDir(&buffer, "/r/v8/15.7.112.43", targets.byName("linux-x86_64").?));
+}

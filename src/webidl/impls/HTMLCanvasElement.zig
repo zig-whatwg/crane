@@ -325,7 +325,7 @@ pub fn call_toBlob(instance: *runtime.Instance, _callback: callbacks.BlobCallbac
     };
     callback_owned = false;
     file_owned = false;
-    var queued: runtime.EventLoopTask = .{ .callback = BlobTask.run, .context = task, .drop = BlobTask.drop };
+    var queued: runtime.EventLoopTask = .{ .callback = BlobTask.run, .context = task, .drop = BlobTask.drop, .source = .canvas_blob_serialization };
     if (interfaces.Node.get_ownerDocument(instance) catch null) |document| {
         queued.document = document;
         queued.document_generation = runtime.SlabAllocator.generationOf(document);

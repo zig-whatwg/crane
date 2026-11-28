@@ -328,7 +328,10 @@ const ErrorTask = struct {
         const alloc = runtime.allocatorOf(notification);
         const self = alloc.create(ErrorTask) catch return release(notification);
         self.* = .{ .allocator = alloc, .notification = notification, .generation = runtime.SlabAllocator.generationOf(notification) };
-        var task: runtime.EventLoopTask = .{ .callback = &run, .context = self, .drop = &drop };
+        // Notifications constructor step 5 queues a task but names no task source; HTML 8.1.7.5
+        // picks a generic one - DOM manipulation, the source its other steps use
+        // (notifications.md:926, :1288).
+        var task: runtime.EventLoopTask = .{ .callback = &run, .context = self, .drop = &drop, .source = .dom_manipulation };
         if (relevantGlobal(notification.ctx)) |global| if (global.stateAs(interfaces.Window.State) != null) {
             task.document = global;
             task.document_generation = runtime.SlabAllocator.generationOf(global);

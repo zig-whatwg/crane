@@ -1,0 +1,270 @@
+//! A pool build slot on this host, for the release tool's builds (the
+//! nightly's targets and package check, on server1 and on the macOS host).
+//! A build on a pool host shares it with the pool's other builds and with
+//! its timed windows (WPT A/Bs, cost pairs), so it holds a slot the way a
+//! crane-remote.sh job does (main's ruling, 2026-11-28: "2:00 AM ET builds
+//! during an overnight sweep or cost window"). The host state, as
+//! crane-remote.sh's host side reads and writes it:
+//!
+//! - ~/crane-slots/<i> for i in 1..$(cat ~/crane-max-jobs) (default 5): a
+//!   slot is taken by creating its directory (atomic), and its `holder`
+//!   file says "<pid> <name> ..."; a slot whose holder pid is dead is
+//!   reclaimed by whoever looks next.
+//! - ~/crane-slotq/<epoch>.<pid>: FIFO tickets. A waiter takes a free slot
+//!   only while fewer live older tickets wait than slots are free.
+//! - ~/crane-pool-closed: a timed window holds the host; no slot is taken
+//!   while it exists, and the window's drain waits for the slots held.
+//! - ~/crane-waits.log: one line per slot taken and given back.
+//!
+//! A build already inside a slot or a window takes none: a second slot
+//! would deadlock when a window closes the host between the two (the inner
+//! claim waits for the window, the window's drain waits for the outer
+//! slot). See `inherited`.
+//!
+//! main is extracting one host script for crane-remote.sh, CI and this
+//! tool (2026-11-28); until then the protocol lives here, in CI's
+//! .github/workflows/test.yml, and in crane-remote.sh, and they must agree.
+//! std and libc (getpid) only.
+
+const std = @import("std");
+const Io = std.Io;
+const Allocator = std.mem.Allocator;
+
+pub const default_max_jobs: u32 = 5;
+/// How often a waiter looks again (crane-remote.sh's 10 s).
+pub const poll_seconds = 10;
+
+/// The environment a build inherits a slot or a window through.
+pub const env_slot = "CRANE_POOL_SLOT";
+pub const env_window = "CRANE_WQ_JID";
+pub const env_cache = "ZIG_LOCAL_CACHE_DIR";
+
+pub const Host = struct {
+    /// The home whose ~/crane-slots, ~/crane-slotq and ~/crane-pool-closed
+    /// are the pool's on this host.
+    home: []const u8,
+
+    fn path(h: Host, arena: Allocator, parts: []const []const u8) ![]const u8 {
+        var all: std.ArrayList([]const u8) = .empty;
+        try all.append(arena, h.home);
+        try all.appendSlice(arena, parts);
+        return std.fs.path.join(arena, all.items);
+    }
+
+    /// ~/crane-max-jobs, else the default.
+    pub fn maxJobs(h: Host, arena: Allocator, io: Io) !u32 {
+        const text = Io.Dir.cwd().readFileAlloc(io, try h.path(arena, &.{"crane-max-jobs"}), arena, .limited(64)) catch return default_max_jobs;
+        const n = std.fmt.parseInt(u32, std.mem.trim(u8, text, " \t\r\n"), 10) catch return default_max_jobs;
+        return if (n == 0) default_max_jobs else n;
+    }
+
+    /// The first line of ~/crane-pool-closed, when a window holds the host.
+    pub fn closedBy(h: Host, arena: Allocator, io: Io) !?[]const u8 {
+        const text = Io.Dir.cwd().readFileAlloc(io, try h.path(arena, &.{"crane-pool-closed"}), arena, .limited(4096)) catch |err| switch (err) {
+            error.FileNotFound => return null,
+            else => return "(unreadable)",
+        };
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        return std.mem.trim(u8, lines.first(), " \t\r");
+    }
+};
+
+/// Whether `pid` names a live process (one of another user's counts).
+pub fn alive(pid: i64) bool {
+    if (pid <= 0 or pid > std.math.maxInt(i32)) return false;
+    std.posix.kill(@intCast(pid), @fromBackingInt(@intCast(0))) catch |err| return err == error.PermissionDenied;
+    return true;
+}
+
+pub fn ownPid() i64 {
+    return std.c.getpid();
+}
+
+fn holderOf(arena: Allocator, io: Io, holder_path: []const u8) !?struct { pid: i64, name: []const u8 } {
+    const text = Io.Dir.cwd().readFileAlloc(io, holder_path, arena, .limited(4096)) catch |err| switch (err) {
+        error.FileNotFound => return null,
+        else => return err,
+    };
+    var fields = std.mem.tokenizeAny(u8, text, " \t\r\n");
+    const pid = std.fmt.parseInt(i64, fields.next() orelse return null, 10) catch return null;
+    return .{ .pid = pid, .name = fields.next() orelse "" };
+}
+
+/// Why this process already runs inside a slot or a window, or null:
+/// - `CRANE_POOL_SLOT` is set (a `slot-exec` parent, the CI job);
+/// - `CRANE_WQ_JID` is set (a timed window's own command: it owns the host);
+/// - `ZIG_LOCAL_CACHE_DIR` names a crane-remote mirror (~/crane-caches/<m>)
+///   whose slot a live holder holds: the crane-remote job this runs in.
+pub fn inherited(arena: Allocator, io: Io, host: Host, env: *const std.process.Environ.Map) !?[]const u8 {
+    if (env.get(env_slot)) |s| if (s.len > 0) return try std.fmt.allocPrint(arena, "{s}={s}", .{ env_slot, s });
+    if (env.get(env_window)) |j| if (j.len > 0) return try std.fmt.allocPrint(arena, "inside timed window {s}", .{j});
+    if (env.get(env_cache)) |cache| {
+        const mirror = std.fs.path.basename(cache);
+        const max = try host.maxJobs(arena, io);
+        var i: u32 = 1;
+        while (i <= max) : (i += 1) {
+            const holder = try host.path(arena, &.{ "crane-slots", try std.fmt.allocPrint(arena, "{d}", .{i}), "holder" });
+            const h = try holderOf(arena, io, holder) orelse continue;
+            if (std.mem.eql(u8, h.name, mirror) and alive(h.pid)) return try std.fmt.allocPrint(arena, "crane-remote job {s} (slot {d})", .{ mirror, i });
+        }
+    }
+    return null;
+}
+
+pub const Attempt = union(enum) {
+    /// The slot this process took.
+    took: u32,
+    /// Why it must wait.
+    wait: []const u8,
+};
+
+const Ticket = struct { epoch: i64, pid: i64, name: []const u8 };
+
+fn parseTicket(name: []const u8) ?Ticket {
+    const dot = std.mem.indexOfScalar(u8, name, '.') orelse return null;
+    return .{
+        .epoch = std.fmt.parseInt(i64, name[0..dot], 10) catch return null,
+        .pid = std.fmt.parseInt(i64, name[dot + 1 ..], 10) catch return null,
+        .name = name,
+    };
+}
+
+fn ticketBefore(_: void, a: Ticket, b: Ticket) bool {
+    return if (a.epoch != b.epoch) a.epoch < b.epoch else a.pid < b.pid;
+}
+
+/// One look, as crane-remote.sh's wait loop takes it: reclaim dead holders'
+/// slots, drop dead waiters' tickets, and take a free slot (its holder
+/// "<pid> <name> epoch=<s>") when the host is open and fewer live tickets
+/// older than `ticket` wait than slots are free.
+pub fn attempt(arena: Allocator, io: Io, host: Host, name: []const u8, ticket: []const u8, pid: i64, now_s: i64) !Attempt {
+    const max = try host.maxJobs(arena, io);
+    const slots = try host.path(arena, &.{"crane-slots"});
+    const queue = try host.path(arena, &.{"crane-slotq"});
+    try Io.Dir.cwd().createDirPath(io, slots);
+    try Io.Dir.cwd().createDirPath(io, queue);
+    var free: u32 = 0;
+    var i: u32 = 1;
+    while (i <= max) : (i += 1) {
+        const dir = try std.fs.path.join(arena, &.{ slots, try std.fmt.allocPrint(arena, "{d}", .{i}) });
+        if (try holderOf(arena, io, try std.fs.path.join(arena, &.{ dir, "holder" }))) |h| {
+            if (!alive(h.pid)) Io.Dir.cwd().deleteTree(io, dir) catch {};
+        }
+        Io.Dir.cwd().access(io, dir, .{}) catch {
+            free += 1;
+        };
+    }
+    var tickets: std.ArrayList(Ticket) = .empty;
+    var qdir = try Io.Dir.cwd().openDir(io, queue, .{ .iterate = true });
+    defer qdir.close(io);
+    var it = qdir.iterate();
+    while (try it.next(io)) |entry| {
+        const t = parseTicket(entry.name) orelse {
+            qdir.deleteFile(io, entry.name) catch {};
+            continue;
+        };
+        try tickets.append(arena, .{ .epoch = t.epoch, .pid = t.pid, .name = try arena.dupe(u8, entry.name) });
+    }
+    std.mem.sort(Ticket, tickets.items, {}, ticketBefore);
+    var ahead: u32 = 0;
+    for (tickets.items) |t| {
+        if (std.mem.eql(u8, t.name, ticket)) break;
+        if (!alive(t.pid)) {
+            qdir.deleteFile(io, t.name) catch {};
+            continue;
+        }
+        ahead += 1;
+    }
+    if (try host.closedBy(arena, io)) |by| return .{ .wait = try std.fmt.allocPrint(arena, "the host is closed for a timed window: {s}", .{by}) };
+    if (ahead < free) {
+        i = 1;
+        while (i <= max) : (i += 1) {
+            const dir = try std.fs.path.join(arena, &.{ slots, try std.fmt.allocPrint(arena, "{d}", .{i}) });
+            Io.Dir.cwd().createDir(io, dir, .default_dir) catch |err| switch (err) {
+                error.PathAlreadyExists => continue,
+                else => return err,
+            };
+            const line = try std.fmt.allocPrint(arena, "{d} {s} epoch={d}\n", .{ pid, name, now_s });
+            try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ dir, "holder" }), .data = line });
+            return .{ .took = i };
+        }
+    }
+    return .{ .wait = try std.fmt.allocPrint(arena, "{d} of {d} build slots busy, {d} waiting ahead", .{ max - free, max, ahead }) };
+}
+
+/// A slot this process holds, or the one it inherited.
+pub const Held = struct {
+    /// The slot taken here; null when inherited (nothing to give back).
+    slot: ?u32,
+    /// Why no slot was taken, when inherited.
+    inherited: ?[]const u8 = null,
+    name: []const u8,
+    t1: i64 = 0,
+};
+
+fn appendWaits(arena: Allocator, io: Io, host: Host, line: []const u8) void {
+    const p = host.path(arena, &.{"crane-waits.log"}) catch return;
+    var file = Io.Dir.cwd().createFile(io, p, .{ .truncate = false }) catch return;
+    defer file.close(io);
+    const end = file.length(io) catch return;
+    file.writePositionalAll(io, line, end) catch {};
+}
+
+fn stamp(arena: Allocator, s: i64) ![]const u8 {
+    const es: std.time.epoch.EpochSeconds = .{ .secs = @intCast(s) };
+    const day = es.getDaySeconds();
+    const yd = es.getEpochDay().calculateYearDay();
+    const md = yd.calculateMonthDay();
+    return std.fmt.allocPrint(arena, "{d}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2}", .{ yd.year, md.month.numeric(), md.day_index + 1, day.getHoursIntoDay(), day.getMinutesIntoHour(), day.getSecondsIntoMinute() });
+}
+
+fn nowSeconds(io: Io) i64 {
+    return @intCast(@divFloor(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s));
+}
+
+/// Wait for and take a build slot named `name` (the holder's name, as a
+/// crane-remote job's mirror), unless one is inherited. `log` has
+/// `line(fmt, args)`; each change of the reason to wait is written there.
+pub fn claim(arena: Allocator, io: Io, host: Host, env: *const std.process.Environ.Map, name: []const u8, log: anytype) !Held {
+    if (try inherited(arena, io, host, env)) |why| {
+        log.line("pool slot: {s} already holds this host's build slot ({s}): taking none", .{ name, why });
+        return .{ .slot = null, .inherited = why, .name = name };
+    }
+    const pid = ownPid();
+    const t0 = nowSeconds(io);
+    const ticket = try std.fmt.allocPrint(arena, "{d}.{d}", .{ t0, pid });
+    const ticket_path = try host.path(arena, &.{ "crane-slotq", ticket });
+    try Io.Dir.cwd().createDirPath(io, try host.path(arena, &.{"crane-slotq"}));
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = ticket_path, .data = "" });
+    defer Io.Dir.cwd().deleteFile(io, ticket_path) catch {};
+    var said: []const u8 = "";
+    while (true) {
+        switch (try attempt(arena, io, host, name, ticket, pid, nowSeconds(io))) {
+            .took => |slot| {
+                const t1 = nowSeconds(io);
+                appendWaits(arena, io, host, try std.fmt.allocPrint(arena, "{s} slot mirror={s} slot={d} waited={d}s\n", .{ try stamp(arena, t1), name, slot, t1 - t0 }));
+                log.line("pool slot: {s} holds build slot {d} (pid {d}), waited {d} s", .{ name, slot, pid, t1 - t0 });
+                return .{ .slot = slot, .name = name, .t1 = t1 };
+            },
+            .wait => |why| {
+                if (!std.mem.eql(u8, why, said)) {
+                    log.line("pool slot: {s} waits for a build slot - {s}", .{ name, why });
+                    said = why;
+                }
+                try io.sleep(.fromSeconds(poll_seconds), .awake);
+            },
+        }
+    }
+}
+
+/// Give a slot back, only while it is still this process's.
+pub fn release(arena: Allocator, io: Io, host: Host, held: Held, log: anytype) void {
+    const slot = held.slot orelse return;
+    const dir = host.path(arena, &.{ "crane-slots", std.fmt.allocPrint(arena, "{d}", .{slot}) catch return }) catch return;
+    const h = (holderOf(arena, io, std.fs.path.join(arena, &.{ dir, "holder" }) catch return) catch return) orelse return;
+    if (h.pid != ownPid()) return;
+    Io.Dir.cwd().deleteTree(io, dir) catch return;
+    const now = nowSeconds(io);
+    appendWaits(arena, io, host, std.fmt.allocPrint(arena, "{s} slot-release mirror={s} slot={d} held={d}s\n", .{ stamp(arena, now) catch "", held.name, slot, now - held.t1 }) catch return);
+    log.line("pool slot: {s} gave back build slot {d}", .{ held.name, slot });
+}

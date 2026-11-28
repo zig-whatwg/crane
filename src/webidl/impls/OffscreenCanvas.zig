@@ -340,7 +340,7 @@ const BlobTask = struct {
             run(task);
             return;
         };
-        queueGlobalTask(instance, loop, .{ .callback = run, .context = task, .drop = drop });
+        queueGlobalTask(instance, loop, .{ .callback = run, .context = task, .drop = drop, .source = .canvas_blob_serialization });
     }
 
     fn run(data: ?*anyopaque) void {

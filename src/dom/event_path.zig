@@ -58,6 +58,17 @@ const retarget = @import("retarget.zig");
 const slot_helpers = @import("slot_helpers.zig");
 const activation = @import("activation.zig");
 const indexeddb = @import("indexeddb.zig");
+const inspector_probes = @import("inspector_probes.zig");
+const shadow_hosts = @import("shadow_hosts.zig");
+
+/// The pending DOM.distributedNodesUpdated of `host`'s shadow tree, open or
+/// closed (Blink's AssignedSlot asks any root, unlike the script-facing
+/// AssignedSlotForBinding), sent to the DevTools DOM agents now.
+noinline fn flushSlotsOfHost(host: *NodeBase) void {
+    const host_instance = retarget.instanceOf(host) orelse return;
+    const shadow_root = shadow_hosts.rootForHost(host_instance) orelse return;
+    inspector_probes.flushSlotDistribution(shadow_root, false);
+}
 
 /// Guard against a cycle in parent pointers turning dispatch into a hang.
 /// No real tree is anywhere near this deep.
@@ -210,6 +221,14 @@ const Walk = struct {
             // host can be assigned (find a slot looks in the parent's shadow
             // root), so a tree with no shadow host tests one bit per node.
             if (parent.is_shadow_host and slot_helpers.isSlottable(n)) {
+                // A DevTools DOM agent hears the host's pending slot changes
+                // now, before any listener on the path runs: Blink's
+                // EventPath::CalculatePath asks AssignedSlot() of each child
+                // of a shadow host (core/dom/events/event_path.cc), whose
+                // RecalcAssignment of a dirty assignment fires
+                // probe::DidPerformSlotDistribution (flat_tree_traversal.cc;
+                // cdpd1 D4, lane loop1). One acquire load with no agent.
+                if (inspector_probes.active()) flushSlotsOfHost(parent);
                 if (slot_helpers.slottable(n)) |slottable| {
                     if (slottable.state.assignedSlot()) |slot| {
                         const slot_instance = retarget.instanceOf(slot) orelse return null;

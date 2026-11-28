@@ -45,7 +45,7 @@ fn step(context: ?*anyopaque) void {
     chain.ran += 1;
     if (chain.remaining == 0) return;
     chain.remaining -= 1;
-    chain.loop.eventLoop().queueTask(.{ .callback = &step, .context = chain });
+    chain.loop.eventLoop().queueTask(.{ .callback = &step, .context = chain, .source = .internal });
 }
 
 test "a task queued by a task waits for the next turn" {
@@ -54,7 +54,7 @@ test "a task queued by a task waits for the next turn" {
     defer loop.deinit();
 
     var chain: Chain = .{ .loop = &loop, .remaining = 2 };
-    loop.eventLoop().queueTask(.{ .callback = &step, .context = &chain });
+    loop.eventLoop().queueTask(.{ .callback = &step, .context = &chain, .source = .internal });
 
     _ = loop.runOnceBlocking(0);
     try std.testing.expectEqual(@as(usize, 1), chain.ran);
@@ -72,7 +72,7 @@ test "a task that always queues another cannot keep a turn from returning" {
     defer loop.deinit();
 
     var chain: Chain = .{ .loop = &loop, .remaining = std.math.maxInt(usize) };
-    loop.eventLoop().queueTask(.{ .callback = &step, .context = &chain });
+    loop.eventLoop().queueTask(.{ .callback = &step, .context = &chain, .source = .internal });
 
     // Returning at all is the assertion; before, this call never did.
     _ = loop.runOnceBlocking(0);
@@ -88,7 +88,7 @@ test "every task queued before a turn runs in it" {
     var chains: [3]Chain = undefined;
     for (&chains) |*chain| {
         chain.* = .{ .loop = &loop, .remaining = 0 };
-        loop.eventLoop().queueTask(.{ .callback = &step, .context = chain });
+        loop.eventLoop().queueTask(.{ .callback = &step, .context = chain, .source = .internal });
     }
 
     _ = loop.runOnceBlocking(0);

@@ -176,7 +176,7 @@ fn scheduleChangeEvent(instance: *runtime.Instance, internal: *InternalState) vo
     // copies its parent's). So there is no timer to fall back to: the only
     // realm with timers and no loop is a shared worker's.
     if (instance.ctx.getOptionalEventLoop()) |loop| {
-        loop.queueTask(.{ .callback = ChangeTask.run, .context = task, .drop = ChangeTask.drop });
+        loop.queueTask(.{ .callback = ChangeTask.run, .context = task, .drop = ChangeTask.drop, .source = .dom_manipulation });
         return;
     }
     // No loop to queue on (a realm built for tests): now.

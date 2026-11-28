@@ -566,7 +566,7 @@ const ScopeFetch = struct {
 fn queueFetch(operation: *AddModule, scope: *GlobalScope) void {
     const steps = ScopeFetch.create(operation, scope) orelse return;
     const loop = scope.realm.getOptionalEventLoop() orelse return steps.destroy();
-    loop.queueTask(.{ .callback = runFetchTask, .context = steps, .drop = dropFetchTask });
+    loop.queueTask(.{ .callback = runFetchTask, .context = steps, .drop = dropFetchTask, .source = .networking });
 }
 
 fn dropFetchTask(data: ?*anyopaque) void {
@@ -718,7 +718,7 @@ fn queueSettle(operation: *AddModule, outcome: Outcome) void {
     };
     settle.* = .{ .operation = operation.retain(), .outcome = outcome };
     const loop = operation.outside.getOptionalEventLoop() orelse return settle.destroy();
-    loop.queueTask(.{ .callback = runSettleTask, .context = settle, .drop = dropSettleTask });
+    loop.queueTask(.{ .callback = runSettleTask, .context = settle, .drop = dropSettleTask, .source = .networking });
 }
 
 fn dropSettleTask(data: ?*anyopaque) void {

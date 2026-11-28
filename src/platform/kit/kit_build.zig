@@ -8,6 +8,7 @@
 //!   curl/curl_build.zig                  libcurl, with the mbedTLS, zlib and nghttp2 it links
 //!   brotli/brotli_build.zig              Brotli, the RFC 7932 codec
 //!   image_codecs/image_codecs_build.zig  the testing image codecs (libjpeg-turbo, Expat, NanoSVG)
+//!   sqlite/sqlite_build.zig              SQLite, kit/sqlite's storage engine
 //!
 //! The root build reaches this file through the platform protocol's build
 //! side (src/platform/platform_build_protocol.zig `kit`) and names no
@@ -21,6 +22,7 @@ const std = @import("std");
 pub const curl = @import("curl/curl_build.zig");
 pub const brotli = @import("brotli/brotli_build.zig");
 pub const image_codecs = @import("image_codecs/image_codecs_build.zig");
+pub const sqlite = @import("sqlite/sqlite_build.zig");
 
 /// What a C compile or a C-header translation for the target needs beyond
 /// what Zig finds by itself - a system root's headers, libraries and
@@ -112,6 +114,10 @@ pub const Libraries = struct {
     /// library (Options.system_library) or when the lazy dependencies are
     /// not fetched yet.
     static_libcurl: ?curl.StaticLibcurl,
+    /// SQLite (sqlite/sqlite_build.zig), which a platform's kit/sqlite part
+    /// links (platform_build_protocol.zig KitPart.kit_libraries); null when
+    /// the lazy dependency is not fetched yet.
+    sqlite: ?*std.Build.Step.Compile,
 
     /// The TLS library the kit's libcurl links - which WebCrypto and the
     /// trust store share and the linked-versions test asks - or null.
@@ -133,8 +139,8 @@ pub const LibrariesRequest = struct {
 
 /// A graph's C libraries for `target`, in `mode` with `sanitize_c` (null:
 /// Zig's default for the mode), prepared for the target's C: Brotli, the
-/// image codecs and libcurl with its mbedTLS, zlib and nghttp2, in that
-/// order - every call builds artifacts of its own.
+/// image codecs, libcurl with its mbedTLS, zlib and nghttp2, and SQLite, in
+/// that order - every call builds artifacts of its own.
 pub fn libraries(b: *std.Build, target: std.Build.ResolvedTarget, mode: std.builtin.OptimizeMode, sanitize_c: ?std.zig.SanitizeC, prepare: ?PrepareC, request: LibrariesRequest) Libraries {
     const brotli_libraries = brotli.buildBrotli(b, target, mode, sanitize_c, prepare);
     const codecs = image_codecs.buildImageCodecs(b, target, mode, sanitize_c, prepare);
@@ -146,7 +152,8 @@ pub fn libraries(b: *std.Build, target: std.Build.ResolvedTarget, mode: std.buil
         if (std.mem.eql(u8, name, "brotli")) break false;
     } else true;
     const static_libcurl: ?curl.StaticLibcurl = if (request.options.system_library) null else curl.buildStaticLibcurl(b, target, mode, request.options.http2, sanitize_c, if (brotli_enabled) brotli_libraries else null, prepare);
-    return .{ .brotli = brotli_libraries, .image_codecs = codecs, .static_libcurl = static_libcurl };
+    const sqlite_library = sqlite.buildSqlite(b, target, mode, sanitize_c, prepare);
+    return .{ .brotli = brotli_libraries, .image_codecs = codecs, .static_libcurl = static_libcurl, .sqlite = sqlite_library };
 }
 
 /// The kit's own `-D` options.
@@ -194,12 +201,13 @@ pub fn systemLibraryCheck(b: *std.Build, options: Options, probe: *std.Build.Ste
     return run;
 }
 
-/// The kit's linked-versions test: the mbedTLS and zlib versions the binary
-/// links, asked of the linked code (tests/linked_libraries/versions_test.zig).
-/// Built against the same mbedTLS artifact, headers and threading macros as
-/// libcurl and WebCrypto. The root build runs it as one of its suites, where
-/// the kit builds the library (never under -Dsystem-curl: there is no mbedTLS
-/// artifact, and the versions are the system's).
+/// The kit's linked-versions test: the mbedTLS, zlib and SQLite versions the
+/// binary links, asked of the linked code
+/// (tests/linked_libraries/versions_test.zig). Built against the same mbedTLS
+/// artifact, headers and threading macros as libcurl and WebCrypto, and the
+/// same SQLite artifact kit/sqlite links. The root build runs it as one of
+/// its suites, where the kit builds the library (never under -Dsystem-curl:
+/// there is no mbedTLS artifact, and the versions are the system's).
 pub const versions_test = struct {
     /// The test directory, recorded as a suite's.
     pub const dir = "tests/linked_libraries";
@@ -207,19 +215,28 @@ pub const versions_test = struct {
     pub const suite = "tests-linked_libraries";
     /// The step that runs it alone.
     pub const step_name = "test-deps";
-    pub const step_description = "Check the mbedTLS and zlib versions libcurl and WebCrypto link";
+    pub const step_description = "Check the mbedTLS and zlib versions libcurl and WebCrypto link, and the SQLite kit/sqlite links";
 
-    /// The test's root module: built against `mbedtls_library` (the mbedTLS
-    /// the kit's libcurl links, curl_build.zig StaticLibcurl.mbedtls), with
-    /// its version header translated, and importing `fetch`, whose zlib it
-    /// asks.
-    pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, prepare: ?PrepareC, mbedtls_library: *std.Build.Step.Compile, fetch: *std.Build.Module) *std.Build.Module {
+    /// The test's root module: built against the mbedTLS the kit's libcurl
+    /// links (curl_build.zig StaticLibcurl.mbedtls, `Libraries.linkedTls`),
+    /// with its version header translated, importing `fetch`, whose zlib it
+    /// asks, and linked against the SQLite kit/sqlite links
+    /// (`Libraries.sqlite`), whose version it asks. Null when the graph has
+    /// either library from somewhere else (-Dsystem-curl) or not yet (a lazy
+    /// dependency still to fetch).
+    pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, prepare: ?PrepareC, built: Libraries, fetch: *std.Build.Module) ?*std.Build.Module {
+        const mbedtls_library = built.linkedTls() orelse return null;
+        const sqlite_library = built.sqlite orelse return null;
         const deps_test_mod = b.createModule(.{
             .root_source_file = b.path("tests/linked_libraries/versions_test.zig"),
             .target = target,
             .imports = &.{.{ .name = "fetch", .module = fetch }},
         });
         deps_test_mod.linkLibrary(mbedtls_library);
+        deps_test_mod.linkLibrary(sqlite_library);
+        const sqlite_options = b.addOptions();
+        sqlite_options.addOption([]const u8, "version", sqlite.version);
+        deps_test_mod.addOptions("sqlite_pin", sqlite_options);
         deps_test_mod.addImport("mbedtls_version_c", cImport(b, "mbedtls_version_c", target, prepare, .{ .includes = &.{"mbedtls/version.h"}, .libs = &.{mbedtls_library}, .macros = &mbedtls_threading_macros }));
         return deps_test_mod;
     }
@@ -483,17 +500,12 @@ pub fn linkTransitional(b: *std.Build, target: std.Build.ResolvedTarget, prepare
     if (prepare) |p| p.module(webcrypto_mod);
 }
 
-/// The kit parts with no build file of their own: the words that name their
-/// libraries. kit/sqlite's link is each platform adapter's declaration
-/// (platform_build_protocol.zig KitPart).
-const unbuilt_part_words = [_][]const u8{"sqlite"};
-
 /// Every part's words, comma-separated: the library keys of `zig build
 /// lint-build`, from the parts themselves - so the root build.zig spells no
 /// library to look for one.
 pub const lint_words: []const u8 = words: {
     var text: []const u8 = "";
-    for ([_][]const []const u8{ &curl.words, &brotli.words, &image_codecs.words, &unbuilt_part_words }) |part| {
+    for ([_][]const []const u8{ &curl.words, &brotli.words, &image_codecs.words, &sqlite.words }) |part| {
         for (part) |word| text = text ++ (if (text.len == 0) "" else ",") ++ word;
     }
     break :words text;
@@ -501,13 +513,18 @@ pub const lint_words: []const u8 = words: {
 
 const testing = std.testing;
 
+test {
+    // The parts' build files hold tests of their own.
+    _ = sqlite;
+}
+
 test "the lint's library keys are the kit parts' words, in the parts' order" {
     try testing.expectEqualStrings("curl,mbedtls,nghttp2,zlib,brotli,jpeg,expat,nanosvg,sqlite", lint_words);
 }
 
 test "libcurl keeps its own C sanitizer, off in every mode; every other kit library takes its build's" {
     try testing.expectEqual(@as(?std.zig.SanitizeC, .off), expectedSanitizer("curl"));
-    for ([_][]const u8{ "mbedtls", "z", "nghttp2", "brotlicommon", "brotlidec", "brotlienc", "jpeg", "expat", "crane_image_codecs" }) |name| {
+    for ([_][]const u8{ "mbedtls", "z", "nghttp2", "brotlicommon", "brotlidec", "brotlienc", "jpeg", "expat", "crane_image_codecs", "sqlite3" }) |name| {
         try testing.expectEqual(@as(?std.zig.SanitizeC, null), expectedSanitizer(name));
     }
 }

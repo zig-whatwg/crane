@@ -22,7 +22,6 @@ const std = @import("std");
 const engine = @import("engine");
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
-const BrowserConfig = browser_mod.BrowserConfig;
 const BrowserHost = browser_mod.BrowserHost;
 const developer_console = Browser.developer_console;
 const host_events = browser_mod.host_events;
@@ -30,6 +29,9 @@ const devtools = @import("devtools");
 const platform = @import("platform");
 const crash_handler = @import("crash_handler");
 const crane_options = @import("crane_options");
+/// The command line the CLI and the console share (pub: tests/cli pins that
+/// both front ends read a switch the same way).
+pub const browser_cli = @import("browser_cli");
 
 /// No debug log spam in user-facing output; no 256 KiB thread-local signal
 /// stack (main attaches the platform alternate signal stack instead so every
@@ -38,6 +40,8 @@ pub const std_options: std.Options = .{
     .log_level = .warn,
     .signal_stack_size = null,
 };
+
+const cli_log = std.log.scoped(.crane);
 
 pub const build_info: crash_handler.BuildInfo = .{
     .version = crane_options.version,
@@ -54,79 +58,19 @@ pub const debug = struct {
 // Command-line options
 // ============================================================================
 
-pub const default_cdp_port: u16 = 9222;
-pub const default_mcp_port: u16 = 9223;
-pub const max_filesystem_roots = 16;
+/// The command line: one parser for the CLI and the console
+/// (tools/browser_cli.zig) - the CLI's mode adds its default listeners
+/// (CDP 9222, MCP 9223), --version and --smoke-crash.
+pub const Options = browser_cli.Options;
+pub const OptionsError = browser_cli.OptionsError;
+pub const default_cdp_port = browser_cli.default_cdp_port;
+pub const default_mcp_port = browser_cli.default_mcp_port;
+pub const max_filesystem_roots = browser_cli.max_filesystem_roots;
 
-pub const Options = struct {
-    /// The initial URL to open (default `about:blank`).
-    url: []const u8 = "about:blank",
-    /// Whether the user supplied a positional URL argument.
-    url_provided: bool = false,
-    /// CDP TCP port (`9222` by default in daemon mode; `0` for ephemeral; `null` for off).
-    remote_debugging_port: ?u16 = default_cdp_port,
-    remote_debugging_port_explicit: bool = false,
-    /// CDP over inherited FDs 3 (read) and 4 (write).
-    remote_debugging_pipe: bool = false,
-    /// Comma-separated origins allowed for CDP/MCP WebSocket/HTTP connections, or `*`.
-    remote_allow_origins: ?[]const u8 = null,
-    /// Serve MCP over stdin/stdout (no banner or logs on stdout).
-    mcp: bool = false,
-    /// Streamable HTTP MCP TCP port (`9223` by default in daemon mode; `0` for ephemeral; `null` for off).
-    mcp_port: ?u16 = default_mcp_port,
-    mcp_port_explicit: bool = false,
-    /// Bind address for Streamable HTTP MCP (default `127.0.0.1`; non-loopback requires TLS).
-    mcp_host: []const u8 = "127.0.0.1",
-    /// Enable TLS on loopback too (ephemeral self-signed cert unless cert/key provided).
-    mcp_tls: bool = false,
-    /// Optional host-supplied TLS certificate PEM path.
-    mcp_cert: ?[]const u8 = null,
-    /// Optional host-supplied TLS private key PEM path.
-    mcp_key: ?[]const u8 = null,
-    /// Repeatable `--workspace` / `--filesystem-root` / `--filesystemRoot` directories.
-    filesystem_roots: [max_filesystem_roots][]const u8 = undefined,
-    filesystem_root_count: usize = 0,
-    /// Allow unrestricted filesystem paths when the MCP client lists no roots.
-    allow_unrestricted_paths: bool = false,
-    /// Enable MCP heap snapshot / memory debugging tools.
-    memory_debugging: bool = false,
-    /// Enable MCP network mocking tools.
-    category_network_mocks: bool = false,
-    /// Expose only the slim MCP tool set.
-    slim: bool = false,
-    /// Persistent profile directory (`--user-data-dir` / `--userDataDir`).
-    user_data_dir: ?[]const u8 = null,
-    /// Force an in-memory profile-less Browser.
-    isolated: bool = false,
-    /// Initial top-level viewport size (`<width>x<height>`).
-    viewport: ?Viewport = null,
-    /// Disable TLS certificate verification.
-    accept_insecure_certs: bool = false,
-    /// Additional trusted CA bundle PEM path.
-    ca_bundle: ?[]const u8 = null,
-    /// Override User-Agent header and `navigator.userAgent`.
-    user_agent: ?[]const u8 = null,
-    /// Proxy setting (`system`, `direct`, or proxy URL).
-    proxy: BrowserConfig.Proxy = .system,
-    /// Chrome's `--proxy-server=<rules>`.
-    proxy_server: ?[]const u8 = null,
-    /// Chrome's `--proxy-bypass-list=<rules>`.
-    proxy_bypass_list: ?[]const u8 = null,
-    /// Start without opening a first window/page.
-    no_startup_window: bool = false,
-    /// Accepted for Chrome launcher compatibility (Crane is always headless).
-    headless: bool = false,
-    /// Use a leak-checking allocator and report leaks on exit.
-    check_leaks: bool = false,
-    /// Print version and exit.
-    version: bool = false,
-    /// Print usage help and exit.
-    help: bool = false,
-    /// Hidden test flag: trigger an intentional panic to verify the crash banner.
-    smoke_crash: bool = false,
-
-    pub const Viewport = struct { width: i32, height: i32 };
-};
+/// Parse CLI arguments (excluding argv[0]). All slices borrow from `args`.
+pub fn parseOptions(args: []const []const u8, bad: *[]const u8) OptionsError!Options {
+    return browser_cli.parse(.crane, args, bad);
+}
 
 pub const usage =
     \\usage: crane [url] [options]
@@ -177,226 +121,6 @@ pub const usage =
     \\  --help, -h                       Show this help message
     \\
 ;
-
-pub const OptionsError = error{
-    UnknownOption,
-    MissingValue,
-    TooManyArguments,
-    InvalidPort,
-    InvalidViewport,
-    RefusedOption,
-};
-
-const filesystem_root_flags = [_][]const u8{
-    "--filesystem-root",
-    "--filesystemRoot",
-    "--workspace",
-};
-
-const refused_flags = [_][]const u8{
-    "--executablePath",
-    "--executable-path",
-    "--browserUrl",
-    "--browser-url",
-    "--wsEndpoint",
-    "--ws-endpoint",
-    "--autoConnect",
-    "--auto-connect",
-    "--channel",
-};
-
-fn isRefusedFlag(arg: []const u8) bool {
-    for (refused_flags) |flag| {
-        if (std.mem.eql(u8, arg, flag) or valueOf(arg, flag) != null) return true;
-    }
-    return false;
-}
-
-fn valueOf(arg: []const u8, name: []const u8) ?[]const u8 {
-    if (!std.mem.startsWith(u8, arg, name)) return null;
-    if (arg.len == name.len or arg[name.len] != '=') return null;
-    return arg[name.len + 1 ..];
-}
-
-fn takeFlagValue(args: []const []const u8, index: *usize, flag: []const u8) OptionsError!?[]const u8 {
-    const arg = args[index.*];
-    if (valueOf(arg, flag)) |value| {
-        if (value.len == 0) return error.MissingValue;
-        return value;
-    }
-    if (std.mem.eql(u8, arg, flag)) {
-        index.* += 1;
-        if (index.* >= args.len) return error.MissingValue;
-        if (args[index.*].len == 0) return error.MissingValue;
-        return args[index.*];
-    }
-    return null;
-}
-
-fn parseOptionalPort(text: []const u8) OptionsError!?u16 {
-    if (std.ascii.eqlIgnoreCase(text, "off") or std.ascii.eqlIgnoreCase(text, "none")) {
-        return null;
-    }
-    return std.fmt.parseUnsigned(u16, text, 10) catch return error.InvalidPort;
-}
-
-fn parseViewport(text: []const u8) OptionsError!Options.Viewport {
-    const sep = std.mem.indexOfAny(u8, text, "xX") orelse return error.InvalidViewport;
-    const w = std.fmt.parseUnsigned(i32, text[0..sep], 10) catch return error.InvalidViewport;
-    const h = std.fmt.parseUnsigned(i32, text[sep + 1 ..], 10) catch return error.InvalidViewport;
-    if (w <= 0 or h <= 0) return error.InvalidViewport;
-    return .{ .width = w, .height = h };
-}
-
-fn hasChromeLauncherSwitch(args: []const []const u8) bool {
-    var has_cdp_launcher = false;
-    var has_mcp_flag = false;
-    for (args) |arg| {
-        if (std.mem.eql(u8, arg, "--remote-debugging-pipe")) has_cdp_launcher = true;
-        if (valueOf(arg, "--remote-debugging-port")) |v| {
-            if (!std.ascii.eqlIgnoreCase(v, "off") and !std.ascii.eqlIgnoreCase(v, "none")) {
-                has_cdp_launcher = true;
-            }
-        }
-        if (std.mem.eql(u8, arg, "--mcp") or std.mem.eql(u8, arg, "--mcp-port") or valueOf(arg, "--mcp-port") != null) {
-            has_mcp_flag = true;
-        }
-    }
-    return has_cdp_launcher and !has_mcp_flag;
-}
-
-/// Parse CLI arguments (excluding argv[0]). All slices borrow from `args`.
-pub fn parseOptions(args: []const []const u8, bad: *[]const u8) OptionsError!Options {
-    var options: Options = .{};
-    const chrome_mode = hasChromeLauncherSwitch(args);
-    var index: usize = 0;
-    while (index < args.len) : (index += 1) {
-        const arg = args[index];
-        bad.* = arg;
-
-        if (isRefusedFlag(arg)) return error.RefusedOption;
-
-        const root_dir: ?[]const u8 = for (filesystem_root_flags) |flag| {
-            if (try takeFlagValue(args, &index, flag)) |value| break value;
-        } else null;
-        if (root_dir) |dir| {
-            if (options.filesystem_root_count == max_filesystem_roots) return error.TooManyArguments;
-            options.filesystem_roots[options.filesystem_root_count] = dir;
-            options.filesystem_root_count += 1;
-            continue;
-        }
-
-        if (try takeFlagValue(args, &index, "--remote-debugging-port")) |value| {
-            options.remote_debugging_port = try parseOptionalPort(value);
-            options.remote_debugging_port_explicit = true;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--mcp-port")) |value| {
-            options.mcp_port = try parseOptionalPort(value);
-            options.mcp_port_explicit = true;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--mcp-host")) |value| {
-            options.mcp_host = value;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--mcp-cert")) |value| {
-            options.mcp_cert = value;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--mcp-key")) |value| {
-            options.mcp_key = value;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--remote-allow-origins")) |value| {
-            options.remote_allow_origins = value;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--viewport")) |value| {
-            options.viewport = try parseViewport(value);
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--userDataDir") orelse try takeFlagValue(args, &index, "--user-data-dir")) |value| {
-            options.user_data_dir = value;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--ca-bundle")) |value| {
-            options.ca_bundle = value;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--user-agent")) |value| {
-            options.user_agent = value;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--proxy")) |value| {
-            options.proxy = if (std.mem.eql(u8, value, "system"))
-                .system
-            else if (std.mem.eql(u8, value, "direct"))
-                .direct
-            else
-                .{ .manual = .{ .http = value, .https = value } };
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--proxy-server")) |value| {
-            options.proxy_server = value;
-            continue;
-        }
-        if (try takeFlagValue(args, &index, "--proxy-bypass-list")) |value| {
-            options.proxy_bypass_list = value;
-            continue;
-        }
-
-        if (std.mem.eql(u8, arg, "--mcp")) {
-            options.mcp = true;
-        } else if (std.mem.eql(u8, arg, "--remote-debugging-pipe")) {
-            options.remote_debugging_pipe = true;
-        } else if (std.mem.eql(u8, arg, "--mcp-tls")) {
-            options.mcp_tls = true;
-        } else if (std.mem.eql(u8, arg, "--isolated")) {
-            options.isolated = true;
-        } else if (std.mem.eql(u8, arg, "--allow-unrestricted-paths") or std.mem.eql(u8, arg, "--allowUnrestrictedPaths")) {
-            options.allow_unrestricted_paths = true;
-        } else if (std.mem.eql(u8, arg, "--memory-debugging") or std.mem.eql(u8, arg, "--memoryDebugging")) {
-            options.memory_debugging = true;
-        } else if (std.mem.eql(u8, arg, "--category-network-mocks") or std.mem.eql(u8, arg, "--categoryNetworkMocks")) {
-            options.category_network_mocks = true;
-        } else if (std.mem.eql(u8, arg, "--slim")) {
-            options.slim = true;
-        } else if (std.mem.eql(u8, arg, "--accept-insecure-certs") or std.mem.eql(u8, arg, "--acceptInsecureCerts")) {
-            options.accept_insecure_certs = true;
-        } else if (valueOf(arg, "--acceptInsecureCerts")) |value| {
-            options.accept_insecure_certs = !std.mem.eql(u8, value, "false") and !std.mem.eql(u8, value, "0");
-        } else if (std.mem.eql(u8, arg, "--headless") or valueOf(arg, "--headless") != null) {
-            options.headless = true;
-        } else if (std.mem.eql(u8, arg, "--no-startup-window")) {
-            options.no_startup_window = true;
-        } else if (std.mem.eql(u8, arg, "--check-leaks")) {
-            options.check_leaks = true;
-        } else if (std.mem.eql(u8, arg, "--version") or std.mem.eql(u8, arg, "-v") or std.mem.eql(u8, arg, "-V")) {
-            options.version = true;
-        } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            options.help = true;
-        } else if (std.mem.eql(u8, arg, "--smoke-crash")) {
-            options.smoke_crash = true;
-        } else if (std.mem.startsWith(u8, arg, "-")) {
-            if (chrome_mode) continue;
-            return error.UnknownOption;
-        } else {
-            if (options.url_provided) return error.TooManyArguments;
-            options.url_provided = true;
-            options.url = arg;
-        }
-    }
-
-    // Stdio MCP (`--mcp`) and CDP pipe (`--remote-debugging-pipe`) default to
-    // no TCP listeners unless the caller explicitly requested a port.
-    if (options.mcp or options.remote_debugging_pipe) {
-        if (!options.remote_debugging_port_explicit) options.remote_debugging_port = null;
-        if (!options.mcp_port_explicit) options.mcp_port = null;
-    }
-
-    return options;
-}
 
 // ============================================================================
 // Startup banner & live structured event formatting
@@ -667,7 +391,13 @@ pub const Logger = struct {
 // Signal wake pipe (async-signal-safe SIGINT / SIGTERM shutdown)
 // ============================================================================
 
+// SIGINT and SIGTERM are the process's; their handler can reach only a
+// global, and writes this pipe (an async-signal-safe write(2)) to wake the
+// daemon's main thread.
+// process-wide: the process's signals' wake pipe; set and cleared by serveDaemon on the main thread around its wait (atomic).
 var signal_wake_fd: std.atomic.Value(i32) = .init(-1);
+// Which of those signals ended the daemon, for its last line.
+// process-wide: the process's last signal; atomic store in the handler, load on the main thread.
 var shutdown_signal: std.atomic.Value(i32) = .init(0);
 
 fn daemonSignalHandler(sig: std.posix.SIG) callconv(.c) void {
@@ -677,139 +407,6 @@ fn daemonSignalHandler(sig: std.posix.SIG) callconv(.c) void {
         const byte = [1]u8{1};
         _ = std.c.write(fd, &byte, 1);
     }
-}
-
-fn requireProductionMemory(config: BrowserConfig) error{GeneralMemoryNotProduction}!void {
-    if (config.general_memory != .crane) return error.GeneralMemoryNotProduction;
-}
-
-const ProxyRules = @typeInfo(@FieldType(BrowserConfig.Proxy, "rules")).pointer.child;
-
-fn chromeProxyRules(allocator: std.mem.Allocator, options: Options) !?ProxyRules {
-    const server = options.proxy_server orelse return null;
-    return try ProxyRules.parse(allocator, server, options.proxy_bypass_list orelse "");
-}
-
-fn openFirstWindow(host: *BrowserHost, options: Options) !void {
-    if (options.no_startup_window) return;
-    const need_nav = options.url_provided or !std.mem.eql(u8, options.url, "about:blank");
-    if (!need_nav and options.viewport == null) return;
-    const FirstWindow = struct {
-        url: []const u8,
-        need_nav: bool,
-        viewport: ?Options.Viewport,
-        failed: bool = false,
-        fn run(context: ?*anyopaque, b: *Browser) void {
-            const self: *@This() = @ptrCast(@alignCast(context.?));
-            const id = b.hostTraversableId() orelse {
-                self.failed = true;
-                return;
-            };
-            if (self.viewport) |vp| {
-                browser_mod.viewport.setWindowBounds(b.scope, id, .{ .width = vp.width, .height = vp.height }) catch {};
-            }
-            if (self.need_nav) {
-                b.navigateTraversable(id, self.url) catch {
-                    self.failed = true;
-                };
-            }
-        }
-    };
-    var first: FirstWindow = .{ .url = options.url, .need_nav = need_nav, .viewport = options.viewport };
-    host.call(&first, FirstWindow.run) catch return error.FirstWindow;
-    if (first.failed) return error.FirstWindow;
-}
-
-fn parseAllowedOrigins(list_opt: ?[]const u8, out: *[32][]const u8) usize {
-    const list = list_opt orelse return 0;
-    var count: usize = 0;
-    var it = std.mem.tokenizeScalar(u8, list, ',');
-    while (it.next()) |origin| {
-        if (count == out.len) break;
-        out[count] = std.mem.trim(u8, origin, " ");
-        count += 1;
-    }
-    return count;
-}
-
-/// `--mcp`: serve Chrome DevTools MCP over stdin/stdout with zero stray output
-/// on stdout.
-fn serveMcpStdio(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.Writer) !u8 {
-    if (comptime !devtools.enabled) {
-        try err_out.print("crane: --mcp: {s}\n", .{devtools.unavailable_message});
-        try err_out.flush();
-        return 2;
-    }
-
-    var config: BrowserConfig = .{
-        .ca_bundle_path = options.ca_bundle,
-        .user_agent = options.user_agent,
-        .proxy = options.proxy,
-        .accept_insecure_certs = options.accept_insecure_certs,
-    };
-    var proxy_rules = try chromeProxyRules(allocator, options);
-    defer if (proxy_rules) |*rules| rules.deinit();
-    if (proxy_rules) |*rules| config.proxy = .{ .rules = rules };
-    if (comptime @hasField(BrowserConfig, "profile_dir")) {
-        config.profile_dir = if (options.isolated) null else options.user_data_dir;
-    }
-    try requireProductionMemory(config);
-
-    const host = BrowserHost.start(allocator, config) catch |err| {
-        try err_out.print("crane: the browser could not start: {t}\n", .{err});
-        try err_out.flush();
-        return 1;
-    };
-    defer host.stop();
-
-    openFirstWindow(host, options) catch {
-        try err_out.print("crane: the first page could not open\n", .{});
-        try err_out.flush();
-        return 1;
-    };
-
-    const pipe = platform.devtoolsOpenInheritedPipe(0, 1) catch |err| {
-        try err_out.print("crane: --mcp: stdin and stdout: {t}\n", .{err});
-        try err_out.flush();
-        return 1;
-    };
-    const stdio = devtools.mcp.server.Stdio.start(allocator, pipe) catch |err| {
-        try err_out.print("crane: --mcp: {t}\n", .{err});
-        try err_out.flush();
-        return 1;
-    };
-    defer stdio.deinit();
-
-    var origins: [32][]const u8 = undefined;
-    const origin_count = parseAllowedOrigins(options.remote_allow_origins, &origins);
-
-    const dt_server = devtools.Server.start(allocator, .{
-        .port = options.remote_debugging_port,
-        .allowed_origins = origins[0..origin_count],
-        .user_data_dir = options.user_data_dir,
-        .user_agent = options.user_agent orelse "",
-        .default_host = host,
-        .context_config = config,
-        .on_close = stdio.closeCallback(),
-    }) catch |err| {
-        try err_out.print("crane: the MCP server could not start: {t}\n", .{err});
-        try err_out.flush();
-        return 1;
-    };
-    defer dt_server.stop();
-
-    devtools.mcp.server.serveStdio(allocator, dt_server, stdio, .{
-        .filesystem_roots = if (options.filesystem_root_count > 0) options.filesystem_roots[0..options.filesystem_root_count] else null,
-        .allow_unrestricted_paths = options.allow_unrestricted_paths,
-        .memory_debugging = options.memory_debugging,
-        .category_network_mocks = options.category_network_mocks,
-        .slim = options.slim,
-    }) catch |err| {
-        try err_out.print("crane: --mcp: {t}\n", .{err});
-        try err_out.flush();
-        return 1;
-    };
-    return 0;
 }
 
 /// Default daemon mode: shared `BrowserHost` + optional CDP TCP/pipe + optional
@@ -836,19 +433,9 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.
     }) else try allocator.alloc(u8, 0);
     defer allocator.free(key_pem);
 
-    var config: BrowserConfig = .{
-        .ca_bundle_path = options.ca_bundle,
-        .user_agent = options.user_agent,
-        .proxy = options.proxy,
-        .accept_insecure_certs = options.accept_insecure_certs,
-    };
-    var proxy_rules = try chromeProxyRules(allocator, options);
+    var proxy_rules = try browser_cli.chromeProxyRules(allocator, options);
     defer if (proxy_rules) |*rules| rules.deinit();
-    if (proxy_rules) |*rules| config.proxy = .{ .rules = rules };
-    if (comptime @hasField(BrowserConfig, "profile_dir")) {
-        config.profile_dir = if (options.isolated) null else options.user_data_dir;
-    }
-    try requireProductionMemory(config);
+    const config = browser_cli.browserConfig(options, if (proxy_rules) |*rules| rules else null);
 
     // Async-signal-safe wake pipe for SIGINT, SIGTERM, and Browser.close.
     var wake_pipe: [2]std.posix.fd_t = .{ -1, -1 };
@@ -900,8 +487,8 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.
     };
     var close_ctx: CloseCtx = .{ .write_fd = wake_pipe[1] };
 
-    var origins: [32][]const u8 = undefined;
-    const origin_count = parseAllowedOrigins(options.remote_allow_origins, &origins);
+    var origins_buffer: [32][]const u8 = undefined;
+    const origins = browser_cli.allowedOrigins(options, &origins_buffer);
 
     var cdp_url_buf: [160]u8 = undefined;
     var banner: BannerInfo = .{
@@ -928,7 +515,7 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.
             const dt_server = devtools.Server.start(allocator, .{
                 .port = options.remote_debugging_port,
                 .pipe = if (options.remote_debugging_pipe) .{} else null,
-                .allowed_origins = origins[0..origin_count],
+                .allowed_origins = origins,
                 .user_data_dir = options.user_data_dir,
                 .user_agent = options.user_agent orelse "",
                 .default_host = host,
@@ -951,14 +538,8 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.
                     .tls = if (options.mcp_tls) .required else .auto,
                     .cert_pem = cert_pem,
                     .key_pem = key_pem,
-                    .allowed_origins = origins[0..origin_count],
-                    .mcp = .{
-                        .filesystem_roots = if (options.filesystem_root_count > 0) options.filesystem_roots[0..options.filesystem_root_count] else null,
-                        .allow_unrestricted_paths = options.allow_unrestricted_paths,
-                        .memory_debugging = options.memory_debugging,
-                        .category_network_mocks = options.category_network_mocks,
-                        .slim = options.slim,
-                    },
+                    .allowed_origins = origins,
+                    .mcp = options.mcpOptions(),
                 }) catch |err| {
                     try err_out.print("crane: MCP HTTP server could not start: {t}\n", .{err});
                     try err_out.flush();
@@ -985,7 +566,7 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.
     try logger.attach(host);
     defer logger.detach(host);
 
-    openFirstWindow(host, options) catch {
+    browser_cli.openFirstWindow(host, options) catch {
         logger.logLine("crane: failed to open {s}\n", .{options.url});
         return 1;
     };
@@ -1086,6 +667,7 @@ pub fn main(init: std.process.Init) !u8 {
             error.TooManyArguments => "only one URL is opened",
             error.InvalidPort => "not a port number (expected 0-65535 or off/none)",
             error.InvalidViewport => "expected <width>x<height> with positive integers",
+            error.InvalidTimeout => "not a number of milliseconds",
             error.RefusedOption => unreachable,
         }, usage });
         try err_out.flush();
@@ -1146,14 +728,26 @@ pub fn main(init: std.process.Init) !u8 {
         err_out.flush() catch {};
     };
 
+    // Only the snapshot beside this executable - never one in the current
+    // directory, which may be any build's - as Chrome reads snapshot_blob.bin
+    // only from its own directory (gin/v8_initializer.cc GetV8FilePath,
+    // DIR_ASSETS). "" is none: Process.init then searches nowhere else.
     const snapshot_path = resolveSnapshotPath(io, allocator);
     defer if (snapshot_path) |p| allocator.free(p);
 
-    var process = try browser_mod.Process.init(.{ .snapshot_path = snapshot_path });
+    var process = try browser_mod.Process.init(.{ .snapshot_path = snapshot_path orelse "" });
     defer process.deinit();
+    if (!browser_mod.Process.hasSnapshot()) {
+        // The engine said why it refused a file it was given, above.
+        if (snapshot_path) |p| {
+            cli_log.warn("{s} was not used; starting without a snapshot (each page's realm is built from scratch: a slower start)", .{p});
+        } else {
+            cli_log.warn("no whatwg_snapshot.bin beside this executable; starting without a snapshot (each page's realm is built from scratch: a slower start)", .{});
+        }
+    }
 
     if (options.mcp) {
-        return serveMcpStdio(allocator, options, err_out);
+        return browser_cli.serveMcpStdio(allocator, "crane", options, err_out);
     }
     return serveDaemon(allocator, options, err_out);
 }

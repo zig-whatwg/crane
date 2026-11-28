@@ -456,7 +456,7 @@ const CancelWatch = struct {
     /// to the task (the sink drops it if the loop has ended).
     fn readerGone(context: *anyopaque) void {
         const self: *CancelWatch = @ptrCast(@alignCast(context));
-        _ = self.sink.post(.{ .run = cancelOnWorker, .drop = dropTask, .data = self });
+        _ = self.sink.post(.{ .run = cancelOnWorker, .drop = dropTask, .data = self, .source = .handle_fetch });
     }
 
     /// The relay went with no cancel.

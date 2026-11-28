@@ -1295,3 +1295,28 @@ progress = []
   [[infra.items]]
   name = "Re-check V8 and the three browsers' defaults at each V8 update"
   status = "todo"
+
+[[infra]]
+id = "webauthn"
+title = "Web Authentication L3 with virtual authenticators (0.1)"
+why = """MCP's configure_webauthn needs it, and all three browsers ship WebAuthn. Lane webauthn1 (merged \
+2026-11-28) built the client ceremonies, the authenticator model, per-tab virtual authenticators, the CDP \
+WebAuthn domain and WebDriver's extension; webauthn/ is in the worklist (54 files, 426/435)."""
+done_when = """webauthn/ passes except ruled subtests; MCP configure_webauthn matches chrome-devtools-mcp."""
+progress = []
+
+  [[infra.items]]
+  name = "Client ceremonies, virtual authenticators, CDP WebAuthn, WebDriver extension (webauthn1)"
+  status = "done"
+
+  [[infra.items]]
+  name = "MCP configure_webauthn + --categoryWebauthn on top of the CDP domain"
+  status = "todo"
+
+  [[infra.items]]
+  name = "Extensions not yet supported: appid/appidExclude, hmacCreateSecret, credProtect, payment (SPC); the platform authenticator path"
+  status = "todo"
+
+  [[infra.items]]
+  name = "uiMode immediate: revisit when w3c/webauthn#2291 merges"
+  status = "todo"
