@@ -2031,20 +2031,7 @@ pub fn main(init: std.process.Init) !u8 {
     const rest = try init.arena.allocator().alloc([]const u8, if (args.len > 0) args.len - 1 else 0);
     for (rest, 0..) |*arg, i| arg.* = args[i + 1];
     const options = parseOptions(rest, &bad) catch |err| {
-        if (err == error.RefusedOption) {
-            try err_out.print("repl: {s}: not supported (Crane's MCP server runs in-process; it does not launch or attach to an external browser)\n", .{bad});
-            try err_out.flush();
-            return 2;
-        }
-        try err_out.print("repl: {s}: {s}\n{s}", .{ bad, switch (err) {
-            error.UnknownOption => "unknown option",
-            error.MissingValue => "needs a value",
-            error.InvalidTimeout => "not a number of milliseconds",
-            error.TooManyArguments => "only one URL is opened",
-            error.InvalidPort => "not a port number",
-            error.InvalidViewport => "expected <width>x<height> with positive integers",
-            error.RefusedOption => unreachable,
-        }, usage });
+        try browser_cli.writeOptionsError(err_out, "repl", err, bad, usage);
         try err_out.flush();
         return 2;
     };

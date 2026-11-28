@@ -114,6 +114,24 @@ pub const Options = struct {
     category_network_mocks: bool = false,
     /// chrome-devtools-mcp's `--slim`: the slim tool set.
     slim: bool = false,
+    /// chrome-devtools-mcp's `--categoryExperimentalThirdParty`.
+    category_experimental_third_party: bool = false,
+    /// chrome-devtools-mcp's `--experimentalVision`.
+    experimental_vision: bool = false,
+    /// chrome-devtools-mcp's `--sourceMaps` (`--no-source-maps`).
+    source_maps: bool = true,
+    /// chrome-devtools-mcp's `--javascriptEvaluation`.
+    javascript_evaluation: bool = true,
+    /// chrome-devtools-mcp's `--fileNavigations`.
+    file_navigations: bool = true,
+    /// chrome-devtools-mcp's `--maxNavigationSaved=<n>` (1..25).
+    max_navigation_saved: u32 = 3,
+    /// chrome-devtools-mcp's `--redactNetworkHeaders`.
+    redact_network_headers: bool = false,
+    /// chrome-devtools-mcp's `--pageIdRouting`.
+    page_id_routing: bool = true,
+    /// chrome-devtools-mcp's default-on categories (`--no-category-<name>`).
+    categories: Categories = .{},
 
     // The CLI's own (Mode.crane).
     /// `--version`, `-v`.
@@ -150,8 +168,28 @@ pub const Options = struct {
             .memory_debugging = self.memory_debugging,
             .category_network_mocks = self.category_network_mocks,
             .slim = self.slim,
+            .category_experimental_third_party = self.category_experimental_third_party,
+            .experimental_vision = self.experimental_vision,
+            .source_maps = self.source_maps,
+            .javascript_evaluation = self.javascript_evaluation,
+            .file_navigations = self.file_navigations,
+            .max_navigation_saved = self.max_navigation_saved,
+            .redact_network_headers = self.redact_network_headers,
+            .page_id_routing = self.page_id_routing,
+            .categories = self.categories,
         };
     }
+};
+
+/// The default-on tool categories, as devtools.mcp.server takes them.
+pub const Categories = if (devtools.enabled) devtools.mcp.tools.Categories else struct {
+    input: bool = true,
+    navigation: bool = true,
+    emulation: bool = true,
+    performance: bool = true,
+    network: bool = true,
+    debugging: bool = true,
+    memory: bool = true,
 };
 
 /// devtools.mcp.server's options, as both servers (stdio, HTTP) take them.
@@ -161,6 +199,15 @@ const McpOptions = if (devtools.enabled) devtools.mcp.server.Options else struct
     memory_debugging: bool = false,
     category_network_mocks: bool = false,
     slim: bool = false,
+    category_experimental_third_party: bool = false,
+    experimental_vision: bool = false,
+    source_maps: bool = true,
+    javascript_evaluation: bool = true,
+    file_navigations: bool = true,
+    max_navigation_saved: u32 = 3,
+    redact_network_headers: bool = false,
+    page_id_routing: bool = true,
+    categories: Categories = .{},
 };
 
 pub const OptionsError = error{
@@ -171,7 +218,28 @@ pub const OptionsError = error{
     InvalidPort,
     InvalidViewport,
     RefusedOption,
+    /// `--maxNavigationSaved` outside 1..25; `bad` is its value.
+    InvalidMaxNavigationSaved,
 };
+
+/// What a front end prints for a command line `parse` refused, then the
+/// front end's `usage` (none for a refused flag).
+pub fn writeOptionsError(w: *std.Io.Writer, program: []const u8, err: OptionsError, bad: []const u8, usage: []const u8) std.Io.Writer.Error!void {
+    switch (err) {
+        error.RefusedOption => return w.print("{s}: {s}: not supported (Crane's MCP server runs in-process; it does not launch or attach to an external browser)\n", .{ program, bad }),
+        error.InvalidMaxNavigationSaved => return w.print("{s}: Invalid maxNavigationSaved {s}. Expected an integer between 1 and 25.\n", .{ program, bad }),
+        else => {},
+    }
+    try w.print("{s}: {s}: {s}\n{s}", .{ program, bad, switch (err) {
+        error.UnknownOption => "unknown option",
+        error.MissingValue => "needs a value",
+        error.TooManyArguments => "only one URL is opened",
+        error.InvalidPort => "not a port number (expected 0-65535 or off/none)",
+        error.InvalidViewport => "expected <width>x<height> with positive integers",
+        error.InvalidTimeout => "not a number of milliseconds",
+        error.RefusedOption, error.InvalidMaxNavigationSaved => unreachable,
+    }, usage });
+}
 
 /// The MCP root flags' names (chrome-devtools-mcp's yargs option
 /// `filesystemRoot`, alias `workspace`, and the kebab-case spelling).

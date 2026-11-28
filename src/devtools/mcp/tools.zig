@@ -74,7 +74,60 @@ pub const ListOptions = struct {
     /// `--maxNavigationSaved` (default 3): named in the two
     /// includePreserved* descriptions.
     max_navigation_saved: u32 = 3,
+    /// The default-on categories (`--no-category-<name>`).
+    categories: Categories = .{},
 };
+
+/// chrome-devtools-mcp v1.13.0's default-on tool categories
+/// (src/config/category-options.ts: every ToolCategory without
+/// offByDefault), each a `--category<Name>` flag whose default is true;
+/// `--no-category-<name>` disables the tools whose definition's
+/// `annotations.category` names it. The off-by-default categories are flags
+/// of their own (category_network_mocks, category_experimental_third_party),
+/// or tools Crane does not have (extensions, pwa, webauthn, webmcp).
+pub const Categories = struct {
+    input: bool = true,
+    navigation: bool = true,
+    emulation: bool = true,
+    performance: bool = true,
+    network: bool = true,
+    debugging: bool = true,
+    memory: bool = true,
+
+    /// Whether the tools of `category` (an `annotations.category` value)
+    /// are on: a category this set does not name is decided elsewhere.
+    pub fn allows(self: Categories, category: []const u8) bool {
+        inline for (@typeInfo(Categories).@"struct".fields) |field| {
+            if (std.mem.eql(u8, category, field.name)) return @field(self, field.name);
+        }
+        return true;
+    }
+
+    pub fn all(self: Categories) bool {
+        inline for (@typeInfo(Categories).@"struct".fields) |field| {
+            if (!@field(self, field.name)) return false;
+        }
+        return true;
+    }
+};
+
+/// `tool`'s `annotations.category`, read from the copied definition it
+/// lists (schemas/tools.json, or slim.json for a slim tool): the
+/// definition is the one place it is written. Null when it has none.
+pub fn categoryOf(tool: Tool) ?[]const u8 {
+    const source = if (tool.slim) @embedFile("schemas/slim.json") else @embedFile("schemas/tools.json");
+    var buffer: [128]u8 = undefined;
+    const needle = std.fmt.bufPrint(&buffer, "\"name\": \"{s}\"", .{tool.name}) catch return null;
+    const at = std.mem.indexOf(u8, source, needle) orelse return null;
+    // The definition ends where the next one's name starts.
+    const end = std.mem.indexOfPos(u8, source, at + needle.len, "\"name\": \"") orelse source.len;
+    const definition = source[at..end];
+    const annotations = std.mem.indexOf(u8, definition, "\"annotations\": {") orelse return null;
+    const key = "\"category\": \"";
+    const start = (std.mem.indexOfPos(u8, definition, annotations, key) orelse return null) + key.len;
+    const stop = std.mem.indexOfScalarPos(u8, definition, start, '"') orelse return null;
+    return definition[start..stop];
+}
 
 /// Whether `tool` is offered under `flags`: ToolHandler's enabled check -
 /// the tool's category on and its conditions met (chrome-devtools-mcp
