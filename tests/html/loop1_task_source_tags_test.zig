@@ -67,8 +67,10 @@ const Seen = struct {
                 self.len += 1;
             }
             if (try truthy(browser, condition)) return;
-            if (turns == 1000) return error.TimedOut;
-            _ = try browser.runEventLoopBlocking(10);
+            if (turns == 5000) return error.TimedOut;
+            // One turn at a time: a call that turns the loop for 10 ms would
+            // queue and run a task between two reads.
+            _ = loop.runOnceBlocking(1);
         }
     }
 

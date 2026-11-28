@@ -83,7 +83,8 @@ test "a rendering opportunity queues update the rendering as a task on the rende
         for (loop.tasks.items[loop.waiting..]) |task| {
             if (std.mem.eql(u8, @tagName(task.source), "rendering")) queued_before_run = true;
         }
-        _ = try browser.runEventLoopBlocking(10);
+        // One turn at a time (see Seen in loop1_task_source_tags_test).
+        _ = loop.runOnceBlocking(1);
     }
     try testing.expect(queued_before_run);
 }
