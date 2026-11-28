@@ -48,6 +48,35 @@ fn queuedSources(buffer: []u8, browser: *browser_mod.Browser, from: usize) ![]co
     return buffer[0..at];
 }
 
+/// The sources of every task the window loop queued, read turn by turn
+/// before each runs, until `condition` holds.
+const Seen = struct {
+    buffer: [4096]u8 = undefined,
+    len: usize = 0,
+
+    fn until(self: *Seen, browser: *browser_mod.Browser, condition: []const u8) !void {
+        const loop = browser.event_loop orelse return error.NoEventLoop;
+        var turns: usize = 0;
+        while (true) : (turns += 1) {
+            var buffer: [1024]u8 = undefined;
+            const sources = try queuedSources(&buffer, browser, loop.waiting);
+            if (self.len + sources.len + 1 <= self.buffer.len) {
+                @memcpy(self.buffer[self.len..][0..sources.len], sources);
+                self.len += sources.len;
+                self.buffer[self.len] = ' ';
+                self.len += 1;
+            }
+            if (try truthy(browser, condition)) return;
+            if (turns == 1000) return error.TimedOut;
+            _ = try browser.runEventLoopBlocking(10);
+        }
+    }
+
+    fn all(self: *const Seen) []const u8 {
+        return self.buffer[0..self.len];
+    }
+};
+
 fn contains(list: []const u8, name: []const u8) bool {
     var words = std.mem.tokenizeScalar(u8, list, ' ');
     while (words.next()) |word| if (std.mem.eql(u8, word, name)) return true;
@@ -58,8 +87,6 @@ test "a fragment navigation queues hashchange on the DOM manipulation task sourc
     const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
     try loadPage(browser, "<!doctype html><p>hash");
-    const loop = browser.event_loop orelse return error.NoEventLoop;
-    const before = loop.tasks.items.len;
 
     // HTML "update document for history step application"
     // (specs/whatwg/html.md:153154-153162): if oldURL's fragment is not
@@ -68,13 +95,10 @@ test "a fragment navigation queues hashchange on the DOM manipulation task sourc
     // HTML has no history traversal task source.
     _ = try browser.evaluateScript("globalThis.heard = 0; addEventListener('hashchange', () => heard++); location.hash = '#loop1';");
 
-    var buffer: [512]u8 = undefined;
-    const sources = try queuedSources(&buffer, browser, before);
-    try testing.expect(!contains(sources, "history_traversal"));
-    try testing.expect(contains(sources, "dom_manipulation"));
-
-    try loop_settle.settle(browser);
-    try testing.expect(try truthy(browser, "heard === 1"));
+    var seen: Seen = .{};
+    try seen.until(browser, "heard === 1");
+    try testing.expect(!contains(seen.all(), "history_traversal"));
+    try testing.expect(contains(seen.all(), "dom_manipulation"));
 }
 
 test "a BroadcastChannel message is posted on the DOM manipulation task source" {
@@ -102,4 +126,25 @@ test "a BroadcastChannel message is posted on the DOM manipulation task source" 
 
     try loop_settle.settle(browser);
     try testing.expect(try truthy(browser, "heard === 1"));
+}
+
+test "a track element whose load fails queues the failure on the DOM manipulation task source, not as a media element task" {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try loadPage(browser, "<!doctype html><video></video>");
+
+    // HTML "start the track processing model": a track URL that is the
+    // empty string fails - "queue an element task on the DOM manipulation
+    // task source given the media element" to set the readiness state to
+    // failed to load and fire error (specs/whatwg/html.md:60655-60668). The
+    // media element event task source is the media element's own.
+    _ = try browser.evaluateScript("globalThis.failed = 0; const t = document.createElement('track'); t.kind = 'subtitles'; t.src = ''; t.onerror = () => failed++; document.querySelector('video').append(t); t.track.mode = 'hidden';");
+
+    // Every task the load queues, read before it runs, turn by turn.
+    var seen: Seen = .{};
+    try seen.until(browser, "failed === 1");
+    const all = seen.all();
+    try testing.expect(!contains(all, "media_element"));
+    try testing.expect(!contains(all, "media_element_event"));
+    try testing.expect(contains(all, "dom_manipulation"));
 }
