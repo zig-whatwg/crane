@@ -936,7 +936,7 @@ fn queueControlEvent(element: *Instance, pending: PendingSelectTasks, comptime e
     // ended with the last.
     if (count.* == 0) engine.keepPlatformObjectAlive(element);
     count.* += 1;
-    loop.queueTask(.{ .callback = &Task.run, .context = task, .drop = &Task.drop });
+    loop.queueTask(.{ .callback = &Task.run, .context = task, .drop = &Task.drop, .source = .user_interaction });
 }
 
 /// DOM "fire an event" named `event_type` at `target`: a trusted Event with

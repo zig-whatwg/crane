@@ -38,7 +38,7 @@ pub const DescendantAbort = struct {
         const loop = ctx.getOptionalEventLoop() orelse return run(task);
         // Queue a global task fixes its associated Document at enqueue.
         // A navigation that replaces that Document makes this task inactive.
-        loop.queueTask(.{ .callback = run, .context = task, .drop = drop, .document = document, .document_generation = task.generation });
+        loop.queueTask(.{ .callback = run, .context = task, .drop = drop, .document = document, .document_generation = task.generation, .source = .navigation_and_traversal });
     }
 
     fn drop(context: ?*anyopaque) void {

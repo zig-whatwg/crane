@@ -1248,7 +1248,7 @@ pub const AsyncModuleLoader = struct {
             if (engine.queueRealmMicrotask(self.env.realm(), &Graph.microtask_steps, graph)) |_| return else |_| {}
         }
         // queueTask may drop and destroy the graph on allocation failure.
-        loop.queueTask(.{ .callback = Graph.runTask, .context = graph, .drop = Graph.dropTask });
+        loop.queueTask(.{ .callback = Graph.runTask, .context = graph, .drop = Graph.dropTask, .source = .internal });
     }
 
     fn forgetGraph(self: *AsyncModuleLoader, graph: *Graph) void {
@@ -1329,7 +1329,7 @@ pub const AsyncModuleLoader = struct {
             const loader = self.loader orelse return;
             const loop = loader.env.realm().getOptionalEventLoop() orelse return self.cancel();
             self.task_queued = true;
-            loop.queueTask(.{ .callback = runTask, .context = self, .drop = dropTask });
+            loop.queueTask(.{ .callback = runTask, .context = self, .drop = dropTask, .source = .internal });
         }
 
         fn dropTask(data: ?*anyopaque) void {
@@ -1659,7 +1659,7 @@ pub const AsyncModuleLoader = struct {
             const loader = self.loader orelse return self.destroy();
             const loop = loader.env.realm().getOptionalEventLoop() orelse return loader.discard();
             self.task_queued = true;
-            loop.queueTask(.{ .callback = deliverTask, .context = self, .drop = dropTask });
+            loop.queueTask(.{ .callback = deliverTask, .context = self, .drop = dropTask, .source = .networking });
         }
 
         fn dropTask(data: ?*anyopaque) void {

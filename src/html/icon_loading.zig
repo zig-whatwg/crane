@@ -402,6 +402,7 @@ fn queueRefreshTask(load: *IconLoad) void {
         .drop = &UpdateTask.drop,
         .document = document,
         .document_generation = task.generation,
+        .source = .internal,
     });
 }
 
