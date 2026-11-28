@@ -741,6 +741,16 @@ fn updateTheRendering(frames: *Frames) void {
     };
     defer documents.deinit(frames.allocator);
 
+    // The rendering task is a global task given each navigable's active
+    // window (HTML 8.1.7.3, the in-parallel steps, step 3), so its start is
+    // "record task start time" for each document it renders (step 2.4) -
+    // the start Long Animation Frames' step 20 takes as the update the
+    // rendering start time. One task serves the tab's documents here.
+    const task_start: i64 = @intCast(platform.monotonicNow().ns);
+    for (documents.items) |document| {
+        if (document.current()) dom_mod.frame_timing.recordTaskStartTime(document.document, task_start);
+    }
+
     // Step 1: frameTimestamp.
     var frame: update_the_rendering.Frame = .{ .timestamp_ns = frames.last_render_opportunity_ns };
     frames.frame_number += 1;

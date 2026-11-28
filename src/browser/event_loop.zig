@@ -1281,6 +1281,20 @@ pub const EventLoop = struct {
     inline fn runTask(self: *Self, task: Task, after: AfterTask) void {
         self.running_source = task.source;
         defer self.running_source = null;
+        // HTML 8.1.7.3 steps 2.2 and 2.4: taskStartTime, and "record task
+        // start time" given it and the task's document (Long Animation
+        // Frames §3.2.1), for a task that has one.
+        const document = if (task.document) |named| dom.frame_timing.documentOfTask(named, task.document_generation) else null;
+        const document_generation = if (document) |d| runtime.SlabAllocator.generationOf(d) else 0;
+        if (document) |d| dom.frame_timing.recordTaskStartTime(d, realMonotonicNs());
+        defer if (document) |d| {
+            // Steps 3 and 4.4: taskEndTime, after the task's microtask
+            // checkpoint, and "record task end time" - which ends the frame
+            // here when no rendering update is coming (§3.2.1 step 7). Not
+            // for a document the task destroyed.
+            if (runtime.SlabAllocator.generationOf(d) == document_generation)
+                dom.frame_timing.recordTaskEndTime(d, realMonotonicNs(), self.frameArmed());
+        };
         if (self.cpu_throttling_rate > 1.0) {
             @branchHint(.unlikely);
             const task_start = realMonotonicNs();
@@ -1616,10 +1630,12 @@ pub const EventLoop = struct {
     /// and no later than the next rendering opportunity the frame clock is
     /// armed for (computeDeadline's nextRenderDeadline, exact: the frame
     /// timer itself counts whole milliseconds).
-    /// Whether a rendering opportunity is armed: one of the loop's tabs'
-    /// frame clocks has its timer armed (rendering.nextRenderDeadlineOf).
+    /// Whether a rendering update is coming: one of the loop's tabs' frame
+    /// clocks has its timer armed (rendering.nextRenderDeadlineOf), or its
+    /// rendering task is queued (`queueRenderingTask`) - the frame the timer
+    /// was the wait for.
     pub fn renderingArmed(self: *const Self) bool {
-        return rendering.nextRenderDeadlineOf(self) != null;
+        return self.frameArmed();
     }
 
     fn nextTimerDueNs(self: *Self, now: i64) ?i64 {

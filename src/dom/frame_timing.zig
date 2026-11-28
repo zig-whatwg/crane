@@ -85,9 +85,13 @@ pub const FrameTimingInfo = struct {
     layout_duration_ms: f64 = 0,
     cross_origin_isolated: bool = false,
     periods: std.ArrayListUnmanaged(StyleAndLayoutPeriod) = .empty,
+    /// LoAF §3.1 "task durations": each task's duration (ms), appended by
+    /// "record task end time".
+    task_durations: std.ArrayListUnmanaged(f64) = .empty,
 
     pub fn deinit(self: *FrameTimingInfo, allocator: Allocator) void {
         self.periods.deinit(allocator);
+        self.task_durations.deinit(allocator);
     }
 };
 
@@ -240,6 +244,48 @@ pub fn recordTaskStartTime(document: *Instance, unsafe_task_start_ns: i64) void 
             .cross_origin_isolated = cross_origin_isolated,
         },
     }) catch {};
+}
+
+/// Long Animation Frames §3.2.1 "record task end time" given
+/// `unsafe_task_end_ns` and `document` - HTML 8.1.7.3 step 4.4, for a task
+/// whose document is `document`. `rendering_expected`: the user agent
+/// believes updating the rendering of `document`'s node navigable would have
+/// a visible effect - a frame is armed or its rendering task queued (the
+/// window event loop knows: src/browser/event_loop.zig `frameArmed`); with
+/// none, the frame ends with the task (step 7). Read-only when no frame
+/// timing info is active.
+pub fn recordTaskEndTime(document: *Instance, unsafe_task_end_ns: i64, rendering_expected: bool) void {
+    const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return;
+    if (state.active.items.len == 0) return;
+    // 1-2. Let timingInfo be document's relevant frame timing info (its
+    // nearest same-origin root's current one); if null, return.
+    const root = nearestSameOriginRoot(document);
+    const idx = state.findActiveIndex(root) orelse return;
+    const info = &state.active.items[idx].info;
+    // 3-6. The task's duration, between the relative high resolution times
+    // of its start and end given document's relevant global.
+    const safe_end_ms = relativeMs(document.ctx, unsafe_task_end_ns);
+    const safe_start_ms = relativeMs(document.ctx, info.current_task_start_time_ns);
+    info.task_durations.append(state.allocator, @max(0.0, safe_end_ms - safe_start_ms)) catch {};
+    // 7. No visible effect from updating the rendering: the frame ends here.
+    if (rendering_expected) return;
+    var removed = state.active.orderedRemove(idx);
+    defer removed.info.deinit(state.allocator);
+    removed.info.end_time_ns = unsafe_task_end_ns;
+    const frame_duration_ms = safe_end_ms - relativeMs(document.ctx, removed.info.start_time_ns);
+    if (frame_duration_ms >= long_frame_threshold_ms) queueLongAnimationFrameEntry(state, document, &removed.info, .{});
+}
+
+/// The Document a window event loop task names: HTML 8.1.7.1's task
+/// document, which Crane's tasks give as the Document itself or, for a global
+/// task, its Window (runtime.EventLoopTask.document) - null when it is
+/// neither, or gone.
+pub fn documentOfTask(task_document: *anyopaque, generation: u64) ?*Instance {
+    const instance: *Instance = @ptrCast(@alignCast(task_document));
+    if (runtime.SlabAllocator.generationOf(instance) != generation) return null;
+    if (std.mem.eql(u8, instance.vtable.name, "Window")) return interfaces.Window.get_document(instance) catch null;
+    if (instance.implements(interfaces.Document.State)) return instance;
+    return null;
 }
 
 /// Append a style or layout period (with coarsened ms timestamps) to `document`'s
