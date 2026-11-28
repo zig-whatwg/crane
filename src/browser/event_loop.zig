@@ -49,6 +49,7 @@ const memory_release = @import("memory_release.zig");
 
 const TimerManager = runtime.native_timer.NativeTimerManager;
 const Task = runtime.EventLoopTask;
+const TaskSource = Task.Source;
 const Microtask = runtime.EventLoopMicrotask;
 
 /// An agent's fetches on its event loop (on its host: AgentHost.fetches).
@@ -198,6 +199,25 @@ pub const EventLoop = struct {
     render_mark: ?usize = null,
     render_mark_due_ns: i64 = 0,
 
+    /// The input events from outside the page (TaskSource.user_input), in
+    /// a queue of their own, ordered by Gecko's rule (`inputFirst`; golden
+    /// rule 2, the integrator's ruling of 2026-11-27). No document: the
+    /// embedder's dispatch finds its target.
+    input_tasks: std.ArrayListUnmanaged(Task) = .empty,
+    /// While a drain walks `input_tasks`: the ones it took out.
+    input_read: usize = 0,
+    /// The input tasks that run ahead of a queued rendering task, and until
+    /// when (Gecko's InputTaskManager::InputPriorityController: the input
+    /// pending when the vsync task became pending, for at most
+    /// dom.input_event_queue.duration.max).
+    input_before_render: usize = 0,
+    input_before_render_until_ns: i64 = 0,
+    /// The source of the task running now (HTML 8.1.7.1's "currently running
+    /// task"), and whether it dispatched a discrete input event
+    /// (`noteDiscreteInput`).
+    running_source: ?TaskSource = null,
+    discrete_input_ran: bool = false,
+
     /// The Browser's clock (platform.browserClock): what the loop's idle
     /// periods, its frame clock and its timers measure time with. The
     /// platform's own clocks, unless the Browser's is virtual (the testing
@@ -305,6 +325,10 @@ pub const EventLoop = struct {
             if (task.drop) |drop| drop(task.context);
         }
         self.tasks.deinit(self.allocator);
+        for (self.input_tasks.items) |task| {
+            if (task.drop) |drop| drop(task.context);
+        }
+        self.input_tasks.deinit(self.allocator);
         // So does one waiting for a document the cache still holds (the
         // cache empties itself before the loop ends; this is the net).
         for (self.suspended.items) |*group| {
@@ -369,7 +393,13 @@ pub const EventLoop = struct {
         .runOnce = runOnce,
         .promiseAllocator = promiseAllocator,
         .discardDocumentTasks = discardDocumentTasksOf,
+        .noteDiscreteInput = noteDiscreteInputOf,
     };
+
+    fn noteDiscreteInputOf(ptr: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(ptr));
+        self.noteDiscreteInput();
+    }
 
     fn discardDocumentTasksOf(ptr: *anyopaque, document: *anyopaque, generation: u64) void {
         const self: *Self = @ptrCast(@alignCast(ptr));
@@ -1135,8 +1165,29 @@ pub const EventLoop = struct {
         var mark_due: i64 = 0;
         // Whether `[drain_read, end)` may still hold a rendering task.
         var rendering_in_drain = self.rendering_queued != 0;
+        // The input events queued before the drain began, `input_read` the
+        // ones taken (`input_tasks` is compacted once, at the end).
+        const input_end = self.input_tasks.items.len;
+        self.input_read = 0;
+        defer {
+            const taken = self.input_read;
+            if (taken != 0) {
+                const left = self.input_tasks.items.len - taken;
+                std.mem.copyForwards(Task, self.input_tasks.items[0..left], self.input_tasks.items[taken..]);
+                self.input_tasks.shrinkRetainingCapacity(left);
+            }
+            self.input_read = 0;
+        }
         var progressed = false;
-        while (self.drain_read < end) {
+        while (self.drain_read < end or self.input_read < input_end) {
+            // Gecko's input rule, first: an input event ahead of the page's
+            // tasks while no frame is armed, or ahead of a queued rendering
+            // task (`inputFirst`).
+            if (self.input_read < input_end and self.inputFirst(rendering_in_drain)) {
+                self.runInputTask(after);
+                progressed = true;
+                continue;
+            }
             // A rendering task the browsers run ahead of the page's tasks,
             // out of its place (`renderingRaised`).
             if (rendering_in_drain and self.renderingRaised()) {
@@ -1147,6 +1198,13 @@ pub const EventLoop = struct {
                     continue;
                 }
                 rendering_in_drain = false;
+            }
+            // Gecko's InputLow: an input event while a frame is armed waits
+            // for the page's tasks.
+            if (self.drain_read == end) {
+                self.runInputTask(after);
+                progressed = true;
+                continue;
             }
             // Read afresh each time: a task that ran may have queued one,
             // and the queue's storage moved.
@@ -1221,6 +1279,8 @@ pub const EventLoop = struct {
     /// `after` (its microtask checkpoint). A rendering task ending is a
     /// frame (`last_frame_end_ns`).
     inline fn runTask(self: *Self, task: Task, after: AfterTask) void {
+        self.running_source = task.source;
+        defer self.running_source = null;
         if (self.cpu_throttling_rate > 1.0) {
             @branchHint(.unlikely);
             const task_start = realMonotonicNs();
@@ -1237,6 +1297,69 @@ pub const EventLoop = struct {
         }
     }
 
+    /// The next input event of the drain, then its checkpoint. One that
+    /// dispatched a discrete input event raises the next frame (Chromium:
+    /// an input queue task that is discrete input moves the state to
+    /// kWaitingForInputResponse - main_thread_scheduler_impl.cc
+    /// UpdateRenderingPrioritizationStateOnTaskCompleted - for the events
+    /// WebInputEvent::IsWebInteractionEvent names).
+    fn runInputTask(self: *Self, after: AfterTask) void {
+        const task = self.input_tasks.items[self.input_read];
+        self.input_read += 1;
+        if (self.input_before_render != 0) self.input_before_render -= 1;
+        self.discrete_input_ran = false;
+        self.runTask(task, after);
+        if (self.discrete_input_ran) self.waiting_for_input_response = true;
+        self.discrete_input_ran = false;
+    }
+
+    /// The input task running now dispatched a discrete input event - a
+    /// press or release of a button, a key or a touch point (Chromium's
+    /// WebInputEvent::IsWebInteractionEvent:
+    /// third_party/blink/public/common/input/web_input_event.h). Nothing for
+    /// a task of another source.
+    pub fn noteDiscreteInput(self: *Self) void {
+        if (self.running_source == .user_input) self.discrete_input_ran = true;
+    }
+
+    /// Gecko's cap on the input run ahead of a pending frame:
+    /// dom.input_event_queue.duration.max, 8 ms
+    /// (modules/libpref/init/StaticPrefList.yaml; firefox ac1fc4756876).
+    pub const input_before_render_max_ns: i64 = 8 * std.time.ns_per_ms;
+
+    /// Whether the next input event runs before anything else (golden rule
+    /// 2, the integrator's ruling of 2026-11-27: Gecko's model, which the
+    /// three browsers' majorities make mechanism by mechanism). Gecko's
+    /// InputTaskManager (xpcom/threads/InputTaskManager.cpp,
+    /// GetPriorityModifierForEventLoopTurnForStrictVsyncAlignment, with
+    /// InputPriorityController; firefox ac1fc4756876) gives input:
+    /// - InputHighest while a vsync task is pending, for the input pending
+    ///   when it became so and at most 8 ms - here, the input ahead of a
+    ///   queued rendering task (`input_before_render`);
+    /// - InputHigh, ahead of Normal, while the refresh driver has no next
+    ///   tick (nsRefreshDriver::GetNextTickHint() is Nothing) - here, no
+    ///   frame clock armed and no rendering task queued;
+    /// - InputLow otherwise, behind the page's tasks (the drain runs it once
+    ///   they are done).
+    /// Chromium runs input at kHighestPriority always (WidgetSchedulerImpl's
+    /// input queue; MainThreadSchedulerImpl::ComputePriority) and differs
+    /// only in the last case; WebKit raises input not at all (WebPage
+    /// dispatches it from its IPC message).
+    fn inputFirst(self: *Self, rendering_in_drain: bool) bool {
+        if (self.input_before_render != 0) {
+            if (rendering_in_drain and self.nowNs() < self.input_before_render_until_ns) return true;
+            self.input_before_render = 0;
+        }
+        return !self.frameArmed();
+    }
+
+    /// Whether a frame is coming: a frame clock armed for a refresh moment,
+    /// or its rendering task queued (Gecko's GetNextTickHint).
+    fn frameArmed(self: *const Self) bool {
+        if (self.rendering_queued != 0) return true;
+        return rendering.nextRenderDeadlineOf(self) != null;
+    }
+
     /// A rendering task ran: the frame Chromium's starvation and
     /// input-response rules count from (main_thread_scheduler_impl.cc,
     /// UpdateRenderingPrioritizationStateOnTaskCompleted: "A main frame task
@@ -1245,6 +1368,8 @@ pub const EventLoop = struct {
         self.rendering_queued -|= 1;
         self.last_frame_end_ns = self.nowNs();
         self.waiting_for_input_response = false;
+        // Gecko's WillRunVsync: the input run ahead of it ends.
+        self.input_before_render = 0;
     }
 
     /// How long without a frame starves rendering: Chromium's
@@ -1296,7 +1421,7 @@ pub const EventLoop = struct {
     /// not leave waiting, or any while a drain runs - or a resumed document's
     /// group, which the next drain puts back. A suspended group is not.
     fn runnableQueued(self: *const Self) bool {
-        return self.tasks.items.len > self.waiting or (self.suspended.items.len != 0 and self.resumedPending());
+        return self.tasks.items.len > self.waiting or self.input_tasks.items.len != 0 or (self.suspended.items.len != 0 and self.resumedPending());
     }
 
     /// Whether there is pending work that should keep the loop from idling.
@@ -1587,6 +1712,15 @@ pub const EventLoop = struct {
         // "Update the rendering" is queued by `queueRenderingTask`, which
         // places it at its refresh moment.
         std.debug.assert(task.source != .rendering);
+        // An input event from outside the page: its own queue (stated at
+        // TaskSource.user_input).
+        if (task.source == .user_input) {
+            std.debug.assert(task.document == null);
+            self.input_tasks.append(self.allocator, task) catch {
+                if (task.drop) |drop| drop(task.context);
+            };
+            return;
+        }
         self.tasks.append(self.allocator, task) catch {
             // The interface cannot fail, so the task is dropped - and a task
             // that will never run frees what it carries, as at the loop's end:
@@ -1626,6 +1760,12 @@ pub const EventLoop = struct {
             if (mark >= at) self.render_mark = mark + 1;
         }
         self.rendering_queued += 1;
+        // Gecko's EnterPendingVsyncState: the input pending now runs ahead
+        // of the frame, for at most `input_before_render_max_ns`.
+        if (self.input_tasks.items.len != 0 and self.input_before_render == 0) {
+            self.input_before_render = self.input_tasks.items.len;
+            self.input_before_render_until_ns = self.nowNs() + input_before_render_max_ns;
+        }
     }
 
     fn runMicrotasks(ptr: *anyopaque) void {

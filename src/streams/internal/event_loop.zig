@@ -328,6 +328,12 @@ pub const EventLoop = struct {
         /// runs a task. Null for a loop whose tasks name no document (a
         /// worker's, a test's): `discardDocumentTasks` then does nothing.
         discardDocumentTasks: ?*const fn (ptr: *anyopaque, document: *anyopaque, generation: u64) void = null,
+
+        /// The running task dispatched a discrete input event - a press or
+        /// release of a button, a key or a touch point: a window event loop
+        /// raises its next frame (src/browser/event_loop.zig). Null for a
+        /// loop that renders nothing (a worker's, a test's).
+        noteDiscreteInput: ?*const fn (ptr: *anyopaque) void = null,
     };
 
     /// Queue a microtask for execution
@@ -410,6 +416,13 @@ pub const EventLoop = struct {
     pub fn discardDocumentTasks(self: EventLoop, document: *anyopaque, generation: u64) void {
         const discard = self.vtable.discardDocumentTasks orelse return;
         discard(self.ptr, document, generation);
+    }
+
+    /// The running task dispatched a discrete input event
+    /// (VTable.noteDiscreteInput). Nothing for a loop that renders nothing.
+    pub fn noteDiscreteInput(self: EventLoop) void {
+        const note = self.vtable.noteDiscreteInput orelse return;
+        note(self.ptr);
     }
 
     /// Run the event loop until all work is complete
