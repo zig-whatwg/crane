@@ -923,6 +923,9 @@ fn detach(realm: Context, state: *WindowRealmState) void {
         cache.detach(global);
     }
     if (realm.realm) |record_of_realm| realm_v8.weakenIntrinsics(record_of_realm);
+    // Its module scripts' records: a module keeps its environment, and so
+    // its native context (protocol_modules.weakenRealmRecords; lane rc10).
+    @import("protocol_modules.zig").weakenRealmRecords(state.isolate, realm);
     // The callbacks this realm's objects store - its targets' listeners and
     // event handlers, whatever realm their functions are of - are kept from
     // the retained store too: a listener a parent registered on a frame's
@@ -1162,6 +1165,14 @@ fn endRealm(realm: Context, how: engine.WindowRealmEnd) void {
             _ = ffi.v8_Object_WeakenTaggedHandles(global, key, retained_key.ptr, retained_key.len);
         }
     }
+    // Its module scripts' records go weak for the same reason (a detached
+    // realm's went at its detach): a record keeps its module's environment,
+    // a module scope that names a node keeps the node's document, and the
+    // document's module map kept the record - a top-level page a navigation
+    // ended, whose realm is no realm's child and is never detached, stayed
+    // with its whole heap (lane rc10: cross-piping2 and the ReadableStream
+    // cross-realm crashtests' opener pages).
+    if (detached == null) @import("protocol_modules.zig").weakenRealmRecords(isolate, realm);
 
     // Every engine object that still names the Window loses it BEFORE the
     // context manager frees it (lane winslot1, E1/E2; Blink's DisposeContext

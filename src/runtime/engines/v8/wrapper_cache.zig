@@ -1015,19 +1015,23 @@ fn traceUnwrapped(data: ?*anyopaque, raw_registry: ?*anyopaque, visitor: ?*anyop
 /// Register `owner` as holding TracedHold values while it has no wrapper yet
 /// (lane rc9). No-op if `owner` already has a wrapper in its own realm or any
 /// isolated world. Removed on first wrap (`set`/`setNode`) or unwrapped
-/// teardown (`forgetUnwrappedTracedOwner`).
-pub fn noteUnwrappedTracedOwner(owner: *runtime.Instance) void {
+/// teardown (`forgetUnwrappedTracedOwner`). error.OutOfMemory when it could
+/// not be recorded - in the map, or with the agent whose collections trace
+/// it (`register`): nothing would trace `owner`'s holds, and the next full
+/// collection would empty them (lane rc10; it was swallowed).
+pub fn noteUnwrappedTracedOwner(owner: *runtime.Instance) error{OutOfMemory}!void {
     const cache = cacheOf(owner) orelse return;
     if (cache.get(owner) != null) return;
     const protocol_worlds = @import("protocol_worlds.zig");
     if (protocol_worlds.realmMayHaveWorlds(owner.ctx) and protocol_worlds.hasWrapperInOtherWorld(owner)) return;
     if (!cache.registered) {
         if (v8.v8_Isolate_GetCurrent()) |isolate| cache.register(isolate);
+        if (!cache.registered) return error.OutOfMemory;
     }
     cache.pruneDeadUnwrappedTracedOwners();
     if (cache.walks == 0) cache.unwrapped_guard.beforeInsert(&cache.unwrapped_traced_owners);
     const generation = runtime.SlabAllocator.generationOf(owner);
-    cache.unwrapped_traced_owners.put(cache.allocator, owner, generation) catch {};
+    try cache.unwrapped_traced_owners.put(cache.allocator, owner, generation);
 }
 
 /// Remove any pending unwrapped-owner trace registration for `owner`.
@@ -2762,10 +2766,7 @@ pub const WrapperCache = struct {
         // wrapping an instance of another realm in its group (e.g. an isolated
         // world wrapping a main-realm object), inherit the canonical count from
         // its own realm's cache without removing `pending_before_wrap` there.
-        // Only read `instance.ctx` for real agent/world caches (`self.world or
-        // self.registered`); synthetic WrapperCache unit tests pass mock
-        // instances with uninitialized `ctx`.
-        const own_cache: ?*Self = if (self.world or self.registered) cacheOf(instance) else self;
+        const own_cache: ?*Self = cacheOf(instance);
         if (own_cache != null and own_cache.? != self) {
             entry.bits.pending_activity = own_cache.?.pendingActivityCount(instance, entry.stamp.generation);
         } else if (self.pending_before_wrap.fetchRemove(instance)) |held| {

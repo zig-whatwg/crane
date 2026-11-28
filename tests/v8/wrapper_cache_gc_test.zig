@@ -108,18 +108,26 @@ const mock_vtable = runtime.VTable{
 /// scope's slab, as every Instance is a slab's (the wrapper cache asks the
 /// instance's Browser - BrowserScope.ofInstance - whether it is a node).
 fn createMockInstance(allocator: std.mem.Allocator) !*runtime.Instance {
-    _ = allocator;
     test_process.start();
+    // Its realm: an engine-less context of its own, which names no wrapper
+    // cache - as an instance of a realm the engine hosts nothing for (the
+    // cache reads an instance's realm for its own cache: WrapperCache.set).
+    const ctx = try allocator.create(runtime.ContextData);
+    errdefer allocator.destroy(ctx);
+    ctx.* = try runtime.ContextData.init(allocator, .{});
+    errdefer ctx.deinit();
     const instance = try runtime.BrowserScope.standalone().?.slab.alloc(&mock_vtable);
     instance.state = undefined;
-    instance.ctx = undefined;
+    instance.ctx = ctx;
     return instance;
 }
 
-/// Destroy mock runtime Instance
+/// Destroy mock runtime Instance, and its context
 fn destroyMockInstance(allocator: std.mem.Allocator, instance: *runtime.Instance) void {
-    _ = allocator;
+    const ctx = instance.ctx;
     runtime.BrowserScope.ofInstance(instance).slab.free(instance);
+    ctx.deinit();
+    allocator.destroy(ctx);
 }
 
 /// Cleanup cache entries without calling V8 dispose (for mock objects)

@@ -84,19 +84,51 @@ test "a world's timers are its Window's: one map of ids, cleared from either wor
     try expect(world, "String(globalThis.ran === true)", "false");
 }
 
-test "a world realm's end on navigation takes its timers and leaves the new page's" {
+test "a world realm's end takes its timers and leaves the page's: a frame's world, ended with its frame" {
+    // A world realm ends only with its main realm - at its detach or its end
+    // (lane rc9 removed the host-only engine.destroyWorldRealms; Blink ends a
+    // frame's worlds with the frame, WindowProxyManager::ClearForClose) - so
+    // the world here is a FRAME's, and its end comes with the frame's
+    // removal while the page lives on: the page's own timer, set on its own
+    // Window before, must still run, and none of the world's may.
     const browser = try makeBrowser(testing.allocator);
     defer browser.deinit();
     const ctx = browser.current_context orelse return error.NoContext;
     const page = ctx.realm orelse return error.NoRealm;
-    const world = try browser_mod.isolated_worlds.createIsolatedWorld(page, 1, "__timers__", false);
 
-    try expect(world, "setTimeout(() => {}, 100000); setInterval(() => {}, 100000); 'ok'", "ok");
-    // Navigating ends the old realm and its world realms (Blink ClearForNavigation),
-    // cancelling the old world's timers cleanly while the new page's timers run.
-    try ctx.loadHTML("<!doctype html><body>next</body>", .{ .base_url = "about:blank" });
-    const next_page = ctx.realm orelse return error.NoRealm;
-    try expect(next_page, "globalThis.pageRan = false; setTimeout(() => { globalThis.pageRan = true; }, 0); 'ok'", "ok");
-    _ = try browser.runEventLoopBlocking(100);
-    try expect(next_page, "String(pageRan)", "true");
+    try expect(page,
+        \\globalThis.frame = document.createElement('iframe');
+        \\document.body.append(frame);
+        \\globalThis.frameObject = frame.contentWindow.Object;
+        \\'ok'
+    , "ok");
+    const frame_realm = blk: {
+        var reports: Reports = .{};
+        const object = try engine.evaluateClassicScript(page, .{ .utf8 = "frameObject" }, "", null, .{ .report = Reports.report, .host = &reports });
+        defer object.release();
+        break :blk engine.functionRealm(object.value) orelse return error.NoFrameRealm;
+    };
+    try testing.expect(frame_realm != page);
+    const world = try browser_mod.isolated_worlds.createIsolatedWorld(frame_realm, 2, "__timers__", false);
+
+    // The world's timers - one due at once, which writes the DOM every world
+    // shares, and two long ones - and the page's own, due a little later.
+    try expect(world,
+        \\setTimeout(() => { frameElement.ownerDocument.body.dataset.worldTimerRan = 'yes'; }, 0);
+        \\setTimeout(() => {}, 100000);
+        \\setInterval(() => {}, 100000);
+        \\'ok'
+    , "ok");
+    try expect(page, "globalThis.pageRan = false; setTimeout(() => { globalThis.pageRan = true; }, 20); frameObject = null; 'ok'", "ok");
+
+    // The frame goes before any timer is due: its realm detaches, and its
+    // world realm ends first (protocol_realms.detach).
+    try expect(page, "frame.remove(); frame = null; 'ok'", "ok");
+    try testing.expectEqual(@as(?runtime.Context, null), engine.worldRealmFor(frame_realm, 2));
+    _ = try browser.runEventLoopBlocking(200);
+
+    // The page's timer ran: the world's end left the page's Window's alone.
+    try expect(page, "String(pageRan)", "true");
+    // The world's never ran: its end took them.
+    try expect(page, "String(document.body.dataset.worldTimerRan)", "undefined");
 }
