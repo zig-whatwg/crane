@@ -276,6 +276,55 @@ pub fn checkPoolSlot(w: Workflow, name: []const u8, out: *std.Io.Writer) std.Io.
     return problems;
 }
 
+/// Whether the self-hosted runner must not run this definition: one of its
+/// jobs runs there without taking a pool build slot first, or without
+/// giving it back. GitHub runs a workflow as its triggering commit defines
+/// it, so a run queued before a definition took the slot still runs without
+/// one (run 46161194646, queued at a17f3145e, lane rel2, 2026-11-28);
+/// install-runner cancels such runs before the runner comes online.
+pub fn unsafeOnRunner(w: Workflow) bool {
+    for (w.jobs) |job| {
+        if (!job.self_hosted) continue;
+        const first_takes_slot = if (job.first_step_id) |id| std.mem.eql(u8, id, pool_slot_step) else false;
+        if (!first_takes_slot or !job.releases_slot) return true;
+    }
+    return false;
+}
+
+/// One workflow run, as GitHub's "list workflow runs for a repository"
+/// gives it (GET /repos/{owner}/{repo}/actions/runs).
+pub const Run = struct {
+    id: u64,
+    status: []const u8,
+    head_sha: []const u8,
+    /// The workflow file, e.g. `.github/workflows/test.yml`.
+    path: []const u8,
+    name: []const u8 = "",
+};
+
+/// The runs in a list-runs response, in its order.
+pub fn parseRuns(arena: Allocator, json: []const u8) ![]const Run {
+    const Raw = struct {
+        workflow_runs: []const struct {
+            id: u64,
+            status: ?[]const u8 = null,
+            head_sha: []const u8,
+            path: []const u8,
+            name: ?[]const u8 = null,
+        },
+    };
+    const raw = try std.json.parseFromSliceLeaky(Raw, arena, json, .{ .ignore_unknown_fields = true });
+    var runs: std.ArrayList(Run) = .empty;
+    for (raw.workflow_runs) |r| try runs.append(arena, .{
+        .id = r.id,
+        .status = r.status orelse "",
+        .head_sha = r.head_sha,
+        .path = r.path,
+        .name = r.name orelse "",
+    });
+    return runs.toOwnedSlice(arena);
+}
+
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
     const io = init.io;

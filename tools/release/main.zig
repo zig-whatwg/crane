@@ -72,6 +72,7 @@ const Allocator = std.mem.Allocator;
 const linkage = @import("release_linkage");
 const package = @import("release_package");
 const pool_slot = @import("release_pool_slot");
+const workflows = @import("release_workflows");
 const retention = @import("release_retention");
 const smoke = @import("release_smoke");
 const targets = @import("release_targets");
@@ -828,21 +829,11 @@ fn installRunner(c: *Context, repo: []const u8) !void {
         const tarball = try std.fmt.allocPrint(a, "actions-runner-linux-x64-{s}.tar.gz", .{version});
         const url = try std.fmt.allocPrint(a, "https://github.com/actions/runner/releases/download/v{s}/{s}", .{ version, tarball });
         c.log.line("install-runner: {s} (published SHA-256 {s})", .{ url, sha });
-        if (c.dry_run) return;
-        try Io.Dir.cwd().createDirPath(io, dir);
-        const path = try std.fs.path.join(a, &.{ dir, tarball });
-        try c.exec(null, &.{ "curl", "-fsSL", "-o", path, url });
-        var hex: [64]u8 = undefined;
-        try window_common.sha256File(io, path, &hex);
-        if (!std.mem.eql(u8, &hex, sha)) {
-            c.log.line("install-runner: {s} has SHA-256 {s}, not the published {s}", .{ tarball, &hex, sha });
-            return error.ShaMismatch;
-        }
-        try c.exec(dir, &.{ "tar", "-xzf", tarball });
-        try Io.Dir.cwd().deleteFile(io, path);
-        const token = try c.capture(null, &.{ c.gh, "api", "-X", "POST", "repos/" ++ repo_slug ++ "/actions/runners/registration-token", "--jq", ".token" });
-        try c.exec(dir, &.{ "./config.sh", "--unattended", "--url", "https://github.com/" ++ repo_slug, "--token", token, "--name", "server1", "--labels", runner_label, "--work", "_work", "--replace" });
+        if (!c.dry_run) try downloadAndConfigure(c, dir, tarball, url, sha);
     } else c.log.line("install-runner: {s} is configured already", .{dir});
+    // The runner takes jobs once run.sh starts (the unit below): first, no
+    // queued run whose definition would run here without a pool slot.
+    try cancelUnsafeRuns(c);
     if (c.dry_run) return;
     const dest = try std.fs.path.join(a, &.{ c.paths.home, ".config", "systemd", "user" });
     try Io.Dir.cwd().createDirPath(io, dest);
@@ -851,4 +842,54 @@ fn installRunner(c: *Context, repo: []const u8) !void {
     try c.exec(null, &.{ "systemctl", "--user", "daemon-reload" });
     try c.exec(null, &.{ "systemctl", "--user", "enable", "--now", unit });
     try c.exec(null, &.{ "systemctl", "--user", "--no-pager", "status", unit });
+}
+
+/// The runner's release tarball into `dir`, checked against its published
+/// SHA-256, and the runner registered with a token from the gh here.
+fn downloadAndConfigure(c: *Context, dir: []const u8, tarball: []const u8, url: []const u8, sha: []const u8) !void {
+    const io = c.io;
+    const a = c.arena;
+    try Io.Dir.cwd().createDirPath(io, dir);
+    const path = try std.fs.path.join(a, &.{ dir, tarball });
+    try c.exec(null, &.{ "curl", "-fsSL", "-o", path, url });
+    var hex: [64]u8 = undefined;
+    try window_common.sha256File(io, path, &hex);
+    if (!std.mem.eql(u8, &hex, sha)) {
+        c.log.line("install-runner: {s} has SHA-256 {s}, not the published {s}", .{ tarball, &hex, sha });
+        return error.ShaMismatch;
+    }
+    try c.exec(dir, &.{ "tar", "-xzf", tarball });
+    try Io.Dir.cwd().deleteFile(io, path);
+    const token = try c.capture(null, &.{ c.gh, "api", "-X", "POST", "repos/" ++ repo_slug ++ "/actions/runners/registration-token", "--jq", ".token" });
+    try c.exec(dir, &.{ "./config.sh", "--unattended", "--url", "https://github.com/" ++ repo_slug, "--token", token, "--name", "server1", "--labels", runner_label, "--work", "_work", "--replace" });
+}
+
+/// Cancel each queued run whose workflow, as its own commit defines it,
+/// would run on this runner without a pool build slot
+/// (workflows.unsafeOnRunner): GitHub runs a workflow as its triggering
+/// commit defines it, so a run queued before the slot claim landed runs
+/// unslotted (run 46161194646, queued at a17f3145e, lane rel2, 2026-11-28).
+/// A definition that cannot be read stops the install: the runner does not
+/// come online beside a run nobody checked. A dry run only lists them.
+fn cancelUnsafeRuns(c: *Context) !void {
+    const a = c.arena;
+    var checked: usize = 0;
+    var unsafe: usize = 0;
+    for ([_][]const u8{ "queued", "pending", "waiting", "requested" }) |status| {
+        const json = try c.capture(null, &.{ c.gh, "api", try std.fmt.allocPrint(a, "repos/" ++ repo_slug ++ "/actions/runs?status={s}&per_page=100", .{status}) });
+        for (try workflows.parseRuns(a, json)) |run| {
+            if (!std.mem.startsWith(u8, run.path, ".github/workflows/")) continue;
+            checked += 1;
+            const definition = c.capture(null, &.{ c.gh, "api", "-H", "Accept: application/vnd.github.raw", try std.fmt.allocPrint(a, "repos/" ++ repo_slug ++ "/contents/{s}?ref={s}", .{ run.path, run.head_sha }) }) catch |err| {
+                c.log.line("install-runner: run {d} ({s}): {s} at {s} cannot be read; not starting the runner beside it", .{ run.id, run.name, run.path, run.head_sha[0..@min(run.head_sha.len, 9)] });
+                return err;
+            };
+            if (!workflows.unsafeOnRunner(try workflows.read(a, definition))) continue;
+            unsafe += 1;
+            c.log.line("install-runner: run {d} ({s}, {s}) is defined by {s} at {s}, whose job on this runner takes no pool build slot: {s}", .{ run.id, run.name, run.status, run.path, run.head_sha[0..@min(run.head_sha.len, 9)], if (c.dry_run) "it would be cancelled" else "cancelling it" });
+            if (c.dry_run) continue;
+            try c.exec(null, &.{ c.gh, "run", "cancel", try std.fmt.allocPrint(a, "{d}", .{run.id}), "--repo", repo_slug });
+        }
+    }
+    c.log.line("install-runner: {d} queued run{s} checked, {d} unsafe on this runner", .{ checked, if (checked == 1) "" else "s", unsafe });
 }

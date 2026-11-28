@@ -238,3 +238,90 @@ test "text inside a run script is not the step's id or condition" {
         \\          echo "if: always() ${{ steps.pool-slot.outputs.lease }}"
     ));
 }
+
+// GitHub runs a workflow as its triggering commit defines it: a run queued
+// before the slot claim landed would run on the self-hosted runner without
+// one (run 46161194646, lane rel2, 2026-11-28). install-runner cancels each
+// queued run whose definition at its own commit is unsafe on the runner.
+
+fn unsafe(text: []const u8) !bool {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    return workflows.unsafeOnRunner(try workflows.read(arena.allocator(), text));
+}
+
+test "a definition with a self-hosted job that takes no slot is unsafe on the runner; one that takes it is not" {
+    // test.yml as a17f3145e defined it: on the runner, no claim.
+    try testing.expect(try unsafe(
+        \\on:
+        \\  push:
+        \\    branches: [main]
+        \\  workflow_dispatch:
+        \\jobs:
+        \\  test:
+        \\    runs-on: [self-hosted, Linux, X64, crane-server1]
+        \\    steps:
+        \\      - uses: actions/checkout@v4
+        \\      - run: zig build test -j2
+    ));
+    // ... and as 997998159 defines it.
+    try testing.expect(!try unsafe(
+        \\on:
+        \\  push:
+        \\    branches: [main]
+        \\jobs:
+        \\  test:
+        \\    runs-on: [self-hosted, Linux, X64, crane-server1]
+        \\    steps:
+        \\      - name: Take a server1 build slot
+        \\        id: pool-slot
+        \\        run: claim
+        \\      - uses: actions/checkout@v4
+        \\      - if: always()
+        \\        run: release ${{ steps.pool-slot.outputs.lease }}
+    ));
+    // A workflow on GitHub's runners never reaches this one.
+    try testing.expect(!try unsafe(
+        \\on: [push, pull_request]
+        \\jobs:
+        \\  wpt:
+        \\    runs-on: ubuntu-24.04
+        \\    steps:
+        \\      - run: make
+    ));
+    // A claim with no release still holds the slot past the job: unsafe.
+    try testing.expect(try unsafe(
+        \\on: workflow_dispatch
+        \\jobs:
+        \\  hosted:
+        \\    runs-on: macos-15
+        \\  t:
+        \\    runs-on: crane-server1
+        \\    steps:
+        \\      - id: pool-slot
+        \\        run: claim
+    ));
+}
+
+test "the runs GitHub lists: each run's id, status, commit and workflow file" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const runs = try workflows.parseRuns(arena.allocator(),
+        \\{"total_count":2,"workflow_runs":[
+        \\ {"id":46161194646,"name":"Test Suite","status":"queued","conclusion":null,
+        \\  "head_sha":"a17f3145e0c6f1f4f0d1b1b7c5f9c0de5c7a9b21","path":".github/workflows/test.yml",
+        \\  "event":"push","run_attempt":1,"actor":{"login":"x"}},
+        \\ {"id":46170211407,"name":"Test Suite","status":"pending","conclusion":null,
+        \\  "head_sha":"9979981593e1c0a0b6d4f2a1c3e5d7f9a0b1c2d3","path":".github/workflows/test.yml",
+        \\  "event":"push","run_attempt":1}
+        \\]}
+    );
+    try testing.expectEqual(@as(usize, 2), runs.len);
+    try testing.expectEqual(@as(u64, 46161194646), runs[0].id);
+    try testing.expectEqualStrings("queued", runs[0].status);
+    try testing.expectEqualStrings("a17f3145e0c6f1f4f0d1b1b7c5f9c0de5c7a9b21", runs[0].head_sha);
+    try testing.expectEqualStrings(".github/workflows/test.yml", runs[0].path);
+    try testing.expectEqualStrings("Test Suite", runs[1].name);
+    try testing.expectEqualStrings("pending", runs[1].status);
+    try testing.expectEqual(@as(usize, 0), (try workflows.parseRuns(arena.allocator(), "{\"total_count\":0,\"workflow_runs\":[]}")).len);
+}
