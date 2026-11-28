@@ -604,19 +604,25 @@ pub fn parseHtml(allocator: std.mem.Allocator, path: []const u8, content: []cons
     // Window context only for HTML files
     try metadata.addGlobal(.window);
 
+    // The scans below read the markup as bytes. A UTF-16 file's tags are
+    // invisible to them until it is decoded, as WPT's manifest decodes it.
+    const decoded = try decodeUtf16WithBom(allocator, content);
+    defer if (decoded) |text| allocator.free(text);
+    const markup = decoded orelse content;
+
     // Extract <title> tag content
-    if (findTagContent(content, "title")) |title_content| {
+    if (findTagContent(markup, "title")) |title_content| {
         metadata.title = try allocator.dupe(u8, title_content);
     }
 
     // Extract meta tags
-    try parseHtmlMetaTags(allocator, content, &metadata);
+    try parseHtmlMetaTags(allocator, markup, &metadata);
 
     // Extract link tags (for spec references)
-    try parseHtmlLinkTags(allocator, content, &metadata);
+    try parseHtmlLinkTags(allocator, markup, &metadata);
 
     // Extract script tags (both external and inline)
-    try parseHtmlScriptTags(allocator, content, &metadata);
+    try parseHtmlScriptTags(allocator, markup, &metadata);
 
     return ParsedTest{
         .allocator = allocator,
@@ -625,6 +631,31 @@ pub fn parseHtml(allocator: std.mem.Allocator, path: []const u8, content: []cons
         .metadata = metadata,
         .content = try allocator.dupe(u8, content),
     };
+}
+
+/// An HTML test file that starts with a UTF-16 byte order mark, decoded to
+/// UTF-8 for the metadata scans (WTF-8: a lone surrogate cannot fail it);
+/// null for any other file, which the scans read as it is. WPT's manifest
+/// (tools/manifest/sourcefile.py) reads an HTML file's <meta name=timeout>
+/// and <meta name=variant> through html5lib, which decodes the bytes first -
+/// a BOM decides, as in HTML's encoding sniffing algorithm (step 1, "BOM
+/// sniff") - so utf-16le.html and utf-16be.html under
+/// html/infrastructure/urls/resolving-urls/query-encoding/ have 16 variants
+/// and a long timeout. An ASCII-compatible encoding needs no decoding: the
+/// metadata the scans look for is ASCII.
+fn decodeUtf16WithBom(allocator: std.mem.Allocator, content: []const u8) error{OutOfMemory}!?[]u8 {
+    if (content.len < 2) return null;
+    const big_endian = content[0] == 0xFE and content[1] == 0xFF;
+    if (!big_endian and !(content[0] == 0xFF and content[1] == 0xFE)) return null;
+    const body = content[2..];
+    const units = try allocator.alloc(u16, body.len / 2);
+    defer allocator.free(units);
+    for (units, 0..) |*unit, index| {
+        const pair = body[index * 2 ..][0..2];
+        // wtf16LeToWtf8Alloc reads little-endian code units.
+        unit.* = std.mem.nativeToLittle(u16, std.mem.readInt(u16, pair, if (big_endian) .big else .little));
+    }
+    return try std.unicode.wtf16LeToWtf8Alloc(allocator, units);
 }
 
 /// Find the content between opening and closing tags
@@ -1447,6 +1478,41 @@ test "parseHtml extracts metadata" {
     try testing.expect(!parsed.metadata.scripts.items[0].inline_script);
     try testing.expect(!parsed.metadata.scripts.items[1].inline_script);
     try testing.expect(parsed.metadata.scripts.items[2].inline_script);
+}
+
+test "parseHtml reads the metadata of a UTF-16 file with a byte order mark" {
+    // html/infrastructure/urls/resolving-urls/query-encoding/utf-16le.html and
+    // utf-16be.html: WPT's manifest decodes them by their BOM (html5lib) and
+    // runs their 16 variants under timeout=long.
+    const testing = std.testing;
+    const text = "<!doctype html>\n<title>T</title>\n<meta name=\"timeout\" content=\"long\">\n" ++
+        "<meta name=\"variant\" content=\"?include=a\">\n<meta name=\"variant\" content=\"?include=b\">\n" ++
+        "<script src=\"/resources/testharness.js\"></script>\n";
+    for ([_]bool{ false, true }) |big_endian| {
+        var bytes: std.ArrayList(u8) = .empty;
+        defer bytes.deinit(testing.allocator);
+        try bytes.appendSlice(testing.allocator, if (big_endian) "\xfe\xff" else "\xff\xfe");
+        for (text) |c| try bytes.appendSlice(testing.allocator, if (big_endian) &.{ 0, c } else &.{ c, 0 });
+        var parsed = try parseHtml(testing.allocator, "utf16.html", bytes.items);
+        defer parsed.deinit();
+        try testing.expectEqual(config.Timeout.long, parsed.metadata.timeout);
+        try testing.expectEqual(@as(usize, 2), parsed.metadata.variants.items.len);
+        try testing.expectEqualStrings("?include=a", parsed.metadata.variants.items[0]);
+        try testing.expectEqualStrings("?include=b", parsed.metadata.variants.items[1]);
+        try testing.expectEqualStrings("T", parsed.metadata.title.?);
+        try testing.expectEqual(@as(usize, 1), parsed.metadata.scripts.items.len);
+        // The browser loads the file itself: the content keeps its bytes.
+        try testing.expectEqualSlices(u8, bytes.items, parsed.content);
+    }
+}
+
+test "parseHtml leaves a file without a UTF-16 byte order mark as bytes" {
+    const testing = std.testing;
+    // A UTF-8 BOM, then ASCII: the scans read it as it is.
+    var parsed = try parseHtml(testing.allocator, "utf8.html", "\xef\xbb\xbf<meta name=variant content=?x>");
+    defer parsed.deinit();
+    try testing.expectEqual(@as(usize, 1), parsed.metadata.variants.items.len);
+    try testing.expectEqualStrings("?x", parsed.metadata.variants.items[0]);
 }
 
 test "parseHtml with single quotes" {
