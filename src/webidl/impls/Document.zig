@@ -1854,13 +1854,59 @@ pub fn get_all(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return all;
 }
 
-/// Getter for scrollingElement
-/// Returns the element that scrolls the document, or null.
-/// Without a layout engine, this returns null.
+/// CSSOM View 4.1: the scrollingElement attribute's getter steps.
+/// Spec: https://drafts.csswg.org/cssom-view/#dom-document-scrollingelement
 pub fn get_scrollingElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
-    _ = instance;
-    // Without a layout engine, we cannot determine the scrolling element
-    return null;
+    const internal = getInternal(instance) orelse return error.InvalidStateError;
+    // 1. "If the Document is in quirks mode":
+    if (internal.mode == .quirks) {
+        // 1.1. "If the body element exists, and it is not potentially
+        // scrollable, return the body element and abort these steps."
+        if (scrollingBodyOf(instance)) |body| {
+            if (!try bodyIsPotentiallyScrollable(body)) return body;
+        }
+        // 1.2. "Return null and abort these steps."
+        return null;
+    }
+    // 2. "If there is a root element, return the root element and abort
+    // these steps." 3. "Return null."
+    return documentElementOf(instance);
+}
+
+/// CSSOM View's "the body element" for scrollingElement: the first HTML
+/// `body` child of the html element. CSSOM View's note sets it apart from
+/// document.body, which can be a frameset; Blink (Document::
+/// ScrollingElementNoLayout reads FirstBodyElement, an HTMLBodyElement
+/// child of the root) and Gecko (Document::GetScrollingElement reads
+/// GetBodyElement, the html element's first HTML body child) both skip a
+/// frameset, as the note says.
+fn scrollingBodyOf(document: *runtime.Instance) ?*runtime.Instance {
+    return firstChildNamed(htmlElementOf(document) orelse return null, html_namespace, "body");
+}
+
+/// CSSOM View 2: `body` is "potentially scrollable" in an axis when it has
+/// an associated box, its parent element's computed overflow in that axis is
+/// neither visible nor clip (scrollingElement step 1.1 reads the parent's
+/// clip as hidden), and its own is neither visible nor clip. True when it is
+/// in either axis. "Has a box" is Crane's layout-less "being rendered"
+/// (dom.style.isBeingRendered: connected, in the flat tree, no display:
+/// none or contents on the way up), as Gecko's IsPotentiallyScrollable asks
+/// for a primary frame.
+fn bodyIsPotentiallyScrollable(body: *runtime.Instance) !bool {
+    const dom = @import("dom");
+    if (!try dom.style.isBeingRendered(body)) return false;
+    const parent = (try interfaces.Node.get_parentElement(body)) orelse return false;
+    const parent_hold = (try dom.style.computedStyle(parent, null)) orelse return false;
+    defer parent_hold.release();
+    const body_hold = (try dom.style.computedStyle(body, null)) orelse return false;
+    defer body_hold.release();
+    inline for (.{ .overflow_x, .overflow_y }) |axis| {
+        // The parent: anything but visible (its clip counts as hidden).
+        const parent_scrolls = parent_hold.style.keyword(axis) != .visible;
+        const own = body_hold.style.keyword(axis);
+        if (parent_scrolls and own != .visible and own != .clip) return true;
+    }
+    return false;
 }
 
 /// Getter for permissionsPolicy
