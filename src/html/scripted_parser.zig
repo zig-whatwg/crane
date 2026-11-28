@@ -1056,8 +1056,12 @@ pub const DocumentParser = struct {
     ///   after a 6 s gap); a meta in the window decoded the title, a head
     ///   attribute and body text and attributes before it in Firefox and
     ///   Safari, Chrome keeping all but the title in the first encoding; a
-    ///   head that kept arriving held every script until it ended (3.2 s) in
-    ///   Firefox and Safari. wpt.fyi 67903cd58b,
+    ///   long-poll head (16 script chunks 200 ms apart, the head ending with
+    ///   the last at ~3.2 s) held all 16 scripts until the head ended (3541
+    ///   ms in Firefox, 3290 ms in Safari; Chrome ran each on arrival), and
+    ///   the same chunks after <body> were held until the 1024th byte came
+    ///   (s0-s5 together at 1025-1035 ms), then ran as they came - the
+    ///   scan's end, not a timer (probe-*-lp.txt). wpt.fyi 67903cd58b,
     ///   html/syntax/speculative-charset/speculative-script.tentative.html:
     ///   Chrome ran the script before the meta under the first encoding.
     /// - whatwg/html#6962 and its open PR #7205 specify the same ("without

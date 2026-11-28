@@ -175,7 +175,9 @@ test "prescan2: the held bytes are parsed as soon as the scan ends past 1024 cha
     try expectText(document, "a", null);
 
     // The scan's window ends inside this chunk (Blink's and WebKit's
-    // kBytesToCheckUnconditionally): all of it is parsed without the end.
+    // kBytesToCheckUnconditionally): all of it is parsed without the end -
+    // as the probes' lpbody case released its held scripts at the 1024th
+    // byte in Firefox and Safari.
     var pad: [1100]u8 = undefined;
     @memset(&pad, 'x');
     network.source.push("<p id=pad>");
