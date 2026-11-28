@@ -31,6 +31,35 @@
   internal.set_permission = __crane_test_driver_set_permission;
   internal.get_computed_role = __crane_test_driver_get_computed_role;
   internal.get_computed_label = __crane_test_driver_get_computed_label;
+  // WebAuthn's WebDriver extension commands (WebAuthn 11.3-11.10): their
+  // JSON parameters cross as JSON text, the remote end's request bodies.
+  internal.add_virtual_authenticator = function(config, context = null) {
+    return __crane_test_driver_add_virtual_authenticator(JSON.stringify(config), context);
+  };
+  internal.remove_virtual_authenticator = function(authenticator_id, context = null) {
+    return __crane_test_driver_remove_virtual_authenticator(authenticator_id, context);
+  };
+  internal.add_credential = function(authenticator_id, credential, context = null) {
+    return __crane_test_driver_add_credential(authenticator_id, JSON.stringify(credential), context);
+  };
+  internal.get_credentials = function(authenticator_id, context = null) {
+    return __crane_test_driver_get_credentials(authenticator_id, context);
+  };
+  internal.remove_credential = function(authenticator_id, credential_id, context = null) {
+    return __crane_test_driver_remove_credential(authenticator_id, credential_id, context);
+  };
+  internal.remove_all_credentials = function(authenticator_id, context = null) {
+    return __crane_test_driver_remove_all_credentials(authenticator_id, context);
+  };
+  // testdriver.js documents `uv` as the flag itself; wptrunner sends it as
+  // the Set User Verified Parameters ({isUserVerified}). Both are taken.
+  internal.set_user_verified = function(authenticator_id, uv, context = null) {
+    const parameters = typeof uv === "boolean" ? {isUserVerified: uv} : uv;
+    return __crane_test_driver_set_user_verified(authenticator_id, JSON.stringify(parameters), context);
+  };
+  internal.set_credential_properties = function(authenticator_id, credential_id, properties, context = null) {
+    return __crane_test_driver_set_credential_properties(authenticator_id, credential_id, JSON.stringify(properties), context);
+  };
   // WebDriver BiDi's log.entryAdded (test_driver.bidi.log.entry_added): the runner
   // subscribes the session and emits each log.Entry as JSON to `emit`, which hands the
   // event object to the listeners `on` added.

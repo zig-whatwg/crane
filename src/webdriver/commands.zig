@@ -135,6 +135,12 @@ pub fn handleCommand(ctx: CommandContext) !CommandResult {
             return errorResponse(ctx.allocator, .unknown_method, "Method not allowed");
         }
 
+        // /session/{sessionId}/webauthn/authenticator... - the WebAuthn
+        // WebDriver extension commands (WebAuthn 11.3-11.10).
+        if (parts.len >= 4 and std.mem.eql(u8, parts[2], "webauthn") and std.mem.eql(u8, parts[3], "authenticator")) {
+            return handleWebAuthn(ctx, session, parts[4..]);
+        }
+
         // /session/{sessionId}/execute/sync
         if (parts.len == 4 and std.mem.eql(u8, parts[2], "execute") and std.mem.eql(u8, parts[3], "sync")) {
             if (ctx.method == .POST) {
@@ -155,6 +161,92 @@ pub fn handleCommand(ctx: CommandContext) !CommandResult {
     }
 
     return errorResponse(ctx.allocator, .unknown_command, "Unknown command");
+}
+
+/// WebAuthn 11.3-11.10's URI templates under
+/// /session/{session id}/webauthn/authenticator:
+///   POST   (none)                                  Add Virtual Authenticator
+///   DELETE {authenticatorId}                       Remove Virtual Authenticator
+///   POST   {authenticatorId}/credential            Add Credential
+///   GET    {authenticatorId}/credentials           Get Credentials
+///   DELETE {authenticatorId}/credentials/{credentialId}  Remove Credential
+///   DELETE {authenticatorId}/credentials           Remove All Credentials
+///   POST   {authenticatorId}/uv                    Set User Verified
+///   POST   {authenticatorId}/credentials/{credentialId}/props  Set Credential Properties
+fn handleWebAuthn(ctx: CommandContext, session: *Session, rest: []const []const u8) !CommandResult {
+    const route = routeWebAuthn(ctx.method, rest) orelse return errorResponse(ctx.allocator, .unknown_command, "Unknown WebAuthn command");
+    const which = route.command;
+    const authenticator_id = route.authenticator_id;
+    const credential_id = route.credential_id;
+    const outcome = session.webauthn(ctx.allocator, which, authenticator_id, credential_id, ctx.body) catch |err| switch (err) {
+        error.NoSuchWindow => return errorResponse(ctx.allocator, .no_such_window, "The current browsing context is no longer open"),
+        else => return err,
+    };
+    defer outcome.deinit(ctx.allocator);
+    switch (outcome) {
+        .failure => |f| return errorResponse(ctx.allocator, switch (f.code) {
+            .invalid_argument => .invalid_argument,
+            .unsupported_operation => .unsupported_operation,
+        }, f.message),
+        .success => |data| return .{
+            .status = .ok,
+            .body = try std.fmt.allocPrint(ctx.allocator, "{{\"value\":{s}}}", .{data}),
+        },
+    }
+}
+
+const WebAuthnRoute = struct {
+    command: Session.WebAuthnCommand,
+    authenticator_id: []const u8 = "",
+    credential_id: []const u8 = "",
+};
+
+/// The WebAuthn command a method and the path after
+/// /session/{id}/webauthn/authenticator name, with its URI variables.
+fn routeWebAuthn(method: std.http.Method, rest: []const []const u8) ?WebAuthnRoute {
+    switch (rest.len) {
+        0 => if (method == .POST) return .{ .command = .add_virtual_authenticator },
+        1 => if (method == .DELETE) return .{ .command = .remove_virtual_authenticator, .authenticator_id = rest[0] },
+        2 => {
+            const id = rest[0];
+            if (std.mem.eql(u8, rest[1], "credential") and method == .POST) return .{ .command = .add_credential, .authenticator_id = id };
+            if (std.mem.eql(u8, rest[1], "credentials") and method == .GET) return .{ .command = .get_credentials, .authenticator_id = id };
+            if (std.mem.eql(u8, rest[1], "credentials") and method == .DELETE) return .{ .command = .remove_all_credentials, .authenticator_id = id };
+            if (std.mem.eql(u8, rest[1], "uv") and method == .POST) return .{ .command = .set_user_verified, .authenticator_id = id };
+        },
+        3 => if (std.mem.eql(u8, rest[1], "credentials") and method == .DELETE) {
+            return .{ .command = .remove_credential, .authenticator_id = rest[0], .credential_id = rest[2] };
+        },
+        4 => if (std.mem.eql(u8, rest[1], "credentials") and std.mem.eql(u8, rest[3], "props") and method == .POST) {
+            return .{ .command = .set_credential_properties, .authenticator_id = rest[0], .credential_id = rest[2] };
+        },
+        else => {},
+    }
+    return null;
+}
+
+test "the WebAuthn extension commands' URI templates route (WebAuthn 11.3-11.10)" {
+    const Case = struct { method: std.http.Method, rest: []const []const u8, command: ?Session.WebAuthnCommand, auth: []const u8 = "", cred: []const u8 = "" };
+    const cases = [_]Case{
+        .{ .method = .POST, .rest = &.{}, .command = .add_virtual_authenticator },
+        .{ .method = .GET, .rest = &.{}, .command = null },
+        .{ .method = .DELETE, .rest = &.{"a1"}, .command = .remove_virtual_authenticator, .auth = "a1" },
+        .{ .method = .POST, .rest = &.{ "a1", "credential" }, .command = .add_credential, .auth = "a1" },
+        .{ .method = .GET, .rest = &.{ "a1", "credentials" }, .command = .get_credentials, .auth = "a1" },
+        .{ .method = .DELETE, .rest = &.{ "a1", "credentials" }, .command = .remove_all_credentials, .auth = "a1" },
+        .{ .method = .DELETE, .rest = &.{ "a1", "credentials", "AQID" }, .command = .remove_credential, .auth = "a1", .cred = "AQID" },
+        .{ .method = .POST, .rest = &.{ "a1", "uv" }, .command = .set_user_verified, .auth = "a1" },
+        .{ .method = .POST, .rest = &.{ "a1", "credentials", "AQID", "props" }, .command = .set_credential_properties, .auth = "a1", .cred = "AQID" },
+        .{ .method = .POST, .rest = &.{ "a1", "credentials", "AQID", "other" }, .command = null },
+    };
+    for (cases) |case| {
+        const route = routeWebAuthn(case.method, case.rest);
+        if (case.command) |want| {
+            try std.testing.expectEqual(want, route.?.command);
+            try std.testing.expectEqualStrings(case.auth, route.?.authenticator_id);
+            try std.testing.expectEqualStrings(case.cred, route.?.credential_id);
+        } else try std.testing.expect(route == null);
+    }
 }
 
 /// GET /status
@@ -209,6 +301,17 @@ fn handleNewSession(ctx: CommandContext) !CommandResult {
             if (self.@"goog:chromeOptions") |v| {
                 try jws.objectField("goog:chromeOptions");
                 try jws.write(v);
+            }
+            // WebAuthn 11.1: the endpoint node supports every Virtual
+            // Authenticators command.
+            try jws.objectField("webauthn:virtualAuthenticators");
+            try jws.write(true);
+            // 11.1.1: the authenticator extensions its virtual
+            // authenticators carry out (credentials.automation's
+            // supported_extensions).
+            inline for (.{ "credBlob", "largeBlob", "prf" }) |extension| {
+                try jws.objectField("webauthn:extension:" ++ extension);
+                try jws.write(true);
             }
             try jws.endObject();
         }

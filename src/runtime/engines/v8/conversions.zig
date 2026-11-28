@@ -3390,10 +3390,11 @@ fn isOptValue(comptime T: type) bool {
 /// their own (both JSValues and OptionalJSValues, a DOMString, an
 /// ArrayBufferView) are not: their arms are representations, and read as
 /// members, runtime.JSValue's `.handle` (a plain struct) looked like a
-/// dictionary made for the call.
+/// dictionary made for the call. A BufferSource has its own branch too: its
+/// `.array_buffer` arm is a pointer, which the generic branch made undefined.
 fn convertsByActiveMember(comptime T: type) bool {
     if (@typeInfo(T) != .@"union") return false;
-    inline for (.{ JSValue, OptionalJSValue, runtime.JSValue, runtime.OptionalJSValue, runtime.DOMString, typedefs.ArrayBufferView }) |Own| {
+    inline for (.{ JSValue, OptionalJSValue, runtime.JSValue, runtime.OptionalJSValue, runtime.DOMString, typedefs.ArrayBufferView, typedefs.BufferSource }) |Own| {
         if (T == Own) return false;
     }
     return true;
@@ -3425,6 +3426,9 @@ fn convertsByActiveMember(comptime T: type) bool {
 /// - an optional: null is the Null toV8Null makes; otherwise its child's
 ///   answer - a ?(DOMString or object) member by its active member.
 /// - a union toV8Value converts by its active member (`unionValueIsOwned`).
+/// - a BufferSource (`bufferSourceConversionIsFresh`): an ArrayBuffer made in
+///   Zig is a new ArrayBuffer; one converted from a JavaScript object, and an
+///   ArrayBufferView, is that object - kept.
 /// - `void`, a union's `undefined` member (`(Event or undefined)`): the
 ///   Undefined toV8Undefined makes.
 ///
@@ -3444,6 +3448,7 @@ pub fn memberValueIsOwned(comptime T: type, value: T) bool {
         .not_passed => true,
         .passed => |passed| jsValueConversionIsFresh(passed),
     };
+    if (comptime T == typedefs.BufferSource) return bufferSourceConversionIsFresh(value);
     if (comptime dictionaryMemberValueIsOwned(T)) return true;
     if (comptime isOptValue(T)) {
         if (!value.wasPassed()) return true;
@@ -3483,18 +3488,27 @@ pub fn dictionaryValueIsOwned(comptime T: type) bool {
 /// a string are values, and an `.instance` converts to the wrapper cache's
 /// wrapper. A member not set (null, an Opt not passed) holds nothing.
 ///
+/// A nested dictionary's members follow the same rule, at any depth and
+/// through an optional (`releaseReturnedMember`): its object is made inside
+/// the outer one, and what the impl handed over in it is the binding's too.
+///
 /// The same holds for a [Default] toJSON record (codegen's `default_to_json`
-/// struct), which an operation returns the same way. Audited 2026-10-18:
-/// only NavigationResult hands a `.handle` over today. The other returned
-/// dictionaries with a runtime.JSValue member (EffectTiming,
-/// ComputedEffectTiming, MediaTrackCapabilities, MediaTrackSettings,
-/// AuthenticationExtensionsClientOutputs) and toJSON records with one
-/// (NotRestoredReasons, PaymentResponse, DigitalCredential,
-/// PerformanceNavigationTiming, PerformanceLongTaskTiming, ContactAddress,
-/// LayoutShift, PerformanceLongAnimationFrameTiming) are NotImplemented;
-/// PerformanceResourceTiming's sets serverTiming to undefined, waiting for
-/// this member ownership (its call_toJSON says so). An impl must never put a
-/// handle it keeps into one: hand over a hold (engine.retainValue(...).take()).
+/// struct), which an operation returns the same way. Audited 2026-10-18,
+/// again 2026-11-28 (lane webauthn1): NavigationResult hands a `.handle`
+/// over, and PublicKeyCredential.getClientExtensionResults()'s
+/// AuthenticationExtensionsClientOutputs does, nested: largeBlob's `blob`
+/// and getCredBlob are handed over (engine.Owned.take()); its prf results are
+/// BufferSources made in Zig, new ArrayBuffers the member conversion
+/// releases (`bufferSourceConversionIsFresh`), not handles. The other
+/// returned dictionaries with a runtime.JSValue member (EffectTiming,
+/// ComputedEffectTiming, MediaTrackCapabilities, MediaTrackSettings) and
+/// toJSON records with one (NotRestoredReasons, PaymentResponse,
+/// DigitalCredential, PerformanceNavigationTiming, PerformanceLongTaskTiming,
+/// ContactAddress, LayoutShift, PerformanceLongAnimationFrameTiming) are
+/// NotImplemented; PerformanceResourceTiming's sets serverTiming to
+/// undefined, waiting for this member ownership (its call_toJSON says so).
+/// An impl must never put a handle it keeps into one: hand over a hold
+/// (engine.retainValue(...).take()).
 /// tests/v8/returned_dictionary_handles_test.zig pins it.
 pub fn releaseReturnedDictionaryHandles(comptime T: type, value: T) void {
     @setEvalBranchQuota(100_000);
@@ -3510,13 +3524,18 @@ pub fn releaseReturnedDictionaryHandles(comptime T: type, value: T) void {
 }
 
 /// One member of a returned dictionary (`releaseReturnedDictionaryHandles`):
-/// a runtime.JSValue's `.handle`, through an optional or a webidl.Opt.
+/// a runtime.JSValue's `.handle`, through an optional or a webidl.Opt, and
+/// a nested dictionary's members, by the same rule (its object is made
+/// inside the outer one: AuthenticationExtensionsClientOutputs' largeBlob
+/// hands its `blob` over one dictionary down).
 fn releaseReturnedMember(comptime M: type, value: M) void {
     if (comptime M == runtime.JSValue) {
         switch (value) {
             .handle => |h| v8.v8_Global_Dispose(@ptrCast(@alignCast(h.ptr))),
             else => {},
         }
+    } else if (comptime isDictionaryValue(M)) {
+        releaseReturnedDictionaryHandles(M, value);
     } else if (comptime @typeInfo(M) == .optional) {
         if (value) |child| releaseReturnedMember(@typeInfo(M).optional.child, child);
     } else if (comptime isOptValue(M)) {
@@ -3569,6 +3588,8 @@ pub fn unionValueIsOwned(comptime T: type, value: T) bool {
 /// its own hold; it now hands over a hold of its own, as a JSValue getter
 /// does.
 pub fn unionReturnIsOwned(comptime T: type, value: T) bool {
+    // A BufferSource by its own branch (`bufferSourceConversionIsFresh`).
+    if (comptime T == typedefs.BufferSource) return bufferSourceConversionIsFresh(value);
     switch (value) {
         inline else => |payload| {
             const Member = @TypeOf(payload);
@@ -3819,6 +3840,40 @@ fn writeDefaultToJsonMembers(comptime T: type, isolate: *v8.Isolate, context: *v
     }
 }
 
+/// webidl.ArrayBuffer, the IDL ArrayBuffer value a BufferSource's
+/// `.array_buffer` arm points at.
+const IdlArrayBuffer = @typeInfo(@FieldType(typedefs.BufferSource, "array_buffer")).pointer.child;
+
+/// The JavaScript value of an IDL ArrayBuffer (`toV8Value`'s BufferSource
+/// branch): the object it refers to when it was converted from one
+/// (BORROWED), else a new ArrayBuffer with a copy of its bytes - empty when
+/// it is detached - a Global the caller releases.
+fn zigArrayBufferToV8(isolate: *v8.Isolate, buffer: *const IdlArrayBuffer) ConversionError!*v8.Value {
+    if (buffer.js) |js| return @ptrCast(@alignCast(js));
+    const bytes: []const u8 = if (buffer.detached) &.{} else buffer.data;
+    const made = v8.v8_ArrayBuffer_New(isolate, bytes.len) orelse return ConversionError.OutOfMemory;
+    if (bytes.len > 0) {
+        const data = v8.v8_ArrayBuffer_Data(made) orelse {
+            v8.v8_ArrayBuffer_Dispose(made);
+            return ConversionError.OutOfMemory;
+        };
+        const dest: [*]u8 = @ptrCast(data);
+        @memcpy(dest[0..bytes.len], bytes);
+    }
+    return @ptrCast(made);
+}
+
+/// Whether toV8Value of BufferSource `value` is a Global made for the call:
+/// an ArrayBuffer made in Zig (no JavaScript object behind it) is a new
+/// ArrayBuffer (`zigArrayBufferToV8`); one that refers to a JavaScript
+/// object, and every ArrayBufferView, converts to that object, borrowed.
+pub fn bufferSourceConversionIsFresh(value: typedefs.BufferSource) bool {
+    return switch (value) {
+        .array_buffer => |buffer| buffer.js == null,
+        .array_buffer_view => false,
+    };
+}
+
 pub fn toV8Value(
     comptime T: type,
     isolate: *v8.Isolate,
@@ -3845,6 +3900,22 @@ pub fn toV8Value(
     if (T == typedefs.ArrayBufferView) {
         const js = value.jsHandle() orelse return toV8Undefined(isolate);
         return @ptrCast(@alignCast(js));
+    }
+
+    // A BufferSource (WebIDL 3.2.26, 3.2.25 for (ArrayBufferView or
+    // ArrayBuffer)): one that refers to a JavaScript object converts back to
+    // that object, BORROWED (the IDL value keeps its handle); an ArrayBuffer
+    // made in Zig - a buffer the platform creates, as WebAuthn's prf results
+    // are - is a NEW ArrayBuffer holding a copy of its bytes, a Global made
+    // for the call (`bufferSourceConversionIsFresh`). Blink's ToV8 for a
+    // DOMArrayBuffer makes its JavaScript ArrayBuffer the same way (the
+    // wrapper of a buffer Blink allocated: third_party/blink/renderer/core/
+    // typed_arrays/dom_array_buffer.cc, DOMArrayBuffer::Wrap).
+    if (T == typedefs.BufferSource) {
+        return switch (value) {
+            .array_buffer => |buffer| zigArrayBufferToV8(isolate, buffer),
+            .array_buffer_view => |view| toV8Value(typedefs.ArrayBufferView, isolate, context, view),
+        };
     }
 
     // A callback function or interface value converts to "a reference to the

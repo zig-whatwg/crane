@@ -25,6 +25,7 @@ pub const Handlers = struct {
     pub const Fetch = @import("fetch.zig");
     pub const Security = @import("security.zig");
     pub const Accessibility = @import("accessibility.zig");
+    pub const WebAuthn = @import("webauthn.zig");
 };
 
 /// One field per domain: `session.states.Page`.
@@ -47,4 +48,5 @@ pub const States = struct {
     Fetch: Handlers.Fetch.State = .{},
     Security: Handlers.Security.State = .{},
     Accessibility: Handlers.Accessibility.State = .{},
+    WebAuthn: Handlers.WebAuthn.State = .{},
 };

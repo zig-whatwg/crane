@@ -14,6 +14,7 @@ const protocol = @import("protocol.zig");
 const browser_mod = @import("browser");
 const Browser = browser_mod.Browser;
 const BrowserHost = browser_mod.BrowserHost;
+const credentials = @import("credentials");
 
 /// WebDriver Session
 ///
@@ -174,6 +175,76 @@ pub const Session = struct {
             else => return mapTabError(err),
         };
         self.allocator.free(landed);
+    }
+
+    /// The WebAuthn WebDriver extension commands (WebAuthn 11.3-11.10).
+    pub const WebAuthnCommand = enum {
+        add_virtual_authenticator,
+        remove_virtual_authenticator,
+        add_credential,
+        get_credentials,
+        remove_credential,
+        remove_all_credentials,
+        set_user_verified,
+        set_credential_properties,
+    };
+
+    /// Run WebAuthn extension command `command` on the current top-level
+    /// browsing context's tab - its virtual authenticator environment,
+    /// enabled first as chromedriver's ExecuteWebAuthnCommand enables it
+    /// (credentials.automation) - on the Browser's thread. `body` is the
+    /// request's JSON (empty for a command that takes none); the outcome is
+    /// OWNED by `allocator`.
+    pub fn webauthn(self: *Session, allocator: Allocator, command: WebAuthnCommand, authenticator_id: []const u8, credential_id: []const u8, body: []const u8) !credentials.automation.Outcome {
+        const tab = try self.currentTab();
+        var parsed: ?std.json.Parsed(std.json.Value) = null;
+        defer if (parsed) |p| p.deinit();
+        switch (command) {
+            .add_virtual_authenticator, .add_credential, .set_user_verified, .set_credential_properties => {
+                parsed = std.json.parseFromSlice(std.json.Value, allocator, body, .{}) catch
+                    return .{ .failure = .{ .code = .invalid_argument, .message = "the request body is not JSON" } };
+            },
+            else => {},
+        }
+        const Call = struct {
+            allocator: Allocator,
+            tab: Browser.TabId,
+            command: WebAuthnCommand,
+            authenticator_id: []const u8,
+            credential_id: []const u8,
+            parameters: std.json.Value,
+            result: anyerror!credentials.automation.Outcome = error.NoSuchWindow,
+
+            fn run(ctx: ?*anyopaque, b: *Browser) void {
+                const c: *@This() = @ptrCast(@alignCast(ctx.?));
+                const state = (credentials.client.tabStateOfTab(b.scope, c.tab) catch |err| {
+                    c.result = err;
+                    return;
+                }) orelse return;
+                const random = credentials.client.random;
+                const automation = credentials.automation;
+                c.result = switch (c.command) {
+                    .add_virtual_authenticator => automation.addVirtualAuthenticator(c.allocator, state, random, c.parameters),
+                    .remove_virtual_authenticator => automation.removeVirtualAuthenticator(c.allocator, state, random, c.authenticator_id),
+                    .add_credential => automation.addCredential(c.allocator, state, random, c.authenticator_id, c.parameters),
+                    .get_credentials => automation.getCredentials(c.allocator, state, random, c.authenticator_id),
+                    .remove_credential => automation.removeCredential(c.allocator, state, random, c.authenticator_id, c.credential_id),
+                    .remove_all_credentials => automation.removeAllCredentials(c.allocator, state, random, c.authenticator_id),
+                    .set_user_verified => automation.setUserVerified(c.allocator, state, random, c.authenticator_id, c.parameters),
+                    .set_credential_properties => automation.setCredentialProperties(c.allocator, state, random, c.authenticator_id, c.credential_id, c.parameters),
+                };
+            }
+        };
+        var call: Call = .{
+            .allocator = allocator,
+            .tab = tab,
+            .command = command,
+            .authenticator_id = authenticator_id,
+            .credential_id = credential_id,
+            .parameters = if (parsed) |p| p.value else .null,
+        };
+        self.host.call(&call, Call.run) catch return error.NoSuchWindow;
+        return call.result;
     }
 
     /// Get current URL. OWNED by `allocator`.
