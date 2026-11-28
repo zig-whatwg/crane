@@ -5,15 +5,13 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 pub fn Definition(comptime runtime: type, comptime engine: type) type {
-    const StoredCallback = if (@hasDecl(engine, "TracedCallback")) engine.TracedCallback else engine.CallbackFunction;
     return struct {
         const Self = @This();
         name: []const u8,
         local_name: []const u8,
         /// OWNED WebIDL callback, kept traced from the owning
-        /// CustomElementRegistry wrapper (lane rc9 items 17-26) when the
-        /// engine provides `TracedCallback`, else strong (engine-free mocks).
-        constructor: StoredCallback,
+        /// CustomElementRegistry wrapper (lane rc9 items 17-26).
+        constructor: engine.TracedCallback,
         observed_attributes: []const []const u8,
         lifecycle_callbacks: LifecycleCallbacks,
         form_associated: bool,
@@ -38,15 +36,15 @@ pub fn Definition(comptime runtime: type, comptime engine: type) type {
         };
 
         pub const LifecycleCallbacks = struct {
-            connectedCallback: ?StoredCallback = null,
-            disconnectedCallback: ?StoredCallback = null,
-            adoptedCallback: ?StoredCallback = null,
-            connectedMoveCallback: ?StoredCallback = null,
-            attributeChangedCallback: ?StoredCallback = null,
-            formAssociatedCallback: ?StoredCallback = null,
-            formResetCallback: ?StoredCallback = null,
-            formDisabledCallback: ?StoredCallback = null,
-            formStateRestoreCallback: ?StoredCallback = null,
+            connectedCallback: ?engine.TracedCallback = null,
+            disconnectedCallback: ?engine.TracedCallback = null,
+            adoptedCallback: ?engine.TracedCallback = null,
+            connectedMoveCallback: ?engine.TracedCallback = null,
+            attributeChangedCallback: ?engine.TracedCallback = null,
+            formAssociatedCallback: ?engine.TracedCallback = null,
+            formResetCallback: ?engine.TracedCallback = null,
+            formDisabledCallback: ?engine.TracedCallback = null,
+            formStateRestoreCallback: ?engine.TracedCallback = null,
 
             pub fn deinit(self: *LifecycleCallbacks, allocator: Allocator) void {
                 _ = allocator;
@@ -57,26 +55,9 @@ pub fn Definition(comptime runtime: type, comptime engine: type) type {
             }
         };
 
-        /// Takes constructor on success; other exits leave it with the caller.
-        /// Accepts a strong `engine.CallbackFunction` (converting to a
-        /// `TracedCallback` on tracing engines and releasing the input) so
-        /// engine-free unit tests construct definitions directly.
-        pub fn init(allocator: Allocator, name: []const u8, local_name: []const u8, constructor: engine.CallbackFunction) !*Self {
-            if (comptime @hasDecl(engine, "TracedCallback")) {
-                var traced = engine.keepCallbackFunctionTraced(.{ .function = constructor.function.value });
-                traced.context = constructor.context;
-                errdefer traced.release();
-                const def = try initTraced(allocator, name, local_name, traced);
-                constructor.release();
-                return def;
-            } else {
-                return initTraced(allocator, name, local_name, constructor);
-            }
-        }
-
-        /// Takes a `StoredCallback` (`engine.TracedCallback` on tracing
-        /// engines) directly; other exits leave it with the caller.
-        pub fn initTraced(allocator: Allocator, name: []const u8, local_name: []const u8, constructor: StoredCallback) !*Self {
+        /// Takes `constructor`, kept traced, on success; other exits leave it
+        /// with the caller.
+        pub fn initTraced(allocator: Allocator, name: []const u8, local_name: []const u8, constructor: engine.TracedCallback) !*Self {
             const definition = try allocator.create(Self);
             errdefer allocator.destroy(definition);
             const owned_name = try allocator.dupe(u8, name);
@@ -138,23 +119,21 @@ pub fn Definition(comptime runtime: type, comptime engine: type) type {
         /// Trace this definition's constructor and nine lifecycle callbacks
         /// from its owning CustomElementRegistry wrapper (lane rc9 items 17-26).
         pub fn trace(self: *const Self, tracer: *engine.Tracer) void {
-            if (comptime @hasDecl(engine, "TracedCallback")) {
-                engine.traceHeld(tracer, self.constructor.hold);
-                inline for (comptime std.meta.fieldNames(LifecycleCallbacks)) |field_name| {
-                    if (@field(self.lifecycle_callbacks, field_name)) |cb| engine.traceHeld(tracer, cb.hold);
-                }
+            engine.traceHeld(tracer, self.constructor.hold);
+            inline for (comptime std.meta.fieldNames(LifecycleCallbacks)) |field_name| {
+                if (@field(self.lifecycle_callbacks, field_name)) |cb| engine.traceHeld(tracer, cb.hold);
             }
         }
 
         /// The constructor as a BORROWED CallbackFunction (for invocation or
         /// construction; never released by the caller).
         pub fn constructorCallback(self: *const Self) engine.CallbackFunction {
-            return if (comptime @hasDecl(engine, "TracedCallback")) self.constructor.asFunction() else self.constructor;
+            return self.constructor.asFunction();
         }
 
         /// The constructor's JSValue (BORROWED).
         pub fn constructorValue(self: *const Self) runtime.JSValue {
-            return if (comptime @hasDecl(engine, "TracedCallback")) self.constructor.hold.value() else self.constructor.function.value;
+            return self.constructor.hold.value();
         }
 
         /// HTMLConstructor steps 9, 12–13 and 15. The adapter has completed
