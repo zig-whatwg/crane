@@ -9,14 +9,19 @@
 //! self-hosted runner and has any trigger but those two.
 //!
 //! The second rule: a job on the self-hosted runner shares server1 with the
-//! pool's builds and its timed windows (WPT A/Bs, cost pairs), so its FIRST
-//! step takes a pool build slot - the same host state crane-remote.sh's jobs
-//! claim (~/crane-slots, the FIFO tickets in ~/crane-slotq, no slot while
-//! ~/crane-pool-closed says a window holds the host) - before anything else
-//! touches server1, and an `if: always()` step gives it back (main's ruling,
-//! 2026-11-28: "a full zig build test on server1 during a lane's A/B or
-//! timing window would perturb it"). That step's id is `pool-slot`, and the
-//! release reads its `lease` output.
+//! pool's builds and its timed windows (WPT A/Bs, cost pairs), so it holds a
+//! pool build slot - the same host state crane-remote.sh's jobs claim
+//! (tools/release/pool_slot.zig) - before anything else touches server1
+//! (main's ruling, 2026-11-28: "a full zig build test on server1 during a
+//! lane's A/B or timing window would perturb it"). The runner's job hook
+//! takes it for every job (`crane_release ci-hook`, installed by
+//! install-runner); the job's FIRST step, `id: pool-slot`, runs `ci-hook
+//! started` too - which finds the hook's slot and takes none, or takes the
+//! one the hook did not - and an `if: always()` step runs `ci-hook
+//! completed`. A claim of the job's own beside the hook's would nest a
+//! second slot and can deadlock against a window's drain (main's ruling,
+//! 12:43 PM ET 2026-11-28), so a definition claiming any other way breaks
+//! the rule, and install-runner cancels its queued runs (unsafeOnRunner).
 //!
 //! The workflow files are YAML, read here only as far as the rules need:
 //! the top-level `on:` key's triggers (a scalar, a flow list `[a, b]`, or a
@@ -34,10 +39,11 @@ pub const runner_label = "crane-server1";
 /// The triggers a self-hosted workflow may have.
 pub const allowed_triggers = [_][]const u8{ "push", "workflow_dispatch" };
 
-/// The id of the step that takes the pool build slot, and the output the
-/// release step reads.
+/// The id of the job's first step, the one that holds the pool build slot.
 pub const pool_slot_step = "pool-slot";
-pub const pool_slot_lease = "steps." ++ pool_slot_step ++ ".outputs.lease";
+/// What the claim step and the release step run.
+pub const hook_started = "ci-hook started";
+pub const hook_completed = "ci-hook completed";
 
 pub const Job = struct {
     name: []const u8,
@@ -45,7 +51,9 @@ pub const Job = struct {
     self_hosted: bool = false,
     /// The `id:` of the job's first step.
     first_step_id: ?[]const u8 = null,
-    /// A step runs `if: always()` and reads the slot's lease.
+    /// The first step runs `ci-hook started`.
+    first_step_claims: bool = false,
+    /// A step runs `if: always()` and `ci-hook completed`.
     releases_slot: bool = false,
 };
 
@@ -75,13 +83,17 @@ const Step = struct {
     index: usize,
     id: ?[]const u8 = null,
     if_always: bool = false,
-    reads_lease: bool = false,
+    runs_started: bool = false,
+    runs_completed: bool = false,
 };
 
 fn endStep(job: *Job, step: ?Step) void {
     const st = step orelse return;
-    if (st.index == 0) job.first_step_id = st.id;
-    if (st.if_always and st.reads_lease) job.releases_slot = true;
+    if (st.index == 0) {
+        job.first_step_id = st.id;
+        job.first_step_claims = st.runs_started;
+    }
+    if (st.if_always and st.runs_completed) job.releases_slot = true;
 }
 
 fn indentOf(line: []const u8) usize {
@@ -171,7 +183,8 @@ pub fn read(arena: Allocator, text: []const u8) !Workflow {
                 key_body = body[2..];
             } else if (indent == item_indent + 2) key_body = body;
             if (step) |*st| {
-                if (std.mem.indexOf(u8, body, pool_slot_lease) != null) st.reads_lease = true;
+                if (std.mem.indexOf(u8, body, hook_started) != null) st.runs_started = true;
+                if (std.mem.indexOf(u8, body, hook_completed) != null) st.runs_completed = true;
                 if (key_body) |kb| if (keyValue(kb)) |kv| {
                     if (std.mem.eql(u8, kv.key, "id")) st.id = kv.value;
                     if (std.mem.eql(u8, kv.key, "if") and std.mem.indexOf(u8, kv.value, "always()") != null) st.if_always = true;
@@ -257,23 +270,75 @@ pub fn check(w: Workflow, name: []const u8, out: *std.Io.Writer) std.Io.Writer.E
     return problems;
 }
 
+fn claimsFirst(job: Job) bool {
+    const id = job.first_step_id orelse return false;
+    return std.mem.eql(u8, id, pool_slot_step) and job.first_step_claims;
+}
+
 /// Each job on the self-hosted runner that does not take a pool build slot
 /// first, or never gives it back, written to `out`; their number.
 pub fn checkPoolSlot(w: Workflow, name: []const u8, out: *std.Io.Writer) std.Io.Writer.Error!usize {
     var problems: usize = 0;
     for (w.jobs) |job| {
         if (!job.self_hosted) continue;
-        const first_takes_slot = if (job.first_step_id) |id| std.mem.eql(u8, id, pool_slot_step) else false;
-        if (!first_takes_slot) {
-            try out.print("lint-workflows: {s}: job `{s}` runs on the self-hosted runner and its first step is not `id: {s}`: it takes a pool build slot before anything else touches server1, as a crane-remote job does, so it never runs beside a timed window\n", .{ name, job.name, pool_slot_step });
+        if (!claimsFirst(job)) {
+            try out.print("lint-workflows: {s}: job `{s}` runs on the self-hosted runner and its first step is not `id: {s}` running `{s}`: the job holds a pool build slot through the runner's job hook before anything else touches server1 (a claim of its own beside the hook's nests a second slot)\n", .{ name, job.name, pool_slot_step, hook_started });
             problems += 1;
         }
         if (!job.releases_slot) {
-            try out.print("lint-workflows: {s}: job `{s}` runs on the self-hosted runner and no `if: always()` step gives its build slot back (`${{{{ {s} }}}}`)\n", .{ name, job.name, pool_slot_lease });
+            try out.print("lint-workflows: {s}: job `{s}` runs on the self-hosted runner and no `if: always()` step runs `{s}` to give its build slot back\n", .{ name, job.name, hook_completed });
             problems += 1;
         }
     }
     return problems;
+}
+
+/// Whether the self-hosted runner must not run this definition: one of its
+/// jobs runs there without taking a pool build slot first, or without
+/// giving it back. GitHub runs a workflow as its triggering commit defines
+/// it, so a run queued before a definition took the slot still runs without
+/// one (run 46161194646, queued at a17f3145e, lane rel2, 2026-11-28);
+/// install-runner cancels such runs before the runner comes online.
+pub fn unsafeOnRunner(w: Workflow) bool {
+    for (w.jobs) |job| {
+        if (!job.self_hosted) continue;
+        if (!claimsFirst(job) or !job.releases_slot) return true;
+    }
+    return false;
+}
+
+/// One workflow run, as GitHub's "list workflow runs for a repository"
+/// gives it (GET /repos/{owner}/{repo}/actions/runs).
+pub const Run = struct {
+    id: u64,
+    status: []const u8,
+    head_sha: []const u8,
+    /// The workflow file, e.g. `.github/workflows/test.yml`.
+    path: []const u8,
+    name: []const u8 = "",
+};
+
+/// The runs in a list-runs response, in its order.
+pub fn parseRuns(arena: Allocator, json: []const u8) ![]const Run {
+    const Raw = struct {
+        workflow_runs: []const struct {
+            id: u64,
+            status: ?[]const u8 = null,
+            head_sha: []const u8,
+            path: []const u8,
+            name: ?[]const u8 = null,
+        },
+    };
+    const raw = try std.json.parseFromSliceLeaky(Raw, arena, json, .{ .ignore_unknown_fields = true });
+    var runs: std.ArrayList(Run) = .empty;
+    for (raw.workflow_runs) |r| try runs.append(arena, .{
+        .id = r.id,
+        .status = r.status orelse "",
+        .head_sha = r.head_sha,
+        .path = r.path,
+        .name = r.name orelse "",
+    });
+    return runs.toOwnedSlice(arena);
 }
 
 pub fn main(init: std.process.Init) !u8 {

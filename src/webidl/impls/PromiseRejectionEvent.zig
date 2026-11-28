@@ -52,6 +52,17 @@ pub const InternalState = struct {
 
 const Accessor = InternalStateAccessor(InternalState, State, *runtime.Instance);
 
+/// Process-wide hook installation (called once at process start by
+/// crane.Process): the promise rejection tracker's record of a discarded
+/// global - its about-to-be-notified list and outstanding set - goes with it
+/// (html.rejected_promises.globalDiscarded, a global teardown step: a
+/// Window the next document reuses keeps its record). Lane hleakoac1: the
+/// record's promise and reason roots kept a closed popup's detached realm,
+/// Window and record alive for its Browser's life.
+pub fn installHooks() void {
+    @import("dom").unloading_cleanup.installGlobalTeardown(&@import("html").rejected_promises.globalDiscarded);
+}
+
 fn getInternal(instance: *runtime.Instance) ?*InternalState {
     return Accessor.get(instance);
 }
