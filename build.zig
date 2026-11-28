@@ -2702,6 +2702,16 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&run_webcrypto_tests.step);
     }
 
+    // Web Authentication's authenticator model, virtual authenticators and
+    // their WebDriver automation (src/credentials; lane webauthn1).
+    const credentials_tests = b.addTest(.{ .root_module = testing_graph.credentials });
+    const run_credentials_tests = addSuiteRun(b, launch, credentials_tests, "src-credentials", null);
+    const credentials_test_step = b.step("test-credentials", "Run Web Authentication authenticator model and automation tests");
+    credentials_test_step.dependOn(&run_credentials_tests.step);
+    if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) {
+        test_step.dependOn(&run_credentials_tests.step);
+    }
+
     // The kit's linked-versions test (kit_build.versions_test): what the
     // binary links, asked of the linked code. Not under the kit's system
     // library option: there is no library artifact of the kit's to ask.
@@ -6940,6 +6950,7 @@ const CraneModules = struct {
     typedefs: *std.Build.Module,
     interfaces: *std.Build.Module,
     webcrypto: *std.Build.Module,
+    credentials: *std.Build.Module,
     eventsource: *std.Build.Module,
     engine: *std.Build.Module,
     dom: *std.Build.Module,
@@ -8462,6 +8473,23 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     permissions_mod.addImport("runtime", runtime_mod);
     impls_mod.addImport("permissions", permissions_mod);
 
+    // Credential Management and Web Authentication (src/credentials; lane
+    // webauthn1): the authenticator model, the per-tab virtual authenticators
+    // and their WebDriver automation, and the client steps the WebAuthn impls
+    // delegate to. Its realm-free files import only std, webcrypto and url.
+    const credentials_mod = graphModule(b, public, "credentials", .{
+        .root_source_file = b.path("src/credentials/root.zig"),
+        .target = target,
+    });
+    credentials_mod.addImport("webcrypto", webcrypto_mod);
+    credentials_mod.addImport("url", url_mod);
+    credentials_mod.addImport("runtime", runtime_mod);
+    credentials_mod.addImport("engine", engine_mod);
+    credentials_mod.addImport("dom", dom_mod);
+    credentials_mod.addImport("html", html_mod);
+    credentials_mod.addImport("platform", platform_mod);
+    impls_mod.addImport("credentials", credentials_mod);
+
     // Browser module - the browser implementation the WPT runner drives
     const browser_mod = graphModule(b, public, "browser", .{
         .root_source_file = b.path("src/browser/root.zig"),
@@ -8503,6 +8531,8 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     webdriver_mod.addImport("browser", browser_mod);
     // A session id's random bits (protocol.generateSessionId).
     webdriver_mod.addImport("platform", platform_mod);
+    // The WebAuthn extension commands (WebAuthn 11.3-11.10).
+    webdriver_mod.addImport("credentials", credentials_mod);
 
     // The Chrome DevTools Protocol remote end (src/devtools; -Dcdp). Off, its
     // root is src/devtools/unavailable.zig, which imports nothing: the
@@ -8522,6 +8552,7 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
         devtools_mod.addImport("fetch", fetch_mod);
         devtools_mod.addImport("infra", infra_mod);
         devtools_mod.addImport("url", url_mod); // the MCP server's validateUrl (lane mcp1)
+        devtools_mod.addImport("credentials", credentials_mod); // the WebAuthn domain (lane webauthn1)
         // The page-side domains read documents and nodes through their
         // generated interfaces (DOM.describeNode, Page.getFrameTree), as the
         // console does - never an impl.
@@ -8635,6 +8666,7 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
         .typedefs = typedefs_mod,
         .interfaces = interfaces_mod,
         .webcrypto = webcrypto_mod,
+        .credentials = credentials_mod,
         .eventsource = eventsource_mod,
         .engine = engine_mod,
         .dom = dom_mod,
