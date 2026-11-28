@@ -558,7 +558,7 @@ const Target = struct {
         };
         task.* = .{ .allocator = self.allocator, .manager = self.manager, .generation = self.generation, .event = event };
         // A closed sink - its loop has ended - drops the task.
-        _ = sink.post(.{ .run = Task.run, .drop = Task.drop, .data = task });
+        _ = sink.post(.{ .run = Task.run, .drop = Task.drop, .data = task, .source = .web_locks });
     }
 
     fn deinitCtx(ctx: *anyopaque) void {
@@ -817,7 +817,7 @@ pub fn call_query(instance: *runtime.Instance) anyerror!runtime.JSValue {
     };
     // Dropped unrun - the loop ended - the query stays listed, and goes with
     // this object.
-    _ = sink.post(.{ .run = QueryTask.run, .drop = QueryTask.drop, .data = task });
+    _ = sink.post(.{ .run = QueryTask.run, .drop = QueryTask.drop, .data = task, .source = .web_locks });
     // "6. Return promise."
     return result.take();
 }

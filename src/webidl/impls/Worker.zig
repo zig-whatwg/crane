@@ -754,7 +754,7 @@ fn startFailed(worker: *runtime.Instance) void {
     const task = internal.allocator.create(ErrorEventTask) catch return fireStartFailure(worker);
     task.* = .{ .worker = worker, .generation = runtime.SlabAllocator.generationOf(worker), .allocator = internal.allocator };
     internal.error_queued = true;
-    queueGlobalTask(worker, loop, .{ .callback = ErrorEventTask.run, .context = task, .drop = ErrorEventTask.drop });
+    queueGlobalTask(worker, loop, .{ .callback = ErrorEventTask.run, .context = task, .drop = ErrorEventTask.drop, .source = .dom_manipulation });
 }
 
 /// Fire the start failure's `error` at the worker now (a plain Event, not
@@ -842,7 +842,7 @@ fn queueStartFailure(instance: *runtime.Instance) void {
         .generation = runtime.SlabAllocator.generationOf(instance),
         .allocator = instance.ctx.allocator,
     };
-    queueGlobalTask(instance, loop, .{ .callback = StartFailure.run, .context = task, .drop = StartFailure.drop });
+    queueGlobalTask(instance, loop, .{ .callback = StartFailure.run, .context = task, .drop = StartFailure.drop, .source = .dom_manipulation });
 }
 
 /// HTML "queue a global task" given `instance`'s relevant global, on `loop`

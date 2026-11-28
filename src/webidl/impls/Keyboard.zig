@@ -279,7 +279,10 @@ fn enqueue(keyboard: *runtime.Instance, kind: Kind, capability: ?engine.PromiseC
         .codes = codes,
     };
     const loop = keyboard.ctx.getOptionalEventLoop() orelse return Step.run(step);
-    loop.queueTask(.{ .callback = Step.run, .context = step, .drop = Step.drop });
+    // Keyboard Lock enqueues lock() and unlock() to its keyboard lock task queue, a parallel queue,
+    // and names no task source (WICG keyboard-lock 2.2.1-2.2.2, read 2026-11-27); HTML 8.1.7.5
+    // picks a generic one.
+    loop.queueTask(.{ .callback = Step.run, .context = step, .drop = Step.drop, .source = .dom_manipulation });
 }
 
 fn rejectWith(capability: *engine.PromiseCapability, realm: runtime.Context, name: []const u8, message: []const u8) void {

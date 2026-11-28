@@ -3340,7 +3340,7 @@ const InvokeIdleCallbacks = struct {
             self.allocator.destroy(self);
             return;
         };
-        loop.queueTask(.{ .callback = &run, .context = self, .drop = &drop });
+        loop.queueTask(.{ .callback = &run, .context = self, .drop = &drop, .source = .idle_task });
     }
 
     fn drop(context: ?*anyopaque) void {
@@ -3469,7 +3469,7 @@ const IdleTimeout = struct {
         self.id = 0;
         if (!self.realm.hasEngine()) return self.allocator.destroy(self);
         const loop = self.realm.getOptionalEventLoop() orelse return self.allocator.destroy(self);
-        loop.queueTask(.{ .callback = &run, .context = self, .drop = &drop });
+        loop.queueTask(.{ .callback = &run, .context = self, .drop = &drop, .source = .idle_task });
     }
 
     fn drop(context: ?*anyopaque) void {
@@ -3658,7 +3658,7 @@ fn queueDefinitelyClose(window: *runtime.Instance) void {
     task.* = .{ .window = window, .generation = runtime.SlabAllocator.generationOf(window), .allocator = window.ctx.allocator };
     if (window.ctx.getOptionalEventLoop()) |loop| {
         // The loop's end drops it (CloseTask.drop) if it never runs.
-        loop.queueTask(.{ .callback = CloseTask.run, .context = task, .drop = CloseTask.drop });
+        loop.queueTask(.{ .callback = CloseTask.run, .context = task, .drop = CloseTask.drop, .source = .dom_manipulation });
         return;
     }
     // A realm with no event loop (an engine test's): its timer, as before.

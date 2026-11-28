@@ -194,7 +194,7 @@ pub fn call_databases(instance: *runtime.Instance) anyerror!runtime.JSValue {
     const task = try realm.allocator.create(DatabasesTask);
     errdefer realm.allocator.destroy(task);
     task.* = .{ .realm = realm, .capability = capability, .snapshot = snapshot };
-    _ = dom.indexeddb.queueDatabaseTask(realm, .{ .callback = DatabasesTask.run, .context = task, .drop = DatabasesTask.drop }) catch {
+    _ = dom.indexeddb.queueDatabaseTask(realm, .{ .callback = DatabasesTask.run, .context = task, .drop = DatabasesTask.drop, .source = .database_access }) catch {
         // Without a queue, reject the returned promise; never run the
         // database-access task synchronously or leave its promise pending.
         const reason = try engine.createDOMException(realm, "UnknownError", "The database task could not be queued");
@@ -424,7 +424,7 @@ const ConnectionTask = struct {
         // Give the queue ownership first, and never touch self on success:
         // drop may already have destroyed it.
         self.queued = true;
-        _ = dom.indexeddb.queueDatabaseTask(self.realm, .{ .callback = run, .context = self, .drop = drop }) catch |err| {
+        _ = dom.indexeddb.queueDatabaseTask(self.realm, .{ .callback = run, .context = self, .drop = drop, .source = .database_access }) catch |err| {
             // A queue error never calls run/drop, so self is still ours.
             self.queued = false;
             return err;
