@@ -114,6 +114,21 @@ pub fn startObservingFor(document: *runtime.Instance, element: *runtime.Instance
     return true;
 }
 
+/// "Stop intersection-observing a lazy loading element" `element`: unobserve
+/// it in `document`'s observer (nothing when it is not observed).
+pub fn stopObserving(document: *runtime.Instance, element: *runtime.Instance) void {
+    const targets = targetsOf(document, false) orelse return;
+    var index: usize = 0;
+    while (index < targets.items.len) {
+        const target = targets.items[index];
+        if (target.element.isLive() and target.element.instance == element) {
+            _ = targets.orderedRemove(index);
+            continue;
+        }
+        index += 1;
+    }
+}
+
 /// HTML 2.5.7 "will lazy load element steps" for `element`: 1. false when
 /// scripting is disabled for it (its node document has no browsing context,
 /// or scripting is off there); 2. true when its lazy loading attribute is in
