@@ -1015,19 +1015,23 @@ fn traceUnwrapped(data: ?*anyopaque, raw_registry: ?*anyopaque, visitor: ?*anyop
 /// Register `owner` as holding TracedHold values while it has no wrapper yet
 /// (lane rc9). No-op if `owner` already has a wrapper in its own realm or any
 /// isolated world. Removed on first wrap (`set`/`setNode`) or unwrapped
-/// teardown (`forgetUnwrappedTracedOwner`).
-pub fn noteUnwrappedTracedOwner(owner: *runtime.Instance) void {
+/// teardown (`forgetUnwrappedTracedOwner`). error.OutOfMemory when it could
+/// not be recorded - in the map, or with the agent whose collections trace
+/// it (`register`): nothing would trace `owner`'s holds, and the next full
+/// collection would empty them (lane rc10; it was swallowed).
+pub fn noteUnwrappedTracedOwner(owner: *runtime.Instance) error{OutOfMemory}!void {
     const cache = cacheOf(owner) orelse return;
     if (cache.get(owner) != null) return;
     const protocol_worlds = @import("protocol_worlds.zig");
     if (protocol_worlds.realmMayHaveWorlds(owner.ctx) and protocol_worlds.hasWrapperInOtherWorld(owner)) return;
     if (!cache.registered) {
         if (v8.v8_Isolate_GetCurrent()) |isolate| cache.register(isolate);
+        if (!cache.registered) return error.OutOfMemory;
     }
     cache.pruneDeadUnwrappedTracedOwners();
     if (cache.walks == 0) cache.unwrapped_guard.beforeInsert(&cache.unwrapped_traced_owners);
     const generation = runtime.SlabAllocator.generationOf(owner);
-    cache.unwrapped_traced_owners.put(cache.allocator, owner, generation) catch {};
+    try cache.unwrapped_traced_owners.put(cache.allocator, owner, generation);
 }
 
 /// Remove any pending unwrapped-owner trace registration for `owner`.
