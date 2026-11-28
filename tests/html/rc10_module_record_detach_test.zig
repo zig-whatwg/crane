@@ -119,6 +119,29 @@ fn reachedModuleLives() !void {
     }
 }
 
+/// The page navigates (a new document, a new realm): the old realm ENDS - a
+/// top-level page is no realm's child, so nothing detaches it - and its
+/// module script's scope names its document, which keeps the document's
+/// module map, which kept the record strongly: a cycle through a root.
+fn navigationCycle(browser: *browser_mod.Browser) !void {
+    const page = browser.current_context orelse return error.NoPage;
+    try page.loadHTML("<!doctype html><body><script type=module>const d = document; window.moduleRan = d !== null; export {};</script></body>", .{ .base_url = "about:blank" });
+    _ = try browser.runEventLoopBlocking(20);
+    try expectTrue(browser, "window.moduleRan === true");
+    try collect(browser);
+}
+
+fn navigatedPagesEnd() !void {
+    const browser = try makeBrowser();
+    defer browser.deinit();
+    try navigationCycle(browser);
+    try navigationCycle(browser);
+    const before = engine.heapStatistics(browser.getAgent().?).realm_count;
+    for (0..4) |_| try navigationCycle(browser);
+    const after = engine.heapStatistics(browser.getAgent().?).realm_count;
+    try std.testing.expectEqual(before, after);
+}
+
 fn onThread(comptime body: fn () anyerror!void) !void {
     const Run = struct {
         fn run(result: *anyerror!void) void {
@@ -137,4 +160,8 @@ test "a removed frame's module scripts let its realm go" {
 
 test "a removed frame's module that the page still reaches keeps its record and its import.meta" {
     try onThread(reachedModuleLives);
+}
+
+test "a navigated-away page's module scripts let its ended realm go" {
+    try onThread(navigatedPagesEnd);
 }
