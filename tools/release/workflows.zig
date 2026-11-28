@@ -8,10 +8,21 @@
 //! every .github/workflows/*.yml and fails on a workflow that names the
 //! self-hosted runner and has any trigger but those two.
 //!
-//! The workflow files are YAML, read here only as far as the rule needs:
+//! The second rule: a job on the self-hosted runner shares server1 with the
+//! pool's builds and its timed windows (WPT A/Bs, cost pairs), so its FIRST
+//! step takes a pool build slot - the same host state crane-remote.sh's jobs
+//! claim (~/crane-slots, the FIFO tickets in ~/crane-slotq, no slot while
+//! ~/crane-pool-closed says a window holds the host) - before anything else
+//! touches server1, and an `if: always()` step gives it back (main's ruling,
+//! 2026-11-28: "a full zig build test on server1 during a lane's A/B or
+//! timing window would perturb it"). That step's id is `pool-slot`, and the
+//! release reads its `lease` output.
+//!
+//! The workflow files are YAML, read here only as far as the rules need:
 //! the top-level `on:` key's triggers (a scalar, a flow list `[a, b]`, or a
-//! block of `trigger:` keys / `- trigger` items) and whether any line names
-//! the runner (`self-hosted`, or the runner's own label). std only.
+//! block of `trigger:` keys / `- trigger` items), whether any line names
+//! the runner (`self-hosted`, or the runner's own label), and per job its
+//! steps' `id:` and `if:` keys. std only.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -23,6 +34,21 @@ pub const runner_label = "crane-server1";
 /// The triggers a self-hosted workflow may have.
 pub const allowed_triggers = [_][]const u8{ "push", "workflow_dispatch" };
 
+/// The id of the step that takes the pool build slot, and the output the
+/// release step reads.
+pub const pool_slot_step = "pool-slot";
+pub const pool_slot_lease = "steps." ++ pool_slot_step ++ ".outputs.lease";
+
+pub const Job = struct {
+    name: []const u8,
+    /// A line of the job names the self-hosted runner.
+    self_hosted: bool = false,
+    /// The `id:` of the job's first step.
+    first_step_id: ?[]const u8 = null,
+    /// A step runs `if: always()` and reads the slot's lease.
+    releases_slot: bool = false,
+};
+
 pub const Workflow = struct {
     /// The top-level `on:` triggers, in the file's order.
     triggers: []const []const u8,
@@ -30,7 +56,33 @@ pub const Workflow = struct {
     self_hosted: bool,
     /// `push:` names a branch filter that is exactly `main`.
     push_main_only: bool,
+    /// The top-level `jobs:`, in the file's order.
+    jobs: []const Job = &.{},
 };
+
+fn namesRunner(line: []const u8) bool {
+    return std.mem.indexOf(u8, line, "self-hosted") != null or std.mem.indexOf(u8, line, runner_label) != null;
+}
+
+/// `key: value` at the start of `body`: the key and the trimmed value.
+fn keyValue(body: []const u8) ?struct { key: []const u8, value: []const u8 } {
+    const colon = std.mem.indexOfScalar(u8, body, ':') orelse return null;
+    return .{ .key = unquote(body[0..colon]), .value = unquote(body[colon + 1 ..]) };
+}
+
+/// One step being read: what the rules need of it.
+const Step = struct {
+    index: usize,
+    id: ?[]const u8 = null,
+    if_always: bool = false,
+    reads_lease: bool = false,
+};
+
+fn endStep(job: *Job, step: ?Step) void {
+    const st = step orelse return;
+    if (st.index == 0) job.first_step_id = st.id;
+    if (st.if_always and st.reads_lease) job.releases_slot = true;
+}
 
 fn indentOf(line: []const u8) usize {
     var n: usize = 0;
@@ -66,13 +118,73 @@ pub fn read(arena: Allocator, text: []const u8) !Workflow {
     var push_indent: usize = 0;
     var in_branches = false;
     var branches: std.ArrayList([]const u8) = .empty;
+    // Inside the top-level `jobs:` block: the jobs' indent, the current
+    // job's keys' indent, its `steps:` items' indent and the step being read.
+    var jobs: std.ArrayList(Job) = .empty;
+    var in_jobs = false;
+    var job_indent: ?usize = null;
+    var job_key_indent: ?usize = null;
+    var in_steps = false;
+    var step_indent: ?usize = null;
+    var step: ?Step = null;
+    var steps_seen: usize = 0;
     while (lines.next()) |raw| {
         const line = stripComment(raw);
-        if (std.mem.indexOf(u8, line, "self-hosted") != null or std.mem.indexOf(u8, line, runner_label) != null) self_hosted = true;
+        if (namesRunner(line)) self_hosted = true;
         if (std.mem.trim(u8, line, " ").len == 0) continue;
         const indent = indentOf(line);
         const body = line[indent..];
+        if (in_jobs and indent > 0) {
+            if (job_indent == null) job_indent = indent;
+            if (indent == job_indent.?) {
+                if (jobs.items.len > 0) endStep(&jobs.items[jobs.items.len - 1], step);
+                step = null;
+                const kv = keyValue(body) orelse continue;
+                try jobs.append(arena, .{ .name = kv.key });
+                job_key_indent = null;
+                in_steps = false;
+                step_indent = null;
+                steps_seen = 0;
+                continue;
+            }
+            if (indent < job_indent.? or jobs.items.len == 0) continue;
+            const job = &jobs.items[jobs.items.len - 1];
+            if (namesRunner(line)) job.self_hosted = true;
+            if (job_key_indent == null) job_key_indent = indent;
+            if (indent == job_key_indent.?) {
+                endStep(job, step);
+                step = null;
+                in_steps = std.mem.startsWith(u8, body, "steps:");
+                step_indent = null;
+                continue;
+            }
+            if (!in_steps) continue;
+            if (step_indent == null and std.mem.startsWith(u8, body, "- ")) step_indent = indent;
+            const item_indent = step_indent orelse continue;
+            // A step's keys: on its `- ` line, or two deeper. Anything deeper
+            // is a key's value (a `run: |` script), not the step's own key.
+            var key_body: ?[]const u8 = null;
+            if (indent == item_indent and std.mem.startsWith(u8, body, "- ")) {
+                endStep(job, step);
+                step = .{ .index = steps_seen };
+                steps_seen += 1;
+                key_body = body[2..];
+            } else if (indent == item_indent + 2) key_body = body;
+            if (step) |*st| {
+                if (std.mem.indexOf(u8, body, pool_slot_lease) != null) st.reads_lease = true;
+                if (key_body) |kb| if (keyValue(kb)) |kv| {
+                    if (std.mem.eql(u8, kv.key, "id")) st.id = kv.value;
+                    if (std.mem.eql(u8, kv.key, "if") and std.mem.indexOf(u8, kv.value, "always()") != null) st.if_always = true;
+                };
+            }
+            continue;
+        }
         if (indent == 0) {
+            if (in_jobs and jobs.items.len > 0) endStep(&jobs.items[jobs.items.len - 1], step);
+            step = null;
+            in_jobs = std.mem.startsWith(u8, body, "jobs:");
+            job_indent = null;
+            if (in_jobs) continue;
             in_on = false;
             in_push = false;
             in_branches = false;
@@ -121,8 +233,9 @@ pub fn read(arena: Allocator, text: []const u8) !Workflow {
             } else in_branches = false;
         }
     }
+    if (in_jobs and jobs.items.len > 0) endStep(&jobs.items[jobs.items.len - 1], step);
     push_main_only = branches.items.len == 1 and std.mem.eql(u8, branches.items[0], "main");
-    return .{ .triggers = try triggers.toOwnedSlice(arena), .self_hosted = self_hosted, .push_main_only = push_main_only };
+    return .{ .triggers = try triggers.toOwnedSlice(arena), .self_hosted = self_hosted, .push_main_only = push_main_only, .jobs = try jobs.toOwnedSlice(arena) };
 }
 
 /// Each problem with `w` (named `name`), written to `out`; their number.
@@ -141,6 +254,25 @@ pub fn check(w: Workflow, name: []const u8, out: *std.Io.Writer) std.Io.Writer.E
         try out.print("lint-workflows: {s}: runs on the self-hosted runner and triggers on push without `branches: [main]`\n", .{name});
         problems += 1;
     };
+    return problems;
+}
+
+/// Each job on the self-hosted runner that does not take a pool build slot
+/// first, or never gives it back, written to `out`; their number.
+pub fn checkPoolSlot(w: Workflow, name: []const u8, out: *std.Io.Writer) std.Io.Writer.Error!usize {
+    var problems: usize = 0;
+    for (w.jobs) |job| {
+        if (!job.self_hosted) continue;
+        const first_takes_slot = if (job.first_step_id) |id| std.mem.eql(u8, id, pool_slot_step) else false;
+        if (!first_takes_slot) {
+            try out.print("lint-workflows: {s}: job `{s}` runs on the self-hosted runner and its first step is not `id: {s}`: it takes a pool build slot before anything else touches server1, as a crane-remote job does, so it never runs beside a timed window\n", .{ name, job.name, pool_slot_step });
+            problems += 1;
+        }
+        if (!job.releases_slot) {
+            try out.print("lint-workflows: {s}: job `{s}` runs on the self-hosted runner and no `if: always()` step gives its build slot back (`${{{{ {s} }}}}`)\n", .{ name, job.name, pool_slot_lease });
+            problems += 1;
+        }
+    }
     return problems;
 }
 
@@ -168,12 +300,14 @@ pub fn main(init: std.process.Init) !u8 {
         const w = try read(arena, text);
         files += 1;
         if (w.self_hosted) self_hosted += 1;
-        problems += try check(w, try std.fmt.allocPrint(arena, "{s}/{s}", .{ dir_path, entry.name }), out);
+        const path = try std.fmt.allocPrint(arena, "{s}/{s}", .{ dir_path, entry.name });
+        problems += try check(w, path, out);
+        problems += try checkPoolSlot(w, path, out);
     }
     if (problems != 0) {
         try out.print("lint-workflows: FAIL ({d} problem{s})\n", .{ problems, if (problems == 1) "" else "s" });
         return 1;
     }
-    try out.print("lint-workflows: {d} workflows, {d} on the self-hosted runner, each started only by a push to main or by hand.\n", .{ files, self_hosted });
+    try out.print("lint-workflows: {d} workflows, {d} on the self-hosted runner, each started only by a push to main or by hand, each job there taking a pool build slot first.\n", .{ files, self_hosted });
     return 0;
 }

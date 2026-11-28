@@ -27,8 +27,72 @@ jobs:
   test:
     name: Test on server1 (Linux x86_64)
     runs-on: [self-hosted, Linux, X64, crane-server1]
-    timeout-minutes: 300
+    # The build itself takes about an hour cold. The rest is the wait for a
+    # pool build slot while a timed window holds server1.
+    timeout-minutes: 720
     steps:
+      # FIRST, before the checkout's disk and network I/O: a pool build slot,
+      # the same host state a crane-remote.sh job claims. That means one of
+      # ~/crane-slots/1..$(cat ~/crane-max-jobs), FIFO behind the tickets in
+      # ~/crane-slotq, and none while ~/crane-pool-closed says a timed window
+      # (a WPT A/B, a cost pair) holds the host. A window's drain then waits
+      # for this job like any build (main's ruling, 2026-11-28: "a full zig
+      # build test on server1 during a lane's A/B or timing window would
+      # perturb it"). The slot's holder is a lease process that lives for the
+      # job: the runner ends the job's leftover processes when the job ends,
+      # so a slot is never held by a dead job (the next claimant reclaims a
+      # dead holder's slot). `zig build lint-workflows` requires this step
+      # first and the always() release below.
+      - name: Take a server1 build slot (waits out timed windows)
+        id: pool-slot
+        shell: bash
+        run: |
+          set -euo pipefail
+          now() { TZ=America/New_York date '+%-I:%M %p ET'; }
+          name="ci-${GITHUB_RUN_ID}"
+          max=$(cat ~/crane-max-jobs 2>/dev/null || true); case "$max" in ''|*[!0-9]*) max=5;; esac
+          mkdir -p ~/crane-slots ~/crane-slotq
+          setsid sleep 43200 < /dev/null > /dev/null 2>&1 &
+          lease=$!
+          t0=$(date +%s); ticket="$t0.$lease"
+          : > ~/crane-slotq/"$ticket"
+          slot=""; said=""
+          while [ -z "$slot" ]; do
+            free=0
+            for i in $(seq 1 "$max"); do
+              h=~/crane-slots/"$i"/holder
+              if [ -f "$h" ]; then
+                hp=$(awk '{print $1}' "$h" 2>/dev/null)
+                case "$hp" in ''|*[!0-9]*) ;; *) kill -0 "$hp" 2>/dev/null || rm -rf ~/crane-slots/"$i" ;; esac
+              fi
+              [ -d ~/crane-slots/"$i" ] || free=$((free + 1))
+            done
+            ahead=0
+            for t in $(ls ~/crane-slotq 2>/dev/null | sort -t. -k1,1n -k2,2n); do
+              [ "$t" = "$ticket" ] && break
+              tp=${t#*.}
+              case "$tp" in ''|*[!0-9]*) rm -f ~/crane-slotq/"$t"; continue ;; esac
+              kill -0 "$tp" 2>/dev/null || { rm -f ~/crane-slotq/"$t"; continue; }
+              ahead=$((ahead + 1))
+            done
+            if [ ! -e ~/crane-pool-closed ] && [ "$ahead" -lt "$free" ]; then
+              for i in $(seq 1 "$max"); do
+                if mkdir ~/crane-slots/"$i" 2>/dev/null; then slot=$i; echo "$lease $name $(date)" > ~/crane-slots/"$i"/holder; break; fi
+              done
+            fi
+            if [ -z "$slot" ]; then
+              if [ -e ~/crane-pool-closed ]; then why="server1 is closed for a timed window: $(head -1 ~/crane-pool-closed)"; else why="$((max - free)) of $max build slots busy, $ahead waiting ahead"; fi
+              [ "$why" = "$said" ] || { echo "[$(now)] waiting for a server1 build slot - $why"; said=$why; }
+              sleep 10
+            fi
+          done
+          rm -f ~/crane-slotq/"$ticket"
+          echo "$(date '+%F %T') slot mirror=$name slot=$slot waited=$(( $(date +%s) - t0 ))s" >> ~/crane-waits.log 2>/dev/null || true
+          echo "[$(now)] holds server1 build slot $slot (lease pid $lease), waited $(( $(date +%s) - t0 )) s"
+          echo "slot=$slot" >> "$GITHUB_OUTPUT"
+          echo "lease=$lease" >> "$GITHUB_OUTPUT"
+          echo "t1=$(date +%s)" >> "$GITHUB_OUTPUT"
+
       - name: Checkout (with the WPT submodule)
         uses: actions/checkout@v4
         with:
@@ -84,3 +148,20 @@ jobs:
           zig build release-tool -j2 --cache-dir "$CRANE_CI_CACHE" --prefix "$RUNNER_TEMP/release-tool"
           git archive --format=tar.gz --prefix=crane/ HEAD > "$RUNNER_TEMP/crane-src.tar.gz"
           CRANE_RELEASE_ZIG="$HOME/crane-bin/zig" "$RUNNER_TEMP/release-tool/bin/crane_release" package-check --source="$RUNNER_TEMP/crane-src.tar.gz" --engine="$CRANE_V8_DIR"
+
+      # However the job ended (a failed step, a cancel): the slot back, only
+      # while it is still this job's, and the lease ended.
+      - name: Give the server1 build slot back
+        if: always()
+        shell: bash
+        env:
+          SLOT: ${{ steps.pool-slot.outputs.slot }}
+          LEASE: ${{ steps.pool-slot.outputs.lease }}
+          T1: ${{ steps.pool-slot.outputs.t1 }}
+        run: |
+          if [ -n "$SLOT" ] && [ -n "$LEASE" ] && [ "$(awk '{print $1}' ~/crane-slots/"$SLOT"/holder 2>/dev/null)" = "$LEASE" ]; then
+            rm -rf ~/crane-slots/"$SLOT"
+            echo "$(date '+%F %T') slot-release mirror=ci-${GITHUB_RUN_ID} slot=$SLOT held=$(( $(date +%s) - ${T1:-$(date +%s)} ))s" >> ~/crane-waits.log 2>/dev/null || true
+            echo "gave back server1 build slot $SLOT"
+          fi
+          [ -z "$LEASE" ] || kill "$LEASE" 2>/dev/null || true
