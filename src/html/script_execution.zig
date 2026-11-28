@@ -2556,21 +2556,44 @@ fn dynamicImportSteps(data: ?*anyopaque) void {
     const graph = module_script.fetchImportedModuleScriptGraph(&env, task.url, task.module_type) orelse
         return finishImportWithTypeError(realm, task.request, "Failed to fetch dynamically imported module");
 
-    // A graph that could not be loaded or linked rejects with its error to
-    // rethrow; else the engine continues with its record.
-    if (graph.error_to_rethrow) |reason| return finishImport(task.request, .{ .failure = reason.value });
+    finishImportWithGraph(realm, task.request, graph);
+}
+
+/// FinishLoadingImportedModule for an import() whose graph loaded: a graph
+/// that could not be loaded or linked rejects with its error to rethrow;
+/// else the engine continues with its record (ContinueDynamicImport: link,
+/// evaluate, settle).
+///
+/// Around it, Long Animation Frames "record module script execution start
+/// time" given the graph - the module script import() runs - FOLLOWING THE
+/// SINGLE SHIPPER (golden rule 2; the integrator's ruling, 4:55 PM ET
+/// 2026-11-28): LoAF hooks only HTML "run a module script", and an import()
+/// evaluates its module from a promise job, but Chrome runs the loaded
+/// graph as a module script (third_party/blink/renderer/core/script/
+/// dynamic_module_resolver.cc at Chromium 0fcbac3e6eb0,
+/// DynamicImportTreeClient::NotifyModuleTreeLoadFinished step 9, "set
+/// promise to the result of running a module script given result and
+/// true"), whose ModuleScript::RunScriptOnScriptStateAndReturnValueWith
+/// ImportPhase opens probe::EvaluateScriptBlock - the module-script entry
+/// AnimationFrameTimingMonitor records (core/script/module_script.cc) -
+/// before V8ScriptRunner::EvaluateModule rethrows a graph's error (BSD-3;
+/// read, not copied). So the entry is opened for an error to rethrow too,
+/// and `leave` ends it on every path: the evaluation completed, threw or
+/// rejected.
+fn finishImportWithGraph(realm: runtime.Context, request: *engine.ImportRequest, graph: *module_script.ModuleScript) void {
+    const timing = dom.script_timing.recordModuleScriptExecutionStartTime(realm, graph.base_url);
+    defer dom.script_timing.leave(timing);
+    if (graph.error_to_rethrow) |reason| return finishImport(request, .{ .failure = reason.value });
     const record = graph.record orelse
-        return finishImportWithTypeError(realm, task.request, "Failed to load dynamically imported module");
-    finishImport(task.request, .{ .module = record });
+        return finishImportWithTypeError(realm, request, "Failed to load dynamically imported module");
+    finishImport(request, .{ .module = record });
 }
 
 fn dynamicModuleGraphDone(data: *anyopaque, result: ?*module_script.ModuleScript) void {
     const task: *DynamicImportTask = @ptrCast(@alignCast(data));
     defer task.destroy();
     const graph = result orelse return finishImportWithTypeError(task.realm, task.request, "Failed to fetch dynamically imported module");
-    if (graph.error_to_rethrow) |reason| return finishImport(task.request, .{ .failure = reason.value });
-    const record = graph.record orelse return finishImportWithTypeError(task.realm, task.request, "Failed to load dynamically imported module");
-    finishImport(task.request, .{ .module = record });
+    finishImportWithGraph(task.realm, task.request, graph);
 }
 
 fn dynamicModuleGraphGone(data: *anyopaque) void {

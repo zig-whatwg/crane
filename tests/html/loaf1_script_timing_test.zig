@@ -471,6 +471,46 @@ test "toJSON(): performance.toJSON() leaves out eventCounts and onresourcetiming
     , "neither");
 }
 
+test "a dynamically imported module that runs long is a module-script entry, its source URL the module's, \"data:\" for a data: URL (Chrome's model)" {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try loadPage(browser, "");
+    const document = try platformObject(browser, "document");
+    const before = dom.frame_timing.completedFrames(document).len;
+
+    // import() runs the loaded module as a module script, as Blink does
+    // (DynamicImportTreeClient::NotifyModuleTreeLoadFinished step 9,
+    // ModuleScript's probe::EvaluateScriptBlock): "record module script
+    // execution start time" given it, its source URL the module's base URL
+    // - a data: URL exposed as "data:" ("set source url for script block").
+    try run(browser, "import('data:text/javascript,busy(60);done=true;');");
+    const script = try onlyScript(document, before, .module_script);
+    try testing.expectEqualStrings("data:", script.attribution.source_url);
+    try testing.expect(spanMs(script) >= 59);
+}
+
+test "a dynamically imported module that throws is still an entry, and its frame ends with nothing on the style and layout stack" {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try loadPage(browser, "");
+    const document = try platformObject(browser, "document");
+    const before = dom.frame_timing.completedFrames(document).len;
+
+    // The evaluation throws, so import() rejects; the entry it opened ends
+    // all the same (queue a long animation frame entry asserts the stack
+    // is empty).
+    try run(browser,
+        \\window.caught = false;
+        \\import('data:text/javascript,busy(60);throw new Error("module threw");').catch(() => { caught = true; done = true; });
+    );
+    try testing.expect(try truthy(browser, "caught"));
+    const script = try onlyScript(document, before, .module_script);
+    try testing.expect(spanMs(script) >= 59);
+    var turns: usize = 0;
+    while (dom.frame_timing.hasActiveFrameTimingInfo(document) and turns < 50) : (turns += 1) try loop_settle.settle(browser);
+    try testing.expect(!dom.frame_timing.hasActiveFrameTimingInfo(document));
+}
+
 test "a script of exactly 5 ms is listed (finish the pending script step 9: equal or greater than)" {
     try testing.expect(!dom.script_timing.isListedScript(5 * std.time.ns_per_ms - 1));
     try testing.expect(dom.script_timing.isListedScript(5 * std.time.ns_per_ms));
