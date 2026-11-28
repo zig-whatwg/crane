@@ -387,7 +387,7 @@ pub const EventLoop = struct {
             const task = self.tasks.items[at];
             const named = task.document orelse continue;
             if (named != document or task.document_generation != generation) continue;
-            self.tasks.items[at] = .{ .callback = discardedTask, .context = null };
+            self.tasks.items[at] = .{ .callback = discardedTask, .context = null, .source = task.source };
             if (task.drop) |drop| drop(task.context);
         }
     }
@@ -1595,7 +1595,7 @@ test "an idle period starts only with no task queued, for each window that asked
     try testing.expect(loop.hasPendingWork());
 
     // A runnable task: the loop is not idle.
-    try loop.tasks.append(testing.allocator, .{ .callback = &noop, .context = null });
+    try loop.tasks.append(testing.allocator, .{ .callback = &noop, .context = null, .source = .internal });
     try testing.expect(!loop.startIdlePeriod(1_000 * std.time.ns_per_ms));
     try testing.expectEqual(@as(usize, 0), a.starts);
     _ = loop.tasks.orderedRemove(0);
@@ -1673,7 +1673,7 @@ test "work a frame long keeps idle periods away for a frame" {
 }
 
 test "a task with no document is runnable" {
-    try testing.expectEqual(dom.document_activity.Activity.fully_active, EventLoop.classifyTask(.{ .callback = &noop, .context = null }));
+    try testing.expectEqual(dom.document_activity.Activity.fully_active, EventLoop.classifyTask(.{ .callback = &noop, .context = null, .source = .internal }));
 }
 
 /// What a test task carries: whether it ran or was dropped.
@@ -1699,7 +1699,7 @@ test "a task the queue cannot take is dropped, not leaked" {
     var tally: Tally = .{};
     // The next allocation - the queue's growth - fails.
     failing.fail_index = failing.alloc_index;
-    loop.eventLoop().queueTask(.{ .callback = &Tally.run, .context = &tally, .drop = &Tally.drop });
+    loop.eventLoop().queueTask(.{ .callback = &Tally.run, .context = &tally, .drop = &Tally.drop, .source = .internal });
     try testing.expectEqual(@as(usize, 0), loop.tasks.items.len);
     try testing.expectEqual(@as(u32, 1), tally.dropped);
     try testing.expectEqual(@as(u32, 0), tally.ran);
@@ -1740,7 +1740,7 @@ const Ordered = struct {
     }
 
     fn task(self: *Ordered, document: ?*TestDocument) Task {
-        return .{ .callback = &run, .context = self, .drop = &drop, .document = document, .document_generation = 0 };
+        return .{ .callback = &run, .context = self, .drop = &drop, .document = document, .document_generation = 0, .source = .internal };
     }
 };
 
@@ -1919,7 +1919,7 @@ test "a drain of a burst runs every task in order, and each one queued meanwhile
             if (self.index != state.next) state.in_order = false;
             state.next = (self.index + 1) % n;
             state.ran += 1;
-            if (state.requeue) state.loop.eventLoop().queueTask(.{ .callback = &task, .context = self });
+            if (state.requeue) state.loop.eventLoop().queueTask(.{ .callback = &task, .context = self, .source = .internal });
         }
     };
     var state: Run = .{ .loop = &loop };
@@ -1927,7 +1927,7 @@ test "a drain of a burst runs every task in order, and each one queued meanwhile
     defer testing.allocator.free(slots);
     for (slots, 0..) |*slot, index| {
         slot.* = .{ .run = &state, .index = index };
-        loop.eventLoop().queueTask(.{ .callback = &Slot.task, .context = slot });
+        loop.eventLoop().queueTask(.{ .callback = &Slot.task, .context = slot, .source = .internal });
     }
     try testing.expect(loop.drainTasks(TestDocument.classify, noCheckpoint));
     try testing.expectEqual(@as(usize, n), state.ran);
@@ -2096,7 +2096,7 @@ test "a document resumed by a task of the drain waits for the next drain" {
     };
     var restore: Restore = .{ .loop = &loop, .document = &cached, .log = &log };
     var b: Ordered = .{ .log = &log, .name = 'b' };
-    queueAll(&loop, &.{ .{ .callback = &Restore.run, .context = &restore }, b.task(null) });
+    queueAll(&loop, &.{ .{ .callback = &Restore.run, .context = &restore, .source = .internal }, b.task(null) });
     _ = loop.drainTasks(TestDocument.classify, noCheckpoint);
     try testing.expectEqualStrings("rb", log.items);
     // Still in its group until the next drain begins: work, though.
@@ -2187,7 +2187,7 @@ const Poster = struct {
 
     fn run(self: *Poster) void {
         defer self.sink.release();
-        _ = self.sink.post(.{ .run = &Tally.run, .drop = &Tally.drop, .data = self.tally });
+        _ = self.sink.post(.{ .run = &Tally.run, .drop = &Tally.drop, .data = self.tally, .source = .internal });
     }
 };
 
@@ -2220,7 +2220,7 @@ test "a loop that owns a running worker is not idle, and its end drops what was 
         sink.removeSource();
         try testing.expect(!loop.hasPendingWork());
         // Posted in the loop's last turn: never taken.
-        try testing.expect(sink.post(.{ .run = &Tally.run, .drop = &Tally.drop, .data = &tally }));
+        try testing.expect(sink.post(.{ .run = &Tally.run, .drop = &Tally.drop, .data = &tally, .source = .internal }));
     }
     try testing.expectEqual(@as(u32, 1), tally.dropped);
     try testing.expectEqual(@as(u32, 0), tally.ran);
@@ -2308,7 +2308,7 @@ test "the deferred teardown runs between tasks: slices while nothing waits, one 
     var big: QueuedTree = .{ .nodes = DeferredTeardown.loop_low_water + 10 * DeferredTeardown.slice_budget };
     try big.queue(&q, &instance);
     try testing.expect(loop.hasPendingWork());
-    try loop.tasks.append(testing.allocator, .{ .callback = &noop, .context = null });
+    try loop.tasks.append(testing.allocator, .{ .callback = &noop, .context = null, .source = .internal });
     try testing.expect(loop.runDeferredTeardown());
     try testing.expect(q.pendingNodes() <= DeferredTeardown.loop_low_water);
     try testing.expect(q.pendingNodes() > DeferredTeardown.loop_low_water - DeferredTeardown.slice_budget);
