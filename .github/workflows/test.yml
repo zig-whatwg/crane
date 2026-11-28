@@ -89,6 +89,9 @@ jobs:
           rm -f ~/crane-slotq/"$ticket"
           echo "$(date '+%F %T') slot mirror=$name slot=$slot waited=$(( $(date +%s) - t0 ))s" >> ~/crane-waits.log 2>/dev/null || true
           echo "[$(now)] holds server1 build slot $slot (lease pid $lease), waited $(( $(date +%s) - t0 )) s"
+          # The later steps run inside this slot: crane_release (the package
+          # check) takes no second one (tools/release/pool_slot.zig).
+          echo "CRANE_POOL_SLOT=$slot" >> "$GITHUB_ENV"
           echo "slot=$slot" >> "$GITHUB_OUTPUT"
           echo "lease=$lease" >> "$GITHUB_OUTPUT"
           echo "t1=$(date +%s)" >> "$GITHUB_OUTPUT"
