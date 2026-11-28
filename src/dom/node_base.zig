@@ -345,7 +345,11 @@ pub const NodeBase = extern struct {
         /// headingreset attribute (dom.heading_offsets; sticky): until it
         /// has, :heading skips HTML's computed heading offset walk.
         heading_offsets_seen: bool = false,
-        _unused: u7 = 0,
+        /// Whether the document ever recorded a <use> element's shadow tree
+        /// (dom.svg_use_shadow; sticky, carried on adopt): until it has, an
+        /// attribute or child change skips the use-tree invalidation check.
+        use_trees_seen: bool = false,
+        _unused: u6 = 0,
     };
 
     /// A Document's flags (`DocumentBits`), in this node's `element` byte.

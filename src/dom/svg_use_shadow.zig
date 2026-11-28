@@ -158,6 +158,7 @@ const RebuildTask = node_holds.ElementTask(RebuildPayload);
 /// DOM "children changed steps" (installed by SVGUseElement): `parent`'s
 /// children or a child's data changed.
 pub fn childrenChanged(parent: *NodeBase, change: mutation.ChildrenChange) void {
+    if (!seen(parent)) return;
     const state = stateFor(parent) orelse return;
     // A text change moves no id; an insertion or removal may.
     mutated(state, parent, change != .replaced_data);
@@ -167,9 +168,28 @@ pub fn childrenChanged(parent: *NodeBase, change: mutation.ChildrenChange) void 
 /// The no-op path is one walk to the node document's rare data, which is
 /// never made here.
 pub fn attributeChanged(element: *Instance, local_name: []const u8, namespace: ?[]const u8) void {
-    const node = instance_bridge.getNodeBase(element) orelse return;
+    const node = instance_bridge.getNodeBaseUnaudited(element) orelse return;
+    if (!seen(node)) return;
     const state = stateFor(node) orelse return;
     mutated(state, node, namespace == null and std.mem.eql(u8, local_name, "id"));
+}
+
+/// Whether `node`'s document ever recorded a use tree (its sticky
+/// DocumentBits bit): the whole cost of an attribute or child change in a
+/// document that never had one - the node's document link and one bit, as
+/// dom.heading_offsets gates its walk.
+inline fn seen(node: *NodeBase) bool {
+    const document = node.getNodeDocument() orelse return false;
+    if (document.node_type != NodeBase.DOCUMENT_NODE) return false;
+    return document.documentBits().use_trees_seen;
+}
+
+/// DOM "adopt" step 3 (dom.mutation): nodes moved from `old` to `new` may
+/// be <use> elements or referenced subtrees; `new` has seen use trees if
+/// `old` had.
+pub fn adopted(old: *NodeBase, new: *NodeBase) void {
+    if (old == new or old.node_type != NodeBase.DOCUMENT_NODE or new.node_type != NodeBase.DOCUMENT_NODE) return;
+    if (old.documentBits().use_trees_seen) new.documentBits().use_trees_seen = true;
 }
 
 /// The use-shadow state of `node`'s document, when it has a use element with
@@ -436,6 +456,12 @@ fn entryFor(state: *DocumentState, use: *Instance) ?*Entry {
 }
 
 fn recordEntry(state: *DocumentState, allocator: Allocator, use: *Instance, target: ?*Instance, id: []const u8) !void {
+    // From now on the document's mutations are checked (`seen`).
+    if (instance_bridge.getNodeBase(use)) |node| {
+        if (node.getNodeDocument()) |document| {
+            if (document.node_type == NodeBase.DOCUMENT_NODE) document.documentBits().use_trees_seen = true;
+        }
+    }
     const owned = try allocator.dupe(u8, id);
     errdefer allocator.free(owned);
     // Collected use elements go first.
