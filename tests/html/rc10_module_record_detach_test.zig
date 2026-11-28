@@ -119,11 +119,13 @@ fn reachedModuleLives() !void {
     }
 }
 
-/// The page navigates (a new document, a new realm): the old realm ENDS - a
-/// top-level page is no realm's child, so nothing detaches it - and its
-/// module script's scope names its document, which keeps the document's
-/// module map, which kept the record strongly: a cycle through a root.
+/// The host's page is replaced, as the WPT runner replaces it between files
+/// (Browser.navigateWithOptions: the old Context's deinit ENDS its realm - a
+/// top-level page is no realm's child, so nothing detaches it), and its
+/// module script's scope names its document: the document keeps its module
+/// map, which kept the record strongly - a cycle through a root.
 fn navigationCycle(browser: *browser_mod.Browser) !void {
+    try browser.navigateWithOptions("about:blank", .window, .{ .skip_load = true });
     const page = browser.current_context orelse return error.NoPage;
     try page.loadHTML("<!doctype html><body><script type=module>const d = document; window.moduleRan = d !== null; export {};</script></body>", .{ .base_url = "about:blank" });
     _ = try browser.runEventLoopBlocking(20);
