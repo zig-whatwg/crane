@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const Visitor = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "Visitor" };
 
 pub const Args = struct {
     value: runtime.JSValue,

@@ -423,6 +423,54 @@ test "a script's window attribution is taken when its entry is queued: a frame r
     , "child_timer:descendant:null");
 }
 
+test "toJSON(): a long-animation-frame entry's and its script's keys are their JSON-typed attributes, each its getter's value - window is not one" {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try loadPage(browser, "");
+
+    // WebIDL's default toJSON steps (3.7.7.1.1): every exposed regular
+    // attribute of a JSON type, the PerformanceEntry part's first - the six
+    // the Editor's Draft added (styleDuration, layoutDuration, sourceLine,
+    // sourceColumn, forcedStyleDuration, forcedLayoutDuration) among them -
+    // and not PerformanceScriptTiming's `Window? window` (WPT
+    // long-animation-frame/loaf-toJSON.html reads the same keys). The
+    // entry's scripts is its [SameObject] array; JSON.stringify serializes
+    // each script by its own toJSON.
+    try run(browser, "setTimeout(function long_timer() { busy(60); done = true; }, 0);");
+    try expectString(browser,
+        \\(() => {
+        \\  const entry = performance.getEntriesByType("long-animation-frame").find(e => e.scripts.some(s => s.sourceFunctionName === "long_timer"));
+        \\  if (!entry) return "no entry";
+        \\  const index = entry.scripts.findIndex(s => s.sourceFunctionName === "long_timer");
+        \\  const script = entry.scripts[index];
+        \\  const entryJSON = entry.toJSON(), scriptJSON = script.toJSON();
+        \\  const differing = (json, object) => Object.keys(json).filter(k => json[k] !== object[k]).join("+") || "equal";
+        \\  const serialized = JSON.parse(JSON.stringify(entry)).scripts[index];
+        \\  return [
+        \\    Object.keys(entryJSON).sort().join(","), differing(entryJSON, entry),
+        \\    Object.keys(scriptJSON).sort().join(","), differing(scriptJSON, script),
+        \\    "window" in serialized, serialized.sourceFunctionName,
+        \\  ].join(" | ");
+        \\})()
+    , "blockingDuration,duration,entryType,firstUIEventTimestamp,id,layoutDuration,name,navigationId,paintTime,presentationTime,renderStart,scripts,startTime,styleAndLayoutStart,styleDuration | equal" ++
+        " | duration,entryType,executionStart,forcedLayoutDuration,forcedStyleAndLayoutDuration,forcedStyleDuration,id,invoker,invokerType,name,navigationId,pauseDuration,sourceCharPosition,sourceColumn,sourceFunctionName,sourceLine,sourceURL,startTime,windowAttribution | equal" ++
+        " | false | long_timer");
+}
+
+test "toJSON(): performance.toJSON() leaves out eventCounts and onresourcetimingbufferfull, which are no JSON types" {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try loadPage(browser, "");
+
+    // EventCounts declares no toJSON and EventHandler is a callback type, so
+    // the default toJSON steps (3.7.7.1.1 "collect attribute values" step
+    // 1.3) leave both out; Blink's Performance::BuildJSONValue has neither
+    // (performance.cc at Chromium 0fcbac3e6eb0).
+    try expectString(browser,
+        \\Object.keys(performance.toJSON()).filter(k => k === "eventCounts" || k === "onresourcetimingbufferfull").join(",") || "neither"
+    , "neither");
+}
+
 test "a script of exactly 5 ms is listed (finish the pending script step 9: equal or greater than)" {
     try testing.expect(!dom.script_timing.isListedScript(5 * std.time.ns_per_ms - 1));
     try testing.expect(dom.script_timing.isListedScript(5 * std.time.ns_per_ms));

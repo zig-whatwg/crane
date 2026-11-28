@@ -11,7 +11,7 @@ const typedefs = @import("typedefs");
 pub const UnderlyingSourceStartCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = runtime.JSValue;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "UnderlyingSourceStartCallback" };
 
 pub const Args = struct {
     controller: typedefs.ReadableStreamController,

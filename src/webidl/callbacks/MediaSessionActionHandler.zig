@@ -11,7 +11,7 @@ const dictionaries = @import("dictionaries");
 pub const MediaSessionActionHandler = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "MediaSessionActionHandler" };
 
 pub const Args = struct {
     details: dictionaries.MediaSessionActionDetails,

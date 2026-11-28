@@ -11,7 +11,7 @@ const dictionaries = @import("dictionaries");
 pub const RTCSessionDescriptionCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "RTCSessionDescriptionCallback" };
 
 pub const Args = struct {
     description: dictionaries.RTCSessionDescriptionInit,

@@ -865,8 +865,8 @@ pub const ToJSONAttribute = struct {
 };
 
 /// Collect all attributes that should be serialized by [Default] toJSON
-/// Per WebIDL spec, this includes all regular (non-static) attributes
-/// from the interface AND its inherited interfaces.
+/// Per WebIDL spec, this includes the regular (non-static) attributes of a
+/// JSON type from the interface AND its inherited interfaces.
 ///
 /// Returns a list of ToJSONAttribute structs with attribute names and types.
 /// Caller must free the returned slice.
@@ -912,6 +912,16 @@ fn collectToJSONAttributesRecursive(
         if (member.asAttribute()) |attr| {
             // Skip static attributes - they're not serialized by toJSON
             if (attr.static) continue;
+            // WebIDL 3.7.7.1.1 "collect attribute values" step 1.3: only a
+            // value of a JSON type is set in the map, and the attribute's
+            // type decides that - as idlharness.js's
+            // default_to_json_operation reads is_json_type(attr.idlType), and
+            // Blink's generated and hand-built toJSONs leave such attributes
+            // out (WPT largest-contentful-paint/toJSON.html, element-timing/
+            // toJSON.html, event-timing/toJSON.html: "toJSON should not
+            // include element/target"). `Window? window`, `Element? element`,
+            // an EventHandler and `any` are not JSON types.
+            if (!isJsonType(attr.idlType, ir)) continue;
 
             const new_attr = ToJSONAttribute{
                 .name = attr.name,
@@ -928,4 +938,153 @@ fn collectToJSONAttributesRecursive(
             }
         }
     }
+}
+
+/// WebIDL 2.5.3.1 (toJSON) "JSON types":
+/// numeric types, boolean, string types (enumerations included), object,
+/// interface types with a toJSON operation declared on themselves or an
+/// inherited interface, and the nullable, annotated, union, typedef,
+/// sequence, frozen array, dictionary and record types built only of JSON
+/// types. Not: any, undefined, bigint, symbol, Promise, callback types,
+/// buffer and typed array types, an interface with no toJSON.
+pub fn isJsonType(idl_type: types.IDLType, ir: *const IR) bool {
+    return jsonType(idl_type, ir, 0);
+}
+
+/// Past this depth a type is taken as JSON: only a dictionary or typedef
+/// that refers back to itself nests so deep, and its other members still
+/// decide.
+const json_type_depth_limit = 16;
+
+fn jsonType(t: types.IDLType, ir: *const IR, depth: u8) bool {
+    if (depth > json_type_depth_limit) return true;
+    if (t.unionTypes) |members| {
+        for (members) |member| if (!jsonType(member, ir, depth + 1)) return false;
+        return true;
+    }
+    if (t.sequence) |inner| return jsonType(inner.*, ir, depth + 1);
+    if (t.record) |kv| return jsonType(kv.value.*, ir, depth + 1);
+    if (std.mem.eql(u8, t.type, "sequence") or std.mem.eql(u8, t.type, "FrozenArray")) {
+        return jsonTypeText(t.generic orelse return false, ir, depth + 1);
+    }
+    if (std.mem.eql(u8, t.type, "record")) {
+        return jsonTypeText(recordValueText(t.generic orelse return false) orelse return false, ir, depth + 1);
+    }
+    // Promise<T>, ObservableArray<T>.
+    if (t.generic != null) return false;
+    return jsonTypeName(std.mem.trimEnd(u8, t.type, "?"), ir, depth);
+}
+
+/// A type written out, as the parser keeps a generic's parameter:
+/// "DOMString?", "[Clamp] long", "sequence<long>", "(long or DOMString)",
+/// "record<DOMString, any>".
+fn jsonTypeText(text: []const u8, ir: *const IR, depth: u8) bool {
+    if (depth > json_type_depth_limit) return true;
+    var rest = std.mem.trim(u8, text, " \t\n");
+    // Annotated types: the inner type decides.
+    while (rest.len > 0 and rest[0] == '[') {
+        const close = std.mem.indexOfScalar(u8, rest, ']') orelse return false;
+        rest = std.mem.trim(u8, rest[close + 1 ..], " \t\n");
+    }
+    rest = std.mem.trimEnd(u8, rest, "?");
+    if (rest.len >= 2 and rest[0] == '(' and rest[rest.len - 1] == ')') {
+        var level: usize = 0;
+        var start: usize = 1;
+        var i: usize = 1;
+        const body_end = rest.len - 1;
+        while (i < body_end) : (i += 1) {
+            switch (rest[i]) {
+                '(', '<' => level += 1,
+                ')', '>' => level -|= 1,
+                else => {},
+            }
+            if (level == 0 and std.mem.startsWith(u8, rest[i..body_end], " or ")) {
+                if (!jsonTypeText(rest[start..i], ir, depth + 1)) return false;
+                start = i + 4;
+                i += 3;
+            }
+        }
+        return jsonTypeText(rest[start..body_end], ir, depth + 1);
+    }
+    inline for (.{ "sequence<", "FrozenArray<" }) |prefix| {
+        if (std.mem.startsWith(u8, rest, prefix) and rest[rest.len - 1] == '>') {
+            return jsonTypeText(rest[prefix.len .. rest.len - 1], ir, depth + 1);
+        }
+    }
+    if (std.mem.startsWith(u8, rest, "record<") and rest[rest.len - 1] == '>') {
+        return jsonTypeText(recordValueText(rest["record<".len .. rest.len - 1]) orelse return false, ir, depth + 1);
+    }
+    if (std.mem.indexOfScalar(u8, rest, '<') != null) return false;
+    return jsonTypeName(rest, ir, depth);
+}
+
+/// A record's value type, from its parameters' text ("DOMString, any").
+fn recordValueText(params: []const u8) ?[]const u8 {
+    var level: usize = 0;
+    for (params, 0..) |c, i| {
+        switch (c) {
+            '(', '<' => level += 1,
+            ')', '>' => level -|= 1,
+            ',' => if (level == 0) return params[i + 1 ..],
+            else => {},
+        }
+    }
+    return null;
+}
+
+const json_primitive_names = [_][]const u8{
+    "byte",    "octet",              "short",      "unsigned short",
+    "long",    "unsigned long",      "long long",  "unsigned long long",
+    "float",   "unrestricted float", "double",     "unrestricted double",
+    "boolean", "DOMString",          "ByteString", "USVString",
+    "object",
+};
+
+fn jsonTypeName(name: []const u8, ir: *const IR, depth: u8) bool {
+    for (json_primitive_names) |primitive| {
+        if (std.mem.eql(u8, name, primitive)) return true;
+    }
+    if (ir.enums.contains(name)) return true;
+    if (ir.typedefs.get(name)) |typedef| return jsonType(typedef.idlType, ir, depth + 1);
+    if (ir.dictionaries.get(name)) |_| return dictionaryIsJson(name, ir, depth + 1);
+    if (ir.interfaces.get(name)) |_| return interfaceHasToJson(name, ir, 0);
+    // any, undefined, bigint, symbol, callback types, buffer and typed
+    // array types, and a name no definition gives.
+    return false;
+}
+
+/// A dictionary type is a JSON type when the members it and its inherited
+/// dictionaries declare all are.
+fn dictionaryIsJson(name: []const u8, ir: *const IR, depth: u8) bool {
+    if (depth > json_type_depth_limit) return true;
+    const dictionary = ir.dictionaries.get(name) orelse return false;
+    for (dictionary.members) |member| {
+        if (!jsonType(member.idlType, ir, depth + 1)) return false;
+    }
+    if (dictionary.inheritance) |parent| return dictionaryIsJson(parent, ir, depth + 1);
+    return true;
+}
+
+/// Whether an interface, or one it inherits from, declares a toJSON
+/// operation - [Default] or not, on the interface or a mixin it includes.
+fn interfaceHasToJson(name: []const u8, ir: *const IR, depth: u8) bool {
+    if (depth > json_type_depth_limit) return false;
+    const iface = ir.interfaces.get(name) orelse return false;
+    if (declaresToJson(iface.members.items)) return true;
+    for (iface.mixins.items) |mixin_name| {
+        if (ir.interfaces.get(mixin_name)) |mixin| {
+            if (declaresToJson(mixin.members.items)) return true;
+        }
+    }
+    if (iface.inheritance) |parent| return interfaceHasToJson(parent, ir, depth + 1);
+    return false;
+}
+
+fn declaresToJson(members: []const types.Member) bool {
+    for (members) |member| {
+        const operation = member.asOperation() orelse continue;
+        if (operation.static) continue;
+        if (std.mem.eql(u8, operation.name orelse continue, "toJSON")) return true;
+    }
+    return false;
 }

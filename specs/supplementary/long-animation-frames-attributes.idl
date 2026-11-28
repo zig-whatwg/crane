@@ -1,0 +1,29 @@
+// Long Animation Frames (https://w3c.github.io/long-animation-frames/):
+// PerformanceLongAnimationFrameTiming's styleDuration and layoutDuration,
+// and PerformanceScriptTiming's sourceLine, sourceColumn,
+// forcedStyleDuration and forcedLayoutDuration (index.bs at b3beb0e056,
+// specs/w3c/long-animation-frames.md: "The styleDuration attribute's getter
+// step is to return this's timing info's style duration", and the others
+// likewise).
+//
+// Crane's own copy of definitions the pinned webref snapshot (specs/idl,
+// curated bfbec43f445, 2026-09-17) predates. webref's curated branch has them -
+// curated 206c95cc81af9f04eea541b790ac29ec857bd2b7 (2026-10-16),
+// ed/idl/long-animation-frames.idl - and the text below is theirs. DELETE THIS
+// FILE at the next webref snapshot update (specs/idl/WEBREF.md, "Updating").
+//
+// A partial interface adds its members after the interface's own, so the
+// toJSON keys come in a different order from webref's; the default toJSON
+// steps' keys are the same.
+
+partial interface PerformanceLongAnimationFrameTiming {
+    readonly attribute DOMHighResTimeStamp styleDuration;
+    readonly attribute DOMHighResTimeStamp layoutDuration;
+};
+
+partial interface PerformanceScriptTiming {
+    readonly attribute long long sourceLine;
+    readonly attribute long long sourceColumn;
+    readonly attribute DOMHighResTimeStamp forcedStyleDuration;
+    readonly attribute DOMHighResTimeStamp forcedLayoutDuration;
+};

@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const MutationCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "MutationCallback" };
 
 pub const Args = struct {
     mutations: []const *runtime.Instance,

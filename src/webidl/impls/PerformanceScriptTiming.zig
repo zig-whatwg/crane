@@ -212,6 +212,16 @@ pub fn get_sourceCharPosition(instance: *runtime.Instance) anyerror!i64 {
     return (try stateOf(instance)).info.attribution.source_char_position;
 }
 
+/// Getter for sourceLine: this's timing info's source line number.
+pub fn get_sourceLine(instance: *runtime.Instance) anyerror!i64 {
+    return (try stateOf(instance)).info.attribution.source_line;
+}
+
+/// Getter for sourceColumn: this's timing info's source column number.
+pub fn get_sourceColumn(instance: *runtime.Instance) anyerror!i64 {
+    return (try stateOf(instance)).info.attribution.source_column;
+}
+
 /// Getter for pauseDuration
 pub fn get_pauseDuration(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTimeStamp {
     return (try stateOf(instance)).info.pause_duration_ms;
@@ -222,6 +232,18 @@ pub fn get_pauseDuration(instance: *runtime.Instance) anyerror!typedefs.DOMHighR
 pub fn get_forcedStyleAndLayoutDuration(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTimeStamp {
     const state = try stateOf(instance);
     return state.info.forced_style_duration_ms + state.info.forced_layout_duration_ms;
+}
+
+/// Getter for forcedStyleDuration: this's timing info's forced style
+/// duration.
+pub fn get_forcedStyleDuration(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTimeStamp {
+    return (try stateOf(instance)).info.forced_style_duration_ms;
+}
+
+/// Getter for forcedLayoutDuration: this's timing info's forced layout
+/// duration.
+pub fn get_forcedLayoutDuration(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTimeStamp {
+    return (try stateOf(instance)).info.forced_layout_duration_ms;
 }
 
 /// Getter for window: 1. deref the timing info's window; 2. null when it is
@@ -239,8 +261,8 @@ pub fn get_windowAttribution(instance: *runtime.Instance) anyerror!enums.ScriptW
 
 /// Operation: toJSON - WebIDL's default toJSON steps over this interface's
 /// attributes and its PerformanceEntry part's. `window` is no JSON type (an
-/// interface with no toJSON), so it is not among them; the generated record
-/// carries it, and it is left null.
+/// interface with no toJSON), so it is not among them (3.7.7.1.1 "collect
+/// attribute values" step 1.3), nor in the generated record.
 pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceScriptTiming.PerformanceScriptTimingToJSON {
     const state = try stateOf(instance);
     const data = performance_timeline.dataOf(instance) orelse return error.InvalidStateError;
@@ -257,9 +279,12 @@ pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceS
         .sourceURL = runtime.DOMString.initInterned(state.info.attribution.source_url),
         .sourceFunctionName = runtime.DOMString.initInterned(state.info.attribution.source_function_name),
         .sourceCharPosition = state.info.attribution.source_char_position,
+        .sourceLine = state.info.attribution.source_line,
+        .sourceColumn = state.info.attribution.source_column,
         .pauseDuration = state.info.pause_duration_ms,
         .forcedStyleAndLayoutDuration = state.info.forced_style_duration_ms + state.info.forced_layout_duration_ms,
-        .window = null,
+        .forcedStyleDuration = state.info.forced_style_duration_ms,
+        .forcedLayoutDuration = state.info.forced_layout_duration_ms,
         .windowAttribution = state.window_attribution,
     };
 }

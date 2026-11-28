@@ -201,6 +201,16 @@ pub fn get_styleAndLayoutStart(instance: *runtime.Instance) anyerror!typedefs.DO
     return (try stateOf(instance)).style_and_layout_start;
 }
 
+/// Getter for styleDuration: this's timing info's style duration.
+pub fn get_styleDuration(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTimeStamp {
+    return (try stateOf(instance)).style_duration;
+}
+
+/// Getter for layoutDuration: this's timing info's layout duration.
+pub fn get_layoutDuration(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTimeStamp {
+    return (try stateOf(instance)).layout_duration;
+}
+
 /// Getter for blockingDuration
 pub fn get_blockingDuration(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTimeStamp {
     return (try stateOf(instance)).blocking_duration;
@@ -262,6 +272,8 @@ pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceL
         .navigationId = data.navigation_id,
         .renderStart = state.render_start,
         .styleAndLayoutStart = state.style_and_layout_start,
+        .styleDuration = state.style_duration,
+        .layoutDuration = state.layout_duration,
         .blockingDuration = state.blocking_duration,
         .firstUIEventTimestamp = state.first_ui_event_timestamp,
         // The scripts array: a hold of its own, which the binding releases.

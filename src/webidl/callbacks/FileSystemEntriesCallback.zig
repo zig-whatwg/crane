@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const FileSystemEntriesCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "FileSystemEntriesCallback" };
 
 pub const Args = struct {
     entries: []const *runtime.Instance,

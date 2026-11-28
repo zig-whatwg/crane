@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const CreateScriptCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = ?runtime.DOMString;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "CreateScriptCallback" };
 
 pub const Args = struct {
     input: runtime.DOMString,

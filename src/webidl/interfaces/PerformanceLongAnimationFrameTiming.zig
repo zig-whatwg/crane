@@ -45,6 +45,8 @@ pub const PerformanceLongAnimationFrameTiming = struct {
             .{ "blockingDuration", "get_blockingDuration", null },
             .{ "firstUIEventTimestamp", "get_firstUIEventTimestamp", null },
             .{ "scripts", "get_scripts", null },
+            .{ "styleDuration", "get_styleDuration", null },
+            .{ "layoutDuration", "get_layoutDuration", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
         };
@@ -79,6 +81,8 @@ pub const PerformanceLongAnimationFrameTiming = struct {
             .{ "blockingDuration", "get_blockingDuration", null },
             .{ "firstUIEventTimestamp", "get_firstUIEventTimestamp", null },
             .{ "scripts", "get_scripts", null },
+            .{ "styleDuration", "get_styleDuration", null },
+            .{ "layoutDuration", "get_layoutDuration", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
         };
@@ -121,6 +125,8 @@ pub const PerformanceLongAnimationFrameTiming = struct {
         blockingDuration: DOMHighResTimeStamp,
         firstUIEventTimestamp: DOMHighResTimeStamp,
         scripts: runtime.JSValue,
+        styleDuration: DOMHighResTimeStamp,
+        layoutDuration: DOMHighResTimeStamp,
         paintTime: DOMHighResTimeStamp,
         presentationTime: ?DOMHighResTimeStamp,
 
@@ -132,6 +138,7 @@ pub const PerformanceLongAnimationFrameTiming = struct {
         .get_duration = &get_duration,
         .get_entryType = &get_entryType,
         .get_firstUIEventTimestamp = &get_firstUIEventTimestamp,
+        .get_layoutDuration = &get_layoutDuration,
         .get_name = &get_name,
         .get_paintTime = &get_paintTime,
         .get_presentationTime = &get_presentationTime,
@@ -139,6 +146,7 @@ pub const PerformanceLongAnimationFrameTiming = struct {
         .get_scripts = &get_scripts,
         .get_startTime = &get_startTime,
         .get_styleAndLayoutStart = &get_styleAndLayoutStart,
+        .get_styleDuration = &get_styleDuration,
 
         .call_toJSON = &call_toJSON,
 
@@ -268,6 +276,14 @@ pub const PerformanceLongAnimationFrameTiming = struct {
     /// Extended attributes: [SameObject]
     pub fn get_scripts(instance: *runtime.Instance) anyerror!runtime.JSValue {
         return try PerformanceLongAnimationFrameTimingImpl.get_scripts(instance);
+    }
+
+    pub fn get_styleDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        return try PerformanceLongAnimationFrameTimingImpl.get_styleDuration(instance);
+    }
+
+    pub fn get_layoutDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        return try PerformanceLongAnimationFrameTimingImpl.get_layoutDuration(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
