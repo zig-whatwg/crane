@@ -108,8 +108,14 @@
 #    __start_gc_info_section, which the FINAL link (Zig's, for Crane) must define for V8's objects and
 #    v8_wrapper.cpp's together - unproven for Zig's Mach-O and ELF linkers. Off: GCInfo indices are
 #    registered at run time, as at 13.1.
-#  - Linux: use_sysroot = false (the host's glibc, which Crane's link uses) and use_glib = false (V8
-#    uses no glib, and without the sysroot pkg-config would ask the host for one), as at 13.1.
+#  - Linux: use_sysroot = true - Chromium's Debian Bullseye sysroot (build/linux/sysroot_scripts,
+#    glibc 2.31), the one Chrome's own Linux builds compile against - for x64 as for the arm64 cross
+#    build (lane rel2, 2026-11-27). Built against the HOST's glibc (use_sysroot = false, as at 13.1),
+#    the objects referenced the host's newest symbol versions (Ubuntu 24.04's headers: __isoc23_strtol
+#    and its kin, GLIBC_2.38), so no Crane linked with them could start on a glibc older than the
+#    build machine's; against the sysroot they need at most GLIBC_$LINUX_GLIBC_FLOOR, which is the
+#    glibc Crane's Linux releases link for (-Dtarget=<arch>-linux-gnu.$LINUX_GLIBC_FLOOR) and the
+#    smoke links the archives at. use_glib = false (V8 uses no glib).
 #
 # Environment: V8_ROOT (gclient root), CRANE_V8 (install root, default ~/projects/crane/jsengines/v8),
 # V8_LINK (static [default] or dynamic), TARBALL_OUT (output directory for step `tarball`, default $CRANE_V8),
@@ -175,6 +181,9 @@ CROSS_LINUX_ARM64=0
 if [ "$HOST_OS" = linux ] && [ "$HOST_CPU" = x64 ] && [ "$TARGET_CPU" = arm64 ]; then
   CROSS_LINUX_ARM64=1
 fi
+# The glibc of Chromium's Debian Bullseye sysroot, which every Linux build compiles against (see
+# "use_sysroot" above): the oldest glibc a Crane linked with these archives runs on.
+LINUX_GLIBC_FLOOR=2.31
 JOBS="${JOBS:-$NCPU}"
 # Linux: no CREL relocations in any object (see "ELF RELOCATIONS").
 [ "$HOST_OS" != linux ] || export CCC_OVERRIDE_OPTIONS='#x-Wa,--crel,--allow-experimental-crel'
@@ -234,17 +243,10 @@ cppgc_enable_object_section_gcinfo = false
 icu_use_data_file = false
 ARGS
   if [ "$HOST_OS" = linux ]; then
-    if [ "$CROSS_LINUX_ARM64" = 1 ]; then
-      cat <<ARGS
+    cat <<ARGS
 use_sysroot = true
 use_glib = false
 ARGS
-    else
-      cat <<ARGS
-use_sysroot = false
-use_glib = false
-ARGS
-    fi
   fi
 }
 
@@ -282,17 +284,10 @@ cppgc_enable_object_section_gcinfo = false
 icu_use_data_file = false
 ARGS
   if [ "$HOST_OS" = linux ]; then
-    if [ "$CROSS_LINUX_ARM64" = 1 ]; then
-      cat <<ARGS
+    cat <<ARGS
 use_sysroot = true
 use_glib = false
 ARGS
-    else
-      cat <<ARGS
-use_sysroot = false
-use_glib = false
-ARGS
-    fi
   fi
 }
 
@@ -360,6 +355,9 @@ GCLIENT
     log "installing Chromium Debian Bullseye sysroots (amd64 host + arm64 target)"
     ( cd v8 && python3 build/linux/sysroot_scripts/install-sysroot.py --arch=amd64 \
             && python3 build/linux/sysroot_scripts/install-sysroot.py --arch=arm64 )
+  elif [ "$HOST_OS" = linux ]; then
+    log "installing Chromium's Debian Bullseye sysroot (amd64)"
+    ( cd v8 && python3 build/linux/sysroot_scripts/install-sysroot.py --arch=amd64 )
   fi
   local t
   for t in "$LLVM/bin/clang" "$V8/buildtools/$GN_DIR/gn" "$V8/third_party/ninja/ninja" \
@@ -822,10 +820,14 @@ step_smoke() {
   local zig_cc_target=()
   local zig_exe_target=()
   local zig_linker_flags=()
+  # Linux: linked for the sysroot's glibc, the floor Crane's releases state - an archive that needs a
+  # newer GLIBC_x.y symbol than the floor fails this link, here, instead of a user's start.
   if [ "$CROSS_LINUX_ARM64" = 1 ]; then
-    zig_cc_target=(-target aarch64-linux-gnu)
-    zig_exe_target=(-target aarch64-linux-gnu)
+    zig_cc_target=(-target "aarch64-linux-gnu.$LINUX_GLIBC_FLOOR")
+    zig_exe_target=(-target "aarch64-linux-gnu.$LINUX_GLIBC_FLOOR")
   elif [ "$HOST_OS" = linux ] && [ "$TARGET_CPU" = x64 ]; then
+    zig_cc_target=(-target "x86_64-linux-gnu.$LINUX_GLIBC_FLOOR")
+    zig_exe_target=(-target "x86_64-linux-gnu.$LINUX_GLIBC_FLOOR")
     zig_linker_flags=(-fno-lld)
   fi
   local rc=0
@@ -1004,6 +1006,7 @@ step_install() {
     echo "libc++: Chromium's (third_party/libc++ at this tag's DEPS, std::__Cr, hardened); libc++_chromium.a"
     [ "$HOST_OS" != mac ] || echo "SDK: macOS $(xcrun --sdk macosx --show-sdk-version)"
     if [ "$HOST_OS" = linux ]; then
+      echo "sysroot: Chromium's Debian Bullseye ($(sed -n 's/^use_sysroot = //p' "$OUT/args.gn" | head -1)); glibc floor $LINUX_GLIBC_FLOOR, the smoke linked at -target <arch>-linux-gnu.$LINUX_GLIBC_FLOOR"
       echo "relocations: RELA - every compile ran with CCC_OVERRIDE_OPTIONS='$CCC_OVERRIDE_OPTIONS', deleting the"
       echo "  -Wa,--crel,--allow-experimental-crel Chromium adds for Linux+lld (build/config/compiler/BUILD.gn:673-679):"
       echo "  Zig 0.17's self-hosted ELF linker does not apply SHT_CREL relocations (scripts/build-v8-15.7.sh ELF RELOCATIONS)"

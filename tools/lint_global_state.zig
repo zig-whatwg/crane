@@ -50,6 +50,17 @@ const baseline_path = "tools/global_state_baseline.txt";
 /// The tree held to the rule.
 const scanned_root = "src";
 
+/// The shipped front ends' own files outside src/ - the CLI and the console
+/// the release binaries are (tools/crane.zig, tools/repl.zig), the command
+/// line they share and the crash handler - held to the same markers: each
+/// container-level `var` is a hook slot or carries a reviewed
+/// `// process-wide:` / `// per-thread:` line, or the lint fails (lane rel2,
+/// 2026-11-27: six such variables in tools/ went unseen because the lint
+/// scanned src/ only). They are not counted in the inventory, which is
+/// src/'s (the Crane test runner's digest reads it): the totals and the
+/// baseline are unchanged by them.
+pub const shipped_tools = [_][]const u8{ "tools/crane.zig", "tools/repl.zig", "tools/browser_cli.zig", "tools/crash_handler.zig" };
+
 /// Not built: codegen's stubs for hand merging.
 const exempt_prefixes = [_][]const u8{"src/webidl/impls_tmp/"};
 
@@ -1491,6 +1502,29 @@ pub fn main(init: std.process.Init) !void {
         std.process.exit(1);
     }
 
+    // The shipped CLI tools: every variable reviewed (`shipped_tools`).
+    var shipped_vars: usize = 0;
+    var shipped_problems: usize = 0;
+    for (shipped_tools) |path| {
+        const source = std.Io.Dir.cwd().readFileAllocOptions(io, path, arena, .limited(16 << 20), .of(u8), 0) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
+        };
+        const vars = try zigVariablesIn(arena, path, source);
+        for (vars.items) |v| {
+            shipped_vars += 1;
+            if (problemOf(v)) |problem| {
+                try out.print("global state: {s}:{d} ({s} {s}): {s}\n", .{ path, v.line, v.kind.label(), v.name, problem.describe() });
+                shipped_problems += 1;
+            }
+        }
+    }
+    if (shipped_problems > 0) {
+        try out.print("global state: {d} of the shipped CLI tools' {d} variables fail: give each its reviewed `// process-wide: <why>` or `// per-thread: <why>` line, or move it to its owner.\n", .{ shipped_problems, shipped_vars });
+        try out.flush();
+        std.process.exit(1);
+    }
+
     var lowered: usize = 0;
     var base_it = baseline.iterator();
     while (base_it.next()) |entry| {
@@ -1513,6 +1547,7 @@ pub fn main(init: std.process.Init) !void {
         try out.print("global state: {d} variables, none above the baseline ({d}).\n", .{ total, baseline_total });
     }
     try printTotals(out, arena, &current, &baseline);
+    try out.print("global state: the shipped CLI tools ({d} files outside src/, not inventoried): {d} variables, each reviewed.\n", .{ shipped_tools.len, shipped_vars });
 }
 
 // ============================================================================
@@ -2220,4 +2255,16 @@ test "rule: a found key counts its hook slots, reviewed, unmarked and misplaced 
 
 test {
     _ = stdout_stream;
+}
+
+test "the shipped CLI tools are held to the markers, outside the inventory" {
+    for (shipped_tools) |path| try testing.expect(std.mem.startsWith(u8, path, "tools/"));
+    // Outside src/: no scanner of the inventory takes them.
+    for (shipped_tools) |path| try testing.expectEqual(@as(?Language, null), languageOf(path));
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const unmarked = try zigVariablesIn(arena.allocator(), "tools/crane.zig", "var signal_wake_fd: u32 = 0;\n");
+    try testing.expect(problemOf(unmarked.items[0]) != null);
+    const marked = try zigVariablesIn(arena.allocator(), "tools/crane.zig", "// process-wide: the signal handler's wake pipe; atomic.\nvar signal_wake_fd: u32 = 0;\n");
+    try testing.expectEqual(@as(?Problem, null), problemOf(marked.items[0]));
 }

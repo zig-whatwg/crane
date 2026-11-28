@@ -105,6 +105,10 @@ pub const Feature = enum {
     navigation_override,
     otp_credentials,
     publickey_credentials_get,
+    /// WebAuthn 5.9: "publickey-credentials-create", default allowlist
+    /// 'self' - navigator.credentials.create() with a publicKey member
+    /// (Credential Management 2.5.4 step 10, the Create Permissions Policy).
+    publickey_credentials_create,
     screen_wake_lock_2, // Alternative name
     sync_xhr,
     unload,
@@ -161,6 +165,7 @@ pub const Feature = enum {
             .navigation_override => "navigation-override",
             .otp_credentials => "otp-credentials",
             .publickey_credentials_get => "publickey-credentials-get",
+            .publickey_credentials_create => "publickey-credentials-create",
             .sync_xhr => "sync-xhr",
             .unload => "unload",
             .web_share => "web-share",
@@ -202,6 +207,7 @@ pub const Feature = enum {
             .idle_detection,
             .otp_credentials,
             .publickey_credentials_get,
+            .publickey_credentials_create,
             .local_fonts,
             => .self_origin,
 

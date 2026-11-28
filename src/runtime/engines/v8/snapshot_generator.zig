@@ -332,10 +332,11 @@ fn generate(init: std.process.Init, log: *Log) !void {
     const file = try std.Io.Dir.cwd().createFile(io, output_path, .{});
     defer file.close(io);
     try file.writeStreamingAll(io, blob_data);
-    // The build stamp: the loader restores only a blob made against its own
-    // external-reference table (snapshot_loader.splitStamp).
+    // The build stamp: the loader restores only a blob made by its own
+    // engine build against its own external-reference table
+    // (snapshot_loader.splitStamp).
     var stamp: [v8.snapshot_loader.stamp_len]u8 = undefined;
-    v8.snapshot_loader.writeStamp(&stamp, stats.count);
+    v8.snapshot_loader.writeStamp(&stamp, stats.count, v8.snapshot_loader.build_id);
     try file.writeStreamingAll(io, &stamp);
 
     // Free snapshot data

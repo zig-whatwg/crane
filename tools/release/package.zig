@@ -1,0 +1,107 @@
+//! A release asset: `crane-<tag>-<target>.tar.gz`, one top-level directory
+//! of that name holding what the build installed - written here with std's
+//! tar writer and gzip compressor, so the archive is the same from every
+//! host (no BSD/GNU tar differences, no macOS extended attributes or
+//! AppleDouble files). Its SHA256SUMS line is tools/window_common.zig's.
+//! std only.
+
+const std = @import("std");
+const Io = std.Io;
+const Allocator = std.mem.Allocator;
+
+/// One file or directory of the package: `from`, a path on disk (a
+/// directory is added with everything under it), stored as `to` under the
+/// package's top-level directory. `optional`: skipped when absent.
+pub const Entry = struct {
+    from: []const u8,
+    to: []const u8,
+    optional: bool = false,
+};
+
+/// Every member's mtime: zero, so the same files make the same archive.
+const mtime: u64 = 0;
+
+/// Write `entries` as `<root>/<entry.to>` into a gzip-compressed tar at
+/// `out_path`, file modes kept (an executable stays one). Answers the
+/// number of files written.
+pub fn write(gpa: Allocator, io: Io, out_path: []const u8, root: []const u8, entries: []const Entry) !usize {
+    var file = try Io.Dir.cwd().createFile(io, out_path, .{ .truncate = true });
+    defer file.close(io);
+    var file_buffer: [64 * 1024]u8 = undefined;
+    var file_writer = file.writerStreaming(io, &file_buffer);
+
+    const window = try gpa.alloc(u8, std.compress.flate.max_window_len);
+    defer gpa.free(window);
+    const compress = try gpa.create(std.compress.flate.Compress);
+    defer gpa.destroy(compress);
+    compress.* = try .init(&file_writer.interface, window, .gzip, .default);
+
+    var tar: std.tar.Writer = .{ .underlying_writer = &compress.writer };
+    try tar.setRoot(root);
+    var files: usize = 0;
+    for (entries) |entry| {
+        const stat = Io.Dir.cwd().statFile(io, entry.from, .{}) catch |err| switch (err) {
+            error.FileNotFound => if (entry.optional) continue else return err,
+            else => return err,
+        };
+        if (stat.kind == .directory) {
+            files += try addTree(gpa, io, &tar, entry.from, entry.to);
+        } else {
+            try addFile(io, &tar, entry.from, entry.to, stat);
+            files += 1;
+        }
+    }
+    try tar.finishPedantically();
+    try compress.finish();
+    try file_writer.interface.flush();
+    return files;
+}
+
+fn modeOf(stat: Io.File.Stat) u32 {
+    // Executable for anyone if the owner may execute it (the build's
+    // artifacts), else read-write for the owner, readable for all.
+    const executable = (@as(u32, @intCast(stat.permissions.toMode())) & 0o100) != 0;
+    return if (executable) 0o755 else 0o644;
+}
+
+fn addFile(io: Io, tar: *std.tar.Writer, from: []const u8, to: []const u8, stat: Io.File.Stat) !void {
+    var file = try Io.Dir.cwd().openFile(io, from, .{});
+    defer file.close(io);
+    var buffer: [64 * 1024]u8 = undefined;
+    var reader = file.reader(io, &buffer);
+    try tar.writeFileStream(to, stat.size, &reader.interface, .{ .mode = modeOf(stat), .mtime = mtime });
+}
+
+/// `from`'s tree, sorted by path (the archive does not depend on the order
+/// the file system lists a directory in).
+fn addTree(gpa: Allocator, io: Io, tar: *std.tar.Writer, from: []const u8, to: []const u8) !usize {
+    var dir = try Io.Dir.cwd().openDir(io, from, .{ .iterate = true });
+    defer dir.close(io);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var paths: std.ArrayList([]const u8) = .empty;
+    var walker = try dir.walk(arena.allocator());
+    defer walker.deinit();
+    while (try walker.next(io)) |entry| {
+        if (entry.kind != .file and entry.kind != .directory) continue;
+        try paths.append(arena.allocator(), try std.fmt.allocPrint(arena.allocator(), "{s}{s}", .{ entry.path, if (entry.kind == .directory) "/" else "" }));
+    }
+    std.mem.sort([]const u8, paths.items, {}, struct {
+        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lessThan);
+    try tar.writeDir(to, .{ .mode = 0o755, .mtime = mtime });
+    var files: usize = 0;
+    for (paths.items) |path| {
+        if (std.mem.endsWith(u8, path, "/")) {
+            try tar.writeDir(try std.fmt.allocPrint(arena.allocator(), "{s}/{s}", .{ to, path[0 .. path.len - 1] }), .{ .mode = 0o755, .mtime = mtime });
+            continue;
+        }
+        const source = try std.fs.path.join(arena.allocator(), &.{ from, path });
+        const stat = try Io.Dir.cwd().statFile(io, source, .{});
+        try addFile(io, tar, source, try std.fmt.allocPrint(arena.allocator(), "{s}/{s}", .{ to, path }), stat);
+        files += 1;
+    }
+    return files;
+}
