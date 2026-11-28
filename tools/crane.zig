@@ -103,6 +103,21 @@ pub const usage =
     \\  --memory-debugging               Enable MCP heap snapshot analysis tools
     \\  --category-network-mocks         Enable MCP network mocking tools
     \\  --slim                           Expose only the slim MCP tool set
+    \\  --categoryExperimentalThirdParty Enable the page's third-party developer tools
+    \\  --experimentalVision             Enable coordinate tools (click_at)
+    \\  --no-category-<name>             Disable a tool category: input, navigation,
+    \\                                   emulation, performance, network, debugging,
+    \\                                   memory
+    \\  --no-javascript-evaluation       Disable evaluate_script, set_logpoints,
+    \\                                   initScript and javascript:/data: navigations
+    \\  --no-file-navigations            Refuse file: URL navigations
+    \\  --no-page-id-routing             Page tools act on the selected page (no pageId)
+    \\  --no-source-maps                 Do not apply source maps to stack traces
+    \\  --maxNavigationSaved=<1-25>      Navigations whose requests and console
+    \\                                   messages a page keeps (default: 3)
+    \\  --redactNetworkHeaders           Redact sensitive network header values
+    \\  (chrome-devtools-mcp's names, camelCase or kebab-case; a boolean also as
+    \\  --<name>=true|false and --no-<name>)
     \\
     \\Browser & network options:
     \\  --user-data-dir=<dir>            Profile directory (also --userDataDir)

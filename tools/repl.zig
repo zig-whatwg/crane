@@ -148,6 +148,14 @@ pub const usage =
     \\  --viewport=<WxH>              initial viewport size in CSS pixels (e.g. 1280x720)
     \\  --categoryNetworkMocks        with --mcp/--mcp-port: enable network mocking tools
     \\  --slim                        with --mcp/--mcp-port: expose only the slim tool set
+    \\  --no-category-<name>          with --mcp/--mcp-port: disable a tool category (input,
+    \\                                navigation, emulation, performance, network, debugging,
+    \\                                memory); and chrome-devtools-mcp's other server flags
+    \\                                (--categoryExperimentalThirdParty, --experimentalVision,
+    \\                                --memoryDebugging, --no-javascript-evaluation,
+    \\                                --no-file-navigations, --no-page-id-routing,
+    \\                                --no-source-maps, --maxNavigationSaved=<1-25>,
+    \\                                --redactNetworkHeaders), camelCase or kebab-case
     \\  --workspace=<dir>             with --mcp: a directory tools may read and write
     \\                                (repeatable; also --filesystem-root, --filesystemRoot);
     \\                                by default only the OS temp directory

@@ -2933,6 +2933,81 @@
       ]
     },
     {
+      "name": "flags: --categoryEmulation=false and --no-category-memory",
+      "about": "Lane mcpflags1: a default-on category turned off (src/config/category-options.ts; src/ToolHandler.ts getDisabledReason): its tools leave tools/list and a call to one is InvalidParams \"Tool <name> disabled\"; the yargs =false and --no- forms on both servers.",
+      "flags": [
+        "--categoryEmulation=false",
+        "--no-category-memory"
+      ],
+      "calls": [
+        {
+          "list_tools": [
+            "emulate",
+            "resize_page",
+            "take_heapsnapshot",
+            "click",
+            "list_pages",
+            "take_snapshot"
+          ]
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "colorScheme": "dark"
+          }
+        },
+        {
+          "tool": "resize_page",
+          "args": {
+            "pageId": 1,
+            "width": 300,
+            "height": 200
+          }
+        },
+        {
+          "tool": "take_heapsnapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "/tmp/x.heapsnapshot"
+          }
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "name": "flags: --slim --no-category-debugging",
+      "about": "Lane mcpflags1: the slim tools are filtered by their own categories after the mode check (getDisabledReason): evaluate and screenshot (debugging) go, navigate stays.",
+      "slim": true,
+      "flags": [
+        "--no-category-debugging"
+      ],
+      "calls": [
+        {
+          "list_tools": [
+            "navigate",
+            "evaluate",
+            "screenshot"
+          ]
+        },
+        {
+          "tool": "evaluate",
+          "args": {
+            "script": "1"
+          }
+        },
+        {
+          "tool": "navigate",
+          "args": {
+            "url": "{fixture}/title.html"
+          }
+        }
+      ]
+    },
+    {
       "name": "memory: analysis of a heap snapshot Chrome took of a page",
       "about": "Audit M6: the --memoryDebugging analysis tools on a full-size heap (Chrome's own snapshot of a fixture page, before and after 2,000 more objects, copied to Crane's side), not only the hand-made fixtures.",
       "memory_debugging": true,

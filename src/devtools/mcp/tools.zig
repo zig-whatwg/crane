@@ -135,8 +135,13 @@ pub fn categoryOf(tool: Tool) ?[]const u8 {
 /// absent from tools/list, and a call to it is "Tool <name> disabled".
 pub fn offered(tool: Tool, flags: ListOptions) bool {
     if (tool.javascript_evaluation and !flags.javascript_evaluation) return false;
-    if (flags.slim) return tool.slim;
-    if (tool.slim) return false;
+    if (flags.slim != tool.slim) return false;
+    // getDisabledReason: the category's flag, after the mode check (a
+    // category this flag set does not name is one of the flags below).
+    if (!flags.categories.all()) {
+        if (categoryOf(tool)) |category| if (!flags.categories.allows(category)) return false;
+    }
+    if (flags.slim) return true;
     if (tool.memory_debugging and !flags.memory_debugging) return false;
     if (tool.category_network_mocks and !flags.category_network_mocks) return false;
     if (tool.category_experimental_third_party and !flags.category_experimental_third_party) return false;
@@ -377,6 +382,30 @@ test {
     _ = @import("heap_snapshot.zig");
     _ = @import("heap_formatter.zig");
     _ = @import("heap_regex.zig");
+}
+
+test "categoryOf: every tool's category is its copied definition's annotations.category" {
+    for ([_][]const u8{ @embedFile("schemas/tools.json"), @embedFile("schemas/slim.json") }) |source| {
+        const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, source, .{});
+        defer parsed.deinit();
+        for (parsed.value.object.get("tools").?.array.items) |definition| {
+            const tool = find(definition.object.get("name").?.string) orelse continue;
+            const want = definition.object.get("annotations").?.object.get("category").?.string;
+            try std.testing.expectEqualStrings(want, categoryOf(tool).?);
+        }
+    }
+}
+
+test "a default-on category turned off disables its tools, slim ones included" {
+    const off: Categories = .{ .emulation = false };
+    try std.testing.expect(disabledWith(.{ .categories = off }, "emulate"));
+    try std.testing.expect(disabledWith(.{ .categories = off }, "resize_page"));
+    try std.testing.expect(!disabledWith(.{ .categories = off }, "click"));
+    try std.testing.expect(disabledWith(.{ .slim = true, .categories = .{ .debugging = false } }, "evaluate"));
+    try std.testing.expect(!disabledWith(.{ .slim = true, .categories = .{ .debugging = false } }, "navigate"));
+    try std.testing.expect(disabledWith(.{ .memory_debugging = true, .categories = .{ .memory = false } }, "get_heapsnapshot_summary"));
+    try std.testing.expect(disabledWith(.{ .categories = .{ .memory = false } }, "take_heapsnapshot"));
+    try std.testing.expect(Categories.allows(.{}, "networkMocks"));
 }
 
 test "disabled: a copied tool off by default, not one offered by default or unknown" {
