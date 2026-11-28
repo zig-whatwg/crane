@@ -13,7 +13,9 @@
 //! - ~/crane-slotq/<epoch>.<pid>: FIFO tickets. A waiter takes a free slot
 //!   only while fewer live older tickets wait than slots are free.
 //! - ~/crane-pool-closed: a timed window holds the host; no slot is taken
-//!   while it exists, and the window's drain waits for the slots held.
+//!   while it exists, and the window's drain waits for the slots held - and
+//!   for the live tickets, so a waiter holds none while the host is closed
+//!   (`waitStep`).
 //! - ~/crane-waits.log: one line per slot taken and given back.
 //!
 //! A build already inside a slot or a window takes none: a second slot
@@ -38,6 +40,7 @@ pub const poll_seconds = 10;
 pub const env_slot = "CRANE_POOL_SLOT";
 pub const env_window = "CRANE_WQ_JID";
 pub const env_cache = "ZIG_LOCAL_CACHE_DIR";
+pub const env_run = "GITHUB_RUN_ID";
 
 pub const Host = struct {
     /// The home whose ~/crane-slots, ~/crane-slotq and ~/crane-pool-closed
@@ -94,19 +97,99 @@ fn holderOf(arena: Allocator, io: Io, holder_path: []const u8) !?struct { pid: i
 /// - `CRANE_POOL_SLOT` is set (a `slot-exec` parent, the CI job);
 /// - `CRANE_WQ_JID` is set (a timed window's own command: it owns the host);
 /// - `ZIG_LOCAL_CACHE_DIR` names a crane-remote mirror (~/crane-caches/<m>)
-///   whose slot a live holder holds: the crane-remote job this runs in.
+///   whose slot a live holder holds: the crane-remote job this runs in;
+/// - `GITHUB_RUN_ID` names a run whose slot a live holder `ci-<run id>`
+///   holds: the CI runner's job hook took it for this job (`ci-hook`).
 pub fn inherited(arena: Allocator, io: Io, host: Host, env: *const std.process.Environ.Map) !?[]const u8 {
     if (env.get(env_slot)) |s| if (s.len > 0) return try std.fmt.allocPrint(arena, "{s}={s}", .{ env_slot, s });
     if (env.get(env_window)) |j| if (j.len > 0) return try std.fmt.allocPrint(arena, "inside timed window {s}", .{j});
     if (env.get(env_cache)) |cache| {
         const mirror = std.fs.path.basename(cache);
-        const max = try host.maxJobs(arena, io);
-        var i: u32 = 1;
-        while (i <= max) : (i += 1) {
-            const holder = try host.path(arena, &.{ "crane-slots", try std.fmt.allocPrint(arena, "{d}", .{i}), "holder" });
-            const h = try holderOf(arena, io, holder) orelse continue;
-            if (std.mem.eql(u8, h.name, mirror) and alive(h.pid)) return try std.fmt.allocPrint(arena, "crane-remote job {s} (slot {d})", .{ mirror, i });
-        }
+        if (try liveSlotNamed(arena, io, host, mirror)) |i| return try std.fmt.allocPrint(arena, "crane-remote job {s} (slot {d})", .{ mirror, i });
+    }
+    if (env.get(env_run)) |run| if (run.len > 0) {
+        if (try liveSlotNamed(arena, io, host, try ciName(arena, run))) |i| return try std.fmt.allocPrint(arena, "the CI runner's job hook (slot {d})", .{i});
+    };
+    return null;
+}
+
+/// The holder name a CI job's slot has: `ci-<GITHUB_RUN_ID>` (the job hook's
+/// and the workflow's own claim step's).
+pub fn ciName(arena: Allocator, run_id: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(arena, "ci-{s}", .{run_id});
+}
+
+/// The slot a live holder named `name` holds.
+pub fn liveSlotNamed(arena: Allocator, io: Io, host: Host, name: []const u8) !?u32 {
+    const max = try host.maxJobs(arena, io);
+    var i: u32 = 1;
+    while (i <= max) : (i += 1) {
+        const holder = try host.path(arena, &.{ "crane-slots", try std.fmt.allocPrint(arena, "{d}", .{i}), "holder" });
+        const h = try holderOf(arena, io, holder) orelse continue;
+        if (std.mem.eql(u8, h.name, name) and alive(h.pid)) return i;
+    }
+    return null;
+}
+
+/// The slot `pid` holds as `name`, as a release needs it (its holder's
+/// `epoch=` as the time it was taken).
+pub fn heldBy(arena: Allocator, io: Io, host: Host, name: []const u8, pid: i64) !?Held {
+    const max = try host.maxJobs(arena, io);
+    var i: u32 = 1;
+    while (i <= max) : (i += 1) {
+        const holder = try host.path(arena, &.{ "crane-slots", try std.fmt.allocPrint(arena, "{d}", .{i}), "holder" });
+        const text = Io.Dir.cwd().readFileAlloc(io, holder, arena, .limited(4096)) catch continue;
+        var fields = std.mem.tokenizeAny(u8, text, " \t\r\n");
+        const p = std.fmt.parseInt(i64, fields.next() orelse continue, 10) catch continue;
+        if (p != pid or !std.mem.eql(u8, fields.next() orelse "", name)) continue;
+        var t1: i64 = 0;
+        while (fields.next()) |f| if (std.mem.startsWith(u8, f, "epoch=")) {
+            t1 = std.fmt.parseInt(i64, f["epoch=".len..], 10) catch 0;
+        };
+        return .{ .slot = i, .name = name, .holder_pid = pid, .t1 = t1 };
+    }
+    return null;
+}
+
+/// What /proc/<pid>/stat says of a process: its command name (between the
+/// first `(` and the LAST `)`, which may hold spaces and parentheses) and
+/// its parent's pid (the field after the state).
+pub fn parseProcStat(text: []const u8) ?ProcStat {
+    const open = std.mem.indexOfScalar(u8, text, '(') orelse return null;
+    const close = std.mem.lastIndexOfScalar(u8, text, ')') orelse return null;
+    if (close < open) return null;
+    var rest = std.mem.tokenizeScalar(u8, text[close + 1 ..], ' ');
+    _ = rest.next() orelse return null; // state
+    const ppid = std.fmt.parseInt(i64, rest.next() orelse return null, 10) catch return null;
+    return .{ .comm = text[open + 1 .. close], .ppid = ppid };
+}
+
+/// What /proc/<pid>/stat says of `pid`, or null when it has none. Read
+/// with plain reads into a buffer: a /proc file's stat size is 0, and a
+/// reader that sizes its read from it (readFileAlloc, through sendFile)
+/// reads nothing - the job hook found no Runner.Worker on its first live
+/// run (run 46161194646 attempt 2, 1:43 PM ET 2026-11-28).
+pub fn procStat(arena: Allocator, io: Io, pid: i64) !?ProcStat {
+    const path = try std.fmt.allocPrint(arena, "/proc/{d}/stat", .{pid});
+    var file = Io.Dir.cwd().openFile(io, path, .{}) catch return null;
+    defer file.close(io);
+    var buffer: [4096]u8 = undefined;
+    const n = file.readPositionalAll(io, &buffer, 0) catch return null;
+    return parseProcStat(try arena.dupe(u8, buffer[0..n]));
+}
+
+pub const ProcStat = struct { comm: []const u8, ppid: i64 };
+
+/// The GitHub Actions runner's per-job process among `pid`'s ancestors
+/// (Linux /proc): it lives exactly as long as the job, so it holds the job's
+/// slot, and a killed runner leaves a dead holder that is reclaimed.
+pub fn runnerWorkerPid(arena: Allocator, io: Io, pid: i64) !?i64 {
+    var p = pid;
+    var hops: usize = 0;
+    while (p > 1 and hops < 64) : (hops += 1) {
+        const stat = try procStat(arena, io, p) orelse return null;
+        if (std.mem.eql(u8, stat.comm, "Runner.Worker")) return p;
+        p = stat.ppid;
     }
     return null;
 }
@@ -192,6 +275,26 @@ pub fn attempt(arena: Allocator, io: Io, host: Host, name: []const u8, ticket: [
     return .{ .wait = try std.fmt.allocPrint(arena, "{d} of {d} build slots busy, {d} waiting ahead", .{ max - free, max, ahead }) };
 }
 
+/// One turn of a waiter's loop. While a timed window holds the host
+/// (~/crane-pool-closed), the waiter holds NO ticket: the keeper's drain
+/// counts every live ticket in ~/crane-slotq as a build about to run and
+/// waits for it, while the ticket's waiter waits for the window, so a
+/// waiter that kept its ticket through a drain deadlocked server1 for 1 h
+/// 53 min (the CI job hook of run 46191589666, 4:18-6:11 PM ET
+/// 2026-11-28). A crane-remote job waits the same way, off the host, until
+/// it is placed. When the host opens, the waiter takes the SAME ticket
+/// name back, `<epoch>.<pid>` from when it first asked: its FIFO place.
+pub fn waitStep(arena: Allocator, io: Io, host: Host, name: []const u8, ticket: []const u8, holder_pid: i64, now_s: i64) !Attempt {
+    const ticket_path = try host.path(arena, &.{ "crane-slotq", ticket });
+    if (try host.closedBy(arena, io)) |by| {
+        Io.Dir.cwd().deleteFile(io, ticket_path) catch {};
+        return .{ .wait = try std.fmt.allocPrint(arena, "the host is closed for a timed window: {s} (holding no place in the queue, so its drain does not wait for this)", .{by}) };
+    }
+    try Io.Dir.cwd().createDirPath(io, try host.path(arena, &.{"crane-slotq"}));
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = ticket_path, .data = "" });
+    return attempt(arena, io, host, name, ticket, holder_pid, now_s);
+}
+
 /// A slot this process holds, or the one it inherited.
 pub const Held = struct {
     /// The slot taken here; null when inherited (nothing to give back).
@@ -199,6 +302,9 @@ pub const Held = struct {
     /// Why no slot was taken, when inherited.
     inherited: ?[]const u8 = null,
     name: []const u8,
+    /// The process whose life the slot lasts: this one, or (a CI job's) its
+    /// Runner.Worker.
+    holder_pid: i64 = 0,
     t1: i64 = 0,
 };
 
@@ -226,6 +332,13 @@ fn nowSeconds(io: Io) i64 {
 /// crane-remote job's mirror), unless one is inherited. `log` has
 /// `line(fmt, args)`; each change of the reason to wait is written there.
 pub fn claim(arena: Allocator, io: Io, host: Host, env: *const std.process.Environ.Map, name: []const u8, log: anytype) !Held {
+    return claimAs(arena, io, host, env, name, ownPid(), log);
+}
+
+/// `claim`, with `holder_pid` as the slot's holder: the slot lasts as long
+/// as that process (the CI job hook's Runner.Worker). This process waits;
+/// its own pid is the FIFO ticket's.
+pub fn claimAs(arena: Allocator, io: Io, host: Host, env: *const std.process.Environ.Map, name: []const u8, holder_pid: i64, log: anytype) !Held {
     if (try inherited(arena, io, host, env)) |why| {
         log.line("pool slot: {s} already holds this host's build slot ({s}): taking none", .{ name, why });
         return .{ .slot = null, .inherited = why, .name = name };
@@ -234,17 +347,15 @@ pub fn claim(arena: Allocator, io: Io, host: Host, env: *const std.process.Envir
     const t0 = nowSeconds(io);
     const ticket = try std.fmt.allocPrint(arena, "{d}.{d}", .{ t0, pid });
     const ticket_path = try host.path(arena, &.{ "crane-slotq", ticket });
-    try Io.Dir.cwd().createDirPath(io, try host.path(arena, &.{"crane-slotq"}));
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = ticket_path, .data = "" });
     defer Io.Dir.cwd().deleteFile(io, ticket_path) catch {};
     var said: []const u8 = "";
     while (true) {
-        switch (try attempt(arena, io, host, name, ticket, pid, nowSeconds(io))) {
+        switch (try waitStep(arena, io, host, name, ticket, holder_pid, nowSeconds(io))) {
             .took => |slot| {
                 const t1 = nowSeconds(io);
                 appendWaits(arena, io, host, try std.fmt.allocPrint(arena, "{s} slot mirror={s} slot={d} waited={d}s\n", .{ try stamp(arena, t1), name, slot, t1 - t0 }));
-                log.line("pool slot: {s} holds build slot {d} (pid {d}), waited {d} s", .{ name, slot, pid, t1 - t0 });
-                return .{ .slot = slot, .name = name, .t1 = t1 };
+                log.line("pool slot: {s} holds build slot {d} (pid {d}), waited {d} s", .{ name, slot, holder_pid, t1 - t0 });
+                return .{ .slot = slot, .name = name, .holder_pid = holder_pid, .t1 = t1 };
             },
             .wait => |why| {
                 if (!std.mem.eql(u8, why, said)) {
@@ -262,7 +373,7 @@ pub fn release(arena: Allocator, io: Io, host: Host, held: Held, log: anytype) v
     const slot = held.slot orelse return;
     const dir = host.path(arena, &.{ "crane-slots", std.fmt.allocPrint(arena, "{d}", .{slot}) catch return }) catch return;
     const h = (holderOf(arena, io, std.fs.path.join(arena, &.{ dir, "holder" }) catch return) catch return) orelse return;
-    if (h.pid != ownPid()) return;
+    if (h.pid != held.holder_pid) return;
     Io.Dir.cwd().deleteTree(io, dir) catch return;
     const now = nowSeconds(io);
     appendWaits(arena, io, host, std.fmt.allocPrint(arena, "{s} slot-release mirror={s} slot={d} held={d}s\n", .{ stamp(arena, now) catch "", held.name, slot, now - held.t1 }) catch return);
