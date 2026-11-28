@@ -2097,8 +2097,18 @@ pub fn main(init: std.process.Init) !u8 {
         std.Io.Dir.cwd().access(io, path, .{}) catch break :blk false;
         break :blk true;
     } else false;
-    var process = try browser_mod.Process.init(.{ .snapshot_path = if (has_snapshot) snapshot else null });
+    // Only the snapshot beside this executable, never one in the current
+    // directory, which may be any build's (Chrome's rule: gin/v8_initializer.cc
+    // GetV8FilePath, DIR_ASSETS). "" is none.
+    var process = try browser_mod.Process.init(.{ .snapshot_path = if (has_snapshot) snapshot else "" });
     defer process.deinit();
+    if (!browser_mod.Process.hasSnapshot()) {
+        if (has_snapshot) {
+            std.log.warn("{s} was not used; starting without a snapshot (each page's realm is built from scratch: a slower start)", .{snapshot.?});
+        } else {
+            std.log.warn("no whatwg_snapshot.bin beside this executable; starting without a snapshot (each page's realm is built from scratch: a slower start)", .{});
+        }
+    }
 
     if (comptime devtools.enabled) {
         if (options.mcp_port != null) return serveMcpHttp(allocator, options, err_out);

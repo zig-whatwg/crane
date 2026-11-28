@@ -41,6 +41,8 @@ pub const std_options: std.Options = .{
     .signal_stack_size = null,
 };
 
+const cli_log = std.log.scoped(.crane);
+
 pub const build_info: crash_handler.BuildInfo = .{
     .version = crane_options.version,
     .git_sha = crane_options.git_sha,
@@ -726,11 +728,23 @@ pub fn main(init: std.process.Init) !u8 {
         err_out.flush() catch {};
     };
 
+    // Only the snapshot beside this executable - never one in the current
+    // directory, which may be any build's - as Chrome reads snapshot_blob.bin
+    // only from its own directory (gin/v8_initializer.cc GetV8FilePath,
+    // DIR_ASSETS). "" is none: Process.init then searches nowhere else.
     const snapshot_path = resolveSnapshotPath(io, allocator);
     defer if (snapshot_path) |p| allocator.free(p);
 
-    var process = try browser_mod.Process.init(.{ .snapshot_path = snapshot_path });
+    var process = try browser_mod.Process.init(.{ .snapshot_path = snapshot_path orelse "" });
     defer process.deinit();
+    if (!browser_mod.Process.hasSnapshot()) {
+        // The engine said why it refused a file it was given, above.
+        if (snapshot_path) |p| {
+            cli_log.warn("{s} was not used; starting without a snapshot (each page's realm is built from scratch: a slower start)", .{p});
+        } else {
+            cli_log.warn("no whatwg_snapshot.bin beside this executable; starting without a snapshot (each page's realm is built from scratch: a slower start)", .{});
+        }
+    }
 
     if (options.mcp) {
         return browser_cli.serveMcpStdio(allocator, "crane", options, err_out);

@@ -143,8 +143,11 @@ fn usableSnapshot(stamped_data: []const u8) Error![]const u8 {
     // callback by its index.
     external_references.registerAllExternalReferences();
     const count = external_references.getExternalReferenceStats().count;
-    if (!snapshot_loader.stampMatches(stamped, count)) {
-        log.warn("the snapshot was made against {d} external references and this build has {d}", .{ stamped.reference_count, count });
+    // Another engine build's blob is refused before V8 sees it: V8 compares
+    // only its version and would abort deserializing it (snapshot_loader.zig
+    // stamp_magic).
+    if (!snapshot_loader.stampMatches(stamped, count, snapshot_loader.build_id)) {
+        snapshot_loader.warnRefused(stamped, count, snapshot_loader.build_id);
         return error.OperationFailed;
     }
     return stamped.blob;

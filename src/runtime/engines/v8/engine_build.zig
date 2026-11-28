@@ -90,12 +90,16 @@ pub const Options = struct {
     /// diagnosis; null, not given, is its fixed mode
     /// (build/snapshot_generator_mode.zig, `addStartupData`).
     snapshot_generator_optimize: ?std.builtin.OptimizeMode,
+    /// The identity of the V8 build this build links (`engineBuildId`): the
+    /// snapshot generator writes it into every blob's stamp and the loader
+    /// of every program refuses a blob with another (snapshot_loader.zig).
+    build_id: []const u8 = "",
 };
 
 /// Declare the V8 adapter's build options. `target`: what the build is for -
 /// -Djitless defaults from it.
 pub fn declareOptions(b: *std.Build, target: std.Build.ResolvedTarget) Options {
-    return .{
+    var options: Options = .{
         // Where this target's V8 archives live.
         //
         // -Dv8-build picks between builds of the same V8: `static` (the default)
@@ -209,6 +213,47 @@ pub fn declareOptions(b: *std.Build, target: std.Build.ResolvedTarget) Options {
             "Optimize mode of the V8 snapshot generator (default: Debug, whatever -Doptimize says)",
         ),
     };
+    options.build_id = engineBuildId(b, target, options);
+    return options;
+}
+
+/// The identity of the V8 build `options` select for `target`: the first 16
+/// bytes, in hex, of the SHA-256 of the archive set's SHA256SUMS - the file
+/// scripts/build-v8-15.7.sh writes over every archive, header and flag file
+/// it installs (a static install's at its root, a dynamic one's in
+/// out/dynamic/) - read at configure time as a tracked input. Two V8 builds
+/// of one version (a static monolith and a component build; a build against
+/// the host's glibc and one against Chromium's sysroot) have different sums
+/// and so different identities. V8 itself only compares its version string
+/// (src/snapshot/snapshot.cc SnapshotImpl::CheckVersion) and then CHECK-fails
+/// deep in deserialization when the builds differ - "Check failed:
+/// table->address(index) == table->address(encoded_index)" in
+/// StartupDeserializer::DeserializeAndCheckExternalReferenceTable, chat.local
+/// 2026-11-27, a component build's blob beside a static build. An archive
+/// set without sums has the identity "unidentified" (its blobs are then held
+/// only to the reference count, as before).
+fn engineBuildId(b: *std.Build, target: std.Build.ResolvedTarget, options: Options) []const u8 {
+    const selected = archives.selectResolved(b.allocator, .{
+        .version = options.version,
+        .build = options.build,
+        .link_mode = options.link_mode,
+        .custom_dir = options.dir,
+        .os = target.result.os.tag,
+    }) catch return "unidentified";
+    const sums = switch (options.link_mode) {
+        .dynamic => b.fmt("{s}/SHA256SUMS", .{selected.dir}),
+        // out/static -> the install's root.
+        .static => b.fmt("{s}/SHA256SUMS", .{std.fs.path.dirnamePosix(std.fs.path.dirnamePosix(selected.dir) orelse ".") orelse "."}),
+    };
+    const dir_handle = if (selected.cwd_relative) std.Io.Dir.cwd() else b.root.root_dir.handle;
+    const text = dir_handle.readFileAlloc(b.graph.io, sums, b.allocator, .limited(16 << 20)) catch |err| {
+        if (err == error.FileNotFound) dependOnAbsence(b, sums, selected.cwd_relative) else b.graph.poisonCache();
+        return "unidentified";
+    };
+    b.dependOnFileContents(archiveLazyPath(b, sums, selected.cwd_relative));
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(text, &digest, .{});
+    return b.fmt("{x}", .{digest[0..16]});
 }
 
 /// Put `options` in the adapter's own options module. The last three - the
@@ -226,6 +271,10 @@ pub fn apply(options: Options, adapter_options: *std.Build.Step.Options) void {
     adapter_options.addOption(bool, "jitless", options.jitless);
     adapter_options.addOption(bool, "v8_compilation_cache", options.compilation_cache);
     adapter_options.addOption([]const u8, "v8_extra_flags", std.mem.trim(u8, options.extra_flags, " "));
+    // The V8 build's identity, which every snapshot stamp carries
+    // (snapshot_loader.zig): the generator and every program that restores
+    // a snapshot read the same value.
+    adapter_options.addOption([]const u8, "engine_build_id", options.build_id);
 }
 
 /// V8 is the engine of every build but an iOS one: iOS is JavaScriptCore's
