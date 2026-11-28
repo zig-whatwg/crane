@@ -375,7 +375,7 @@ const ObserverTask = struct {
         // invoke steps 5 and 10: dom.callback_sequences), not the observer's.
         const records = try observer.takeRecords(callback_sequences.argumentRealm(realm, &callback));
         defer records.release();
-        const completion = try engine.invokeCallbackFunction(realm, &callback, .{ .value = active.value }, &.{ records.value, active.value }, .{
+        const completion = try engine.invokeCallbackFunction(realm, "ReportingObserverCallback", &callback, .{ .value = active.value }, &.{ records.value, active.value }, .{
             .report = .{ .report = observer.exception_reporter, .host = realm },
         });
         switch (completion) {

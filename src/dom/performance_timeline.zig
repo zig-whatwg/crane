@@ -825,7 +825,7 @@ fn notifyObserver(timeline: *Timeline, realm: runtime.Context, po: *Observer) !v
     // 3.3.9. Invoke po's observer callback with « observerEntryList, po,
     // callbackOptions », "report", and po.
     const observer_value: runtime.JSValue = .{ .instance = po.instance };
-    const completion = try engine.invokeCallbackFunction(realm, &callback, .{ .value = observer_value }, &.{ .{ .instance = observer_entry_list }, observer_value, callback_options.value }, .{
+    const completion = try engine.invokeCallbackFunction(realm, "PerformanceObserverCallback", &callback, .{ .value = observer_value }, &.{ .{ .instance = observer_entry_list }, observer_value, callback_options.value }, .{
         .report = .{ .report = reportException, .host = realm },
     });
     switch (completion) {

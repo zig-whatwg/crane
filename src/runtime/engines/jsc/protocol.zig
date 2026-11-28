@@ -365,6 +365,11 @@ pub fn extractErrorInformation(_: Context, _: JSValue, _: Allocator) Error!engin
 pub fn runningScriptLocation(_: *Agent, _: Allocator) Error!?engine.ScriptLocation {
     return null;
 }
+/// Long Animation Frames "apply source location" needs where a function was
+/// defined; this adapter cannot say.
+pub fn functionDefinitionLocation(_: Context, _: JSValue, _: Allocator) Error!?engine.FunctionDefinitionLocation {
+    return null;
+}
 pub fn parseModule(_: Context, _: []const u8, _: engine.SourcePosition, _: []const u8, _: ?*anyopaque) Error!engine.ParseResult {
     return error.NotSupported;
 }
@@ -399,7 +404,7 @@ pub fn releaseModuleRecord(_: *engine.ModuleRecord) void {}
 // a binding's return, leaveAlgorithmToNative at a callback's), and
 // requestGarbageCollection drains only at depth zero
 // (oweDrainIfInAlgorithm) - as the V8 adapter's dom_algorithm.zig does.
-pub fn invokeCallbackFunction(_: Context, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
+pub fn invokeCallbackFunction(_: Context, _: []const u8, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
     return error.NotSupported;
 }
 
@@ -409,10 +414,10 @@ pub fn invokeCallbackFunction(_: Context, _: *const engine.CallbackFunction, _: 
 /// JSObjectCallAsConstructor(ctx, F, argc, argv, &exception) - a non-null
 /// `exception` is the throw completion, else the result is the normal one
 /// (JSValueProtect'ed as the Owned).
-pub fn constructCallbackFunction(_: Context, _: *const engine.CallbackFunction, _: []const JSValue) Error!engine.Completion {
+pub fn constructCallbackFunction(_: Context, _: []const u8, _: *const engine.CallbackFunction, _: []const JSValue) Error!engine.Completion {
     return error.NotSupported;
 }
-pub fn callUserObjectOperation(_: Context, _: *const engine.CallbackInterface, _: []const u8, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
+pub fn callUserObjectOperation(_: Context, _: []const u8, _: *const engine.CallbackInterface, _: []const u8, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
     return error.NotSupported;
 }
 pub fn invokeCallbackFunctionAs(comptime R: type, comptime _: engine.ReturnOptions, _: Context, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: anytype, _: engine.ExceptionBehavior, _: std.mem.Allocator) Error!engine.Returned(R) {

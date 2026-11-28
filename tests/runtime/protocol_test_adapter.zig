@@ -277,6 +277,8 @@ pub fn runClassicScript(realm: Context, source: engine.ScriptSource, url: []cons
 /// exception pending in: an empty script completes; a muted one "throws"
 /// (the host's NetworkError path); any other cannot be run.
 pub fn runClassicScriptWithOptions(realm: Context, source: engine.ScriptSource, url: []const u8, options: engine.ClassicScriptOptions, reporter: engine.Reporter) Error!void {
+    // "Run a classic script" step 3, between creating and evaluating.
+    if (options.evaluation_starting) |starting| starting.steps(starting.data);
     return runClassicScript(realm, source, url, options.host_defined, reporter);
 }
 
@@ -322,6 +324,11 @@ pub fn extractErrorInformation(_: Context, _: JSValue, _: Allocator) Error!engin
 pub fn runningScriptLocation(_: *Agent, _: Allocator) Error!?engine.ScriptLocation {
     return null;
 }
+/// Long Animation Frames "apply source location" needs where a function was
+/// defined; this adapter cannot say.
+pub fn functionDefinitionLocation(_: Context, _: JSValue, _: Allocator) Error!?engine.FunctionDefinitionLocation {
+    return null;
+}
 pub fn parseModule(_: Context, _: []const u8, _: engine.SourcePosition, _: []const u8, _: ?*anyopaque) Error!engine.ParseResult {
     return error.NotSupported;
 }
@@ -346,15 +353,15 @@ pub fn releaseModuleRecord(_: *engine.ModuleRecord) void {}
 // 4.4 Invoking callbacks
 /// No engine: no callback runs, so none of a Window whose Document is not
 /// fully active either (engine_protocol.zig invokeCallbackFunction).
-pub fn invokeCallbackFunction(_: Context, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
+pub fn invokeCallbackFunction(_: Context, _: []const u8, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
     return error.NotSupported;
 }
 
 /// No engine: nothing to construct.
-pub fn constructCallbackFunction(_: Context, _: *const engine.CallbackFunction, _: []const JSValue) Error!engine.Completion {
+pub fn constructCallbackFunction(_: Context, _: []const u8, _: *const engine.CallbackFunction, _: []const JSValue) Error!engine.Completion {
     return error.NotSupported;
 }
-pub fn callUserObjectOperation(_: Context, _: *const engine.CallbackInterface, _: []const u8, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
+pub fn callUserObjectOperation(_: Context, _: []const u8, _: *const engine.CallbackInterface, _: []const u8, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
     return error.NotSupported;
 }
 pub fn invokeCallbackFunctionAs(comptime R: type, comptime _: engine.ReturnOptions, _: Context, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: anytype, _: engine.ExceptionBehavior, _: std.mem.Allocator) Error!engine.Returned(R) {

@@ -176,7 +176,7 @@ pub const Realm = struct {
         if (args.len > argument_values.len) return error.V8Failure;
         for (args, 0..) |arg, i| argument_values[i] = arg.value;
         const this_arg: engine.CallbackThis = if (this) |t| .{ .value = t.value } else .undefined;
-        const completion = engine.invokeCallbackFunction(self.ctx, &callback, this_arg, argument_values[0..args.len], .rethrow) catch |err|
+        const completion = engine.invokeCallbackFunction(self.ctx, "", &callback, this_arg, argument_values[0..args.len], .rethrow) catch |err|
             return fromEngineError(err);
         return switch (completion) {
             .normal => |v| .{ .normal = adopt(self.ctx, v) },

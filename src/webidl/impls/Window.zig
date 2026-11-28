@@ -3515,7 +3515,7 @@ fn invokeIdleCallback(realm: runtime.Context, callback: engine.CallbackFunction,
     // ours to free.
     const generation = runtime.SlabAllocator.generationOf(deadline_arg);
     defer runtime.Instance.releaseIfUnwrapped(deadline_arg, generation);
-    const completion = engine.invokeCallbackFunction(realm, &callback, .undefined, &.{.{ .instance = deadline_arg }}, .{
+    const completion = engine.invokeCallbackFunction(realm, "IdleRequestCallback", &callback, .undefined, &.{.{ .instance = deadline_arg }}, .{
         .report = .{ .report = reportIdleCallbackException, .host = realm },
     }) catch |err| {
         log.debug("an idle callback was not invoked: {}", .{err});

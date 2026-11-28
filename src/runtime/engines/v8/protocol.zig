@@ -594,6 +594,10 @@ pub fn runningScriptLocation(agent: *Agent, allocator: Allocator) Error!?engine.
     return protocol_scripts.runningScriptLocation(agent, allocator);
 }
 
+pub fn functionDefinitionLocation(realm: Context, function: JSValue, allocator: Allocator) Error!?engine.FunctionDefinitionLocation {
+    return protocol_scripts.functionDefinitionLocation(realm, function, allocator);
+}
+
 pub const parseModule = protocol_modules.parseModule;
 pub const parseJSONModule = protocol_modules.parseJSONModule;
 pub const createDefaultExportSyntheticModule = protocol_modules.createDefaultExportSyntheticModule;
@@ -611,31 +615,31 @@ pub const releaseModuleRecord = protocol_modules.releaseModuleRecord;
 // ============================================================================
 
 const protocol_callbacks = @import("protocol_callbacks.zig");
-pub fn invokeCallbackFunction(realm: Context, callback: *const engine.CallbackFunction, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior) Error!engine.Completion {
+pub fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: *const engine.CallbackFunction, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior) Error!engine.Completion {
     forbidScriptInHold(realm);
     // A native algorithm calls script: a DOM algorithm on the agent's stack
     // until the callback returns to it (dom_algorithm.zig, risk 4).
     const algorithm = dom_algorithm.enterCallback(realm);
     defer dom_algorithm.leaveCallback(algorithm);
-    return protocol_callbacks.invokeCallbackFunction(realm, callback, this_arg, args, behavior);
+    return protocol_callbacks.invokeCallbackFunction(realm, identifier, callback, this_arg, args, behavior);
 }
 
-pub fn constructCallbackFunction(realm: Context, callback: *const engine.CallbackFunction, args: []const JSValue) Error!engine.Completion {
+pub fn constructCallbackFunction(realm: Context, identifier: []const u8, callback: *const engine.CallbackFunction, args: []const JSValue) Error!engine.Completion {
     forbidScriptInHold(realm);
     // A native algorithm calls script: a DOM algorithm on the agent's stack
     // until the callback returns to it (dom_algorithm.zig, risk 4).
     const algorithm = dom_algorithm.enterCallback(realm);
     defer dom_algorithm.leaveCallback(algorithm);
-    return protocol_callbacks.constructCallbackFunction(realm, callback, args);
+    return protocol_callbacks.constructCallbackFunction(realm, identifier, callback, args);
 }
 
-pub fn callUserObjectOperation(realm: Context, callback: *const engine.CallbackInterface, operation: []const u8, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior) Error!engine.Completion {
+pub fn callUserObjectOperation(realm: Context, identifier: []const u8, callback: *const engine.CallbackInterface, operation: []const u8, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior) Error!engine.Completion {
     forbidScriptInHold(realm);
     // A native algorithm calls script: a DOM algorithm on the agent's stack
     // until the callback returns to it (dom_algorithm.zig, risk 4).
     const algorithm = dom_algorithm.enterCallback(realm);
     defer dom_algorithm.leaveCallback(algorithm);
-    return protocol_callbacks.callUserObjectOperation(realm, callback, operation, this_arg, args, behavior);
+    return protocol_callbacks.callUserObjectOperation(realm, identifier, callback, operation, this_arg, args, behavior);
 }
 
 pub fn invokeCallbackFunctionAs(comptime R: type, comptime return_options: engine.ReturnOptions, realm: Context, callback: *const engine.CallbackFunction, this_arg: engine.CallbackThis, args: anytype, behavior: engine.ExceptionBehavior, allocator: std.mem.Allocator) Error!engine.Returned(R) {
@@ -980,6 +984,9 @@ pub fn resolvePromise(capability: *engine.PromiseCapability, value: JSValue) Err
     // A detached realm's promise the collector took: nothing to settle, and
     // its context must not be entered (v8_engine.v8CreatePromise).
     if (v8_engine.promiseCollected(@ptrCast(@alignCast(capability.state)))) return;
+    // LoAF 4.1, prepended to WebIDL "resolve a promise": record timing info
+    // for promise resolver given p and "resolve-promise".
+    recordPromiseResolver(capability, .resolve);
     const resolved = switch (value) {
         // Its wrapper in its relevant realm, not the promise's.
         .instance => |instance| blk: {
@@ -1013,11 +1020,23 @@ pub fn rejectPromise(capability: *engine.PromiseCapability, reason: JSValue) Err
     // A detached realm's promise the collector took: nothing to settle, and
     // its context must not be entered (v8_engine.v8CreatePromise).
     if (v8_engine.promiseCollected(handle)) return;
+    // LoAF 4.1, prepended to WebIDL "reject a promise": record timing info
+    // for promise resolver given p and "reject-promise".
+    recordPromiseResolver(capability, .reject);
     const scope = @import("js_scope.zig").JsScope.initFromV8Context(handle.context) orelse return error.OperationFailed;
     defer scope.deinit();
     const relevant = try support.Relevant.of(handle.isolate, reason);
     defer relevant.release();
     return v8_engine.v8RejectPromiseWithValue(capability.state, relevant.value) catch |err| protocolError(err);
+}
+
+/// HostHooks.recordTimingInfoForPromiseResolver for the capability's
+/// promise, whose relevant realm is the context it was made in
+/// (`createPromise`). A context the context manager hosts no realm for has
+/// no settings object: nothing is recorded.
+fn recordPromiseResolver(capability: *engine.PromiseCapability, kind: engine.PromiseResolverKind) void {
+    const handle: *v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
+    protocol_agents.recordTimingInfoForPromiseResolver(handle.isolate, handle.context, kind);
 }
 
 pub fn releasePromiseCapability(capability: *engine.PromiseCapability) void {

@@ -242,7 +242,7 @@ fn invokeReaction(_: void, element: *runtime.Instance, reaction: *Reaction) void
             };
             // Invoke reactions step 1.2.2: WebIDL invocation reports a callback
             // exception in its own realm and continues with the next reaction.
-            const completion = engine.invokeCallbackFunction(element.ctx, callback, .{ .value = .{ .instance = element } }, args, .{
+            const completion = engine.invokeCallbackFunction(element.ctx, "Function", callback, .{ .value = .{ .instance = element } }, args, .{
                 .report = .{ .report = reportException, .host = element.ctx },
             }) catch return;
             switch (completion) {

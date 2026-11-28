@@ -4309,6 +4309,16 @@ pub extern fn v8_WebAssembly_InstallAddressDescriptors(isolate: *Isolate, contex
 /// current one.
 pub extern fn v8_Isolate_RunningScriptLocation(isolate: *Isolate, url: *?[*]u8, url_len: *usize, line: *c_int, column: *c_int) bool;
 // ---- end lane: csp2 ----
+// ---- lane: loaf1 ----
+/// Where function `value` was defined, through bound functions (engine.
+/// functionDefinitionLocation): `url.*` and `name.*` malloc'd UTF-8 (freed
+/// by the caller; null for none), `muted.*` the script origin's opaque flag
+/// and, when not muted, the 0-based start position and 1-based line and
+/// column (-1: unknown or muted). False when `value` is not a function or
+/// was defined in no script. `isolate` is the current one; `context` is
+/// entered for the call.
+pub extern fn v8_Function_DefinitionLocation(context: *Context, value: *Value, url: *?[*]u8, url_len: *usize, name: *?[*]u8, name_len: *usize, muted: *bool, char_position: *c_int, line: *c_int, column: *c_int) bool;
+// ---- end lane: loaf1 ----
 // ---- lane: cxsupport ----
 /// The regexp operations' per-agent state (v8_wrapper.cpp):
 /// engine.matchesPatternAttribute's, regExpCreateCheck's and

@@ -786,7 +786,38 @@ pub const HostHooks = struct {
     ///
     /// Not installed: the engine does not define the two functions.
     compilePotentialWebAssemblyResponse: ?*const fn (host: ?*anyopaque, realm: Context, source: JSValue, compilation: *WebAssemblyResponseCompilation) void = null,
+    /// Long Animation Frames 4.1: "record timing info for user callback"
+    /// given F and relevant settings, inserted into WebIDL "invoke a callback
+    /// function" once it has both - and, the integrator's ruling R2 (11:12 AM
+    /// ET 2026-11-28), into "call a user object's operation" too, as Blink's
+    /// CallbackInvokeHelper::CallInternal fires probe::InvokeCallback for
+    /// callback functions and callback interfaces alike
+    /// (third_party/blink/renderer/bindings/core/v8/callback_invoke_helper.cc).
+    /// Every invoke*/construct*/callUserObjectOperation* operation calls it
+    /// for a callback it is about to run, after the callback's realm is
+    /// known to be runnable and before the call: `relevant_realm` is F's (or
+    /// O's) associated realm - relevant settings' realm; `identifier` the
+    /// callback type's identifier as the caller gave it ("" for none);
+    /// `callback` BORROWED for the call - the function that is about to run
+    /// (for a callback interface, X: O, or the operation O's property gave).
+    /// Runs no script; called on the agent's thread with no microtask
+    /// checkpoint possible. Not called for a callback that is not run (not
+    /// callable, a realm whose Document is not fully active). Not installed:
+    /// nothing is called.
+    recordTimingInfoForUserCallback: ?*const fn (host: ?*anyopaque, relevant_realm: Context, identifier: []const u8, callback: JSValue) void = null,
+    /// Long Animation Frames 4.1: "record timing info for promise resolver"
+    /// given p and "resolve-promise" or "reject-promise", prepended to WebIDL
+    /// "resolve a promise" and "reject a promise" - `resolvePromise` and
+    /// `rejectPromise` call it first, for a promise not yet collected.
+    /// `realm` is p's relevant realm. Runs no script. Not installed: nothing
+    /// is called.
+    recordTimingInfoForPromiseResolver: ?*const fn (host: ?*anyopaque, realm: Context, kind: PromiseResolverKind) void = null,
 };
+
+/// Which WebIDL algorithm settles a promise (HostHooks.
+/// recordTimingInfoForPromiseResolver): Long Animation Frames'
+/// ScriptInvokerType "resolve-promise" and "reject-promise".
+pub const PromiseResolverKind = enum { resolve, reject };
 
 /// One "compile a potential WebAssembly response" (WebAssembly Web API 2) in
 /// progress, from HostHooks.compilePotentialWebAssemblyResponse to the
@@ -2072,6 +2103,23 @@ pub inline fn runClassicScript(realm: Context, source: ScriptSource, url: []cons
 pub const ClassicScriptOptions = struct {
     host_defined: ?*anyopaque = null,
     muted_errors: bool = false,
+    /// HTML "run a classic script" step 3 - Long Animation Frames "record
+    /// classic script execution start time" - which comes after "create a
+    /// classic script" (ParseScript) and before "prepare to run script" and
+    /// ScriptEvaluation: the operation creates and runs the script in one
+    /// call, so it calls these steps between the two, once, with `data` -
+    /// whether the script parsed or not (step 6 rethrows a parse error after
+    /// step 3). Run on the agent's thread; they run no script. Blink records
+    /// the same moment in V8ScriptRunner::RunCompiledScript (probe::
+    /// ExecuteScript, after compilation). Null: none.
+    evaluation_starting: ?EvaluationStarting = null,
+};
+
+/// `ClassicScriptOptions.evaluation_starting`: the host's steps and their
+/// data, BORROWED for the operation's call.
+pub const EvaluationStarting = struct {
+    steps: RealmSteps,
+    data: ?*anyopaque = null,
 };
 
 /// HTML "run a classic script", preserving the script's muted-errors flag
@@ -2229,6 +2277,49 @@ pub inline fn runningScriptLocation(agent: *Agent, allocator: std.mem.Allocator)
     return impl.runningScriptLocation(agent, allocator);
 }
 
+/// Where a function was defined (`functionDefinitionLocation`).
+pub const FunctionDefinitionLocation = struct {
+    /// The URL the script the function was defined in was compiled with
+    /// (its resource name: for an external classic script the URL it was
+    /// requested from, before any redirect - LoAF's "exposed source URL" -
+    /// for an inline one its document's URL); "" for none. OWNED by the
+    /// allocator the operation was given.
+    url: []u8,
+    /// The script's muted errors: a classic script whose response was
+    /// CORS-cross-origin. When true, nothing below is given (LoAF "apply
+    /// source location" step 5).
+    muted_errors: bool,
+    /// The function's name - its own "name", as defined, not one a caller
+    /// inferred (V8 Function::GetName, as Blink); "" for an anonymous one
+    /// and when muted. OWNED like `url`.
+    name: []u8,
+    /// The 0-based position in the script's source where the function is
+    /// defined; -1 when muted.
+    char_position: i64,
+    /// The 1-based line and column of that position; -1 when muted or
+    /// unknown.
+    line: i64,
+    column: i64,
+
+    pub fn deinit(self: FunctionDefinitionLocation, allocator: std.mem.Allocator) void {
+        allocator.free(self.url);
+        allocator.free(self.name);
+    }
+};
+
+/// Long Animation Frames 3.2.2 "apply source location" steps 1-2 and 5-9:
+/// "the script where `callback` was defined", and its name and position
+/// there. `function` (BORROWED; read in `realm`) is followed through a bound
+/// function to its [[BoundTargetFunction]], as Blink's
+/// CaptureScriptSourceLocation follows v8::Function::GetBoundFunction
+/// (third_party/blink/renderer/core/frame/animation_frame_timing_monitor.cc).
+/// Null when it is not a function, or when it was defined in no script (a
+/// built-in function, a host's) - and where the engine cannot say
+/// (JavaScriptCore and QuickJS: always). Runs no script.
+pub inline fn functionDefinitionLocation(realm: Context, function: JSValue, allocator: std.mem.Allocator) Error!?FunctionDefinitionLocation {
+    return impl.functionDefinitionLocation(realm, function, allocator);
+}
+
 /// ECMAScript ParseModule. `start` is where `source` starts in its resource
 /// (an inline module script's text in its document; `.{}` for a module of
 /// its own), as `SourcePosition` says. `host_defined` is the host's, handed
@@ -2303,9 +2394,15 @@ pub inline fn releaseModuleRecord(record: *ModuleRecord) void {
 /// run: OperationFailed, with nothing called, thrown or reported. DOM inner
 /// invoke step 8 skips such a listener; Blink (IsCallbackFunctionRunnable) and
 /// Gecko (CallbackObject::CallSetup) refuse every such callback.
-pub inline fn invokeCallbackFunction(realm: Context, callback: *const CallbackFunction, this_arg: CallbackThis, args: []const JSValue, behavior: ExceptionBehavior) Error!Completion {
+///
+/// `identifier` is the callback type's identifier ("FrameRequestCallback",
+/// "TimerHandler:setTimeout", ...) - what Long Animation Frames reports as
+/// the invoker (HostHooks.recordTimingInfoForUserCallback), static for the
+/// call; "" for none. The typed operations take theirs from
+/// `ReturnOptions.identifier`.
+pub inline fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: *const CallbackFunction, this_arg: CallbackThis, args: []const JSValue, behavior: ExceptionBehavior) Error!Completion {
     runtime.native_holds.assertNone(realm.agent, "invokeCallbackFunction");
-    return impl.invokeCallbackFunction(realm, callback, this_arg, args, behavior);
+    return impl.invokeCallbackFunction(realm, identifier, callback, this_arg, args, behavior);
 }
 
 /// WebIDL "construct a callback function" (3.12): Construct(F, args) for a
@@ -2334,20 +2431,23 @@ pub inline fn invokeCallbackFunction(realm: Context, callback: *const CallbackFu
 /// second, independent keep is safe: each owner releases only its own.
 ///
 /// A callback of a Window whose associated Document is not fully active is
-/// not run, as for invokeCallbackFunction: OperationFailed.
-pub inline fn constructCallbackFunction(realm: Context, callback: *const CallbackFunction, args: []const JSValue) Error!Completion {
+/// not run, as for invokeCallbackFunction: OperationFailed. `identifier` as
+/// for invokeCallbackFunction.
+pub inline fn constructCallbackFunction(realm: Context, identifier: []const u8, callback: *const CallbackFunction, args: []const JSValue) Error!Completion {
     runtime.native_holds.assertNone(realm.agent, "constructCallbackFunction");
-    return impl.constructCallbackFunction(realm, callback, args);
+    return impl.constructCallbackFunction(realm, identifier, callback, args);
 }
 
 /// WebIDL "call a user object's operation": a callback interface value
 /// called as a function, or through its `operation`. `realm` and the
 /// incumbent as for invokeCallbackFunction; `callback` is BORROWED. A
 /// callback of a Window whose associated Document is not fully active is not
-/// run, as for invokeCallbackFunction: OperationFailed.
-pub inline fn callUserObjectOperation(realm: Context, callback: *const CallbackInterface, operation: []const u8, this_arg: CallbackThis, args: []const JSValue, behavior: ExceptionBehavior) Error!Completion {
+/// run, as for invokeCallbackFunction: OperationFailed. `identifier` is the
+/// callback interface's identifier ("NodeFilter", ...), as for
+/// invokeCallbackFunction.
+pub inline fn callUserObjectOperation(realm: Context, identifier: []const u8, callback: *const CallbackInterface, operation: []const u8, this_arg: CallbackThis, args: []const JSValue, behavior: ExceptionBehavior) Error!Completion {
     runtime.native_holds.assertNone(realm.agent, "callUserObjectOperation");
-    return impl.callUserObjectOperation(realm, callback, operation, this_arg, args, behavior);
+    return impl.callUserObjectOperation(realm, identifier, callback, operation, this_arg, args, behavior);
 }
 
 /// Extra WebIDL return/conversion metadata that a Zig type `R` cannot carry on
@@ -2359,6 +2459,10 @@ pub const ReturnOptions = struct {
     interface: ?type = null,
     restricted_float: bool = false,
     byte_string: bool = false,
+    /// The callback type's identifier, for HostHooks.
+    /// recordTimingInfoForUserCallback (Long Animation Frames' invoker name;
+    /// Blink's class_like_name_, generated per callback type); "" for none.
+    identifier: []const u8 = "",
 };
 
 /// A converted IDL value from a callback invocation or prose conversion, kept

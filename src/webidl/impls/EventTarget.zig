@@ -2219,7 +2219,7 @@ fn callListener(callback: engine.CallbackInterface, event: *runtime.Instance, cu
     // exception: report exception for listener's callback's corresponding
     // JavaScript object's associated realm's global object."
     var reporter = DispatchReporter{ .realm = realm, .did_throw = did_throw };
-    const completion = engine.callUserObjectOperation(realm, &held, "handleEvent", .{ .value = .{ .instance = current_target } }, &.{.{ .instance = event }}, .{
+    const completion = engine.callUserObjectOperation(realm, "EventListener", &held, "handleEvent", .{ .value = .{ .instance = current_target } }, &.{.{ .instance = event }}, .{
         .report = .{ .report = DispatchReporter.report, .host = &reporter },
     }) catch |err| {
         log.debug("listener call failed: {}", .{err});
@@ -2367,7 +2367,7 @@ fn invokeIdlEventHandler(instance: *runtime.Instance, event: *runtime.Instance, 
         return;
     }
 
-    const completion = engine.invokeCallbackFunction(realm, &callback, .{ .value = .{ .instance = instance } }, args, behavior) catch |err| {
+    const completion = engine.invokeCallbackFunction(realm, "EventHandlerNonNull", &callback, .{ .value = .{ .instance = instance } }, args, behavior) catch |err| {
         log.debug("event handler not invoked: {}", .{err});
         return;
     };

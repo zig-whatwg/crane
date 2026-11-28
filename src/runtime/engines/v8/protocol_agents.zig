@@ -594,6 +594,30 @@ pub fn agentClusterOf(isolate: *ffi.Isolate, realm: Context) u64 {
     return call(record.host, realm);
 }
 
+/// HostHooks.recordTimingInfoForUserCallback of the agent whose isolate this
+/// is (Long Animation Frames 4.1): `function` is the callback about to run,
+/// BORROWED for the call, in its associated realm `relevant` (null - a realm
+/// the context manager does not host - is no settings object: nothing to
+/// record). One load and a branch for an agent without the hook.
+pub fn recordTimingInfoForUserCallback(isolate: *ffi.Isolate, relevant: ?Context, identifier: []const u8, function: *ffi.Value) void {
+    const realm = relevant orelse return;
+    const record = callbackRecordOf(isolate) orelse return;
+    const hook = record.hooks.recordTimingInfoForUserCallback orelse return;
+    hook(record.host, realm, identifier, runtime.JSValue.fromHandle(function));
+}
+
+/// HostHooks.recordTimingInfoForPromiseResolver of the agent whose isolate
+/// this is (Long Animation Frames 4.1), for a promise made in `context`: its
+/// relevant realm is the one the context manager hosts for it, looked up
+/// only for an agent with the hook (none hosted: no settings object, nothing
+/// recorded).
+pub fn recordTimingInfoForPromiseResolver(isolate: *ffi.Isolate, context: *ffi.Context, kind: engine.PromiseResolverKind) void {
+    const record = callbackRecordOf(isolate) orelse return;
+    const hook = record.hooks.recordTimingInfoForPromiseResolver orelse return;
+    const realm = context_manager.get(context) orelse return;
+    hook(record.host, realm, kind);
+}
+
 /// HTML's cross-origin isolated capability; absent hooks deny shared memory.
 pub fn crossOriginIsolatedCapability(isolate: *ffi.Isolate, realm: Context) bool {
     const record = callbackRecordOf(isolate) orelse return false;

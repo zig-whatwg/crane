@@ -605,7 +605,7 @@ fn invokeNamed(page: Page, name: []const u8) !void {
     const function = try protocol.evaluateClassicScript(page.realm, .{ .utf8 = source }, "", null, Ignored.reporter);
     defer function.release();
     const callback: protocol.CallbackFunction = .{ .function = .{ .value = function.value }, .context = page.realm };
-    const completion = try protocol.invokeCallbackFunction(page.realm, &callback, .undefined, &.{}, .rethrow);
+    const completion = try protocol.invokeCallbackFunction(page.realm, "", &callback, .undefined, &.{}, .rethrow);
     switch (completion) {
         .normal => |value| value.release(),
         .throw => |value| {

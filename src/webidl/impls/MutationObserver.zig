@@ -693,7 +693,7 @@ fn invokeCallback(instance: *runtime.Instance, records: []const *runtime.Instanc
     // argument. What the callback throws is reported for the global of its
     // associated realm, and does not stop the other observers.
     const observer: runtime.JSValue = .{ .instance = instance };
-    const completion = try engine.invokeCallbackFunction(realm, &callback, .{ .value = observer }, &.{ sequence.value, observer }, .{
+    const completion = try engine.invokeCallbackFunction(realm, "MutationCallback", &callback, .{ .value = observer }, &.{ sequence.value, observer }, .{
         .report = .{ .report = reportException, .host = realm },
     });
     switch (completion) {

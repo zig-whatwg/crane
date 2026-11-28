@@ -300,7 +300,7 @@ fn callbackOf(expression: []const u8) !protocol.CallbackInterface {
 
 /// "Call a user object's operation" acceptNode(5) on `callback`, rethrowing.
 fn acceptNode(ctx: runtime.Context, callback: *const protocol.CallbackInterface) !protocol.Completion {
-    return protocol.callUserObjectOperation(ctx, callback, "acceptNode", .undefined, &.{runtime.JSValue.fromNumber(5)}, .rethrow);
+    return protocol.callUserObjectOperation(ctx, "", callback, "acceptNode", .undefined, &.{runtime.JSValue.fromNumber(5)}, .rethrow);
 }
 
 /// What `completion` threw, exposed to script as `name`; an error if it
