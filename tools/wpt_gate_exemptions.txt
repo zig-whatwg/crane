@@ -2833,6 +2833,16 @@ matches         = chrome, safari
 ruling          = the integrator, 2026-11-27 6:11 PM ET, under the user's standing instruction of 2026-11-27 ("always go with all of your recommendations"), on lane gate2's evidence (wpt.fyi at Crane's WPT revision 2358bd4835 and a release-console probe)
 revisit         = when Chrome, Firefox or Safari changes its result on a newer aligned wpt.fyi run, or Crane's result moves
 
+[selection/crashtests/selectall-and-find-svg-text-on-selectstart.html]
+kind            = follows-majority
+why             = the test finishes from the fifth selectstart; execCommand("selectAll") fires one (Blink FrameSelection::SelectAll, WebKit FrameSelection::selectAll; Crane since lane blk9), and window.find() inside the listener selects with none - the Selection API fires selectstart only for a "user initiated action", Blink's Editor::FindString and WebKit's Editor::findString set the selection without one - so one selectstart, and test-wait stays (Chrome 158 headless probe: one selectstart, find() true; crane/blk9-find-fires-no-selectstart.html 2/2 in Crane and Chrome); Firefox fires selectstart at each find() and passes
+chrome.result   = wpt.fyi run 4786307730243584: 0/0 (crashtest TIMEOUT, Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/0 (crashtest PASS, Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/0 (crashtest TIMEOUT, Safari 27.2, 2358bd4835)
+matches         = chrome, safari
+ruling          = the integrator, 2026-11-28 6:44 AM ET, under the user's standing instruction of 2026-11-27 ("always go with all of your recommendations"), on lane blk9's evidence (wpt.fyi at Crane's WPT revision 2358bd4835, Chrome 158 and Firefox 161 headless probes, the Blink and WebKit source)
+revisit         = when Chrome, Firefox or Safari changes its result on a newer aligned wpt.fyi run, or Crane's result moves
+
 [editing/crashtests/inserthorizontalrule-in-textarea-in-editor-and-undo-on-error-events.html]
 kind            = follows-majority
 why             = the test finishes from the third error event of an <object> with no data attribute; HTML 4.8.7's object steps go to fallback with no error event (step 3 fetches, and can fire error, only when data is present and not empty), so no error fires (probe: 0 error events, test-wait stays) - the spec's result, Chrome's and Safari's; Firefox fires error and passes
@@ -2861,25 +2871,25 @@ assertion       = TIMEOUT: Crashtest did not finish (load, then test-wait) withi
 
 [html/semantics/embedded-content/the-audio-element/audio-loading-lazy-in-viewport.html]
 kind            = needs-decoder
-why             = the subtest passes at loadeddata (after the window's load event); Crane loads the lazy audio at once and the window's load fires first, but loadeddata needs a decoded frame of /media/sine440.mp3 and the default platform decodes WAV only (Chrome, Firefox and Safari 1/1 at 2358bd4835)
+why             = the subtest passes at loadeddata (after the window's load event); Crane defers the lazy audio's resource selection (lane blk9, HTML 2.5.7 lazy loading) and starts it when the lazy load observer finds it rendered - after the window's load, which it does not delay - but loadeddata needs a decoded frame of /media/sine440.mp3 and the default platform decodes WAV only (Chrome, Firefox and Safari 1/1 at 2358bd4835)
 media           = /media/sine440.mp3?pipe=trickle(d2) (audio/mpeg)
 assertion       = TIMEOUT: In-viewport audio with loading='lazy' does not block window load - Test timed out
 
 [html/semantics/embedded-content/the-audio-element/audio-loading-lazy-in-scroller.html]
 kind            = needs-decoder
-why             = the subtest passes at loadeddata within 5 s; Crane loads the lazy audio at once, but loadeddata needs a decoded frame of /media/sine440.mp3 and the default platform decodes WAV only (Chrome, Firefox and Safari 1/1 at 2358bd4835). Re-check when lazy media loading lands (main's queue): the load then waits for the scroll container's scrollTop to bring the element into view, a geometry read, and the file needs a renderer as well
+why             = the subtest passes at loadeddata within 5 s; with lazy loading in (lane blk9, 2026-11-28) Crane defers the lazy audio and its layout-less lazy load observer (being rendered = intersecting, dom.lazy_load_observer) starts the load at the first rendering update, before the scroll, which the test asserts nothing about - so no renderer is needed (re-checked, integrator 9:16 AM ET); loadeddata needs a decoded frame of /media/sine440.mp3 and the default platform decodes WAV only (Chrome, Firefox and Safari 1/1 at 2358bd4835)
 media           = /media/sine440.mp3 (audio/mpeg)
 assertion       = assert_unreached: Timed out while waiting for audio to load. Reached unreachable code
 
 [html/semantics/embedded-content/the-video-element/video-loading-lazy-in-viewport.html]
 kind            = needs-decoder
-why             = the subtest passes at loadeddata (after the window's load event); Crane loads the lazy video at once and the window's load fires first, but loadeddata needs a decoded frame of /media/A4.webm and the default platform decodes WAV only (Chrome, Firefox and Safari 1/1 at 2358bd4835)
+why             = the subtest passes at loadeddata (after the window's load event); Crane defers the lazy video's resource selection (lane blk9, HTML 2.5.7 lazy loading) and starts it when the lazy load observer finds it rendered - after the window's load, which it does not delay - but loadeddata needs a decoded frame of /media/A4.webm and the default platform decodes WAV only (Chrome, Firefox and Safari 1/1 at 2358bd4835)
 media           = /media/A4.webm?pipe=trickle(d2) (video/webm)
 assertion       = TIMEOUT: In-viewport video with loading='lazy' does not block window load - Test timed out
 
 [html/semantics/embedded-content/the-video-element/video-loading-lazy-in-scroller.html]
 kind            = needs-decoder
-why             = the subtest passes at loadeddata within 5 s; Crane loads the lazy video at once, but loadeddata needs a decoded frame of /media/A4.webm and the default platform decodes WAV only (Chrome, Firefox and Safari 1/1 at 2358bd4835). Re-check when lazy media loading lands (main's queue): the load then waits for the scroll container's scrollTop to bring the element into view, a geometry read, and the file needs a renderer as well
+why             = the subtest passes at loadeddata within 5 s; with lazy loading in (lane blk9, 2026-11-28) Crane defers the lazy video and its layout-less lazy load observer (being rendered = intersecting, dom.lazy_load_observer) starts the load at the first rendering update, before the scroll, which the test asserts nothing about - so no renderer is needed (re-checked, integrator 9:16 AM ET); loadeddata needs a decoded frame of /media/A4.webm and the default platform decodes WAV only (Chrome, Firefox and Safari 1/1 at 2358bd4835)
 media           = /media/A4.webm (video/webm)
 assertion       = assert_unreached: Timed out while waiting for video to load. Reached unreachable code
 
