@@ -609,7 +609,7 @@ const FaceLoad = struct {
         self.retain();
         // Font Loading's font-loading task source uses the live FIFO queue
         // until the separately recorded source-aware scheduler lands (Q15).
-        loop.queueTask(.{ .callback = run, .drop = drop, .context = self, .document = self.document, .document_generation = self.document_generation });
+        loop.queueTask(.{ .callback = run, .drop = drop, .context = self, .document = self.document, .document_generation = self.document_generation, .source = .font_loading });
     }
     fn run(context: ?*anyopaque) void {
         const self: *FaceLoad = @ptrCast(@alignCast(context orelse return));
@@ -2738,7 +2738,7 @@ pub const Set = struct {
         task.* = .{ .allocator = self.allocator, .target = InstanceLink.to(self.owner), .kind = kind };
         engine.keepPlatformObjectAlive(self.owner);
         const document = self.liveDocument();
-        loop.queueTask(.{ .callback = EventTask.run, .drop = EventTask.drop, .context = task, .document = document, .document_generation = if (document) |doc| runtime.SlabAllocator.generationOf(doc) else 0 });
+        loop.queueTask(.{ .callback = EventTask.run, .drop = EventTask.drop, .context = task, .document = document, .document_generation = if (document) |doc| runtime.SlabAllocator.generationOf(doc) else 0, .source = .font_loading });
     }
     const EventTask = struct {
         allocator: Allocator,

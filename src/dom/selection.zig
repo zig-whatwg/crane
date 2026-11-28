@@ -100,6 +100,7 @@ pub fn scheduleTextControlSelectionchange(element: *runtime.Instance, flag: Sele
         .drop = &TextControlSelectionchangeTask.drop,
         .document = document,
         .document_generation = runtime.SlabAllocator.generationOf(document),
+        .source = .user_interaction,
     });
     // Do not read task after the handoff.
 }

@@ -518,7 +518,10 @@ pub fn reportNavigationResponse(sender: *runtime.Instance, violation: *const Vio
         for (directive.value.expressions.items) |expr| try task.addEndpoint(expr.raw_value);
     }
     if (sender.ctx.getOptionalEventLoop()) |loop| {
-        loop.queueTask(.{ .callback = NavigationViolationTask.run, .context = task, .drop = NavigationViolationTask.drop });
+        // CSP "report a violation" step 3 queues a task but names no task source
+        // (specs/w3c/webappsec-csp.md:2088); HTML 8.1.7.5: "pick one of the generic task sources
+        // that sounds most applicable".
+        loop.queueTask(.{ .callback = NavigationViolationTask.run, .context = task, .drop = NavigationViolationTask.drop, .source = .dom_manipulation });
         return; // queueTask owns task even when it drops it synchronously.
     }
     // Without a task boundary, a finder must not re-enter the fetch pump.
@@ -901,7 +904,10 @@ fn queueViolationTask(global: *runtime.Instance, violation: *const Violation, po
     // 3. "Queue a task": on the global's event loop - a window's, or a
     // worker's own (every worker runs its own loop on its own thread).
     if (global.ctx.getOptionalEventLoop()) |loop| {
-        loop.queueTask(.{ .callback = ViolationTask.run, .context = task, .drop = ViolationTask.drop });
+        // CSP "report a violation" step 3 queues a task but names no task source
+        // (specs/w3c/webappsec-csp.md:2088); HTML 8.1.7.5: "pick one of the generic task sources
+        // that sounds most applicable".
+        loop.queueTask(.{ .callback = ViolationTask.run, .context = task, .drop = ViolationTask.drop, .source = .dom_manipulation });
         return;
     }
     // None (a bare realm, a unit test's): the realm is in its event loop's
