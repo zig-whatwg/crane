@@ -1954,6 +1954,24 @@ fn graphModule(b: *std.Build, public: bool, name: []const u8, options: std.Build
     return if (public) b.addModule(name, options) else b.createModule(options);
 }
 
+/// tools/browser_cli.zig - the command line, first window, Browser
+/// configuration and stdio MCP server the crane CLI and the console share -
+/// as a module of one graph. One per graph: a test executable that joins
+/// both front ends' tests (-Dtest-binaries=engine joins tests/cli and
+/// tests/repl) must see the file in one module, not in each front end's.
+fn browserCliModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode, browser: *std.Build.Module, devtools: *std.Build.Module, platform: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("tools/browser_cli.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "browser", .module = browser },
+            .{ .name = "devtools", .module = devtools },
+            .{ .name = "platform", .module = platform },
+        },
+    });
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -4430,6 +4448,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "devtools", .module = crane_graph.devtools },
         .{ .name = "crash_handler", .module = crash_handler_mod },
         .{ .name = "crane_options", .module = crane_cli_options_mod },
+        .{ .name = "browser_cli", .module = browserCliModule(b, target, optimize, crane_graph.browser, crane_graph.devtools, crane_graph.platform) },
     };
     const crane_exe = b.addExecutable(.{
         .name = "crane",
@@ -4486,6 +4505,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "devtools", .module = production_graph.devtools },
                 .{ .name = "crash_handler", .module = crash_handler_release_mod },
                 .{ .name = "crane_options", .module = crane_cli_options_mod },
+                .{ .name = "browser_cli", .module = browserCliModule(b, target, .ReleaseSafe, production_graph.browser, production_graph.devtools, production_graph.platform) },
             },
         }),
     });
@@ -4616,6 +4636,8 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "platform", .module = repl_graph.platform },
                 // Chrome's --remote-debugging-port (src/devtools; -Dcdp).
                 .{ .name = "devtools", .module = repl_graph.devtools },
+                // The command line, shared with the crane CLI.
+                .{ .name = "browser_cli", .module = browserCliModule(b, target, repl_optimize, repl_graph.browser, repl_graph.devtools, repl_graph.platform) },
             },
         }),
     });
@@ -4725,6 +4747,8 @@ pub fn build(b: *std.Build) void {
     // Selected with the Browser's own spec name, -Dspec=browser (tests/console/
     // is the Console Standard's suite, without the engine).
     if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all") or std.mem.eql(u8, spec_filter.?, "browser")) {
+        // One module of the shared command line for both front ends' tests.
+        const browser_cli_test_mod = browserCliModule(b, target, null, testing_graph.browser, testing_graph.devtools, testing_graph.platform);
         const repl_test_mod = b.createModule(.{
             .root_source_file = b.path("tools/repl.zig"),
             .target = target,
@@ -4734,6 +4758,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "console", .module = testing_graph.console },
                 .{ .name = "platform", .module = testing_graph.platform },
                 .{ .name = "devtools", .module = testing_graph.devtools },
+                .{ .name = "browser_cli", .module = browser_cli_test_mod },
             },
         });
         const console_test_imports = [_]std.Build.Module.Import{
@@ -4766,6 +4791,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "devtools", .module = testing_graph.devtools },
                 .{ .name = "crash_handler", .module = crash_handler_test_mod },
                 .{ .name = "crane_options", .module = crane_cli_options_mod },
+                .{ .name = "browser_cli", .module = browser_cli_test_mod },
             },
         });
         const crash_fixture_handler_mod = b.createModule(.{

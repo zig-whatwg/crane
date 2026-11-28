@@ -31,7 +31,7 @@ const crash_handler = @import("crash_handler");
 const crane_options = @import("crane_options");
 /// The command line the CLI and the console share (pub: tests/cli pins that
 /// both front ends read a switch the same way).
-pub const browser_cli = @import("browser_cli.zig");
+pub const browser_cli = @import("browser_cli");
 
 /// No debug log spam in user-facing output; no 256 KiB thread-local signal
 /// stack (main attaches the platform alternate signal stack instead so every

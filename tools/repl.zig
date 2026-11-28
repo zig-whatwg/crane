@@ -88,7 +88,7 @@ const devtools = @import("devtools");
 /// The command line, the first window, the Browser's configuration and the
 /// stdio MCP server: the CLI's (tools/crane.zig) and the console's, one
 /// copy (tools/browser_cli.zig).
-const browser_cli = @import("browser_cli.zig");
+const browser_cli = @import("browser_cli");
 
 /// No debug log lines in a Debug build of the console: the console's output
 /// is what the user reads (tools/gc_bench.zig does the same).

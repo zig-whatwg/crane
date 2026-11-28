@@ -45,6 +45,14 @@ pub const Target = struct {
     /// -L <dir>/aarch64-linux-gnu).
     libc_runtimes: ?[]const u8 = null,
 
+    /// The target's C library for qemu-user (QEMU_LD_PREFIX, or `qemu -L`):
+    /// `<libc_runtimes>/<arch>-linux-gnu`.
+    pub fn qemuLdPrefix(t: Target, allocator: std.mem.Allocator) ![]const u8 {
+        const root = t.libc_runtimes orelse return error.NoLibcRuntimes;
+        const arch = t.zig_target[0..std.mem.indexOfScalar(u8, t.zig_target, '-').?];
+        return std.fmt.allocPrint(allocator, "{s}/{s}-linux-gnu", .{ root, arch });
+    }
+
     /// The floors `release_linkage` holds the binary to.
     pub fn glibcFloor(t: Target) ?[]const u8 {
         return if (t.builder == .linux) glibc_floor else null;

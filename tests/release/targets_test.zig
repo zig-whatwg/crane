@@ -16,6 +16,10 @@ test "four targets, each built where its SDK and runner are, each with its floor
     const linux_arm = targets.byName("linux-arm64").?;
     try testing.expectEqualStrings("aarch64-linux-gnu.2.31", linux_arm.zig_target);
     try testing.expectEqual(targets.Run.qemu, linux_arm.run);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // Ubuntu's libc6-arm64-cross: /usr/aarch64-linux-gnu/lib/ld-linux-aarch64.so.1.
+    try testing.expectEqualStrings("/usr/aarch64-linux-gnu", try linux_arm.qemuLdPrefix(arena.allocator()));
 
     const mac_arm = targets.byName("macos-arm64").?;
     try testing.expectEqual(targets.Builder.macos, mac_arm.builder);

@@ -501,10 +501,17 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     const engine_dir = try a.dupe(u8, try targets.engineDir(&engine_buffer, c.paths.engine_root, t));
     const zig_out = try std.fs.path.join(a, &.{ repo, "zig-out" });
     Io.Dir.cwd().deleteTree(io, zig_out) catch {};
+    try Io.Dir.cwd().createDirPath(io, out);
 
     const zig_args = try targets.zigArgs(a, t, engine_dir, tag, short_sha);
     for ([_][]const u8{ "crane-release", "crane-lib-release" }) |step| {
         var argv: std.ArrayList([]const u8) = .empty;
+        // Under qemu-user the target's C library comes from QEMU_LD_PREFIX:
+        // with qemu registered in binfmt_misc the kernel starts a foreign
+        // program itself, and the build runner's own `qemu -L` (-fqemu
+        // --libc-runtimes) is never used ("qemu-aarch64: Could not open
+        // '/lib/ld-linux-aarch64.so.1'", server1 2026-11-27).
+        if (t.run == .qemu) try argv.appendSlice(a, &.{ "env", try std.fmt.allocPrint(a, "QEMU_LD_PREFIX={s}", .{try t.qemuLdPrefix(a)}) });
         try argv.appendSlice(a, &.{ c.zig, "build", step, "-j2", "--cache-dir", cache });
         try argv.appendSlice(a, zig_args);
         try c.exec(repo, argv.items);
@@ -539,8 +546,7 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
             ran = if (t.run == .native) "ran here" else "ran under Rosetta 2";
         },
         .qemu => {
-            const runtimes = t.libc_runtimes orelse return error.NoLibcRuntimes;
-            const libc = try std.fmt.allocPrint(a, "{s}/aarch64-linux-gnu", .{runtimes});
+            const libc = try t.qemuLdPrefix(a);
             if (Io.Dir.cwd().access(io, libc, .{})) |_| {
                 const result = try smoke.run(c.gpa, io, &.{ "qemu-aarch64", "-L", libc }, binary, log_path);
                 defer c.gpa.free(result.banner);

@@ -319,7 +319,7 @@ test "the CLI and the console read every shared switch the same way: one parser,
     const as_console = try cli.parse(.repl, &args, &bad);
     try testing.expectEqualStrings(as_cli.user_agent.?, as_console.user_agent.?);
     try testing.expectEqualStrings("Agent/2", as_console.user_agent.?);
-    try testing.expectEqualStrings("http://127.0.0.1:3128", as_console.proxy.manual.http);
+    try testing.expectEqualStrings("http://127.0.0.1:3128", as_console.proxy.manual.http.?);
     try testing.expectEqualStrings(as_cli.proxy_server.?, as_console.proxy_server.?);
     try testing.expectEqualStrings("/tmp/ca.pem", as_console.ca_bundle.?);
     try testing.expectEqual(as_cli.viewport.?.width, as_console.viewport.?.width);
