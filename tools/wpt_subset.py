@@ -682,6 +682,15 @@ INCLUDE = [
     ('resource-timing/',           'Resource Timing'),
     ('navigation-timing/',         'Navigation Timing'),
     ('performance-timeline/',      'Performance Timeline'),
+    # Lane loaf1 (the integrator's approval, 11:12 AM ET 2026-11-28): Long
+    # Animation Frames, which Chrome ships (wpt.fyi stable 2026-11-28 at WPT
+    # 67903cd58b: Chrome 158 129/158; Firefox 161 and Safari 27.2 ship none -
+    # mozilla/standards-positions#929 positive, bug 1348405 in progress). The
+    # 13 tentative files stay out by the blanket rule: the conditional-*
+    # (Edge's Conditional Tracing explainer), congested-moment-worker,
+    # script-count, performance-bind, stream-source-location and
+    # promise-import (spec PR #46 open) - none in the Editor's Draft.
+    ('long-animation-frame/',      'Long Animation Frames'),
     ('hr-time/',                   'High Resolution Time'),
     ('beacon/',                    'Beacon'),
     ('eventsource/',               'Server-Sent Events'),

@@ -196,6 +196,7 @@ pub const in_scope_categories: []const TestCategory = &.{
     .{ .name = "resource-timing", .description = "Resource Timing" },
     .{ .name = "navigation-timing", .description = "Navigation Timing" },
     .{ .name = "performance-timeline", .description = "Performance Timeline" },
+    .{ .name = "long-animation-frame", .description = "Long Animation Frames" },
     .{ .name = "hr-time", .description = "High Resolution Time" },
     .{ .name = "beacon", .description = "Beacon" },
     .{ .name = "eventsource", .description = "Server-Sent Events" },
