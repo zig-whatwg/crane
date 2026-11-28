@@ -235,3 +235,25 @@ test "/proc/<pid>/stat: the command name, parentheses and spaces in it included,
     try testing.expect(pool_slot.parseProcStat("garbage") == null);
     try testing.expect(pool_slot.parseProcStat("1 (x) S") == null);
 }
+
+test "the job hook reads /proc as it is: this process's own stat names its parent (Linux)" {
+    // A /proc file reports size 0, so a reader that trusts the size reads
+    // nothing: the job hook found no Runner.Worker on the first live run
+    // (run 46161194646, attempt 2, 1:43 PM ET 2026-11-28).
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const stat = try pool_slot.procStat(arena.allocator(), testing.io, pool_slot.ownPid()) orelse return error.ProcStatUnread;
+    try testing.expectEqual(@as(i64, std.posix.getppid()), stat.ppid);
+    try testing.expect(stat.comm.len > 0);
+    // ... and a known child's, as the hook reads its ancestors': its name
+    // and this process as its parent.
+    var child = try std.process.spawn(testing.io, .{ .argv = &.{ "sleep", "5" }, .stdin = .ignore });
+    defer {
+        std.posix.kill(child.id.?, .KILL) catch {};
+        _ = child.wait(testing.io) catch {};
+    }
+    const sleeper = try pool_slot.procStat(arena.allocator(), testing.io, child.id.?) orelse return error.ProcStatUnread;
+    try testing.expectEqualStrings("sleep", sleeper.comm);
+    try testing.expectEqual(pool_slot.ownPid(), sleeper.ppid);
+}

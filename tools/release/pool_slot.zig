@@ -152,7 +152,7 @@ pub fn heldBy(arena: Allocator, io: Io, host: Host, name: []const u8, pid: i64) 
 /// What /proc/<pid>/stat says of a process: its command name (between the
 /// first `(` and the LAST `)`, which may hold spaces and parentheses) and
 /// its parent's pid (the field after the state).
-pub fn parseProcStat(text: []const u8) ?struct { comm: []const u8, ppid: i64 } {
+pub fn parseProcStat(text: []const u8) ?ProcStat {
     const open = std.mem.indexOfScalar(u8, text, '(') orelse return null;
     const close = std.mem.lastIndexOfScalar(u8, text, ')') orelse return null;
     if (close < open) return null;
@@ -162,6 +162,22 @@ pub fn parseProcStat(text: []const u8) ?struct { comm: []const u8, ppid: i64 } {
     return .{ .comm = text[open + 1 .. close], .ppid = ppid };
 }
 
+/// What /proc/<pid>/stat says of `pid`, or null when it has none. Read
+/// with plain reads into a buffer: a /proc file's stat size is 0, and a
+/// reader that sizes its read from it (readFileAlloc, through sendFile)
+/// reads nothing - the job hook found no Runner.Worker on its first live
+/// run (run 46161194646 attempt 2, 1:43 PM ET 2026-11-28).
+pub fn procStat(arena: Allocator, io: Io, pid: i64) !?ProcStat {
+    const path = try std.fmt.allocPrint(arena, "/proc/{d}/stat", .{pid});
+    var file = Io.Dir.cwd().openFile(io, path, .{}) catch return null;
+    defer file.close(io);
+    var buffer: [4096]u8 = undefined;
+    const n = file.readPositionalAll(io, &buffer, 0) catch return null;
+    return parseProcStat(try arena.dupe(u8, buffer[0..n]));
+}
+
+pub const ProcStat = struct { comm: []const u8, ppid: i64 };
+
 /// The GitHub Actions runner's per-job process among `pid`'s ancestors
 /// (Linux /proc): it lives exactly as long as the job, so it holds the job's
 /// slot, and a killed runner leaves a dead holder that is reclaimed.
@@ -169,9 +185,7 @@ pub fn runnerWorkerPid(arena: Allocator, io: Io, pid: i64) !?i64 {
     var p = pid;
     var hops: usize = 0;
     while (p > 1 and hops < 64) : (hops += 1) {
-        const path = try std.fmt.allocPrint(arena, "/proc/{d}/stat", .{p});
-        const text = Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(4096)) catch return null;
-        const stat = parseProcStat(text) orelse return null;
+        const stat = try procStat(arena, io, p) orelse return null;
         if (std.mem.eql(u8, stat.comm, "Runner.Worker")) return p;
         p = stat.ppid;
     }
