@@ -92,6 +92,15 @@ pub const InternalState = struct {
     /// The current playback position when time marches on last ran (null:
     /// it never ran).
     cues_last_time: ?f64 = null,
+    /// HTML 2.5.7: the element's lazy load resumption steps are set - its
+    /// resource selection is deferred at step 12 (LoadState.deferLazy) until
+    /// the lazy load intersection observer, the loading attribute turning
+    /// Eager, or play() invokes them (`resumeLazyLoad`).
+    lazy_pending: bool = false,
+    /// This load's deferral was resumed: its selection runs on without the
+    /// lazy check, until the next load algorithm (Blink's kFullMedia, reset
+    /// by InvokeLoadAlgorithm).
+    lazy_resumed: bool = false,
 
     fn queue(self: *InternalState, kind: Kind, target: ?*runtime.Instance, name: ?[]const u8) !void {
         return self.activity.queue(@backingInt(kind), self.load.generation, target, name);
@@ -193,6 +202,10 @@ pub const InternalState = struct {
     /// microtask runs before any load event can, and nothing changes.
     fn delayUntilSelection(self: *InternalState) void {
         if (!self.hasEventLoop()) return;
+        // Step 4 delays the load event only for the Eager state (or with
+        // scripting disabled): a lazy element never delays it, a source
+        // insertion included (whatwg/html#12972).
+        if (self.activity.instance) |instance| if (dom.lazy_load_observer.willLazyLoad(instance)) return;
         self.load.delaying_load_event = true;
         self.syncDelay();
     }
@@ -1179,13 +1192,58 @@ fn delaysLoad(document: *runtime.Instance) bool {
     }
     return false;
 }
-fn attributeChanged(instance: *runtime.Instance, name: []const u8, _: ?[]const u8, value: ?[]const u8, namespace: ?[]const u8) void {
-    if (namespace != null or !std.mem.eql(u8, name, "src") or value == null) return;
+fn attributeChanged(instance: *runtime.Instance, name: []const u8, old_value: ?[]const u8, value: ?[]const u8, namespace: ?[]const u8) void {
+    if (namespace != null) return;
+    if (std.mem.eql(u8, name, "loading")) {
+        // HTML 4.8.11.2: "When the loading attribute's state is changed to
+        // the Eager state": the lazy load resumption steps (5). A video's
+        // poster lazy load resumption steps (6) are its own impl's
+        // (HTMLVideoElement's step for the same attribute).
+        if (isLazyValue(old_value) and !isLazyValue(value)) resumeLazyLoad(instance);
+        return;
+    }
+    if (!std.mem.eql(u8, name, "src") or value == null) return;
     const self = data(instance);
     const url = if (value.?.len != 0) html.encoding_parse.encodingParseAndSerialize(instance, value.?) catch null else null;
     if (self.src_url) |old| self.load.allocator.free(old);
     self.src_url = url;
-    call_load(instance) catch self.cancel();
+    loadAlgorithm(instance) catch self.cancel();
+}
+
+/// Whether a loading attribute value is in the Lazy state (missing and
+/// invalid values are Eager).
+fn isLazyValue(value: ?[]const u8) bool {
+    return std.ascii.eqlIgnoreCase(value orelse return false, "lazy");
+}
+
+/// "Start intersection-observing a lazy loading element" for the element's
+/// lazy load resumption steps, when it is connected; a disconnected one is
+/// observed at its insertion (Blink HTMLMediaElement::InsertedInto ->
+/// LazyMediaHelper::StartMonitoring). Out of memory: it resumes at once
+/// rather than never.
+fn observeLazy(instance: *runtime.Instance) void {
+    const node = dom.instance_bridge.getNodeBase(instance) orelse return;
+    if (!node.is_connected) return;
+    const document = (interfaces.Node.get_ownerDocument(instance) catch null) orelse return;
+    if (!dom.lazy_load_observer.startObservingFor(document, instance, .resume_steps, &resumeLazyLoad)) resumeLazyLoad(instance);
+}
+
+/// The media element's lazy load resumption steps (HTML 2.5.7 callback step
+/// 7, 4.8.11.2 step 5, play() step 3): the deferred selection continues -
+/// in a task, as Blink's LoadDeferredMediaIfNeeded posts it - and runs on
+/// without the lazy check. Nothing when no steps are set.
+fn resumeLazyLoad(instance: *runtime.Instance) void {
+    const self = data(instance);
+    if (!self.lazy_pending) return;
+    // "Set the media element's lazy load resumption steps to null."
+    self.lazy_pending = false;
+    self.lazy_resumed = true;
+    const generation = self.load.resumeLazy() orelse return;
+    self.register() catch {
+        self.cancel();
+        return;
+    };
+    self.awaitSelection(generation) catch self.cancel();
 }
 fn child(instance: *runtime.Instance, first: bool) ?*runtime.Instance {
     return if (first) interfaces.Node.get_firstChild(instance) catch null else interfaces.Node.get_nextSibling(instance) catch null;
@@ -1250,8 +1308,12 @@ fn pauseOnRemoveStable(context: *anyopaque, _: u64) void {
 fn inserted(node: *dom.NodeBase) void {
     const instance = dom.instance_bridge.getInstanceTyped(runtime.Instance, node) orelse return;
     // HTML 4.8.11.2 / 4.8.11.5: inserting a media element into a document does
-    // not invoke resource selection (networkState stays NETWORK_EMPTY).
-    if (common.isMedia(instance)) return;
+    // not invoke resource selection (networkState stays NETWORK_EMPTY). A
+    // deferred lazy one starts being intersection-observed.
+    if (common.isMedia(instance)) {
+        if (node.is_connected and data(instance).lazy_pending) observeLazy(instance);
+        return;
+    }
     const owner = parent(instance) orelse return;
     if (!common.isMedia(owner)) return;
     const self = data(owner);
@@ -1356,7 +1418,26 @@ fn selection(self: *InternalState) !void {
     const instance = self.activity.instance orelse return;
     const generation = self.load.generation;
     if (self.load.phase == .stable_state) {
-        const mode = self.load.select(generation, .{ .provider_object = self.src_object != null, .src_attribute = hasNullNamespaceSrc(instance), .source_child = firstSource(instance) != null }, true) orelse return;
+        const sources: LoadState.Sources = .{ .provider_object = self.src_object != null, .src_attribute = hasNullNamespaceSrc(instance), .source_child = firstSource(instance) != null };
+        const lazy = dom.lazy_load_observer.willLazyLoad(instance);
+        // Lazy loading: with a resource to select (a mode other than none)
+        // and the will lazy load element steps true, the rest from step 12
+        // becomes the lazy load resumption steps (LoadState.deferLazy: the
+        // ordering ruling, before NETWORK_LOADING and loadstart).
+        if (lazy and !self.lazy_resumed and (sources.provider_object or sources.src_attribute or sources.source_child)) {
+            if (self.load.deferLazy(generation)) {
+                self.lazy_pending = true;
+                if (!self.activity.playing) self.unregister();
+                self.syncDelay();
+                self.activity.sync();
+                self.styleStateChanged();
+                observeLazy(instance);
+                return;
+            }
+        }
+        // Step 4: only an Eager element (or one with scripting disabled)
+        // delays the load event.
+        const mode = self.load.select(generation, sources, !lazy) orelse return;
         self.syncDelay();
         if (mode == .none) {
             self.finish(generation);
@@ -1379,7 +1460,9 @@ fn selection(self: *InternalState) !void {
     if (self.load.mode != .children) return;
     const candidate = nextSource(self);
     if (self.load.phase == .next_candidate or self.load.phase == .waiting) {
-        _ = self.load.nextCandidate(generation, candidate != null, true);
+        // Children step 24: the load event is delayed again only for the
+        // Eager state (whatwg/html#12972).
+        _ = self.load.nextCandidate(generation, candidate != null, !dom.lazy_load_observer.willLazyLoad(instance));
         self.syncDelay();
     } else if (candidate == null) {
         self.load.phase = .next_candidate;
@@ -1564,8 +1647,27 @@ fn fire(instance: *runtime.Instance, name: []const u8) void {
     event.dispatch();
 }
 
+/// HTML 4.8.11.5 load(): "1. Let resumptionSteps be the media element's lazy
+/// load resumption steps. 2. If resumptionSteps is not null: set them to
+/// null; invoke resumptionSteps. 3. Run the media element load algorithm."
+/// The load algorithm aborts what step 2 resumed at once and defers again
+/// while the element is lazy (whatwg/html#12975; Chrome 158 does the same:
+/// no load); invoking the steps would start a selection the algorithm's
+/// steps 3-5 then throw away, so step 2 only clears them - the same events
+/// (abort, emptied) and no fetch.
 pub fn call_load(instance: *runtime.Instance) anyerror!void {
     const self = data(instance);
+    self.lazy_pending = false;
+    try loadAlgorithm(instance);
+}
+
+/// HTML 4.8.11.5 "the media element load algorithm".
+fn loadAlgorithm(instance: *runtime.Instance) anyerror!void {
+    const self = data(instance);
+    // A new load is lazy again until resumed (Blink InvokeLoadAlgorithm:
+    // lazy_media_load_state_ = kNone).
+    self.lazy_pending = false;
+    self.lazy_resumed = false;
     self.stopClock();
     self.official_fresh = false;
     // Load steps 1–5: settle queued play outcomes before invalidating tasks.
@@ -1610,6 +1712,17 @@ pub fn call_play(instance: *runtime.Instance) anyerror!runtime.JSValue {
         defer exception.release();
         return (try engine.createRejectedPromise(instance.ctx, exception.value)).take();
     }
+    // Step 3: "Let resumptionSteps be the media element's lazy load
+    // resumption steps. If resumptionSteps is not null: set them to null;
+    // invoke resumptionSteps." Integrator ruling (lane blk9, 2026-11-28
+    // 7:51 AM ET), golden rule 2's lag case: play() takes precedence over
+    // loading=lazy by a deliberate revision during whatwg/html#11980 (the
+    // editor's #12975: "play() doesn't have this problem"); Chrome 158, the
+    // only shipper, implemented before it and resumes only from the loading
+    // attribute and its intersection helper (html_media_element.cc:
+    // LoadDeferredMediaIfNeeded's call sites); Firefox and Safari ship no
+    // lazy media yet (positive positions).
+    resumeLazyLoad(instance);
     // Step 5: a new promise in the list of pending play promises.
     var promise = try engine.createPromise(instance.ctx);
     errdefer engine.releasePromiseCapability(&promise);
@@ -1775,7 +1888,8 @@ pub fn set_srcObject(instance: *runtime.Instance, value: ?typedefs.MediaProvider
         };
         self.object_edge.hold(instance, object);
     } else self.object_edge.release(instance);
-    try call_load(instance);
+    // "...and then invoke the element's media element load algorithm."
+    try loadAlgorithm(instance);
 }
 pub fn get_crossOrigin(instance: *runtime.Instance) anyerror!?runtime.DOMString {
     var value = (try interfaces.Element.call_getAttribute(instance, .initInterned("crossorigin"))) orelse return null;

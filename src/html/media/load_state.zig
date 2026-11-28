@@ -12,7 +12,7 @@ pub const LoadState = struct {
     pub const Ready = enum(u16) { nothing = 0, metadata = 1, current_data = 2, future_data = 3, enough_data = 4 };
     pub const ErrorCode = enum(u16) { aborted = 1, network = 2, decode = 3, source_not_supported = 4 };
     pub const Mode = enum { none, object, attribute, children };
-    pub const Phase = enum { idle, stable_state, selecting, fetching, next_candidate, waiting, failure_task, failed };
+    pub const Phase = enum { idle, stable_state, selecting, fetching, next_candidate, waiting, failure_task, failed, lazy_deferred };
 
     /// Presence is distinct from value: an empty src still beats source children.
     pub const Sources = struct {
@@ -169,6 +169,36 @@ pub const LoadState = struct {
             }
         }
         return self.mode;
+    }
+
+    /// Lazy loading's deferral, at resource selection step 12 - before the
+    /// networkState becomes NETWORK_LOADING and before loadstart - with
+    /// networkState NETWORK_IDLE and the load event no longer delayed: the
+    /// order of the one browser that ships lazy media (Blink
+    /// HTMLMediaElement::SelectMediaResource, LazyMediaHelper::
+    /// ShouldDeferMediaLoad: SetNetworkState(kNetworkIdle),
+    /// SetShouldDelayLoadEvent(false)), where HTML defers in the resource
+    /// fetch algorithm after loadstart. Integrator ruling (lane blk9,
+    /// 2026-11-28 6:44 AM ET): whatwg/html#12973 (the editor) says the spec
+    /// should move its check here, and the WPT files assert no loadstart.
+    /// The owner keeps the rest from step 12 as the lazy load resumption
+    /// steps (`resumeLazy`). False when this selection is not the current one.
+    pub fn deferLazy(self: *LoadState, generation: u64) bool {
+        if (generation != self.generation or self.phase != .stable_state) return false;
+        self.network = .idle;
+        self.delaying_load_event = false;
+        self.phase = .lazy_deferred;
+        return true;
+    }
+
+    /// The lazy load resumption steps: the deferred selection goes back to
+    /// its synchronous section, which runs again from the mode decision (as
+    /// Blink's LoadDeferredMediaIfNeededInternal runs SelectMediaResource).
+    /// The generation to await it under, or null when nothing is deferred.
+    pub fn resumeLazy(self: *LoadState) ?u64 {
+        if (self.phase != .lazy_deferred) return null;
+        self.phase = .stable_state;
+        return self.generation;
     }
 
     /// Attribute steps 1–5 or children steps 2–9. Validation failures request

@@ -29,10 +29,14 @@
 //! alive, as [[ObservationTargets]] does not; a collected target is dropped
 //! at the next check, and the rare data's end frees the list.
 //!
-//! Only iframes observe through here today; img, video and audio still load
-//! at once (their lazy loading only stops them delaying the load event).
+//! iframes, audio and video observe through here (img still loads at once).
+//! A video has two sets of steps, its lazy load resumption steps and its
+//! poster lazy load resumption steps, owned by two impls (HTMLMediaElement,
+//! HTMLVideoElement): a target keeps both, and the callback invokes them in
+//! HTML's order (its steps 7 then 8). The loading attribute turning Eager
+//! and play() invoke an owner's steps directly.
 //!
-//! lint-impls: hook for HTMLIFrameElement
+//! lint-impls: hook for HTMLIFrameElement, HTMLMediaElement, HTMLVideoElement
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -51,11 +55,16 @@ const log = std.log.scoped(.lazy_load_observer);
 /// steps (HTML's callback steps 7.1-7.2) - null steps do nothing.
 pub const Resume = *const fn (element: *runtime.Instance) void;
 
-/// One observed element.
+/// One observed element: its lazy load resumption steps and, for a video,
+/// its poster lazy load resumption steps (null when it has none).
 pub const Target = struct {
     element: same_object.Link,
-    resume_steps: Resume,
+    resume_steps: ?Resume = null,
+    poster_steps: ?Resume = null,
 };
+
+/// Which of an element's resumption steps an owner observes for.
+pub const Steps = enum { resume_steps, poster_steps };
 
 /// The observer's targets, in the order `observe()` was called (IO 3.2.10
 /// step 2.2's order). The document's rare data owns it.
@@ -77,16 +86,30 @@ fn targetsOf(document: *runtime.Instance, create: bool) ?*Targets {
 /// opportunity that checks it. False when out of memory: the caller loads
 /// at once rather than never.
 pub fn startObserving(document: *runtime.Instance, element: *runtime.Instance, resume_steps: Resume) bool {
+    return startObservingFor(document, element, .resume_steps, resume_steps);
+}
+
+/// "Start intersection-observing a lazy loading element" for one of
+/// `element`'s two sets of steps (a video's poster has its own owner).
+pub fn startObservingFor(document: *runtime.Instance, element: *runtime.Instance, which: Steps, steps: Resume) bool {
     const targets = targetsOf(document, true) orelse return false;
     const allocator = document.ctx.allocator;
     for (targets.items) |*target| {
         if (target.element.isLive() and target.element.instance == element) {
-            target.resume_steps = resume_steps;
+            switch (which) {
+                .resume_steps => target.resume_steps = steps,
+                .poster_steps => target.poster_steps = steps,
+            }
             update_the_rendering.requestFrame(document);
             return true;
         }
     }
-    targets.append(allocator, .{ .element = .to(element), .resume_steps = resume_steps }) catch return false;
+    var target: Target = .{ .element = .to(element) };
+    switch (which) {
+        .resume_steps => target.resume_steps = steps,
+        .poster_steps => target.poster_steps = steps,
+    }
+    targets.append(allocator, target) catch return false;
     update_the_rendering.requestFrame(document);
     return true;
 }
@@ -104,6 +127,24 @@ pub fn stopObserving(document: *runtime.Instance, element: *runtime.Instance) vo
         }
         index += 1;
     }
+}
+
+/// HTML 2.5.7 "will lazy load element steps" for `element`: 1. false when
+/// scripting is disabled for it (its node document has no browsing context,
+/// or scripting is off there); 2. true when its lazy loading attribute is in
+/// the Lazy state ("lazy", ASCII case-insensitive; missing and invalid are
+/// Eager); 3. false. Shared by the media elements (and any later owner).
+pub fn willLazyLoad(element: *runtime.Instance) bool {
+    const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return false;
+    if (!@import("document_scripts.zig").scriptingEnabled(document)) return false;
+    return loadingIsLazy(element);
+}
+
+/// Whether `element`'s loading attribute is in the Lazy state.
+pub fn loadingIsLazy(element: *runtime.Instance) bool {
+    const data = @import("element_data.zig").of(element) orelse return false;
+    const attribute = data.findAttribute(null, "loading") orelse return false;
+    return std.ascii.eqlIgnoreCase(attribute.value, "lazy");
 }
 
 /// Whether `document`'s observer has a target.
@@ -141,7 +182,7 @@ pub fn updateObservations(document: *runtime.Instance) void {
         if (intersects(element)) {
             // The callback's steps 6-7 run in its task; the target is
             // unobserved there ("stop intersection-observing").
-            if (!CallbackTask.queue(.{element}, .{ .resume_steps = target.resume_steps })) {
+            if (!CallbackTask.queue(.{element}, .{ .resume_steps = target.resume_steps, .poster_steps = target.poster_steps })) {
                 log.warn("a lazy load callback was not queued", .{});
             }
             // One entry per intersection change: it is not checked again
@@ -171,15 +212,18 @@ const CallbackPayload = struct {
     pub const task_source: @import("runtime").EventLoopTask.Source = .intersection_observer;
     pub const queued_given_relevant_global = true;
 
-    resume_steps: Resume,
+    resume_steps: ?Resume,
+    poster_steps: ?Resume,
 
     pub fn steps(self: *CallbackPayload, held: []const node_holds.TaskHold) void {
         const element = held[0].get() orelse return;
         // 6. "Stop intersection-observing a lazy loading element for
         // entry.target" - done when the entry was taken. 7. "If
         // resumptionSteps is not null: set entry.target's lazy load
-        // resumption steps to null; invoke resumptionSteps."
-        self.resume_steps(element);
+        // resumption steps to null; invoke resumptionSteps." 8. The same
+        // for a video's posterResumptionSteps.
+        if (self.resume_steps) |resume_steps| resume_steps(element);
+        if (self.poster_steps) |poster_steps| poster_steps(element);
     }
 };
 const CallbackTask = node_holds.ElementTask(CallbackPayload);
