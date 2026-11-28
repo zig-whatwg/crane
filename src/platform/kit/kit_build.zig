@@ -217,12 +217,16 @@ pub const versions_test = struct {
     pub const step_name = "test-deps";
     pub const step_description = "Check the mbedTLS and zlib versions libcurl and WebCrypto link, and the SQLite kit/sqlite links";
 
-    /// The test's root module: built against `mbedtls_library` (the mbedTLS
-    /// the kit's libcurl links, curl_build.zig StaticLibcurl.mbedtls), with
-    /// its version header translated, importing `fetch`, whose zlib it
-    /// asks, and linked against `sqlite_library` (Libraries.sqlite, the one
-    /// kit/sqlite links), whose version it asks.
-    pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, prepare: ?PrepareC, mbedtls_library: *std.Build.Step.Compile, sqlite_library: *std.Build.Step.Compile, fetch: *std.Build.Module) *std.Build.Module {
+    /// The test's root module: built against the mbedTLS the kit's libcurl
+    /// links (curl_build.zig StaticLibcurl.mbedtls, `Libraries.linkedTls`),
+    /// with its version header translated, importing `fetch`, whose zlib it
+    /// asks, and linked against the SQLite kit/sqlite links
+    /// (`Libraries.sqlite`), whose version it asks. Null when the graph has
+    /// either library from somewhere else (-Dsystem-curl) or not yet (a lazy
+    /// dependency still to fetch).
+    pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, prepare: ?PrepareC, built: Libraries, fetch: *std.Build.Module) ?*std.Build.Module {
+        const mbedtls_library = built.linkedTls() orelse return null;
+        const sqlite_library = built.sqlite orelse return null;
         const deps_test_mod = b.createModule(.{
             .root_source_file = b.path("tests/linked_libraries/versions_test.zig"),
             .target = target,

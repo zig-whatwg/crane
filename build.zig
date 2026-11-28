@@ -2708,14 +2708,11 @@ pub fn build(b: *std.Build) void {
     // library option: there is no library artifact of the kit's to ask.
     const versions_test = kit_build.versions_test;
     recordSuiteDir(b, test_selection, versions_test.dir);
-    if (libraries.linkedTls()) |library| {
-        if (libraries.sqlite) |sqlite_library| {
-            const deps_test_mod = versions_test.module(b, target, platform_build.prepareC(target), library, sqlite_library, testing_graph.fetch);
-            const run_deps_tests = addSuiteRun(b, launch, b.addTest(.{ .root_module = deps_test_mod }), versions_test.suite, null);
-            b.step(versions_test.step_name, versions_test.step_description).dependOn(&run_deps_tests.step);
-            if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) {
-                test_step.dependOn(&run_deps_tests.step);
-            }
+    if (versions_test.module(b, target, platform_build.prepareC(target), libraries, testing_graph.fetch)) |deps_test_mod| {
+        const run_deps_tests = addSuiteRun(b, launch, b.addTest(.{ .root_module = deps_test_mod }), versions_test.suite, null);
+        b.step(versions_test.step_name, versions_test.step_description).dependOn(&run_deps_tests.step);
+        if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) {
+            test_step.dependOn(&run_deps_tests.step);
         }
     }
 
@@ -4533,7 +4530,7 @@ pub fn build(b: *std.Build) void {
 
     // The nightly's own tool (tools/release/main.zig, `crane_release`), for
     // this machine: the systemd unit builds it from the checkout it releases
-    // (tools/release/systemd/), and the nightly builds it on the macOS host
+    // (tools/release/systemd/), and the nightly builds it on its other build host
     // from the same commit. std and libc only.
     const release_tool = b.addExecutable(.{
         .name = "crane_release",
