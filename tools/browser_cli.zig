@@ -114,6 +114,24 @@ pub const Options = struct {
     category_network_mocks: bool = false,
     /// chrome-devtools-mcp's `--slim`: the slim tool set.
     slim: bool = false,
+    /// chrome-devtools-mcp's `--categoryExperimentalThirdParty`.
+    category_experimental_third_party: bool = false,
+    /// chrome-devtools-mcp's `--experimentalVision`.
+    experimental_vision: bool = false,
+    /// chrome-devtools-mcp's `--sourceMaps` (`--no-source-maps`).
+    source_maps: bool = true,
+    /// chrome-devtools-mcp's `--javascriptEvaluation`.
+    javascript_evaluation: bool = true,
+    /// chrome-devtools-mcp's `--fileNavigations`.
+    file_navigations: bool = true,
+    /// chrome-devtools-mcp's `--maxNavigationSaved=<n>` (1..25).
+    max_navigation_saved: u32 = 3,
+    /// chrome-devtools-mcp's `--redactNetworkHeaders`.
+    redact_network_headers: bool = false,
+    /// chrome-devtools-mcp's `--pageIdRouting`.
+    page_id_routing: bool = true,
+    /// chrome-devtools-mcp's default-on categories (`--no-category-<name>`).
+    categories: Categories = .{},
 
     // The CLI's own (Mode.crane).
     /// `--version`, `-v`.
@@ -150,8 +168,28 @@ pub const Options = struct {
             .memory_debugging = self.memory_debugging,
             .category_network_mocks = self.category_network_mocks,
             .slim = self.slim,
+            .category_experimental_third_party = self.category_experimental_third_party,
+            .experimental_vision = self.experimental_vision,
+            .source_maps = self.source_maps,
+            .javascript_evaluation = self.javascript_evaluation,
+            .file_navigations = self.file_navigations,
+            .max_navigation_saved = self.max_navigation_saved,
+            .redact_network_headers = self.redact_network_headers,
+            .page_id_routing = self.page_id_routing,
+            .categories = self.categories,
         };
     }
+};
+
+/// The default-on tool categories, as devtools.mcp.server takes them.
+pub const Categories = if (devtools.enabled) devtools.mcp.tools.Categories else struct {
+    input: bool = true,
+    navigation: bool = true,
+    emulation: bool = true,
+    performance: bool = true,
+    network: bool = true,
+    debugging: bool = true,
+    memory: bool = true,
 };
 
 /// devtools.mcp.server's options, as both servers (stdio, HTTP) take them.
@@ -161,6 +199,15 @@ const McpOptions = if (devtools.enabled) devtools.mcp.server.Options else struct
     memory_debugging: bool = false,
     category_network_mocks: bool = false,
     slim: bool = false,
+    category_experimental_third_party: bool = false,
+    experimental_vision: bool = false,
+    source_maps: bool = true,
+    javascript_evaluation: bool = true,
+    file_navigations: bool = true,
+    max_navigation_saved: u32 = 3,
+    redact_network_headers: bool = false,
+    page_id_routing: bool = true,
+    categories: Categories = .{},
 };
 
 pub const OptionsError = error{
@@ -171,32 +218,262 @@ pub const OptionsError = error{
     InvalidPort,
     InvalidViewport,
     RefusedOption,
+    /// `--maxNavigationSaved` outside 1..25; `bad` is its value.
+    InvalidMaxNavigationSaved,
 };
+
+/// What a front end prints for a command line `parse` refused, then the
+/// front end's `usage` (none for a refused flag).
+pub fn writeOptionsError(w: *std.Io.Writer, program: []const u8, err: OptionsError, bad: []const u8, usage: []const u8) std.Io.Writer.Error!void {
+    switch (err) {
+        error.RefusedOption => return w.print("{s}: {s}: not supported ({s})\n", .{ program, bad, refusalReason(bad) orelse external_browser }),
+        // The option's coerce (src/config/mcp-options.ts): "Invalid
+        // maxNavigationSaved ${value}. Expected an integer between 1 and
+        // ${MAX_NAVIGATION_SAVED_LIMIT}.", the value as JavaScript prints it.
+        error.InvalidMaxNavigationSaved => {
+            try w.print("{s}: Invalid maxNavigationSaved ", .{program});
+            try writeJsNumber(w, jsNumber(bad));
+            return w.print(". Expected an integer between 1 and {d}.\n", .{max_navigation_saved_limit});
+        },
+        else => {},
+    }
+    try w.print("{s}: {s}: {s}\n{s}", .{ program, bad, switch (err) {
+        error.UnknownOption => "unknown option",
+        error.MissingValue => "needs a value",
+        error.TooManyArguments => "only one URL is opened",
+        error.InvalidPort => "not a port number (expected 0-65535 or off/none)",
+        error.InvalidViewport => "expected <width>x<height> with positive integers",
+        error.InvalidTimeout => "not a number of milliseconds",
+        error.RefusedOption, error.InvalidMaxNavigationSaved => unreachable,
+    }, usage });
+}
 
 /// The MCP root flags' names (chrome-devtools-mcp's yargs option
 /// `filesystemRoot`, alias `workspace`, and the kebab-case spelling).
 const filesystem_root_flags = [_][]const u8{ "--filesystem-root", "--filesystemRoot", "--workspace" };
 
-/// chrome-devtools-mcp's external-browser flags, which mean nothing to a
-/// server in the browser's own process: refused by name
-/// (tmp/plans/mcp1-design.md 2.2).
-const refused_flags = [_][]const u8{
-    "--executablePath",
-    "--executable-path",
-    "--browserUrl",
-    "--browser-url",
-    "--wsEndpoint",
-    "--ws-endpoint",
-    "--autoConnect",
-    "--auto-connect",
-    "--channel",
+// chrome-devtools-mcp v1.13.0's server flags (src/config/mcp-options.ts,
+// category-options.ts, browser-options.ts, puppeteer-options.ts,
+// tool-options.ts at b1e35e3ab), read as its yargs 18.2.0 reads them: every
+// name in camelCase and kebab-case (camel-case-expansion), and a boolean as
+// yargs-parser 22 reads one (build/lib/yargs-parser.js): `--name` is true;
+// `--name=<v>` is true only for the string "true" (processValue:
+// `val = val === 'true'`); `--name true|false` takes the next argument only
+// when it is one of those two words (/^(true|false)$/); `--no-<name>` is
+// false (boolean-negation, negation-prefix "no-"). The last one given wins.
+// Where each goes: tmp/plans/mcp3-m2-flags.md, and main's rulings 10:50 AM
+// ET 2026-11-28 for the flags that list does not place.
+
+/// A boolean server flag: its spellings (without `--`) and the Options
+/// field it sets.
+const BoolFlag = struct {
+    names: []const []const u8,
+    field: []const u8,
 };
 
-fn isRefusedFlag(arg: []const u8) bool {
-    for (refused_flags) |flag| {
-        if (std.mem.eql(u8, arg, flag) or valueOf(arg, flag) != null) return true;
+const bool_flags = [_]BoolFlag{
+    .{ .names = &.{ "categoryExperimentalThirdParty", "category-experimental-third-party" }, .field = "category_experimental_third_party" },
+    .{ .names = &.{ "experimentalVision", "experimental-vision" }, .field = "experimental_vision" },
+    .{ .names = &.{ "sourceMaps", "source-maps" }, .field = "source_maps" },
+    .{ .names = &.{ "javascriptEvaluation", "javascript-evaluation" }, .field = "javascript_evaluation" },
+    .{ .names = &.{ "fileNavigations", "file-navigations" }, .field = "file_navigations" },
+    .{ .names = &.{ "redactNetworkHeaders", "redact-network-headers" }, .field = "redact_network_headers" },
+    .{ .names = &.{ "pageIdRouting", "page-id-routing" }, .field = "page_id_routing" },
+    // memoryDebugging's alias experimentalMemory.
+    .{ .names = &.{ "memoryDebugging", "memory-debugging", "experimentalMemory", "experimental-memory" }, .field = "memory_debugging" },
+    .{ .names = &.{ "categoryNetworkMocks", "category-network-mocks" }, .field = "category_network_mocks" },
+    .{ .names = &.{"slim"}, .field = "slim" },
+    .{ .names = &.{ "allowUnrestrictedPaths", "allow-unrestricted-paths" }, .field = "allow_unrestricted_paths" },
+    .{ .names = &.{"isolated"}, .field = "isolated" },
+    .{ .names = &.{ "acceptInsecureCerts", "accept-insecure-certs" }, .field = "accept_insecure_certs" },
+};
+
+/// The default-on tool categories (category-options.ts: each ToolCategory
+/// without offByDefault is `--category<Name>`, default true), each setting
+/// one field of `Categories`.
+const category_flags = [_]BoolFlag{
+    .{ .names = &.{ "categoryInput", "category-input" }, .field = "input" },
+    .{ .names = &.{ "categoryNavigation", "category-navigation" }, .field = "navigation" },
+    .{ .names = &.{ "categoryEmulation", "category-emulation" }, .field = "emulation" },
+    .{ .names = &.{ "categoryPerformance", "category-performance" }, .field = "performance" },
+    .{ .names = &.{ "categoryNetwork", "category-network" }, .field = "network" },
+    .{ .names = &.{ "categoryDebugging", "category-debugging" }, .field = "debugging" },
+    .{ .names = &.{ "categoryMemory", "category-memory" }, .field = "memory" },
+};
+
+/// The boolean flag `names` spell at `args[index.*]`, as yargs-parser
+/// reads it; moves `index` past a separate true/false.
+fn takeBool(args: []const []const u8, index: *usize, comptime names: []const []const u8) ?bool {
+    const arg = args[index.*];
+    inline for (names) |name| {
+        if (std.mem.eql(u8, arg, "--" ++ name)) {
+            if (index.* + 1 < args.len) {
+                const next = args[index.* + 1];
+                if (std.mem.eql(u8, next, "true") or std.mem.eql(u8, next, "false")) {
+                    index.* += 1;
+                    return std.mem.eql(u8, next, "true");
+                }
+            }
+            return true;
+        }
+        if (valueOf(arg, "--" ++ name)) |value| return std.mem.eql(u8, value, "true");
+        if (std.mem.eql(u8, arg, "--no-" ++ name)) return false;
+    }
+    return null;
+}
+
+/// Why a flag is refused by name.
+const Refusal = struct {
+    /// Its spellings, without `--` (a one-letter one is a yargs short alias,
+    /// `-<letter>`).
+    names: []const []const u8,
+    reason: []const u8,
+};
+
+const external_browser = "Crane's MCP server runs in-process; it does not launch or attach to an external browser";
+const not_implemented = "Crane's MCP server does not implement it yet";
+
+/// The flags refused by name, in every spelling (`--name`, `--name=<v>`,
+/// `--no-name`): an unknown flag is a mistake to report, and these are
+/// known ones Crane does not take.
+const refusals = [_]Refusal{
+    // The external-browser flags (tmp/plans/mcp1-design.md 2.2): a server in
+    // the browser's own process launches and attaches to nothing.
+    .{ .names = &.{ "executablePath", "executable-path", "e" }, .reason = external_browser },
+    .{ .names = &.{ "browserUrl", "browser-url", "u" }, .reason = external_browser },
+    .{ .names = &.{ "wsEndpoint", "ws-endpoint", "w" }, .reason = external_browser },
+    .{ .names = &.{ "wsHeaders", "ws-headers" }, .reason = external_browser },
+    .{ .names = &.{ "autoConnect", "auto-connect" }, .reason = external_browser },
+    .{ .names = &.{"channel"}, .reason = external_browser },
+    .{ .names = &.{ "chromeArg", "chrome-arg" }, .reason = external_browser },
+    .{ .names = &.{ "ignoreDefaultChromeArg", "ignore-default-chrome-arg" }, .reason = external_browser },
+    // Features Crane's server does not have yet (main, 2026-11-28 10:50 AM
+    // ET: WebMCP until lane webmcp1, WebAuthn until lane webauthn1, the rest
+    // queued as follow-ups).
+    .{ .names = &.{ "categoryExperimentalWebmcp", "category-experimental-webmcp" }, .reason = "Crane's MCP server does not implement WebMCP yet" },
+    .{ .names = &.{ "categoryWebauthn", "category-webauthn" }, .reason = "Crane's MCP server does not implement WebAuthn's virtual authenticators yet" },
+    .{ .names = &.{ "experimentalStructuredContent", "experimental-structured-content" }, .reason = not_implemented },
+    .{ .names = &.{ "experimentalToonFormat", "experimental-toon-format" }, .reason = not_implemented },
+    .{ .names = &.{ "experimentalDataFormat", "experimental-data-format" }, .reason = not_implemented },
+    .{ .names = &.{ "experimentalInteropTools", "experimental-interop-tools" }, .reason = not_implemented },
+    .{ .names = &.{ "experimentalIncludeAllPages", "experimental-include-all-pages" }, .reason = not_implemented },
+    .{ .names = &.{ "screencastFps", "screencast-fps", "experimentalScreencastFps", "experimental-screencast-fps" }, .reason = not_implemented },
+    .{ .names = &.{"config"}, .reason = not_implemented },
+    .{ .names = &.{ "watchConfig", "watch-config" }, .reason = not_implemented },
+    .{ .names = &.{ "logFile", "log-file" }, .reason = not_implemented },
+    .{ .names = &.{ "blockedUrlPattern", "blocked-url-pattern" }, .reason = not_implemented },
+    .{ .names = &.{ "allowedUrlPattern", "allowed-url-pattern" }, .reason = not_implemented },
+    .{ .names = &.{ "screenshotFormat", "screenshot-format" }, .reason = not_implemented },
+    .{ .names = &.{ "screenshotQuality", "screenshot-quality" }, .reason = not_implemented },
+    .{ .names = &.{ "screenshotMaxWidth", "screenshot-max-width" }, .reason = not_implemented },
+    .{ .names = &.{ "screenshotMaxHeight", "screenshot-max-height" }, .reason = not_implemented },
+    // What has no meaning for a headless engine.
+    .{ .names = &.{ "categoryExtensions", "category-extensions" }, .reason = "a headless engine has no Chrome extensions, so Crane has no extension tools" },
+    .{ .names = &.{ "categoryPwa", "category-pwa" }, .reason = "a headless engine installs no Progressive Web Apps, so Crane has no PWA tools" },
+    .{ .names = &.{ "experimentalDevtools", "experimental-devtools" }, .reason = "Crane has no DevTools front end whose targets could be automated" },
+    .{ .names = &.{ "devtoolsComments", "devtools-comments" }, .reason = "chrome-devtools-mcp's internal DevTools comments tools; Crane has no DevTools front end" },
+    .{ .names = &.{ "experimentalScreencast", "experimental-screencast", "experimentalFfmpegPath", "experimental-ffmpeg-path" }, .reason = "chrome-devtools-mcp's legacy ffmpeg screencast recorder; Crane never runs ffmpeg" },
+    .{ .names = &.{ "clearcutEndpoint", "clearcut-endpoint", "clearcutForceFlushIntervalMs", "clearcut-force-flush-interval-ms", "clearcutIncludePidHeader", "clearcut-include-pid-header" }, .reason = "chrome-devtools-mcp's usage statistics (Clearcut); Crane sends none" },
+    .{ .names = &.{ "viaCli", "via-cli" }, .reason = "set by the chrome-devtools CLI for its usage statistics; Crane sends none" },
+    .{ .names = &.{ "usageStatistics", "usage-statistics" }, .reason = "Crane sends no usage statistics; --no-usage-statistics is accepted" },
+    .{ .names = &.{ "performanceCrux", "performance-crux" }, .reason = "Crane sends no trace URLs to the CrUX API; --no-performance-crux is accepted" },
+};
+
+/// The flags whose false forms are accepted and do nothing (main's ruling,
+/// 5:46 PM ET 2026-11-27): Crane never sends usage statistics nor CrUX
+/// requests, so a configuration copied from chrome-devtools-mcp works; the
+/// enabling forms stay refused.
+const no_op_when_false = [_][]const []const u8{
+    &.{ "usageStatistics", "usage-statistics" },
+    &.{ "performanceCrux", "performance-crux" },
+};
+
+/// Whether `arg` spells one of `names` in any form (`--name`,
+/// `--name=<v>`, `--no-name`; `-x` / `-x=<v>` for a one-letter alias).
+fn spells(arg: []const u8, comptime names: []const []const u8) bool {
+    inline for (names) |name| {
+        const prefix = if (name.len == 1) "-" else "--";
+        if (std.mem.eql(u8, arg, prefix ++ name) or valueOf(arg, prefix ++ name) != null) return true;
+        if (name.len > 1 and std.mem.eql(u8, arg, "--no-" ++ name)) return true;
     }
     return false;
+}
+
+/// Why `arg` is refused by name, if it is.
+pub fn refusalReason(arg: []const u8) ?[]const u8 {
+    inline for (refusals) |refusal| {
+        if (spells(arg, refusal.names)) return refusal.reason;
+    }
+    return null;
+}
+
+/// `--maxNavigationSaved`'s value as yargs' number type and the option's
+/// coerce take it (src/config/mcp-options.ts: an integer in 1..25), or null.
+fn maxNavigationSaved(text: []const u8) ?u32 {
+    const value = jsNumber(text) orelse return null;
+    if (value != @floor(value) or value <= 0 or value > max_navigation_saved_limit) return null;
+    return @intFromFloat(value);
+}
+
+/// MAX_NAVIGATION_SAVED_LIMIT (src/config/mcp-options.ts).
+const max_navigation_saved_limit = 25;
+
+/// ECMAScript's ToNumber of a string (StringToNumber, ECMA-262 7.1.4.1.1:
+/// StringNumericLiteral), which yargs' number type applies (`Number(value)`);
+/// null for NaN.
+fn jsNumber(raw: []const u8) ?f64 {
+    const text = std.mem.trim(u8, raw, " \t\n\r\x0b\x0c");
+    if (text.len == 0) return 0;
+    // NonDecimalIntegerLiteral: 0x, 0o, 0b, unsigned.
+    if (text.len > 2 and text[0] == '0') {
+        const base: ?u8 = switch (text[1]) {
+            'x', 'X' => 16,
+            'o', 'O' => 8,
+            'b', 'B' => 2,
+            else => null,
+        };
+        if (base) |b| {
+            const n = std.fmt.parseUnsigned(u128, text[2..], b) catch return null;
+            if (std.mem.indexOfScalar(u8, text[2..], '_') != null) return null;
+            return @floatFromInt(n);
+        }
+    }
+    // StrDecimalLiteral: [+-] (Infinity | digits [. digits] | . digits) [e [+-] digits].
+    var i: usize = 0;
+    var negative = false;
+    if (text[0] == '+' or text[0] == '-') {
+        negative = text[0] == '-';
+        i = 1;
+    }
+    if (std.mem.eql(u8, text[i..], "Infinity")) return if (negative) -std.math.inf(f64) else std.math.inf(f64);
+    const digits_start = i;
+    var int_digits: usize = 0;
+    while (i < text.len and std.ascii.isDigit(text[i])) : (i += 1) int_digits += 1;
+    var frac_digits: usize = 0;
+    if (i < text.len and text[i] == '.') {
+        i += 1;
+        while (i < text.len and std.ascii.isDigit(text[i])) : (i += 1) frac_digits += 1;
+    }
+    if (int_digits + frac_digits == 0) return null;
+    if (i < text.len and (text[i] == 'e' or text[i] == 'E')) {
+        i += 1;
+        if (i < text.len and (text[i] == '+' or text[i] == '-')) i += 1;
+        var exp_digits: usize = 0;
+        while (i < text.len and std.ascii.isDigit(text[i])) : (i += 1) exp_digits += 1;
+        if (exp_digits == 0) return null;
+    }
+    if (i != text.len) return null;
+    const value = std.fmt.parseFloat(f64, text[digits_start..]) catch return null;
+    return if (negative) -value else value;
+}
+
+/// `value` as ECMAScript's Number::toString writes it, for the values the
+/// refusal shows (an integer, a short fraction, NaN, Infinity).
+fn writeJsNumber(w: *std.Io.Writer, value: ?f64) std.Io.Writer.Error!void {
+    const v = value orelse return w.writeAll("NaN");
+    if (std.math.isInf(v)) return w.writeAll(if (v < 0) "-Infinity" else "Infinity");
+    if (v == @floor(v) and @abs(v) < 1e21) return w.print("{d}", .{@as(i128, @intFromFloat(v))});
+    return w.print("{d}", .{v});
 }
 
 /// `arg`'s value when it is `<name>=<value>`.
@@ -270,7 +547,44 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
     while (index < args.len) : (index += 1) {
         const arg = args[index];
         bad.* = arg;
-        if (isRefusedFlag(arg)) return error.RefusedOption;
+        // --no-usage-statistics, --no-performance-crux and their false
+        // forms: accepted, nothing to do.
+        const no_op = inline for (no_op_when_false) |names| {
+            if (takeBool(args, &index, names)) |on| {
+                if (on) return error.RefusedOption;
+                break true;
+            }
+        } else false;
+        if (no_op) continue;
+        if (refusalReason(arg)) |reason| {
+            // A Chrome launcher's command line starts no MCP server, so an
+            // MCP flag on it is ignored with the switches Crane does not
+            // know (Chrome's own --log-file among them); the external-browser
+            // flags are refused there too.
+            if (chrome_mode and !std.mem.eql(u8, reason, external_browser)) continue;
+            return error.RefusedOption;
+        }
+
+        // A boolean server flag (yargs-parser's forms).
+        const boolean = inline for (bool_flags) |flag| {
+            if (takeBool(args, &index, flag.names)) |on| {
+                @field(options, flag.field) = on;
+                break true;
+            }
+        } else false;
+        if (boolean) continue;
+        const category = inline for (category_flags) |flag| {
+            if (takeBool(args, &index, flag.names)) |on| {
+                @field(options.categories, flag.field) = on;
+                break true;
+            }
+        } else false;
+        if (category) continue;
+        if (try takeFlagValue(args, &index, "--maxNavigationSaved") orelse try takeFlagValue(args, &index, "--max-navigation-saved")) |value| {
+            bad.* = value;
+            options.max_navigation_saved = maxNavigationSaved(value) orelse return error.InvalidMaxNavigationSaved;
+            continue;
+        }
 
         const root: ?[]const u8 = for (filesystem_root_flags) |flag| {
             if (try takeFlagValue(args, &index, flag)) |value| break value;
@@ -332,7 +646,9 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
                 .{ .manual = .{ .http = value, .https = value } };
             continue;
         }
-        if (try takeFlagValue(args, &index, "--proxy-server")) |value| {
+        // chrome-devtools-mcp's --proxyServer is the --proxy-server it
+        // passes to the Chrome it launches (src/browser.ts).
+        if (try takeFlagValue(args, &index, "--proxy-server") orelse try takeFlagValue(args, &index, "--proxyServer")) |value| {
             options.proxy_server = value;
             continue;
         }
@@ -376,20 +692,6 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
             options.remote_debugging_pipe = true;
         } else if (std.mem.eql(u8, arg, "--mcp-tls")) {
             options.mcp_tls = true;
-        } else if (std.mem.eql(u8, arg, "--isolated")) {
-            options.isolated = true;
-        } else if (std.mem.eql(u8, arg, "--allow-unrestricted-paths") or std.mem.eql(u8, arg, "--allowUnrestrictedPaths")) {
-            options.allow_unrestricted_paths = true;
-        } else if (std.mem.eql(u8, arg, "--memory-debugging") or std.mem.eql(u8, arg, "--memoryDebugging")) {
-            options.memory_debugging = true;
-        } else if (std.mem.eql(u8, arg, "--category-network-mocks") or std.mem.eql(u8, arg, "--categoryNetworkMocks")) {
-            options.category_network_mocks = true;
-        } else if (std.mem.eql(u8, arg, "--slim")) {
-            options.slim = true;
-        } else if (std.mem.eql(u8, arg, "--accept-insecure-certs") or std.mem.eql(u8, arg, "--acceptInsecureCerts")) {
-            options.accept_insecure_certs = true;
-        } else if (valueOf(arg, "--acceptInsecureCerts")) |value| {
-            options.accept_insecure_certs = !std.mem.eql(u8, value, "false") and !std.mem.eql(u8, value, "0");
         } else if (std.mem.eql(u8, arg, "--headless") or valueOf(arg, "--headless") != null) {
             options.headless = true;
         } else if (std.mem.eql(u8, arg, "--no-startup-window")) {

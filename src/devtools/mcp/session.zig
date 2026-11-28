@@ -446,6 +446,8 @@ pub const Session = struct {
     redact_network_headers: bool = false,
     /// `--sourceMaps`.
     source_maps: bool = true,
+    /// The default-on tool categories (`--no-category-<name>`).
+    categories: tools_mod.Categories = .{},
     /// Loaded and cached heap snapshots (HeapSnapshotManager).
     heap_snapshots: heap_snapshot_mod.Cache = .{},
 
@@ -526,6 +528,7 @@ pub const Session = struct {
             .javascript_evaluation = self.javascript_evaluation,
             .page_id_routing = self.page_id_routing,
             .max_navigation_saved = self.max_navigation_saved,
+            .categories = self.categories,
         };
     }
 
