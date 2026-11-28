@@ -3581,7 +3581,7 @@ test "protocol: initializeEngine starts V8 once, and refuses a snapshot this bui
     // Stamped, but not V8's.
     var stamped: [512 + v8.snapshot_loader.stamp_len]u8 = undefined;
     @memset(stamped[0..512], 0xab);
-    v8.snapshot_loader.writeStamp(stamped[512..], 1);
+    v8.snapshot_loader.writeStamp(stamped[512..], 1, v8.snapshot_loader.build_id);
     try std.testing.expectError(error.OperationFailed, protocol.initializeEngine(.{ .snapshot = &stamped }));
     // The platform outlives deinitializeEngine: V8 cannot start twice.
     protocol.deinitializeEngine();

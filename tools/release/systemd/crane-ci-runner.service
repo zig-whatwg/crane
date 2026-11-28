@@ -1,0 +1,26 @@
+# Crane's self-hosted GitHub Actions runner on server1 (.github/workflows/
+# test.yml: labels self-hosted, Linux, X64, crane-server1), as a user unit:
+# it polls GitHub outbound, so it works from inside the home network. Set up
+# by `crane_release install-runner` (tools/release/main.zig), which registers
+# ~/actions-runner with a token from the gh already authenticated here and
+# installs this file into ~/.config/systemd/user/. The user's linger keeps it
+# running with no session. Workflows on it start only from a push to main or
+# by hand (`zig build lint-workflows`).
+[Unit]
+Description=Crane GitHub Actions runner (self-hosted, crane-server1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/actions-runner
+Environment=PATH=%h/crane-bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/actions-runner/run.sh
+Restart=always
+RestartSec=30
+# The runner stops its job on SIGINT and exits.
+KillSignal=SIGINT
+TimeoutStopSec=5min
+
+[Install]
+WantedBy=default.target

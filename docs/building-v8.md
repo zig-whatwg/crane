@@ -15,7 +15,7 @@ Three paths are supported:
 ## Prerequisites
 
 - **Pinned Zig:** `0.17.1-dev+77c319a0f0` (0.17.x branch at `77c319a0f00a`), or `0.17.1+` once released. Zig `0.17.0` is refused by `build.zig` ([`tools/zig_toolchain.zig`](../tools/zig_toolchain.zig)).
-- **Targets:** `macos-arm64`, `macos-x86_64`, `linux-x86_64`, and `linux-arm64` (cross-compiled from Linux `x86_64` with Chromium's Debian Bullseye `arm64` sysroot because V8's `DEPS` ships Linux prebuilt clang/rustc/gn for `x64` hosts only).
+- **Targets:** `macos-arm64`, `macos-x86_64`, `linux-x86_64`, and `linux-arm64` (cross-compiled from Linux `x86_64` with Chromium's Debian Bullseye `arm64` sysroot because V8's `DEPS` ships Linux prebuilt clang/rustc/gn for `x64` hosts only; `linux-x86_64` builds against the Bullseye `amd64` sysroot, so both Linux archive sets need glibc 2.31 or newer).
 - **When compiling V8 from source (Options B & C):**
   - `git`, `python3` (with the `lzma` module for unpacking `.tar.xz` GCS packages), `curl`, `tar`
   - **~25 GB free disk** at `$V8_ROOT` (checkout ~10 GB, Ninja build output ~10 GB)
@@ -105,10 +105,16 @@ cppgc_enable_object_names = false
 cppgc_enable_object_section_gcinfo = false
 target_cpu = "arm64"   # macOS Apple Silicon; "x64" on Linux x86_64
 
-# Linux only:
-use_sysroot = false
+# Linux only (x64 and the arm64 cross build alike):
+use_sysroot = true
 use_glib = false
 ```
+
+### Linux: Chromium's sysroot and the glibc floor
+
+Every Linux build compiles against Chromium's Debian Bullseye sysroot (`build/linux/sysroot_scripts/install-sysroot.py`, glibc 2.31), the one Chrome's own Linux builds use, for `x64` as for the `arm64` cross build. Built against the build machine's own glibc instead (`use_sysroot = false`, the setting until 2026-11-27), the archives referenced that machine's newest symbol versions - Ubuntu 24.04's headers give `__isoc23_strtol` and its kin, GLIBC_2.38 - so no Crane linked with them could start on an older glibc (Ubuntu 22.04, Debian 12, RHEL 9). Against the sysroot they need at most GLIBC_2.31, and the script's `smoke` step links them with `-target <arch>-linux-gnu.2.31` to prove it: an archive that needs a newer symbol fails there.
+
+Crane's Linux releases link for the same floor: `zig build crane-release -Dtarget=x86_64-linux-gnu.2.31 -Dcpu=baseline` (and `aarch64-linux-gnu.2.31`), and `zig build check-release-linkage` with that `-Dtarget` fails when the binary needs a GLIBC_x.y above 2.31 or loads any library but glibc's own (tools/release/linkage.zig).
 
 ---
 

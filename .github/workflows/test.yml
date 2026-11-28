@@ -1,109 +1,170 @@
 name: Test Suite
 
-# Manual-only: regular builds and tests run on local build server (server1),
-# not GitHub-hosted runners.
+# Runs on Crane's self-hosted runner on server1 (labels self-hosted, Linux,
+# X64, crane-server1), which polls GitHub from inside the home network - the
+# user's CI decision, 2026-11-27: builds and tests run on server1, not on
+# GitHub-hosted runners. The repository is public, so a job here starts ONLY
+# from a push to main or by hand: never from pull_request or
+# pull_request_target, whose code a fork writes (`zig build lint-workflows`,
+# part of `zig build test`, fails on a workflow that breaks this). The runner:
+# `crane_release install-runner` (tools/release/main.zig) and its user unit
+# tools/release/systemd/crane-ci-runner.service.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# One run at a time on server1; a newer push waits rather than cancelling one
+# that is half way through.
+concurrency:
+  group: crane-server1-ci
+  cancel-in-progress: false
+
 jobs:
-  # Fast std-only check: the pinned Zig from the toolchain release, version check,
-  # and build.zig's toolchain refusal tests (tools/zig_toolchain.zig).
-  toolchain:
-    name: Pinned Zig on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-
+  test:
+    name: Test on server1 (Linux x86_64)
+    runs-on: [self-hosted, Linux, X64, crane-server1]
+    # The build itself takes about an hour cold. The rest is the wait for a
+    # pool build slot while a timed window holds server1.
+    timeout-minutes: 720
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Zig (the pinned 0.17)
-        uses: ./.github/actions/setup-zig-pinned
-
-      - name: Verify zig version matches pin
+      # FIRST, before the checkout's disk and network I/O: a pool build slot,
+      # the same host state a crane-remote.sh job claims. That means one of
+      # ~/crane-slots/1..$(cat ~/crane-max-jobs), FIFO behind the tickets in
+      # ~/crane-slotq, and none while ~/crane-pool-closed says a timed window
+      # (a WPT A/B, a cost pair) holds the host. A window's drain then waits
+      # for this job like any build (main's ruling, 2026-11-28: "a full zig
+      # build test on server1 during a lane's A/B or timing window would
+      # perturb it"). The slot's holder is a lease process that lives for the
+      # job: the runner ends the job's leftover processes when the job ends,
+      # so a slot is never held by a dead job (the next claimant reclaims a
+      # dead holder's slot). `zig build lint-workflows` requires this step
+      # first and the always() release below.
+      - name: Take a server1 build slot (waits out timed windows)
+        id: pool-slot
         shell: bash
         run: |
           set -euo pipefail
-          got="$(zig version)"
-          echo "zig $(command -v zig): $got"
-          [ "$got" = "0.17.1-dev+77c319a0f0" ] || {
-            echo "::error::zig version is '$got', not 0.17.1-dev+77c319a0f0"
-            exit 1
-          }
+          now() { TZ=America/New_York date '+%-I:%M %p ET'; }
+          name="ci-${GITHUB_RUN_ID}"
+          max=$(cat ~/crane-max-jobs 2>/dev/null || true); case "$max" in ''|*[!0-9]*) max=5;; esac
+          mkdir -p ~/crane-slots ~/crane-slotq
+          setsid sleep 43200 < /dev/null > /dev/null 2>&1 &
+          lease=$!
+          t0=$(date +%s); ticket="$t0.$lease"
+          : > ~/crane-slotq/"$ticket"
+          slot=""; said=""
+          while [ -z "$slot" ]; do
+            free=0
+            for i in $(seq 1 "$max"); do
+              h=~/crane-slots/"$i"/holder
+              if [ -f "$h" ]; then
+                hp=$(awk '{print $1}' "$h" 2>/dev/null)
+                case "$hp" in ''|*[!0-9]*) ;; *) kill -0 "$hp" 2>/dev/null || rm -rf ~/crane-slots/"$i" ;; esac
+              fi
+              [ -d ~/crane-slots/"$i" ] || free=$((free + 1))
+            done
+            ahead=0
+            for t in $(ls ~/crane-slotq 2>/dev/null | sort -t. -k1,1n -k2,2n); do
+              [ "$t" = "$ticket" ] && break
+              tp=${t#*.}
+              case "$tp" in ''|*[!0-9]*) rm -f ~/crane-slotq/"$t"; continue ;; esac
+              kill -0 "$tp" 2>/dev/null || { rm -f ~/crane-slotq/"$t"; continue; }
+              ahead=$((ahead + 1))
+            done
+            if [ ! -e ~/crane-pool-closed ] && [ "$ahead" -lt "$free" ]; then
+              for i in $(seq 1 "$max"); do
+                if mkdir ~/crane-slots/"$i" 2>/dev/null; then slot=$i; echo "$lease $name $(date)" > ~/crane-slots/"$i"/holder; break; fi
+              done
+            fi
+            if [ -z "$slot" ]; then
+              if [ -e ~/crane-pool-closed ]; then why="server1 is closed for a timed window: $(head -1 ~/crane-pool-closed)"; else why="$((max - free)) of $max build slots busy, $ahead waiting ahead"; fi
+              [ "$why" = "$said" ] || { echo "[$(now)] waiting for a server1 build slot - $why"; said=$why; }
+              sleep 10
+            fi
+          done
+          rm -f ~/crane-slotq/"$ticket"
+          echo "$(date '+%F %T') slot mirror=$name slot=$slot waited=$(( $(date +%s) - t0 ))s" >> ~/crane-waits.log 2>/dev/null || true
+          echo "[$(now)] holds server1 build slot $slot (lease pid $lease), waited $(( $(date +%s) - t0 )) s"
+          # The later steps run inside this slot: crane_release (the package
+          # check) takes no second one (tools/release/pool_slot.zig).
+          echo "CRANE_POOL_SLOT=$slot" >> "$GITHUB_ENV"
+          echo "slot=$slot" >> "$GITHUB_OUTPUT"
+          echo "lease=$lease" >> "$GITHUB_OUTPUT"
+          echo "t1=$(date +%s)" >> "$GITHUB_OUTPUT"
 
-      - name: Run tools/zig_toolchain.zig tests
-        shell: bash
-        run: zig test tools/zig_toolchain.zig
-
-  test:
-    name: Test on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-
-    steps:
-      - name: Checkout code (with WPT fixtures submodule)
+      - name: Checkout (with the WPT submodule)
         uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 1
 
-      - name: Setup Zig (the pinned 0.17)
-        uses: ./.github/actions/setup-zig-pinned
-
-      - name: Setup prebuilt V8 15.7.112.43 (static)
-        uses: ./.github/actions/setup-v8-prebuilt
-        with:
-          link: static
-
-      - name: Link prebuilt V8 at default path for build.zig sub-builds
+      - name: The pinned Zig, V8 and cache on server1
         shell: bash
         run: |
           set -euo pipefail
+          # The pool's zig shim runs the pinned 0.17 at low priority, so CI
+          # yields to the WPT runs that share the host.
+          echo "$HOME/crane-bin" >> "$GITHUB_PATH"
+          # The V8 archives the release builds link (Chromium's Bullseye
+          # sysroot: glibc 2.31), and one Zig cache for CI, kept warm.
+          echo "CRANE_V8_DIR=$HOME/crane-release-assets/v8/15.7.112.43/linux-x86_64-static" >> "$GITHUB_ENV"
+          echo "CRANE_CI_CACHE=$HOME/crane-ci-cache" >> "$GITHUB_ENV"
+          got="$("$HOME/crane-bin/zig" version)"
+          [ "$got" = "0.17.1-dev+77c319a0f0" ] || { echo "::error::zig is '$got', not the pinned 0.17.1-dev+77c319a0f0"; exit 1; }
+          # A Zig cache only grows; past 60 GB it is deleted whole (a partly
+          # pruned cache is trusted with files missing).
+          size_gb=$(du -s --block-size=1G "$HOME/crane-ci-cache" 2>/dev/null | cut -f1 || echo 0)
+          if [ "${size_gb:-0}" -gt 60 ]; then echo "CI cache ${size_gb} GB: deleted"; rm -rf "$HOME/crane-ci-cache"; fi
+          # build.zig's sub-builds (check-configure-cache, check-cdp-off) take
+          # no -Dv8-dir: the default path names the same archives.
           mkdir -p jsengines/v8
-          ln -sfn "$CRANE_V8_DIR" jsengines/v8/15.7.112.43-icu
+          ln -sfn "$HOME/crane-release-assets/v8/15.7.112.43/linux-x86_64-static" jsengines/v8/15.7.112.43-icu
 
-      - name: Run unit & integration tests (includes lints and codegen-check)
+      - name: zig build test (unit and integration tests, lints, codegen-check)
         shell: bash
-        run: zig build test -j2 -Dtest-binaries=engine -Dv8-dir="$CRANE_V8_DIR"
+        run: zig build test -j2 -Dtest-binaries=engine --cache-dir "$CRANE_CI_CACHE"
 
-      - name: Run browser initialization tests
+      - name: zig build test-browser
         shell: bash
-        run: zig build test-browser -j2 -Dv8-dir="$CRANE_V8_DIR"
+        run: zig build test-browser -j2 --cache-dir "$CRANE_CI_CACHE"
 
-      - name: Verify -Dcdp=false build
+      - name: zig build check-cdp-off
         shell: bash
-        run: zig build check-cdp-off -j2 -Dv8-dir="$CRANE_V8_DIR"
+        run: zig build check-cdp-off -j2 --cache-dir "$CRANE_CI_CACHE"
 
-      - name: Build crane and run version smoke test
+      - name: zig build wpt-runner (the production WPT runner)
+        shell: bash
+        run: zig build wpt-runner -j2 --cache-dir "$CRANE_CI_CACHE"
+
+      - name: Release linkage at the glibc 2.31 floor
+        shell: bash
+        run: zig build check-release-linkage -j2 --cache-dir "$CRANE_CI_CACHE" -Dtarget=x86_64-linux-gnu.2.31 -Dcpu=baseline -Dv8-dir="$CRANE_V8_DIR"
+
+      - name: crane-lib fetched by URL and hash, as a dependent project fetches it
         shell: bash
         run: |
           set -euo pipefail
-          zig build crane -j2 -Dv8-dir="$CRANE_V8_DIR" -Dcrane-git-sha="${GITHUB_SHA:0:9}"
-          ./zig-out/bin/crane --version
+          zig build release-tool -j2 --cache-dir "$CRANE_CI_CACHE" --prefix "$RUNNER_TEMP/release-tool"
+          git archive --format=tar.gz --prefix=crane/ HEAD > "$RUNNER_TEMP/crane-src.tar.gz"
+          CRANE_RELEASE_ZIG="$HOME/crane-bin/zig" "$RUNNER_TEMP/release-tool/bin/crane_release" package-check --source="$RUNNER_TEMP/crane-src.tar.gz" --engine="$CRANE_V8_DIR"
 
-      - name: Test out-of-tree Zig consumer (Zig module & C ABI samples)
+      # However the job ended (a failed step, a cancel): the slot back, only
+      # while it is still this job's, and the lease ended.
+      - name: Give the server1 build slot back
+        if: always()
         shell: bash
+        env:
+          SLOT: ${{ steps.pool-slot.outputs.slot }}
+          LEASE: ${{ steps.pool-slot.outputs.lease }}
+          T1: ${{ steps.pool-slot.outputs.t1 }}
         run: |
-          set -euo pipefail
-          cd examples/zig-consumer
-          zig build test -j2 -Dv8-dir="$CRANE_V8_DIR"
-          zig build -j2 -Dv8-dir="$CRANE_V8_DIR"
-          count=0
-          for bin in zig-out/bin/*; do
-            if [ -f "$bin" ] && [ -x "$bin" ]; then
-              echo "--- running sample binary: $bin"
-              "$bin"
-              count=$((count + 1))
-            fi
-          done
-          if [ "$count" -lt 2 ]; then
-            echo "::error::expected at least 2 sample binaries (Zig module + C ABI) in examples/zig-consumer/zig-out/bin/, found $count"
-            ls -la zig-out/bin/ || true
-            exit 1
+          if [ -n "$SLOT" ] && [ -n "$LEASE" ] && [ "$(awk '{print $1}' ~/crane-slots/"$SLOT"/holder 2>/dev/null)" = "$LEASE" ]; then
+            rm -rf ~/crane-slots/"$SLOT"
+            echo "$(date '+%F %T') slot-release mirror=ci-${GITHUB_RUN_ID} slot=$SLOT held=$(( $(date +%s) - ${T1:-$(date +%s)} ))s" >> ~/crane-waits.log 2>/dev/null || true
+            echo "gave back server1 build slot $SLOT"
           fi
+          [ -z "$LEASE" ] || kill "$LEASE" 2>/dev/null || true

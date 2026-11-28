@@ -48,15 +48,11 @@ const global_constructor_handler = @import("global_constructor_handler.zig");
 pub const interface_skip_list = .{
     "ViewCSS", // References undefined AbstractView
     "AbstractView", // Missing implementation
-    "AuthenticatorAssertionResponse", // ArrayBuffer type issues
-    "AuthenticatorAttestationResponse", // ArrayBuffer type issues
-    "AuthenticatorResponse", // ArrayBuffer type issues
     "ChapterInformation", // MediaImage array issues
     "DeviceChangeEvent", // MediaDeviceInfo array issues
     "GamepadHapticActuator", // GamepadHapticEffectType array issues
     "MediaMetadata", // ChapterInformation array issues
     "PressureObserver", // Missing cached field
-    "PublicKeyCredential", // ArrayBuffer type issues
     "PushManager", // Missing cached field
     "PushSubscriptionOptions", // ArrayBuffer type issues
     "RTCTrackEvent", // MediaStream array issues

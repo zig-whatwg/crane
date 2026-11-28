@@ -649,6 +649,10 @@ INCLUDE = [
     ('shadow-dom/',    'DOM Standard shadow trees, slots, retargeting'),
     ('IndexedDB/',     'IndexedDB'),
     ('WebCryptoAPI/',  'Web Crypto (crypto.subtle, getRandomValues)'),
+    # Lane webauthn1 (the integrator, 2026-11-28 3:24 AM ET: "worklist 54 files approved"): Web
+    # Authentication Level 3 against virtual authenticators (testdriver's WebAuthn WebDriver extension
+    # commands); the two .tentative files stay out by the blanket tentative exclusion.
+    ('webauthn/',      'Web Authentication L3: navigator.credentials, PublicKeyCredential, virtual authenticators'),
     ('webstorage/',    'localStorage / sessionStorage and storage events'),
     ('domxpath/',      'document.evaluate / XPath'),
     ('domparsing/',    'DOMParser, XMLSerializer, innerHTML/outerHTML, insertAdjacentHTML'),

@@ -1,0 +1,32 @@
+# Crane's nightly (tools/release/main.zig, `crane_release nightly`), on the
+# Linux release host (server1), as a user unit: the timer beside this file
+# starts it. Installed by `crane_release install-units` into
+# ~/.config/systemd/user/ (the user's linger keeps it running with no
+# session: `loginctl show-user $USER -p Linger` says yes).
+#
+# Before the run: main, fetched into the nightly's own clone, and the tool
+# built from that same commit - the nightly always runs the tool of the
+# commit it releases. The pool's zig shim (~/crane-bin/zig) runs builds at
+# low priority, so a nightly yields to WPT runs.
+[Unit]
+Description=Crane nightly build and GitHub pre-release (tools/release)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=TZ=America/New_York
+Environment=PATH=%h/crane-bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=CRANE_RELEASE_ZIG=%h/crane-bin/zig
+ExecStartPre=/bin/sh -c 'test -d %h/crane-nightly/repo/.git || git clone --depth 1 https://github.com/zig-whatwg/crane.git %h/crane-nightly/repo'
+ExecStartPre=/usr/bin/git -C %h/crane-nightly/repo fetch --depth 1 origin main
+ExecStartPre=/usr/bin/git -C %h/crane-nightly/repo reset --hard FETCH_HEAD
+# The tool's own build holds a pool build slot under the installed build of
+# the tool (`slot-exec`, run from a copy the build may replace), so it waits
+# out a timed window; each of the nightly's builds then takes its own
+# (tools/release/pool_slot.zig). The shell's own variables are $$-escaped
+# from systemd's expansion.
+ExecStartPre=/bin/sh -c 'cd %h/crane-nightly/repo || exit 1; T=%h/crane-release-assets/tool/bin/crane_release; S=%h/crane-nightly/crane_release-slot; set -- %h/crane-bin/zig build release-tool -j2 --cache-dir %h/crane-release-assets/caches/release-tool --prefix %h/crane-release-assets/tool; if [ -x "$$T" ]; then cp "$$T" "$$S" && "$$S" slot-exec --name=release-tool -- "$$@"; else "$$@"; fi; rc=$$?; rm -f "$$S"; exit $$rc'
+ExecStart=%h/crane-release-assets/tool/bin/crane_release nightly
+# A whole nightly - four targets, two hosts - takes about an hour warm.
+TimeoutStartSec=6h

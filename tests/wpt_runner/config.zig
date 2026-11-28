@@ -173,6 +173,7 @@ pub const in_scope_categories: []const TestCategory = &.{
     .{ .name = "shadow-dom", .description = "DOM Standard shadow trees, slots, retargeting" },
     .{ .name = "IndexedDB", .description = "IndexedDB" },
     .{ .name = "WebCryptoAPI", .description = "Web Crypto" },
+    .{ .name = "webauthn", .description = "Web Authentication, virtual authenticators" },
     .{ .name = "webstorage", .description = "localStorage / sessionStorage" },
     .{ .name = "domxpath", .description = "document.evaluate / XPath" },
     .{ .name = "domparsing", .description = "DOMParser, XMLSerializer, innerHTML" },
