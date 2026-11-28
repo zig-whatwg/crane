@@ -153,6 +153,24 @@ pub fn stopObserving(document: *runtime.Instance, element: *runtime.Instance) vo
     }
 }
 
+/// HTML 2.5.7 "will lazy load element steps" for `element`: 1. false when
+/// scripting is disabled for it (its node document has no browsing context,
+/// or scripting is off there); 2. true when its lazy loading attribute is in
+/// the Lazy state ("lazy", ASCII case-insensitive; missing and invalid are
+/// Eager); 3. false. Shared by the media elements (and any later owner).
+pub fn willLazyLoad(element: *runtime.Instance) bool {
+    const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return false;
+    if (!@import("document_scripts.zig").scriptingEnabled(document)) return false;
+    return loadingIsLazy(element);
+}
+
+/// Whether `element`'s loading attribute is in the Lazy state.
+pub fn loadingIsLazy(element: *runtime.Instance) bool {
+    const data = @import("element_data.zig").of(element) orelse return false;
+    const attribute = data.findAttribute(null, "loading") orelse return false;
+    return std.ascii.eqlIgnoreCase(attribute.value, "lazy");
+}
+
 /// Whether `document`'s observer has a target.
 pub fn hasTargets(document: *runtime.Instance) bool {
     const targets = targetsOf(document, false) orelse return false;
