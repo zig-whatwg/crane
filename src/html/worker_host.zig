@@ -3853,7 +3853,7 @@ pub const ErrorReport = struct {
     fn run(data: ?*anyopaque) void {
         const self: *ErrorReport = @ptrCast(@alignCast(data.?));
         const worker = self.owner.live() orelse return destroy(self);
-        if (@import("dom").document_activity.queuedUntilFullyActive(worker, run, drop, self)) return;
+        if (@import("dom").document_activity.queuedUntilFullyActive(worker, .dom_manipulation, run, drop, self)) return;
         defer destroy(self);
         switch (self.kind) {
             .exception => self.owner.steps.error_reported(worker, &self.info),

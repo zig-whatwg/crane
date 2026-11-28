@@ -1687,7 +1687,7 @@ const Call = struct {
         // A Window whose page is in the back/forward cache: the task waits
         // with the page (dom.document_activity).
         if (record.realm.hasEngine()) if (globalOf(record.realm)) |global| {
-            if (dom.document_activity.queuedUntilFullyActive(global, answerAgain, answerDropped, self)) return;
+            if (dom.document_activity.queuedUntilFullyActive(global, .dom_manipulation, answerAgain, answerDropped, self)) return;
         };
         self.settleRecord();
     }

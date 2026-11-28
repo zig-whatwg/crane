@@ -567,7 +567,7 @@ const EnableWhenActive = struct {
         if (internal.enable_queued) return;
         const self = internal.allocator.create(EnableWhenActive) catch return;
         self.* = .{ .port = port, .generation = runtime.SlabAllocator.generationOf(port), .allocator = internal.allocator };
-        if (!dom.document_activity.queuedUntilFullyActive(port, run, drop, self)) {
+        if (!dom.document_activity.queuedUntilFullyActive(port, .internal, run, drop, self)) {
             internal.allocator.destroy(self);
             return;
         }

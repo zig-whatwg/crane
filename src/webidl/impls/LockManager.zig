@@ -598,7 +598,7 @@ const Task = struct {
     fn run(data: ?*anyopaque) void {
         const self: *Task = @ptrCast(@alignCast(data orelse return));
         const manager = self.live() orelse return self.allocator.destroy(self);
-        if (dom.document_activity.queuedUntilFullyActive(manager, run, drop, self)) return;
+        if (dom.document_activity.queuedUntilFullyActive(manager, .web_locks, run, drop, self)) return;
         defer self.allocator.destroy(self);
         engine.runTaskInRealm(manager.ctx, steps, self) catch |err| {
             log.debug("lock event not run: {s}", .{@errorName(err)});
@@ -861,7 +861,7 @@ const QueryTask = struct {
     fn run(data: ?*anyopaque) void {
         const self: *QueryTask = @ptrCast(@alignCast(data orelse return));
         const manager = self.live() orelse return self.allocator.destroy(self);
-        if (dom.document_activity.queuedUntilFullyActive(manager, run, drop, self)) return;
+        if (dom.document_activity.queuedUntilFullyActive(manager, .web_locks, run, drop, self)) return;
         defer self.allocator.destroy(self);
         engine.runTaskInRealm(manager.ctx, steps, self) catch |err| {
             log.debug("query answer not run: {s}", .{@errorName(err)});

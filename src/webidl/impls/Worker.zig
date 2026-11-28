@@ -600,7 +600,7 @@ const EnableWhenActive = struct {
         if (internal.enable_queued) return;
         const self = internal.allocator.create(EnableWhenActive) catch return;
         self.* = .{ .worker = worker, .generation = runtime.SlabAllocator.generationOf(worker), .allocator = internal.allocator };
-        if (!dom.document_activity.queuedUntilFullyActive(worker, run, drop, self)) {
+        if (!dom.document_activity.queuedUntilFullyActive(worker, .internal, run, drop, self)) {
             // Fully active after all (or no loop): enable now.
             internal.allocator.destroy(self);
             if (internal.outside) |end| enableIfEnabled(end);
