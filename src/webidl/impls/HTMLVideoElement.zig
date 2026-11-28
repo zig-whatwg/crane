@@ -21,6 +21,13 @@ pub const ImplError = error{
 /// (`determinePosterFrame`): a video with none keeps no state.
 pub const InternalState = struct {
     poster: ?*images.Loader = null,
+    /// HTML 4.8.9's poster lazy load resumption steps are set: the poster
+    /// fetch waits for the lazy load intersection observer (or the loading
+    /// attribute turning Eager). The rest of the algorithm, from "Fetch",
+    /// reads the poster attribute again when it runs: a change to it runs
+    /// the algorithm anew (step 1 aborts this instance), so the value then
+    /// is the value now.
+    lazy_poster: bool = false,
 
     pub fn deinit(self: *InternalState) void {
         const loader = self.poster;
@@ -36,6 +43,43 @@ pub fn installHooks() void {
     dom.attribute_change_steps.installForAttribute("http://www.w3.org/1999/xhtml", "poster", .{ .change = &posterChangeSteps });
     dom.orphan_states.installRegistrySweep(Registry);
     dom.document_fetches.install(.{ .discard = discardRealm, .prepare_abort = prepareAbort, .abort = abortDocument });
+    // A video whose poster waits on lazy loading is observed once it is
+    // connected (Blink HTMLMediaElement::InsertedInto: StartMonitoring for
+    // a deferred element); the observer drops a removed one.
+    dom.mutation.registerInsertionStepsCallback(insertionSteps) catch {};
+}
+
+fn insertionSteps(node: *dom.NodeBase) void {
+    if (node.node_type != dom.NodeBase.ELEMENT_NODE or !node.is_connected) return;
+    const instance = dom.instance_bridge.getInstanceTyped(runtime.Instance, node) orelse return;
+    const internal = Registry.get(instance) orelse return;
+    if (!internal.lazy_poster) return;
+    observePoster(instance);
+}
+
+/// "Start intersection-observing a lazy loading element" for the poster's
+/// resumption steps, when the video is connected (a disconnected one is
+/// observed at its insertion).
+fn observePoster(instance: *runtime.Instance) void {
+    const node = dom.instance_bridge.getNodeBase(instance) orelse return;
+    if (!node.is_connected) return;
+    const document = (interfaces.Node.get_ownerDocument(instance) catch null) orelse return;
+    // Out of memory: the poster is fetched at once rather than never.
+    if (!dom.lazy_load_observer.startObservingFor(document, instance, .poster_steps, &resumePoster)) resumePoster(instance);
+}
+
+/// The video's poster lazy load resumption steps, invoked by the lazy load
+/// intersection observer's callback (HTML 2.5.7 step 8) or by the loading
+/// attribute turning Eager (4.8.11.2 step 6): the rest of "determine the
+/// poster frame" from "Fetch" - nothing when no steps are set.
+fn resumePoster(instance: *runtime.Instance) void {
+    const internal = Registry.get(instance) orelse return;
+    if (!internal.lazy_poster) return;
+    // "Set the video element's poster lazy load resumption steps to null."
+    internal.lazy_poster = false;
+    const data = dom.element_data.of(instance) orelse return;
+    const attribute = data.findAttribute(null, "poster") orelse return;
+    fetchPoster(instance, internal, attribute.value);
 }
 
 /// The video element's attribute change steps for its poster (any other HTML
@@ -55,17 +99,18 @@ fn posterChangeSteps(instance: *runtime.Instance, _: []const u8, _: ?[]const u8,
 /// A renderer would show the frame; without one the fetch is still made, as
 /// all three browsers make it (resource-timing/initiator-type/video.html's
 /// "<video poster>": Chrome 157, Firefox 160 and Safari 27.2 pass).
-///
-/// Step 6, the lazy load resumption steps, not done, stated: Crane's video,
-/// img and audio load at once (dom.lazy_load_observer observes iframes only).
 fn determinePosterFrame(instance: *runtime.Instance, poster: ?[]const u8) void {
     // 1. "If there is an existing instance of this algorithm running for this
     //    video element, abort that instance of this algorithm without
-    //    changing the poster frame."
+    //    changing the poster frame" - its fetch, or its waiting resumption.
     const existing = Registry.get(instance);
-    if (existing) |internal| if (internal.poster) |loader| loader.cancel();
+    if (existing) |internal| {
+        if (internal.poster) |loader| loader.cancel();
+        internal.lazy_poster = false;
+    }
     // 2. "If the poster attribute's value is the empty string or if the
-    //    attribute is absent: ... There is no poster frame; return."
+    //    attribute is absent: set element's poster lazy load resumption
+    //    steps to null. There is no poster frame; return."
     const value = poster orelse return;
     if (value.len == 0) return;
     const internal = existing orelse blk: {
@@ -73,6 +118,24 @@ fn determinePosterFrame(instance: *runtime.Instance, poster: ?[]const u8) void {
         made.* = .{};
         break :blk made;
     };
+    // 6. "If the will lazy load element steps given element return true:
+    //    let posterResumptionSteps be the rest of this algorithm starting with
+    //    the step labeled Fetch; set element's poster lazy load resumption
+    //    steps to posterResumptionSteps; return." The browser that ships lazy
+    //    media (Chrome: HTMLVideoElement's poster waits while the element is
+    //    deferred, OnLazyLoadResumed) starts intersection-observing the
+    //    element for it.
+    if (dom.lazy_load_observer.willLazyLoad(instance)) {
+        internal.lazy_poster = true;
+        observePoster(instance);
+        return;
+    }
+    fetchPoster(instance, internal, value);
+}
+
+/// "Determine the poster frame" from step 3 (the URL; step 6, lazy loading,
+/// is the caller's), through the fetch.
+fn fetchPoster(instance: *runtime.Instance, internal: *InternalState, value: []const u8) void {
     if (internal.poster == null) internal.poster = images.Loader.create(instance) catch return;
     // 3-4. Encoding-parse the value relative to the node document; failure is
     //    no poster frame (the loader starts nothing). 5. "A new request whose
