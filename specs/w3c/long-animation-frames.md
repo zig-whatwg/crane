@@ -83,7 +83,7 @@ observer.observe({type: "long-animation-frame", buffered: true});
 ### 1.2. Long Animation Frames vs. Long Tasks
 
 While both [long
-tasks](https://w3c.github.io/longtasks/#long-task) and long animation frames measure congestion and jank,
+tasks](https://wicg.github.io/longtasks/#long-task) and long animation frames measure congestion and jank,
 long animation frames provide information that has a better correlation
 with how users perceive this type of congestion. That's because long
 animation frames measure a sequence that begins when the main thread is
@@ -98,9 +98,7 @@ congestion/jank.
 
 Because long animation frames are guaranteed to have a maximum of one
 rendering phase, we can also use them to expose additional information
-about the rendering phase itself, such as
-[`renderStart`](#dom-performancelonganimationframetiming-renderstart) and
-[`styleAndLayoutStart`](#dom-performancelonganimationframetiming-styleandlayoutstart).
+about the rendering phase itself, such as [`renderStart`](#dom-performancelonganimationframetiming-renderstart) and [`styleAndLayoutStart`](#dom-performancelonganimationframetiming-styleandlayoutstart).
 
 ## 2. Long Animation Frame Timing
 
@@ -139,21 +137,20 @@ interface PerformanceLongAnimationFrameTiming : PerformanceEntry {
 PerformanceLongAnimationFrameTiming includes PaintTimingMixin;
 ```
 
-A
-[`PerformanceLongAnimationFrameTiming`](#performancelonganimationframetiming) has a [frame timing
+A [`PerformanceLongAnimationFrameTiming`](#performancelonganimationframetiming) has a [frame timing
 info](#frame-timing-info)
 [timing info].
 
-The
-[`entryType`](#dom-performancelonganimationframetiming-entrytype) attribute's getter step is to return
-`"long-animation-frame"`.
+A [`PerformanceLongAnimationFrameTiming`](#performancelonganimationframetiming) has a [`FrozenArray`](https://webidl.spec.whatwg.org/#idl-frozen-array)\<[`PerformanceScriptTiming`](#performancescripttiming)\> [script
+entries].
 
-The
-[`name`](#dom-performancelonganimationframetiming-name) attribute's getter step is to return
-`"long-animation-frame"`.
+The [`entryType`](#dom-performancelonganimationframetiming-entrytype) attribute's getter step is to return
+\"\`long-animation-frame\`\".
 
-The
-[`startTime`](#dom-performancelonganimationframetiming-starttime) attribute's getter step is to return the [relative high
+The [`name`](#dom-performancelonganimationframetiming-name) attribute's getter step is to return
+\"\`long-animation-frame\`\".
+
+The [`startTime`](#dom-performancelonganimationframetiming-starttime) attribute's getter step is to return the [relative high
 resolution
 time](https://w3c.github.io/hr-time/#dfn-relative-high-resolution-time) given
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
@@ -162,21 +159,16 @@ time](#frame-timing-info-start-time) and
 [this](https://webidl.spec.whatwg.org/#this)'s [relevant global
 object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-global).
 
-The
-[`duration`](#dom-performancelonganimationframetiming-duration) attribute's getter steps are:
+The [`duration`](#dom-performancelonganimationframetiming-duration) attribute's getter steps are:
 
-1. If [this](https://webidl.spec.whatwg.org/#this)'s
- [`paintTime`](https://w3c.github.io/paint-timing/#dom-painttimingmixin-painttime) is not 0, then return the
+1. If [this](https://webidl.spec.whatwg.org/#this)'s [`paintTime`](https://w3c.github.io/paint-timing/#dom-painttimingmixin-painttime) is not 0, then return the
  [duration](https://w3c.github.io/hr-time/#dfn-duration) between
- [this](https://webidl.spec.whatwg.org/#this)'s
- [`startTime`](https://w3c.github.io/performance-timeline/#dom-performanceentry-starttime) and
- [this](https://webidl.spec.whatwg.org/#this)'s
- [`paintTime`](https://w3c.github.io/paint-timing/#dom-painttimingmixin-painttime).
+ [this](https://webidl.spec.whatwg.org/#this)'s [`startTime`](https://w3c.github.io/performance-timeline/#dom-performanceentry-starttime) and
+ [this](https://webidl.spec.whatwg.org/#this)'s [`paintTime`](https://w3c.github.io/paint-timing/#dom-painttimingmixin-painttime).
 
 2. Return the
  [duration](https://w3c.github.io/hr-time/#dfn-duration) between
- [this](https://webidl.spec.whatwg.org/#this)'s
- [`startTime`](https://w3c.github.io/performance-timeline/#dom-performanceentry-starttime) and the [relative high resolution
+ [this](https://webidl.spec.whatwg.org/#this)'s [`startTime`](https://w3c.github.io/performance-timeline/#dom-performanceentry-starttime) and the [relative high resolution
  time](https://w3c.github.io/hr-time/#dfn-relative-high-resolution-time) given
  [this](https://webidl.spec.whatwg.org/#this)'s [timing
  info](#performancelonganimationframetiming-timing-info)'s [end
@@ -184,8 +176,7 @@ The
  [this](https://webidl.spec.whatwg.org/#this)'s [relevant global
  object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-global).
 
-The
-[`renderStart`](#dom-performancelonganimationframetiming-renderstart) attribute's getter step is to return 0 if
+The [`renderStart`](#dom-performancelonganimationframetiming-renderstart) attribute's getter step is to return 0 if
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancelonganimationframetiming-timing-info)'s [update the rendering start
 time](#frame-timing-info-update-the-rendering-start-time) is 0; otherwise the [relative high resolution
@@ -196,8 +187,7 @@ time](#frame-timing-info-update-the-rendering-start-time) and
 [this](https://webidl.spec.whatwg.org/#this)'s [relevant global
 object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-global).
 
-The
-[`styleAndLayoutStart`](#dom-performancelonganimationframetiming-styleandlayoutstart) attribute's getter step is to return 0 if
+The [`styleAndLayoutStart`](#dom-performancelonganimationframetiming-styleandlayoutstart) attribute's getter step is to return 0 if
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancelonganimationframetiming-timing-info)'s [style and layout start
 time](#frame-timing-info-style-and-layout-start-time) is 0; otherwise the [relative high resolution
@@ -208,47 +198,32 @@ time](#frame-timing-info-style-and-layout-start-time) and
 [this](https://webidl.spec.whatwg.org/#this)'s [relevant global
 object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-global).
 
-The
-[`styleDuration`](#dom-performancelonganimationframetiming-styleduration) attribute's getter step is to return
+The [`styleDuration`](#dom-performancelonganimationframetiming-styleduration) attribute's getter step is to return
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancelonganimationframetiming-timing-info)'s [style
 duration](#frame-timing-info-style-duration).
 
-The
-[`layoutDuration`](#dom-performancelonganimationframetiming-layoutduration) attribute's getter step is to return
+The [`layoutDuration`](#dom-performancelonganimationframetiming-layoutduration) attribute's getter step is to return
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancelonganimationframetiming-timing-info)'s [layout
 duration](#frame-timing-info-layout-duration).
 
-For every
-[`PerformanceLongAnimationFrameTiming`](#performancelonganimationframetiming) `entry`, the sum of `entry`'s
-[`styleDuration`](#dom-performancelonganimationframetiming-styleduration) and
-[`layoutDuration`](#dom-performancelonganimationframetiming-layoutduration) MUST be less than or equal to the
+For every [`PerformanceLongAnimationFrameTiming`](#performancelonganimationframetiming) `entry`, the sum of `entry`'s
+[`styleDuration`](#dom-performancelonganimationframetiming-styleduration) and [`layoutDuration`](#dom-performancelonganimationframetiming-layoutduration) MUST be less than or equal to the
 [duration](https://w3c.github.io/hr-time/#dfn-duration) between `entry`'s
-[`styleAndLayoutStart`](#dom-performancelonganimationframetiming-styleandlayoutstart) and `entry`'s
-[`startTime`](https://w3c.github.io/performance-timeline/#dom-performanceentry-starttime) + `entry`'s
-[`duration`](https://w3c.github.io/performance-timeline/#dom-performanceentry-duration). If `entry`'s [timing
+[`styleAndLayoutStart`](#dom-performancelonganimationframetiming-styleandlayoutstart) and `entry`'s [`startTime`](https://w3c.github.io/performance-timeline/#dom-performanceentry-starttime) + `entry`'s [`duration`](https://w3c.github.io/performance-timeline/#dom-performanceentry-duration). If `entry`'s [timing
 info](#performancelonganimationframetiming-timing-info)'s [update the rendering start
 time](#frame-timing-info-update-the-rendering-start-time) is 0, i.e. the frame did not include a rendering
-update, then `entry`'s
-[`styleDuration`](#dom-performancelonganimationframetiming-styleduration) and
-[`layoutDuration`](#dom-performancelonganimationframetiming-layoutduration) MUST both be 0.
+update, then `entry`'s [`styleDuration`](#dom-performancelonganimationframetiming-styleduration) and [`layoutDuration`](#dom-performancelonganimationframetiming-layoutduration) MUST both be 0.
 
-[`styleDuration`](#dom-performancelonganimationframetiming-styleduration) and
-[`layoutDuration`](#dom-performancelonganimationframetiming-layoutduration) represent the time spent recalculating styles and
+ [`styleDuration`](#dom-performancelonganimationframetiming-styleduration) and [`layoutDuration`](#dom-performancelonganimationframetiming-layoutduration) represent the time spent recalculating styles and
 updating layout, respectively, as part of the rendering update. Their
-sum can be less than the duration between
-[`styleAndLayoutStart`](#dom-performancelonganimationframetiming-styleandlayoutstart) and
-[`paintTime`](https://w3c.github.io/paint-timing/#dom-painttimingmixin-painttime), as that period can also include other work that is not
-included in these durations, such as running
-[`ResizeObserver`](https://drafts.csswg.org/resize-observer-1/#resizeobserver) callbacks or updating intersection observations. Style
+sum can be less than the duration between [`styleAndLayoutStart`](#dom-performancelonganimationframetiming-styleandlayoutstart) and [`paintTime`](https://w3c.github.io/paint-timing/#dom-painttimingmixin-painttime), as that period can also include other work that is not
+included in these durations, such as running [`ResizeObserver`](https://drafts.csswg.org/resize-observer-1/#resizeobserver) callbacks or updating intersection observations. Style
 and layout performed synchronously by scripts are not included, and are
-reported via
-[`forcedStyleDuration`](#dom-performancescripttiming-forcedstyleduration) and
-[`forcedLayoutDuration`](#dom-performancescripttiming-forcedlayoutduration) instead.
+reported via [`forcedStyleDuration`](#dom-performancescripttiming-forcedstyleduration) and [`forcedLayoutDuration`](#dom-performancescripttiming-forcedlayoutduration) instead.
 
-The
-[`firstUIEventTimestamp`](#dom-performancelonganimationframetiming-firstuieventtimestamp) attribute's getter steps are:
+The [`firstUIEventTimestamp`](#dom-performancelonganimationframetiming-firstuieventtimestamp) attribute's getter steps are:
 
 1. Let `timestamp` be
  [this](https://webidl.spec.whatwg.org/#this)'s [timing
@@ -262,8 +237,7 @@ The
  [this](https://webidl.spec.whatwg.org/#this)'s [relevant global
  object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-global).
 
-The
-[`blockingDuration`](#dom-performancelonganimationframetiming-blockingduration) attribute's getter steps are:
+The [`blockingDuration`](#dom-performancelonganimationframetiming-blockingduration) attribute's getter steps are:
 
 1. Let `sortedTaskDurations` be
  [this](https://webidl.spec.whatwg.org/#this)'s [timing
@@ -276,10 +250,8 @@ The
  time](#frame-timing-info-update-the-rendering-start-time) is not zero, then:
 
  1. Let `renderEndTime` be
- [this](https://webidl.spec.whatwg.org/#this)'s
- [`paintTime`](https://w3c.github.io/paint-timing/#dom-painttimingmixin-painttime) if
- [this](https://webidl.spec.whatwg.org/#this)'s
- [`paintTime`](https://w3c.github.io/paint-timing/#dom-painttimingmixin-painttime) is not 0; otherwise the [relative high
+ [this](https://webidl.spec.whatwg.org/#this)'s [`paintTime`](https://w3c.github.io/paint-timing/#dom-painttimingmixin-painttime) if
+ [this](https://webidl.spec.whatwg.org/#this)'s [`paintTime`](https://w3c.github.io/paint-timing/#dom-painttimingmixin-painttime) is not 0; otherwise the [relative high
  resolution
  time](https://w3c.github.io/hr-time/#dfn-relative-high-resolution-time) given
  [this](https://webidl.spec.whatwg.org/#this)'s [timing
@@ -290,8 +262,7 @@ The
 
  2. Let `renderDuration` be the
  [duration](https://w3c.github.io/hr-time/#dfn-duration) between
- [this](https://webidl.spec.whatwg.org/#this)'s
- [`renderStart`](#dom-performancelonganimationframetiming-renderstart) and `renderEndTime`.
+ [this](https://webidl.spec.whatwg.org/#this)'s [`renderStart`](#dom-performancelonganimationframetiming-renderstart) and `renderEndTime`.
 
  3. If `sortedTaskDurations` [is
  empty](https://infra.spec.whatwg.org/#list-is-empty), then
@@ -315,60 +286,9 @@ The
 
 5. Return `totalBlockingDuration`.
 
-The
-[`scripts`](#dom-performancelonganimationframetiming-scripts) attribute's getter steps are:
-
-1. Let `scripts` be a
- [list](https://infra.spec.whatwg.org/#list) « ».
-
-2. Let `entryWindow` be `this`'s [relevant global
- object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-global).
-
-3. [For
- each](https://infra.spec.whatwg.org/#list-iterate) `scriptInfo` in
- [this](https://webidl.spec.whatwg.org/#this)'s [frame timing
- info](#frame-timing-info)'s
- [scripts](#frame-timing-info-scripts):
-
- 1. Let `scriptWindow` be `scriptInfo`'s
- [window](#script-timing-info-window).
-
- 2. Let `scriptEntry` be a new
- [`PerformanceScriptTiming`](#performancescripttiming) in
- [this](https://webidl.spec.whatwg.org/#this)'s [relevant
- realm](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-realm), whose [timing
- info](#performancescripttiming-timing-info) is `scriptInfo` and whose [window
- attribution](#performancescripttiming-window-attribution) is the value corresponding to the first
- matching statement:
-
- `scriptWindow` is undefined or `scriptWindow`'s [associated Document](https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-document-window) is not [fully active](https://html.spec.whatwg.org/multipage/document-sequences.html#fully-active)
-
- : [`other`](#dom-scriptwindowattribution-other)
-
- `scriptWindow` is `entryWindow`
-
- : [`self`](#dom-scriptwindowattribution-self)
-
- `entryWindow`'s associated [`Document`](https://dom.spec.whatwg.org/#document)'s [node navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable)'s [ancestor navigables](https://html.spec.whatwg.org/multipage/document-sequences.html#ancestor-navigables) [contains](https://infra.spec.whatwg.org/#list-contain) `scriptWindow`'s associated [`Document`](https://dom.spec.whatwg.org/#document)'s [node navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable)
-
- : [`ancestor`](#dom-scriptwindowattribution-ancestor)
-
- `scriptWindow`'s associated [`Document`](https://dom.spec.whatwg.org/#document)'s [node navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable)'s [ancestor navigables](https://html.spec.whatwg.org/multipage/document-sequences.html#ancestor-navigables) [contains](https://infra.spec.whatwg.org/#list-contain) `entryWindow`'s associated [`Document`](https://dom.spec.whatwg.org/#document)'s [node navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable)
-
- : [`descendant`](#dom-scriptwindowattribution-descendant)
-
- `entryWindow`'s associated [`Document`](https://dom.spec.whatwg.org/#document)'s [node navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable)'s [top-level traversable](https://html.spec.whatwg.org/multipage/document-sequences.html#nav-top) is `scriptWindow`'s associated [`Document`](https://dom.spec.whatwg.org/#document)'s [node navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable)'s [top-level traversable](https://html.spec.whatwg.org/multipage/document-sequences.html#nav-top)
-
- : [`same-page`](#dom-scriptwindowattribution-same-page)
-
- Otherwise
-
- : [`other`](#dom-scriptwindowattribution-other).
-
- 3. [Append](https://infra.spec.whatwg.org/#list-append) `scriptEntry` to
- `scripts`.
-
-4. Return `scripts`.
+The [`scripts`](#dom-performancelonganimationframetiming-scripts) attribute's getter step is to return
+[this](https://webidl.spec.whatwg.org/#this)'s [script
+entries](#performancelonganimationframetiming-script-entries).
 
 ### 2.2. [`PerformanceScriptTiming` interface]
 ```
@@ -411,55 +331,49 @@ interface PerformanceScriptTiming : PerformanceEntry {
 };
 ```
 
-A
-[`PerformanceScriptTiming`](#performancescripttiming) has an associated [script timing
+A [`PerformanceScriptTiming`](#performancescripttiming) has an associated [script timing
 info](#script-timing-info)
 [timing info].
 
-A
-[`PerformanceScriptTiming`](#performancescripttiming) has an associated
-[`ScriptWindowAttribution`](#enumdef-scriptwindowattribution) [window
+A [`PerformanceScriptTiming`](#performancescripttiming) has an associated [`ScriptWindowAttribution`](#enumdef-scriptwindowattribution) [window
 attribution].
 
-The
-[`entryType`](#dom-performancescripttiming-entrytype) attribute's getter step is to return
-`"script"`.
+The [`entryType`](#dom-performancescripttiming-entrytype) attribute's getter step is to return \"\`script\`\".
 
-The
-[`name`](#dom-performancescripttiming-name) attribute's getter step is to return
-`"script"`.
+The [`name`](#dom-performancescripttiming-name) attribute's getter step is to return \"\`script\`\".
 
-The
-[`invokerType`](#dom-performancescripttiming-invokertype) attribute's getter step is to return
+The [`invokerType`](#dom-performancescripttiming-invokertype) attribute's getter step is to return
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [invoker
 type](#script-timing-info-invoker-type).
 
-The
-[`invoker`](#dom-performancescripttiming-invoker) attribute's getter steps are:
+The [`invoker`](#dom-performancescripttiming-invoker) attribute's getter steps are:
 
-1. Switch on `this`'s
- [`invokerType`](#dom-performancescripttiming-invokertype):
+1. Switch on
+ [this](https://webidl.spec.whatwg.org/#this)'s [`invokerType`](#dom-performancescripttiming-invokertype):
 
  \"\`classic-script\`\"\
  \"\`module-script\`\"
 
- : Return `this`'s [timing
+ : Return
+ [this](https://webidl.spec.whatwg.org/#this)'s [timing
  info](#performancescripttiming-timing-info)'s [source
  url](#script-timing-info-source-url).
 
  \"\`event-listener\`\"
 
- : 1. Let `targetName` be `this`'s [timing
+ : 1. Let `targetName` be
+ [this](https://webidl.spec.whatwg.org/#this)'s [timing
  info](#performancescripttiming-timing-info)'s [invoker
  name](#script-timing-info-invoker-name).
 
- 2. If `this`'s [timing
+ 2. If
+ [this](https://webidl.spec.whatwg.org/#this)'s [timing
  info](#performancescripttiming-timing-info)'s [event target element
  id](#script-timing-info-event-target-element-id) is not the empty string, then: Set
  `targetName` to the
  [concatenation](https://infra.spec.whatwg.org/#string-concatenate) of « `targetName`, \"#\",
- `this`'s [timing
+ [this](https://webidl.spec.whatwg.org/#this)'s [timing
  info](#performancescripttiming-timing-info)'s [event target element
  id](#script-timing-info-event-target-element-id) ».
 
@@ -485,7 +399,8 @@ The
 
  \"\`user-callback\`\"
 
- : Return `this`'s [timing
+ : Return
+ [this](https://webidl.spec.whatwg.org/#this)'s [timing
  info](#performancescripttiming-timing-info)'s [invoker
  name](#script-timing-info-invoker-name).
 
@@ -493,8 +408,7 @@ The
  \"\`reject-promise\`\"
 
  : 1. Let `thenOrCatch` be \"\`then\`\" if
- [this](https://webidl.spec.whatwg.org/#this)'s
- [`invokerType`](#dom-performancescripttiming-invokertype) is \"\`resolve-promise\`\"; otherwise
+ [this](https://webidl.spec.whatwg.org/#this)'s [`invokerType`](#dom-performancescripttiming-invokertype) is \"\`resolve-promise\`\"; otherwise
  \"\`catch\`\".
 
  2. Return the
@@ -503,8 +417,7 @@ The
  info](#performancescripttiming-timing-info)'s [invoker
  name](#script-timing-info-invoker-name), \".\", `thenOrCatch` ».
 
-The
-[`startTime`](#dom-performancescripttiming-starttime) attribute's getter step is to return the [relative high
+The [`startTime`](#dom-performancescripttiming-starttime) attribute's getter step is to return the [relative high
 resolution
 time](https://w3c.github.io/hr-time/#dfn-relative-high-resolution-time) given
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
@@ -513,11 +426,9 @@ time](#script-timing-info-start-time) and
 [this](https://webidl.spec.whatwg.org/#this)'s [relevant global
 object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-global).
 
-The
-[`duration`](#dom-performancescripttiming-duration) attribute's getter step is to return the
+The [`duration`](#dom-performancescripttiming-duration) attribute's getter step is to return the
 [duration](https://w3c.github.io/hr-time/#dfn-duration) between
-[this](https://webidl.spec.whatwg.org/#this)'s
-[`startTime`](#dom-performancescripttiming-starttime) and the [relative high resolution
+[this](https://webidl.spec.whatwg.org/#this)'s [`startTime`](#dom-performancescripttiming-starttime) and the [relative high resolution
 time](https://w3c.github.io/hr-time/#dfn-relative-high-resolution-time) given
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [end
@@ -525,11 +436,10 @@ time](#script-timing-info-end-time) and
 [this](https://webidl.spec.whatwg.org/#this)'s [relevant global
 object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-global).
 
-The
-[`executionStart`](#dom-performancescripttiming-executionstart) attribute's getter step is to return 0 if
+The [`executionStart`](#dom-performancescripttiming-executionstart) attribute's getter step is to return 0 if
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [execution start
-time](#script-timing-info-execution-start-time) is 0; Otherwise the [relative high resolution
+time](#script-timing-info-execution-start-time) is 0; otherwise the [relative high resolution
 time](https://w3c.github.io/hr-time/#dfn-relative-high-resolution-time) given
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [execution start
@@ -537,63 +447,50 @@ time](#script-timing-info-execution-start-time) and
 [this](https://webidl.spec.whatwg.org/#this)'s [relevant global
 object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-global).
 
-The
-[`forcedStyleAndLayoutDuration`](#dom-performancescripttiming-forcedstyleandlayoutduration) attribute's getter step is to return the sum of
+The [`forcedStyleAndLayoutDuration`](#dom-performancescripttiming-forcedstyleandlayoutduration) attribute's getter step is to return the sum of
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [forced style
 duration](#script-timing-info-forced-style-duration) and [forced layout
 duration](#script-timing-info-forced-layout-duration).
 
-The
-[`forcedStyleDuration`](#dom-performancescripttiming-forcedstyleduration) attribute's getter step is to return
+The [`forcedStyleDuration`](#dom-performancescripttiming-forcedstyleduration) attribute's getter step is to return
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [forced style
 duration](#script-timing-info-forced-style-duration).
 
-The
-[`forcedLayoutDuration`](#dom-performancescripttiming-forcedlayoutduration) attribute's getter step is to return
+The [`forcedLayoutDuration`](#dom-performancescripttiming-forcedlayoutduration) attribute's getter step is to return
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [forced layout
 duration](#script-timing-info-forced-layout-duration).
 
-[`forcedStyleDuration`](#dom-performancescripttiming-forcedstyleduration) and
-[`forcedLayoutDuration`](#dom-performancescripttiming-forcedlayoutduration) represent the time spent recalculating styles and
+ [`forcedStyleDuration`](#dom-performancescripttiming-forcedstyleduration) and [`forcedLayoutDuration`](#dom-performancescripttiming-forcedlayoutduration) represent the time spent recalculating styles and
 updating layout, respectively, synchronously while the script was
-running, e.g. when it called
-[`getComputedStyle()`](https://drafts.csswg.org/cssom-1/#dom-window-getcomputedstyle) or
-[`getBoundingClientRect()`](https://drafts.csswg.org/cssom-view-1/#dom-element-getboundingclientrect). See [§ 3.2.3 Style and Layout
+running, e.g. when it called [`getComputedStyle()`](https://drafts.csswg.org/cssom-1/#dom-window-getcomputedstyle) or [`getBoundingClientRect()`](https://drafts.csswg.org/cssom-view-1/#dom-element-getboundingclientrect). See [§ 3.2.3 Style and Layout
 Monitoring](#style-and-layout-monitoring).
 
-The
-[`pauseDuration`](#dom-performancescripttiming-pauseduration) attribute's getter step is to return
+The [`pauseDuration`](#dom-performancescripttiming-pauseduration) attribute's getter step is to return
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [pause
 duration](#script-timing-info-pause-duration).
 
-The
-[`sourceURL`](#dom-performancescripttiming-sourceurl) attribute's getter step is to return
+The [`sourceURL`](#dom-performancescripttiming-sourceurl) attribute's getter step is to return
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [source
-url](#script-timing-info-source-url). The
-[`sourceFunctionName`](#dom-performancescripttiming-sourcefunctionname) attribute's getter step is to return
+url](#script-timing-info-source-url). The [`sourceFunctionName`](#dom-performancescripttiming-sourcefunctionname) attribute's getter step is to return
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [source function
-name](#script-timing-info-source-function-name). The
-[`sourceCharPosition`](#dom-performancescripttiming-sourcecharposition) attribute's getter step is to return
+name](#script-timing-info-source-function-name). The [`sourceCharPosition`](#dom-performancescripttiming-sourcecharposition) attribute's getter step is to return
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [source character
-position](#script-timing-info-source-character-position). The
-[`sourceLine`](#dom-performancescripttiming-sourceline) attribute's getter step is to return
+position](#script-timing-info-source-character-position). The [`sourceLine`](#dom-performancescripttiming-sourceline) attribute's getter step is to return
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [source line
-number](#script-timing-info-source-line-number). The
-[`sourceColumn`](#dom-performancescripttiming-sourcecolumn) attribute's getter step is to return
+number](#script-timing-info-source-line-number). The [`sourceColumn`](#dom-performancescripttiming-sourcecolumn) attribute's getter step is to return
 [this](https://webidl.spec.whatwg.org/#this)'s [timing
 info](#performancescripttiming-timing-info)'s [source column
 number](#script-timing-info-source-column-number).
 
-The
-[`window`](#dom-performancescripttiming-window) attribute's getter steps are:
+The [`window`](#dom-performancescripttiming-window) attribute's getter steps are:
 
 1. Let `window` be the result of calling
  [deref](https://tc39.es/ecma262/multipage/managing-memory.html#sec-weakrefderef) on
@@ -607,17 +504,25 @@ The
  active](https://html.spec.whatwg.org/multipage/document-sequences.html#fully-active), then return null; otherwise return
  `window`.
 
-The
-[`windowAttribution`](#dom-performancescripttiming-windowattribution) attribute's getter step is to return
+The [`windowAttribution`](#dom-performancescripttiming-windowattribution) attribute's getter step is to return
 [this](https://webidl.spec.whatwg.org/#this)'s [window
 attribution](#performancescripttiming-window-attribution).
 
 ## 3. Processing model
 
- A user agent implementing the Long Animation Frame API
-would need to include `"long-animation-frame"` in
-[`supportedEntryTypes`](https://w3c.github.io/performance-timeline/#supportedentrytypes-attribute) for
-[`Window`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#window) contexts, respectively.
+A user agent implementing the Long Animation Frames API must include
+\`\"long-animation-frame\"\` in [`supportedEntryTypes`](https://w3c.github.io/performance-timeline/#supportedentrytypes-attribute) for [`Window`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#window) contexts.
+
+This specification extends the [Timing Entry Names
+Registry](https://w3c.github.io/timing-entrytypes-registry/#registry)
+with the \`\"long-animation-frame\"\` [`entryType`](https://w3c.github.io/performance-timeline/#dom-performanceentry-entrytype):
+
+- [maxBufferSize](https://w3c.github.io/performance-timeline/#dfn-maxbuffersize): 200.
+
+- [availableFromTimeline](https://w3c.github.io/performance-timeline/#dfn-availablefromtimeline): true.
+
+- To [should add
+ entry](https://w3c.github.io/performance-timeline/#dfn-should-add-entry) given a [`PerformanceLongAnimationFrameTiming`](#performancelonganimationframetiming) `entry`: return true.
 
 ### 3.1. Frame Timing Info
 
@@ -632,8 +537,7 @@ frame algorithms. It has the following
 [style and layout start time]\
 [end time]
 
-: A
- [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp), initially 0. Note: these timestamps are
+: A [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp), initially 0. Note: these timestamps are
  [unsafe](https://w3c.github.io/hr-time/#monotonic-clock-unsafe-current-time), and should be
  [coarsened](https://w3c.github.io/hr-time/#dfn-coarsen-time) when exposed via an API.
 
@@ -646,13 +550,11 @@ frame algorithms. It has the following
 
 [style duration]
 
-: A
- [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp) representing a number of milliseconds, initially 0.
+: A [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp) representing a number of milliseconds, initially 0.
 
 [layout duration]
 
-: A
- [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp) representing a number of milliseconds, initially 0.
+: A [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp) representing a number of milliseconds, initially 0.
 
 [style and layout stack]
 
@@ -663,8 +565,7 @@ frame algorithms. It has the following
 
 [style and layout stack change time]
 
-: A
- [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp), initially 0, representing the
+: A [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp), initially 0, representing the
  [coarsened](https://w3c.github.io/hr-time/#dfn-coarsen-time) time at which the [style and layout
  stack](#frame-timing-info-style-and-layout-stack) was last modified.
 
@@ -682,8 +583,7 @@ frame algorithms. It has the following
 
 [task durations]
 
-: A [list](https://infra.spec.whatwg.org/#list) of
- [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp), initially empty.
+: A [list](https://infra.spec.whatwg.org/#list) of [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp), initially empty.
 
 [scripts]
 
@@ -705,22 +605,19 @@ frame algorithms. It has the following
 
 [invoker type]
 
-: A
- [`ScriptInvokerType`](#enumdef-scriptinvokertype).
+: A [`ScriptInvokerType`](#enumdef-scriptinvokertype).
 
 [start time]\
 [end time]\
 [execution start time]
 
-: An unsafe
- [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp), initially 0.
+: An unsafe [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp), initially 0.
 
 [pause duration]\
 [forced style duration]\
 [forced layout duration]
 
-: A
- [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp) representing a number of milliseconds, initially 0.
+: A [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp) representing a number of milliseconds, initially 0.
 
 [invoker name]\
 [source url]\
@@ -745,9 +642,7 @@ frame algorithms. It has the following
 
 [window]
 
-: A
- [`WeakRef`](https://tc39.es/ecma262/multipage/managing-memory.html#sec-weak-ref-objects) to a
- [`Window`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#window).
+: A [`WeakRef`](https://tc39.es/ecma262/multipage/managing-memory.html#sec-weak-ref-objects) to a [`Window`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#window).
 
 A [style and layout period] is a
 [struct](https://infra.spec.whatwg.org/#struct). It has the following
@@ -761,11 +656,9 @@ A [style and layout period] is a
 [end time]
 
 : A
- [coarsened](https://w3c.github.io/hr-time/#dfn-coarsen-time)
- [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp).
+ [coarsened](https://w3c.github.io/hr-time/#dfn-coarsen-time) [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp).
 
-A
-[`Document`](https://dom.spec.whatwg.org/#document) has a null or [frame timing
+A [`Document`](https://dom.spec.whatwg.org/#document) has a null or [frame timing
 info](#frame-timing-info)
 [current frame timing info], initially null.
 
@@ -797,8 +690,7 @@ itself.
 
 #### 3.2.1. Long Animation Frame Monitoring
 
-To get the [nearest same-origin root] for a
-[`Document`](https://dom.spec.whatwg.org/#document) `document`:
+To get the [nearest same-origin root] for a [`Document`](https://dom.spec.whatwg.org/#document) `document`:
 
 1. Let `ancestors` be the [ancestor
  navigables](https://html.spec.whatwg.org/multipage/document-sequences.html#ancestor-navigables) of `document`.
@@ -818,8 +710,7 @@ To get the [nearest same-origin root] for a
 
 3. Return `document`.
 
-The [relevant frame timing info] for a
-[`Document`](https://dom.spec.whatwg.org/#document) `document` is its [nearest same-origin
+The [relevant frame timing info] for a [`Document`](https://dom.spec.whatwg.org/#document) `document` is its [nearest same-origin
 root](#nearest-same-origin-root)'s [current frame timing
 info](#current-frame-timing-info).
 
@@ -838,8 +729,7 @@ otherwise require an [implied
 document](https://html.spec.whatwg.org/multipage/#implied-document).
 
 1. If `settingsObject`'s [global
- object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-global) is not a
- [`Window`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#window), then return false.
+ object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-global) is not a [`Window`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#window), then return false.
 
 2. Let `document` be `settingsObject`'s [global
  object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-global)'s [associated
@@ -855,8 +745,7 @@ document](https://html.spec.whatwg.org/multipage/#implied-document).
 5. Return true if `document`'s [relevant frame timing
  info](#relevant-frame-timing-info) is non-null; otherwise false.
 
-To [record task start time] given a
-[`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp) `unsafeTaskStartTime`, and a
+To [record task start time] given a [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp) `unsafeTaskStartTime`, and a
 [`Document`](https://dom.spec.whatwg.org/#document) `document`:
 
 1. If `document` is not [fully
@@ -886,16 +775,13 @@ To [record task start time] given a
  info](#current-frame-timing-info)'s [current task start
  time](#frame-timing-info-current-task-start-time) to `unsafeTaskStartTime`.
 
-Whenever a
-[`Document`](https://dom.spec.whatwg.org/#document) `document`'s [visibility
+Whenever a [`Document`](https://dom.spec.whatwg.org/#document) `document`'s [visibility
 state](https://html.spec.whatwg.org/multipage/interaction.html#visibility-state) becomes \"\`hidden\`\" or `document` ceases
 to be [fully
 active](https://html.spec.whatwg.org/multipage/document-sequences.html#fully-active), set `document`'s [current frame timing
 info](#current-frame-timing-info) to null.
 
-To [record task end time] given a
-[`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp) `unsafeTaskEndTime`, and a
-[`Document`](https://dom.spec.whatwg.org/#document) `document`:
+To [record task end time] given a [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp) `unsafeTaskEndTime`, and a [`Document`](https://dom.spec.whatwg.org/#document) `document`:
 
 1. Let `timingInfo` be `document`'s [relevant
  frame timing
@@ -922,7 +808,10 @@ To [record task end time] given a
  `safeTaskEndTime` to `timingInfo`'s [task
  durations](#frame-timing-info-task-durations).
 
-7. If the user agent believes that updating the rendering of
+7. Set `timingInfo`'s [script
+ initiated](#frame-timing-info-script-initiated) to false.
+
+8. If the user agent believes that updating the rendering of
  `document`'s [node
  navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable) would have no visible effect, then:
 
@@ -950,8 +839,7 @@ To [record task end time] given a
  frame](#long-animation-frame) here because it would be blocking in a scenario
  where it coincided with an unrelated visual update.
 
-To [record rendering time] given a
-[`Document`](https://dom.spec.whatwg.org/#document) `document`, and a
+To [record rendering time] given a [`Document`](https://dom.spec.whatwg.org/#document) `document`, and a
 [`DOMHighResTimeStamp`](https://w3c.github.io/hr-time/#idl-def-domhighrestimestamp) `unsafeStyleAndLayoutStart`:
 
 1. Let `root` be `document`'s [nearest
@@ -1046,8 +934,7 @@ To [record rendering time] given a
  info](https://w3c.github.io/paint-timing/#paint-timing-info).
 
 To [queue a long animation frame
-entry] given a
-[`Document`](https://dom.spec.whatwg.org/#document) `document`, a [frame timing
+entry] given a [`Document`](https://dom.spec.whatwg.org/#document) `document`, a [frame timing
 info](#frame-timing-info)
 `timingInfo`, and a [paint timing
 info](https://w3c.github.io/paint-timing/#paint-timing-info) `paintTimingInfo`:
@@ -1056,10 +943,61 @@ info](https://w3c.github.io/paint-timing/#paint-timing-info) `paintTimingInfo`:
  stack](#frame-timing-info-style-and-layout-stack) [is
  empty](https://infra.spec.whatwg.org/#list-is-empty).
 
-2. [Queue](https://w3c.github.io/performance-timeline/#dfn-queue-a-performanceentry) a new
- [`PerformanceLongAnimationFrameTiming`](#performancelonganimationframetiming) in `document`'s [relevant
+2. Let `entryWindow` be `document`'s [relevant
+ global
+ object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-global).
+
+3. Let `scripts` be a new
+ [list](https://infra.spec.whatwg.org/#list).
+
+4. [For
+ each](https://infra.spec.whatwg.org/#list-iterate) `scriptInfo` in
+ `timingInfo`'s
+ [scripts](#frame-timing-info-scripts):
+
+ 1. Let `scriptWindow` be the result of calling
+ [deref](https://tc39.es/ecma262/multipage/managing-memory.html#sec-weakrefderef) on `scriptInfo`'s
+ [window](#script-timing-info-window).
+
+ 2. Let `scriptEntry` be a new
+ [`PerformanceScriptTiming`](#performancescripttiming) in `document`'s [relevant
  realm](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-realm), whose [timing
- info](#performancelonganimationframetiming-timing-info) is `timingInfo` and whose [paint timing
+ info](#performancescripttiming-timing-info) is `scriptInfo` and whose [window
+ attribution](#performancescripttiming-window-attribution) is the value corresponding to the first
+ matching statement:
+
+ `scriptWindow` is undefined or `scriptWindow`'s [associated Document](https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-document-window) is not [fully active](https://html.spec.whatwg.org/multipage/document-sequences.html#fully-active)
+
+ : [`other`](#dom-scriptwindowattribution-other)
+
+ `scriptWindow` is `entryWindow`
+
+ : [`self`](#dom-scriptwindowattribution-self)
+
+ `entryWindow`'s [associated Document](https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-document-window)'s [node navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable)'s [ancestor navigables](https://html.spec.whatwg.org/multipage/document-sequences.html#ancestor-navigables) [contains](https://infra.spec.whatwg.org/#list-contain) `scriptWindow`'s [associated Document](https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-document-window)'s [node navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable)
+
+ : [`ancestor`](#dom-scriptwindowattribution-ancestor)
+
+ `scriptWindow`'s [associated Document](https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-document-window)'s [node navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable)'s [ancestor navigables](https://html.spec.whatwg.org/multipage/document-sequences.html#ancestor-navigables) [contains](https://infra.spec.whatwg.org/#list-contain) `entryWindow`'s [associated Document](https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-document-window)'s [node navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable)
+
+ : [`descendant`](#dom-scriptwindowattribution-descendant)
+
+ `entryWindow`'s [associated Document](https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-document-window)'s [node navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable)'s [top-level traversable](https://html.spec.whatwg.org/multipage/document-sequences.html#nav-top) is `scriptWindow`'s [associated Document](https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-document-window)'s [node navigable](https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable)'s [top-level traversable](https://html.spec.whatwg.org/multipage/document-sequences.html#nav-top)
+
+ : [`same-page`](#dom-scriptwindowattribution-same-page)
+
+ Otherwise
+
+ : [`other`](#dom-scriptwindowattribution-other).
+
+ 3. [Append](https://infra.spec.whatwg.org/#list-append) `scriptEntry` to
+ `scripts`.
+
+5. [Queue](https://w3c.github.io/performance-timeline/#dfn-queue-a-performanceentry) a new [`PerformanceLongAnimationFrameTiming`](#performancelonganimationframetiming) in `document`'s [relevant
+ realm](https://html.spec.whatwg.org/multipage/webappapis.html#concept-relevant-realm), whose [timing
+ info](#performancelonganimationframetiming-timing-info) is `timingInfo`, whose [script
+ entries](#performancelonganimationframetiming-script-entries) is the result of [creating a frozen
+ array](https://webidl.spec.whatwg.org/#dfn-create-frozen-array) from `scripts`, and whose [paint timing
  info](https://w3c.github.io/paint-timing/#painttimingmixin-paint-timing-info) is `paintTimingInfo`.
 
 #### 3.2.2. Long Script Monitoring
@@ -1078,12 +1016,11 @@ info](#script-timing-info)
  [identifier](https://webidl.spec.whatwg.org/#dfn-identifier).
 
 2. [Apply source
- location](#apply-source-location) for `scriptTimingInfo` given
+ location](#apply-source-location) to `scriptTimingInfo` given
  `callback`.
 
 To [record timing info for timer
-handler] given a string or
-[`Function`](https://webidl.spec.whatwg.org/#Function) `handler`, an [environment settings
+handler] given a string or [`Function`](https://webidl.spec.whatwg.org/#Function) `handler`, an [environment settings
 object](https://html.spec.whatwg.org/multipage/webappapis.html#environment-settings-object) `settings`, and a boolean
 `repeat`: [Create script entry
 point](#create-script-entry-point) given `settings`, \"\`user-callback\`\", and
@@ -1091,23 +1028,20 @@ the following steps given a [script timing
 info](#script-timing-info)
 `scriptTimingInfo`:
 
-1. Let `setTimeoutOrInterval` be \"setInterval\" if
- `repeat` is true, \"setTimeout\" otherwise.
+1. Let `setTimeoutOrInterval` be \"\`setInterval\`\" if
+ `repeat` is true; otherwise \"\`setTimeout\`\".
 
 2. Set `scriptTimingInfo`'s [invoker
- name](#script-timing-info-invoker-name) to
- [concatenation](https://infra.spec.whatwg.org/#string-concatenate) of « TimerHandler:\",
+ name](#script-timing-info-invoker-name) to the
+ [concatenation](https://infra.spec.whatwg.org/#string-concatenate) of « \"\`TimerHandler:\`\",
  `setTimeoutOrInterval` ».
 
-3. If `handler` is a
- [`Function`](https://webidl.spec.whatwg.org/#Function), then [apply source
- location](#apply-source-location) for `scriptTimingInfo` given
+3. If `handler` is a [`Function`](https://webidl.spec.whatwg.org/#Function), then [apply source
+ location](#apply-source-location) to `scriptTimingInfo` given
  `handler`.
 
 To [record timing info for event
-listener] given an
-[`Event`](https://dom.spec.whatwg.org/#event) `event` and an
-[`EventListener`](https://dom.spec.whatwg.org/#callbackdef-eventlistener) `listener`: [Create script entry
+listener] given an [`Event`](https://dom.spec.whatwg.org/#event) `event` and an [`EventListener`](https://dom.spec.whatwg.org/#callbackdef-eventlistener) `listener`: [Create script entry
 point](#create-script-entry-point) given `listener`'s [relevant settings
 object](https://html.spec.whatwg.org/multipage/webappapis.html#relevant-settings-object), \"\`event-listener\`\", and the following steps given
 a [script timing info](#script-timing-info) `scriptTimingInfo` and a [frame timing
@@ -1115,53 +1049,50 @@ info](#frame-timing-info)
 `frameTimingInfo`:
 
 1. Set `scriptTimingInfo`'s [event
- type](#script-timing-info-event-type) to `event`'s
- [`type`](https://dom.spec.whatwg.org/#dom-event-type).
+ type](#script-timing-info-event-type) to `event`'s [`type`](https://dom.spec.whatwg.org/#dom-event-type).
 
 2. Let `target` be `event`'s
  [`currentTarget`](https://dom.spec.whatwg.org/#dom-event-currenttarget).
 
-3. If `target` is a
- [`Node`](https://dom.spec.whatwg.org/#node), then:
+3. If `target` is a [`Node`](https://dom.spec.whatwg.org/#node), then:
 
  1. Set `scriptTimingInfo`'s [invoker
- name](#script-timing-info-invoker-name) to `target`'s
- [`nodeName`](https://dom.spec.whatwg.org/#dom-node-nodename).
+ name](#script-timing-info-invoker-name) to `target`'s [`nodeName`](https://dom.spec.whatwg.org/#dom-node-nodename).
 
- 2. If `target` is an
- [`Element`](https://dom.spec.whatwg.org/#element), then:
+ 2. If `target` is an [`Element`](https://dom.spec.whatwg.org/#element), then:
 
  1. Set `scriptTimingInfo`'s [event target element
  id](#script-timing-info-event-target-element-id) to `target`'s
  [id](https://dom.spec.whatwg.org/#concept-id).
 
- 2. Set `scriptTimingInfo`'s [event target element
- src
- attribute](#script-timing-info-event-target-element-src-attribute) to the result of [getting an attribute
- value by
+ 2. Let `srcAttr` be the result of [getting an
+ attribute value by
  name](https://dom.spec.whatwg.org/#concept-element-attributes-get-by-name) \"\`src\`\" and `target`.
 
+ 3. If `srcAttr` is not null, then set
+ `scriptTimingInfo`'s [event target element src
+ attribute](#script-timing-info-event-target-element-src-attribute) to `srcAttr`.
+
 4. Else, set `scriptTimingInfo`'s [invoker
- name](#script-timing-info-invoker-name) to `target`'s interface name.
+ name](#script-timing-info-invoker-name) to `target`'s
+ [interface](https://webidl.spec.whatwg.org/#dfn-interface)'s
+ [identifier](https://webidl.spec.whatwg.org/#dfn-identifier).
 
 5. [Apply source
- location](#apply-source-location) for `scriptTimingInfo` given
+ location](#apply-source-location) to `scriptTimingInfo` given
  `listener`'s
  [callback](https://dom.spec.whatwg.org/#event-listener-callback).
 
-6. If `event` is a
- [`UIEvent`](https://w3c.github.io/uievents/#uievent), and `frameTimingInfo`'s [first ui event
+6. If `event` is a [`UIEvent`](https://w3c.github.io/uievents/#uievent), and `frameTimingInfo`'s [first ui event
  timestamp](#frame-timing-info-first-ui-event-timestamp) is null, then set `frameTimingInfo`'s
  [first ui event
  timestamp](#frame-timing-info-first-ui-event-timestamp) to `event`'s [relevant settings
  object](https://html.spec.whatwg.org/multipage/webappapis.html#relevant-settings-object)'s [time
  origin](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-time-origin) + a
- [duration](https://w3c.github.io/hr-time/#dfn-duration) of `event`'s
- [`timeStamp`](https://dom.spec.whatwg.org/#dom-event-timestamp) milliseconds.
+ [duration](https://w3c.github.io/hr-time/#dfn-duration) of `event`'s [`timeStamp`](https://dom.spec.whatwg.org/#dom-event-timestamp) milliseconds.
 
 To [record timing info for promise
-resolver] given a
-[`Promise`](https://webidl.spec.whatwg.org/#idl-promise) `promise` and a \"\`resolve-promise\`\" or
+resolver] given a [`Promise`](https://webidl.spec.whatwg.org/#idl-promise) `promise` and a \"\`resolve-promise\`\" or
 \"\`reject-promise\`\" `type`:
 
 1. [Create script entry
@@ -1250,8 +1181,7 @@ script](https://html.spec.whatwg.org/multipage/webappapis.html#classic-script) `
  object](https://html.spec.whatwg.org/multipage/webappapis.html#settings-object).
 
 2. If `settings`'s [global
- object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-global) is not a
- [`Window`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#window), then return.
+ object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-global) is not a [`Window`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#window), then return.
 
 3. Let `document` be `settings`'s [global
  object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-global)'s [associated
@@ -1282,8 +1212,7 @@ script](https://html.spec.whatwg.org/multipage/webappapis.html#classic-script) `
  in its respective task: the creation task closes the entry opened by
  [record classic script creation
  time](#record-classic-script-creation-time) at its microtask checkpoint (reporting it with
- [`executionStart`](#dom-performancescripttiming-executionstart) equal to
- [`startTime`](#dom-performancescripttiming-starttime) if compilation took at least 5 milliseconds), and
+ [`executionStart`](#dom-performancescripttiming-executionstart) equal to [`startTime`](#dom-performancescripttiming-starttime) if compilation took at least 5 milliseconds), and
  the execution task opens a new entry here.
 
 6. If `script`'s [muted
@@ -1306,17 +1235,17 @@ block](#set-source-url-for-script-block) given `scriptTimingInfo`,
 URL](https://html.spec.whatwg.org/multipage/webappapis.html#concept-script-base-url).
 
 To [create script entry point] given an [environment settings
-object](https://html.spec.whatwg.org/multipage/webappapis.html#environment-settings-object) `settings`, a
-[`ScriptInvokerType`](#enumdef-scriptinvokertype) `invokerType`, and `steps`, which
+object](https://html.spec.whatwg.org/multipage/webappapis.html#environment-settings-object) `settings`, a [`ScriptInvokerType`](#enumdef-scriptinvokertype) `invokerType`, and `steps`, which
 is an algorithm that takes a [script timing
 info](#script-timing-info) and an optional [frame timing
 info](#frame-timing-info):
 
-1. If `settings` is not a
- [`Window`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#window), then return.
+1. If `settings`'s [global
+ object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-global) is not a [`Window`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#window), then return.
 
-2. Let `document` be `settings`'s
- [`document`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-document-2).
+2. Let `document` be `settings`'s [global
+ object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-global)'s [associated
+ Document](https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-document-window).
 
 3. Let `didStartRecording` be the result of calling [start
  recording task time if
@@ -1328,8 +1257,9 @@ info](#frame-timing-info):
 
 5. If `frameTimingInfo` is null, then return.
 
-6. Set `frameTimingInfo`'s [script
- initiated](#frame-timing-info-script-initiated) to `didStartRecording`.
+6. If `didStartRecording` is true, then set
+ `frameTimingInfo`'s [script
+ initiated](#frame-timing-info-script-initiated) to true.
 
 7. If `frameTimingInfo`'s [pending
  script](#frame-timing-info-pending-script) is not null, then return.
@@ -1347,7 +1277,8 @@ info](#frame-timing-info):
  `frameTimingInfo`.
 
 11. Set `scriptTimingInfo`'s
- [window](#script-timing-info-window) to `settings`.
+ [window](#script-timing-info-window) to a [`WeakRef`](https://tc39.es/ecma262/multipage/managing-memory.html#sec-weak-ref-objects) to `settings`'s [global
+ object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-global).
 
 12. [Accumulate style and layout
  time](#accumulate-style-and-layout-time) given `frameTimingInfo`.
@@ -1363,8 +1294,7 @@ To [record timing info for microtask
 checkpoint]:
 
 1. [For
- each](https://infra.spec.whatwg.org/#list-iterate)
- [`Document`](https://dom.spec.whatwg.org/#document) `root` whose [relevant
+ each](https://infra.spec.whatwg.org/#list-iterate) [`Document`](https://dom.spec.whatwg.org/#document) `root` whose [relevant
  agent](https://html.spec.whatwg.org/multipage/webappapis.html#relevant-agent)'s [event
  loop](https://html.spec.whatwg.org/multipage/webappapis.html#concept-agent-event-loop) is the [surrounding
  agent](https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#surrounding-agent)'s [event
@@ -1375,13 +1305,11 @@ checkpoint]:
 
  This doesn't rely on the [running
 script](https://html.spec.whatwg.org/multipage/#running-script), which is generally null when a microtask checkpoint is
-performed, or on the
-[`Document`](https://dom.spec.whatwg.org/#document) of the script, which might no longer be [fully
+performed, or on the [`Document`](https://dom.spec.whatwg.org/#document) of the script, which might no longer be [fully
 active](https://html.spec.whatwg.org/multipage/document-sequences.html#fully-active), e.g. if the script removed its own
 [`iframe`](https://html.spec.whatwg.org/multipage/iframe-embed-object.html#the-iframe-element).
 
-To [finish the pending script] of a
-[`Document`](https://dom.spec.whatwg.org/#document) `root`:
+To [finish the pending script] of a [`Document`](https://dom.spec.whatwg.org/#document) `root`:
 
 1. Let `frameTimingInfo` be `root`'s [current
  frame timing
@@ -1414,13 +1342,13 @@ To [finish the pending script] of a
 9. If the
  [duration](https://w3c.github.io/hr-time/#dfn-duration) between `scriptTimingInfo`'s [start
  time](#script-timing-info-start-time) and `scriptTimingInfo`'s [end
- time](#script-timing-info-end-time) is greater than 5 milliseconds, then
+ time](#script-timing-info-end-time) is equal or greater than 5 milliseconds, then
  [append](https://infra.spec.whatwg.org/#list-append) `scriptTimingInfo` to
  `frameTimingInfo`'s
  [scripts](#frame-timing-info-scripts).
 
-10. If `frameTimingInfo` is [script
- initiated](#frame-timing-info-script-initiated), then [record task end
+10. If `frameTimingInfo`'s [script
+ initiated](#frame-timing-info-script-initiated) is true, then [record task end
  time](#record-task-end-time) given `endTime` and `root`.
 
  For event listeners, the task lifetime is managed
@@ -1431,8 +1359,7 @@ To [finish the pending script] of a
 
 To [apply source location] to a [script timing
 info](#script-timing-info) `scriptTimingInfo` given a [callback
-function](https://webidl.spec.whatwg.org/#dfn-callback-function) or
-[`Function`](https://webidl.spec.whatwg.org/#Function) `callback`:
+function](https://webidl.spec.whatwg.org/#dfn-callback-function) or [`Function`](https://webidl.spec.whatwg.org/#Function) `callback`:
 
 1. If `callback` was not defined in a
  [script](https://html.spec.whatwg.org/multipage/webappapis.html#concept-script), then return.
@@ -1467,17 +1394,17 @@ function](https://webidl.spec.whatwg.org/#dfn-callback-function) or
 
 7. The user agent may set `scriptTimingInfo`'s [source
  character
- position](#script-timing-info-source-character-position) to the character position where
+ position](#script-timing-info-source-character-position) to the zero-based character position where
  `callback` was defined.
 
 8. The user agent may set `scriptTimingInfo`'s [source line
- number](#script-timing-info-source-line-number) to the line number where `callback` was
- defined.
+ number](#script-timing-info-source-line-number) to the one-based line number where
+ `callback` was defined.
 
 9. The user agent may set `scriptTimingInfo`'s [source
  column
- number](#script-timing-info-source-column-number) to the column number where `callback`
- was defined.
+ number](#script-timing-info-source-column-number) to the one-based column number where
+ `callback` was defined.
 
 To [record pause duration] given a
 [duration](https://w3c.github.io/hr-time/#dfn-duration) `duration`:
@@ -1491,14 +1418,15 @@ To [record pause duration] given a
  object](https://html.spec.whatwg.org/multipage/webappapis.html#settings-object).
 
 4. If `settings`'s [global
- object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-global) is not a
- [`Window`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#window), then return.
+ object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-global) is not a [`Window`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#window), then return.
 
-5. Let `document` be `settings`'s
- [`document`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-document-2).
+5. Let `document` be `settings`'s [global
+ object](https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-global)'s [associated
+ Document](https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-document-window).
 
-6. Let `frameTimingInfo` be the [relevant frame timing
- info](#relevant-frame-timing-info) given `document`.
+6. Let `frameTimingInfo` be `document`'s
+ [relevant frame timing
+ info](#relevant-frame-timing-info).
 
 7. If `frameTimingInfo` is null or
  `frameTimingInfo`'s [pending
@@ -1512,20 +1440,16 @@ To [record pause duration] given a
 
 The user agent calls [begin style
 recalculation](#begin-style-recalculation) and [end style
-recalculation](#end-style-recalculation) given a
-[`Document`](https://dom.spec.whatwg.org/#document) whenever it starts and finishes recalculating the
-styles of that
-[`Document`](https://dom.spec.whatwg.org/#document), and [begin
+recalculation](#end-style-recalculation) given a [`Document`](https://dom.spec.whatwg.org/#document) whenever it starts and finishes recalculating the
+styles of that [`Document`](https://dom.spec.whatwg.org/#document), and [begin
 layout](#begin-layout) and [end
 layout](#end-layout) given a
 [`Document`](https://dom.spec.whatwg.org/#document) whenever it starts and finishes updating the layout of
-that
-[`Document`](https://dom.spec.whatwg.org/#document). This includes style recalculation and layout performed
+that [`Document`](https://dom.spec.whatwg.org/#document). This includes style recalculation and layout performed
 as part of [update the
 rendering](https://html.spec.whatwg.org/multipage/webappapis.html#update-the-rendering), and style recalculation and layout performed
 synchronously while a script is running, e.g. when the script calls
-[`getComputedStyle()`](https://drafts.csswg.org/cssom-1/#dom-window-getcomputedstyle) or
-[`getBoundingClientRect()`](https://drafts.csswg.org/cssom-view-1/#dom-element-getboundingclientrect). When exactly style recalculation and layout are
+[`getComputedStyle()`](https://drafts.csswg.org/cssom-1/#dom-window-getcomputedstyle) or [`getBoundingClientRect()`](https://drafts.csswg.org/cssom-view-1/#dom-element-getboundingclientrect). When exactly style recalculation and layout are
 performed, and therefore when these algorithms are called, is
 [implementation-defined](https://infra.spec.whatwg.org/#implementation-defined).
 
@@ -1545,8 +1469,7 @@ duration](#script-timing-info-forced-style-duration) and [forced layout
 duration](#script-timing-info-forced-layout-duration). Otherwise, they only count towards the frame's [style
 duration](#frame-timing-info-style-duration) and [layout
 duration](#frame-timing-info-layout-duration) if they are performed as part of the rendering update,
-after
-[`styleAndLayoutStart`](#dom-performancelonganimationframetiming-styleandlayoutstart).
+after [`styleAndLayoutStart`](#dom-performancelonganimationframetiming-styleandlayoutstart).
 
  Recalculating styles or updating layout for one
 [`Document`](https://dom.spec.whatwg.org/#document) can require doing so for other documents, e.g. for an
@@ -1559,25 +1482,20 @@ root](#nearest-same-origin-root) are never attributed to the script that caused 
 and only count towards their own root's frame if they are performed as
 part of its rendering update.
 
-To [begin style recalculation] given a
-[`Document`](https://dom.spec.whatwg.org/#document) `document`, [begin style or layout
+To [begin style recalculation] given a [`Document`](https://dom.spec.whatwg.org/#document) `document`, [begin style or layout
 work](#begin-style-or-layout-work) given `document` and \"\`style\`\".
 
-To [end style recalculation] given a
-[`Document`](https://dom.spec.whatwg.org/#document) `document`, [end style or layout
+To [end style recalculation] given a [`Document`](https://dom.spec.whatwg.org/#document) `document`, [end style or layout
 work](#end-style-or-layout-work) given `document` and \"\`style\`\".
 
-To [begin layout] given a
-[`Document`](https://dom.spec.whatwg.org/#document) `document`, [begin style or layout
+To [begin layout] given a [`Document`](https://dom.spec.whatwg.org/#document) `document`, [begin style or layout
 work](#begin-style-or-layout-work) given `document` and \"\`layout\`\".
 
 To [end layout]
-given a
-[`Document`](https://dom.spec.whatwg.org/#document) `document`, [end style or layout
+given a [`Document`](https://dom.spec.whatwg.org/#document) `document`, [end style or layout
 work](#end-style-or-layout-work) given `document` and \"\`layout\`\".
 
-To [begin style or layout work] given a
-[`Document`](https://dom.spec.whatwg.org/#document) `document` and a string `type`:
+To [begin style or layout work] given a [`Document`](https://dom.spec.whatwg.org/#document) `document` and a string `type`:
 
 1. Let `timingInfo` be `document`'s [relevant
  frame timing
@@ -1592,8 +1510,7 @@ To [begin style or layout work] given a
  [style and layout
  stack](#frame-timing-info-style-and-layout-stack).
 
-To [end style or layout work] given a
-[`Document`](https://dom.spec.whatwg.org/#document) `document` and a string `type`:
+To [end style or layout work] given a [`Document`](https://dom.spec.whatwg.org/#document) `document` and a string `type`:
 
 1. Let `timingInfo` be `document`'s [relevant
  frame timing
@@ -1689,24 +1606,20 @@ that document's timestamps, even when summing up many short periods.
 
 ### 4.1. Monkey-patches to the WebIDL standard
 
-[`Promise`](https://webidl.spec.whatwg.org/#idl-promise) interface has an associated string [invoker name when
+The [`Promise`](https://webidl.spec.whatwg.org/#idl-promise) interface has an associated string [invoker name when
 created], initially
-\"\`Promise\`\". The
-[`Promise`](https://webidl.spec.whatwg.org/#idl-promise) interface has an associated string [script url when
+\"\`Promise\`\". The [`Promise`](https://webidl.spec.whatwg.org/#idl-promise) interface has an associated string [script url when
 created], initially the empty
-string. The
-[`Promise`](https://webidl.spec.whatwg.org/#idl-promise) interface has an associated number [source character
+string. The [`Promise`](https://webidl.spec.whatwg.org/#idl-promise) interface has an associated number [source character
 position when created],
-initially -1. The
-[`Promise`](https://webidl.spec.whatwg.org/#idl-promise) interface has an associated number [source line when
+initially -1. The [`Promise`](https://webidl.spec.whatwg.org/#idl-promise) interface has an associated number [source line when
 created], initially -1. The
 [`Promise`](https://webidl.spec.whatwg.org/#idl-promise) interface has an associated number [source column when
 created], initially -1.
 
 Append the following steps to [creating a new
 promise](https://webidl.spec.whatwg.org/#a-new-promise), before
-returning the
-[`Promise`](https://webidl.spec.whatwg.org/#idl-promise):
+returning the [`Promise`](https://webidl.spec.whatwg.org/#idl-promise):
 
 1. If this promise was created by the steps of an
  [attribute](https://webidl.spec.whatwg.org/#dfn-attribute), [regular
@@ -1720,8 +1633,7 @@ returning the
  2. Let `memberName` be `member`'s
  [identifier](https://webidl.spec.whatwg.org/#dfn-identifier).
 
- 3. The user agent may set the created
- [`Promise`](https://webidl.spec.whatwg.org/#idl-promise)'s [invoker name when
+ 3. The user agent may set the created [`Promise`](https://webidl.spec.whatwg.org/#idl-promise)'s [invoker name when
  created](#promise-invoker-name-when-created) to the
  [concatenation](https://infra.spec.whatwg.org/#string-concatenate) of « `interfaceName`, \".\",
  `memberName` ».
@@ -1745,28 +1657,24 @@ returning the
 
  2. Otherwise, if `url`'s
  [scheme](https://url.spec.whatwg.org/#concept-url-scheme) is \"\`data\`\", then the user agent may
- set the created
- [`Promise`](https://webidl.spec.whatwg.org/#idl-promise)'s [script url when
+ set the created [`Promise`](https://webidl.spec.whatwg.org/#idl-promise)'s [script url when
  created](#promise-script-url-when-created) to \"\`data:\`\".
 
  3. If `script` is not a [classic
  script](https://html.spec.whatwg.org/multipage/webappapis.html#classic-script) whose [muted
  errors](https://html.spec.whatwg.org/multipage/#muted-errors) is true:
 
- 1. The user agent may set the created
- [`Promise`](https://webidl.spec.whatwg.org/#idl-promise)'s [source character position when
+ 1. The user agent may set the created [`Promise`](https://webidl.spec.whatwg.org/#idl-promise)'s [source character position when
  created](#promise-source-character-position-when-created) to the zero-based character position in
  `script` where the operation or attribute getter
  that created this promise was invoked.
 
- 2. The user agent may set the created
- [`Promise`](https://webidl.spec.whatwg.org/#idl-promise)'s [source line when
+ 2. The user agent may set the created [`Promise`](https://webidl.spec.whatwg.org/#idl-promise)'s [source line when
  created](#promise-source-line-when-created) to the one-based line number in
  `script` where the operation or attribute getter
  that created this promise was invoked.
 
- 3. The user agent may set the created
- [`Promise`](https://webidl.spec.whatwg.org/#idl-promise)'s [source column when
+ 3. The user agent may set the created [`Promise`](https://webidl.spec.whatwg.org/#idl-promise)'s [source column when
  created](#promise-source-column-when-created) to the one-based column number in
  `script` where the operation or attribute getter
  that created this promise was invoked.
@@ -1775,11 +1683,7 @@ returning the
 because probing the current execution stack when creating a promise can
 incur performance overhead. User agents that do not apply this
 attribution will leave these values at their defaults (reporting
-\"\`Promise.then\`\" or \"\`Promise.catch\`\" for
-[`invoker`](#dom-performancescripttiming-invoker) and \`-1\` for
-[`sourceCharPosition`](#dom-performancescripttiming-sourcecharposition),
-[`sourceLine`](#dom-performancescripttiming-sourceline), and
-[`sourceColumn`](#dom-performancescripttiming-sourcecolumn)).
+\"\`Promise.then\`\" or \"\`Promise.catch\`\" for [`invoker`](#dom-performancescripttiming-invoker) and \`-1\` for [`sourceCharPosition`](#dom-performancescripttiming-sourcecharposition), [`sourceLine`](#dom-performancescripttiming-sourceline), and [`sourceColumn`](#dom-performancescripttiming-sourcecolumn)).
 
 Prepend the following step to [resolve a
 promise](https://webidl.spec.whatwg.org/#resolve) given
@@ -1881,17 +1785,17 @@ somewhat observable cross-origin, e.g. by requesting an animation frame
 and observing if it is delayed, though long animation frames exposes
 them at a higher fidelity.
 
-To mitigate this, long animation frames are only reported to
-\"participating local roots\": only documents that are associated with a
-work task that contributed to the sequence, or that were rendered as
-part of the frame, are eligible to observe the long animation frame, and
-that long animation frame would be available only in their nearest
-ancestor that is either topmost or has a cross-origin parent.
+To mitigate this, long animation frames are only partitioned to the
+[nearest same-origin
+root](#nearest-same-origin-root): only documents that are associated with a work task
+that contributed to the sequence, or that were rendered as part of the
+frame, are eligible to observe the long animation frame, and that long
+animation frame is available only in the browsing context of the
+document that was associated with the last work task, or that of their
+[nearest same-origin
+root](#nearest-same-origin-root) if the frame was rendered.
 
-[`styleDuration`](#dom-performancelonganimationframetiming-styleduration),
-[`layoutDuration`](#dom-performancelonganimationframetiming-layoutduration),
-[`forcedStyleDuration`](#dom-performancescripttiming-forcedstyleduration), and
-[`forcedLayoutDuration`](#dom-performancescripttiming-forcedlayoutduration) only include the style recalculation and layout of
+[`styleDuration`](#dom-performancelonganimationframetiming-styleduration), [`layoutDuration`](#dom-performancelonganimationframetiming-layoutduration), [`forcedStyleDuration`](#dom-performancescripttiming-forcedstyleduration), and [`forcedLayoutDuration`](#dom-performancescripttiming-forcedlayoutduration) only include the style recalculation and layout of
 documents that share the same [nearest same-origin
 root](#nearest-same-origin-root) (see [§ 3.2.3 Style and Layout
 Monitoring](#style-and-layout-monitoring)). They don't expose how much
@@ -1899,22 +1803,15 @@ time cross-origin documents spend on style and layout, beyond what the
 overall rendering timings described above already expose.
 
 ### 5.4. [`PerformanceScriptTiming` and opaque scripts]
-Since
-[`PerformanceScriptTiming`](#performancescripttiming) exposes information about script execution, we need to
+Since [`PerformanceScriptTiming`](#performancescripttiming) exposes information about script execution, we need to
 make sure it doesn't expose too much information about [CORS
 cross-origin](https://html.spec.whatwg.org/multipage/#cors-cross-origin) scripts that cannot be easily deduced otherwise. To do
 that, we use the existing [muted
 errors](https://html.spec.whatwg.org/multipage/#muted-errors) boolean: for [classic
 scripts](https://html.spec.whatwg.org/multipage/webappapis.html#classic-script) whose [muted
 errors](https://html.spec.whatwg.org/multipage/#muted-errors) is true (as well as callbacks or promises defined
-inside them),
-[`sourceURL`](#dom-performancescripttiming-sourceurl) exposes only the pre-redirect request URL (the
+inside them), [`sourceURL`](#dom-performancescripttiming-sourceurl) exposes only the pre-redirect request URL (the
 \`script\` element's initial URL) rather than the post-redirect response
-URL,
-[`executionStart`](#dom-performancescripttiming-executionstart) is set equal to
-[`startTime`](#dom-performancescripttiming-starttime) so compilation duration is not exposed, and for
+URL, [`executionStart`](#dom-performancescripttiming-executionstart) is set equal to [`startTime`](#dom-performancescripttiming-starttime) so compilation duration is not exposed, and for
 callbacks or promises defined inside such scripts,
-[`sourceFunctionName`](#dom-performancescripttiming-sourcefunctionname),
-[`sourceCharPosition`](#dom-performancescripttiming-sourcecharposition),
-[`sourceLine`](#dom-performancescripttiming-sourceline), and
-[`sourceColumn`](#dom-performancescripttiming-sourcecolumn) are omitted.
+[`sourceFunctionName`](#dom-performancescripttiming-sourcefunctionname), [`sourceCharPosition`](#dom-performancescripttiming-sourcecharposition), [`sourceLine`](#dom-performancescripttiming-sourceline), and [`sourceColumn`](#dom-performancescripttiming-sourcecolumn) are omitted.
