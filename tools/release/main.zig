@@ -76,6 +76,7 @@ const linkage = @import("release_linkage");
 const package = @import("release_package");
 const pool_slot = @import("release_pool_slot");
 const workflows = @import("release_workflows");
+const remote_shell = @import("release_remote");
 const retention = @import("release_retention");
 const smoke = @import("release_smoke");
 const targets = @import("release_targets");
@@ -483,13 +484,15 @@ fn buildOnMac(c: *Context, t: targets.Target, tag: []const u8, full_sha: []const
         \\CRANE_RELEASE_ZIG={s} "$T" build-target {s} --tag={s} --sha={s} --out="$HOME/crane-release-assets/dist"
     , .{ repo_url, full_sha, full_sha, zig, zig, zig, t.name, tag, short_sha });
     c.log.line("--- {s}: on {s} ---", .{ t.name, c.mac_host });
-    try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", c.mac_host, remote });
+    // Under bash, whatever the macOS host's login shell is: zsh's NOMATCH
+    // stopped this script on an empty dist (tools/release/remote.zig).
+    try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", c.mac_host, try remote_shell.bashCommand(c.arena, remote) });
     for ([_][]const u8{ "tar.gz", "info" }) |ext| {
         const name = try std.fmt.allocPrint(c.arena, "crane-{s}-{s}.{s}", .{ tag, t.name, ext });
         try c.exec(null, &.{ "scp", "-q", "-o", "BatchMode=yes", try std.fmt.allocPrint(c.arena, "{s}:crane-release-assets/dist/{s}", .{ c.mac_host, name }), try std.fs.path.join(c.arena, &.{ staging, name }) });
     }
     // The macOS host keeps no assets: they live on server1 (and GitHub).
-    try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", c.mac_host, "rm -f \"$HOME/crane-release-assets/dist/\"crane-*" });
+    try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", c.mac_host, try remote_shell.bashCommand(c.arena, "rm -f \"$HOME/crane-release-assets/dist/\"crane-*") });
 }
 
 /// The size of everything under `path`, in bytes (0 when it is absent).
