@@ -97,15 +97,15 @@ pub const Categories = struct {
     /// Whether the tools of `category` (an `annotations.category` value)
     /// are on: a category this set does not name is decided elsewhere.
     pub fn allows(self: Categories, category: []const u8) bool {
-        inline for (@typeInfo(Categories).@"struct".fields) |field| {
-            if (std.mem.eql(u8, category, field.name)) return @field(self, field.name);
+        inline for (@typeInfo(Categories).@"struct".field_names) |name| {
+            if (std.mem.eql(u8, category, name)) return @field(self, name);
         }
         return true;
     }
 
     pub fn all(self: Categories) bool {
-        inline for (@typeInfo(Categories).@"struct".fields) |field| {
-            if (!@field(self, field.name)) return false;
+        inline for (@typeInfo(Categories).@"struct".field_names) |name| {
+            if (!@field(self, name)) return false;
         }
         return true;
     }
