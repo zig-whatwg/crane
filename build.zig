@@ -2727,7 +2727,10 @@ pub fn build(b: *std.Build) void {
     const versions_test = kit_build.versions_test;
     recordSuiteDir(b, test_selection, versions_test.dir);
     if (versions_test.module(b, target, platform_build.prepareC(target), libraries, testing_graph.fetch)) |deps_test_mod| {
-        const run_deps_tests = addSuiteRun(b, launch, b.addTest(.{ .root_module = deps_test_mod }), versions_test.suite, null);
+        const deps_test_exe = b.addTest(.{ .root_module = deps_test_mod });
+        const run_deps_tests = addSuiteRun(b, launch, deps_test_exe, versions_test.suite, null);
+        // test-verify -Dverify-files=tests/linked_libraries/versions_test.zig.
+        addTestVerify(b, launch, deps_test_exe, versions_test.suite, versions_test.dir, &.{"versions_test.zig"});
         b.step(versions_test.step_name, versions_test.step_description).dependOn(&run_deps_tests.step);
         if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) {
             test_step.dependOn(&run_deps_tests.step);
