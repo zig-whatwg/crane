@@ -3707,6 +3707,31 @@ pub fn call_getSelection(instance: *runtime.Instance) anyerror!?*runtime.Instanc
     return interfaces.Document.call_getSelection(document);
 }
 
+/// Operation: find (no spec; all three browsers ship it - specs/supplementary/
+/// window-find.idl). Blink's LocalDOMWindow::find, in html.find_in_page:
+/// searchInFrames and showDialog are ignored, as Blink and WebKit ignore them.
+pub fn call_find(
+    instance: *runtime.Instance,
+    string: webidl.Opt(runtime.DOMString),
+    caseSensitive: webidl.Opt(bool),
+    backwards: webidl.Opt(bool),
+    wrap: webidl.Opt(bool),
+    wholeWord: webidl.Opt(bool),
+    searchInFrames: webidl.Opt(bool),
+    showDialog: webidl.Opt(bool),
+) anyerror!bool {
+    _ = searchInFrames;
+    _ = showDialog;
+    if ((getInternal(instance) orelse return error.InvalidStateError).closed) return false;
+    const text: []const u8 = if (string.wasPassed()) string.getValue().asSlice() else "";
+    return @import("html").find_in_page.find(instance, text, .{
+        .case_sensitive = caseSensitive.getOrDefault(false),
+        .backwards = backwards.getOrDefault(false),
+        .wrap = wrap.getOrDefault(false),
+        .whole_word = wholeWord.getOrDefault(false),
+    });
+}
+
 /// Operation: stop
 /// Per spec: Cancels the document loading.
 pub fn call_stop(instance: *runtime.Instance) anyerror!void {
