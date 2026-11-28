@@ -216,6 +216,10 @@ pub const EventLoop = struct {
     /// task"), and whether it dispatched a discrete input event
     /// (`noteDiscreteInput`).
     running_source: ?TaskSource = null,
+    /// Whether the drain running now classifies real documents (its
+    /// classifier is `classifyTask`): a unit test's drain names stand-ins,
+    /// which frame timing must not read.
+    documents_are_real: bool = true,
     discrete_input_ran: bool = false,
 
     /// The Browser's clock (platform.browserClock): what the loop's idle
@@ -1153,7 +1157,9 @@ pub const EventLoop = struct {
         self.drain_kept = 0;
         self.drain_read = 0;
         self.render_mark = null;
+        self.documents_are_real = classify == classifyTask;
         defer {
+            self.documents_are_real = true;
             self.draining = false;
             self.drain_kept = 0;
             self.drain_read = 0;
@@ -1284,7 +1290,7 @@ pub const EventLoop = struct {
         // HTML 8.1.7.3 steps 2.2 and 2.4: taskStartTime, and "record task
         // start time" given it and the task's document (Long Animation
         // Frames §3.2.1), for a task that has one.
-        const document = if (task.document) |named| dom.frame_timing.documentOfTask(named, task.document_generation) else null;
+        const document = if (!self.documents_are_real) null else if (task.document) |named| dom.frame_timing.documentOfTask(named, task.document_generation) else null;
         const document_generation = if (document) |d| runtime.SlabAllocator.generationOf(d) else 0;
         if (document) |d| dom.frame_timing.recordTaskStartTime(d, realMonotonicNs());
         defer if (document) |d| {
