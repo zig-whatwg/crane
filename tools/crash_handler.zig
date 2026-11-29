@@ -189,6 +189,8 @@ fn containsAsciiCaseInsensitive(haystack: []const u8, needle: []const u8) bool {
 /// same spirit and keeps the URL but drops the secret values.
 fn isSensitiveParamName(name: []const u8) bool {
     if (isSensitiveFlagName(name)) return true;
+    // api_key, access-key, private_key ...
+    if (name.len >= 3 and std.ascii.eqlIgnoreCase(name[name.len - 3 ..], "key")) return true;
     for ([_][]const u8{ "signature", "credential", "session", "jwt", "bearer" }) |n| {
         if (containsAsciiCaseInsensitive(name, n)) return true;
     }
