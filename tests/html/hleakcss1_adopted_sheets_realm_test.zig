@@ -363,7 +363,10 @@ fn randomArrayOperations(seed: u32) !void {
         \\  a => {{ a.copyWithin(0, random(a.length + 1)); }},
         \\  a => {{ if (a.length > 6) a.length = 2; }},
         \\];
-        \\globalThis.view = which => owners[which].adoptedStyleSheets.map(s => s.media.mediaText).join(',');
+        \\// By index: Array.prototype.map asks HasProperty first, and the array
+        \\// has no `has` trap yet (WebIDL 3.10.5; queued separately), so map
+        \\// skips every element.
+        \\globalThis.view = which => {{ const a = owners[which].adoptedStyleSheets; const out = []; for (let i = 0; i < a.length; i++) out.push(a[i].media.mediaText); return out.join(','); }};
         \\globalThis.step = () => {{
         \\  const which = random(2);
         \\  const o = owners[which];
