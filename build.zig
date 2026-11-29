@@ -8681,6 +8681,9 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     browser_mod.addImport("engine", engine_mod);
     browser_mod.addImport("runtime", runtime_mod);
     browser_mod.addImport("interfaces", interfaces_mod);
+    // Timers and animation frames invoke through their generated invokers
+    // (Context.invokeTimerHandler, invokeFrameRequestCallback; lane bindfix2).
+    browser_mod.addImport("callbacks", callbacks_mod);
     // crane.Process installs the mixins' hooks (mixins.installHooks).
     browser_mod.addImport("mixins", mixins_mod);
     browser_mod.addImport("namespaces", namespaces_mod);

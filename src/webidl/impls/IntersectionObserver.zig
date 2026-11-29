@@ -7,6 +7,7 @@
 //! document's viewport.
 
 const std = @import("std");
+const log = std.log.scoped(.intersection_observer);
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
@@ -706,7 +707,11 @@ fn updateIntersectionObservationsStep(document: *runtime.Instance, frame: @impor
         const internal = held.live() orelse continue;
         forgetCollectedTargets(held.observer, internal);
         computeIntersections(internal) catch |err| {
-            std.log.err("IntersectionObserver: computeIntersections failed: {}", .{err});
+            // An observer whose update ran out of memory queues nothing this
+            // time: a warning, as MutationObserver's notify logs its failed
+            // invocations (lane leaks6), never an error report - nothing in
+            // the program is wrong.
+            log.warn("updating an intersection observer's observations failed: {s}", .{@errorName(err)});
             continue;
         };
         if (internal.queued_entries.items.len > 0) queued = true;
@@ -803,7 +808,7 @@ fn notifyIntersectionObservers(data: ?*anyopaque) void {
     for (observers) |held| {
         const internal = held.live() orelse continue;
         invokeCallback(internal) catch |err| {
-            std.log.err("IntersectionObserver: invokeCallback failed: {}", .{err});
+            log.warn("invoking an intersection observer's callback failed: {s}", .{@errorName(err)});
         };
         // Its entries delivered, an observer that observes nothing leaves
         // the list (`listWhileActive`).
