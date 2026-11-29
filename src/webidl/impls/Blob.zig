@@ -179,6 +179,7 @@ pub fn serializationSteps(value: *runtime.Instance, serialized: *runtime.Seriali
 /// the bytes into a fresh in-memory `BlobData` of `value`'s realm.
 pub fn deserializationSteps(serialized: *runtime.DeserializationRecord, value: *runtime.Instance, target_realm: runtime.Context) !void {
     _ = target_realm;
+    if (serialized.version == .legacy) return deserializeLegacy(serialized, value);
     const format = try serialized.readUint32();
     switch (format) {
         serialized_format_inline => {
@@ -196,6 +197,53 @@ pub fn deserializationSteps(serialized: *runtime.DeserializationRecord, value: *
         },
         else => return error.DataCloneError,
     }
+}
+
+/// The layouts a record of `RecordVersion.legacy` (record format 1, every
+/// build before 2026-11-29) may hold for a Blob, or for the Blob part of a
+/// File (lane blobsrc2, ruling blobsrc2-4):
+/// - `before_blobsrc1`: type, bytes - and a File's name, lastModified;
+/// - `blobsrc1` (2026-11-26 on, lane blobsrc1, which changed them under the
+///   same record format): a format word (always inline in a stored record),
+///   type, bytes - and a File's name, lastModified, webkitRelativePath.
+/// Strings and byte sequences are a u64 length and their bytes, so the two
+/// differ in their first eight bytes unless the type is empty; the layout is
+/// the one that reads the record's fields EXACTLY to their end, the older
+/// first.
+const LegacyLayout = enum { before_blobsrc1, blobsrc1 };
+
+fn legacyLayout(fields: []const u8, is_file: bool) ?LegacyLayout {
+    inline for (.{ LegacyLayout.before_blobsrc1, LegacyLayout.blobsrc1 }) |layout| {
+        if (readsExactly(fields, layout, is_file)) return layout;
+    }
+    return null;
+}
+
+fn readsExactly(fields: []const u8, layout: LegacyLayout, is_file: bool) bool {
+    var record: runtime.DeserializationRecord = .{ .bytes = fields };
+    if (layout == .blobsrc1) {
+        const format = record.readUint32() catch return false;
+        if (format != serialized_format_inline) return false;
+    }
+    _ = record.readString() catch return false;
+    _ = record.readBytes() catch return false;
+    if (is_file) {
+        _ = record.readString() catch return false;
+        _ = record.readInt64() catch return false;
+        if (layout == .blobsrc1) _ = record.readString() catch return false;
+    }
+    return record.position == fields.len;
+}
+
+/// Blob's deserialization steps for a legacy record: its type and bytes,
+/// in whichever of the layouts it holds. File's steps read the rest.
+fn deserializeLegacy(serialized: *runtime.DeserializationRecord, value: *runtime.Instance) !void {
+    const is_file = std.mem.eql(u8, value.vtable.name, "File");
+    const layout = legacyLayout(serialized.remaining(), is_file) orelse return error.DataCloneError;
+    if (layout == .blobsrc1) _ = try serialized.readUint32();
+    const mime_type = try serialized.readString();
+    const bytes = try serialized.readBytes();
+    try setBytesExactType(value, bytes, mime_type);
 }
 
 /// Deinitialize instance - clean up owned resources only

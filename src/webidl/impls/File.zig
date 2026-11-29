@@ -194,10 +194,12 @@ pub fn serializationSteps(value: *runtime.Instance, serialized: *runtime.Seriali
 pub fn deserializationSteps(serialized: *runtime.DeserializationRecord, value: *runtime.Instance, target_realm: runtime.Context) !void {
     // Steps 1-2: the File's Blob part.
     try interfaces.Blob.deserializationSteps(serialized, value, target_realm);
-    // Steps 3-4, plus webkitRelativePath.
+    // Steps 3-4, plus webkitRelativePath - which a legacy record written
+    // before lane blobsrc1 has none of: the record ends here (Blob's steps
+    // checked which layout it holds).
     const name = try serialized.readString();
     const last_modified = try serialized.readInt64();
-    const relative_path = try serialized.readString();
+    const relative_path = if (serialized.version == .legacy and serialized.remaining().len == 0) "" else try serialized.readString();
     try setFileState(value, value.ctx.allocator, name, last_modified, relative_path);
 }
 
