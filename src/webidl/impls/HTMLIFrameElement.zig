@@ -1939,6 +1939,21 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
             }
         }
     }
+    // Step 2 with a null sourceDocument - the browser's own navigation, its
+    // address bar or CDP/MCP Page.navigate (step 5.1 asserts userInvolvement
+    // "browser UI") - is "snapshot source snapshot params" step 1: "has
+    // transient activation: true", so "create navigation params by fetching"
+    // step 9 sends Sec-Fetch-User: ?1, as Chrome does for a browser-initiated
+    // navigation and Firefox's dom/security/SecFetch.cpp AddSecFetchUser does
+    // for a load with no triggering document (Safari ships no Sec-Fetch-User;
+    // golden rule 2: spec + Chrome + Firefox, main 4:01 PM ET 11-28). A
+    // traversal or reload with no source document is not this step: "apply
+    // the history step" step 12.4 snapshots the navigable's active document
+    // instead (below), and fetch/metadata/generated/window-history*.html
+    // expect no Sec-Fetch-User for history.back() and forward().
+    if (options.source_document == null and options.traversal_entry == 0 and options.user_involvement == .browser_ui) {
+        record.has_transient_activation = true;
+    }
     // "Apply the history step" step 12.4 for a traversal or reload no
     // document started: "set it to the result of snapshotting source
     // snapshot params given navigable's active document".
@@ -1955,6 +1970,12 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
                 record.destroy();
                 return;
             };
+            // TODO(secfetchuser1, reported to main 11-28): that snapshot's
+            // has transient activation is the active document's Window's;
+            // the record keeps false. They agree whenever the active
+            // document has no activation (window-history*.html); what the
+            // browsers send for a traversal from an activated document is
+            // not measured yet.
         }
     }
     // Step 5: "Let initiatorBaseURLSnapshot be sourceDocument's document base

@@ -889,6 +889,27 @@ pub const Deferred = struct {
         self.traced = .{ .owner = owner, .slot = at };
     }
 
+    /// The promise has been handed out - a method's return value, a pull's
+    /// result - and from here on the Deferred only settles it: it lets go of
+    /// its own hold. While the promise is pending its capability holds it
+    /// (realm-tagged: protocol_realms weakens it at the realm's detach), and
+    /// once it is settled nothing here does - whoever it was handed to
+    /// keeps it. Never read a handed-over Deferred's promise (`promiseOf`,
+    /// `markHandled`, `returnOwned`); `deinit` stays as it was.
+    ///
+    /// A Deferred's own hold is a strong engine handle, and a read a
+    /// destroyed document never finishes keeps its Deferred: a body read's
+    /// promise (fetch_body.FullRead) and its stream's pull promise
+    /// (fetch_body.PipeStream) rooted the realm of a closed popup for the
+    /// Browser's life (lane hleakoac1). `traceFrom` would also do, at the
+    /// price of a private property set per settled promise, for a slot
+    /// nothing reads.
+    pub fn handOver(self: *Deferred) void {
+        std.debug.assert(self.traced == null);
+        dispose(self.promise);
+        self.promise = .{ .value = .undefined, .realm = self.promise.realm };
+    }
+
     /// The promise, OWNED (dispose it): a second hold for an untraced
     /// Deferred; for a traced one, a hold of its capability's promise while
     /// pending and a read of its object's slot once settled; null when there

@@ -71,18 +71,18 @@ pub fn matches(element: *Instance, which: Kind) bool {
     };
 }
 
-/// HTML 4.16.3: these states belong to the media element. In particular,
-/// stalled is buffering AND currently stalled, not the stalled event alone.
+/// HTML 4.16.3: these states belong to the media element, which computes
+/// each match from its own state (html_core's LoadState.pseudoClasses, the
+/// one definition its invalidation compares too). In particular, stalled is
+/// buffering AND currently stalled, not the stalled event alone.
 fn mediaMatches(element: *Instance, which: Kind) bool {
     const state = dom.media_elements.selectorState(element) orelse return false;
-    const buffering = !state.paused and state.network_state == interfaces.HTMLMediaElement.get_NETWORK_LOADING() and
-        state.ready_state <= interfaces.HTMLMediaElement.get_HAVE_CURRENT_DATA();
     return switch (which) {
         .playing => !state.paused,
         .paused => state.paused,
         .seeking => state.seeking,
-        .buffering => buffering,
-        .stalled => buffering and state.stalled,
+        .buffering => state.buffering,
+        .stalled => state.stalled,
         .muted => state.muted,
         .volume_locked => state.volume_locked,
         else => unreachable,

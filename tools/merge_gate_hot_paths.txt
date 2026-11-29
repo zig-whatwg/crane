@@ -1,0 +1,24 @@
+# The paths whose change needs a cost pair before merge (perf_bench window;
+# AGENTS.md "The 3% memory bar", the construction-change rule). Read by
+# tools/merge_gate.zig at merge-base(tip, main) - never from a lane's own
+# tree - so a lane cannot narrow it in its branch. main edits it; a lane only
+# by grant.
+#
+# One pattern per line, then a TAB and why: `**` is any run of characters
+# with `/`, `*` any run without, every other character itself. Lines that
+# start with # are comments.
+#
+# Seed (lane mergegate1, 2026-11-28, main's approval): to be narrowed after
+# the dry runs show what it would have required.
+src/dom/**	nodes, trees, attributes, events, style: the DOM's hot paths and its object construction
+src/webidl/**	the bindings and their codegen: every call from script and every wrapper made
+src/runtime/**	the engine adapter: handles, wrappers, the event loop's engine side
+src/selector/**	selector matching
+src/css/**	parsing and the cascade
+src/html/parser/**	the tokenizer and tree builder
+src/browser/**	the Browser, its tabs and event loop, timers
+src/streams/**	streams: allocation-heavy per chunk
+src/platform/**/alloc*	the platform's allocators
+src/platform/**/*alloc*.zig	the platform's allocators
+build.zig	optimisation modes and flags
+**/engine_build.zig	the engine's build flags (V8's young generation, page pool...)

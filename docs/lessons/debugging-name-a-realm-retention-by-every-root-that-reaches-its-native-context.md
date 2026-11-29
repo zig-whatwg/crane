@@ -4,7 +4,7 @@
 **Lesson**: To find what keeps a realm alive, take a V8 heap snapshot after a second, trivial file has run (`CRANE_HEAP_SNAPSHOT=<path>` on the WPT runner writes one at each file's journal record), then list, for each `system / NativeContext` node, EVERY GC root that reaches it over strong edges, with its path. A single shortest retaining path misleads.
 
 **Why**: Two traps in a V8 snapshot's graph:
-- Ephemeron tables add synthetic edges from a key to its value ("part of key (X) -> value (Y) pair in ..."). A breadth-first search over them finds a "path" through a table that only the context itself reaches. Skip those edges.
+- Ephemeron tables add synthetic edges from a key to its value ("part of key (X) -> value (Y) pair in ..."). A breadth-first search over them finds a "path" through a table that only the context itself reaches. Skip those edges. The name has a second form, with the table slot's index in front ("323 / part of key (system / FunctionTemplateInfo @...) -> ..."), so test that the name CONTAINS "part of key", never that it starts with it. A starts-with filter let those edges through, and lane hleakoac1's first walk named FunctionTemplateInfo entries in a native context's slow_template_instantiations_cache as the retainers of leaked contexts (2026-11-28).
 - The shortest path from the root is often a detour (through a global proxy's map's constructor, or a long-lived intrinsic), and it hides the root that actually forms the cycle.
 A snapshot taken at the leaking file's own record still shows its page alive; the trailer's record is the first at which only retained realms remain.
 
