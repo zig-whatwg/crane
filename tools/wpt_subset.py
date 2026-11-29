@@ -127,6 +127,12 @@ INCLUDE = [
     ('css/css-fonts/parsing/', 'font property syntax and computed values, not glyph metrics'),
     ('css/css-forced-color-adjust/parsing/', 'forced color property syntax and computed values'),
     ('css/css-forced-color-adjust/inheritance.html', 'forced-color-adjust inheritance (lane forcedcolors1)'),
+    # Lane icon2 (main's ruling icon2-1, 2026-11-29): CSS Color Adjustment 1 section 3's forced colors
+    # mode, getComputedStyle/computedStyleMap only (the 15 testharness files; the rest of the directory
+    # is reftests). Chrome and Firefox ship forced colors. WPT's CI never turns forced colors on, so
+    # every browser fails the files that assume it (wpt.fyi stable 2026-11-28: 12 files 0 passing in
+    # all three); Crane runs WPT the same way (production configuration only).
+    ('forced-colors-mode/', 'CSS Color Adjustment 1 forced colors mode, computed and resolved values (lane icon2)'),
     ('css/css-forms/parsing/', 'form appearance property syntax and computed values'),
     ('css/css-gaps/parsing/', 'gap property syntax and computed values, not layout'),
     ('css/css-grid/parsing/', 'grid property syntax and computed values, not grid layout'),
@@ -539,6 +545,19 @@ INCLUDE = [
     ('css/mediaqueries/at-custom-media-parsing.html', 'mediaqueries syntax and value parsing outside the parsing directory'),
     ('css/mediaqueries/match-media-parsing.html', 'mediaqueries syntax and value parsing outside the parsing directory'),
     ('css/mediaqueries/mq-escaped-serialization.html', 'mediaqueries value or rule serialization; no rendered boxes'),
+    # Lane icon2 (main's ruling icon2-1, 2026-11-29): Media Queries 5's user-preference and
+    # display features, matchMedia only, no geometry. Shipped (wpt.fyi stable 2026-11-28, Chrome /
+    # Firefox / Safari): prefers-color-scheme 18/18/18, prefers-contrast 26/26/26,
+    # prefers-reduced-motion 16/16/16, forced-colors 16/16/16, dynamic-range 18/21/18 of 23,
+    # prefers-reduced-transparency (Chrome alone ships it) 17/13/13 of 17, inverted-colors (Safari
+    # alone) 11/11/15 of 15. Not prefers-reduced-data.html: no browser ships it (13/17 in all three).
+    ('css/mediaqueries/prefers-color-scheme.html', 'MQ5 12.5 prefers-color-scheme through matchMedia (lane icon2)'),
+    ('css/mediaqueries/prefers-contrast.html', 'MQ5 12.3 prefers-contrast through matchMedia (lane icon2)'),
+    ('css/mediaqueries/prefers-reduced-motion.html', 'MQ5 12.1 prefers-reduced-motion through matchMedia (lane icon2)'),
+    ('css/mediaqueries/prefers-reduced-transparency.html', 'MQ5 12.2 prefers-reduced-transparency through matchMedia; Chrome ships it (lane icon2)'),
+    ('css/mediaqueries/forced-colors.html', 'MQ5 12.4 forced-colors through matchMedia (lane icon2)'),
+    ('css/mediaqueries/inverted-colors.html', 'MQ5 6.6 inverted-colors through matchMedia; Safari ships it (lane icon2)'),
+    ('css/mediaqueries/dynamic-range.html', 'MQ5 6.5 dynamic-range through matchMedia (lane icon2)'),
 
     # --- Editing and syntax quirks, without caret/box geometry. ------------
     ('editing/',              'editing commands, DOM mutations and input events; geometry exceptions below'),
