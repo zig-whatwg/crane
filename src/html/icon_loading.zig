@@ -625,14 +625,20 @@ fn appendDefaultFaviconCandidate(document: *runtime.Instance, load: *IconLoad) v
     const href = interfaces.URL.get_href(parsed) catch return;
     defer document.ctx.allocator.free(href);
 
-    const owned_url = load.allocator.dupe(u8, href) catch return;
-    errdefer load.allocator.free(owned_url);
-    const nonce = load.allocator.dupe(u8, "") catch return;
-    errdefer load.allocator.free(nonce);
-    const integrity = load.allocator.dupe(u8, "") catch return;
-    errdefer load.allocator.free(integrity);
+    appendDefaultCandidate(load.allocator, &load.candidates, href);
+}
 
-    load.candidates.append(load.allocator, .{
+/// Append the default `/favicon.ico` candidate for `href` (copied) to
+/// `candidates`.
+fn appendDefaultCandidate(allocator: std.mem.Allocator, candidates: *std.ArrayListUnmanaged(Candidate), href: []const u8) void {
+    const owned_url = allocator.dupe(u8, href) catch return;
+    errdefer allocator.free(owned_url);
+    const nonce = allocator.dupe(u8, "") catch return;
+    errdefer allocator.free(nonce);
+    const integrity = allocator.dupe(u8, "") catch return;
+    errdefer allocator.free(integrity);
+
+    candidates.append(allocator, .{
         .url = owned_url,
         .cors = .no_cors,
         .referrer_policy = .empty,
@@ -643,9 +649,9 @@ fn appendDefaultFaviconCandidate(document: *runtime.Instance, load: *IconLoad) v
         .tree_index = 0,
         .is_default_favicon = true,
     }) catch {
-        load.allocator.free(integrity);
-        load.allocator.free(nonce);
-        load.allocator.free(owned_url);
+        allocator.free(integrity);
+        allocator.free(nonce);
+        allocator.free(owned_url);
     };
 }
 
