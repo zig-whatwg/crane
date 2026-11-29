@@ -583,7 +583,9 @@ uncollected; they are a pair's figures, compared only within the pass.
 and its verdict (`CLEARED (a)`, `CLEARED (b)` or `OVER THE BAR`, with why), and a table of all
 rows (`!` above the bar and not cleared, `c` a memory-pass figure the rule clears, `i` a
 default-pass memory figure above the bar, for information, `*` the sides' launches apart, `L` two
-levels). Its last line is the pair's verdict, and it exits 1 when a row is over the bar and not
+levels); under a row marked `L`, one line per leveled figure gives each level's footprint, each
+side's launches on it and the tip / base ratio on it (`-` where one side never reached it), so a
+bimodal row's two levels are reported separately (lane cost1, 2026-11-29). Its last line is the pair's verdict, and it exits 1 when a row is over the bar and not
 cleared. Without a memory pass it says that memory was not judged.
 
 **The two readings that clear a row, and why a median needs them** (lane tl2, 2026-11-17). The
