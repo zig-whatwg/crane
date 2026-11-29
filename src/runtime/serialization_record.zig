@@ -180,10 +180,12 @@ pub const SerializationRecord = struct {
     }
 
     /// Attach an owned handle (`ptr`, released by `release_fn`) to the
-    /// serialization's sidecar and return its index. On OOM the caller still
-    /// owns `ptr`.
-    pub fn addAttachment(self: *SerializationRecord, tag: u32, ptr: *anyopaque, release_fn: *const fn (*anyopaque) void) Error!u32 {
-        const writer = self.attachments orelse unreachable;
+    /// serialization's sidecar and return its index. On failure the caller
+    /// still owns `ptr`: OOM, or DataCloneError for a serialization that
+    /// carries no sidecar (`supportsAttachments` false) - a step asked to
+    /// attach where nothing can hold it (lane blobsrc2, ruling blobsrc2-1).
+    pub fn addAttachment(self: *SerializationRecord, tag: u32, ptr: *anyopaque, release_fn: *const fn (*anyopaque) void) (Error || error{DataCloneError})!u32 {
+        const writer = self.attachments orelse return error.DataCloneError;
         const list = writer.slot.* orelse blk: {
             const created = try SerializedAttachments.create(writer.allocator);
             writer.slot.* = created;

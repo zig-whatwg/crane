@@ -119,10 +119,6 @@ pub const Host = struct {
     attachments_allocator: ?std.mem.Allocator = null,
     /// Optional sidecar read by deserialization steps (BORROWED for the call).
     read_attachments: ?*const runtime.SerializedAttachments = null,
-    /// Set when a serialization step failed reading a file-backed Blob from
-    /// disk (`NotFoundError` / `NotReadableError`) so `structuredSerializeForStorage`
-    /// can report an I/O failure (`OperationFailed`) distinct from `DataCloneError`.
-    io_failed: bool = false,
     steps: ffi.HostObjectSteps = undefined,
 
     /// The delegates' view of this host. BORROWED: valid while `self` is.
@@ -205,7 +201,6 @@ fn write(data: ?*anyopaque, object: *ffi.Value, serializer: *ffi.ValueSerializer
     }
     defer serialized.deinit();
     steps.serialize(instance, &serialized) catch |err| {
-        if (err == error.NotFoundError or err == error.NotReadableError) host.io_failed = true;
         throwStepFailure(err, "cloned", type_string);
         return false;
     };

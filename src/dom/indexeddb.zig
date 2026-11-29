@@ -6,6 +6,7 @@ const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const storage = @import("storage");
 const engine = @import("engine");
+const file = @import("file");
 const Hook = @import("hook.zig").Hook;
 
 pub const FactorySteps = struct {
@@ -246,11 +247,69 @@ pub fn storeKeyPath(store: *const storage.indexeddb.IDBObjectStore) ?storage.ind
     return null;
 }
 
+/// IndexedDB 6.1 "store a record into an object store" step 4,
+/// `! StructuredSerializeForStorage(value)`, for the clone's file-backed Blobs
+/// and Files: "clone a value" (5.11 step 3) kept each as a handle in the
+/// operation's sidecar (engine.structuredSerializeForStorageWithAttachments)
+/// rather than reading its file at put(); its underlying byte sequence is
+/// read here, into a sidecar of in-memory data at the same indices, so the
+/// record is serialized inline with no I/O. Null when nothing was attached.
+///
+/// A file that cannot be read fails the request with "UnknownError": the
+/// spec has no step for it (its "!" says the serialization cannot fail), and
+/// its error table gives UnknownError to an operation that "failed for
+/// transient reasons unrelated to the database itself or not covered by any
+/// other error". Firefox and Safari fail the put request with UnknownError
+/// and the transaction aborts with it (probe, lane blobsrc2, chat.local
+/// 2026-11-29 2:33 PM UTC: Firefox 159.0.1, Safari 27.2; Gecko
+/// ObjectStoreAddOrPutRequestOp::DoDatabaseWork maps a failed
+/// CreateFileFromStream to NS_ERROR_DOM_INDEXEDDB_UNKNOWN_ERR,
+/// dom/indexedDB/ActorsParent.cpp at firefox 46b47ff24a; WebKit
+/// IDBTransaction::putOrAddOnServer, "Error preparing Blob/File data to be
+/// stored in object store", Source/WebCore/Modules/indexeddb/IDBTransaction.cpp
+/// at 7b383b2a63). Chrome 157 lets the request succeed and aborts the
+/// transaction at commit with DataError (Transaction::BlobWriteComplete,
+/// content/browser/indexed_db/instance/transaction.cc at chromium
+/// 1fa7bf144c). Crane follows the Firefox + Safari majority (ruling
+/// blobsrc2-3). A file changed since its snapshot fails the same way (the
+/// snapshot check; the user's ruling R2 is pending).
+fn resolveAttachments(realm: runtime.Context, allocator: std.mem.Allocator, attachments: ?*runtime.SerializedAttachments) !?*runtime.SerializedAttachments {
+    const source = attachments orelse return null;
+    const resolved = try runtime.SerializedAttachments.create(allocator);
+    errdefer resolved.release();
+    for (source.items.items) |entry| {
+        // Only file-backed Blob data is attached today (Blob's serialization
+        // steps); any other attachment is one this step cannot store.
+        if (entry.tag != runtime.SerializedAttachments.blob_tag) return error.DataCloneError;
+        const data: *file.BlobData = @ptrCast(@alignCast(entry.ptr));
+        var bytes = data.readBytes(allocator) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            error.NotFoundError, error.NotReadableError => error.UnknownError,
+        };
+        defer bytes.deinit();
+        const memory = try file.BlobData.initWithType(realm.allocator, bytes.slice, data.getType());
+        _ = resolved.append(entry.tag, memory, &releaseBlobData) catch |err| {
+            memory.deinit();
+            return err;
+        };
+    }
+    return resolved;
+}
+
+fn releaseBlobData(ptr: *anyopaque) void {
+    const data: *file.BlobData = @ptrCast(@alignCast(ptr));
+    data.deinit();
+}
+
 /// ED 6.1 plus 5.6.5.4: finish all allocation and uniqueness checks before
 /// publishing a record or any of its indexes. The native write is the last
 /// fallible operation; index publication thereafter cannot fail.
 pub fn executeStorageWrite(realm: runtime.Context, store: *storage.indexeddb.IDBObjectStore, operation: *Operation) anyerror!*storage.indexeddb.IDBRequest {
-    const clone = try engine.structuredDeserializeWithOptions(realm, operation.bytes.?, .{ .attachments = operation.attachments });
+    // The clone's file-backed Blobs and Files, read now (`resolveAttachments`):
+    // the record below is serialized inline, with no file left to read.
+    const resolved = try resolveAttachments(realm, operation.allocator, operation.attachments);
+    defer if (resolved) |attachments| attachments.release();
+    const clone = try engine.structuredDeserializeWithOptions(realm, operation.bytes.?, .{ .attachments = resolved });
     defer clone.release();
     const supplied_key: ?storage.indexeddb.IDBKey = if (operation.cursor_write) |write| write.key else operation.key;
     const key = supplied_key orelse blk: {
@@ -263,12 +322,7 @@ pub fn executeStorageWrite(realm: runtime.Context, store: *storage.indexeddb.IDB
         if (path != .single) return error.DataError;
         try @import("indexeddb_keys.zig").inject(realm, clone.value, key, path.single);
     };
-    const bytes = engine.structuredSerializeForStorage(realm, clone.value, operation.allocator) catch |err| switch (err) {
-        // File-backed Blob read failed (missing/modified file): IndexedDB
-        // aborts the write request with UnknownError.
-        error.OperationFailed => return error.UnknownError,
-        else => return err,
-    };
+    const bytes = try engine.structuredSerializeForStorage(realm, clone.value, operation.allocator);
     defer operation.allocator.free(bytes);
     const handles = operation.indexes orelse &.{};
     const staged = try operation.allocator.alloc(storage.indexeddb.IDBIndex.PreparedEntries, handles.len);
