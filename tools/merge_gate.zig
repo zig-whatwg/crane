@@ -43,7 +43,7 @@
 //! When evidence at tree E counts for tip T: every path that differs between
 //! them is one of
 //!   DOCS      docs/**, .claude/rules/**, any *.md outside specs/, src/, tests/wpt*;
-//!   TESTFILE  tests/**/*_test.zig (not under tests/wpt/);
+//!   TESTFILE  tests/**/*_test.zig (not under tests/wpt/) the lane changed;
 //!   MAIN-ONLY a path no lane commit changed at either end (its blob at E is
 //!             the one at merge-base(E, main), and at T the one at
 //!             merge-base(T, main)): main's own change to a file the lane
@@ -200,8 +200,11 @@ pub const PathClass = enum { docs, testfile, main_only, gate_data, lane };
 
 pub fn classifyPath(path: []const u8, lane_at_evidence: *const PathSet, lane_at_tip: *const PathSet) PathClass {
     if (isDocsPath(path)) return .docs;
-    if (isTestFilePath(path)) return .testfile;
+    // Main's own change first: a test file (or gate data file) only main
+    // changed is main's, gated by main's merge (the integrator handoff's
+    // rule 8), as any other file of main's the lane does not touch.
     if (!lane_at_evidence.contains(path) and !lane_at_tip.contains(path)) return .main_only;
+    if (isTestFilePath(path)) return .testfile;
     if (gateData(path) != null) return .gate_data;
     return .lane;
 }
