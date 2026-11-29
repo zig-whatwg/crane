@@ -1412,12 +1412,14 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
     if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return null;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return null;
     const engine = hooks.engineOf(document) orelse return null;
-    // Long Animation Frames §3.2.3: a style read is a style recalculation of
-    // its document - "begin style recalculation" and "end style
-    // recalculation" - counted, while a script is pending, as that script's
-    // forced style duration. (When exactly style is recalculated is
-    // implementation-defined there; Crane resolves on read.)
-    const forced = script_timing.beginForcedStyleRecalculation(document);
+    // Long Animation Frames §3.2.3: a read that recalculates a style is a
+    // style recalculation of its document - "begin style recalculation" and
+    // "end style recalculation" - counted, while a script is pending, as
+    // that script's forced style duration. Begun at the first element the
+    // read resolves (below), not for a read every cache answers: Blink
+    // probes only a style update that runs (Document::UpdateStyleAndLayoutTree
+    // with style dirty). Ended when the read returns.
+    var forced: ?script_timing.StyleWork = null;
     defer script_timing.endStyleOrLayoutWork(forced);
     engine.enterResolution();
     defer engine.resolving = false;
@@ -1500,6 +1502,7 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
             break :blk cached.@"volatile" or !cached.validFor(res.key, is_focused_now) or cached.animations != animated or cached.parent_serial != parent_serial;
         };
         if (must_resolve) {
+            if (forced == null) forced = script_timing.beginForcedStyleRecalculation(document);
             var reads: selector_matching.StateReads = .{};
             const event = styleChangeEvent(state.cached, res.key, is_focused_now, parent_base_serial, parent_volatile);
             const resolved = try resolveOne(&res, e, entry.node, state, null, parent_style, i == lineage.items.len - 1, &reads, .{
