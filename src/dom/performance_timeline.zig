@@ -46,7 +46,7 @@ const interfaces = @import("interfaces");
 const fire_event = @import("fire_event.zig");
 const document_activity = @import("document_activity.zig");
 const Hook = @import("hook.zig").Hook;
-const callback_sequences = @import("callback_sequences.zig");
+const callbacks = @import("callbacks");
 
 const Instance = runtime.Instance;
 
@@ -815,27 +815,23 @@ fn notifyObserver(timeline: *Timeline, realm: runtime.Context, po: *Observer) !v
         dropped = count;
         po.requires_dropped_entries = false;
     }
-    // 3.3.8. The callback options: droppedEntriesCount when set.
-    const members: []const engine.DictionaryMember = if (dropped) |count|
-        &.{.{ .name = "droppedEntriesCount", .value = .{ .number = @floatFromInt(count) } }}
-    else
-        &.{};
     const traced = po.callback orelse return;
     // A collected callback (no trace reached its observer) is not called.
     if (traced.hold.isEmpty()) return;
     const callback = traced.asFunction();
-    // Made in the callback's realm and world, where WebIDL invoke steps 5 and
-    // 10 convert the callback's arguments (dom.callback_sequences).
-    const callback_options = try engine.createDictionaryObject(callback_sequences.argumentRealm(realm, &callback), members);
-    defer callback_options.release();
+    // 3.3.8. The callback options: droppedEntriesCount when set - a
+    // PerformanceObserverCallbackOptions the generated invoker converts in
+    // the callback's realm and world (WebIDL invoke steps 5 and 10).
     // 3.3.9. Invoke po's observer callback with « observerEntryList, po,
     // callbackOptions », "report", and po.
-    const observer_value: runtime.JSValue = .{ .instance = po.instance };
-    const completion = try engine.invokeCallbackFunction(realm, "PerformanceObserverCallback", &callback, .{ .value = observer_value }, &.{ .{ .instance = observer_entry_list }, observer_value, callback_options.value }, .{
-        .report = .{ .report = reportException, .host = realm },
-    });
-    switch (completion) {
-        inline else => |value| value.release(),
+    const returned = try callbacks.call.PerformanceObserverCallback.invoke(realm, &callback, .{ .value = .{ .instance = po.instance } }, .{
+        .entries = observer_entry_list,
+        .observer = po.instance,
+        .options = .passed(.{ .droppedEntriesCount = dropped }),
+    }, .{ .report = .{ .report = reportException, .host = realm } }, timeline.allocator);
+    switch (returned) {
+        .normal => |held| held.release(timeline.allocator),
+        .throw => |thrown| thrown.release(),
     }
 }
 

@@ -266,6 +266,13 @@ const Arguments = struct {
             self.count += 1;
             return;
         }
+        if (comptime T == []const *runtime.Instance) {
+            const array = try sequenceOfPlatformObjects(isolate, context, val);
+            self.values[self.count] = .{ .ptr = array, .made = true };
+            self.pointers[self.count] = array;
+            self.count += 1;
+            return;
+        }
 
         // Normalize string literals (`*const [N:0]u8` / `*const [N]u8`) and
         // comptime numeric literals for ergonomic typed calls.
@@ -287,6 +294,33 @@ const Arguments = struct {
         self.count += 1;
     }
 };
+
+/// WebIDL 3.2.27 for a typed `sequence<T>` argument whose T is an interface
+/// type (step 10 of "invoke a callback function"): a new Array of `context` -
+/// F's associated realm, entered - with each platform object as its wrapper
+/// in its own relevant realm, seen from the converting world
+/// (`support.relevantWrapper`, as the single-object argument converts). OWNED.
+///
+/// A wrap that fails - out of memory (its wrapper cache could not take the
+/// object: Codex row 15 Q22), a realm whose wrapper cache is ending, another
+/// agent's object - fails the conversion and so the call, which never runs:
+/// the objects wrapped before it are their wrapper caches', the rest still
+/// the caller's. The generic sequence conversion (conversions.toV8Sequence,
+/// instanceToV8) turned that failure into an `undefined` element and ran the
+/// callback (lane bindfix2; lesson architecture-a-conversion-that-fails-part-
+/// way-converted-the-rest.md).
+fn sequenceOfPlatformObjects(isolate: *ffi.Isolate, context: *ffi.Context, instances: []const *runtime.Instance) Error!*ffi.Value {
+    const array = ffi.v8_Array_NewInContext(context, @intCast(instances.len)) orelse return error.OperationFailed;
+    errdefer ffi.v8_Array_Dispose(array);
+    for (instances, 0..) |instance, i| {
+        // OWNED: a clone of the cache's handle, or an undefined made for an
+        // object with no interface to wrap it with.
+        const wrapper = try support.relevantWrapper(isolate, instance);
+        defer ffi.v8_Global_Dispose(wrapper);
+        if (!ffi.v8_Array_Set(array, context, @intCast(i), wrapper)) return error.OperationFailed;
+    }
+    return @ptrCast(array);
+}
 
 fn isWebIdlOpt(comptime T: type) bool {
     return @typeInfo(T) == .@"struct" and @hasField(T, "was_passed") and @hasField(T, "value");

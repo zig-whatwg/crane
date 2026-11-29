@@ -3523,14 +3523,15 @@ fn invokeIdleCallback(realm: runtime.Context, callback: engine.CallbackFunction,
     // ours to free.
     const generation = runtime.SlabAllocator.generationOf(deadline_arg);
     defer runtime.Instance.releaseIfUnwrapped(deadline_arg, generation);
-    const completion = engine.invokeCallbackFunction(realm, "IdleRequestCallback", &callback, .undefined, &.{.{ .instance = deadline_arg }}, .{
+    const returned = callbacks.call.IdleRequestCallback.invoke(realm, &callback, .undefined, .{ .deadline = deadline_arg }, .{
         .report = .{ .report = reportIdleCallbackException, .host = realm },
-    }) catch |err| {
+    }, realm.allocator) catch |err| {
         log.debug("an idle callback was not invoked: {}", .{err});
         return;
     };
-    switch (completion) {
-        inline else => |value| value.release(),
+    switch (returned) {
+        .normal => |held| held.release(realm.allocator),
+        .throw => |thrown| thrown.release(),
     }
 }
 

@@ -463,11 +463,14 @@ const Microtask = struct {
     fn run(data: ?*anyopaque, _: runtime.JSValue) void {
         const self: *Microtask = @ptrCast(@alignCast(data.?));
         defer self.deinit();
-        const completion = engine.invokeCallbackFunction(self.realm, "VoidFunction", &self.callback, .undefined, &.{}, .{
+        // HTML queueMicrotask() step 1's microtask: "invoke callback with «
+        // » and "report"" - its generated invoker.
+        const returned = callbacks.call.VoidFunction.invoke(self.realm, &self.callback, .undefined, .{}, .{
             .report = .{ .report = reportException, .host = self.realm },
-        }) catch return;
-        switch (completion) {
-            inline else => |value| value.release(),
+        }, self.allocator) catch return;
+        switch (returned) {
+            .normal => |held| held.release(self.allocator),
+            .throw => |thrown| thrown.release(),
         }
     }
 

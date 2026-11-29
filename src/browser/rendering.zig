@@ -872,7 +872,7 @@ fn updateTheRendering(frames: *Frames) void {
             // listens.
             const monitor = dom_mod.performance_monitor.active(entry.realm);
             const started: ?i64 = if (monitor) |m| m.willCallback(true) else null;
-            Context.invokeReporting(entry.realm, "FrameRequestCallback", entry.callback, &.{timestamp});
+            Context.invokeFrameRequestCallback(entry.realm, entry.callback, timestamp.number);
             if (monitor) |m| if (m.didCallback(true, started)) |duration| m.reportHandler(entry.realm, "requestAnimationFrame", true, duration);
             last_realm = entry.realm;
         }

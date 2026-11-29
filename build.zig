@@ -6124,6 +6124,36 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = lint_page_allocator_module }), "tools-lint_page_allocator", null).step);
 
     // ========================================================================
+    // LINT: a callback is invoked through its generated invoker
+    // ========================================================================
+    // WebIDL "invoke a callback function" converts each argument in F's
+    // realm and the result to the return type, and codegen writes that
+    // conversion from the IDL (callbacks.call.<Type>.invoke,
+    // interfaces.<Interface>.invoke_<op>). tools/lint_callback_invocations.zig
+    // fails on any call of the engine's callback invocation operations in
+    // src/ outside the protocol, the adapters and the generated layer, but
+    // for the one site it allows by name (lane bindfix2). Not a ratchet: any
+    // other use fails.
+    const lint_callbacks_module = b.createModule(.{
+        .root_source_file = b.path("tools/lint_callback_invocations.zig"),
+        // Build-time tool: runs on the host, as codegen does.
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    const lint_callbacks_exe = b.addExecutable(.{
+        .name = "lint_callback_invocations",
+        .root_module = lint_callbacks_module,
+    });
+    const lint_callbacks_step = b.step("lint-callbacks", "Fail on a callback invoked by hand (an engine callback invocation operation) in src/ outside the protocol, the adapters and the generated invokers");
+    const lint_callbacks = b.addRunArtifact(lint_callbacks_exe);
+    // It reads src/, which the build graph does not track.
+    lint_callbacks.has_side_effects = true;
+    lint_callbacks.setCwd(b.path("."));
+    lint_callbacks_step.dependOn(&lint_callbacks.step);
+    test_step.dependOn(&lint_callbacks.step);
+    test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = lint_callbacks_module }), "tools-lint_callback_invocations", null).step);
+
+    // ========================================================================
     // LINT: every held computed style is released where it was taken
     // ========================================================================
     // dom.style.computedStyle answers a HELD style (a reference on a
@@ -8651,6 +8681,9 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     browser_mod.addImport("engine", engine_mod);
     browser_mod.addImport("runtime", runtime_mod);
     browser_mod.addImport("interfaces", interfaces_mod);
+    // Timers and animation frames invoke through their generated invokers
+    // (Context.invokeTimerHandler, invokeFrameRequestCallback; lane bindfix2).
+    browser_mod.addImport("callbacks", callbacks_mod);
     // crane.Process installs the mixins' hooks (mixins.installHooks).
     browser_mod.addImport("mixins", mixins_mod);
     browser_mod.addImport("namespaces", namespaces_mod);
