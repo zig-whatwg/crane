@@ -29,38 +29,80 @@ const std = @import("std");
 const runtime = @import("runtime");
 const engine = @import("engine");
 
-/// A strong reference to one Instance's JavaScript wrapper - a root - for
-/// PENDING ACTIVITY only: an object that must outlive whatever script holds
-/// of it while work it started is under way (an XHR's fetch, a FileReader's
-/// read, a body being read, a fetch() call's signal). Ended when the work
-/// ends - and the work ends when its document does ("abort a document",
-/// dom.document_fetches; the unloading document cleanup steps). A child an
-/// owner keeps for the owner's life is `Traced` or `KeptChild`, never a Pin:
-/// a root keeps the child's realm, and through it the owner, forever.
+/// A keep of one Instance's JavaScript wrapper for PENDING ACTIVITY only: an
+/// object that must outlive whatever script holds of it while work it started
+/// is under way (an XHR's fetch, a FileReader's read, a body being read, a
+/// fetch() call's signal). Ended when the work ends - and the work ends when
+/// its document does ("abort a document", dom.document_fetches; the unloading
+/// document cleanup steps), or never, when no step of a destroyed document
+/// settles it. A child an owner keeps for the owner's life is `Traced` or
+/// `KeptChild`, never a Pin.
+///
+/// The keep is the engine's counted pending-activity keep
+/// (engine.keepPlatformObjectAlive), not a handle of its own: while the realm
+/// is attached it keeps the wrapper as a strong handle did, and once the realm
+/// is detached - its navigable destroyed, its document replaced - the wrapper
+/// cache keeps it from the realm's own global object (WrapperCache.detach),
+/// an edge, never a root. It was a strong engine handle (engine.retainValue),
+/// which no detach step weakened: a body read a destroyed document never
+/// finishes kept its Response, and through it its whole realm, for the
+/// Browser's life - a closed popup's Window, realm and record with it (lane
+/// hleakoac1: html/cross-origin-opener-policy/iframe-popup-*, the dispatcher
+/// executor's fetch + text() caught mid-body by the close). Blink reaches
+/// the same: pending activity keeps no wrapper once its execution context is
+/// destroyed (BodyStreamBuffer::ContextDestroyed clears its keep_alive_,
+/// third_party/blink/renderer/core/fetch/body_stream_buffer.cc, chromium/src
+/// 1fc0d8a84960; BSD-3 - reproduced, not copied).
 pub const Pin = struct {
-    held: ?engine.Owned = null,
+    held: ?Held = null,
 
-    /// Hold `instance`'s wrapper strongly, creating the wrapper - in the
-    /// instance's relevant realm - if JavaScript has not seen `instance` yet.
-    /// A later wrap of the same Instance (the binding layer, converting this
-    /// getter's return value) is a cache hit and returns this same object.
+    const Held = struct {
+        instance: *runtime.Instance,
+        /// The slot's stamp when the keep was taken: a release after the
+        /// instance's realm ended - and freed it, its slot maybe reissued -
+        /// ends no other object's keep.
+        generation: u64,
+    };
+
+    /// Keep `instance`'s wrapper, making it - in the instance's relevant
+    /// realm - if JavaScript has not seen `instance` yet: a keep is a
+    /// wrapper's, and an object kept but never wrapped would never be
+    /// collected. A later wrap of the same Instance (the binding layer,
+    /// converting this getter's return value) is a cache hit and returns this
+    /// same object.
     ///
-    /// Idempotent. Silently holds nothing when the realm has no engine to
-    /// wrap in - which is also a world with no garbage collector to guard
-    /// against.
+    /// Idempotent. Holds nothing when the realm has no engine to wrap in -
+    /// which is also a world with no garbage collector to guard against.
     pub fn hold(self: *Pin, instance: *runtime.Instance) void {
         if (self.held != null) return;
-        self.held = engine.retainValue(instance.ctx, .{ .instance = instance }) catch return;
+        if (!engine.hasWrapper(instance)) {
+            // Held for the keep's taking only: the keep is the wrapper's from
+            // then on.
+            const wrapper = engine.retainValue(instance.ctx, .{ .instance = instance }) catch return;
+            defer wrapper.release();
+            engine.keepPlatformObjectAlive(instance);
+        } else engine.keepPlatformObjectAlive(instance);
+        self.held = .{ .instance = instance, .generation = runtime.SlabAllocator.generationOf(instance) };
     }
 
     pub fn isHeld(self: *const Pin) bool {
         return self.held != null;
     }
 
-    /// Let the wrapper go. Its lifetime is the wrapper cache's again.
+    /// End the keep. Its lifetime is the wrapper cache's again.
+    ///
+    /// A keep has no end left to give when its wrapper is gone: the realm was
+    /// detached, nothing reached it, and the collector took the wrapper with
+    /// the realm (pending activity a destroyed document never finished - a
+    /// FileReader whose refused task ends its read only after that
+    /// collection) - or the realm ended and freed the instance. Releasing
+    /// then would end another owner's keep, or none.
     pub fn release(self: *Pin) void {
-        if (self.held) |held| held.release();
+        const held = self.held orelse return;
         self.held = null;
+        if (runtime.SlabAllocator.generationOf(held.instance) != held.generation) return;
+        if (!engine.hasWrapper(held.instance)) return;
+        engine.releasePlatformObject(held.instance);
     }
 };
 

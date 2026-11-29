@@ -813,6 +813,11 @@ pub fn consume(o: Owner, method: Method) anyerror!runtime.JSValue {
         read.destroy();
         return err;
     };
+    // The method's result is script's to keep; the read only settles it. Its
+    // own hold on the promise was a root a read that never finishes - its
+    // document destroyed mid-body - kept for the Browser's life, and its
+    // realm with it (Deferred.handOver).
+    read.deferred.handOver();
     read.readNext();
     return js.toReturnOwned(promise);
 }
@@ -1278,9 +1283,18 @@ const PipeStream = struct {
             return realm.promiseResolvedWithUndefined();
         }
         // Nothing yet: the pull waits for the network.
-        const d = try js.Deferred.init(realm);
+        var d = try js.Deferred.init(realm);
+        const promise = js.clone(d.promise) catch |err| {
+            d.deinit();
+            return err;
+        };
+        // The stream's to keep; this only settles it. A pull the network
+        // never answers - its document destroyed mid-body, whose tasks never
+        // run - kept its promise, and its realm, for the Browser's life
+        // (Deferred.handOver).
+        d.handOver();
         self.pending_pull = d;
-        return js.clone(d.promise);
+        return promise;
     }
 
     /// Act on what the pipe has: enqueue its bytes, close at its end, error
