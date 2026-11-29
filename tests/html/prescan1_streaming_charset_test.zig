@@ -1,13 +1,15 @@
-//! Lane prescan1: streaming HTML parsing while the meta charset prescan runs
-//! (Blink's TextResourceDecoder::Decode + Document::SetEncodingData model;
-//! HTML §13.2.3.2 step 3 & §13.2.3.4 step 5).
+//! Lane prescan1: what decides a streamed navigation body's encoding, and
+//! when its bytes reach the parser (HTML 13.2.3.2): a BOM, split across
+//! chunks, beats the transport and a meta; the transport's charset beats a
+//! meta and is parsed at once; an XML declaration waits for its '>' and a
+//! meta overrides it; a UTF-16 XML declaration is certain; a meta past the
+//! scan's window changes nothing.
 //!
-//! Each chunk of a `text/html` body without an HTTP charset is decoded and
-//! parsed as soon as BOM and XML-declaration checks finish, rather than
-//! waiting for 1024 bytes or EOF. The meta charset scanner runs chunk by chunk
-//! ahead of decoding so a late `<meta charset>` switches the decoder on the
-//! fly, updates `document.characterSet`, and re-decodes an already-parsed
-//! `<title>` when non-ASCII bytes were tentatively decoded as windows-1252.
+//! Lane prescan2 rewrote the cases that pinned Chrome's model - each chunk
+//! parsed while the scan runs, a late meta re-decoding only the title - to
+//! Firefox's and Safari's (main's ruling, 12:27 PM ET 2026-11-28): with no
+//! BOM or transport charset the bytes are held until the scan ends, then
+//! decoded whole (prescan2_streamed_charset_test.zig has the evidence).
 //!
 //! tests/html is one executable: the engine may already be started.
 const std = @import("std");
@@ -102,34 +104,7 @@ fn parserOf(document: *runtime.Instance) ?*anyopaque {
     return dom.document_internals.getInternal(document).?.active_parser;
 }
 
-test "prescan1: a small first chunk (<1024 B) with no HTTP charset parses before EOF" {
-    var realm: Realm = undefined;
-    try realm.init();
-    defer realm.deinit();
-    var network: Network = .{ .source = undefined };
-    const pipe = try network.open();
-    const document, const parser = try streamingDocument(&realm, pipe, .{ .content_type = "text/html" });
-    defer interfaces.Document.deinit(document);
-
-    // 60 bytes — far below 1024, no <meta charset>, body still open.
-    network.source.push("<!doctype html><title>streamed</title><p id=first>first</p>");
-    parser.readNetworkInput();
-
-    // Must already be parsed into the DOM while the document is still loading.
-    try expectTitle(document, "streamed");
-    try expectText(document, "first", "first");
-    try expectText(document, "last", null);
-    try expectCharset(document, "windows-1252");
-    try testing.expect(parserOf(document) != null);
-
-    network.source.push("<p id=last>last</p>");
-    network.source.finish();
-    parser.readNetworkInput();
-    try expectText(document, "last", "last");
-    try testing.expect(parserOf(document) == null);
-}
-
-test "prescan1: late meta charset in chunk 2 switches tentative encoding on the fly" {
+test "prescan1: a meta in chunk 2 decides the held chunk 1 and every chunk after" {
     var realm: Realm = undefined;
     try realm.init();
     defer realm.deinit();
@@ -140,23 +115,25 @@ test "prescan1: late meta charset in chunk 2 switches tentative encoding on the 
 
     network.source.push("<!doctype html><head><title>early</title>");
     parser.readNetworkInput();
-    try expectTitle(document, "early");
+    // Held while the scan runs (lane prescan2): no title yet; the tentative
+    // encoding is the default.
+    try expectTitle(document, "");
     try expectCharset(document, "windows-1252");
 
     // Chunk 2 declares windows-1251: 0xE9 is U+0439 (Cyrillic short i).
     network.source.push("<meta charset=windows-1251></head><body><p id=a>\xE9</p>");
     parser.readNetworkInput();
     try expectCharset(document, "windows-1251");
+    try expectTitle(document, "early");
     try expectText(document, "a", "\u{439}");
 
-    // Chunk 3 continues using windows-1251 (0xE6 is U+0436).
+    // Chunk 3 continues in windows-1251 (0xE6 is U+0436).
     network.source.push("<p id=b>\xE6</p></body>");
     network.source.finish();
     parser.readNetworkInput();
     try expectText(document, "b", "\u{436}");
     try testing.expect(parserOf(document) == null);
 }
-
 test "prescan1: late meta charset after non-head + 1024 bytes is ignored" {
     var realm: Realm = undefined;
     try realm.init();
@@ -182,12 +159,12 @@ test "prescan1: late meta charset after non-head + 1024 bytes is ignored" {
     try expectText(document, "a", "\u{E9}");
 }
 
-test "prescan1: non-ASCII in <title> before late meta charset is re-decoded" {
+test "prescan1: a held non-ASCII <title> is decoded in the encoding of the meta after it" {
     var realm: Realm = undefined;
     try realm.init();
     defer realm.deinit();
 
-    // Case 1: single-byte windows-1251 (0xE6 -> U+0436).
+    // Single-byte windows-1251 (0xE6 -> U+0436), never shown as windows-1252.
     {
         var network: Network = .{ .source = undefined };
         const pipe = try network.open();
@@ -196,9 +173,7 @@ test "prescan1: non-ASCII in <title> before late meta charset is re-decoded" {
 
         network.source.push("<!doctype html><head><title>\xE6</title>");
         parser.readNetworkInput();
-        // Tentatively decoded as windows-1252.
-        try expectTitle(document, "\u{E6}");
-        try expectCharset(document, "windows-1252");
+        try expectTitle(document, "");
 
         network.source.push("<meta charset=windows-1251></head><body><p id=a>\xE6</p>");
         network.source.finish();
@@ -208,7 +183,7 @@ test "prescan1: non-ASCII in <title> before late meta charset is re-decoded" {
         try expectText(document, "a", "\u{436}");
     }
 
-    // Case 2: UTF-8 including a byte in 0x80..0x9F (Euro sign: E2 82 AC).
+    // UTF-8 including a byte in 0x80..0x9F (Euro sign: E2 82 AC).
     {
         var network: Network = .{ .source = undefined };
         const pipe = try network.open();
@@ -217,7 +192,7 @@ test "prescan1: non-ASCII in <title> before late meta charset is re-decoded" {
 
         network.source.push("<!doctype html><head><title>caf\xC3\xA9 \xE2\x82\xAC</title>");
         parser.readNetworkInput();
-        try expectCharset(document, "windows-1252");
+        try expectTitle(document, "");
 
         network.source.push("<meta charset=utf-8></head><body><p id=a>caf\xC3\xA9 \xE2\x82\xAC</p>");
         network.source.finish();
@@ -227,7 +202,7 @@ test "prescan1: non-ASCII in <title> before late meta charset is re-decoded" {
         try expectText(document, "a", "caf\u{E9} \u{20AC}");
     }
 
-    // Case 3: ASCII-only chunk 1 with a character reference in <title> must not be corrupted.
+    // A character reference in the <title> is the character it names.
     {
         var network: Network = .{ .source = undefined };
         const pipe = try network.open();
@@ -235,9 +210,6 @@ test "prescan1: non-ASCII in <title> before late meta charset is re-decoded" {
         defer interfaces.Document.deinit(document);
 
         network.source.push("<!doctype html><head><title>caf&eacute;</title>");
-        parser.readNetworkInput();
-        try expectTitle(document, "caf\u{E9}");
-
         network.source.push("<meta charset=utf-8></head><body><p id=a>ok</p>");
         network.source.finish();
         parser.readNetworkInput();
@@ -245,7 +217,6 @@ test "prescan1: non-ASCII in <title> before late meta charset is re-decoded" {
         try expectTitle(document, "caf\u{E9}");
     }
 }
-
 test "prescan1: BOM precedence over HTTP Content-Type and meta charset, including split BOM" {
     var realm: Realm = undefined;
     try realm.init();
@@ -361,31 +332,7 @@ test "prescan1: XML declaration buffered until '>' and overridden by meta charse
     }
 }
 
-test "prescan1: same-origin parent encoding is used immediately and overridden by late meta charset" {
-    var realm: Realm = undefined;
-    try realm.init();
-    defer realm.deinit();
-    var network: Network = .{ .source = undefined };
-    const pipe = try network.open();
-    const document, const parser = try streamingDocument(&realm, pipe, .{
-        .content_type = "text/html",
-        .parent_encoding = "windows-1251",
-    });
-    defer interfaces.Document.deinit(document);
-
-    network.source.push("<!doctype html><head><title>hi</title>");
-    parser.readNetworkInput();
-    try expectTitle(document, "hi");
-    try expectCharset(document, "windows-1251");
-
-    network.source.push("<meta charset=utf-8></head><body><p id=a>caf\xC3\xA9</p>");
-    network.source.finish();
-    parser.readNetworkInput();
-    try expectCharset(document, "UTF-8");
-    try expectText(document, "a", "caf\u{E9}");
-}
-
-test "prescan1: mayStartXmlDeclaration and windows1252Reverse unit checks" {
+test "prescan1: mayStartXmlDeclaration unit checks" {
     const sniffing = @import("html_core").parser.encoding_sniffing;
 
     // mayStartXmlDeclaration: prefixes of <?xml and UTF-16 <?x wait; normal HTML does not.
@@ -401,17 +348,4 @@ test "prescan1: mayStartXmlDeclaration and windows1252Reverse unit checks" {
     try testing.expect(!sniffing.mayStartXmlDeclaration("\x00\x3C\x00\x3F\x00\x78"));
     try testing.expect(!sniffing.mayStartXmlDeclaration("<!"));
     try testing.expect(!sniffing.mayStartXmlDeclaration("<p"));
-
-    // windows1252Reverse: exact 256-byte round trip through windows-1252 decode.
-    var all_bytes: [256]u8 = undefined;
-    for (0..256) |i| all_bytes[i] = @intCast(i);
-    const decoded = try sniffing.decodeWith(testing.allocator, &all_bytes, sniffing.windows_1252);
-    defer testing.allocator.free(decoded);
-    const reversed = (try sniffing.windows1252Reverse(testing.allocator, decoded)) orelse return error.TestUnexpectedResult;
-    defer testing.allocator.free(reversed);
-    try testing.expectEqualSlices(u8, &all_bytes, reversed);
-
-    // Code points outside windows-1252 (e.g. Cyrillic / CJK) return null.
-    try testing.expect((try sniffing.windows1252Reverse(testing.allocator, "\u{0436}")) == null);
-    try testing.expect((try sniffing.windows1252Reverse(testing.allocator, "abc\u{4E2D}")) == null);
 }
