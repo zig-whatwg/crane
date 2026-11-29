@@ -90,14 +90,26 @@ fn attachmentCount(serialized: *const engine.SerializedForStorage) usize {
     return attachments.items.items.len;
 }
 
-/// The thrown value's `name`, or the protocol error the steps returned.
+/// What a serialization that fails gives: the error the operation returned
+/// and, caught (engine.completionOf), the thrown value's `name`.
 const Thrown = struct {
     realm: runtime.Context,
     value: runtime.JSValue,
     with_attachments: bool,
+    /// The operation's own error, before completionOf looks at what is
+    /// pending: a step's failure is a throw (ExceptionPending), never the
+    /// engine failing (OperationFailed).
+    returned: ?engine.Error = null,
 
     fn run(data: ?*anyopaque) engine.Error!void {
         const self: *@This() = @ptrCast(@alignCast(data.?));
+        self.serialize() catch |err| {
+            self.returned = err;
+            return err;
+        };
+    }
+
+    fn serialize(self: *@This()) engine.Error!void {
         if (self.with_attachments) {
             var serialized = try engine.structuredSerializeForStorageWithAttachments(self.realm, self.value, testing.allocator);
             serialized.deinit(testing.allocator);
@@ -107,10 +119,14 @@ const Thrown = struct {
         }
     }
 
+    /// The thrown value's name; fails when the operation returned
+    /// OperationFailed.
     fn name(realm: runtime.Context, value: runtime.JSValue, with_attachments: bool) ![]u8 {
         var thrown: Thrown = .{ .realm = realm, .value = value, .with_attachments = with_attachments };
         const completion = (try engine.completionOf(realm, Thrown.run, &thrown)) orelse return error.TestExpectedError;
         defer completion.release();
+        try testing.expect(thrown.returned != null);
+        try testing.expect(thrown.returned.? != error.OperationFailed);
         const got = try engine.getProperty(realm, completion.value, "name");
         defer got.release();
         return engine.convertToDOMString(realm, got.value, testing.allocator);
