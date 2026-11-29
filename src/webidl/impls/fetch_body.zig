@@ -1740,7 +1740,7 @@ fn encodeMultipartLazy(allocator: std.mem.Allocator, form: *runtime.Instance, bo
     try buf.appendSlice(allocator, "--\r\n");
     try flushPiece(allocator, &buf, &pieces, &parts);
 
-    const data = try @import("file").algorithms.processBlobPartsToData(allocator, parts.items, .{ .endings = .transparent }, "");
+    const data = @import("file").algorithms.processBlobPartsToData(allocator, parts.items, .{ .endings = .transparent }, "") catch return error.OutOfMemory;
     return .{ .source = .{ .ctx = data, .ops = &blob_lazy_ops }, .total_size = data.size() };
 }
 
