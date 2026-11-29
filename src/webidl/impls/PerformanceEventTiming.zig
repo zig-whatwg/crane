@@ -8,18 +8,25 @@
 //! installs, and a copy for "first-input" (§3.9). Its Event Timing fields
 //! are a `dom.event_timing.Record` the processing model writes after the
 //! entry is made (processingEnd, interactionId, the duration); its
-//! eventTarget is held (node_holds.MemberHold) from §3.8 step 6, with the
-//! targetSelector of step 7.
+//! eventTarget (§3.8 step 6) is a WEAK reference, with the targetSelector of
+//! step 7: an entry - buffered for the page's life, as first-input is - never
+//! keeps its target alive. All three engines hold it weakly: Blink
+//! PerformanceEventTiming's `WeakMember<Node> target_`
+//! (third_party/blink/renderer/core/timing/performance_event_timing.h,
+//! chromium main dd1400e7357), Gecko's `nsWeakPtr mTarget`
+//! (dom/performance/PerformanceEventTiming.h, mozilla-firefox/firefox main
+//! 2026-11-29), WebKit's `WeakPtr<EventTarget> m_target`
+//! (Source/WebCore/page/PerformanceEventTiming.h, WebKit main 7b383b2a637d);
+//! read, not copied.
 
 const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
-const engine = @import("engine");
 const dom = @import("dom");
 const performance_timeline = dom.performance_timeline;
 const event_timing = dom.event_timing;
-const node_holds = dom.node_holds;
+const WeakNode = dom.refcount.WeakRef(dom.NodeBase);
 const PerformanceEventTiming = interfaces.PerformanceEventTiming;
 
 pub const State = PerformanceEventTiming.State;
@@ -33,25 +40,14 @@ pub const ImplError = error{
 /// its Event Timing fields.
 pub const construction_args = .{"record"};
 
-const target_slot: engine.TracedSlot = .{ .name = "eventTarget" };
-
 pub const InternalState = struct {
     record: event_timing.Record,
-    /// eventTarget (§2.1), null until §3.8 step 6.
-    target: node_holds.MemberHold = .{},
-    has_target: bool = false,
+    /// eventTarget (§2.1), weak; null until §3.8 step 6.
+    target: ?WeakNode = null,
     /// targetSelector (§3.8 step 7), OWNED by the Browser's general
     /// allocator; empty until then.
     target_selector: []u8 = &.{},
     allocator: std.mem.Allocator,
-
-    /// runtime.VTable.trace_held_nodes: the eventTarget, in the collector's
-    /// atomic pause (Blink's PerformanceEventTiming::Trace visits its target;
-    /// read, not copied).
-    pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
-        const self = getInternal(instance) orelse return;
-        if (self.has_target) self.target.trace(tracer);
-    }
 };
 
 /// The hooks this type owns (src/dom), installed once, at process start,
@@ -78,11 +74,10 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     instance.getState(State).own._internal = internal;
 }
 
-/// The entry's own teardown: the eventTarget's hold and the selector go.
+/// The entry's own teardown: the selector goes (the eventTarget is weak).
 pub fn deinitOwn(instance: *runtime.Instance) void {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return;
-    if (internal.has_target) internal.target.release(instance, target_slot);
     if (internal.target_selector.len > 0) internal.allocator.free(internal.target_selector);
     internal.allocator.destroy(internal);
     state.own._internal = null;
@@ -112,9 +107,9 @@ fn copy(entry: *runtime.Instance, entry_type: performance_timeline.EntryType) an
     errdefer runtime.Instance.deinit(instance);
     try performance_timeline.initializeEntry(instance, data.start_time, entry_type, data.name, 0);
     performance_timeline.setEntryDuration(instance, internal.record.duration);
-    if (internal.has_target) {
-        if (internal.target.get()) |target| try setTarget(instance, target, internal.target_selector);
-    }
+    const copied = getInternal(instance) orelse return error.InvalidStateError;
+    copied.target = internal.target;
+    if (internal.target_selector.len > 0) copied.target_selector = try copied.allocator.dupe(u8, internal.target_selector);
     return instance;
 }
 
@@ -123,17 +118,14 @@ fn recordOf(entry: *runtime.Instance) ?*event_timing.Record {
     return &internal.record;
 }
 
-/// §3.8 steps 6-7: eventTarget (held from here) and targetSelector
-/// (copied).
+/// §3.8 steps 6-7: eventTarget (a weak reference to the Node) and
+/// targetSelector (copied).
 fn setTarget(entry: *runtime.Instance, target: *runtime.Instance, selector: []const u8) anyerror!void {
     const internal = getInternal(entry) orelse return error.InvalidStateError;
     const copied = try internal.allocator.dupe(u8, selector);
     if (internal.target_selector.len > 0) internal.allocator.free(internal.target_selector);
     internal.target_selector = copied;
-    if (internal.has_target) internal.target.release(entry, target_slot);
-    internal.target = .{};
-    internal.target.take(entry, target, target_slot);
-    internal.has_target = true;
+    internal.target = if (dom.instance_bridge.getNodeBase(@ptrCast(target))) |base| WeakNode.of(base) else null;
 }
 
 fn internalOf(instance: *runtime.Instance) !*InternalState {
@@ -159,8 +151,11 @@ pub fn get_cancelable(instance: *runtime.Instance) anyerror!bool {
 /// paint timing given null; 2. eventTarget.
 pub fn get_target(instance: *runtime.Instance) anyerror!?*runtime.Instance {
     const internal = try internalOf(instance);
-    if (!internal.has_target) return null;
-    const target = internal.target.get() orelse return null;
+    const weak = internal.target orelse return null;
+    // A target gone since (the weak reference's generation moved on) is
+    // null, as Blink's cleared WeakMember is.
+    const base = weak.get(null) orelse return null;
+    const target = base.instance();
     if (!event_timing.exposedForPaintTiming(target)) return null;
     return target;
 }
