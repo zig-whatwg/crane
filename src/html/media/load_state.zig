@@ -50,9 +50,24 @@ pub const LoadState = struct {
         queue_ratechange: bool,
     };
 
+    /// The matches of HTML 4.16.3's media pseudo-classes that read this
+    /// state (:playing is :paused's complement): paused, seeking, the
+    /// networkState, the ready state and "is currently stalled".
+    pub const PseudoClasses = packed struct(u8) {
+        paused: bool,
+        seeking: bool,
+        buffering: bool,
+        stalled: bool,
+        _: u4 = 0,
+    };
+    /// The fields the pseudo-classes read: written only through `set`.
+    pub const PseudoClassInput = enum { network, ready, paused, seeking, stalled };
+
     allocator: std.mem.Allocator,
     current_src: ?[]u8 = null,
     generation: u64 = 0,
+    /// Written only through `set`, as are `ready`, `paused`, `seeking` and
+    /// `stalled` (the PseudoClassInput fields).
     network: Network = .empty,
     ready: Ready = .nothing,
     phase: Phase = .idle,
@@ -60,7 +75,17 @@ pub const LoadState = struct {
     error_code: ?ErrorCode = null,
     paused: bool = true,
     seeking: bool = false,
+    /// HTML 4.8.11.5 "is currently stalled".
     stalled: bool = false,
+    /// The owner hears here, through `set`, every change of a media
+    /// pseudo-class match (`pseudoClasses`), and invalidates style: selectors
+    /// read the state without events (HTML 4.16.3). Blink's model -
+    /// HTMLMediaElement::SetPaused, SetSeeking, SetNetworkState and
+    /// SetReadyState, and each write of sent_stalled_event_ (its "is
+    /// currently stalled"), call PseudoStateChanged, the last two only when
+    /// MatchesBufferingPseudo() moved (third_party/blink/renderer/core/html/
+    /// media/html_media_element.cc, chromium main 2026-11-28).
+    pseudo_classes_changed: ?*const fn (*LoadState) void = null,
     can_autoplay: bool = true,
     show_poster: bool = true,
     delaying_load_event: bool = false,
@@ -97,6 +122,25 @@ pub const LoadState = struct {
         return self.current_src orelse "";
     }
 
+    /// HTML 4.16.3 over this state. :buffering: "paused attribute is false,
+    /// networkState attribute is NETWORK_LOADING, and ready state is
+    /// HAVE_CURRENT_DATA or less". :stalled: matches :buffering "and whose is
+    /// currently stalled is true". :seeking: the seeking attribute.
+    pub fn pseudoClasses(self: *const LoadState) PseudoClasses {
+        const buffering = !self.paused and self.network == .loading and @backingInt(self.ready) <= @backingInt(Ready.current_data);
+        return .{ .paused = self.paused, .seeking = self.seeking, .buffering = buffering, .stalled = buffering and self.stalled };
+    }
+
+    /// The one writer of a PseudoClassInput field: sets it to `value`, and
+    /// tells the owner (`pseudo_classes_changed`) when a match moved.
+    pub fn set(self: *LoadState, comptime field: PseudoClassInput, value: @FieldType(LoadState, @tagName(field))) void {
+        if (@field(self, @tagName(field)) == value) return;
+        const before: u8 = @bitCast(self.pseudoClasses());
+        @field(self, @tagName(field)) = value;
+        const changed = self.pseudo_classes_changed orelse return;
+        if (@as(u8, @bitCast(self.pseudoClasses())) != before) changed(self);
+    }
+
     /// Load algorithm steps 1–10. The owner settles/discards queued tasks and
     /// performs the returned effects without running script between state steps.
     pub fn beginLoad(self: *LoadState) Reset {
@@ -112,12 +156,12 @@ pub const LoadState = struct {
             .queue_ratechange = self.playback_rate != self.default_playback_rate,
         };
         // Step 1; beginSelection below invalidates the previous algorithm.
-        self.stalled = false;
+        self.set(.stalled, false);
         if (nonempty) {
             // Steps 7.5–7.10. The default playback start position is separate.
-            self.ready = .nothing;
-            self.paused = true;
-            self.seeking = false;
+            self.set(.ready, .nothing);
+            self.set(.paused, true);
+            self.set(.seeking, false);
             self.position = 0;
             self.official_position = 0;
             self.timeline_offset = std.math.nan(f64);
@@ -140,7 +184,7 @@ pub const LoadState = struct {
     pub fn beginSelection(self: *LoadState) u64 {
         self.generation +%= 1;
         self.delaying_load_event = false;
-        self.network = .no_source;
+        self.set(.network, .no_source);
         self.show_poster = true;
         self.mode = .none;
         self.phase = .stable_state;
@@ -156,12 +200,12 @@ pub const LoadState = struct {
         self.mode = if (sources.provider_object) .object else if (sources.src_attribute) .attribute else if (sources.source_child) .children else .none;
         if (self.mode == .none) {
             // Step 11: no candidate, no loadstart and no error.
-            self.network = .empty;
+            self.set(.network, .empty);
             self.delaying_load_event = false;
             self.phase = .idle;
         } else {
             // Steps 12–14; the object branch's first step clears currentSrc.
-            self.network = .loading;
+            self.set(.network, .loading);
             self.phase = .selecting;
             if (self.mode == .object) {
                 self.clearCurrentSrc();
@@ -185,7 +229,7 @@ pub const LoadState = struct {
     /// steps (`resumeLazy`). False when this selection is not the current one.
     pub fn deferLazy(self: *LoadState, generation: u64) bool {
         if (generation != self.generation or self.phase != .stable_state) return false;
-        self.network = .idle;
+        self.set(.network, .idle);
         self.delaying_load_event = false;
         self.phase = .lazy_deferred;
         return true;
@@ -244,14 +288,14 @@ pub const LoadState = struct {
         if (self.phase == .waiting) {
             // Steps 24–25, after insertion has resumed the synchronous section.
             if (delay_load) self.delaying_load_event = true;
-            self.network = .loading;
+            self.set(.network, .loading);
         }
         if (has_candidate) {
             self.phase = .selecting;
             return .process;
         }
         // Steps 18–22: keep waiting at the live pointer, possibly forever.
-        self.network = .no_source;
+        self.set(.network, .no_source);
         self.show_poster = true;
         self.phase = .waiting;
         return .wait;
@@ -263,7 +307,7 @@ pub const LoadState = struct {
     pub fn runDedicatedFailure(self: *LoadState, generation: u64) bool {
         if (generation != self.generation or self.phase != .failure_task) return false;
         self.error_code = .source_not_supported;
-        self.network = .no_source;
+        self.set(.network, .no_source);
         self.show_poster = true;
         self.phase = .failed;
         return true;
@@ -288,7 +332,7 @@ pub const LoadState = struct {
     pub fn fatalFailure(self: *LoadState, generation: u64, code: ErrorCode) void {
         if (generation != self.generation) return;
         self.error_code = code;
-        self.network = .idle;
+        self.set(.network, .idle);
         self.phase = .failed;
         self.delaying_load_event = false;
     }
@@ -296,7 +340,7 @@ pub const LoadState = struct {
     /// Resource fetch: suspend fetching, set NETWORK_IDLE and release the delay.
     pub fn suspendFetch(self: *LoadState, generation: u64) void {
         if (generation != self.generation) return;
-        self.network = .idle;
+        self.set(.network, .idle);
         self.delaying_load_event = false;
     }
 
@@ -367,7 +411,7 @@ pub const LoadState = struct {
         var change: ReadyChange = .{};
         if (old == new) return change;
         const was_potentially_playing = self.potentiallyPlaying(loop);
-        self.ready = new;
+        self.set(.ready, new);
         const old_level = @backingInt(old);
         const new_level = @backingInt(new);
         // From HAVE_NOTHING: loadedmetadata (the processing steps reach
@@ -455,7 +499,7 @@ pub const LoadState = struct {
         var steps: Play = .{ .select = self.network == .empty };
         if (self.endedPlayback(loop) and self.playback_rate >= 0) steps.seek_to_start = true;
         if (self.paused) {
-            self.paused = false;
+            self.set(.paused, false);
             steps.time_marches_on = self.show_poster;
             self.show_poster = false;
             steps.play_event = true;
@@ -493,7 +537,7 @@ pub const LoadState = struct {
     /// Null when not eligible.
     pub fn autoplay(self: *LoadState) ?Autoplay {
         if (!self.can_autoplay or !self.paused) return null;
-        self.paused = false;
+        self.set(.paused, false);
         var steps: Autoplay = .{};
         if (self.show_poster) {
             self.show_poster = false;
@@ -507,7 +551,7 @@ pub const LoadState = struct {
     pub fn pause(self: *LoadState) bool {
         self.can_autoplay = false;
         if (self.paused) return false;
-        self.paused = true;
+        self.set(.paused, true);
         // Step 2.4: the official playback position is the current one.
         self.official_position = self.position;
         return true;
@@ -522,7 +566,7 @@ pub const LoadState = struct {
     pub fn beginSeek(self: *LoadState, target: f64) ?u64 {
         if (self.ready == .nothing) return null;
         self.show_poster = false;
-        self.seeking = true;
+        self.set(.seeking, true);
         var position = target;
         if (!std.math.isNan(self.duration) and position > self.duration) position = self.duration;
         if (position < 0) position = 0;
@@ -536,7 +580,7 @@ pub const LoadState = struct {
     /// aborted this one.
     pub fn finishSeek(self: *LoadState, id: u64) bool {
         if (id != self.seek_id or !self.seeking) return false;
-        self.seeking = false;
+        self.set(.seeking, false);
         return true;
     }
 
