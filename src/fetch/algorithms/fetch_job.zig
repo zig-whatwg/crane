@@ -565,6 +565,37 @@ pub const FetchJob = struct {
             new_headers = list;
         }
         errdefer if (new_headers) |list| allocator.free(list);
+        // A new body, or a new header list: Content-Length is measured again
+        // from the body that is sent - HTTP-network-or-cache fetch steps
+        // 8.5-8.9 on the request as the network gets it. Chrome computes it
+        // where it sends the request (net/http/http_network_transaction.cc
+        // BuildRequestHeaders: the upload data stream's size), after DevTools
+        // changed the request: a fetch POST of 'abc' continued with postData
+        // "hello world" reached the server with `Content-Length: 11`, and
+        // requestWillBeSentExtraInfo said 11 (lane netnav2 probe,
+        // 2026-11-28, Chrome 157.0.8103.51). A request with no body keeps
+        // what step 8.7 gave it.
+        if (request.body) |sent| if (overrides.body != null or overrides.headers != null) {
+            const base = new_headers orelse request.headers;
+            var kept: usize = 0;
+            for (base) |h| {
+                if (!std.ascii.eqlIgnoreCase(h.name, "Content-Length")) kept += 1;
+            }
+            const list = try allocator.alloc(NetworkRequest.Header, kept + 1);
+            errdefer allocator.free(list);
+            const value = try std.fmt.allocPrint(allocator, "{d}", .{sent.len});
+            errdefer allocator.free(value);
+            try owned.append(allocator, value);
+            var i: usize = 0;
+            for (base) |h| {
+                if (std.ascii.eqlIgnoreCase(h.name, "Content-Length")) continue;
+                list[i] = h;
+                i += 1;
+            }
+            list[i] = .{ .name = "Content-Length", .value = value };
+            if (new_headers) |old| allocator.free(old);
+            new_headers = list;
+        };
         // Every new string joins the request's owned values.
         const values = try allocator.alloc([]const u8, request.owned_values.len + owned.items.len);
         @memcpy(values[0..request.owned_values.len], request.owned_values);

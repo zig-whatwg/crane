@@ -1347,31 +1347,42 @@ fn basicRealmOfValue(allocator: Allocator, header_value: []const u8) !?[]u8 {
 
 /// HTTP-network-or-cache fetch step 8's headers for httpRequest: those it
 /// appends to the request's header list, gathered for the request sent (each
-/// value owned). curl adds `Host` itself; step 8.5-8.8 appends `Content-Length`
-/// here so both the wire request and DevTools' `requestWillBeSentExtraInfo`
-/// carry it (matching Chrome's network service `BuildRequestHeaders`).
+/// value owned). curl adds `Host` itself. Steps 8.5-8.9 append `Content-Length`
+/// here, so the request sent and DevTools' requestWillBeSentExtraInfo carry
+/// the same one; curl sends a request's own Content-Length instead of adding
+/// its own. (Chrome adds it where it sends the request, from the body it
+/// sends: net/http/http_network_transaction.cc BuildRequestHeaders - shown
+/// in requestWillBeSentExtraInfo, not in requestWillBeSent, lane netnav2's
+/// probe of Chrome 157, 2026-11-28; FetchJob.overrideNetworkRequest measures
+/// a DevTools-changed body again.)
 fn httpRequestHeaders(allocator: Allocator, request: *InternalRequest, added: *std.ArrayListUnmanaged(NetworkRequest.Header)) !void {
     const list = &request.header_list;
-    // 8.5. Let contentLengthValue be null.
-    // 8.6. If httpRequest's body is null and httpRequest's method is `POST`
-    //      or `PUT`, then set contentLengthValue to `0`.
-    // 8.7. If httpRequest's body is not null, then set contentLengthValue to
-    //      httpRequest's body's length, serialized and isomorphic encoded.
-    // 8.8. If contentLengthValue is non-null, then append (`Content-Length`,
-    //      contentLengthValue) to httpRequest's header list.
-    if (!list.contains("Content-Length")) {
-        if (request.body) |b| {
-            const len: usize = switch (b) {
-                .bytes => |bytes| bytes.len,
-                .body => |body_obj| body_obj.length orelse body_obj.getBytes().len,
-            };
-            var len_buf: [24]u8 = undefined;
-            const serialized = std.fmt.bufPrint(&len_buf, "{d}", .{len}) catch unreachable;
-            try addHeader(allocator, added, "Content-Length", serialized);
-        } else if (std.mem.eql(u8, request.method, "POST") or std.mem.eql(u8, request.method, "PUT")) {
-            try addHeader(allocator, added, "Content-Length", "0");
-        }
+    // 8.5. Let contentLength be httpRequest's body's length, if httpRequest's
+    //      body is non-null; otherwise null. (A body made from a
+    //      ReadableStream has a null length.)
+    const content_length: ?u64 = if (request.body) |b| switch (b) {
+        .bytes => |bytes| bytes.len,
+        .body => |body| body.length,
+    } else null;
+    // 8.6. Let contentLengthHeaderValue be null.
+    var content_length_header_value: ?[]const u8 = null;
+    var length_buffer: [20]u8 = undefined;
+    // 8.7. If httpRequest's body is null and httpRequest's method is `POST`
+    //      or `PUT`, then set contentLengthHeaderValue to `0`.
+    if (request.body == null and (std.mem.eql(u8, request.method, "POST") or std.mem.eql(u8, request.method, "PUT"))) {
+        content_length_header_value = "0";
     }
+    // 8.8. If contentLength is non-null, then set contentLengthHeaderValue
+    //      to contentLength, serialized and isomorphic encoded.
+    if (content_length) |length| content_length_header_value = std.fmt.bufPrint(&length_buffer, "{d}", .{length}) catch unreachable;
+    // 8.9. If contentLengthHeaderValue is non-null, then append
+    //      (`Content-Length`, contentLengthHeaderValue) to httpRequest's
+    //      header list. (It is a forbidden request-header, so no author list
+    //      has one; a list that does - the user agent's own - keeps it, and
+    //      the request never carries two.)
+    if (content_length_header_value) |value| if (!list.contains("Content-Length")) {
+        try addHeader(allocator, added, "Content-Length", value);
+    };
     // 8.11. If httpRequest's referrer is a URL, append (`Referer`, it
     //       serialized and isomorphic encoded).
     if (request.referrer == .url) try addHeader(allocator, added, "Referer", request.referrer.url);
