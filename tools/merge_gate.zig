@@ -75,6 +75,16 @@ pub const Exit = enum(u8) { pass = 0, refuse = 1, input = 2 };
 // ---------------------------------------------------------------------------
 // Paths: what a difference between two trees can be.
 
+pub fn isTestHostPath(p: []const u8) bool {
+    _ = p;
+    return false; // TODO(gatefix1): red stub
+}
+
+pub fn hasTestBlock(text: []const u8) bool {
+    _ = text;
+    return false; // TODO(gatefix1): red stub
+}
+
 /// A path no build, test or gate reads: documentation.
 pub fn isDocsPath(p: []const u8) bool {
     if (mem.startsWith(u8, p, "docs/")) return true;
@@ -120,16 +130,44 @@ pub fn globMatch(pattern: []const u8, s: []const u8) bool {
 
 /// Evidence kinds by what a tree difference may hide from them.
 pub const Reach = enum {
-    /// Built products: the release console, the WPT runners, the consoles a
-    /// cost pair times. Test files and docs are not in them.
-    product,
-    /// Test runs and lints: only docs are outside them.
+    /// Built products: the release console and the consoles a cost pair
+    /// times. Test files, docs and the gate data files are not in them.
+    build,
+    /// The WPT runners' runs: an A/B and its bug-finding gate. Test files and
+    /// docs are not in them; the gate data files are read by them.
+    runner,
+    /// The test suites' runs: `zig build test` and test-verify. Only docs are
+    /// outside them, and the gate data files no suite opens.
+    suites,
+    /// The other native gates (test-browser, the wpt-runner build): only docs
+    /// and the gate data files are outside them.
     native,
+};
+
+/// A gate data file: one of the WPT gate's lists.
+pub const GateData = struct {
+    path: []const u8,
+    /// A test suite opens it at run time (build.zig addSuiteRuntimeInputs):
+    /// a change to it can fail `zig build test`.
+    suite_reads: bool,
+};
+
+/// The gate data files. No build compiles them in, so a lane change to one
+/// leaves build evidence (the smoke, a cost pair) and the native builds
+/// standing; the WPT runners and their tools read them, so it voids an A/B
+/// and its bug-finding gate.
+pub const gate_data_files = [_]GateData{
+    .{ .path = "tests/wpt_0_1_worklist.txt", .suite_reads = true },
+    .{ .path = "tools/wpt_build_differences.txt", .suite_reads = true },
+    .{ .path = "tools/wpt_handle_leaks_baseline.txt", .suite_reads = true },
+    .{ .path = "tools/wpt_handle_unsettled.txt", .suite_reads = true },
+    .{ .path = "tools/wpt_gate_exemptions.txt", .suite_reads = false },
+    .{ .path = "tools/wpt_loss_dispositions.txt", .suite_reads = false },
 };
 
 /// Why `path`, which differs between the evidence's tree and the tip, does
 /// or does not leave the evidence standing.
-pub const PathClass = enum { docs, testfile, main_only, lane };
+pub const PathClass = enum { docs, testfile, main_only, gate_data, lane };
 
 pub fn classifyPath(path: []const u8, lane_at_evidence: *const PathSet, lane_at_tip: *const PathSet) PathClass {
     if (isDocsPath(path)) return .docs;
@@ -138,10 +176,12 @@ pub fn classifyPath(path: []const u8, lane_at_evidence: *const PathSet, lane_at_
     return .lane;
 }
 
-pub fn classAllowed(c: PathClass, reach: Reach) bool {
+pub fn classAllowed(c: PathClass, path: []const u8, reach: Reach) bool {
+    _ = path;
     return switch (c) {
         .docs, .main_only => true,
-        .testfile => reach == .product,
+        .testfile => reach == .build or reach == .runner,
+        .gate_data => false, // TODO(gatefix1): red stub
         .lane => false,
     };
 }
@@ -887,6 +927,28 @@ pub fn parseAbLog(arena: Allocator, run: *AbRun, text: []const u8) !void {
     }
 }
 
+/// One entry of the runner's `--verify` tally: its test file and line.
+pub const UnstableEntry = struct { path: []const u8, line: Found };
+
+pub const Unstable = struct {
+    header: ?Found = null,
+    declared: u64 = 0,
+    entries: []const UnstableEntry = &.{},
+};
+
+pub fn parseUnstable(arena: Allocator, text: []const u8, first_line: usize) !Unstable {
+    _ = arena;
+    _ = text;
+    _ = first_line;
+    return .{}; // TODO(gatefix1): red stub
+}
+
+pub fn verifyKeyMatches(entry_path: []const u8, key: []const u8) bool {
+    _ = entry_path;
+    _ = key;
+    return false; // TODO(gatefix1): red stub
+}
+
 // ---------------------------------------------------------------------------
 // perf_bench window.
 
@@ -993,7 +1055,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal" };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify };
 
 pub const Ruling = struct { id: []const u8, kind: RulingKind, key: []const u8, line_no: usize, used: bool = false };
 
@@ -1277,8 +1339,9 @@ pub const Context = struct {
         var main_only: u32 = 0;
         for (diff) |p| {
             const class = classifyPath(p, &lane_e, &c.lane_at_tip);
-            if (!classAllowed(class, reach)) return .{ .problem = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip in {s} ({s})", .{ tree[0..10], p, switch (class) {
+            if (!classAllowed(class, p, reach)) return .{ .problem = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip in {s} ({s})", .{ tree[0..10], p, switch (class) {
                 .testfile => "a test file: it needs its own run",
+                .gate_data => "a gate data file",
                 .lane => "a file the lane changes, changed again after the evidence - by the lane, or by a merge of main that overlaps it",
                 else => unreachable,
             } }), .how = "" };
@@ -1286,7 +1349,7 @@ pub const Context = struct {
                 .docs => docs += 1,
                 .testfile => tests += 1,
                 .main_only => main_only += 1,
-                .lane => unreachable,
+                .gate_data, .lane => unreachable,
             }
         }
         return .{ .problem = null, .how = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip only in {d} docs, {d} test files and {d} files of main's the lane does not touch", .{ tree[0..10], docs, tests, main_only }) };
@@ -1301,7 +1364,11 @@ fn osMatches(want: ?Os, got: ?Os) bool {
 }
 
 fn reachOf(kind: NativeKind) Reach {
-    return if (kind == .smoke) .product else .native;
+    return switch (kind) {
+        .smoke => .build,
+        .test_all, .verify_plain, .verify_tsan => .suites,
+        .test_browser, .wpt_runner => .native,
+    };
 }
 
 fn kindName(kind: NativeKind) []const u8 {
@@ -1412,7 +1479,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             if (!run.hasStep("ab") or !run.hasStep("bug")) break :blk "its steps do not include both ab and bug";
             if (!run.compare.reconciled()) break :blk try std.fmt.allocPrint(arena, "NOT RECONCILED: the block declares {?d} files and {?d} subtests that changed, {s} lists {d} and {d} (a cut log head? give ab-compare.txt)", .{ run.compare.declared_files, run.compare.declared_subs, run.compare_file, run.compare.files.len, run.compare.subs.len });
             if (run.bug.gate == null or run.bug.differences == null or run.bug.build_compare == null) break :blk try std.fmt.allocPrint(arena, "{s} lacks wpt_build_compare's `bug-finding gate:`, `differences:` or `build compare:` line", .{run.bug_file});
-            const st = try ctx.standing(run.compare.tip, .product);
+            const st = try ctx.standing(run.compare.tip, .runner);
             if (st.problem) |p| break :blk p;
             break :blk null;
         };
@@ -1424,7 +1491,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         break;
     }
     if (ab_ok) |run| {
-        const st = try ctx.standing(run.compare.tip, .product);
+        const st = try ctx.standing(run.compare.tip, .runner);
         try report.ok("A/B: {s}, tip {s}", .{ run.file, st.how });
         try report.ok("  {s}:{d}: {s}", .{ run.compare_file, run.compare.header.?.line_no, run.compare.header.?.line });
         try report.ok("  {s}:{d}: {s}", .{ run.file, run.end.?.line_no, run.end.?.line });
@@ -1502,7 +1569,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                 if (run.verdict == null) break :blk "no VERDICT line";
                 if (run.tip.len == 0) break :blk "no WINDOW file naming the tip";
                 if (run.exit) |e| if (e > 1) break :blk try std.fmt.allocPrint(arena, "perf_bench window exited {d}: no verdict", .{e});
-                const st = try ctx.standing(run.tip, .product);
+                const st = try ctx.standing(run.tip, .build);
                 if (st.problem) |p| break :blk p;
                 const base = (try git.resolve(arena, run.base)) orelse break :blk "its base is no commit here";
                 if (!try git.isAncestor(arena, base, opts.main_ref)) break :blk try std.fmt.allocPrint(arena, "its base {s} is not on {s}", .{ run.base, opts.main_ref });
@@ -1750,10 +1817,10 @@ test "a path that differs between the evidence and the tip: which evidence it le
     try testing.expectEqual(PathClass.lane, classifyPath("src/a.zig", &e, &t));
     // Changed by the lane after the evidence was taken.
     try testing.expectEqual(PathClass.lane, classifyPath("src/b.zig", &e, &t));
-    try testing.expect(classAllowed(.testfile, .product));
-    try testing.expect(!classAllowed(.testfile, .native));
-    try testing.expect(classAllowed(.main_only, .native));
-    try testing.expect(!classAllowed(.lane, .product));
+    try testing.expect(classAllowed(.testfile, "tests/dom/x_test.zig", .build));
+    try testing.expect(!classAllowed(.testfile, "tests/dom/x_test.zig", .native));
+    try testing.expect(classAllowed(.main_only, "src/c.zig", .native));
+    try testing.expect(!classAllowed(.lane, "src/a.zig", .build));
 }
 
 const sha_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -2119,7 +2186,7 @@ fn fakeRepo(ar: Allocator, g: *FakeGit) !void {
     }
 }
 
-fn evidenceFor(ar: Allocator, comptime tree: []const u8, extra: []const EvidenceFile) !Evidence {
+fn evidenceFiles(ar: Allocator, comptime tree: []const u8) ![]const EvidenceFile {
     const t = "tree " ++ tree ++ " clean";
     const files = [_]EvidenceFile{
         .{ .path = "smoke.log", .text = remoteLog(t, "macos", "zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line && ./zig-out/bin/repl 'data:text/html,<script>console.log(\"ran\", 6*7)</script>'", "Build Summary: 3/3 steps succeeded\nran 42\n", "0") },
@@ -2132,8 +2199,12 @@ fn evidenceFor(ar: Allocator, comptime tree: []const u8, extra: []const Evidence
         .{ .path = "cost/window.log", .text = "WINDOW END 9:00 PM ET -> /w: exit 0 (within)\n" },
         .{ .path = "cost/cost-tip-vs-base.txt", .text = "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nVERDICT: within the bar\n" },
     };
+    return ar.dupe(EvidenceFile, &files);
+}
+
+fn evidenceFor(ar: Allocator, comptime tree: []const u8, extra: []const EvidenceFile) !Evidence {
     var all: std.ArrayList(EvidenceFile) = .empty;
-    try all.appendSlice(ar, &files);
+    try all.appendSlice(ar, try evidenceFiles(ar, tree));
     try all.appendSlice(ar, extra);
     return readEvidence(ar, all.items);
 }
@@ -2235,4 +2306,185 @@ test "the blob id is git's" {
     var out: [40]u8 = undefined;
     // `printf 'hello\n' | git hash-object --stdin`
     try testing.expectEqualStrings("ce013625030ba8dba906f756967f9e9ca394464a", blobId("hello\n", &out));
+}
+
+// ---------------------------------------------------------------------------
+// Lane gatefix1 (2026-11-29): the merge-gate follow-ups mergegate1's handoff
+// listed.
+
+test "Build Summary counts only at the start of a line: a quoted one, or one inside a test name, is no summary" {
+    try testing.expect(parseBuildSummary("      \"Build Summary: 3/3 steps succeeded\"") == null);
+    try testing.expect(parseBuildSummary("  \"summary\": \"Build Summary: 65/65 steps succeeded\",") == null);
+    try testing.expect(parseBuildSummary("VERIFY PASS a.test.Build Summary: 1/1 steps succeeded: batched 10/10 in one process, alone 5/5") == null);
+    try testing.expect(parseBuildSummary("Build Summary: 3/3 steps succeeded").?.ok());
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const cut = try sections(arena.allocator(), "VERIFY PASS x.test.Build Summary: 1/1 steps succeeded: batched 10/10\nBuild Summary: 60/60 steps succeeded\n", 1);
+    try testing.expectEqual(@as(usize, 1), cut.parts.len);
+    try testing.expectEqual(@as(usize, 2), cut.parts[0].summary.line_no);
+}
+
+test "gate data files: build evidence and the native builds stand; the runners' evidence does not; a suite that opens one needs its own run" {
+    var e: PathSet = .empty;
+    defer e.deinit(testing.allocator);
+    var t: PathSet = .empty;
+    defer t.deinit(testing.allocator);
+    for (gate_data_files) |g| try t.put(testing.allocator, g.path, {});
+    try t.put(testing.allocator, "tools/wpt_subset.py", {});
+    try testing.expectEqual(@as(usize, 6), gate_data_files.len);
+    for (gate_data_files) |g| {
+        try testing.expectEqual(PathClass.gate_data, classifyPath(g.path, &e, &t));
+        try testing.expect(classAllowed(.gate_data, g.path, .build));
+        try testing.expect(classAllowed(.gate_data, g.path, .native));
+        try testing.expect(!classAllowed(.gate_data, g.path, .runner));
+    }
+    // build.zig addSuiteRuntimeInputs: the wpt_runner suites open these four.
+    for ([_][]const u8{ "tests/wpt_0_1_worklist.txt", "tools/wpt_build_differences.txt", "tools/wpt_handle_leaks_baseline.txt", "tools/wpt_handle_unsettled.txt" }) |p|
+        try testing.expect(!classAllowed(.gate_data, p, .suites));
+    for ([_][]const u8{ "tools/wpt_gate_exemptions.txt", "tools/wpt_loss_dispositions.txt" }) |p|
+        try testing.expect(classAllowed(.gate_data, p, .suites));
+    // Not on the list: an ordinary lane file.
+    try testing.expectEqual(PathClass.lane, classifyPath("tools/wpt_subset.py", &e, &t));
+    // Not changed by the lane: main's, as before.
+    try testing.expectEqual(PathClass.main_only, classifyPath("tests/wpt_0_1_worklist.txt", &e, &e));
+    try testing.expect(classAllowed(.testfile, "tests/a_test.zig", .runner));
+    try testing.expect(!classAllowed(.testfile, "tests/a_test.zig", .suites));
+}
+
+test "the check: a lane change to a gate data file after the gates voids the A/B and the suites that read it, not the builds or the cost pair" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00tests/wpt_0_1_worklist.txt\x00");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "tests/wpt_0_1_worklist.txt\x00");
+    const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r, "OK release console smoke on macos", "1 gate data files"));
+    try testing.expect(reportHas(&r, "OK cost pair", "src/dom/a.zig"));
+    try testing.expect(reportHas(&r, "OK zig build test-browser on linux", "1 gate data files"));
+    try testing.expect(reportHas(&r, "OK zig build wpt-runner on macos", "1 gate data files"));
+    try testing.expect(reportHas(&r, "MISSING zig build test on macos", "tests/wpt_0_1_worklist.txt (a gate data file a test suite opens at run time"));
+    try testing.expect(reportHas(&r, "MISSING test-verify (plain) on linux", "a gate data file a test suite opens"));
+    try testing.expect(reportHas(&r, "MISSING A/B", "tests/wpt_0_1_worklist.txt (a gate data file the WPT runners read"));
+
+    // tools/wpt_loss_dispositions.txt: no suite opens it.
+    var g2: FakeGit = .{};
+    try fakeRepo(ar, &g2);
+    try g2.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00tools/wpt_loss_dispositions.txt\x00");
+    try g2.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "tools/wpt_loss_dispositions.txt\x00");
+    const r2 = try check(ar, g2.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r2, "OK zig build test on macos", "1 gate data files"));
+    try testing.expect(reportHas(&r2, "OK test-verify (-Dsanitize-thread) on linux", "1 gate data files"));
+    try testing.expect(reportHas(&r2, "MISSING A/B", "tools/wpt_loss_dispositions.txt (a gate data file the WPT runners read"));
+    try testing.expectEqual(@as(u32, 1), r2.problems);
+}
+
+const unstable_tally =
+    \\953 subtests passed in every run
+    \\verify: UNSTABLE - 3 with a status that differs between the 10 runs:
+    \\  subtest /crane/a-cost.html | 100 starts: 105.625 ms: PASS 1, (not reported) 9
+    \\  subtest /crane/a-cost.html | 100 starts: 107.125 ms: PASS 1, (not reported) 9
+    \\  file /crane/b.html: OK 9, TIMEOUT 1; its subtest counts differ: 3 passed, 0 failed, 0 timed out, 0 not run in 9 runs; 2 passed, 0 failed, 1 timed out, 0 not run in 1 run
+    \\
+    \\Tally: /x/verify/repeat-tally.txt
+    \\
+;
+
+test "the runner's verify tally: the UNSTABLE line, and each entry's test file" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const u = try parseUnstable(arena.allocator(), unstable_tally, 1);
+    try testing.expectEqual(@as(usize, 2), u.header.?.line_no);
+    try testing.expectEqual(@as(u64, 3), u.declared);
+    try testing.expectEqual(@as(usize, 3), u.entries.len);
+    try testing.expectEqualStrings("/crane/a-cost.html", u.entries[0].path);
+    try testing.expectEqualStrings("/crane/b.html", u.entries[2].path);
+    try testing.expectEqual(@as(usize, 5), u.entries[2].line.line_no);
+    // A file context ("path\tcontext" prints as "path | context").
+    const ctx = try parseUnstable(arena.allocator(), "verify: UNSTABLE - 1 with a status that differs between the 10 runs:\n  file /crane/c.any.js | worker: OK 9, (not reported) 1\n", 1);
+    try testing.expectEqualStrings("/crane/c.any.js", ctx.entries[0].path);
+    // A stable run has no block.
+    try testing.expect((try parseUnstable(arena.allocator(), "verify: STABLE over 10 runs (every file...)\n", 1)).header == null);
+    // A ruling key names the file in any of the forms lanes write.
+    try testing.expect(verifyKeyMatches("/crane/a-cost.html", "tests/wpt/crane/a-cost.html"));
+    try testing.expect(verifyKeyMatches("/crane/a-cost.html", "crane/a-cost.html"));
+    try testing.expect(verifyKeyMatches("/crane/a-cost.html", "/crane/a-cost.html"));
+    try testing.expect(!verifyKeyMatches("/crane/a-cost.html", "/crane/a-cost.htm"));
+    try testing.expect(!verifyKeyMatches("/crane/a-cost.html", "*"));
+}
+
+fn unstableEvidence(ar: Allocator, comptime tree: []const u8, rulings: []const u8, with_tally: bool) !Evidence {
+    var extra: std.ArrayList(EvidenceFile) = .empty;
+    try extra.append(ar, .{ .path = "rulings.txt", .text = rulings });
+    try extra.append(ar, .{ .path = "ab2/ab.log", .text = "A/B START 2:56 PM ET 2026-11-28: 3 files; steps ab bug rerun verify; out /x\n-- verify END 3:30 PM ET rc=1 over 2 files: NOT STABLE (its log has the unstable entries)\nA/B END 3:31 PM ET 2026-11-28 -> /x: exit 1 (findings)\n" });
+    try extra.append(ar, .{ .path = "ab2/ab-compare.txt", .text = "==== THE A/B 3:14 PM ET: base 1111111111 against tip " ++ tree[0..10] ++ "\n" ++ ab_compare_text["==== THE A/B 3:14 PM ET: base 2894bf80f against tip 178b7dfaa\n".len..] });
+    try extra.append(ar, .{ .path = "ab2/bug-compare.txt", .text = bug_text });
+    if (with_tally) try extra.append(ar, .{ .path = "ab2/verify.log", .text = unstable_tally });
+    // The fixture's other gates, without its stable A/B.
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    const base = try evidenceFiles(ar, tree);
+    for (base) |f| if (!mem.startsWith(u8, f.path, "ab/")) try all.append(ar, f);
+    try all.appendSlice(ar, extra.items);
+    return readEvidence(ar, all.items);
+}
+
+test "the check: an unstable WPT verify passes only with a `verify` ruling for every unstable entry's file, and says which entries each ruling covered" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const held = held_text ++ "- 3:02 PM ET main: [ruling lane1-6] verify: a-cost.html renames its subtests each run\n";
+    // A ruling for a-cost.html only: b.html's entry still refuses.
+    const one = try unstableEvidence(ar, sha_a, rulings_text ++ "lane1-6\tverify\ttests/wpt/crane/a-cost.html\n", true);
+    const r1 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, one, held, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r1, "OK ruling lane1-6 (verify tests/wpt/crane/a-cost.html)", "covers 2 of the 3 unstable entries"));
+    try testing.expect(reportHas(&r1, "OK   covered by lane1-6", "ab2/verify.log:3: subtest /crane/a-cost.html | 100 starts: 105.625 ms"));
+    try testing.expect(reportHas(&r1, "OK   covered by lane1-6", "ab2/verify.log:4:"));
+    try testing.expect(reportHas(&r1, "REFUSED WPT verify unstable entry without a `verify` ruling", "ab2/verify.log:5: file /crane/b.html"));
+    try testing.expectEqual(@as(u32, 1), r1.problems);
+    // Both files ruled: it passes.
+    const held2 = held ++ "- 3:03 PM ET main: [ruling lane1-7] verify: b.html times out once in ten\n";
+    const both = try unstableEvidence(ar, sha_a, rulings_text ++ "lane1-6\tverify\ttests/wpt/crane/a-cost.html\nlane1-7\tverify\t/crane/b.html\n", true);
+    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, both, held2, "src/dom/**\twhy\n");
+    for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    // A ruling held-files does not carry: refused once, its entries not again.
+    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, both, held, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r3, "REFUSED ruling lane1-7", "no `[ruling lane1-7]` line"));
+    try testing.expectEqual(@as(u32, 1), r3.problems);
+    // No tally in the evidence: the entries cannot be read, so it refuses.
+    const blind = try unstableEvidence(ar, sha_a, rulings_text ++ "lane1-6\tverify\ttests/wpt/crane/a-cost.html\nlane1-7\tverify\t/crane/b.html\n", false);
+    const r4 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, blind, held2, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r4, "REFUSED WPT verify not STABLE", "no tally of its unstable entries"));
+}
+
+test "verify coverage: a changed tools/*.zig or tests/wpt_runner/*.zig with test blocks must be verified; one without is not" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    try testing.expect(hasTestBlock("const x = 1;\ntest \"one\" {\n}\n"));
+    try testing.expect(hasTestBlock("test {\n    _ = x;\n}\n"));
+    try testing.expect(!hasTestBlock("const s =\n    \\\\test \"not one\"\n;\n// test \"nor this\"\n"));
+    try testing.expect(isTestHostPath("tools/merge_gate.zig"));
+    try testing.expect(isTestHostPath("tests/wpt_runner/ab.zig"));
+    try testing.expect(!isTestHostPath("tools/sub/x.zig"));
+    try testing.expect(!isTestHostPath("tools/wpt_subset.py"));
+    try testing.expect(!isTestHostPath("src/dom/node.zig"));
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const lane = "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00tools/x.zig\x00tools/y.zig\x00tests/wpt_runner/z.zig\x00";
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, lane);
+    try g.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ sha_b, lane);
+    try g.put(ar, "show " ++ sha_b ++ ":tools/x.zig", "pub fn main() void {}\ntest \"x\" {}\n");
+    try g.put(ar, "show " ++ sha_b ++ ":tools/y.zig", "pub fn main() void {}\n");
+    try g.put(ar, "show " ++ sha_b ++ ":tests/wpt_runner/z.zig", "test \"z\" {}\n");
+    const ev = try evidenceFor(ar, sha_b, &.{.{ .path = "rulings.txt", .text = rulings_text }});
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r, "MISSING test-verify (plain) on macos", "does not name tools/x.zig"));
+    try testing.expect(!reportHas(&r, "MISSING", "tools/y.zig"));
+    try testing.expect(reportHas(&r, "NOTE verify needs", "tools/x.zig"));
+    try testing.expect(reportHas(&r, "NOTE verify needs", "tests/wpt_runner/z.zig"));
 }
