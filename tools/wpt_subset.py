@@ -550,7 +550,9 @@ INCLUDE = [
     # Firefox / Safari): prefers-color-scheme 18/18/18, prefers-contrast 26/26/26,
     # prefers-reduced-motion 16/16/16, forced-colors 16/16/16, dynamic-range 18/21/18 of 23,
     # prefers-reduced-transparency (Chrome alone ships it) 17/13/13 of 17, inverted-colors (Safari
-    # alone) 11/11/15 of 15. Not prefers-reduced-data.html: no browser ships it (13/17 in all three).
+    # alone) 11/11/15 of 15. Not prefers-reduced-data.html: no browser ships it (13/17 in all three),
+    # so it stays out by the scope line (the user's ruling icon2-7, 2026-11-29); the feature itself is
+    # implemented by the user's ruling icon2-5 and pinned by src/css/media_queries.zig's tests.
     ('css/mediaqueries/prefers-color-scheme.html', 'MQ5 12.5 prefers-color-scheme through matchMedia (lane icon2)'),
     ('css/mediaqueries/prefers-contrast.html', 'MQ5 12.3 prefers-contrast through matchMedia (lane icon2)'),
     ('css/mediaqueries/prefers-reduced-motion.html', 'MQ5 12.1 prefers-reduced-motion through matchMedia (lane icon2)'),

@@ -275,7 +275,7 @@ const png_bytes =
 // ---------------------------------------------------------------------------
 // The golden-rule-2 expectations, each decided here, once, with its ruling
 // (the user's, relayed by main, 2026-11-29), as in src/html/icon_loading.zig's
-// block; the one marked PENDING USER RULING still waits on the user.
+// block (the user's rulings icon2-2 to icon2-6).
 // ---------------------------------------------------------------------------
 
 /// The user's ruling icon2-2 (icon fetches' resource timing): an entry for
@@ -301,7 +301,8 @@ const default_favicon_csp_reports = true;
 /// icons for one (DocumentLoader::startIconLoading returns for about: URLs).
 const about_blank_fetches_icons = true;
 
-/// PENDING USER RULING (icon2 A8: which links are candidates). Chrome
+/// The user's ruling icon2-6 (which links are candidates: the head's direct
+/// link children, as Chrome and Safari). Chrome
 /// (Document::IconURLs) and WebKit (LinkIconCollector::iconsOfTypes) take only
 /// the <link> children of the document's head; Gecko any link of the
 /// document (LinkHandlerChild's DOMLinkAdded).
@@ -878,7 +879,7 @@ test "only the head's link children are icon candidates; a link elsewhere neithe
             defer browser.deinit();
             var url_buf: [128]u8 = undefined;
 
-            // PENDING USER RULING icon2 A8 (above): Chrome and WebKit read the
+            // The user's ruling icon2-6 (above): Chrome and WebKit read the
             // head's children only, so a body link is no icon at all and the
             // default /favicon.ico is fetched; Gecko would fetch the body link.
             try browser.navigate(try server.url(&url_buf, "/body-link.html"), .window);

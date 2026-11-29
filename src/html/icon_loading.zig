@@ -32,7 +32,7 @@
 //!   type "Other", initiator "other", after Page.loadEventFired (Chrome 158).
 //!
 //! The golden-rule-2 choices are constants in one block below, each with its
-//! ruling (icon2-2, -3, -4) or marked "PENDING USER RULING" (A8).
+//! ruling (the user's icon2-2, -3, -4 and -6).
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -55,9 +55,8 @@ const max_parsed_sizes = 16;
 
 // ---------------------------------------------------------------------------
 // The golden-rule-2 choices, each decided here, once, with its ruling (lane
-// icon2; the user's rulings relayed by main, 2026-11-29). The one still
-// marked PENDING USER RULING waits on the user (main's ruling icon2-1:
-// implemented as the lane recommends until then).
+// icon2; the user's rulings icon2-2 to icon2-6, relayed by main,
+// 2026-11-29).
 // tests/html/icon1_icon_fetch_test.zig states the same expectations at its top.
 // ---------------------------------------------------------------------------
 
@@ -86,8 +85,9 @@ const default_favicon_csp_reports = true;
 /// (DocumentLoader::startIconLoading returns for an about: URL).
 const about_blank_loads_icons = true;
 
-/// PENDING USER RULING (icon2 A8): only the <link> children of the document's
-/// head element are icon candidates (Blink Document::IconURLs walks
+/// The user's ruling icon2-6: only the <link> elements that are direct
+/// children of the document's head element are icon candidates, as Chrome
+/// and Safari do (Blink Document::IconURLs walks
 /// head()'s HTMLLinkElement children; WebKit LinkIconCollector::iconsOfTypes
 /// childrenOfType<HTMLLinkElement>(*head)); in a document whose root is an
 /// SVG svg element, every link in it (Blink: Traversal::FirstWithin from the
@@ -526,7 +526,7 @@ fn refreshIcons(load: *IconLoad, allow_default_fallback: bool) void {
 /// whether any of them declares an icon (the "icon" keyword and a non-empty
 /// `href`), which suppresses the default `/favicon.ico`. The candidates are
 /// the head element's link children, or, in a document whose root is an SVG
-/// svg element, every link under it (PENDING USER RULING icon2 A8,
+/// svg element, every link under it (the user's ruling icon2-6,
 /// `only_head_children`); every link of the document in tree order without
 /// that rule.
 fn collectLinkCandidates(document: *runtime.Instance, load: *IconLoad) bool {
