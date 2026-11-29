@@ -787,13 +787,19 @@ const BlobStream = struct {
         }
 
         // File-backed Blob: read one chunk lazily (and probe 0-byte files).
+        // A chunk that cannot be read errors the stream with "a failure
+        // reason" (get stream step 3.1.2.1) - a TypeError, as Chrome 157
+        // ("network error") and Firefox 159 ("Error in input stream") error
+        // it, where Safari 27.2 errors it with the NotFoundError /
+        // NotReadableError DOMException (lane blobsrc2's probe, chat.local
+        // 2026-11-29 2:33 PM UTC; the user's ruling blobsrc2-10). text(),
+        // bytes() and arrayBuffer() keep the DOMException (ReadTask): the
+        // Chrome + Safari majority.
         const chunk = blob_data.readRange(self.allocator, self.position, chunk_size) catch |err| {
             self.done = true;
             engine.forgetTracedChild(controller, js.slot.source);
             if (err == error.OutOfMemory) return error.OutOfMemory;
-            const dom_err = engine.createDOMException(realm.ctx, readErrorName(err), readErrorMessage(err)) catch return error.V8Failure;
-            defer dom_err.release();
-            const reason = realm.fromRuntime(dom_err.value) catch return error.V8Failure;
+            const reason = realm.typeError(readErrorMessage(err)) catch return error.V8Failure;
             defer js.dispose(reason);
             srd.byteControllerError(realm, controller, reason);
             return realm.promiseResolvedWithUndefined();
