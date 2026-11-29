@@ -394,6 +394,15 @@ fn readErrorMessage(err: file.FileReadError) []const u8 {
     };
 }
 
+/// The associated Document of `realm`'s global, when that is a Window: the
+/// document of a global task given it (HTML 8.1.7.1). Null for a worker's.
+fn blobDocumentOf(realm: runtime.Context) ?*runtime.Instance {
+    const record = realm.getRealm() orelse return null;
+    const global: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return null));
+    if (global.stateAs(interfaces.Window.State) == null) return null;
+    return interfaces.Window.get_document(global) catch null;
+}
+
 /// What text(), bytes() and arrayBuffer() make of the bytes "read all
 /// bytes" gives (each method's step 4, "transforming promise").
 const ReadAs = enum { text, bytes, array_buffer };
@@ -420,10 +429,12 @@ fn readAllBytes(instance: *runtime.Instance, as: ReadAs) anyerror!runtime.JSValu
     errdefer engine.releasePromiseCapability(&capability);
     const promise = try engine.retainValue(realm, capability.promise);
     errdefer promise.release();
-    const task = try realm.allocator.create(ReadTask);
+    // The blob's realm's allocator: the task ends in that realm's task.
+    const task = try instance.ctx.allocator.create(ReadTask);
     task.* = .{
-        .allocator = realm.allocator,
+        .allocator = instance.ctx.allocator,
         .realm = realm,
+        .blob_realm = instance.ctx,
         .capability = capability,
         .blob_data = internal.blob_data.retain(),
         .as = as,
@@ -436,23 +447,36 @@ fn readAllBytes(instance: *runtime.Instance, as: ReadAs) anyerror!runtime.JSValu
 /// the promise to settle, from the call to its task's end.
 const ReadTask = struct {
     allocator: std.mem.Allocator,
+    /// The current realm of the call: the promise's.
     realm: runtime.Context,
+    /// The blob's relevant realm: get stream's tasks are global tasks given
+    /// its global object, run there; the stream's chunks, and the value
+    /// made of them, are its.
+    blob_realm: runtime.Context,
     capability: engine.PromiseCapability,
     blob_data: *file.BlobData,
     as: ReadAs,
 
     fn enqueue(self: *ReadTask) void {
         // A realm with no event loop (an engine-less test's) reads now.
-        const loop = self.realm.getOptionalEventLoop() orelse return run(self);
-        // The realm's Window, so the task is its document's: dropped with
-        // it, and timed as its task (Long Animation Frames).
-        const window = windowOf(self.realm);
+        const loop = self.blob_realm.getOptionalEventLoop() orelse return run(self);
+        // Get stream step 3.1.2: "queue a global task on the file reading
+        // task source given blob's relevant global object" - the one task
+        // here stands for every chunk's, and for the stream's close, after
+        // which read all bytes' promise jobs resolve (the reader's reads).
+        // A global task's document is that global's associated Document
+        // (HTML 8.1.7.1), so the read is the blob's document's task: a
+        // removed frame's text() called on the page's blob still reads, as
+        // in Chrome, Firefox and Safari (FileAPI/Blob-methods-from-
+        // detached-frame.html, 5/5 in each at wpt.fyi 67903cd58b) - the
+        // current realm, the frame's, only owns the promise.
+        const document = blobDocumentOf(self.blob_realm);
         loop.queueTask(.{
             .callback = run,
             .context = self,
             .drop = drop,
-            .document = window,
-            .document_generation = if (window) |w| runtime.SlabAllocator.generationOf(w) else 0,
+            .document = if (document) |d| @ptrCast(d) else null,
+            .document_generation = if (document) |d| runtime.SlabAllocator.generationOf(d) else 0,
             .source = .file_reading,
         });
     }
@@ -460,8 +484,13 @@ const ReadTask = struct {
     fn run(data: ?*anyopaque) void {
         const self: *ReadTask = @ptrCast(@alignCast(data.?));
         defer self.finish();
-        if (!self.realm.hasEngine()) return;
-        engine.runTaskInRealm(self.realm, steps, self) catch {};
+        // The global task runs in the blob's relevant realm (get stream
+        // step 3.1.2): the stream's chunks are its, and so is the value made
+        // of them. The promise, the current realm's, is settled from here -
+        // also when that realm's document is no longer fully active (a
+        // removed frame's method called on the page's blob).
+        if (!self.blob_realm.hasEngine()) return;
+        engine.runTaskInRealm(self.blob_realm, steps, self) catch {};
     }
 
     fn drop(data: ?*anyopaque) void {
@@ -471,7 +500,7 @@ const ReadTask = struct {
 
     fn steps(data: ?*anyopaque) void {
         const self: *ReadTask = @ptrCast(@alignCast(data.?));
-        const realm = self.realm;
+        const realm = self.blob_realm;
         var materialized = self.blob_data.readBytes(realm.allocator) catch |err| {
             // A read error: the promise is rejected with the error's
             // DOMException (FileAPI "read operation" failure reasons).
@@ -516,14 +545,6 @@ fn transform(realm: runtime.Context, as: ReadAs, bytes: []const u8) !engine.Owne
         // argument.
         .array_buffer => return engine.createArrayBuffer(realm, bytes),
     }
-}
-
-/// The Window `realm`'s global is, or null.
-fn windowOf(realm: runtime.Context) ?*runtime.Instance {
-    const record = realm.getRealm() orelse return null;
-    const global: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return null));
-    if (global.stateAs(interfaces.Window.State) == null) return null;
-    return global;
 }
 
 /// Operation: text
