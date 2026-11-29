@@ -1,7 +1,8 @@
 //! Allocator hardening follow-up tests (lane hard-fix1):
 //! - Item 3 (§4.4): Never commit the `0xDDDDDDDD` poison super page in the cage.
-//! - Item 4 (§3.1, §4.1, §7 B.2): Comptime-typed `heap.create`/`destroy`/`alloc`/`free`
-//!   and `allocAligned`/`freeAligned` routing.
+//! - Item 4 (§3.1, §4.1, §7 B.2): Comptime-typed `allocAligned`/`freeAligned`
+//!   routing (the rest of the typed family had no caller and went: audit
+//!   report-B M5, lane hardfix2).
 //! - Item 6 (§5.1, §7 A.1): Per-class stats (`classStats`) and exact
 //!   `free_bytes_in_active_spans` accounting.
 //! - Item 7 (§4.4): N11/H3 preparation — `node_stamp_skip_bytes` fill/verify and
@@ -94,7 +95,7 @@ test "item 3: openSpan and allocHuge never commit or allocate inside the 0xDDDDD
 }
 
 // ============================================================================
-// Item 4 (§3.1, §4.1, §7 B.2): Comptime-typed heap.create / heap.alloc routing
+// Item 4 (§3.1, §4.1, §7 B.2): Comptime-typed heap.allocAligned routing
 // ============================================================================
 
 test "item 4: containsPointer and partitionForType classify scalar and pointer-bearing types at comptime" {
@@ -133,11 +134,8 @@ test "item 4: containsPointer and partitionForType classify scalar and pointer-b
     try testing.expectEqual(heap.PartitionId.objects, heap.partitionForType(WithPtr));
 }
 
-test "item 4: heap.create/destroy/alloc/free route pointer types to .objects and bytes/scalars to .bytes" {
+test "item 4: heap.allocAligned/freeAligned put a pointer-free buffer that asks for a pointer's alignment in .bytes, from every source" {
     if (Heap.profile != .full) return error.SkipZigTest;
-
-    const ScalarRecord = struct { a: u64, b: u64 };
-    const PtrRecord = struct { a: u64, ptr: ?*u8 };
 
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
@@ -147,61 +145,33 @@ test "item 4: heap.create/destroy/alloc/free route pointer types to .objects and
     const agent_alloc = cache.allocator();
     const shared_alloc = heap.general.allocatorOf(eng);
 
-    // 1. Via *Engine directly
+    // By alignment alone (the general allocator's routing) a 16-byte-aligned
+    // byte buffer would be an objects block: the typed form keeps it in bytes.
     {
-        const p_obj = try heap.create(eng, PtrRecord);
-        defer heap.destroy(eng, p_obj);
-        try testing.expectEqual(heap.PartitionId.objects, eng.partitionOf(p_obj).?);
-
-        const p_scalar = try heap.create(eng, ScalarRecord);
-        defer heap.destroy(eng, p_scalar);
-        // Even though @alignOf(ScalarRecord) == 8, comptime typed routing puts pointer-free scalars in .bytes!
-        try testing.expectEqual(heap.PartitionId.bytes, eng.partitionOf(p_scalar).?);
-
-        const s_bytes = try heap.alloc(eng, u8, 64);
-        defer heap.free(eng, s_bytes);
-        try testing.expectEqual(heap.PartitionId.bytes, eng.partitionOf(s_bytes.ptr).?);
-
         const s_aligned = try heap.allocAligned(eng, u8, .@"16", 64);
         defer heap.freeAligned(eng, s_aligned, .@"16");
         try testing.expectEqual(heap.PartitionId.bytes, eng.partitionOf(s_aligned.ptr).?);
         try testing.expectEqual(@as(usize, 0), @intFromPtr(s_aligned.ptr) % 16);
     }
-
-    // 2. Via *AgentCache and std.mem.Allocator (both agent and shared)
-    {
-        const p_obj = try runtime.heapCreate(agent_alloc, PtrRecord);
-        defer runtime.heapDestroy(agent_alloc, p_obj);
-        try testing.expectEqual(heap.PartitionId.objects, eng.partitionOf(p_obj).?);
-
-        const s_obj = try runtime.heapAlloc(cache, PtrRecord, 4);
-        defer runtime.heapFree(cache, s_obj);
-        try testing.expectEqual(heap.PartitionId.objects, eng.partitionOf(s_obj.ptr).?);
-
-        const s_bytes = try runtime.heapAllocAligned(agent_alloc, u8, .@"16", 128);
-        defer runtime.heapFreeAligned(agent_alloc, s_bytes, .@"16");
+    inline for (.{ "agent", "shared" }) |which| {
+        const a = if (comptime std.mem.eql(u8, which, "agent")) agent_alloc else shared_alloc;
+        const s_bytes = try heap.allocAligned(a, u8, .@"16", 128);
+        defer heap.freeAligned(a, s_bytes, .@"16");
         try testing.expectEqual(heap.PartitionId.bytes, eng.partitionOf(s_bytes.ptr).?);
         try testing.expectEqual(@as(usize, 0), @intFromPtr(s_bytes.ptr) % 16);
-
-        const s_shared = try heap.alloc(shared_alloc, u64, 8);
-        defer heap.free(shared_alloc, s_shared);
-        try testing.expectEqual(heap.PartitionId.bytes, eng.partitionOf(s_shared.ptr).?);
     }
-
-    // 3. Fallback host std.mem.Allocator (testing.allocator) + empty/ZST edge cases
     {
-        const p = try heap.create(testing.allocator, PtrRecord);
-        defer heap.destroy(testing.allocator, p);
-        p.* = .{ .a = 7, .ptr = null };
-
+        const s_cache = try heap.allocAligned(cache, u64, .@"16", 8);
+        defer heap.freeAligned(cache, s_cache, .@"16");
+        try testing.expectEqual(heap.PartitionId.bytes, eng.partitionOf(s_cache.ptr).?);
+    }
+    // A host allocator (no Browser heap): the plain aligned allocation.
+    {
         const buf = try heap.allocAligned(testing.allocator, u8, .@"16", 32);
         defer heap.freeAligned(testing.allocator, buf, .@"16");
         try testing.expectEqual(@as(usize, 0), @intFromPtr(buf.ptr) % 16);
-
-        const empty = try heap.alloc(agent_alloc, u8, 0);
-        heap.free(agent_alloc, empty);
-        const z = try heap.create(agent_alloc, void);
-        heap.destroy(agent_alloc, z);
+        const empty = try heap.allocAligned(agent_alloc, u8, .@"16", 0);
+        heap.freeAligned(agent_alloc, empty, .@"16");
     }
 }
 

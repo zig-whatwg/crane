@@ -813,45 +813,6 @@ pub const AgentCache = struct {
         return general.agentAllocator(self);
     }
 
-    /// Comptime-routed single-object allocation through this agent's cache
-    /// (allocator-hardening design §3.1, §4.1, §7 B.2): pointer-bearing `T`
-    /// goes to `.objects`, pointer-free `T` goes to `.bytes`.
-    pub fn create(self: *AgentCache, comptime T: type) Error!*T {
-        const pid = comptime partitionForType(T);
-        if (@sizeOf(T) == 0) return zeroSizedPtr(T);
-        const align_val = comptime std.mem.Alignment.of(T);
-        const thread = platform.currentThreadToken();
-        const raw = if (self.owner.load(.monotonic) == thread)
-            try self.engine.cacheAlloc(self, pid, @sizeOf(T), align_val, @returnAddress())
-        else
-            try self.engine.allocGeneral(pid, @sizeOf(T), @alignOf(T), @returnAddress());
-        return @ptrCast(@alignCast(raw));
-    }
-
-    /// Comptime-routed single-object destruction through this agent's cache.
-    pub fn destroy(self: *AgentCache, ptr: anytype) void {
-        const info = @typeInfo(@TypeOf(ptr));
-        if (info != .pointer or info.pointer.size != .one)
-            @compileError("heap.destroy expects a single-item pointer");
-        const T = info.pointer.child;
-        const pid = comptime partitionForType(T);
-        if (@sizeOf(T) == 0) return;
-        const align_bytes = comptime ptrAlignment(@TypeOf(ptr));
-        const align_val = comptime std.mem.Alignment.fromByteUnits(align_bytes);
-        const raw: [*]u8 = @ptrCast(@constCast(ptr));
-        const thread = platform.currentThreadToken();
-        if (self.owner.load(.monotonic) == thread) {
-            self.engine.cacheFree(self, pid, raw, @sizeOf(T), align_val, thread);
-        } else {
-            self.engine.freeGeneral(raw, @sizeOf(T), align_bytes);
-        }
-    }
-
-    /// Comptime-routed slice allocation through this agent's cache.
-    pub fn alloc(self: *AgentCache, comptime T: type, n: usize) Error![]T {
-        return self.allocAligned(T, .of(T), n);
-    }
-
     /// Comptime-routed aligned slice allocation through this agent's cache:
     /// even when `alignment >= @alignOf(usize)`, a pointer-free `T` (such as
     /// 16-byte-aligned raw `u8` buffers) still routes to `.bytes`.
@@ -870,15 +831,6 @@ pub const AgentCache = struct {
             try self.engine.allocGeneral(pid, total, alignment.toByteUnits(), @returnAddress());
         const typed: [*]align(alignment.toByteUnits()) T = @ptrCast(@alignCast(raw));
         return typed[0..n];
-    }
-
-    /// Comptime-routed slice free through this agent's cache.
-    pub fn free(self: *AgentCache, memory: anytype) void {
-        const info = @typeInfo(@TypeOf(memory));
-        if (info != .pointer or info.pointer.size != .slice)
-            @compileError("heap.free expects a slice");
-        const align_val = comptime std.mem.Alignment.fromByteUnits(ptrAlignment(@TypeOf(memory)));
-        self.freeAligned(memory, align_val);
     }
 
     /// Comptime-routed aligned slice free through this agent's cache.
@@ -4121,32 +4073,6 @@ pub const Engine = struct {
         self.config = config;
     }
 
-    /// Comptime-routed single-object allocation on the shared general path
-    /// (allocator-hardening design §3.1, §4.1, §7 B.2).
-    pub fn createTyped(self: *Engine, comptime T: type) Error!*T {
-        const pid = comptime partitionForType(T);
-        if (@sizeOf(T) == 0) return zeroSizedPtr(T);
-        const raw = try self.allocGeneral(pid, @sizeOf(T), @alignOf(T), @returnAddress());
-        return @ptrCast(@alignCast(raw));
-    }
-
-    /// Comptime-routed single-object destruction on the shared general path.
-    pub fn destroyTyped(self: *Engine, ptr: anytype) void {
-        const info = @typeInfo(@TypeOf(ptr));
-        if (info != .pointer or info.pointer.size != .one)
-            @compileError("heap.destroy expects a single-item pointer");
-        const T = info.pointer.child;
-        _ = comptime partitionForType(T);
-        if (@sizeOf(T) == 0) return;
-        const raw: [*]u8 = @ptrCast(@constCast(ptr));
-        self.freeGeneral(raw, @sizeOf(T), comptime ptrAlignment(@TypeOf(ptr)));
-    }
-
-    /// Comptime-routed slice allocation on the shared general path.
-    pub fn allocTyped(self: *Engine, comptime T: type, n: usize) Error![]T {
-        return self.allocAlignedTyped(T, .of(T), n);
-    }
-
     /// Comptime-routed aligned slice allocation on the shared general path.
     pub fn allocAlignedTyped(self: *Engine, comptime T: type, comptime alignment: std.mem.Alignment, n: usize) Error![]align(alignment.toByteUnits()) T {
         comptime {
@@ -4159,15 +4085,6 @@ pub const Engine = struct {
         const raw = try self.allocGeneral(pid, total, alignment.toByteUnits(), @returnAddress());
         const typed: [*]align(alignment.toByteUnits()) T = @ptrCast(@alignCast(raw));
         return typed[0..n];
-    }
-
-    /// Comptime-routed slice free on the shared general path.
-    pub fn freeTyped(self: *Engine, memory: anytype) void {
-        const info = @typeInfo(@TypeOf(memory));
-        if (info != .pointer or info.pointer.size != .slice)
-            @compileError("heap.free expects a slice");
-        const align_val = comptime std.mem.Alignment.fromByteUnits(ptrAlignment(@TypeOf(memory)));
-        self.freeAlignedTyped(memory, align_val);
     }
 
     /// Comptime-routed aligned slice free on the shared general path.
@@ -4186,6 +4103,15 @@ pub const Engine = struct {
 // ============================================================================
 // Comptime-typed routing entry points (design §3.1, §4.1, §7 B.2)
 // ============================================================================
+//
+// The general allocator routes every `std.mem.Allocator` call by its
+// alignment (design 7 B.2: "routing with no change at 5,000 call sites"), so
+// the typed form is needed only where alignment gets it wrong: a pointer-free
+// buffer that asks for a pointer's alignment or more, which alignment would
+// put in `.objects`. `allocAligned` / `freeAligned` are that form - the
+// remedy lint-objects-bytes names (tools/lint_objects_bytes.zig). The rest of
+// the typed family (create, destroy, alloc, free) had no caller and went
+// (audit report-B M5, [ruling hardfix2-1]).
 
 /// Whether `T` contains any runtime pointer field (recursively across structs,
 /// unions, optionals, error unions, arrays, and vectors).
@@ -4225,56 +4151,6 @@ pub fn partitionForType(comptime T: type) PartitionId {
     return .bytes;
 }
 
-fn ptrAlignment(comptime Ptr: type) usize {
-    const info = @typeInfo(Ptr).pointer;
-    return info.attrs.@"align" orelse @alignOf(info.child);
-}
-
-inline fn zeroSizedPtr(comptime T: type) *T {
-    return @ptrFromInt(std.mem.alignBackward(usize, std.math.maxInt(usize), @alignOf(T)));
-}
-
-/// Allocate one `T` from `source` (`*Engine`, `*AgentCache`, or
-/// `std.mem.Allocator`), routing pointer-bearing `T` to `.objects` and
-/// pointer-free `T` to `.bytes` at comptime (falls back to `source.create(T)`
-/// when `source` is a host/test `std.mem.Allocator`).
-pub fn create(source: anytype, comptime T: type) Error!*T {
-    _ = comptime partitionForType(T);
-    const S = @TypeOf(source);
-    if (S == *Engine) return source.createTyped(T);
-    if (S == *AgentCache) return source.create(T);
-    if (S == std.mem.Allocator) {
-        if (general.agentCacheOf(source)) |cache| return cache.create(T);
-        if (general.engineOf(source)) |eng| return eng.createTyped(T);
-        return source.create(T);
-    }
-    @compileError("heap.create expects *heap.Engine, *heap.AgentCache, or std.mem.Allocator");
-}
-
-/// Free one pointer allocated by `heap.create`.
-pub fn destroy(source: anytype, ptr: anytype) void {
-    const info = @typeInfo(@TypeOf(ptr));
-    if (info != .pointer or info.pointer.size != .one)
-        @compileError("heap.destroy expects a single-item pointer");
-    _ = comptime partitionForType(info.pointer.child);
-    const S = @TypeOf(source);
-    if (S == *Engine) return source.destroyTyped(ptr);
-    if (S == *AgentCache) return source.destroy(ptr);
-    if (S == std.mem.Allocator) {
-        if (general.agentCacheOf(source)) |cache| return cache.destroy(ptr);
-        if (general.engineOf(source)) |eng| return eng.destroyTyped(ptr);
-        return source.destroy(ptr);
-    }
-    @compileError("heap.destroy expects *heap.Engine, *heap.AgentCache, or std.mem.Allocator");
-}
-
-/// Allocate a slice of `n` elements of `T` from `source`, routing
-/// pointer-bearing `T` to `.objects` and pointer-free `T` to `.bytes` at
-/// comptime.
-pub fn alloc(source: anytype, comptime T: type, n: usize) Error![]T {
-    return allocAligned(source, T, .of(T), n);
-}
-
 /// Allocate a slice of `n` elements of `T` with explicit `alignment` from
 /// `source`, routing by `partitionForType(T)` at comptime (so pointer-free
 /// aligned buffers still land in `.bytes`, never `.objects`).
@@ -4293,16 +4169,6 @@ pub fn allocAligned(source: anytype, comptime T: type, comptime alignment: std.m
         return source.alignedAlloc(T, alignment, n);
     }
     @compileError("heap.allocAligned expects *heap.Engine, *heap.AgentCache, or std.mem.Allocator");
-}
-
-/// Free a slice allocated by `heap.alloc` (or `heap.allocAligned` when the
-/// slice's type carries its alignment).
-pub fn free(source: anytype, memory: anytype) void {
-    const info = @typeInfo(@TypeOf(memory));
-    if (info != .pointer or info.pointer.size != .slice)
-        @compileError("heap.free expects a slice");
-    const align_val = comptime std.mem.Alignment.fromByteUnits(ptrAlignment(@TypeOf(memory)));
-    freeAligned(source, memory, align_val);
 }
 
 /// Free a slice allocated with explicit `alignment` by `heap.allocAligned`.
