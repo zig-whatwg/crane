@@ -32,6 +32,8 @@ const testing = std.testing;
 const browser_mod = @import("browser");
 const engine = @import("engine");
 const dom = @import("dom");
+const runtime = @import("runtime");
+const interfaces = @import("interfaces");
 
 fn onFreshThread(comptime body: fn () anyerror!void) !void {
     const Run = struct {
@@ -309,4 +311,123 @@ test "an adoptedStyleSheets array script keeps after its shadow root is dropped 
             , "kept.length === 2 && kept[0].expando === 'a' && kept[1].expando === 'b' && kept[1] instanceof CSSStyleSheet");
         }
     }.body);
+}
+
+// ============================================================================
+// The backing list's two halves agree after every operation
+// ============================================================================
+//
+// An ObservableArray<CSSStyleSheet>'s backing list is kept twice by the V8
+// adapter: its JavaScript values in a V8 Array (the edge that keeps each
+// wrapper), and its platform objects natively, which the owner's `changed`
+// hook (the style engine's records) and engine.observableArrayItems (CDP's
+// DOM agents) read. Random operations through every trap path - an index
+// set or append, push, pop, a length write, delete of the last index, the
+// attribute's setter, and the Array.prototype methods built on them (splice,
+// unshift, reverse, sort, fill, copyWithin), with a foreign sheet now and
+// then whose set steps throw NotAllowedError partway - on a document's array
+// and a shadow root's; after each, script's view of each array, its native
+// platform objects and the style engine's records must be the same list.
+// (media2's method: a seeded generator, a check after every step.)
+
+fn randomArrayOperations(seed: u32) !void {
+    const browser = try openHost();
+    defer browser.deinit();
+    const page = browser.current_context orelse return error.NoPage;
+    var setup_buf: [3072]u8 = undefined;
+    const setup = try std.fmt.bufPrint(&setup_buf,
+        \\let seed = {d};
+        \\const random = n => {{ seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; }};
+        \\const sheets = [0, 1, 2, 3, 4].map(k => new CSSStyleSheet({{ media: 'm' + k }}));
+        \\const frame = document.createElement('iframe');
+        \\document.body.append(frame);
+        \\const foreign = new frame.contentWindow.CSSStyleSheet({{ media: 'foreign' }});
+        \\const host = document.createElement('div');
+        \\host.id = 'host';
+        \\document.body.append(host);
+        \\const owners = [document, host.attachShadow({{ mode: 'open' }})];
+        \\const pick = () => random(12) === 0 ? foreign : sheets[random(sheets.length)];
+        \\const ops = [
+        \\  a => {{ a[random(a.length + 1)] = pick(); }},
+        \\  a => {{ a.push(pick()); }},
+        \\  a => {{ a.pop(); }},
+        \\  a => {{ a.length = random(a.length + 1); }},
+        \\  a => {{ if (a.length) delete a[a.length - 1]; }},
+        \\  (a, o) => {{ const v = []; for (let i = random(5); i > 0; i--) v.push(pick()); o.adoptedStyleSheets = v; }},
+        \\  a => {{ a.splice(random(a.length + 1), random(3), ...(random(2) ? [pick()] : [])); }},
+        \\  a => {{ a.unshift(pick()); }},
+        \\  a => {{ a.reverse(); }},
+        \\  a => {{ a.sort((x, y) => x.media.mediaText < y.media.mediaText ? -1 : x.media.mediaText > y.media.mediaText ? 1 : 0); }},
+        \\  a => {{ a.length = a.length; }},
+        \\  a => {{ a.fill(pick()); }},
+        \\  a => {{ a.copyWithin(0, random(a.length + 1)); }},
+        \\  a => {{ if (a.length > 6) a.length = 2; }},
+        \\];
+        \\globalThis.view = which => owners[which].adoptedStyleSheets.map(s => s.media.mediaText).join(',');
+        \\globalThis.step = () => {{
+        \\  const which = random(2);
+        \\  const o = owners[which];
+        \\  const op = random(ops.length);
+        \\  try {{ ops[op](o.adoptedStyleSheets, o); }} catch (e) {{
+        \\    if (e.name !== 'NotAllowedError' && e.name !== 'TypeError') throw e;
+        \\  }}
+        \\  return which + ':' + op;
+        \\}};
+        \\view(0) + view(1);
+    , .{seed});
+    try page.runScript(setup);
+    const document = page.document_instance.?;
+    const host = (try interfaces.Document.call_getElementById(document, runtime.DOMString.initInterned("host"))).?;
+    const root = (try interfaces.Element.get_shadowRoot(host)).?;
+    const owner_instances = [_]*runtime.Instance{ document, root };
+    for (0..300) |step| {
+        const done = try page.evaluateScriptToString("step()", testing.allocator);
+        defer testing.allocator.free(done);
+        for (owner_instances, 0..) |owner, which| {
+            var view_buf: [16]u8 = undefined;
+            const script_view = try page.evaluateScriptToString(try std.fmt.bufPrint(&view_buf, "view({d})", .{which}), testing.allocator);
+            defer testing.allocator.free(script_view);
+            // The native platform objects (engine.observableArrayItems).
+            var items: std.ArrayList(*runtime.Instance) = .empty;
+            defer items.deinit(testing.allocator);
+            try dom.style.adopted.sheetsOf(owner, testing.allocator, &items);
+            var native: std.ArrayList(u8) = .empty;
+            defer native.deinit(testing.allocator);
+            for (items.items, 0..) |item, i| {
+                if (i != 0) try native.append(testing.allocator, ',');
+                try native.appendSlice(testing.allocator, dom.style.hooks.sheetRecordOf(item).?.media_text);
+            }
+            // The style engine's records (the `changed` hook's view).
+            var records: std.ArrayList(u8) = .empty;
+            defer records.deinit(testing.allocator);
+            if (dom.style.hooks.adoptedSheetsOf(owner)) |adopted| for (adopted.records.items, 0..) |record, i| {
+                if (i != 0) try records.append(testing.allocator, ',');
+                try records.appendSlice(testing.allocator, record.media_text);
+            };
+            if (!std.mem.eql(u8, script_view, native.items) or !std.mem.eql(u8, script_view, records.items)) {
+                std.debug.print("seed {d} step {d} ({s}) owner {d}: script [{s}] native [{s}] records [{s}]\n", .{ seed, step, done, which, script_view, native.items, records.items });
+                return error.HalvesDisagree;
+            }
+        }
+    }
+}
+
+fn randomArrayOperationsTest(comptime seed: u32) fn () anyerror!void {
+    return struct {
+        fn body() !void {
+            try randomArrayOperations(seed);
+        }
+    }.body;
+}
+
+test "random adoptedStyleSheets operations leave script's view, the native platform objects and the style engine's records one list (seed 1)" {
+    try onFreshThread(randomArrayOperationsTest(1));
+}
+
+test "random adoptedStyleSheets operations leave script's view, the native platform objects and the style engine's records one list (seed 20261129)" {
+    try onFreshThread(randomArrayOperationsTest(20261129));
+}
+
+test "random adoptedStyleSheets operations leave script's view, the native platform objects and the style engine's records one list (seed 424242)" {
+    try onFreshThread(randomArrayOperationsTest(424242));
 }
