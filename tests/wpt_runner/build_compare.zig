@@ -861,8 +861,27 @@ pub fn main(init: std.process.Init) !u8 {
         try log_texts.append(arena, text);
     }
 
-    const differences = try compare(arena, &production, &bug_finding);
-    const report: Report = .{
+    const handle = if (findings != null) try handleCoverageListed(arena, log_texts.items, &bug_finding, &allowed_unsettled, &baseline) else null;
+    const report = try reportOf(arena, &production, &bug_finding, known, findings, handle, handle_baseline_path);
+    try report.write(out);
+    return if (report.passed()) 0 else 1;
+}
+
+/// The report on two loaded runs - what `main` prints and exits by: their
+/// differences against the known list, and the bug-finding gate from the
+/// bug-finding run's journal, its log's findings (`findings`, null with no
+/// log) and the handle gate's coverage of it (`handle`).
+pub fn reportOf(
+    arena: Allocator,
+    production: *const Run,
+    bug_finding: *const Run,
+    known: []const Known,
+    findings: ?LogFindings,
+    handle: ?HandleCoverage,
+    handle_baseline_path: []const u8,
+) !Report {
+    const differences = try compare(arena, production, bug_finding);
+    return .{
         .production_files = production.files.count(),
         .bug_finding_files = bug_finding.files.count(),
         .differences = differences,
@@ -870,12 +889,10 @@ pub fn main(init: std.process.Init) !u8 {
         .crashes = bug_finding.crashes.items,
         .ownership_violations = bug_finding.ownership_violations,
         .log = findings,
-        .wrong_build = wrongBuild(&production, .production) + wrongBuild(&bug_finding, .bug_finding),
-        .handle = if (findings != null) try handleCoverageListed(arena, log_texts.items, &bug_finding, &allowed_unsettled, &baseline) else null,
+        .wrong_build = wrongBuild(production, .production) + wrongBuild(bug_finding, .bug_finding),
+        .handle = handle,
         .handle_baseline_path = handle_baseline_path,
     };
-    try report.write(out);
-    return if (report.passed()) 0 else 1;
 }
 
 fn valueOf(arg: []const u8, comptime name: []const u8) ?[]const u8 {
