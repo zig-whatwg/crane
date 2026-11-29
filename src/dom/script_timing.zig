@@ -65,21 +65,40 @@ pub fn isListedScript(duration_ns: i64) bool {
 /// two; a ninth at once is not recorded (`createScriptEntryPoint`).
 pub const AgentScripts = struct {
     roots: [max_roots]same_object.Link = undefined,
+    /// The realm whose entry point made each root's pending script.
+    realms: [max_roots]runtime.Context = undefined,
     len: u8 = 0,
 
     pub const max_roots = 8;
 
-    /// List `link` (a root), once; false when the list is full - the
-    /// pending script is then not made (`createScriptEntryPoint`), so no
-    /// root's pending script is ever left off the list.
-    fn add(self: *AgentScripts, link: same_object.Link) bool {
+    /// List `link` (a root) with `realm`, the entry point's, once; false
+    /// when the list is full - the pending script is then not made
+    /// (`createScriptEntryPoint`), so no root's pending script is ever left
+    /// off the list.
+    fn add(self: *AgentScripts, link: same_object.Link, realm: runtime.Context) bool {
         for (self.roots[0..self.len]) |listed| {
             if (listed.instance == link.instance and listed.generation == link.generation) return true;
         }
         if (self.len == max_roots) return false;
         self.roots[self.len] = link;
+        self.realms[self.len] = realm;
         self.len += 1;
         return true;
+    }
+
+    /// Whether an entry point of `realm` made a pending script that is
+    /// still listed - so `realm`'s document's root has one, and an entry
+    /// point of `realm` now is a nested one (create script entry point
+    /// step 7). Until the agent's next microtask checkpoint finishes them,
+    /// every listed root's pending script is there: only that checkpoint
+    /// finishes one, and a frame that ends meanwhile (its document hidden
+    /// or no longer fully active) leaves a later entry point of the realm
+    /// nothing to record either (record task start time step 1).
+    fn hasRealm(self: *const AgentScripts, realm: runtime.Context) bool {
+        for (self.realms[0..self.len]) |listed| {
+            if (listed == realm) return true;
+        }
+        return false;
     }
 };
 
@@ -119,6 +138,14 @@ fn agentScriptsOf(realm: runtime.Context) ?*AgentScripts {
 pub fn createScriptEntryPoint(settings: runtime.Context, invoker_type: InvokerType, inputs: frame_timing.Inputs) ?Entered {
     // 1. If settings is not a Window, then return.
     if (!settings.isWindow()) return null;
+    // A nested entry point - a listener a script's dispatchEvent calls, a
+    // promise it resolves, a callback it runs - in the realm whose entry
+    // point made its root's pending script returns at step 7 having done
+    // nothing: return before steps 2-6 look the root up. (Blink:
+    // AnimationFrameTimingMonitor::PushScriptEntryPoint's entry_point_depth_
+    // check, before anything else.) Another realm's takes the steps.
+    const scripts = agentScriptsOf(settings) orelse return null;
+    if (scripts.hasRealm(settings)) return null;
     const window = windowOf(settings) orelse return null;
     // 2. Let document be settings's document.
     const document = (interfaces.Window.get_document(window) catch null) orelse return null;
@@ -147,8 +174,7 @@ pub fn createScriptEntryPoint(settings: runtime.Context, invoker_type: InvokerTy
     // A promise resolver in the root's rendering update opens none
     // (recordTimingInfoForPromiseResolver: Chrome's WillHandlePromise).
     if (inputs == .promise and info.in_rendering_update) return null;
-    const scripts = agentScriptsOf(settings) orelse return null;
-    if (!scripts.add(same_object.Link.to(found.root))) return null;
+    if (!scripts.add(same_object.Link.to(found.root), settings)) return null;
     // 8. Let now be the unsafe shared current time.
     const now = nowNs();
     // 9. A new script timing info whose start time and execution start time
