@@ -545,10 +545,11 @@ fn setDuration(entry: *Instance, rendering_timestamp: f64) void {
     performance_timeline.setEntryDuration(entry, record.duration);
 }
 
-/// PENDING USER RULING (eventCounts timing) - "set event timing entry
-/// duration" step 5, "update the event counts", provisionally as Firefox and
-/// Safari do it: an entry is counted ONCE, here, when it is dispatched from
-/// the entries to be queued - never a pointerdown or keydown still pending
+/// [ruling bindfix2-6] (the user, 2026-11-29: eventCounts timing) - "set
+/// event timing entry duration" step 5, "update the event counts", as
+/// Firefox and Safari do it: an entry is counted ONCE, here, when it is
+/// dispatched from the entries to be queued - never a pointerdown or keydown
+/// still pending, which counts only when its pointerup or keyup resolves it
 /// (steps 5-6 set their durations only). Gecko: PerformanceMainThread::
 /// DispatchPendingEventTimingEntries -> IncEventCount(entry->GetName())
 /// (dom/performance/PerformanceMainThread.cpp:447, mozilla-firefox/firefox
@@ -560,8 +561,8 @@ fn setDuration(entry: *Instance, rendering_timestamp: f64) void {
 /// third_party/blink/renderer/core/timing/window_performance.cc:666,
 /// chromium main dd1400e7357), and the spec's step 5 counts in "set event
 /// timing entry duration", which steps 5-6 also run for the pending downs.
-/// Each read, not copied. A switch is this one function (and the
-/// constant tests/html/bindfix2_event_timing_test.zig names).
+/// Each read, not copied (golden rule 2: the browsers split; the user
+/// followed the majority on the mechanism).
 fn countWhenQueued(state: *WindowState, entry: *Instance) void {
     // 5.1-5.3. eventCounts[name] + 1 (5.2: it contains name - every entry's
     // name is a supported type).

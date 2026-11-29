@@ -25,13 +25,12 @@ const helpers = @import("edges_node_holders_helpers.zig");
 
 const user_input = html.user_input;
 
-/// PENDING USER RULING (eventCounts timing), the one expectation the ruling
-/// moves: whether a pointerdown still waiting for its pointerup is counted
-/// at a rendering update. Firefox and Safari count an entry once, when it is
-/// queued (false); Chrome counts at dispatch, and the spec's "set event
-/// timing entry duration" step 5 counts a pending pointerdown at the first
-/// frame after it (true). Provisionally the Firefox + Safari majority
-/// (src/dom/event_timing.zig `countWhenQueued`).
+/// [ruling bindfix2-6] (the user, 2026-11-29): a pointerdown still waiting
+/// for its pointerup is not counted at a rendering update - Firefox and
+/// Safari count an entry once, when it is queued; Chrome counts at dispatch,
+/// and the spec's "set event timing entry duration" step 5 counts a pending
+/// pointerdown at the first frame after it (src/dom/event_timing.zig
+/// `countWhenQueued`).
 const pending_pointerdown_counted = false;
 
 const event_types = [_][]const u8{
@@ -144,7 +143,7 @@ fn pendingPointerDown() !void {
     try expect(page, "String(performance.interactionCount)", "1");
 }
 
-test "a pointerdown waiting for its pointerup across a rendering update is counted once (PENDING USER RULING: when)" {
+test "a pointerdown waiting for its pointerup across a rendering update is counted once, when its pointerup queues it ([ruling bindfix2-6])" {
     try helpers.onFreshThread(pendingPointerDown);
 }
 
