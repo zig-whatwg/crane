@@ -186,6 +186,68 @@ pub const TestResults = struct {
     subtests: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
 };
 
+/// The heap rungs a run's journal records name (journal.Record.heap_rung,
+/// which the runner reads from the Browser that ran each file): the
+/// allocator-hardening design's 10.2 check that a run exercised the
+/// hardened pools - a Browser below the full rung keeps its general memory
+/// on the host allocator. Read from the journal, never a log line: a
+/// Browser on the full rung logs nothing, so a log line could not tell a
+/// clean run from one whose check never ran (audit report-B H1; lesson
+/// testing-a-gate-that-only-prints-fails-nothing-count-it-where-the-verdict-
+/// is-made.md).
+pub const HeapRungs = struct {
+    /// Records that name a rung.
+    named: usize = 0,
+    /// Of those, the full rung's.
+    full: usize = 0,
+    /// The first record naming another (a lower rung, or no heap at all).
+    first_below: ?[]const u8 = null,
+    first_below_rung: journal.HeapRung = .full,
+    /// Records a runner wrote - OK and ERROR, which only a runner with the
+    /// file's Browser writes - that name none. A CRASH or TIMEOUT record may
+    /// be the supervisor's, written after its child died with no Browser to
+    /// read: one naming none is not counted.
+    unnamed: usize = 0,
+    first_unnamed: ?[]const u8 = null,
+
+    pub fn add(self: *HeapRungs, status: journal.Status, rung: ?journal.HeapRung, path: []const u8) void {
+        if (rung) |r| {
+            self.named += 1;
+            if (r == .full) {
+                self.full += 1;
+            } else if (self.first_below == null) {
+                self.first_below = path;
+                self.first_below_rung = r;
+            }
+            return;
+        }
+        switch (status) {
+            .ok, .@"error" => {
+                self.unnamed += 1;
+                if (self.first_unnamed == null) self.first_unnamed = path;
+            },
+            .timeout, .crash => {},
+        }
+    }
+
+    /// Records naming a rung below full.
+    pub fn below(self: HeapRungs) usize {
+        return self.named - self.full;
+    }
+
+    pub const Problem = enum {
+        /// Records a runner wrote, and none names a rung: the check never ran.
+        not_run,
+        /// Some name one and some do not.
+        not_reconciled,
+    };
+
+    pub fn problem(self: HeapRungs) ?Problem {
+        if (self.unnamed == 0) return null;
+        return if (self.named == 0) .not_run else .not_reconciled;
+    }
+};
+
 /// One run: its files' statuses (from its journal) and its tests' results
 /// (from its result streams). Its strings are the arena's.
 pub const Run = struct {
@@ -197,6 +259,8 @@ pub const Run = struct {
     builds: std.EnumArray(journal.Build, usize) = .initFill(0),
     crashes: std.ArrayList([]const u8) = .empty,
     ownership_violations: usize = 0,
+    /// The heap rungs its records name (`HeapRungs`).
+    heap_rungs: HeapRungs = .{},
 
     pub fn addJournal(self: *Run, arena: Allocator, log: journal.Log) !void {
         for (log.records) |rec| {
@@ -205,6 +269,7 @@ pub const Run = struct {
             if (rec.status == .crash) try self.crashes.append(arena, path);
             self.ownership_violations += rec.ownership_violations;
             if (rec.build) |b| self.builds.getPtr(b).* += 1;
+            self.heap_rungs.add(rec.status, rec.heap_rung, path);
         }
     }
 
@@ -397,11 +462,6 @@ pub const LogFindings = struct {
     /// refcount_teardown.agentEnded - never a gate failure here, so the
     /// heap does not report them twice (the integrator, 2026-11-23).
     heap_swept_nodes: usize = 0,
-    /// A Browser that fell off the full heap reservation rung (`cage_alone`,
-    /// `smaller_cage`, `unreserved`): general memory fell back to the host
-    /// allocator, so the bug-finding run did not exercise the hardened pools
-    /// (allocator-hardening design §10.2).
-    unexpected_rungs: usize = 0,
     /// Files whose V8 handles rose past their cap in
     /// tools/wpt_handle_leaks_baseline.txt after the page closed and a full
     /// GC (`handle leak: <path>: ...`, handle_gate.writeDiagnostic): a handle
@@ -417,7 +477,7 @@ pub const LogFindings = struct {
     handle_baseline: []const u8 = "",
 
     pub fn total(self: LogFindings) usize {
-        return self.leaks + self.bad_frees + self.panics + self.poison_reads + self.refcount + self.heap_leaks + self.unexpected_rungs;
+        return self.leaks + self.bad_frees + self.panics + self.poison_reads + self.refcount + self.heap_leaks;
     }
 
     pub fn scan(self: *LogFindings, text: []const u8) void {
@@ -440,13 +500,6 @@ pub const LogFindings = struct {
             const rest = line[at + "heap swept: ".len ..];
             const digits = std.mem.indexOfNone(u8, rest, "0123456789") orelse rest.len;
             self.heap_swept_nodes += std.fmt.parseInt(usize, rest[0..digits], 10) catch 0;
-        }
-        // Design §10.2: Browser.init logs non-full heap reservation rungs
-        // ("the Browser's heap got the <rung> rung: ..."); any non-full rung
-        // fails the bug-finding gate.
-        if (std.mem.indexOf(u8, line, "the Browser's heap got the ")) |at| {
-            const rest = line[at + "the Browser's heap got the ".len ..];
-            if (!std.mem.startsWith(u8, rest, "full ")) self.unexpected_rungs += 1;
         }
         if (handle_gate.isLeakLine(line)) self.handle_leaks += 1;
         if (handle_gate.Tally.parseSummary(line)) |t| {
@@ -652,6 +705,10 @@ pub const Report = struct {
     /// The baseline whose caps judged the leak lines (`--handle-baseline`);
     /// empty: the runner's, as its summaries name it.
     handle_baseline_path: []const u8 = "",
+    /// Each run's journal's heap rungs (`HeapRungs`); null: not read (a
+    /// report a test made by hand). `reportOf` always reads both.
+    production_rungs: ?HeapRungs = null,
+    bug_finding_rungs: ?HeapRungs = null,
 
     pub fn passed(self: Report) bool {
         return self.gatePassed() and self.verdict.new.len == 0 and self.verdict.stale.len == 0 and self.wrong_build == 0;
@@ -659,7 +716,55 @@ pub const Report = struct {
 
     pub fn gatePassed(self: Report) bool {
         const log_clean = if (self.log) |l| l.total() == 0 else true;
-        return self.crashes.len == 0 and self.ownership_violations == 0 and log_clean and self.handleGateProblem() == null;
+        return self.crashes.len == 0 and self.ownership_violations == 0 and log_clean and self.handleGateProblem() == null and self.heapRungsClean();
+    }
+
+    /// Records naming a rung below full, in either run (the gate line's
+    /// `unexpected rungs`).
+    pub fn unexpectedRungs(self: Report) usize {
+        var n: usize = 0;
+        if (self.production_rungs) |r| n += r.below();
+        if (self.bug_finding_rungs) |r| n += r.below();
+        return n;
+    }
+
+    /// Every record a runner wrote names its Browser's rung, and every rung
+    /// named is the full one - in both runs: a production run below full
+    /// did not run the allocator Crane ships, and a bug-finding one did not
+    /// exercise the pools its detection is for.
+    fn heapRungsClean(self: Report) bool {
+        for ([_]?HeapRungs{ self.production_rungs, self.bug_finding_rungs }) |maybe| {
+            const r = maybe orelse continue;
+            if (r.problem() != null or r.below() > 0) return false;
+        }
+        return true;
+    }
+
+    fn writeHeapRungs(self: Report, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        const sides = [_]struct { name: []const u8, rungs: ?HeapRungs }{
+            .{ .name = "production", .rungs = self.production_rungs },
+            .{ .name = "bug-finding", .rungs = self.bug_finding_rungs },
+        };
+        var reconciled = true;
+        for (sides) |side| {
+            const r = side.rungs orelse continue;
+            const p = r.problem() orelse continue;
+            reconciled = false;
+            switch (p) {
+                .not_run => try w.print("  heap rung gate: NOT RUN - {s}: none of its {d} record(s) names a rung (a runner that does not read its Browser's heap)\n", .{ side.name, r.unnamed }),
+                .not_reconciled => try w.print("  heap rung gate: NOT RECONCILED - {s}: {d} of {d} record(s) name no rung (first: {s})\n", .{ side.name, r.unnamed, r.unnamed + r.named, r.first_unnamed orelse "-" }),
+            }
+        }
+        if (!reconciled) return;
+        var first = true;
+        for (sides) |side| {
+            const r = side.rungs orelse continue;
+            try w.writeAll(if (first) "  heap rung gate: " else "; ");
+            first = false;
+            try w.print("{s} {d} of {d} record(s) full", .{ side.name, r.full, r.named });
+            if (r.below() > 0) try w.print(", {d} below it (first: {s} {t})", .{ r.below(), r.first_below orelse "-", r.first_below_rung });
+        }
+        if (!first) try w.writeByte('\n');
     }
 
     pub const HandleGateProblem = enum {
@@ -695,7 +800,7 @@ pub const Report = struct {
         try w.print("bug-finding gate: {s} - crashes {d}, ownership violations {d}", .{ if (self.gatePassed()) "PASS" else "FAIL", self.crashes.len, self.ownership_violations });
         if (self.log) |l| {
             const h = self.handle orelse HandleCoverage{};
-            try w.print(", leaks {d}, bad frees {d}, panics {d}, poison reads {d}, refcount {d}, heap leaks {d}, unexpected rungs {d}, handle leaks {d} (and {d} node(s) swept at Browser ends, not counted)\n", .{ l.leaks, l.bad_frees, l.panics, l.poison_reads, l.refcount, l.heap_leaks, l.unexpected_rungs, h.blocking_leaks, l.heap_swept_nodes });
+            try w.print(", leaks {d}, bad frees {d}, panics {d}, poison reads {d}, refcount {d}, heap leaks {d}, unexpected rungs {d}, handle leaks {d} (and {d} node(s) swept at Browser ends, not counted)\n", .{ l.leaks, l.bad_frees, l.panics, l.poison_reads, l.refcount, l.heap_leaks, self.unexpectedRungs(), h.blocking_leaks, l.heap_swept_nodes });
             if (self.handleGateProblem()) |p| switch (p) {
                 .not_run => try w.print("  handle gate: NOT RUN - no file's handle check in the log, so none of the bug-finding run's {d} OK file(s) was checked\n", .{h.ok_files}),
                 .unchecked => try w.print("  handle gate: NOT RECONCILED - checked {d} of the bug-finding run's {d} OK file(s): {d} unread (no counters), {d} with no check line (first: {s})\n", .{ h.checked, h.ok_files, h.unread, h.unchecked, h.first_unchecked orelse "-" }),
@@ -710,7 +815,8 @@ pub const Report = struct {
             if (h.unsettled_quiet > 0) try w.print("  handle gate: {d} unlisted file(s) read unsettled with no handle leak - reported, not failing (first: {s})\n", .{ h.unsettled_quiet, h.first_unsettled_quiet orelse "-" });
             if (h.new_unsettled > 0) try w.print("  handle gate: {d} NEW unsettled file(s) with a handle leak, not in " ++ default_unsettled_path ++ " (first: {s})\n", .{ h.new_unsettled, h.first_new_unsettled orelse "-" });
             if (h.stale_unsettled > 0) try w.print("  handle gate: {d} STALE entry(ies) of " ++ default_unsettled_path ++ " settled - remove them (first: {s})\n", .{ h.stale_unsettled, h.first_stale_unsettled orelse "-" });
-        } else try w.writeAll(" (no log given: leaks, bad frees, panics, poison reads and handle leaks not read)\n");
+        } else try w.print(", unexpected rungs {d} (no log given: leaks, bad frees, panics, poison reads and handle leaks not read)\n", .{self.unexpectedRungs()});
+        try self.writeHeapRungs(w);
         for (self.crashes) |path| try w.print("  CRASH {s}\n", .{path});
         try w.print("differences: {d} ({d} known, {d} NEW, {d} STALE)\n", .{ self.differences.len, self.verdict.known, self.verdict.new.len, self.verdict.stale.len });
         if (self.verdict.new.len > 0) {
@@ -892,6 +998,8 @@ pub fn reportOf(
         .wrong_build = wrongBuild(production, .production) + wrongBuild(bug_finding, .bug_finding),
         .handle = handle,
         .handle_baseline_path = handle_baseline_path,
+        .production_rungs = production.heap_rungs,
+        .bug_finding_rungs = bug_finding.heap_rungs,
     };
 }
 
@@ -1199,39 +1307,6 @@ test "the report passes only with the gate clean and the differences all known" 
     // The NEW line is ready for the known list once it has an owner and evidence.
     try testing.expect(std.mem.indexOf(u8, w.buffered(), "/a.html\tx\\ty\tPASS\tFAIL\t<owner>\t<evidence>\n") != null);
     try testing.expect(std.mem.indexOf(u8, w.buffered(), "build compare: FAIL") != null);
-}
-
-test "unexpected non-full heap rungs fail the bug-finding gate (§10.2)" {
-    var f: LogFindings = .{};
-    f.scan(
-        \\warning(browser): the Browser's heap got the cage_alone rung: its objects partition is in the cage's upper half
-        \\warning(browser): the Browser's heap got the smaller_cage rung: its objects partition is in the cage's upper half
-        \\warning(browser): the Browser's heap got the unreserved rung: its objects partition is in the cage's upper half
-    );
-    // Those are Browser.init's own line (src/browser/Browser.zig, at
-    // Browser.heap_rung_log_level, which main.zig holds at or above the
-    // runner's log level); a Browser on the full rung logs nothing.
-    try testing.expectEqual(@as(usize, 3), f.unexpected_rungs);
-    try testing.expectEqual(@as(usize, 3), f.total());
-
-    var rung_fail: Report = .{
-        .production_files = 1,
-        .bug_finding_files = 1,
-        .differences = &.{},
-        .verdict = .{ .new = &.{}, .stale = &.{}, .known = 0 },
-        .crashes = &.{},
-        .ownership_violations = 0,
-        .log = f,
-        .wrong_build = 0,
-    };
-    try testing.expect(!rung_fail.gatePassed());
-    try testing.expect(!rung_fail.passed());
-
-    var buf: [2048]u8 = undefined;
-    var w: std.Io.Writer = .fixed(&buf);
-    try rung_fail.write(&w);
-    try testing.expect(std.mem.indexOf(u8, w.buffered(), "unexpected rungs 3") != null);
-    try testing.expect(std.mem.indexOf(u8, w.buffered(), "bug-finding gate: FAIL") != null);
 }
 
 fn runOfJournal(arena: Allocator, text: []const u8) !Run {
