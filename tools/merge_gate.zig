@@ -60,6 +60,13 @@
 //! native gates (test-browser, the wpt-runner build) take DOCS, MAIN-ONLY and
 //! GATE DATA. A changed test needs its own run.
 //!
+//! Known timing-bound results need no ruling (`TimingBound`): an A/B loss or
+//! an unstable WPT verify entry of a file whose latest disposition in
+//! tools/wpt_loss_dispositions.txt is timing-bound, or of a subtest
+//! tools/wpt_build_differences.txt lists PASS|FAIL on both builds, is
+//! printed with that record and accepted; both files are read at the merge
+//! base.
+//!
 //! Verify is required for every changed tests/**/*_test.zig, and for every
 //! changed tools/*.zig or tests/wpt_runner/*.zig that declares a test.
 //!
@@ -975,7 +982,12 @@ pub fn parseAbLog(arena: Allocator, run: *AbRun, text: []const u8) !void {
 }
 
 /// One entry of the runner's `--verify` tally: its test file and line.
-pub const UnstableEntry = struct { path: []const u8, line: Found };
+pub const UnstableEntry = struct {
+    path: []const u8,
+    line: Found,
+    /// A `subtest` entry's name; null for a file or harness entry.
+    subtest: ?[]const u8 = null,
+};
 
 pub const Unstable = struct {
     header: ?Found = null,
@@ -1014,46 +1026,119 @@ pub fn parseUnstable(arena: Allocator, text: []const u8, first_line: usize) !Uns
         const colon = mem.indexOf(u8, rest, ": ") orelse continue;
         const bar = mem.indexOf(u8, rest, " | ");
         const end = if (bar) |b| @min(b, colon) else colon;
-        try entries.append(arena, .{ .path = rest[0..end], .line = .{ .line_no = n, .line = l } });
+        // A subtest's name runs from the bar to the last ": " (names hold
+        // ": " themselves; the statuses never do).
+        var subtest: ?[]const u8 = null;
+        if (mem.eql(u8, kind, "subtest")) if (bar) |b| if (mem.lastIndexOf(u8, rest, ": ")) |last| {
+            if (last > b + 3) subtest = rest[b + 3 .. last];
+        };
+        try entries.append(arena, .{ .path = rest[0..end], .line = .{ .line_no = n, .line = l }, .subtest = subtest });
     }
     u.entries = entries.items;
     return u;
 }
 
-/// Known timing-bound results (main, 4:46 AM ET 2026-11-29): read at the
-/// merge base from tools/wpt_loss_dispositions.txt and
-/// tools/wpt_build_differences.txt.
+/// Known timing-bound results (main, 4:46 AM ET 2026-11-29): a result that
+/// moves with a sub-tick timing gap, recorded once for main and never again
+/// per lane. Read at the merge base, like the hot-path list, so a lane cannot
+/// write its own:
+/// - tools/wpt_loss_dispositions.txt: a path whose latest entry (the highest
+///   generation; "a later exact entry for the path wins", the file's header)
+///   is `kind = timing-bound` - the whole file, its file-level entries and
+///   every subtest;
+/// - tools/wpt_build_differences.txt: a subtest whose line reads PASS|FAIL on
+///   both builds - that subtest only.
+/// (The disposition's STALE check - a later commit touching its paths - is
+/// tools/wpt_progress.py's, a warning there and not a block; not repeated.)
 pub const TimingBound = struct {
+    /// Path body (testPathBody) -> the generation of its timing-bound entry.
     files: std.StringHashMapUnmanaged(u32) = .empty,
+    /// "<path body>\t<subtest>" -> its build-differences line.
     subtests: std.StringHashMapUnmanaged(SubtestFlip) = .empty,
 
     pub const SubtestFlip = struct { line_no: usize, label: []const u8 };
 
     pub fn fileGeneration(tb: *const TimingBound, path: []const u8) ?u32 {
-        _ = tb;
-        _ = path;
-        return null; // TODO(gatefix1): red stub
+        return tb.files.get(testPathBody(path));
     }
+
     pub fn subtestLine(tb: *const TimingBound, path: []const u8, name: []const u8) ?SubtestFlip {
-        _ = tb;
-        _ = path;
-        _ = name;
-        return null; // TODO(gatefix1): red stub
+        var buf: [1024]u8 = undefined;
+        const key = std.fmt.bufPrint(&buf, "{s}\t{s}", .{ testPathBody(path), name }) catch return null;
+        return tb.subtests.get(key);
     }
+
+    /// Why a finding of `path` (and `subtest`, null for a file-level one) is
+    /// known, or null when it is not.
     pub fn explain(tb: *const TimingBound, arena: Allocator, path: []const u8, subtest: ?[]const u8) !?[]const u8 {
-        _ = tb;
-        _ = arena;
-        _ = path;
-        _ = subtest;
-        return null; // TODO(gatefix1): red stub
+        if (tb.fileGeneration(path)) |gen| return try std.fmt.allocPrint(arena, "known timing-bound (disposition {d})", .{gen});
+        const name = subtest orelse return null;
+        const flip = tb.subtestLine(path, name) orelse return null;
+        return try std.fmt.allocPrint(arena, "known PASS|FAIL on both builds (tools/wpt_build_differences.txt:{d}, {s})", .{ flip.line_no, flip.label });
     }
 };
 
+fn bothOutcomes(field: []const u8) bool {
+    var pass = false;
+    var fail = false;
+    var it = mem.splitScalar(u8, field, '|');
+    while (it.next()) |x| {
+        if (mem.eql(u8, x, "PASS")) pass = true;
+        if (mem.eql(u8, x, "FAIL")) fail = true;
+    }
+    return pass and fail;
+}
+
 pub fn parseTimingBound(arena: Allocator, dispositions: []const u8, differences: []const u8) !TimingBound {
-    _ = arena;
-    _ = dispositions;
-    _ = differences;
-    return .{}; // TODO(gatefix1): red stub
+    var tb: TimingBound = .{};
+    // The dispositions: per path, the entry of the highest generation.
+    const Latest = struct { gen: u32, timing_bound: bool };
+    var latest: std.StringArrayHashMapUnmanaged(Latest) = .empty;
+    var path: ?[]const u8 = null;
+    var gen: ?u32 = null;
+    var kind: []const u8 = "";
+    var lines = mem.splitScalar(u8, dispositions, '\n');
+    while (true) {
+        const raw = lines.next();
+        const l = if (raw) |r| mem.trim(u8, r, " \t\r") else "";
+        const header = l.len > 2 and l[0] == '[' and l[l.len - 1] == ']';
+        if (raw == null or header) {
+            if (path) |pth| if (gen) |g| {
+                const key = testPathBody(pth);
+                const tbd = mem.eql(u8, kind, "timing-bound");
+                const gop = try latest.getOrPut(arena, key);
+                if (!gop.found_existing or g >= gop.value_ptr.gen) gop.value_ptr.* = .{ .gen = g, .timing_bound = tbd };
+            };
+            if (raw == null) break;
+            path = l[1 .. l.len - 1];
+            gen = null;
+            kind = "";
+            continue;
+        }
+        if (l.len == 0 or l[0] == '#' or path == null) continue;
+        const eq = mem.indexOfScalar(u8, l, '=') orelse continue;
+        const k = mem.trim(u8, l[0..eq], " ");
+        const v = mem.trim(u8, l[eq + 1 ..], " ");
+        if (mem.eql(u8, k, "generation")) gen = std.fmt.parseInt(u32, v, 10) catch null else if (mem.eql(u8, k, "kind")) kind = v;
+    }
+    for (latest.keys(), latest.values()) |k, v| if (v.timing_bound) try tb.files.put(arena, k, v.gen);
+    // The build differences: a subtest PASS|FAIL on both builds.
+    var n: usize = 0;
+    var dl = mem.splitScalar(u8, differences, '\n');
+    while (dl.next()) |raw| {
+        n += 1;
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (l.len == 0 or l[0] == '#') continue;
+        var it = mem.splitScalar(u8, l, '\t');
+        const t = it.next() orelse continue;
+        const sub = it.next() orelse continue;
+        const prod = it.next() orelse continue;
+        const bug = it.next() orelse continue;
+        const label = it.next() orelse "";
+        if (!bothOutcomes(prod) or !bothOutcomes(bug)) continue;
+        try tb.subtests.put(arena, try std.fmt.allocPrint(arena, "{s}\t{s}", .{ testPathBody(t), sub }), .{ .line_no = n, .label = label });
+    }
+    return tb;
 }
 
 /// A test path in the forms lanes write it: `tests/wpt/crane/x.html`,
@@ -1606,6 +1691,9 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         if (!accepted) try report.missing("{s} on {s}: {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", nearest orelse "no log of it in the evidence directory" });
     }
 
+    // Known timing-bound results, at the merge base like the hot-path list.
+    const tb = try parseTimingBound(arena, (try git.show(arena, tip_base, "tools/wpt_loss_dispositions.txt")) orelse "", (try git.show(arena, tip_base, "tools/wpt_build_differences.txt")) orelse "");
+
     // 2. The A/B and the bug-finding gate.
     var ab_ok: ?AbRun = null;
     var ab_nearest: ?[]const u8 = null;
@@ -1636,20 +1724,51 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         try report.quote(try std.fmt.allocPrint(arena, "A/B: {s}", .{run.compare.header.?.line}));
         var lost_files: u32 = 0;
         var lost_subs: u32 = 0;
+        var known: u32 = 0;
         for (run.compare.files) |f| {
             if (!(f.lost() or f.newly_blocking or f.newCrash())) continue;
+            // A lost subtest count of a timing-bound file; never a newly
+            // blocking file or a new crash.
+            if (!f.newly_blocking and !f.newCrash()) {
+                // Known when the file is timing-bound, or when every subtest
+                // it lost is a known flip (and it lost at least one).
+                var why = try tb.explain(arena, f.path, null);
+                if (why == null) {
+                    var lost_here: usize = 0;
+                    var known_here: usize = 0;
+                    var last_why: ?[]const u8 = null;
+                    for (run.compare.subs) |s| if (s.lost() and mem.eql(u8, testPathBody(s.test_id), testPathBody(f.path))) {
+                        lost_here += 1;
+                        if (try tb.explain(arena, s.test_id, s.subtest)) |w| {
+                            known_here += 1;
+                            last_why = w;
+                        }
+                    };
+                    if (lost_here > 0 and known_here == lost_here) why = last_why;
+                }
+                if (why) |w| {
+                    known += 1;
+                    try report.ok("A/B loss, {s}: {s}:{d}: {s}", .{ w, run.compare_file, f.line.line_no, f.line.line });
+                    continue;
+                }
+            }
             lost_files += 1;
             if (!try ruled(ev.rulings, held, .@"wpt-loss", f.path, &report))
                 try report.refused("A/B loss without a ruling: {s}:{d}: {s}", .{ run.compare_file, f.line.line_no, f.line.line });
         }
         for (run.compare.subs) |s| {
             if (!s.lost()) continue;
+            if (try tb.explain(arena, s.test_id, s.subtest)) |why| {
+                known += 1;
+                try report.ok("A/B subtest loss, {s}: {s}:{d}: {s}", .{ why, run.compare_file, s.line.line_no, mem.trim(u8, s.line.line, " ") });
+                continue;
+            }
             lost_subs += 1;
             const key = try std.fmt.allocPrint(arena, "{s} :: {s}", .{ s.test_id, s.subtest });
             if (!try ruled(ev.rulings, held, .@"wpt-loss", key, &report))
                 try report.refused("A/B subtest loss without a ruling: {s}:{d}: {s}", .{ run.compare_file, s.line.line_no, mem.trim(u8, s.line.line, " ") });
         }
-        try report.ok("A/B losses counted here: {d} file(s) lost, newly blocking or crashing; {d} subtest(s) PASS -> not PASS; {d} files and {d} subtests changed in all", .{ lost_files, lost_subs, run.compare.files.len, run.compare.subs.len });
+        try report.ok("A/B losses counted here: {d} file(s) lost, newly blocking or crashing; {d} subtest(s) PASS -> not PASS; {d} files and {d} subtests changed in all; {d} known timing-bound", .{ lost_files, lost_subs, run.compare.files.len, run.compare.subs.len, known });
         try report.quote(try std.fmt.allocPrint(arena, "A/B losses: {d} files, {d} subtests (PASS -> not PASS), each ruled or refused above", .{ lost_files, lost_subs }));
         // The bug-finding gate.
         const g = run.bug;
@@ -1679,7 +1798,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             if (run.verify_stable) {
                 try report.ok("  {s}:{d}: {s}", .{ run.file, v.line_no, v.line });
                 try report.quote(try std.fmt.allocPrint(arena, "WPT verify: {s}", .{v.line}));
-            } else try checkUnstableVerify(arena, run, v, ev.rulings, held, &report);
+            } else try checkUnstableVerify(arena, run, v, ev.rulings, held, &tb, &report);
         } else if (run.compare.files.len + run.compare.subs.len > 0) {
             try report.missing("WPT --repeat=10 --verify: the A/B changed files, and {s} has no `-- verify END ...: STABLE` line", .{run.file});
         } else try report.note("WPT verify: the A/B changed no file and ran no verify (Crane tests the lane added are checked by hand)", .{});
@@ -1747,7 +1866,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
 /// An unstable WPT verify passes only when every unstable entry's test file
 /// has a `verify` ruling (`<id>\tverify\t<test path>`): the ruling covers
 /// that file's entries and no other, and each entry it covered is printed.
-fn checkUnstableVerify(arena: Allocator, run: AbRun, v: Found, rulings: []Ruling, held: []const u8, report: *Report) !void {
+fn checkUnstableVerify(arena: Allocator, run: AbRun, v: Found, rulings: []Ruling, held: []const u8, tb: *const TimingBound, report: *Report) !void {
     const u = run.unstable;
     const header = u.header orelse {
         try report.refused("WPT verify not STABLE: {s}:{d}: {s}; and the evidence holds no tally of its unstable entries (copy the A/B out's verify.log or verify/repeat-tally.txt beside ab.log)", .{ run.file, v.line_no, v.line });
@@ -1761,17 +1880,21 @@ fn checkUnstableVerify(arena: Allocator, run: AbRun, v: Found, rulings: []Ruling
     const covered = try arena.alloc(bool, u.entries.len);
     @memset(covered, false);
     var all_ruled = true;
+    for (u.entries, 0..) |e, i| if (try tb.explain(arena, e.path, e.subtest)) |why| {
+        covered[i] = true;
+        try report.ok("WPT verify entry, {s}: {s}:{d}: {s}", .{ why, run.unstable_file, e.line.line_no, mem.trim(u8, e.line.line, " ")[0..@min(mem.trim(u8, e.line.line, " ").len, 300)] });
+    };
     for (rulings) |*r| {
         if (r.kind != .verify) continue;
         var count: usize = 0;
-        for (u.entries) |e| count += @intFromBool(verifyKeyMatches(e.path, r.key));
+        for (u.entries, 0..) |e, i| count += @intFromBool(!covered[i] and verifyKeyMatches(e.path, r.key));
         if (count == 0) continue;
         r.used = true;
         var buf: [256]u8 = undefined;
         if (rulingSource(held, r.id, &buf)) |src| {
             const t = mem.trim(u8, src, " ");
             try report.ok("ruling {s} (verify {s}): covers {d} of the {d} unstable entries: {s}", .{ r.id, r.key, count, u.entries.len, t[0..@min(t.len, 240)] });
-            for (u.entries, 0..) |e, i| if (verifyKeyMatches(e.path, r.key)) {
+            for (u.entries, 0..) |e, i| if (!covered[i] and verifyKeyMatches(e.path, r.key)) {
                 covered[i] = true;
                 try report.ok("  covered by {s}: {s}:{d}: {s}", .{ r.id, run.unstable_file, e.line.line_no, mem.trim(u8, e.line.line, " ")[0..@min(mem.trim(u8, e.line.line, " ").len, 300)] });
             };
@@ -1788,7 +1911,7 @@ fn checkUnstableVerify(arena: Allocator, run: AbRun, v: Found, rulings: []Ruling
         all_ruled = false;
         try report.refused("WPT verify unstable entry without a `verify` ruling for its file: {s}:{d}: {s}", .{ run.unstable_file, e.line.line_no, mem.trim(u8, e.line.line, " ")[0..@min(mem.trim(u8, e.line.line, " ").len, 300)] });
     };
-    if (all_ruled) try report.quote(try std.fmt.allocPrint(arena, "WPT verify: {s}; its {d} unstable entries each covered by a `verify` ruling for its file", .{ v.line, u.entries.len }));
+    if (all_ruled) try report.quote(try std.fmt.allocPrint(arena, "WPT verify: {s}; its {d} unstable entries each known timing-bound or covered by a `verify` ruling for its file", .{ v.line, u.entries.len }));
 }
 
 fn checkRuledFiles(arena: Allocator, git: Git, base: []const u8, tip: []const u8, rulings: []Ruling, held: []const u8, report: *Report) !void {
@@ -2789,4 +2912,40 @@ test "the check: a loss and an unstable verify entry of a known timing-bound sub
     try testing.expect(reportHas(&r2, "REFUSED A/B loss without a ruling", nav));
     try testing.expect(reportHas(&r2, "REFUSED A/B subtest loss without a ruling", "Service worker controlled navigation timing"));
     try testing.expect(reportHas(&r2, "REFUSED WPT verify unstable entry without a `verify` ruling", "ab3/verify.log:3:"));
+}
+
+test "the check: a file loss made only of subtests PASS|FAIL on both builds is known; one more lost subtest makes it a finding" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const compare = "==== THE A/B 3:14 PM ET: base 1111111111 against tip " ++ sha_a[0..10] ++ "\n" ++
+        "  files whose record changed: 1 (1 lost subtests, 0 newly blocking, 0 new crashes); tests and subtests that differ: 1; changed files: 1\n" ++
+        "  LOST  js/import.html: OK 3 -> OK 2\n" ++
+        "    /js/import.html :: dynamic  PASS -> FAIL\n";
+    const two = "==== THE A/B 3:14 PM ET: base 1111111111 against tip " ++ sha_a[0..10] ++ "\n" ++
+        "  files whose record changed: 1 (2 lost subtests, 0 newly blocking, 0 new crashes); tests and subtests that differ: 2; changed files: 1\n" ++
+        "  LOST  js/import.html: OK 3 -> OK 1\n" ++
+        "    /js/import.html :: dynamic  PASS -> FAIL\n" ++
+        "    /js/import.html :: static  PASS -> FAIL\n";
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "show " ++ sha_n ++ ":tools/wpt_build_differences.txt", differences_text);
+    try g.put(ar, "show " ++ sha_b ++ ":tools/wpt_build_differences.txt", differences_text);
+    for ([_][]const u8{ compare, two }, 0..) |text, k| {
+        var files: std.ArrayList(EvidenceFile) = .empty;
+        for (try evidenceFiles(ar, sha_a)) |f| if (!mem.startsWith(u8, f.path, "ab/")) try files.append(ar, f);
+        try files.append(ar, .{ .path = "ab4/ab.log", .text = "A/B START 2:56 PM ET 2026-11-28: 3 files; steps ab bug rerun verify; out /x\n-- verify END 3:30 PM ET rc=0 over 1 files: STABLE\nA/B END 3:31 PM ET 2026-11-28 -> /x: exit 1 (findings)\n" });
+        try files.append(ar, .{ .path = "ab4/ab-compare.txt", .text = text });
+        try files.append(ar, .{ .path = "ab4/bug-compare.txt", .text = bug_text });
+        const ev = try readEvidence(ar, files.items);
+        const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+        if (k == 0) {
+            try testing.expectEqual(@as(u32, 0), r.problems);
+            try testing.expect(reportHas(&r, "OK A/B loss, known PASS|FAIL on both builds (tools/wpt_build_differences.txt:5, upstream wpt#64475)", "LOST  js/import.html"));
+        } else {
+            try testing.expect(reportHas(&r, "REFUSED A/B loss without a ruling", "js/import.html"));
+            try testing.expect(reportHas(&r, "REFUSED A/B subtest loss without a ruling", ":: static"));
+            try testing.expectEqual(@as(u32, 2), r.problems);
+        }
+    }
 }
