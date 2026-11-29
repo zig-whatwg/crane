@@ -123,6 +123,9 @@ pub const Body = struct {
             retain: *const fn (ctx: *anyopaque) void,
             release: *const fn (ctx: *anyopaque) void,
             read: *const fn (ctx: *anyopaque, allocator: Allocator) ReadError![]u8,
+            /// The whole source with its files read as they now are (an
+            /// upload's: the user's ruling blobsrc2-9). Null: `read`.
+            read_as_is: ?*const fn (ctx: *anyopaque, allocator: Allocator) ReadError![]u8 = null,
         };
 
         pub fn retain(self: BodyLazySource) BodyLazySource {
@@ -135,6 +138,13 @@ pub const Body = struct {
         }
 
         pub fn read(self: BodyLazySource, allocator: Allocator) ReadError![]u8 {
+            return self.ops.read(self.ctx, allocator);
+        }
+
+        /// `read`, or - `as_is` - the read an upload makes, its files as
+        /// they now are.
+        pub fn readAs(self: BodyLazySource, allocator: Allocator, as_is: bool) ReadError![]u8 {
+            if (as_is) if (self.ops.read_as_is) |read_as_is| return read_as_is(self.ctx, allocator);
             return self.ops.read(self.ctx, allocator);
         }
     };
@@ -257,10 +267,12 @@ pub const Body = struct {
 
     /// Materialize a lazy body into `data` and release `lazy`. No-op if the
     /// body is already in-memory. Used by fire-and-forget senders
-    /// (`dom.keepalive_fetch`) that hand the request directly to `AsyncFetch`.
+    /// (`dom.keepalive_fetch`) that hand the request directly to `AsyncFetch`:
+    /// an upload, whose files are read as they now are (`readAs`; the user's
+    /// ruling blobsrc2-9).
     pub fn materializeLazy(self: *Self) BodyLazySource.ReadError!void {
         const lazy = self.lazy orelse return;
-        const bytes = try lazy.read(self.allocator);
+        const bytes = try lazy.readAs(self.allocator, true);
         self.data.deinit(self.allocator);
         self.data = .fromOwnedSlice(bytes);
         self.source = .{ .bytes = self.data.items };

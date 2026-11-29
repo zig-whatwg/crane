@@ -494,7 +494,7 @@ fn readAllBytes(instance: *runtime.Instance, as: ReadAs) anyerror!runtime.JSValu
     // length of the file (lane blobsrc2, finding 3b). In-memory bytes are
     // all there: one task, as before.
     if (!task.blob_data.isMemoryOnly()) {
-        if (dom.blob_bytes.ChunkedRead.start(instance.ctx, task.blob_data, dom.blob_bytes.read_all_chunk, task.chunkedClient()) catch null) |read| {
+        if (dom.blob_bytes.ChunkedRead.start(instance.ctx, task.blob_data, dom.blob_bytes.read_all_chunk, dom.blob_bytes.readModeFor(.blob_read), task.chunkedClient()) catch null) |read| {
             task.chunked = read;
             read.next();
             return promise.take();

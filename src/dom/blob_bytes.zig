@@ -35,6 +35,58 @@ pub const FileBacking = file.FileBacking;
 pub const FileSourceOps = file.FileSourceOps;
 pub const FileReadError = file.FileReadError;
 pub const MaterializedBytes = file.MaterializedBytes;
+pub const ReadMode = file.ReadMode;
+
+/// The readers of a file-backed Blob, by how the user's rulings have them
+/// read a file changed since its selection (`readModeFor`).
+pub const Reader = enum {
+    /// FileReader and FileReaderSync.
+    file_reader,
+    /// text(), bytes(), arrayBuffer(), stream(), and a Request's or
+    /// Response's body read by script.
+    blob_read,
+    /// Structured serialization outside IndexedDB (history state, a
+    /// Notification's data, ...), a blob: URL's fetch, WebSocket send(),
+    /// createImageBitmap.
+    other,
+    /// A form submission's, fetch()'s, XMLHttpRequest's and sendBeacon's or
+    /// a keepalive fetch's request body.
+    upload,
+    /// IndexedDB's record storage (IDB 6.1 "store a record" step 4).
+    indexeddb_store,
+};
+
+/// THE ONE SWITCH for a file changed since its selection: how `reader`
+/// reads it. The user's ruling blobsrc2-9 (2026-11-29): uploads and
+/// IndexedDB's store read the file as it now is - its new bytes, no error -
+/// and every other reader keeps the snapshot check (File API 7.1,
+/// SnapshotState: NotReadableError). It deviates from the File API's
+/// snapshot text, which every read follows; the browsers' majority does not
+/// for those two:
+/// - uploads, Chrome + Firefox: lane blobsrc2's probe (chat.local, 2026-11-29
+///   2:33 PM UTC, Chrome 157.0.8103.78, Firefox 159.0.1) - a form submission
+///   of a rewritten file sent its new bytes in both, XHR its new bytes in
+///   Chrome (Firefox's fetch/XHR the snapshot's length of them); Chrome's
+///   upload checks a modification time only once a snapshot was captured
+///   (File::LastModifiedTime -> CaptureSnapshotIfNeeded,
+///   third_party/blink/renderer/core/fileapi/file.cc; chromium 1fa7bf144c),
+///   and Gecko's FSMultipartFormData::AddNameBlobPair checks none
+///   (dom/html/HTMLFormSubmission.cpp, firefox 46b47ff24a). WebKit checks
+///   the time and cuts the body short (FormDataStreamCFNet.mm
+///   advanceCurrentStream, 7b383b2a63).
+/// - IndexedDB, Firefox + Safari: Firefox 159 stored a rewritten file's new
+///   bytes (the probe); Gecko's ObjectStoreAddOrPutRequestOp copies the
+///   file as it is (dom/indexedDB/ActorsParent.cpp), WebKit's
+///   populateBlobsForFileWriting passes only its path
+///   (Source/WebCore/Modules/indexeddb, BlobRegistryImpl.cpp); Chrome checks
+///   the size and aborts the transaction with DataError (content/browser/
+///   indexed_db/instance/leveldb/backing_store.cc WriteNewBlobs).
+pub fn readModeFor(reader: Reader) ReadMode {
+    return switch (reader) {
+        .upload, .indexeddb_store => .as_is,
+        .file_reader, .blob_read, .other => .snapshot,
+    };
+}
 
 pub const Steps = struct {
     /// Give `blob` - new, from `interfaces.Blob.init`, with no data yet - a
@@ -216,6 +268,8 @@ pub const ChunkedRead = struct {
     data: *file.BlobData,
     cursor: file.BlobData.Cursor = .{},
     chunk_size: u32,
+    /// How its file parts are read (`readModeFor`).
+    mode: ReadMode,
     client: Client,
     refs: u32 = 1,
     cancelled: bool = false,
@@ -242,7 +296,7 @@ pub const ChunkedRead = struct {
     /// A chunked read of `data` (retained) for `realm`'s event loop. Null
     /// when the realm has no loop to queue its tasks on (an engine-less
     /// test's): the caller reads as before. Nothing is read until `next`.
-    pub fn start(realm: runtime.Context, data: *file.BlobData, chunk_size: u32, client: Client) error{OutOfMemory}!?*ChunkedRead {
+    pub fn start(realm: runtime.Context, data: *file.BlobData, chunk_size: u32, mode: ReadMode, client: Client) error{OutOfMemory}!?*ChunkedRead {
         if (realm.getOptionalEventLoop() == null) return null;
         const self = try realm.allocator.create(ChunkedRead);
         self.* = .{
@@ -250,6 +304,7 @@ pub const ChunkedRead = struct {
             .realm = realm,
             .data = data.retain(),
             .chunk_size = chunk_size,
+            .mode = mode,
             .client = client,
         };
         return self;
@@ -311,7 +366,7 @@ pub const ChunkedRead = struct {
         const self: *ChunkedRead = @ptrCast(@alignCast(data.?));
         const client = self.client;
         while (true) {
-            const piece = self.data.pieceAt(self.cursor, self.chunk_size);
+            const piece = self.data.pieceAt(self.cursor, self.chunk_size, self.mode);
             self.cursor = piece.at;
             switch (piece.what) {
                 .end => {
@@ -323,7 +378,7 @@ pub const ChunkedRead = struct {
                     return client.chunk(client.context, bytes);
                 },
                 .file => |range| {
-                    const bytes = range.backing.ops.read(range.backing.ctx, range.offset, range.length, self.allocator) catch |err| {
+                    const bytes = range.backing.read(range.offset, range.length, self.mode, self.allocator) catch |err| {
                         self.done = true;
                         return client.failed(client.context, err);
                     };
@@ -333,13 +388,20 @@ pub const ChunkedRead = struct {
                         self.cursor = .{ .part = self.cursor.part + 1 };
                         continue;
                     }
-                    // A file that gave nothing where its snapshot said it
-                    // had bytes is not the file it was.
                     if (bytes.len == 0) {
+                        // Read as it now is, the part's file ends here.
+                        if (self.mode == .as_is) {
+                            self.cursor = .{ .part = self.cursor.part + 1 };
+                            continue;
+                        }
+                        // A file that gave nothing where its snapshot said
+                        // it had bytes is not the file it was.
                         self.done = true;
                         return client.failed(client.context, error.NotReadableError);
                     }
-                    self.cursor.offset += bytes.len;
+                    if (self.mode == .as_is and bytes.len < range.length) {
+                        self.cursor = .{ .part = self.cursor.part + 1 };
+                    } else self.cursor.offset += bytes.len;
                     return client.chunk(client.context, bytes);
                 },
             }

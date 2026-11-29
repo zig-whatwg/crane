@@ -456,7 +456,7 @@ const ReadOperation = struct {
             // loop runs its other tasks between two chunks (lane blobsrc2,
             // finding 3b). In-memory bytes are one chunk, read here.
             if (!data.isMemoryOnly()) {
-                if (blob_bytes.ChunkedRead.start(self.reader.ctx, data, blob_bytes.read_all_chunk, self.chunkedClient()) catch null) |read| {
+                if (blob_bytes.ChunkedRead.start(self.reader.ctx, data, blob_bytes.read_all_chunk, blob_bytes.readModeFor(.file_reader), self.chunkedClient()) catch null) |read| {
                     self.chunked = read;
                     return read.next();
                 }

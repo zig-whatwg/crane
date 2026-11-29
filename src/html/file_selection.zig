@@ -321,14 +321,25 @@ const PlatformFileBacking = struct {
 
     const ops: blob_bytes.FileSourceOps = .{
         .read = &read,
+        .read_as_is = &readAsIs,
         .release = &release,
     };
 
     fn read(ctx: *anyopaque, offset: u64, length: u32, allocator: std.mem.Allocator) blob_bytes.FileReadError![]u8 {
+        return readPicked(ctx, offset, length, .snapshot, allocator);
+    }
+
+    /// The file as it now is, for an upload or IndexedDB's store
+    /// (dom.blob_bytes.readModeFor; the user's ruling blobsrc2-9).
+    fn readAsIs(ctx: *anyopaque, offset: u64, length: u32, allocator: std.mem.Allocator) blob_bytes.FileReadError![]u8 {
+        return readPicked(ctx, offset, length, .unchecked, allocator);
+    }
+
+    fn readPicked(ctx: *anyopaque, offset: u64, length: u32, mode: platform.PickedFileReadMode, allocator: std.mem.Allocator) blob_bytes.FileReadError![]u8 {
         const self: *PlatformFileBacking = @ptrCast(@alignCast(ctx));
         const request = try ReadRequest.create(allocator);
         defer request.release();
-        platform.readPickedFile(self.browser, self.token, offset, length, request.reply());
+        platform.readPickedFile(self.browser, self.token, offset, length, mode, request.reply());
         const answer = request.take() orelse return error.NotReadableError;
         return switch (answer.status) {
             .ok => if (answer.bytes.len == 0) try allocator.alloc(u8, 0) else answer.bytes,

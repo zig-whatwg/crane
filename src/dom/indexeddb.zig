@@ -271,8 +271,9 @@ pub fn storeKeyPath(store: *const storage.indexeddb.IDBObjectStore) ?storage.ind
 /// transaction at commit with DataError (Transaction::BlobWriteComplete,
 /// content/browser/indexed_db/instance/transaction.cc at chromium
 /// 1fa7bf144c). Crane follows the Firefox + Safari majority (ruling
-/// blobsrc2-3). A file changed since its snapshot fails the same way (the
-/// snapshot check; the user's ruling R2 is pending).
+/// blobsrc2-3). A file changed since its selection is stored as it now is,
+/// with no error (dom.blob_bytes.readModeFor(.indexeddb_store), the user's
+/// ruling blobsrc2-9: the Firefox + Safari majority).
 fn resolveAttachments(realm: runtime.Context, allocator: std.mem.Allocator, attachments: ?*runtime.SerializedAttachments) !?*runtime.SerializedAttachments {
     const source = attachments orelse return null;
     const resolved = try runtime.SerializedAttachments.create(allocator);
@@ -282,12 +283,15 @@ fn resolveAttachments(realm: runtime.Context, allocator: std.mem.Allocator, atta
         // steps); any other attachment is one this step cannot store.
         if (entry.tag != runtime.SerializedAttachments.blob_tag) return error.DataCloneError;
         const data: *file.BlobData = @ptrCast(@alignCast(entry.ptr));
-        var bytes = data.readBytes(allocator) catch |err| return switch (err) {
+        // Its file as it now is (dom.blob_bytes.readModeFor, ruling
+        // blobsrc2-9): a file changed since its selection is stored with its
+        // new bytes; one that is gone fails.
+        const bytes = data.readAll(allocator, @import("blob_bytes.zig").readModeFor(.indexeddb_store)) catch |err| return switch (err) {
             error.OutOfMemory => error.OutOfMemory,
             error.NotFoundError, error.NotReadableError => error.UnknownError,
         };
-        defer bytes.deinit();
-        const memory = try file.BlobData.initWithType(realm.allocator, bytes.slice, data.getType());
+        defer allocator.free(bytes);
+        const memory = try file.BlobData.initWithType(realm.allocator, bytes, data.getType());
         _ = resolved.append(entry.tag, memory, &releaseBlobData) catch |err| {
             memory.deinit();
             return err;

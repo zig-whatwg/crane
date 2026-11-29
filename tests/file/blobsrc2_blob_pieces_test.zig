@@ -26,7 +26,7 @@ fn walk(data: *const BlobData, max_len: u32, out: *std.ArrayList(u8)) !void {
     var cursor: BlobData.Cursor = .{};
     var steps: usize = 0;
     while (steps < 64) : (steps += 1) {
-        const piece = data.pieceAt(cursor, max_len);
+        const piece = data.pieceAt(cursor, max_len, .snapshot);
         cursor = piece.at;
         switch (piece.what) {
             .end => return,
@@ -58,7 +58,7 @@ test "an in-memory BlobData is read a chunk at a time, then ends; an empty one e
 
     const empty = try BlobData.init(testing.allocator, "", "");
     defer empty.deinit();
-    try testing.expect(empty.pieceAt(.{}, 3).what == .end);
+    try testing.expect(empty.pieceAt(.{}, 3, .snapshot).what == .end);
 }
 
 test "a composite BlobData's parts come in order: bytes, file ranges a chunk at a time, a 0-byte file part as a probe" {
@@ -95,8 +95,34 @@ test "a piece's cursor skips the parts already read to their end" {
     const data = try BlobData.initParts(testing.allocator, parts, 6, "");
     defer data.deinit();
     // Past the file part's end: the bytes part, at its start.
-    const piece = data.pieceAt(.{ .part = 0, .offset = 4 }, 16);
+    const piece = data.pieceAt(.{ .part = 0, .offset = 4 }, 16, .snapshot);
     try testing.expectEqual(@as(usize, 1), piece.at.part);
     try testing.expectEqual(@as(u64, 0), piece.at.offset);
     try testing.expectEqualStrings("xy", piece.what.bytes);
+}
+
+test "read as it now is (ReadMode.as_is), a part that is its whole file is open-ended; a slice stays bounded" {
+    var ctx: u8 = 0;
+    const backing = try file.FileBacking.init(testing.allocator, &ctx, &NoFile.ops, 4, 0);
+    defer backing.release();
+    const parts = try testing.allocator.alloc(file.Part, 2);
+    parts[0] = .{ .file = .{ .backing = backing.retain(), .offset = 0, .length = 4 } };
+    parts[1] = .{ .file = .{ .backing = backing.retain(), .offset = 1, .length = 2 } };
+    const data = try BlobData.initParts(testing.allocator, parts, 6, "");
+    defer data.deinit();
+
+    // The whole file: read to its current end, past the 4 bytes it had -
+    // a read that comes back short ends the part.
+    const whole = data.pieceAt(.{ .part = 0, .offset = 4 }, 16, .as_is);
+    try testing.expectEqual(@as(usize, 0), whole.at.part);
+    try testing.expect(whole.what.file.open_ended);
+    try testing.expectEqual(@as(u64, 4), whole.what.file.offset);
+    try testing.expectEqual(@as(u32, 16), whole.what.file.length);
+    // A slice of it: within the slice.
+    const slice = data.pieceAt(.{ .part = 1, .offset = 0 }, 16, .as_is);
+    try testing.expect(!slice.what.file.open_ended);
+    try testing.expectEqual(@as(u64, 1), slice.what.file.offset);
+    try testing.expectEqual(@as(u32, 2), slice.what.file.length);
+    // Read with the snapshot, the whole file ends at its 4 bytes.
+    try testing.expectEqual(@as(usize, 1), data.pieceAt(.{ .part = 0, .offset = 4 }, 16, .snapshot).at.part);
 }

@@ -37,6 +37,13 @@ pub const FileReadError = error{
     OutOfMemory,
 };
 
+/// How a file-backed part is read: `snapshot`, only while its file is the one
+/// that was chosen (File API 7.1: a changed snapshot state is
+/// NotReadableError), or `as_is`, the file as it now is - for the readers
+/// that upload or store a changed file's new bytes (the user's ruling
+/// blobsrc2-9; dom.blob_bytes.readModeFor decides which reader reads how).
+pub const ReadMode = enum { snapshot, as_is };
+
 /// Platform-neutral operations for a file-backed Blob source, modeled on
 /// `url.BlobURLEntry.Operations` so `file` stays independent of `platform`.
 pub const FileSourceOps = struct {
@@ -45,6 +52,11 @@ pub const FileSourceOps = struct {
     /// state and returns an empty slice on success. Caller owns the returned
     /// slice (freed with `allocator`).
     read: *const fn (ctx: *anyopaque, offset: u64, length: u32, allocator: std.mem.Allocator) FileReadError![]u8,
+    /// The same read with no snapshot check: up to `length` bytes at
+    /// `offset` of the file as it now is (fewer at its end), NotFoundError
+    /// when it is gone. Null for a source with nothing to check: `read`
+    /// answers `ReadMode.as_is` too.
+    read_as_is: ?*const fn (ctx: *anyopaque, offset: u64, length: u32, allocator: std.mem.Allocator) FileReadError![]u8 = null,
     /// Release the backing token / context when the last reference drops.
     /// Must be thread-safe (may run from any thread of the Browser).
     release: *const fn (ctx: *anyopaque) void,
@@ -85,6 +97,13 @@ pub const FileBacking = struct {
     pub fn retain(self: *FileBacking) *FileBacking {
         _ = self.ref_count.fetchAdd(1, .monotonic);
         return self;
+    }
+
+    /// Up to `length` bytes at `offset`, read `mode`'s way (`ReadMode`).
+    /// Caller owns the result (freed with `allocator`).
+    pub fn read(self: *const FileBacking, offset: u64, length: u32, mode: ReadMode, allocator: std.mem.Allocator) FileReadError![]u8 {
+        if (mode == .as_is) if (self.ops.read_as_is) |read_as_is| return read_as_is(self.ctx, offset, length, allocator);
+        return self.ops.read(self.ctx, offset, length, allocator);
     }
 
     pub fn release(self: *FileBacking) void {
@@ -359,11 +378,14 @@ pub const BlobData = struct {
         what: union(enum) {
             /// In-memory bytes, BORROWED: valid while the BlobData lives.
             bytes: []const u8,
-            /// A range of a file part, read through `backing.ops.read`. A
+            /// A range of a file part, read through `backing.read`. A
             /// `length` of 0 is a probe of a 0-byte file part: its file must
             /// still be there and unchanged (File API 7.1), as `materialize`
-            /// checks every part's.
-            file: struct { backing: *FileBacking, offset: u64, length: u32 },
+            /// checks every part's. `open_ended` (ReadMode.as_is, a part that
+            /// is its whole file): the file is read to its current end, past
+            /// the size it was chosen with - a read that gives fewer bytes
+            /// than it asked for ends the part.
+            file: struct { backing: *FileBacking, offset: u64, length: u32, open_ended: bool = false },
             /// Every byte was read.
             end,
         },
@@ -371,8 +393,11 @@ pub const BlobData = struct {
 
     /// The next read of a chunked read at `cursor`, of at most `max_len`
     /// bytes (FileAPI "get stream" step 3.1, "reading a chunk from blob" -
-    /// the spec leaves the chunk's size to the implementation).
-    pub fn pieceAt(self: *const BlobData, cursor: Cursor, max_len: u32) Piece {
+    /// the spec leaves the chunk's size to the implementation), read
+    /// `mode`'s way: `as_is` reads a part that is its whole file to the
+    /// file's current end (`open_ended`), and a part sliced from a file
+    /// within the slice, as far as the file still reaches.
+    pub fn pieceAt(self: *const BlobData, cursor: Cursor, max_len: u32, mode: ReadMode) Piece {
         var at = cursor;
         switch (self.storage) {
             .memory => |mem| {
@@ -390,6 +415,12 @@ pub const BlobData = struct {
                             return .{ .at = at, .what = .{ .bytes = b[start..][0..@min(b.len - start, max_len)] } };
                         },
                         .file => |f| {
+                            if (mode == .as_is and f.offset == 0 and f.length == f.backing.snapshot_size) return .{ .at = at, .what = .{ .file = .{
+                                .backing = f.backing,
+                                .offset = at.offset,
+                                .length = max_len,
+                                .open_ended = true,
+                            } } };
                             if (f.length == 0) return .{ .at = at, .what = .{ .file = .{ .backing = f.backing, .offset = f.offset, .length = 0 } } };
                             if (at.offset < f.length) return .{ .at = at, .what = .{ .file = .{
                                 .backing = f.backing,
@@ -402,6 +433,37 @@ pub const BlobData = struct {
                 }
                 return .{ .at = at, .what = .end };
             },
+        }
+    }
+
+    /// Every byte of this BlobData, read `mode`'s way (`ReadMode`): for
+    /// `snapshot`, `materialize`; for `as_is`, each file part as its file now
+    /// is (`pieceAt`), so the result's length is the files' current one.
+    /// OWNED by `allocator`.
+    pub fn readAll(self: *const BlobData, allocator: std.mem.Allocator, mode: ReadMode) FileReadError![]u8 {
+        if (mode == .snapshot) return self.materialize(allocator);
+        var out: std.ArrayListUnmanaged(u8) = .empty;
+        errdefer out.deinit(allocator);
+        var cursor: Cursor = .{};
+        while (true) {
+            const piece = self.pieceAt(cursor, file_read_chunk, .as_is);
+            cursor = piece.at;
+            switch (piece.what) {
+                .end => return out.toOwnedSlice(allocator),
+                .bytes => |bytes| {
+                    try out.appendSlice(allocator, bytes);
+                    cursor.offset += bytes.len;
+                },
+                .file => |range| {
+                    const bytes = try range.backing.read(range.offset, range.length, .as_is, allocator);
+                    defer allocator.free(bytes);
+                    try out.appendSlice(allocator, bytes);
+                    if (range.length == 0 or bytes.len < range.length) {
+                        // The part's file ends here (or the part is empty).
+                        cursor = .{ .part = cursor.part + 1 };
+                    } else cursor.offset += bytes.len;
+                },
+            }
         }
     }
 

@@ -133,6 +133,13 @@ fn readBlobLazy(ctx: *anyopaque, allocator: std.mem.Allocator) fetch.internal.Bo
     return data.materialize(allocator);
 }
 
+/// An upload's whole body, its files read as they now are
+/// (dom.blob_bytes.readModeFor(.upload)).
+fn readBlobLazyAsIs(ctx: *anyopaque, allocator: std.mem.Allocator) fetch.internal.Body.LazySource.ReadError![]u8 {
+    const data: *@import("file").BlobData = @ptrCast(@alignCast(ctx));
+    return data.readAll(allocator, .as_is);
+}
+
 /// The file.BlobData a lazy body source reads - every lazy body source is
 /// one (a file-backed Blob's, or a FormData's composite) - BORROWED; null for
 /// a source of another kind.
@@ -145,6 +152,7 @@ const blob_lazy_ops: fetch.internal.Body.LazySource.Ops = .{
     .retain = &retainBlobLazy,
     .release = &releaseBlobLazy,
     .read = &readBlobLazy,
+    .read_as_is = &readBlobLazyAsIs,
 };
 
 fn blobLazySource(data: *@import("file").BlobData) fetch.internal.Body.LazySource {
@@ -286,10 +294,22 @@ pub const Owner = struct {
 /// a stream of them - a pipe that has already ended. Either way the stream
 /// takes the bytes over.
 pub fn bodyStream(o: Owner) !?*runtime.Instance {
+    return bodyStreamReading(o, blob_bytes.readModeFor(.blob_read));
+}
+
+/// The body's stream, for fetch() to send (Request's bodyStreamToSend): a
+/// body made from a file-backed Blob reads its file as it now is
+/// (dom.blob_bytes.readModeFor(.upload), the user's ruling blobsrc2-9). A
+/// stream script already made keeps the way it was made.
+pub fn uploadBodyStream(o: Owner) !?*runtime.Instance {
+    return bodyStreamReading(o, blob_bytes.readModeFor(.upload));
+}
+
+fn bodyStreamReading(o: Owner, mode: blob_bytes.ReadMode) !?*runtime.Instance {
     if (o.stream.*) |stream| return stream;
     const body = o.body orelse return null;
     const stream = if (body.lazy) |lazy| blk: {
-        break :blk try LazyStream.create(o.instance.ctx, lazy);
+        break :blk try LazyStream.create(o.instance.ctx, lazy, mode);
     } else blk: {
         const pipe = if (body.pipe) |p| p else pipe_blk: {
             const source = try fetch.internal.PipeSource.create(body.allocator);
@@ -1089,6 +1109,8 @@ const LazyStream = struct {
     allocator: std.mem.Allocator,
     ctx: runtime.Context,
     lazy: ?fetch.internal.Body.LazySource,
+    /// How its file parts are read (dom.blob_bytes.readModeFor).
+    mode: blob_bytes.ReadMode,
     /// The chunked read, from the first pull to the end.
     chunked: ?*blob_bytes.ChunkedRead = null,
     /// The controller, from start until deinit.
@@ -1109,11 +1131,11 @@ const LazyStream = struct {
     const chunk_size: usize = 64 * 1024;
     const vtable = srd.Source.VTable{ .start = start, .pull = pull, .cancel = cancel, .deinit = deinitSource };
 
-    fn create(ctx: runtime.Context, lazy: fetch.internal.Body.LazySource) !*runtime.Instance {
+    fn create(ctx: runtime.Context, lazy: fetch.internal.Body.LazySource, mode: blob_bytes.ReadMode) !*runtime.Instance {
         const realm = try js.Realm.ofContext(ctx);
         const allocator = ctx.allocator;
         const self = try allocator.create(LazyStream);
-        self.* = .{ .allocator = allocator, .ctx = ctx, .lazy = lazy.retain() };
+        self.* = .{ .allocator = allocator, .ctx = ctx, .lazy = lazy.retain(), .mode = mode };
         self.busy += 1;
         const stream = srd.createReadableByteStream(realm, ctx, .{ .ctx = self, .vtable = &vtable });
         self.busy -= 1;
@@ -1149,12 +1171,12 @@ const LazyStream = struct {
             // a chunk per task.
             if (lazy.ops == &blob_lazy_ops) {
                 const data: *@import("file").BlobData = @ptrCast(@alignCast(lazy.ctx));
-                self.chunked = blob_bytes.ChunkedRead.start(self.ctx, data, blob_bytes.read_all_chunk, self.client()) catch return error.OutOfMemory;
+                self.chunked = blob_bytes.ChunkedRead.start(self.ctx, data, blob_bytes.read_all_chunk, self.mode, self.client()) catch return error.OutOfMemory;
             }
             if (self.chunked == null) {
                 self.lazy = null;
                 defer lazy.release();
-                self.bytes = lazy.read(self.allocator) catch |err| {
+                self.bytes = lazy.readAs(self.allocator, self.mode == .as_is) catch |err| {
                     self.done = true;
                     if (err == error.OutOfMemory) return error.OutOfMemory;
                     self.errorWith(realm, controller, err);

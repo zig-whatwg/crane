@@ -2616,10 +2616,10 @@ fn failBeforeSend(record: *Navigation, request: *fetch_mod.internal.InternalRequ
 /// "Create navigation params by fetching" step 3's request body when it is a
 /// form's multipart body with file-backed Files (ruling blobsrc2-7): read a
 /// chunk per task (dom.blob_bytes.ChunkedRead, in the navigation's realm),
-/// then the fetch starts with its bytes; a file that cannot be read - gone,
-/// or changed since its snapshot (the user's ruling R2 is pending) - is the
-/// fetch's network error, and the navigation commits Crane's error
-/// document. The body is read whole before anything is sent, where Fetch
+/// then the fetch starts with its bytes - a file changed since its
+/// selection as it now is (dom.blob_bytes.readModeFor(.upload), the user's
+/// ruling blobsrc2-9); a file that is gone is the fetch's network error,
+/// and the navigation commits Crane's error document. The body is read whole before anything is sent, where Fetch
 /// would read it as the request's body stream sends it: so a missing file
 /// fails the navigation before the request goes out, as Chrome's does -
 /// URLLoader::OpenFilesForUpload opens a request's files before it starts
@@ -2630,7 +2630,7 @@ fn readPostBody(record: *Navigation, request: *fetch_mod.internal.InternalReques
     const realm = navigationRealmOf(record.integration) orelse return failBeforeSend(record, request);
     const read = record.allocator.create(PostBodyRead) catch return failBeforeSend(record, request);
     read.* = .{ .record = record, .request = request };
-    const chunked = (dom_module.blob_bytes.ChunkedRead.start(realm, data, dom_module.blob_bytes.read_all_chunk, read.client()) catch null) orelse {
+    const chunked = (dom_module.blob_bytes.ChunkedRead.start(realm, data, dom_module.blob_bytes.read_all_chunk, dom_module.blob_bytes.readModeFor(.upload), read.client()) catch null) orelse {
         record.allocator.destroy(read);
         return failBeforeSend(record, request);
     };
