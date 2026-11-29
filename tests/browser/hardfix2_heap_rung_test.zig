@@ -10,9 +10,7 @@
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
-const runtime = @import("runtime");
 const Browser = browser_mod.Browser;
-const Rung = runtime.BrowserScope.Heap.Rung;
 
 test "a Browser reports its heap's rung - the full one on a 64-bit host - in the production and the bug-finding configuration" {
     inline for (.{ false, true }) |poison| {
@@ -23,8 +21,9 @@ test "a Browser reports its heap's rung - the full one on a 64-bit host - in the
         try testing.expectEqual(browser.scope.heap.?.rung, rung);
         // The pool hosts are 64-bit with the address space to spare: anything
         // else here is the gate's failure, not this test's to excuse.
-        if (runtime.BrowserScope.Heap.profile == .full) {
-            try testing.expectEqual(Rung.full, rung);
+        const Heap = @TypeOf(browser.scope.*).Heap;
+        if (Heap.profile == .full) {
+            try testing.expectEqual(Heap.Rung.full, rung);
             // On the full rung the Browser's general memory is its heap's.
             try testing.expect(browser.scope.heap.?.general_pools);
         }
