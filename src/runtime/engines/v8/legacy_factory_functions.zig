@@ -133,7 +133,34 @@ fn Callback(comptime factory: Factory) type {
                 if (err != error.ExceptionPending) conv.throwWebIDLErrorFromContext(isolate, context, @errorName(err));
                 return;
             };
-            const wrapper = conv.instanceToV8(isolate, element);
+            // The element's wrapper as the wrap answers it is BORROWED: the
+            // node's wrapper slot, a droppable reference (v8_NodeWrapper_Attach)
+            // that nothing else holds yet - the wrapper is new, unmodified and
+            // reached by nothing. NewTarget's steps below allocate on the V8
+            // heap (the "prototype" key, the Get, a getter's script), and a
+            // young-generation collection there reclaims the wrapper and
+            // empties that very slot (NodeWrapperRootsHandler::ResetRoot):
+            // v8_Object_GetPrototypeV2 then read an empty handle - the
+            // production runner's trap on 20,000 `new Image()` in
+            // crane/fx1-responsive-create-amplified-cost.html (lane crashfx1).
+            // So it is held at once, by a handle of our own, until V8 has the
+            // return value - as adoptExistingWrapperIn holds a cached wrapper,
+            // and as Blink's generated constructors, legacy factory functions
+            // included, hold the new wrapper in a v8::Local from
+            // AssociateWithWrapper to V8SetReturnValue
+            // (third_party/blink/renderer/bindings/scripts/bind_gen/interface.py
+            // make_constructor_function_def, chromium main read 2026-11-29;
+            // docs/lessons/architecture-a-borrowed-wrapper-is-droppable-read-it-before-the-next-allocation.md).
+            const borrowed = conv.instanceToV8(isolate, element);
+            if (v8.v8_Value_IsUndefined(borrowed)) {
+                // The element could not be wrapped: the undefined is the
+                // conversion's own, and the element is still ours alone.
+                v8.v8_Value_Dispose(borrowed);
+                element.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(element));
+                return;
+            }
+            const wrapper = v8.v8_Global_Clone(borrowed) orelse return;
+            defer v8.v8_Global_Dispose(wrapper);
             // A getter on NewTarget's "prototype" threw: that exception.
             if (!applyNewTargetPrototype(info, wrapper, isolate, context, factory.interface)) return;
             info.setReturnValue(wrapper);
