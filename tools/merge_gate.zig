@@ -1428,6 +1428,9 @@ pub const EvidenceFile = struct { path: []const u8, text: []const u8 };
 pub fn readEvidence(arena: Allocator, files: []const EvidenceFile) !Evidence {
     var items: std.ArrayList(Item) = .empty;
     var abs: std.ArrayList(AbRun) = .empty;
+    // A window log that printed an A/B goes after the A/B out directories:
+    // the out holds what the log only names (the verify tally).
+    var window_abs: std.ArrayList(AbRun) = .empty;
     var costs: std.ArrayList(CostRun) = .empty;
     var ignored: std.ArrayList([]const u8) = .empty;
     var bad: std.ArrayList([]const u8) = .empty;
@@ -1506,11 +1509,12 @@ pub fn readEvidence(arena: Allocator, files: []const EvidenceFile) !Evidence {
             run.unstable = try parseUnstable(arena, f.text, 1);
             run.compare = try parseCompare(arena, f.text, 1);
             run.bug = try parseBugGate(arena, f.text, 1);
-            try abs.append(arena, run);
+            try window_abs.append(arena, run);
             continue;
         }
         try ignored.append(arena, try std.fmt.allocPrint(arena, "{s}: no crane-remote header, not a wpt_ab or perf_bench window output", .{f.path}));
     }
+    try abs.appendSlice(arena, window_abs.items);
     return .{ .items = items.items, .abs = abs.items, .costs = costs.items, .rulings = rulings, .ignored = ignored.items, .bad_rulings = bad.items };
 }
 
@@ -1727,9 +1731,11 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         var known: u32 = 0;
         for (run.compare.files) |f| {
             if (!(f.lost() or f.newly_blocking or f.newCrash())) continue;
-            // A lost subtest count of a timing-bound file; never a newly
-            // blocking file or a new crash.
-            if (!f.newly_blocking and !f.newCrash()) {
+            // A lost subtest count of a timing-bound file, its status
+            // unchanged: never a status change (a new crash, timeout or
+            // error). A one-subtest file whose flip leaves it OK with none
+            // passing is newly blocking and still only the flip.
+            if (mem.eql(u8, f.base_status, f.tip_status)) {
                 // Known when the file is timing-bound, or when every subtest
                 // it lost is a known flip (and it lost at least one).
                 var why = try tb.explain(arena, f.path, null);
