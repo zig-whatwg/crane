@@ -5,9 +5,8 @@
 //! wrapper cache record - each a DROPPABLE TracedReference (v8_NodeWrapper_Attach, v8_WrapperCell_Attach).
 //! When nothing else reaches the wrapper (a node kept only by its tree, an object script let go of), a
 //! young-generation collection that starts before the borrowed handle is read again reclaims the wrapper, and
-//! NodeWrapperRootsHandler::ResetRoot empties that very handle: the next `handle->Get()` reads null - the C
-//! sanitizer's type-mismatch trap in the production build
-//! (docs/lessons/architecture-a-weakly-held-wrapper-dies-at-the-next-allocation.md).
+//! NodeWrapperRootsHandler::ResetRoot empties that very handle
+//! (docs/lessons/architecture-a-borrowed-wrapper-is-droppable-read-it-before-the-next-allocation.md).
 //!
 //! Two converters did that:
 //! - a dictionary's (and a [Default] toJSON result's) members: each member converted, THEN its key string
@@ -15,11 +14,16 @@
 //! - a settled promise (engine.createResolvedPromise / createRejectedPromise, value_construction.settledPromise):
 //!   the value converted, THEN the resolver made, THEN Resolve read the value.
 //!
-//! Each round converts a span made natively and never wrapped, so the conversion makes its wrapper - young,
-//! unmodified and reached by nothing, as the Image factory's element's was - until the canaries have counted
-//! enough scavenges and enough dropped node wrappers: on main a scavenge that lands on the key or the
-//! resolver allocation empties the handle (an existing wrapper that has survived to the old generation is
-//! never dropped in a scavenge, so a reused node proves nothing - the first form of this test passed on main).
+//! What an emptied handle does depends on the build: the production runner traps on it (the C sanitizer's
+//! null-reference check in `handle->Get()`); this Debug test build reads it as an empty Local, which V8 takes
+//! as a wrong value - the member or the resolution is not the span. So every round checks the VALUE: the
+//! member, or the promise's result, must be the span's wrapper, an object. (The first form of this test
+//! checked only that nothing crashed, and passed on main.)
+//!
+//! Each round converts a span kept only by its parent: script holds the parent, never the span, so after each
+//! round nothing reaches the span's wrapper and it is never promoted - every scavenge may drop it. The
+//! dictionary's member has a long name, so its key (made inside the window on main) is most of a round's young
+//! allocation; the promise is all of it. Canaries: enough scavenges, and V8 did drop node wrappers in them.
 //! The file shares tests/v8's process and makes its own agent per test.
 
 const std = @import("std");
@@ -33,13 +37,15 @@ const interfaces = @import("interfaces");
 
 const DeferredTeardown = runtime.gc.DeferredTeardown;
 
-/// Scavenges each test sees before it may stop. On main a scavenge that lands in the window ends the process:
-/// for a promise the window holds about half of a round's young allocation (the promise; the wrapper is made
-/// before it), for a dictionary member about a fifth (the key; the object and the wrapper come first), so 40
-/// leave main's code no real chance to pass (0.8^40 < 0.0002).
-const scavenges_wanted = 40;
+/// Scavenges each test sees before it may stop. On main nearly every scavenge lands in the window - the long
+/// key or the promise is nearly all of a round's young allocation - and the first that drops the span's
+/// wrapper there fails the round's check; 16 leave main's code no real chance to pass.
+const scavenges_wanted = 16;
 /// A bound on the rounds, should the young generation never fill (the canary then fails the test).
 const max_rounds = 4_000_000;
+
+/// The member's name: long, so that its key String is most of a round's young allocation.
+const long_name = "a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_";
 
 const WindowHost = struct {
     fn createGlobalObject(r: runtime.Context, global_this: runtime.JSValue, host: ?*anyopaque) ?*runtime.Instance {
@@ -127,10 +133,11 @@ const Page = struct {
         return engine.convertToPlatformObject(self.realm, held.value) orelse error.NotAPlatformObject;
     }
 
-    /// The XML document the rounds make their spans in (`globalThis.d`, which script keeps).
-    fn document(self: Page) !*runtime.Instance {
-        try self.run("globalThis.d = new Document();");
-        return self.instance("d");
+    /// `root.firstChild`, a span only its parent keeps: script holds `root`, and nothing reaches the span's
+    /// wrapper once the evaluation's result is released.
+    fn keptSpan(self: Page) !*runtime.Instance {
+        try self.run("globalThis.d = new Document(); globalThis.root = d.createElement('section');");
+        return self.instance("root.appendChild(d.createElement('span'))");
     }
 
     /// Node wrappers V8 dropped in this agent's young-generation collections so far.
@@ -152,22 +159,30 @@ const Page = struct {
     }
 };
 
-/// A dictionary with one interface-typed member, as codegen emits one (InkPresenterParam's shape).
+/// A dictionary with one interface-typed member, as codegen emits one (InkPresenterParam's shape), under
+/// `long_name`.
 const Holder = struct {
     pub const webidl_dictionary = true;
-    element: ?*runtime.Instance = null,
+    a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_: ?*runtime.Instance = null,
 };
 
-/// A [Default] toJSON result with one interface-typed attribute (PerformanceEventTiming's `target`).
+/// A [Default] toJSON result with one interface-typed attribute (PerformanceEventTiming's `target`), under
+/// `long_name`.
 const HolderToJSON = struct {
-    element: ?*runtime.Instance,
+    a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_: ?*runtime.Instance,
     pub const default_to_json = true;
 };
 
-/// A span of `document`, never wrapped: the conversion under test makes its wrapper.
-fn freshSpan(document: *runtime.Instance) !*runtime.Instance {
-    const Options = @typeInfo(@TypeOf(interfaces.Document.call_createElement)).@"fn".param_types[2].?;
-    return interfaces.Document.call_createElement(document, runtime.DOMString.initInterned("span"), Options.notPassed());
+comptime {
+    std.debug.assert(@hasField(Holder, long_name));
+    std.debug.assert(@hasField(HolderToJSON, long_name));
+}
+
+/// `T` with its one member the span.
+fn holding(comptime T: type, span: *runtime.Instance) T {
+    var value: T = undefined;
+    @field(value, long_name) = span;
+    return value;
 }
 
 /// The canaries: enough scavenges, and V8 did drop node wrappers in them (the window was there to be hit).
@@ -178,29 +193,28 @@ fn expectCollected(page: Page, scavenges_before: u64, dropped_before: u64, round
     if (scavenges < scavenges_wanted or dropped == 0) return error.TooFewCollections;
 }
 
-/// Converts `T{ element = <a fresh span> }` until the canary has seen `scavenges_wanted` scavenges, then once
-/// more to check the member is that span's wrapper.
+/// Converts `T` holding the span until the canaries are satisfied, each round checking that the object's
+/// member is an object - the span's wrapper.
 fn convertUntilScavenged(comptime T: type, page: Page, queue: *DeferredTeardown) !void {
-    const document = try page.document();
+    const span = try page.keptSpan();
     const entered = page.enter();
     defer page.leave(entered);
+    const key = ffi.v8_String_NewFromUtf8(page.isolate(), long_name.ptr, long_name.len) orelse return error.StringFailed;
+    defer ffi.v8_String_Dispose(key);
     const scavenges_before = page.scavenges();
     const dropped_before = page.dropped();
     var rounds: usize = 0;
     while (page.scavenges() - scavenges_before < scavenges_wanted and rounds < max_rounds) : (rounds += 1) {
-        const object = try v8.conversions.toV8Value(T, page.isolate(), page.context(), .{ .element = try freshSpan(document) });
-        ffi.v8_Value_Dispose(object);
+        const object = try v8.conversions.toV8Value(T, page.isolate(), page.context(), holding(T, span));
+        defer ffi.v8_Value_Dispose(object);
+        const member = ffi.v8_Object_Get(@ptrCast(object), page.context(), @ptrCast(key)) orelse return error.NoMember;
+        defer ffi.v8_Value_Dispose(member);
+        if (!ffi.v8_Value_IsObject(member)) {
+            std.debug.print("round {d}: the member is not the span's wrapper (an emptied handle was read)\n", .{rounds});
+            return error.MemberLost;
+        }
     }
     try expectCollected(page, scavenges_before, dropped_before, rounds);
-
-    const span = try freshSpan(document);
-    const object = try v8.conversions.toV8Value(T, page.isolate(), page.context(), .{ .element = span });
-    defer ffi.v8_Value_Dispose(object);
-    const key = ffi.v8_String_NewFromUtf8(page.isolate(), "element", 7) orelse return error.StringFailed;
-    defer ffi.v8_String_Dispose(key);
-    const member = ffi.v8_Object_Get(@ptrCast(object), page.context(), @ptrCast(key)) orelse return error.NoMember;
-    defer ffi.v8_Value_Dispose(member);
-    try testing.expectEqual(span, engine.convertToPlatformObject(page.realm, runtime.JSValue.fromHandle(@ptrCast(member))) orelse return error.NotTheSpan);
     page.settle(queue);
 }
 
@@ -220,16 +234,25 @@ test "a [Default] toJSON member whose wrapper nothing reaches is read before its
     try convertUntilScavenged(HolderToJSON, page, &queue);
 }
 
-/// engine.createResolvedPromise with a fresh span, until the canary has seen `scavenges_wanted` scavenges.
-/// (createRejectedPromise is the same settledPromise; a rejection nobody handles would be tracked per round.)
+/// engine.createResolvedPromise with the span until the canaries are satisfied, each round checking that the
+/// promise's result is an object - the span's wrapper. (createRejectedPromise is the same settledPromise; a
+/// rejection nobody handles would be tracked per round.)
 fn resolveUntilScavenged(page: Page, queue: *DeferredTeardown) !void {
-    const document = try page.document();
+    const span = try page.keptSpan();
     const scavenges_before = page.scavenges();
     const dropped_before = page.dropped();
     var rounds: usize = 0;
     while (page.scavenges() - scavenges_before < scavenges_wanted and rounds < max_rounds) : (rounds += 1) {
-        const promise = try engine.createResolvedPromise(page.realm, .{ .instance = try freshSpan(document) });
-        promise.release();
+        const promise = try engine.createResolvedPromise(page.realm, .{ .instance = span });
+        defer promise.release();
+        const entered = page.enter();
+        defer page.leave(entered);
+        const result = ffi.v8_Promise_Result(@ptrCast(@alignCast(promise.value.handle.ptr))) orelse return error.NoResult;
+        defer ffi.v8_Value_Dispose(result);
+        if (!ffi.v8_Value_IsObject(result)) {
+            std.debug.print("round {d}: the promise's result is not the span's wrapper (an emptied handle was read)\n", .{rounds});
+            return error.ResolutionLost;
+        }
     }
     try expectCollected(page, scavenges_before, dropped_before, rounds);
     page.settle(queue);
