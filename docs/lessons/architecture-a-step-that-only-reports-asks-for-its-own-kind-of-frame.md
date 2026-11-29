@@ -11,6 +11,6 @@
 1. `update_the_rendering.requestEventTimingDispatch` and `Loop.request_event_timing_dispatch`. rendering.zig marks such a request `FrameRequest.event_timing_only`, and any other request for the same document makes it a whole one.
 2. `nextRenderDeadline` returns null while only such requests are armed, so `frameArmed`/`renderingExpected` read no rendering update coming. The loop's timers still wake it.
 3. `frameTimerFired` runs `dispatchEventTimingOnly` in the frame clock's own task. That covers the tab's documents in update the rendering's order and runs no other step. It queues no rendering task, so `rendering_queued` never counts it.
-4. Tests: a click with no visible effect is dispatched while `renderingExpected` stays false; an open LoAF frame survives the opportunity (only a whole update's steps 20-21 end one); and a listener's requestAnimationFrame still gets a whole update.
+4. Tests: a click with no visible effect is dispatched while `renderingExpected` stays false; the tab's count of whole updates (`Frames.frame_number`) does not move for the opportunity; and a listener's requestAnimationFrame still gets a whole update. A first try read an open LoAF frame as the sign, but any task of the document that ends with no update coming closes that frame too, so it did not tell the two kinds apart.
 
 **Takeaway**: **"Give me a turn" and "something will change on screen" are different requests. A step that only reports asks for its own kind of opportunity, one no visible-update predicate counts, or every task before it misreports a coming frame.**

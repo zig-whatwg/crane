@@ -20,7 +20,6 @@ const testing = std.testing;
 const html = @import("html");
 const dom = @import("dom");
 const runtime = @import("runtime");
-const platform = @import("platform");
 const helpers = @import("edges_node_holders_helpers.zig");
 
 const user_input = html.user_input;
@@ -48,10 +47,6 @@ fn click(target: *runtime.Instance) void {
     pointer.click_count = 1;
     user_input.pointerDown(&pointer, 0, .{});
     user_input.pointerUp(&pointer, 0, .{});
-}
-
-fn nowNs() i64 {
-    return @intCast(platform.monotonicNow().ns);
 }
 
 fn clickWithNoVisibleEffect() !void {
@@ -97,32 +92,22 @@ fn eventTimingOnlyOpportunity() !void {
     try page.settle();
     const document = try documentOf(page);
     const target = try element(document, "#t");
+    // The page's tab's frame clock (the Browser's one tab): its count of
+    // whole rendering updates (each one's step 1 counts; no other path
+    // does).
+    const clocks = page.browser.event_loop.?.frame_clocks.items;
+    try testing.expectEqual(@as(usize, 1), clocks.len);
+    const frames = clocks[0];
+    const updates_before = frames.frame_number;
 
     click(target);
-    // A frame left open the way an earlier task leaves it when a rendering
-    // update is coming (Long Animation Frames §3.2.1 record task end time
-    // step 8): only update the rendering ends it - step 20 "record rendering
-    // time" or step 21 "mark paint timing" - so it says whether one ran.
-    const opened = nowNs();
-    dom.frame_timing.recordTaskStartTime(document, opened);
-    dom.frame_timing.recordTaskEndTime(document, opened + std.time.ns_per_ms, true);
-    try testing.expect(dom.frame_timing.hasActiveFrameTimingInfo(document));
-
     try page.settle();
-    // Read before any script runs: a script's end is a task end of its own.
-    const still_open = dom.frame_timing.hasActiveFrameTimingInfo(document);
     // The click's entries were dispatched...
     try expect(page, "['pointerdown', 'pointerup', 'click'].map(type => performance.eventCounts.get(type)).join(',')", "1,1,1");
-    // ...by an opportunity that ran no other rendering step.
-    try testing.expect(still_open);
-
-    // The frame ends with a task that expects no rendering update.
-    if (dom.frame_timing.hasActiveFrameTimingInfo(document)) {
-        const closing = nowNs();
-        dom.frame_timing.recordTaskStartTime(document, closing);
-        dom.frame_timing.recordTaskEndTime(document, closing, false);
-    }
-    try testing.expect(!dom.frame_timing.hasActiveFrameTimingInfo(document));
+    // ...by an opportunity that was no whole rendering update: no
+    // animation frame callbacks, style update, Resize Observer or Long
+    // Animation Frames step ran for it.
+    try testing.expectEqual(updates_before, frames.frame_number);
 }
 
 test "an event-timing-only rendering opportunity dispatches the pending entries and runs no other step of update the rendering" {
@@ -141,12 +126,18 @@ fn visibleWorkStillRenders() !void {
     const document = try documentOf(page);
     const target = try element(document, "#t");
 
+    const clocks = page.browser.event_loop.?.frame_clocks.items;
+    try testing.expectEqual(@as(usize, 1), clocks.len);
+    const frames = clocks[0];
+    const updates_before = frames.frame_number;
+
     click(target);
     // The listener asked for an animation frame: a whole rendering update,
     // which dispatches the entries too.
     try testing.expect(dom.update_the_rendering.renderingExpected(document));
     try page.settle();
     try expect(page, "String(frames_run) + ':' + performance.eventCounts.get('click')", "1:1");
+    try testing.expect(frames.frame_number > updates_before);
 }
 
 test "an input whose listener asks for a frame gets a whole rendering update, which dispatches its entries" {
