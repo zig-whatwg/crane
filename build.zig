@@ -5884,6 +5884,31 @@ pub fn build(b: *std.Build) void {
     lint_global_state_check.has_side_effects = true;
     lint_global_state_check.setCwd(b.path("."));
     test_step.dependOn(&lint_global_state_check.step);
+
+    // The merge gate (tools/merge_gate.zig, lane mergegate1, 2026-11-28): main
+    // runs it before every merge - `zig build merge-gate -- --lane=<l>
+    // --tip=<sha>` - and it refuses a tip whose evidence directory lacks a
+    // gate's own output. Its tests run with `zig build test`, and alone with
+    // `zig build test-merge-gate`; `merge-gate-exe` installs only the binary.
+    const merge_gate_module = b.createModule(.{
+        .root_source_file = b.path("tools/merge_gate.zig"),
+        // Build-time tool: runs on the host, as codegen does.
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    const merge_gate_exe = b.addExecutable(.{ .name = "merge_gate", .root_module = merge_gate_module });
+    const merge_gate_run = b.addRunArtifact(merge_gate_exe);
+    // It reads git and the evidence directory, which the build graph does not track.
+    merge_gate_run.has_side_effects = true;
+    merge_gate_run.setCwd(b.path("."));
+    merge_gate_run.addPassthruArgs();
+    b.step("merge-gate", "Refuse a lane tip whose evidence lacks a gate (-- --lane=<lane> --tip=<sha>; tools/merge_gate.zig)").dependOn(&merge_gate_run.step);
+    b.step("merge-gate-exe", "Build only zig-out/bin/merge_gate (tools/merge_gate.zig)").dependOn(&b.addInstallArtifact(merge_gate_exe, .{}).step);
+    const merge_gate_tests = b.addTest(.{ .root_module = merge_gate_module });
+    const merge_gate_tests_run = addSuiteRun(b, launch, merge_gate_tests, "tools-merge_gate", null);
+    test_step.dependOn(&merge_gate_tests_run.step);
+    b.step("test-merge-gate", "Run tools/merge_gate.zig's own tests").dependOn(&merge_gate_tests_run.step);
+    addTestVerify(b, launch, merge_gate_tests, "tools-merge_gate", "tools", &.{"merge_gate.zig"});
     // Unicode IDNA tables are regenerated explicitly; normal tests use inline fixtures only.
     const idna_tables_module = b.createModule(.{
         .root_source_file = b.path("tools/url/generate_idna_tables.zig"),
