@@ -94,6 +94,34 @@ test "crash_handler: formatCommandLine redacts secret values in a URL's query an
     try testing.expect(std.mem.indexOf(u8, out, "'http://example.com/plain?a=1&b=2#frag'") != null);
 }
 
+test "crash_handler: real SIGTRAP subprocess prints the SIGTRAP banner and GitHub issue URL" {
+    const res = try std.process.run(testing.allocator, testing.io, .{
+        .argv = &.{ cli_fixtures.crash_fixture, "trap" },
+    });
+    defer testing.allocator.free(res.stdout);
+    defer testing.allocator.free(res.stderr);
+    errdefer std.debug.print("\ntrap stderr:\n{s}\n", .{res.stderr});
+
+    try testing.expect(res.term == .signal);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "Crane crashed") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "SIGTRAP") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/zig-whatwg/crane/issues/new") != null);
+}
+
+test "crash_handler: real SIGILL subprocess prints the SIGILL banner and GitHub issue URL" {
+    const res = try std.process.run(testing.allocator, testing.io, .{
+        .argv = &.{ cli_fixtures.crash_fixture, "ill" },
+    });
+    defer testing.allocator.free(res.stdout);
+    defer testing.allocator.free(res.stderr);
+    errdefer std.debug.print("\nill stderr:\n{s}\n", .{res.stderr});
+
+    try testing.expect(res.term == .signal);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "Crane crashed") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "SIGILL") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/zig-whatwg/crane/issues/new") != null);
+}
+
 test "crash_handler: formats signal header with address and without address" {
     var out1: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out1.deinit();
