@@ -75,6 +75,20 @@ pub const Harness = struct {
         while (waited < ms) : (waited += 10) _ = try self.mcp_server.session.client.pump(10 * std.time.ns_per_ms);
     }
 
+    /// Evaluate `expression` in the first page's main world over the MCP
+    /// server's own CDP session, outside any tool: what a page's own task
+    /// does between two calls, with no tool's wait watching it (a dialog it
+    /// opens stays open), at a point the test orders after the last call
+    /// rather than at a wall-clock delay that bets the call's waits are over.
+    pub fn evaluateBetweenCalls(self: *Harness, expression: []const u8) !void {
+        const session = self.mcp_server.session;
+        const page = session.pages.items[0];
+        const params = try std.fmt.allocPrint(self.arena.allocator(), "{{\"expression\":{f}}}", .{std.json.fmt(expression, .{})});
+        var response = try session.client.call("Runtime.evaluate", params, page.session_id, 5000);
+        defer response.deinit();
+        if (response.result() == null) return error.EvaluateFailed;
+    }
+
     /// tools/call `name`: its text, and whether it is an error.
     pub fn tool(self: *Harness, name: []const u8, arguments: []const u8) !struct { text: []const u8, is_error: bool } {
         const a = self.arena.allocator();
