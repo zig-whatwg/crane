@@ -1,0 +1,2227 @@
+//! `merge_gate`: a lane tip merges only with its evidence (lane mergegate1,
+//! 2026-11-28). The Antigravity audit (tmp/audit-ag/) found merges whose
+//! messages claimed gates that never ran, "0 losses" that were losses and
+//! rulings no one made; a rule an agent reads is not a gate. This tool is:
+//! main runs it before every merge, and it refuses unless the lane's
+//! evidence directory holds, for exactly the tip or a tree that differs from
+//! it only where that kind of evidence cannot see (below), every gate's own
+//! output - never a line a lane typed.
+//!
+//!   merge_gate --lane=<lane> --tip=<sha> [--evidence=<dir>] [--held=<file>]
+//!              [--main=<ref>] [--hot-paths=<file>]
+//!
+//! The evidence directory (default <main checkout>/wpt-results/lanes/<lane>/
+//! evidence/, gitignored: the logs are megabytes, and a committed record
+//! would move the tip it describes) holds:
+//!
+//! - crane-remote job logs, any names. Each carries the header and trailer
+//!   tmp/remote/crane-remote.sh prints since 2026-11-28 (`crane-remote: tree
+//!   <sha> clean|DIRTY ...`, `host <h> os <os> ...`, `command: <cmd>`, and
+//!   `crane-remote: exit <rc> at ...`): the tree, the OS and the command are
+//!   read from the log, the kind of gate from the command. A command may chain
+//!   several `zig build` invocations; each must print its Build Summary
+//!   (`--summary line`), and the summaries are matched to the invocations in
+//!   order - a count that does not match is NOT RECONCILED;
+//! - one directory per wpt_ab out (`ab.log`, `ab-compare.txt`,
+//!   `bug-compare.txt`), or the crane-pool window log that printed wpt_ab's
+//!   log;
+//! - one directory per perf_bench window out (`WINDOW`, `window.log`,
+//!   `cost-tip-vs-base.txt`);
+//! - `rulings.txt`: `<ruling id>\t<kind>\t<key>` per ruled finding. An id
+//!   counts only when tmp/plans/held-files.md has a line from main (` main:`)
+//!   or a `USER RULING` line carrying `[ruling <id>]`: a lane cannot rule on
+//!   its own findings.
+//!
+//! When evidence at tree E counts for tip T: every path that differs between
+//! them is one of
+//!   DOCS      docs/**, .claude/rules/**, any *.md outside specs/, src/, tests/wpt*;
+//!   TESTFILE  tests/**/*_test.zig (not under tests/wpt/);
+//!   MAIN-ONLY a path no lane commit changed at either end (its blob at E is
+//!             the one at merge-base(E, main), and at T the one at
+//!             merge-base(T, main)): main's own change to a file the lane
+//!             does not touch (the integrator handoff's rule 8).
+//! Product evidence (the release-console smoke, the A/B, the bug-finding
+//! gate, the cost pair) takes all three; native evidence (zig build test,
+//! test-browser, wpt-runner, verify, the lints) takes DOCS and MAIN-ONLY: a
+//! changed test needs its own run.
+//!
+//! Policy is read at merge-base(T, main), never from the lane's tree: the
+//! hot-path list (tools/merge_gate_hot_paths.txt) a cost pair is required
+//! for.
+//!
+//! Every count it accepts is printed with the line it matched (lesson
+//! workflow-a-count-is-a-claim-about-its-pattern...). Exit: 0 every gate has
+//! its evidence; 1 refused (each MISSING / REFUSED line says why); 2 an input
+//! the tool cannot read.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const stdout_stream = @import("stdout_stream.zig");
+
+const mem = std.mem;
+
+/// This file's own text: the binary names the source it was built from as a
+/// git blob id, which `git rev-parse <main>:tools/merge_gate.zig` checks.
+const self_source = @embedFile("merge_gate.zig");
+
+pub const Exit = enum(u8) { pass = 0, refuse = 1, input = 2 };
+
+// ---------------------------------------------------------------------------
+// Paths: what a difference between two trees can be.
+
+/// A path no build, test or gate reads: documentation.
+pub fn isDocsPath(p: []const u8) bool {
+    if (mem.startsWith(u8, p, "docs/")) return true;
+    if (mem.startsWith(u8, p, ".claude/rules/")) return true;
+    if (mem.endsWith(u8, p, ".md")) {
+        // specs/ feeds codegen; src/ may embed a file; tests/wpt* are test inputs.
+        for ([_][]const u8{ "specs/", "src/", "tests/wpt" }) |x| if (mem.startsWith(u8, p, x)) return false;
+        return true;
+    }
+    return false;
+}
+
+/// A native test file: compiled into a test executable only, never into
+/// the release console or the WPT runners.
+pub fn isTestFilePath(p: []const u8) bool {
+    if (!mem.startsWith(u8, p, "tests/") or !mem.endsWith(u8, p, "_test.zig")) return false;
+    return !mem.startsWith(u8, p, "tests/wpt/");
+}
+
+/// `pattern` against `s`: `**` is any run of characters, `/` included; `*`
+/// any run without `/`; every other character is itself.
+pub fn globMatch(pattern: []const u8, s: []const u8) bool {
+    if (pattern.len == 0) return s.len == 0;
+    if (mem.startsWith(u8, pattern, "**")) {
+        const rest = pattern[2..];
+        // "**/" also matches no directory at all.
+        if (mem.startsWith(u8, rest, "/") and globMatch(rest[1..], s)) return true;
+        var i: usize = 0;
+        while (i <= s.len) : (i += 1) if (globMatch(rest, s[i..])) return true;
+        return false;
+    }
+    if (pattern[0] == '*') {
+        var i: usize = 0;
+        while (i <= s.len) : (i += 1) {
+            if (globMatch(pattern[1..], s[i..])) return true;
+            if (i < s.len and s[i] == '/') return false;
+        }
+        return false;
+    }
+    if (s.len == 0 or s[0] != pattern[0]) return false;
+    return globMatch(pattern[1..], s[1..]);
+}
+
+/// Evidence kinds by what a tree difference may hide from them.
+pub const Reach = enum {
+    /// Built products: the release console, the WPT runners, the consoles a
+    /// cost pair times. Test files and docs are not in them.
+    product,
+    /// Test runs and lints: only docs are outside them.
+    native,
+};
+
+/// Why `path`, which differs between the evidence's tree and the tip, does
+/// or does not leave the evidence standing.
+pub const PathClass = enum { docs, testfile, main_only, lane };
+
+pub fn classifyPath(path: []const u8, lane_at_evidence: *const PathSet, lane_at_tip: *const PathSet) PathClass {
+    if (isDocsPath(path)) return .docs;
+    if (isTestFilePath(path)) return .testfile;
+    if (!lane_at_evidence.contains(path) and !lane_at_tip.contains(path)) return .main_only;
+    return .lane;
+}
+
+pub fn classAllowed(c: PathClass, reach: Reach) bool {
+    return switch (c) {
+        .docs, .main_only => true,
+        .testfile => reach == .product,
+        .lane => false,
+    };
+}
+
+pub const PathSet = std.StringHashMapUnmanaged(void);
+
+// ---------------------------------------------------------------------------
+// git, behind a seam the tests replace.
+
+pub const Git = struct {
+    ctx: *anyopaque,
+    /// stdout of `git <argv>`, or null when git exited non-zero.
+    runFn: *const fn (ctx: *anyopaque, arena: Allocator, argv: []const []const u8) anyerror!?[]const u8,
+
+    pub fn run(g: Git, arena: Allocator, argv: []const []const u8) !?[]const u8 {
+        return g.runFn(g.ctx, arena, argv);
+    }
+
+    /// The full commit `rev` names, or null.
+    pub fn resolve(g: Git, arena: Allocator, rev: []const u8) !?[]const u8 {
+        const out = (try g.run(arena, &.{ "rev-parse", "--verify", "--quiet", try std.fmt.allocPrint(arena, "{s}^{{commit}}", .{rev}) })) orelse return null;
+        const t = mem.trim(u8, out, " \t\r\n");
+        return if (t.len == 40) t else null;
+    }
+
+    pub fn mergeBase(g: Git, arena: Allocator, a: []const u8, b: []const u8) !?[]const u8 {
+        const out = (try g.run(arena, &.{ "merge-base", a, b })) orelse return null;
+        const t = mem.trim(u8, out, " \t\r\n");
+        return if (t.len == 40) t else null;
+    }
+
+    pub fn isAncestor(g: Git, arena: Allocator, a: []const u8, b: []const u8) !bool {
+        return (try g.run(arena, &.{ "merge-base", "--is-ancestor", a, b })) != null;
+    }
+
+    /// The paths that differ between two commits (renames as two paths).
+    pub fn names(g: Git, arena: Allocator, a: []const u8, b: []const u8, filter: ?[]const u8) ![]const []const u8 {
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(arena, &.{ "diff", "--name-only", "--no-renames", "-z" });
+        if (filter) |f| try argv.append(arena, try std.fmt.allocPrint(arena, "--diff-filter={s}", .{f}));
+        try argv.appendSlice(arena, &.{ a, b });
+        const out = (try g.run(arena, argv.items)) orelse return error.GitDiffFailed;
+        var list: std.ArrayList([]const u8) = .empty;
+        var it = mem.tokenizeScalar(u8, out, 0);
+        while (it.next()) |p| {
+            const t = mem.trim(u8, p, "\n");
+            if (t.len > 0) try list.append(arena, t);
+        }
+        return list.items;
+    }
+
+    pub fn show(g: Git, arena: Allocator, rev: []const u8, path: []const u8) !?[]const u8 {
+        return g.run(arena, &.{ "show", try std.fmt.allocPrint(arena, "{s}:{s}", .{ rev, path }) });
+    }
+};
+
+/// The real git, run in the current directory.
+pub const ProcessGit = struct {
+    io: Io,
+
+    pub fn git(self: *ProcessGit) Git {
+        return .{ .ctx = self, .runFn = runImpl };
+    }
+
+    fn runImpl(ctx: *anyopaque, arena: Allocator, argv: []const []const u8) anyerror!?[]const u8 {
+        const self: *ProcessGit = @ptrCast(@alignCast(ctx));
+        var full: std.ArrayList([]const u8) = .empty;
+        try full.append(arena, "git");
+        try full.appendSlice(arena, argv);
+        const r = try std.process.run(arena, self.io, .{ .argv = full.items });
+        return if (r.term.success()) r.stdout else null;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// A crane-remote job log.
+
+pub const Os = enum { macos, linux };
+
+pub const RemoteLog = struct {
+    tree: []const u8,
+    clean: bool,
+    tree_line: []const u8,
+    host: []const u8,
+    os: ?Os,
+    command: []const u8,
+    /// null: no trailer (the job was killed, or the log is cut short).
+    exit: ?u8,
+    /// The job's own output: after the header, before the trailer.
+    body: []const u8,
+    /// The line number of the body's first line in the file.
+    body_line: usize,
+};
+
+/// The header and trailer, or null when the file is not a crane-remote job
+/// log written since the header exists.
+pub fn parseRemoteLog(text: []const u8) ?RemoteLog {
+    var log: RemoteLog = .{ .tree = "", .clean = false, .tree_line = "", .host = "", .os = null, .command = "", .exit = null, .body = "", .body_line = 0 };
+    var have_tree = false;
+    var have_command = false;
+    var line_no: usize = 0;
+    var offset: usize = 0;
+    var body_start: ?usize = null;
+    var body_end: usize = text.len;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        line_no += 1;
+        const start = offset;
+        offset += raw.len + 1;
+        const line = mem.trimEnd(u8, raw, "\r");
+        if (body_start == null) {
+            if (mem.startsWith(u8, line, "crane-remote: tree ")) {
+                const rest = line["crane-remote: tree ".len..];
+                const sp = mem.indexOfScalar(u8, rest, ' ') orelse continue;
+                log.tree = rest[0..sp];
+                log.clean = mem.eql(u8, rest[sp + 1 ..], "clean");
+                log.tree_line = line;
+                have_tree = true;
+            } else if (have_tree and mem.startsWith(u8, line, "crane-remote: host ")) {
+                var it = mem.tokenizeScalar(u8, line["crane-remote: host ".len..], ' ');
+                log.host = it.next() orelse "";
+                if (it.next()) |kw| if (mem.eql(u8, kw, "os")) {
+                    log.os = std.meta.stringToEnum(Os, it.next() orelse "");
+                };
+            } else if (have_tree and mem.startsWith(u8, line, "crane-remote: command: ")) {
+                log.command = line["crane-remote: command: ".len..];
+                have_command = true;
+                body_start = offset;
+                log.body_line = line_no + 1;
+            }
+            continue;
+        }
+        // The trailer; a job whose output ends without a newline (the
+        // repl's prompt) puts it after its last word: the last one counts.
+        if (mem.indexOf(u8, line, "crane-remote: exit ")) |at| {
+            var it = mem.tokenizeScalar(u8, line[at + "crane-remote: exit ".len ..], ' ');
+            log.exit = std.fmt.parseInt(u8, it.next() orelse "", 10) catch null;
+            body_end = start + at;
+        }
+    }
+    if (!have_tree or !have_command) return null;
+    const b = @min(body_start.?, text.len);
+    log.body = text[b..@max(b, @min(body_end, text.len))];
+    return log;
+}
+
+pub fn isFullSha(s: []const u8) bool {
+    if (s.len != 40) return false;
+    for (s) |c| if (!std.ascii.isHex(c)) return false;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// The command: its `zig build` invocations.
+
+pub const Invocation = struct {
+    steps: []const []const u8,
+    args: []const []const u8,
+    /// After `--`: the run step's arguments.
+    run_args: []const []const u8,
+    /// Its output goes through a pipe: the job's exit status is then the
+    /// pipe's last command's, not the build's.
+    piped: bool = false,
+
+    pub fn hasStep(inv: Invocation, step: []const u8) bool {
+        for (inv.steps) |s| if (mem.eql(u8, s, step)) return true;
+        return false;
+    }
+    pub fn hasArg(inv: Invocation, arg: []const u8) bool {
+        for (inv.args) |a| if (mem.eql(u8, a, arg)) return true;
+        return false;
+    }
+    pub fn argPrefixed(inv: Invocation, prefix: []const u8) ?[]const u8 {
+        for (inv.args) |a| if (mem.startsWith(u8, a, prefix)) return a[prefix.len..];
+        return null;
+    }
+};
+
+/// A command's segments, split at `&&`, `||` and `;` outside quotes, each as
+/// its words (quotes removed).
+pub fn commandSegments(arena: Allocator, cmd: []const u8) ![]const []const []const u8 {
+    var segments: std.ArrayList([]const []const u8) = .empty;
+    var words: std.ArrayList([]const u8) = .empty;
+    var word: std.ArrayList(u8) = .empty;
+    var in_word = false;
+    var quote: u8 = 0;
+    var i: usize = 0;
+    while (i < cmd.len) : (i += 1) {
+        const c = cmd[i];
+        if (quote != 0) {
+            if (c == quote) quote = 0 else try word.append(arena, c);
+            continue;
+        }
+        const sep_len: usize = if (c == ';') 1 else if ((c == '&' or c == '|') and i + 1 < cmd.len and cmd[i + 1] == c) 2 else 0;
+        if (sep_len > 0 or c == ' ' or c == '\t') {
+            if (in_word) {
+                try words.append(arena, try word.toOwnedSlice(arena));
+                in_word = false;
+            }
+            if (sep_len > 0) {
+                if (words.items.len > 0) try segments.append(arena, try words.toOwnedSlice(arena));
+                i += sep_len - 1;
+            }
+            continue;
+        }
+        in_word = true;
+        if (c == '\'' or c == '"') quote = c else try word.append(arena, c);
+    }
+    if (in_word) try words.append(arena, try word.toOwnedSlice(arena));
+    if (words.items.len > 0) try segments.append(arena, try words.toOwnedSlice(arena));
+    return segments.items;
+}
+
+/// The `zig build` invocation a segment is, or null.
+pub fn invocationOf(arena: Allocator, words: []const []const u8) !?Invocation {
+    var i: usize = 0;
+    // VAR=value prefixes.
+    while (i < words.len and mem.indexOfScalar(u8, words[i], '=') != null and !mem.startsWith(u8, words[i], "-")) i += 1;
+    if (i + 1 >= words.len or !mem.eql(u8, std.fs.path.basename(words[i]), "zig") or !mem.eql(u8, words[i + 1], "build")) return null;
+    i += 2;
+    const takes_value = [_][]const u8{ "--cache-dir", "--global-cache-dir", "--summary", "--prefix", "-p", "--zig-lib-dir", "--build-file", "--seed", "--maxrss", "--build-runner", "--prefix-lib-dir", "--prefix-exe-dir", "--prefix-include-dir", "--sysroot", "--search-prefix", "--libc", "-j" };
+    var steps: std.ArrayList([]const u8) = .empty;
+    var args: std.ArrayList([]const u8) = .empty;
+    var run_args: []const []const u8 = &.{};
+    var piped = false;
+    while (i < words.len) : (i += 1) {
+        const w = words[i];
+        if (mem.startsWith(u8, w, "|")) {
+            piped = true;
+            break;
+        }
+        if (mem.eql(u8, w, "--")) {
+            run_args = words[i + 1 ..];
+            break;
+        }
+        if (mem.startsWith(u8, w, "-")) {
+            try args.append(arena, w);
+            for (takes_value) |t| if (mem.eql(u8, w, t) and i + 1 < words.len) {
+                i += 1;
+                try args.append(arena, words[i]);
+            };
+            continue;
+        }
+        try steps.append(arena, w);
+    }
+    for (run_args, 0..) |w, k| if (mem.startsWith(u8, w, "|")) {
+        run_args = run_args[0..k];
+        piped = true;
+        break;
+    };
+    return .{ .steps = steps.items, .args = args.items, .run_args = run_args, .piped = piped };
+}
+
+// ---------------------------------------------------------------------------
+// Build output.
+
+pub const BuildSummary = struct {
+    line: []const u8,
+    line_no: usize,
+    succeeded: u32,
+    total: u32,
+    failed: bool,
+
+    pub fn ok(s: BuildSummary) bool {
+        return s.succeeded == s.total and !s.failed;
+    }
+};
+
+/// A `Build Summary:` line (Zig 0.17's Maker.zig).
+pub fn parseBuildSummary(line: []const u8) ?BuildSummary {
+    const prefix = "Build Summary: ";
+    const at = mem.indexOf(u8, line, prefix) orelse return null;
+    const rest = line[at + prefix.len ..];
+    const slash = mem.indexOfScalar(u8, rest, '/') orelse return null;
+    const sp = mem.indexOfScalar(u8, rest, ' ') orelse return null;
+    if (sp < slash) return null;
+    const a = std.fmt.parseInt(u32, rest[0..slash], 10) catch return null;
+    const b = std.fmt.parseInt(u32, rest[slash + 1 .. sp], 10) catch return null;
+    const failed = mem.indexOf(u8, rest, " failed") != null or mem.indexOf(u8, rest, " crashed") != null or mem.indexOf(u8, rest, " timed out") != null;
+    return .{ .line = line[at..], .line_no = 0, .succeeded = a, .total = b, .failed = failed };
+}
+
+/// One invocation's part of a log: from after the previous Build Summary to
+/// its own.
+pub const Section = struct {
+    text: []const u8,
+    first_line: usize,
+    summary: BuildSummary,
+};
+
+/// The body cut at its Build Summary lines; what follows the last is `tail`.
+pub fn sections(arena: Allocator, body: []const u8, body_line: usize) !struct { parts: []const Section, tail: []const u8, tail_line: usize } {
+    var parts: std.ArrayList(Section) = .empty;
+    var start: usize = 0;
+    var start_line = body_line;
+    var offset: usize = 0;
+    var line_no = body_line;
+    var lines = mem.splitScalar(u8, body, '\n');
+    while (lines.next()) |raw| {
+        const end = offset + raw.len;
+        if (parseBuildSummary(mem.trimEnd(u8, raw, "\r"))) |s| {
+            var sum = s;
+            sum.line_no = line_no;
+            try parts.append(arena, .{ .text = body[start..@min(end, body.len)], .first_line = start_line, .summary = sum });
+            start = @min(end + 1, body.len);
+            start_line = line_no + 1;
+        }
+        offset = end + 1;
+        line_no += 1;
+    }
+    return .{ .parts = parts.items, .tail = body[start..], .tail_line = start_line };
+}
+
+/// A line found in a text: its number and its text.
+pub const Found = struct { line_no: usize, line: []const u8 };
+
+pub fn findLine(text: []const u8, first_line: usize, comptime pred: fn ([]const u8) bool) ?Found {
+    var n = first_line;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| : (n += 1) {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (pred(l)) return .{ .line_no = n, .line = l };
+    }
+    return null;
+}
+
+/// A failed test (`error: '<name>' failed`), or a test_launcher batch line
+/// that counts a failure. Not `failed command:` alone: Zig prints a
+/// successful step's stderr under that label (lesson
+/// testing-zig-successful-stderr-can-say-failed-command).
+fn isFailureLine(l: []const u8) bool {
+    if (mem.startsWith(u8, l, "error: '")) return true;
+    if (!mem.startsWith(u8, l, "test_launcher: ")) return false;
+    const at = mem.indexOf(u8, l, ": PASS ") orelse return false;
+    var it = mem.tokenizeAny(u8, l[at + 2 ..], " ;");
+    while (it.next()) |word| {
+        const n = it.next() orelse break;
+        const bad = for ([_][]const u8{ "FAIL", "ORDER-DEPENDENT", "FLAKY", "NOT-RUN", "LAUNCHER-ERROR" }) |k| {
+            if (mem.eql(u8, word, k)) break true;
+        } else false;
+        if (!bad) {
+            if (mem.eql(u8, word, "PASS") or mem.eql(u8, word, "SKIP")) continue;
+            break;
+        }
+        if (!mem.eql(u8, n, "0")) return true;
+    }
+    return false;
+}
+fn isGlobalStateLine(l: []const u8) bool {
+    return mem.startsWith(u8, l, "global state: ") and mem.indexOf(u8, l, " variables, none above the baseline (") != null;
+}
+fn isByRuleLine(l: []const u8) bool {
+    return mem.startsWith(u8, mem.trimStart(u8, l, " "), "by rule: ");
+}
+fn isEngineLine(l: []const u8) bool {
+    return mem.startsWith(u8, l, "engine boundary: ") and mem.endsWith(u8, l, ", none above the baseline.");
+}
+fn isVerifyFail(l: []const u8) bool {
+    return mem.indexOf(u8, l, "VERIFY FAIL") != null;
+}
+fn isRan42(l: []const u8) bool {
+    return mem.eql(u8, mem.trim(u8, l, " \t"), "ran 42");
+}
+
+/// test_launcher's verify lines: "test_launcher: <suite>: verify: N of M
+/// tests PASS, K FAIL; P processes".
+pub const VerifyTally = struct { lines: u32 = 0, pass: u32 = 0, total: u32 = 0, fail: u32 = 0, first: ?Found = null };
+
+pub fn verifyTally(text: []const u8, first_line: usize) VerifyTally {
+    var t: VerifyTally = .{};
+    var n = first_line;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| : (n += 1) {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (!mem.startsWith(u8, l, "test_launcher: ")) continue;
+        const at = mem.indexOf(u8, l, ": verify: ") orelse continue;
+        var it = mem.tokenizeAny(u8, l[at + ": verify: ".len ..], " ,;");
+        const pass = std.fmt.parseInt(u32, it.next() orelse continue, 10) catch continue;
+        if (!mem.eql(u8, it.next() orelse "", "of")) continue;
+        const total = std.fmt.parseInt(u32, it.next() orelse continue, 10) catch continue;
+        _ = it.next(); // tests
+        _ = it.next(); // PASS
+        const fail = std.fmt.parseInt(u32, it.next() orelse continue, 10) catch continue;
+        t.lines += 1;
+        t.pass += pass;
+        t.total += total;
+        t.fail += fail;
+        if (t.first == null) t.first = .{ .line_no = n, .line = l };
+    }
+    return t;
+}
+
+// ---------------------------------------------------------------------------
+// Native evidence from one job log.
+
+pub const NativeKind = enum { test_all, test_browser, wpt_runner, verify_plain, verify_tsan, smoke };
+
+pub const Item = struct {
+    kind: NativeKind,
+    file: []const u8,
+    tree: []const u8,
+    os: ?Os,
+    /// Null: the item is good; else why it is not.
+    problem: ?[]const u8,
+    /// The lines that show it, `<file>:<n>: <line>`.
+    shown: []const []const u8,
+    /// verify: the files -Dverify-files names.
+    verify_files: []const []const u8 = &.{},
+};
+
+fn shownLine(arena: Allocator, file: []const u8, f: Found) ![]const u8 {
+    return std.fmt.allocPrint(arena, "{s}:{d}: {s}", .{ file, f.line_no, f.line[0..@min(f.line.len, 300)] });
+}
+
+const smoke_url = "data:text/html,<script>console.log(\"ran\", 6*7)</script>";
+
+/// Every gate a crane-remote log holds.
+pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const Item {
+    var items: std.ArrayList(Item) = .empty;
+    const segs = try commandSegments(arena, log.command);
+    var invs: std.ArrayList(Invocation) = .empty;
+    var repl_runs: u32 = 0;
+    for (segs) |words| {
+        if (try invocationOf(arena, words)) |inv| {
+            try invs.append(arena, inv);
+        } else if (words.len >= 2 and mem.endsWith(u8, words[0], "zig-out/bin/repl")) {
+            for (words[1..]) |w| if (mem.eql(u8, w, smoke_url)) {
+                repl_runs += 1;
+            };
+        }
+    }
+    if (invs.items.len == 0) return items.items;
+    const cut = try sections(arena, log.body, log.body_line);
+    const reconciled = cut.parts.len == invs.items.len;
+    const exit_problem: ?[]const u8 = if (log.exit) |e| (if (e == 0) null else try std.fmt.allocPrint(arena, "the job exited {d}", .{e})) else "the log has no `crane-remote: exit` trailer (the job was killed, or the log is cut short)";
+    for (invs.items, 0..) |inv, k| {
+        var kinds: std.ArrayList(NativeKind) = .empty;
+        if (inv.hasStep("test")) try kinds.append(arena, .test_all);
+        if (inv.hasStep("test-browser")) try kinds.append(arena, .test_browser);
+        if (inv.hasStep("wpt-runner")) try kinds.append(arena, .wpt_runner);
+        if (inv.hasStep("test-verify")) try kinds.append(arena, if (inv.hasArg("-Dsanitize-thread") or inv.hasArg("-Dsanitize-thread=true")) .verify_tsan else .verify_plain);
+        if (inv.hasStep("repl-exe")) try kinds.append(arena, .smoke);
+        for (kinds.items) |kind| {
+            var shown: std.ArrayList([]const u8) = .empty;
+            var problem: ?[]const u8 = null;
+            if (!log.clean) problem = try std.fmt.allocPrint(arena, "the tree was not clean ({s})", .{log.tree_line});
+            if (problem == null and !isFullSha(log.tree)) problem = "the header names no commit";
+            if (problem == null) problem = exit_problem;
+            if (problem == null and inv.piped) problem = "its output goes through a pipe, so the job's exit status is the pipe's last command's";
+            if (problem == null and !reconciled) problem = try std.fmt.allocPrint(arena, "NOT RECONCILED: {d} `zig build` invocations but {d} Build Summary lines (give each `--summary line`)", .{ invs.items.len, cut.parts.len });
+            var verify_files: []const []const u8 = &.{};
+            if (problem == null) {
+                const sec = cut.parts[k];
+                try shown.append(arena, try shownLine(arena, file, .{ .line_no = sec.summary.line_no, .line = sec.summary.line }));
+                if (!sec.summary.ok()) problem = try std.fmt.allocPrint(arena, "its Build Summary is not all steps succeeded: {s}", .{sec.summary.line});
+                if (problem == null) if (findLine(sec.text, sec.first_line, isFailureLine)) |f| {
+                    problem = try std.fmt.allocPrint(arena, "a failure line: {s}", .{try shownLine(arena, file, f)});
+                };
+                if (problem == null) switch (kind) {
+                    .test_all => {
+                        for ([_][]const u8{ "-Dspec=", "-Dtest-filter=", "-Dtest-file=" }) |narrow| if (inv.argPrefixed(narrow) != null) {
+                            problem = try std.fmt.allocPrint(arena, "`zig build test` narrowed by {s}: not the whole suite", .{narrow});
+                        };
+                        if (problem == null) {
+                            const gs = findLine(sec.text, sec.first_line, isGlobalStateLine);
+                            const br = findLine(sec.text, sec.first_line, isByRuleLine);
+                            const eb = findLine(sec.text, sec.first_line, isEngineLine);
+                            if (gs == null) problem = "no `global state: N variables, none above the baseline (B).` line" else if (br == null) problem = "no global state `by rule:` line" else if (eb == null) problem = "no `engine boundary: ..., none above the baseline.` line" else {
+                                try shown.append(arena, try shownLine(arena, file, gs.?));
+                                try shown.append(arena, try shownLine(arena, file, br.?));
+                                try shown.append(arena, try shownLine(arena, file, eb.?));
+                            }
+                        }
+                    },
+                    .verify_plain, .verify_tsan => {
+                        const list = inv.argPrefixed("-Dverify-files=") orelse "";
+                        var files: std.ArrayList([]const u8) = .empty;
+                        var it = mem.tokenizeAny(u8, list, ",");
+                        while (it.next()) |p| try files.append(arena, p);
+                        verify_files = files.items;
+                        const t = verifyTally(sec.text, sec.first_line);
+                        if (findLine(sec.text, sec.first_line, isVerifyFail)) |f| {
+                            problem = try std.fmt.allocPrint(arena, "a VERIFY FAIL line: {s}", .{try shownLine(arena, file, f)});
+                        } else if (t.lines == 0) {
+                            problem = "no `test_launcher: <suite>: verify: N of M tests PASS` line: nothing was verified";
+                        } else if (t.fail > 0 or t.pass != t.total or t.total == 0) {
+                            problem = try std.fmt.allocPrint(arena, "verify: {d} of {d} tests PASS, {d} FAIL over {d} suite(s)", .{ t.pass, t.total, t.fail, t.lines });
+                        } else if (files.items.len == 0) {
+                            problem = "test-verify without -Dverify-files=: the files it verified are not named";
+                        } else try shown.append(arena, try shownLine(arena, file, t.first.?));
+                    },
+                    .smoke => {
+                        if (log.os == null or log.os.? != .macos) problem = "not built on macOS";
+                        if (problem == null) for ([_][]const u8{ "-Dwpt-runner-release", "-Dcpu=apple_m1" }) |flag| if (!inv.hasArg(flag)) {
+                            problem = try std.fmt.allocPrint(arena, "the console was not built as published: no {s}", .{flag});
+                        };
+                        if (problem == null and repl_runs == 0) problem = "the command never runs ./zig-out/bin/repl on the smoke page";
+                        if (problem == null) {
+                            // The repl's output follows the last Build Summary.
+                            if (findLine(cut.tail, cut.tail_line, isRan42)) |f| try shown.append(arena, try shownLine(arena, file, f)) else problem = "no line `ran 42` after the console's build";
+                        }
+                    },
+                    .test_browser, .wpt_runner => {},
+                };
+            }
+            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files });
+        }
+    }
+    return items.items;
+}
+
+// ---------------------------------------------------------------------------
+// wpt_ab.
+
+pub const FileLine = struct {
+    path: []const u8,
+    base_status: []const u8,
+    base_passed: u64,
+    tip_status: []const u8,
+    tip_passed: u64,
+    newly_blocking: bool,
+    line: Found,
+
+    pub fn lost(f: FileLine) bool {
+        return f.tip_passed < f.base_passed;
+    }
+    pub fn newCrash(f: FileLine) bool {
+        return mem.eql(u8, f.tip_status, "CRASH") and !mem.eql(u8, f.base_status, "CRASH");
+    }
+};
+
+pub const SubLine = struct {
+    test_id: []const u8,
+    subtest: []const u8,
+    base: []const u8,
+    tip: []const u8,
+    line: Found,
+
+    /// A subtest that passed on the base and does not on the tip; a test's
+    /// own status (`<test>`) is the file lines' business.
+    pub fn lost(s: SubLine) bool {
+        return !mem.eql(u8, s.subtest, "<test>") and mem.eql(u8, s.base, "PASS") and !mem.eql(u8, s.tip, "PASS");
+    }
+};
+
+pub const Compare = struct {
+    header: ?Found = null,
+    base: []const u8 = "",
+    tip: []const u8 = "",
+    declared_files: ?u64 = null,
+    declared_subs: ?u64 = null,
+    files: []const FileLine = &.{},
+    subs: []const SubLine = &.{},
+
+    pub fn reconciled(c: Compare) bool {
+        return c.declared_files != null and c.declared_subs != null and c.declared_files.? == c.files.len and c.declared_subs.? == c.subs.len;
+    }
+};
+
+fn numberAfter(text: []const u8, key: []const u8) ?u64 {
+    const at = mem.indexOf(u8, text, key) orelse return null;
+    var it = mem.tokenizeAny(u8, text[at + key.len ..], " ;(),");
+    return std.fmt.parseInt(u64, it.next() orelse return null, 10) catch null;
+}
+
+/// wpt_ab's comparison block ("==== THE A/B ..." and what follows), from
+/// ab-compare.txt or the log's copy of it.
+pub fn parseCompare(arena: Allocator, text: []const u8, first_line: usize) !Compare {
+    var c: Compare = .{};
+    var files: std.ArrayList(FileLine) = .empty;
+    var subs: std.ArrayList(SubLine) = .empty;
+    var in_block = false;
+    var n = first_line;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| : (n += 1) {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (mem.indexOf(u8, l, "==== THE A/B ")) |at| {
+            if (c.header != null) break; // one block
+            c.header = .{ .line_no = n, .line = l[at..] };
+            const b_at = mem.indexOf(u8, l, ": base ") orelse continue;
+            var it = mem.tokenizeScalar(u8, l[b_at + ": base ".len ..], ' ');
+            c.base = it.next() orelse "";
+            _ = it.next(); // against
+            _ = it.next(); // tip
+            c.tip = it.next() orelse "";
+            in_block = true;
+            continue;
+        }
+        if (!in_block) continue;
+        // A log line (wpt_ab's own, or a window's) ends the block.
+        if (l.len > 0 and l[0] != ' ') break;
+        if (mem.startsWith(u8, l, "  files whose record changed: ")) {
+            c.declared_files = numberAfter(l, "files whose record changed: ");
+            c.declared_subs = numberAfter(l, "tests and subtests that differ: ");
+            continue;
+        }
+        if (mem.startsWith(u8, l, "  files: ") or mem.startsWith(u8, l, "  passed subtests: ")) continue;
+        if (mem.startsWith(u8, l, "    ")) {
+            const s = l[4..];
+            const arrow = mem.lastIndexOf(u8, s, " -> ") orelse continue;
+            const tip = s[arrow + 4 ..];
+            const before = mem.trimEnd(u8, s[0..arrow], " ");
+            const sp = mem.lastIndexOfScalar(u8, before, ' ') orelse continue;
+            const base = before[sp + 1 ..];
+            const name = mem.trimEnd(u8, before[0..sp], " ");
+            const sep = mem.indexOf(u8, name, " :: ") orelse continue;
+            try subs.append(arena, .{ .test_id = name[0..sep], .subtest = name[sep + 4 ..], .base = base, .tip = tip, .line = .{ .line_no = n, .line = l } });
+            continue;
+        }
+        if (mem.startsWith(u8, l, "  ")) {
+            var s = l[2..];
+            if (mem.startsWith(u8, s, "LOST ")) s = s[5..] else if (mem.startsWith(u8, s, "GAINED ")) s = s[7..];
+            var newly = false;
+            if (mem.startsWith(u8, s, "NEWLY-BLOCKING")) {
+                newly = true;
+                s = s["NEWLY-BLOCKING".len..];
+            }
+            s = mem.trimStart(u8, s, " ");
+            const colon = mem.lastIndexOf(u8, s, ": ") orelse continue;
+            var it = mem.tokenizeScalar(u8, s[colon + 2 ..], ' ');
+            const bs = it.next() orelse continue;
+            const bp = std.fmt.parseInt(u64, it.next() orelse continue, 10) catch continue;
+            _ = it.next(); // ->
+            const ts = it.next() orelse continue;
+            const tp = std.fmt.parseInt(u64, it.next() orelse continue, 10) catch continue;
+            try files.append(arena, .{ .path = s[0..colon], .base_status = bs, .base_passed = bp, .tip_status = ts, .tip_passed = tp, .newly_blocking = newly, .line = .{ .line_no = n, .line = l } });
+        }
+    }
+    c.files = files.items;
+    c.subs = subs.items;
+    return c;
+}
+
+pub const BugGate = struct {
+    gate: ?Found = null,
+    passed: bool = false,
+    differences: ?Found = null,
+    new_differences: u64 = 0,
+    stale_differences: u64 = 0,
+    build_compare: ?Found = null,
+    build_compare_pass: bool = false,
+    handle_problem: ?Found = null,
+    crashes: []const []const u8 = &.{},
+    new_lines: []const []const u8 = &.{},
+};
+
+fn isHandleProblem(l: []const u8) bool {
+    return mem.indexOf(u8, l, "handle gate: NOT RUN") != null or mem.indexOf(u8, l, "handle gate: NOT RECONCILED") != null;
+}
+
+/// wpt_build_compare's report (bug-compare.txt, or the tail the log quotes).
+pub fn parseBugGate(arena: Allocator, text: []const u8, first_line: usize) !BugGate {
+    var g: BugGate = .{};
+    var crashes: std.ArrayList([]const u8) = .empty;
+    var new_lines: std.ArrayList([]const u8) = .empty;
+    var in_new = false;
+    var n = first_line;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| : (n += 1) {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (mem.indexOf(u8, l, "bug-finding gate: ")) |at| {
+            g.gate = .{ .line_no = n, .line = l[at..] };
+            g.passed = mem.startsWith(u8, l[at + "bug-finding gate: ".len ..], "PASS");
+            in_new = false;
+        } else if (mem.indexOf(u8, l, "differences: ")) |at| {
+            if (at == 0 or l[at - 1] == ' ') {
+                g.differences = .{ .line_no = n, .line = l[at..] };
+                g.new_differences = numberAfter(l, " known, ") orelse 0;
+                g.stale_differences = numberAfter(l, " NEW, ") orelse 0;
+            }
+            in_new = false;
+        } else if (mem.indexOf(u8, l, "build compare: PASS") != null or mem.indexOf(u8, l, "build compare: FAIL") != null) {
+            const at = mem.indexOf(u8, l, "build compare: ").?;
+            g.build_compare = .{ .line_no = n, .line = l[at..] };
+            g.build_compare_pass = mem.startsWith(u8, l[at + "build compare: ".len ..], "PASS");
+            in_new = false;
+        } else if (isHandleProblem(l)) {
+            if (g.handle_problem == null) g.handle_problem = .{ .line_no = n, .line = l };
+        } else if (mem.startsWith(u8, mem.trimStart(u8, l, " "), "CRASH ")) {
+            try crashes.append(arena, mem.trimStart(u8, l, " ")["CRASH ".len..]);
+        } else if (mem.startsWith(u8, l, "NEW differences")) {
+            in_new = true;
+        } else if (mem.startsWith(u8, l, "STALE known differences")) {
+            in_new = false;
+        } else if (in_new and mem.indexOfScalar(u8, l, '\t') != null) {
+            // <test>\t<subtest>\t...: the key is the first two fields.
+            var it = mem.splitScalar(u8, l, '\t');
+            const t = it.next() orelse "";
+            const s = it.next() orelse "";
+            try new_lines.append(arena, try std.fmt.allocPrint(arena, "{s}\t{s}", .{ t, s }));
+        }
+    }
+    g.crashes = crashes.items;
+    g.new_lines = new_lines.items;
+    return g;
+}
+
+pub const AbRun = struct {
+    file: []const u8,
+    start: ?Found = null,
+    steps: []const []const u8 = &.{},
+    end: ?Found = null,
+    exit: ?u8 = null,
+    verify: ?Found = null,
+    verify_stable: bool = false,
+    verify_not_run: ?Found = null,
+    compare: Compare = .{},
+    compare_file: []const u8 = "",
+    bug: BugGate = .{},
+    bug_file: []const u8 = "",
+
+    pub fn hasStep(r: AbRun, s: []const u8) bool {
+        for (r.steps) |x| if (mem.eql(u8, x, s)) return true;
+        return false;
+    }
+};
+
+/// wpt_ab's log lines: START (steps), END (exit), the verify step.
+pub fn parseAbLog(arena: Allocator, run: *AbRun, text: []const u8) !void {
+    var n: usize = 1;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| : (n += 1) {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (mem.indexOf(u8, l, "A/B START ")) |at| {
+            run.start = .{ .line_no = n, .line = l[at..] };
+            if (mem.indexOf(u8, l, "; steps ")) |s| {
+                const rest = l[s + "; steps ".len ..];
+                const end = mem.indexOf(u8, rest, ";") orelse rest.len;
+                var list: std.ArrayList([]const u8) = .empty;
+                var it = mem.tokenizeScalar(u8, rest[0..end], ' ');
+                while (it.next()) |x| try list.append(arena, x);
+                run.steps = list.items;
+            }
+        } else if (mem.indexOf(u8, l, "A/B END ")) |at| {
+            run.end = .{ .line_no = n, .line = l[at..] };
+            run.exit = if (numberAfter(l, ": exit ")) |e| @intCast(@min(e, 255)) else null;
+        } else if (mem.indexOf(u8, l, "-- verify END ")) |at| {
+            run.verify = .{ .line_no = n, .line = l[at..] };
+            run.verify_stable = mem.endsWith(u8, l, ": STABLE");
+        } else if (mem.indexOf(u8, l, "== verify: ")) |at| {
+            run.verify_not_run = .{ .line_no = n, .line = l[at..] };
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// perf_bench window.
+
+pub const CostRun = struct {
+    dir: []const u8,
+    tip: []const u8 = "",
+    base: []const u8 = "",
+    only: []const u8 = "",
+    end: ?Found = null,
+    exit: ?u8 = null,
+    verdict: ?Found = null,
+    within: bool = false,
+    /// Rows over the bar and not cleared: "<workload> <measure>".
+    over: []const []const u8 = &.{},
+};
+
+/// WINDOW's `key=value` lines.
+pub fn parseWindowFile(run: *CostRun, text: []const u8) void {
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const l = mem.trimEnd(u8, raw, "\r");
+        const eq = mem.indexOfScalar(u8, l, '=') orelse continue;
+        const key = l[0..eq];
+        const value = l[eq + 1 ..];
+        if (mem.eql(u8, key, "tip") or mem.eql(u8, key, "base")) {
+            const commit = if (mem.lastIndexOfScalar(u8, value, ' ')) |sp| value[sp + 1 ..] else "";
+            if (mem.eql(u8, key, "tip")) run.tip = commit else run.base = commit;
+        } else if (mem.eql(u8, key, "only")) run.only = value;
+    }
+}
+
+pub fn parseWindowLog(run: *CostRun, text: []const u8) void {
+    var n: usize = 1;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| : (n += 1) {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (mem.indexOf(u8, l, "WINDOW END ")) |at| {
+            run.end = .{ .line_no = n, .line = l[at..] };
+            run.exit = if (numberAfter(l, ": exit ")) |e| @intCast(@min(e, 255)) else null;
+        }
+    }
+}
+
+/// perf_bench cost's report: the VERDICT line and the rows it did not clear.
+pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
+    var over: std.ArrayList([]const u8) = .empty;
+    const Sec = enum { none, time, memory, info };
+    var sec: Sec = .none;
+    var pending: ?[]const u8 = null;
+    var n: usize = 1;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| : (n += 1) {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (mem.startsWith(u8, l, "TIME AND INSTRUCTIONS OVER THE BAR")) {
+            sec = .time;
+            continue;
+        }
+        if (mem.startsWith(u8, l, "MEMORY ABOVE THE BAR ON STEADY OR PEAK")) {
+            sec = .memory;
+            continue;
+        }
+        if (mem.startsWith(u8, l, "MEMORY ABOVE THE BAR ON THE DEFAULT PASS")) {
+            sec = .info;
+            continue;
+        }
+        if (mem.startsWith(u8, l, "VERDICT: ")) {
+            run.verdict = .{ .line_no = n, .line = l };
+            run.within = mem.eql(u8, l, "VERDICT: within the bar");
+            sec = .none;
+            continue;
+        }
+        if (l.len > 0 and l[0] != ' ') {
+            sec = .none;
+            continue;
+        }
+        switch (sec) {
+            .time => if (mem.startsWith(u8, l, "  ") and !mem.startsWith(u8, l, "   ")) {
+                var it = mem.tokenizeAny(u8, l, " :");
+                const workload = it.next() orelse continue;
+                const measure = it.next() orelse continue;
+                if (mem.eql(u8, measure, "time") or mem.eql(u8, measure, "instructions"))
+                    try over.append(arena, try std.fmt.allocPrint(arena, "{s} {s}", .{ workload, measure }));
+            },
+            .memory => {
+                if (mem.startsWith(u8, l, "  ") and !mem.startsWith(u8, l, "   ")) {
+                    // "  <workload>  memory pass, <steady|peak>: ..."
+                    var it = mem.tokenizeAny(u8, l, " :,");
+                    const workload = it.next() orelse continue;
+                    _ = it.next(); // memory
+                    _ = it.next(); // pass
+                    const measure = it.next() orelse continue;
+                    pending = try std.fmt.allocPrint(arena, "{s} {s}", .{ workload, measure });
+                } else if (mem.indexOf(u8, l, "VERDICT: OVER THE BAR") != null) {
+                    if (pending) |p| try over.append(arena, p);
+                    pending = null;
+                } else if (mem.indexOf(u8, l, "VERDICT: CLEARED") != null) pending = null;
+            },
+            .none, .info => {},
+        }
+    }
+    run.over = over.items;
+}
+
+// ---------------------------------------------------------------------------
+// Rulings.
+
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal" };
+
+pub const Ruling = struct { id: []const u8, kind: RulingKind, key: []const u8, line_no: usize, used: bool = false };
+
+pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]const u8)) ![]Ruling {
+    var out: std.ArrayList(Ruling) = .empty;
+    var n: usize = 0;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        n += 1;
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (mem.trim(u8, l, " \t").len == 0 or l[0] == '#') continue;
+        var it = mem.splitScalar(u8, l, '\t');
+        const id = it.next() orelse "";
+        const kind_text = it.next() orelse "";
+        const key = it.rest();
+        const kind = std.meta.stringToEnum(RulingKind, kind_text) orelse {
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: unknown kind \"{s}\" (want <id>\\t<kind>\\t<key>)", .{ n, kind_text }));
+            continue;
+        };
+        if (id.len == 0 or key.len == 0) {
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: an id and a key are required", .{n}));
+            continue;
+        }
+        try out.append(arena, .{ .id = id, .kind = kind, .key = key, .line_no = n });
+    }
+    return out.items;
+}
+
+/// The held-files line that makes `id` a ruling: from main (` main:`) or the
+/// user (`USER RULING`), carrying `[ruling <id>]`.
+pub fn rulingSource(held: []const u8, id: []const u8, buf: []u8) ?[]const u8 {
+    const token = std.fmt.bufPrint(buf, "[ruling {s}]", .{id}) catch return null;
+    var lines = mem.splitScalar(u8, held, '\n');
+    while (lines.next()) |l| {
+        if (mem.indexOf(u8, l, token) == null) continue;
+        if (mem.indexOf(u8, l, " main:") != null or mem.indexOf(u8, l, "USER RULING") != null) return l;
+    }
+    return null;
+}
+
+/// Whether `key` (from a finding) and `ruled_key` (from rulings.txt) name the
+/// same thing. wpt_ab cuts a subtest name at 160 bytes: a cut name matches a
+/// ruling key that begins with it.
+pub fn keysMatch(key: []const u8, ruled_key: []const u8) bool {
+    if (mem.eql(u8, key, ruled_key)) return true;
+    if (mem.indexOf(u8, key, " :: ")) |sep| {
+        if (key.len - sep - 4 == 160 and mem.startsWith(u8, ruled_key, key)) return true;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Ruled files: what the branch adds to the lists that need a ruling.
+
+/// `[path]` blocks of tools/wpt_gate_exemptions.txt: path -> block text.
+pub fn exemptionBlocks(arena: Allocator, text: []const u8) !std.StringArrayHashMapUnmanaged([]const u8) {
+    var map: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    var current: ?[]const u8 = null;
+    var block: std.ArrayList(u8) = .empty;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (l.len > 0 and l[0] == '#') continue;
+        if (l.len > 2 and l[0] == '[' and l[l.len - 1] == ']') {
+            if (current) |c| try map.put(arena, c, try block.toOwnedSlice(arena));
+            current = l[1 .. l.len - 1];
+            continue;
+        }
+        if (current != null and mem.trim(u8, l, " \t").len > 0) {
+            try block.appendSlice(arena, mem.trim(u8, l, " \t"));
+            try block.append(arena, '\n');
+        }
+    }
+    if (current) |c| try map.put(arena, c, try block.toOwnedSlice(arena));
+    return map;
+}
+
+/// A TAB-separated list's lines keyed by their first `key_fields` fields.
+pub fn keyedLines(arena: Allocator, text: []const u8, key_fields: usize) !std.StringArrayHashMapUnmanaged([]const u8) {
+    var map: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (l.len == 0 or l[0] == '#') continue;
+        var end: usize = 0;
+        var fields: usize = 0;
+        while (fields < key_fields) : (fields += 1) {
+            const tab = mem.indexOfScalarPos(u8, l, end, '\t') orelse l.len;
+            end = if (fields + 1 < key_fields) @min(tab + 1, l.len) else tab;
+        }
+        try map.put(arena, l[0..end], l);
+    }
+    return map;
+}
+
+/// Whether a handle-baseline line raises a cap: either of its two counts
+/// above the old line's.
+pub fn capRaised(old: []const u8, new: []const u8) bool {
+    var a = mem.splitScalar(u8, old, '\t');
+    var b = mem.splitScalar(u8, new, '\t');
+    _ = a.next();
+    _ = b.next();
+    var i: usize = 0;
+    while (i < 2) : (i += 1) {
+        const x = std.fmt.parseInt(i64, a.next() orelse "0", 10) catch 0;
+        const y = std.fmt.parseInt(i64, b.next() orelse "0", 10) catch 0;
+        if (y > x) return true;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// The check.
+
+pub const Options = struct {
+    lane: []const u8,
+    tip: []const u8,
+    evidence: []const u8,
+    held: []const u8,
+    main_ref: []const u8 = "main",
+    hot_paths: ?[]const u8 = null,
+};
+
+/// What a run of the check found, in the order it prints.
+pub const Report = struct {
+    arena: Allocator,
+    lines: std.ArrayList([]const u8) = .empty,
+    problems: u32 = 0,
+    quoted: std.ArrayList([]const u8) = .empty,
+
+    pub fn ok(r: *Report, comptime fmt: []const u8, args: anytype) !void {
+        try r.lines.append(r.arena, try std.fmt.allocPrint(r.arena, "OK " ++ fmt, args));
+    }
+    pub fn missing(r: *Report, comptime fmt: []const u8, args: anytype) !void {
+        r.problems += 1;
+        try r.lines.append(r.arena, try std.fmt.allocPrint(r.arena, "MISSING " ++ fmt, args));
+    }
+    pub fn refused(r: *Report, comptime fmt: []const u8, args: anytype) !void {
+        r.problems += 1;
+        try r.lines.append(r.arena, try std.fmt.allocPrint(r.arena, "REFUSED " ++ fmt, args));
+    }
+    pub fn note(r: *Report, comptime fmt: []const u8, args: anytype) !void {
+        try r.lines.append(r.arena, try std.fmt.allocPrint(r.arena, "NOTE " ++ fmt, args));
+    }
+    pub fn quote(r: *Report, line: []const u8) !void {
+        try r.quoted.append(r.arena, line);
+    }
+};
+
+/// The evidence directory, read.
+pub const Evidence = struct {
+    items: []const Item = &.{},
+    abs: []const AbRun = &.{},
+    costs: []const CostRun = &.{},
+    rulings: []Ruling = &.{},
+    ignored: []const []const u8 = &.{},
+    bad_rulings: []const []const u8 = &.{},
+};
+
+/// A file of the evidence directory: its path there and its text.
+pub const EvidenceFile = struct { path: []const u8, text: []const u8 };
+
+/// The evidence from its files (the directory walk, or a test's list).
+pub fn readEvidence(arena: Allocator, files: []const EvidenceFile) !Evidence {
+    var items: std.ArrayList(Item) = .empty;
+    var abs: std.ArrayList(AbRun) = .empty;
+    var costs: std.ArrayList(CostRun) = .empty;
+    var ignored: std.ArrayList([]const u8) = .empty;
+    var bad: std.ArrayList([]const u8) = .empty;
+    var rulings: []Ruling = &.{};
+    var dirs: std.StringArrayHashMapUnmanaged(void) = .empty;
+    const text_of = struct {
+        fn f(list: []const EvidenceFile, path: []const u8) ?[]const u8 {
+            for (list) |e| if (mem.eql(u8, e.path, path)) return e.text;
+            return null;
+        }
+    }.f;
+    // Directories that are an A/B's or a cost window's out.
+    for (files) |f| {
+        const base = std.fs.path.basename(f.path);
+        if (mem.eql(u8, base, "ab.log") or mem.eql(u8, base, "cost-tip-vs-base.txt"))
+            try dirs.put(arena, std.fs.path.dirname(f.path) orelse ".", {});
+    }
+    for (files) |f| {
+        const base = std.fs.path.basename(f.path);
+        const dir = std.fs.path.dirname(f.path) orelse ".";
+        if (mem.eql(u8, f.path, "rulings.txt")) {
+            rulings = try parseRulings(arena, f.text, &bad);
+            continue;
+        }
+        if (dirs.contains(dir)) {
+            const j = (struct {
+                fn p(a: Allocator, d: []const u8, name: []const u8) ![]const u8 {
+                    return if (mem.eql(u8, d, ".")) name else std.fs.path.join(a, &.{ d, name });
+                }
+            }).p;
+            if (mem.eql(u8, base, "ab.log")) {
+                var run: AbRun = .{ .file = f.path };
+                try parseAbLog(arena, &run, f.text);
+                const cmp_path = try j(arena, dir, "ab-compare.txt");
+                if (text_of(files, cmp_path)) |t| {
+                    run.compare = try parseCompare(arena, t, 1);
+                    run.compare_file = cmp_path;
+                } else {
+                    run.compare = try parseCompare(arena, f.text, 1);
+                    run.compare_file = f.path;
+                }
+                const bug_path = try j(arena, dir, "bug-compare.txt");
+                if (text_of(files, bug_path)) |t| {
+                    run.bug = try parseBugGate(arena, t, 1);
+                    run.bug_file = bug_path;
+                } else {
+                    run.bug = try parseBugGate(arena, f.text, 1);
+                    run.bug_file = f.path;
+                }
+                try abs.append(arena, run);
+            } else if (mem.eql(u8, base, "cost-tip-vs-base.txt")) {
+                var run: CostRun = .{ .dir = dir };
+                try parseCost(arena, &run, f.text);
+                if (text_of(files, try j(arena, dir, "WINDOW"))) |t| parseWindowFile(&run, t);
+                if (text_of(files, try j(arena, dir, "window.log"))) |t| parseWindowLog(&run, t);
+                try costs.append(arena, run);
+            }
+            continue;
+        }
+        if (parseRemoteLog(f.text)) |log| {
+            const found = try nativeItems(arena, f.path, log);
+            try items.appendSlice(arena, found);
+            if (found.len == 0) try ignored.append(arena, try std.fmt.allocPrint(arena, "{s}: a crane-remote log with no `zig build` gate ({s})", .{ f.path, log.command[0..@min(log.command.len, 120)] }));
+            continue;
+        }
+        if (mem.indexOf(u8, f.text, "A/B START ") != null and mem.indexOf(u8, f.text, "==== THE A/B ") != null) {
+            var run: AbRun = .{ .file = f.path, .compare_file = f.path, .bug_file = f.path };
+            try parseAbLog(arena, &run, f.text);
+            run.compare = try parseCompare(arena, f.text, 1);
+            run.bug = try parseBugGate(arena, f.text, 1);
+            try abs.append(arena, run);
+            continue;
+        }
+        try ignored.append(arena, try std.fmt.allocPrint(arena, "{s}: no crane-remote header, not a wpt_ab or perf_bench window output", .{f.path}));
+    }
+    return .{ .items = items.items, .abs = abs.items, .costs = costs.items, .rulings = rulings, .ignored = ignored.items, .bad_rulings = bad.items };
+}
+
+/// Why evidence at `tree` does not count for the tip, or null when it does
+/// (and then `how` says by which classes).
+pub const Standing = struct {
+    problem: ?[]const u8,
+    how: []const u8,
+};
+
+pub const Context = struct {
+    arena: Allocator,
+    git: Git,
+    tip: []const u8,
+    main_ref: []const u8,
+    tip_base: []const u8,
+    lane_at_tip: PathSet,
+    /// tree -> the paths its lane side changed (cached).
+    lane_sets: std.StringHashMapUnmanaged(PathSet) = .empty,
+
+    fn laneSet(c: *Context, tree: []const u8) !PathSet {
+        if (c.lane_sets.get(tree)) |s| return s;
+        var set: PathSet = .empty;
+        if (try c.git.mergeBase(c.arena, tree, c.main_ref)) |mb| {
+            for (try c.git.names(c.arena, mb, tree, null)) |p| try set.put(c.arena, p, {});
+        }
+        try c.lane_sets.put(c.arena, tree, set);
+        return set;
+    }
+
+    /// Whether evidence at `tree` (any abbreviation git resolves) stands
+    /// for the tip, for a kind of evidence with `reach`.
+    pub fn standing(c: *Context, tree_text: []const u8, reach: Reach) !Standing {
+        const tree = (try c.git.resolve(c.arena, tree_text)) orelse return .{ .problem = try std.fmt.allocPrint(c.arena, "names {s}, which is no commit here", .{tree_text}), .how = "" };
+        if (mem.eql(u8, tree, c.tip)) return .{ .problem = null, .how = "the tip itself" };
+        const diff = try c.git.names(c.arena, tree, c.tip, null);
+        const lane_e = try c.laneSet(tree);
+        var docs: u32 = 0;
+        var tests: u32 = 0;
+        var main_only: u32 = 0;
+        for (diff) |p| {
+            const class = classifyPath(p, &lane_e, &c.lane_at_tip);
+            if (!classAllowed(class, reach)) return .{ .problem = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip in {s} ({s})", .{ tree[0..10], p, switch (class) {
+                .testfile => "a test file: it needs its own run",
+                .lane => "the lane's own change",
+                else => unreachable,
+            } }), .how = "" };
+            switch (class) {
+                .docs => docs += 1,
+                .testfile => tests += 1,
+                .main_only => main_only += 1,
+                .lane => unreachable,
+            }
+        }
+        return .{ .problem = null, .how = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip only in {d} docs, {d} test files and {d} files of main's the lane does not touch", .{ tree[0..10], docs, tests, main_only }) };
+    }
+};
+
+/// Whether an item from `got` meets a need for `want` (null: any OS).
+fn osMatches(want: ?Os, got: ?Os) bool {
+    const w = want orelse return true;
+    const g = got orelse return false;
+    return w == g;
+}
+
+fn reachOf(kind: NativeKind) Reach {
+    return if (kind == .smoke) .product else .native;
+}
+
+fn kindName(kind: NativeKind) []const u8 {
+    return switch (kind) {
+        .test_all => "zig build test",
+        .test_browser => "zig build test-browser",
+        .wpt_runner => "zig build wpt-runner",
+        .verify_plain => "test-verify (plain)",
+        .verify_tsan => "test-verify (-Dsanitize-thread)",
+        .smoke => "release console smoke",
+    };
+}
+
+/// Finds a ruling of `kind` for `key`; marks it used.
+fn ruled(rulings: []Ruling, held: []const u8, kind: RulingKind, key: []const u8, report: *Report) !bool {
+    for (rulings) |*r| {
+        if (r.kind != kind or !keysMatch(key, r.key)) continue;
+        var buf: [256]u8 = undefined;
+        if (rulingSource(held, r.id, &buf)) |src| {
+            r.used = true;
+            try report.ok("ruling {s} ({t} {s}): {s}", .{ r.id, kind, key[0..@min(key.len, 200)], mem.trim(u8, src, " ")[0..@min(mem.trim(u8, src, " ").len, 240)] });
+            return true;
+        }
+        try report.refused("ruling {s}: rulings.txt:{d} cites it, but held-files has no `[ruling {s}]` line from main or the user", .{ r.id, r.line_no, r.id });
+        r.used = true;
+        return true; // refused once, not again as unruled
+    }
+    return false;
+}
+
+pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []const u8, hot_text: ?[]const u8) !Report {
+    var report: Report = .{ .arena = arena };
+    const tip = (try git.resolve(arena, opts.tip)) orelse {
+        try report.refused("tip: {s} is no commit here", .{opts.tip});
+        return report;
+    };
+    const tip_base = (try git.mergeBase(arena, tip, opts.main_ref)) orelse {
+        try report.refused("tip: {s} has no merge base with {s}", .{ tip, opts.main_ref });
+        return report;
+    };
+    var ctx: Context = .{ .arena = arena, .git = git, .tip = tip, .main_ref = opts.main_ref, .tip_base = tip_base, .lane_at_tip = .empty };
+    const lane_paths = try git.names(arena, tip_base, tip, null);
+    for (lane_paths) |p| try ctx.lane_at_tip.put(arena, p, {});
+    try report.note("lane {s} tip {s}, merge base with {s} {s}: {d} paths changed", .{ opts.lane, tip, opts.main_ref, tip_base[0..10], lane_paths.len });
+    for (ev.ignored) |x| try report.note("ignored {s}", .{x});
+    for (ev.bad_rulings) |x| try report.refused("{s}", .{x});
+
+    // 1. Native gates and the smoke, per OS.
+    const Need = struct { kind: NativeKind, os: ?Os };
+    var needs: std.ArrayList(Need) = .empty;
+    try needs.append(arena, .{ .kind = .smoke, .os = .macos });
+    for ([_]Os{ .macos, .linux }) |os| for ([_]NativeKind{ .test_all, .test_browser, .wpt_runner }) |k| try needs.append(arena, .{ .kind = k, .os = os });
+    // Verify: the changed test files.
+    var changed_tests: std.ArrayList([]const u8) = .empty;
+    for (try git.names(arena, tip_base, tip, "AMR")) |p| if (isTestFilePath(p)) try changed_tests.append(arena, p);
+    if (changed_tests.items.len > 0) {
+        for ([_]Os{ .macos, .linux }) |os| for ([_]NativeKind{ .verify_plain, .verify_tsan }) |k| try needs.append(arena, .{ .kind = k, .os = os });
+    } else try report.note("verify: the branch adds or changes no tests/**/*_test.zig file", .{});
+    for (needs.items) |need| {
+        var nearest: ?[]const u8 = null;
+        var accepted = false;
+        for (ev.items) |it| {
+            if (it.kind != need.kind or !osMatches(need.os, it.os)) continue;
+            if (it.problem) |p| {
+                if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
+                continue;
+            }
+            const st = try ctx.standing(it.tree, reachOf(it.kind));
+            if (st.problem) |p| {
+                if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
+                continue;
+            }
+            if (need.kind == .verify_plain or need.kind == .verify_tsan) {
+                var uncovered: ?[]const u8 = null;
+                for (changed_tests.items) |t| {
+                    const covered = for (it.verify_files) |v| {
+                        if (mem.eql(u8, v, t)) break true;
+                    } else false;
+                    if (!covered) {
+                        uncovered = t;
+                        break;
+                    }
+                }
+                if (uncovered) |u| {
+                    if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: its -Dverify-files does not name {s}", .{ it.file, u });
+                    continue;
+                }
+            }
+            accepted = true;
+            try report.ok("{s} on {s}: {s}, {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", it.file, st.how });
+            for (it.shown) |s| {
+                try report.ok("  {s}", .{s});
+                try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", s }));
+            }
+            break;
+        }
+        if (!accepted) try report.missing("{s} on {s}: {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", nearest orelse "no log of it in the evidence directory" });
+    }
+
+    // 2. The A/B and the bug-finding gate.
+    var ab_ok: ?AbRun = null;
+    var ab_nearest: ?[]const u8 = null;
+    for (ev.abs) |run| {
+        const why: ?[]const u8 = blk: {
+            if (run.compare.header == null) break :blk "no `==== THE A/B` block";
+            if (run.end == null) break :blk "no `A/B END` line: the A/B did not finish";
+            if (run.exit) |e| if (e > 1) break :blk try std.fmt.allocPrint(arena, "wpt_ab exited {d} (2 input, 3 stopped, 4 incomplete): no verdict", .{e});
+            if (!run.hasStep("ab") or !run.hasStep("bug")) break :blk "its steps do not include both ab and bug";
+            if (!run.compare.reconciled()) break :blk try std.fmt.allocPrint(arena, "NOT RECONCILED: the block declares {?d} files and {?d} subtests that changed, {s} lists {d} and {d} (a cut log head? give ab-compare.txt)", .{ run.compare.declared_files, run.compare.declared_subs, run.compare_file, run.compare.files.len, run.compare.subs.len });
+            if (run.bug.gate == null or run.bug.differences == null or run.bug.build_compare == null) break :blk try std.fmt.allocPrint(arena, "{s} lacks wpt_build_compare's `bug-finding gate:`, `differences:` or `build compare:` line", .{run.bug_file});
+            const st = try ctx.standing(run.compare.tip, .product);
+            if (st.problem) |p| break :blk p;
+            break :blk null;
+        };
+        if (why) |w| {
+            if (ab_nearest == null) ab_nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ run.file, w });
+            continue;
+        }
+        ab_ok = run;
+        break;
+    }
+    if (ab_ok) |run| {
+        const st = try ctx.standing(run.compare.tip, .product);
+        try report.ok("A/B: {s}, tip {s}", .{ run.file, st.how });
+        try report.ok("  {s}:{d}: {s}", .{ run.compare_file, run.compare.header.?.line_no, run.compare.header.?.line });
+        try report.ok("  {s}:{d}: {s}", .{ run.file, run.end.?.line_no, run.end.?.line });
+        try report.quote(try std.fmt.allocPrint(arena, "A/B: {s}", .{run.compare.header.?.line}));
+        var lost_files: u32 = 0;
+        var lost_subs: u32 = 0;
+        for (run.compare.files) |f| {
+            if (!(f.lost() or f.newly_blocking or f.newCrash())) continue;
+            lost_files += 1;
+            if (!try ruled(ev.rulings, held, .@"wpt-loss", f.path, &report))
+                try report.refused("A/B loss without a ruling: {s}:{d}: {s}", .{ run.compare_file, f.line.line_no, f.line.line });
+        }
+        for (run.compare.subs) |s| {
+            if (!s.lost()) continue;
+            lost_subs += 1;
+            const key = try std.fmt.allocPrint(arena, "{s} :: {s}", .{ s.test_id, s.subtest });
+            if (!try ruled(ev.rulings, held, .@"wpt-loss", key, &report))
+                try report.refused("A/B subtest loss without a ruling: {s}:{d}: {s}", .{ run.compare_file, s.line.line_no, mem.trim(u8, s.line.line, " ") });
+        }
+        try report.ok("A/B losses counted here: {d} file(s) lost, newly blocking or crashing; {d} subtest(s) PASS -> not PASS; {d} files and {d} subtests changed in all", .{ lost_files, lost_subs, run.compare.files.len, run.compare.subs.len });
+        try report.quote(try std.fmt.allocPrint(arena, "A/B losses: {d} files, {d} subtests (PASS -> not PASS), each ruled or refused above", .{ lost_files, lost_subs }));
+        // The bug-finding gate.
+        const g = run.bug;
+        try report.ok("  {s}:{d}: {s}", .{ run.bug_file, g.gate.?.line_no, g.gate.?.line });
+        try report.ok("  {s}:{d}: {s}", .{ run.bug_file, g.differences.?.line_no, g.differences.?.line });
+        try report.quote(try std.fmt.allocPrint(arena, "bug-finding: {s}; {s}", .{ g.gate.?.line, g.differences.?.line }));
+        if (g.handle_problem) |h| try report.refused("bug-finding gate: {s}:{d}: {s}", .{ run.bug_file, h.line_no, h.line });
+        if (!g.passed or !g.build_compare_pass or g.new_differences > 0 or g.stale_differences > 0) {
+            var keyed: u32 = 0;
+            for (g.crashes) |cr| {
+                keyed += 1;
+                if (!try ruled(ev.rulings, held, .@"bug-gate", cr, &report)) try report.refused("bug-finding gate: CRASH {s} without a ruling", .{cr});
+            }
+            for (g.new_lines) |d| {
+                keyed += 1;
+                if (!try ruled(ev.rulings, held, .@"bug-gate", d, &report)) try report.refused("bug-finding gate: NEW difference {s} without a ruling", .{d});
+            }
+            // Counters with no key (leaks, poison reads, STALE entries...): the
+            // gate as a whole.
+            if (keyed == 0 or g.stale_differences > 0 or !g.build_compare_pass) {
+                if (!try ruled(ev.rulings, held, .@"bug-gate", "*", &report)) try report.refused("bug-finding gate failed: {s} / {s} / {s}: needs a `bug-gate *` ruling", .{ g.gate.?.line, g.differences.?.line, g.build_compare.?.line });
+            }
+        }
+        // WPT verify: the files the A/B changed.
+        if (run.compare.files.len + run.compare.subs.len > 0) {
+            if (run.verify) |v| {
+                if (run.verify_stable) {
+                    try report.ok("  {s}:{d}: {s}", .{ run.file, v.line_no, v.line });
+                    try report.quote(try std.fmt.allocPrint(arena, "WPT verify: {s}", .{v.line}));
+                } else try report.refused("WPT verify not STABLE: {s}:{d}: {s}", .{ run.file, v.line_no, v.line });
+            } else try report.missing("WPT --repeat=10 --verify: the A/B changed files, and {s} has no `-- verify END ...: STABLE` line", .{run.file});
+        } else try report.note("WPT verify: the A/B changed no file (Crane tests the lane added are checked by hand)", .{});
+    } else try report.missing("A/B: {s}", .{ab_nearest orelse "no wpt_ab output in the evidence directory"});
+
+    // 3. The cost pair, when a hot path changed.
+    var hot_hit: ?[]const u8 = null;
+    if (hot_text) |text| {
+        var lines = mem.splitScalar(u8, text, '\n');
+        outer: while (lines.next()) |raw| {
+            const l = mem.trimEnd(u8, raw, "\r");
+            if (l.len == 0 or l[0] == '#') continue;
+            const pat = if (mem.indexOfScalar(u8, l, '\t')) |t| l[0..t] else mem.trim(u8, l, " ");
+            for (lane_paths) |p| if (globMatch(pat, p)) {
+                hot_hit = try std.fmt.allocPrint(arena, "{s} (pattern {s})", .{ p, pat });
+                break :outer;
+            };
+        }
+    } else try report.refused("cost: no hot-path list (tools/merge_gate_hot_paths.txt at the merge base, or --hot-paths=)", .{});
+    if (hot_hit) |hit| {
+        var cost_ok: ?CostRun = null;
+        var cost_nearest: ?[]const u8 = null;
+        for (ev.costs) |run| {
+            const why: ?[]const u8 = blk: {
+                if (run.verdict == null) break :blk "no VERDICT line";
+                if (run.tip.len == 0) break :blk "no WINDOW file naming the tip";
+                if (run.exit) |e| if (e > 1) break :blk try std.fmt.allocPrint(arena, "perf_bench window exited {d}: no verdict", .{e});
+                const st = try ctx.standing(run.tip, .product);
+                if (st.problem) |p| break :blk p;
+                const base = (try git.resolve(arena, run.base)) orelse break :blk "its base is no commit here";
+                if (!try git.isAncestor(arena, base, opts.main_ref)) break :blk try std.fmt.allocPrint(arena, "its base {s} is not on {s}", .{ run.base, opts.main_ref });
+                break :blk null;
+            };
+            if (why) |w| {
+                if (cost_nearest == null) cost_nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ run.dir, w });
+                continue;
+            }
+            cost_ok = run;
+            break;
+        }
+        if (cost_ok) |run| {
+            try report.ok("cost pair (hot path {s}): {s}, tip {s} base {s}", .{ hit, run.dir, run.tip, run.base });
+            try report.ok("  {s}/cost-tip-vs-base.txt:{d}: {s}", .{ run.dir, run.verdict.?.line_no, run.verdict.?.line });
+            try report.quote(try std.fmt.allocPrint(arena, "cost: {s}", .{run.verdict.?.line}));
+            if (run.only.len > 0 and !try ruled(ev.rulings, held, .@"cost-waived", "only", &report))
+                try report.refused("cost: the window ran only {s} (--only): the whole suite, or a `cost-waived only` ruling", .{run.only});
+            if (!run.within) {
+                if (run.over.len == 0 and !try ruled(ev.rulings, held, .cost, "*", &report))
+                    try report.refused("cost: {s} and no row is named: a `cost *` ruling", .{run.verdict.?.line});
+                for (run.over) |row| if (!try ruled(ev.rulings, held, .cost, row, &report))
+                    try report.refused("cost row over the bar without a ruling: {s}", .{row});
+            }
+        } else if (!try ruled(ev.rulings, held, .@"cost-waived", "*", &report))
+            try report.missing("cost pair: {s} changed, {s}", .{ hit, cost_nearest orelse "and the evidence holds no perf_bench window output" });
+    } else if (hot_text != null) try report.note("cost: not required (no hot-path file changed)", .{});
+
+    // 4. The lists every addition to which is a ruling.
+    try checkRuledFiles(arena, git, tip_base, tip, ev.rulings, held, &report);
+
+    for (ev.rulings) |r| if (!r.used) try report.note("rulings.txt:{d}: {s} ({t} {s}) matched no finding", .{ r.line_no, r.id, r.kind, r.key });
+    return report;
+}
+
+fn checkRuledFiles(arena: Allocator, git: Git, base: []const u8, tip: []const u8, rulings: []Ruling, held: []const u8, report: *Report) !void {
+    const empty = "";
+    // Exemptions: a new or changed [path] block.
+    {
+        const old = try exemptionBlocks(arena, (try git.show(arena, base, "tools/wpt_gate_exemptions.txt")) orelse empty);
+        const new = try exemptionBlocks(arena, (try git.show(arena, tip, "tools/wpt_gate_exemptions.txt")) orelse empty);
+        for (new.keys(), new.values()) |k, v| {
+            const was = old.get(k);
+            if (was != null and mem.eql(u8, was.?, v)) continue;
+            if (!try ruled(rulings, held, .exemption, k, report)) try report.refused("tools/wpt_gate_exemptions.txt: {s} [{s}] without a ruling", .{ if (was == null) "new exemption" else "changed exemption", k });
+        }
+    }
+    const Tab = struct { path: []const u8, fields: usize, kind: RulingKind };
+    for ([_]Tab{
+        .{ .path = "tools/wpt_build_differences.txt", .fields = 2, .kind = .@"build-difference" },
+        .{ .path = "tools/wpt_handle_leaks_baseline.txt", .fields = 1, .kind = .@"handle-baseline" },
+        .{ .path = "tools/wpt_handle_unsettled.txt", .fields = 1, .kind = .@"handle-unsettled" },
+    }) |t| {
+        const old = try keyedLines(arena, (try git.show(arena, base, t.path)) orelse empty, t.fields);
+        const new = try keyedLines(arena, (try git.show(arena, tip, t.path)) orelse empty, t.fields);
+        for (new.keys(), new.values()) |k, v| {
+            const was = old.get(k);
+            const needs = if (was) |w| (t.kind == .@"handle-baseline" and capRaised(w, v)) else true;
+            if (!needs) continue;
+            if (!try ruled(rulings, held, t.kind, k, report)) try report.refused("{s}: {s} {s} without a ruling", .{ t.path, if (was == null) "new entry" else "raised cap", k });
+        }
+    }
+    // The worklist: a removed line.
+    {
+        const old = try keyedLines(arena, (try git.show(arena, base, "tests/wpt_0_1_worklist.txt")) orelse empty, 1);
+        const new = try keyedLines(arena, (try git.show(arena, tip, "tests/wpt_0_1_worklist.txt")) orelse empty, 1);
+        for (old.keys()) |k| if (!new.contains(k)) {
+            if (!try ruled(rulings, held, .@"worklist-removal", k, report)) try report.refused("tests/wpt_0_1_worklist.txt: {s} removed without a ruling", .{k});
+        };
+    }
+}
+
+/// The git blob id of this file's text, as `git hash-object` gives it.
+pub fn blobId(text: []const u8, out: *[40]u8) []const u8 {
+    var h = std.crypto.hash.Sha1.init(.{});
+    var hdr: [32]u8 = undefined;
+    h.update(std.fmt.bufPrint(&hdr, "blob {d}\x00", .{text.len}) catch unreachable);
+    h.update(text);
+    var digest: [20]u8 = undefined;
+    h.final(&digest);
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    out.* = hex;
+    return out;
+}
+
+pub fn writeReport(w: *Io.Writer, report: *const Report, opts: Options, tip: []const u8) !void {
+    for (report.lines.items) |l| try w.print("{s}\n", .{l});
+    if (report.problems == 0) {
+        try w.print("merge-gate: PASS {s} {s}\n", .{ opts.lane, tip });
+        try w.writeAll("---- for the merge message (each line is the gate's own output) ----\n");
+        for (report.quoted.items) |q| try w.print("{s}\n", .{q});
+    } else try w.print("merge-gate: REFUSE {s} {s} ({d} missing or refused)\n", .{ opts.lane, tip, report.problems });
+}
+
+// ---------------------------------------------------------------------------
+// The command line.
+
+const usage =
+    \\usage: merge_gate --lane=<lane> --tip=<sha> [--evidence=<dir>] [--held=<held-files.md>]
+    \\                  [--main=<ref>] [--hot-paths=<file>]
+    \\       (tools/merge_gate.zig says what it checks)
+    \\
+;
+
+pub fn parseArgs(argv: []const []const u8, why: *[]const u8) ?Options {
+    var o: Options = .{ .lane = "", .tip = "", .evidence = "", .held = "" };
+    for (argv) |arg| {
+        const v = struct {
+            fn f(a: []const u8, comptime name: []const u8) ?[]const u8 {
+                return if (mem.startsWith(u8, a, name ++ "=")) a[name.len + 1 ..] else null;
+            }
+        }.f;
+        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else {
+            why.* = arg;
+            return null;
+        }
+    }
+    if (o.lane.len == 0 or o.tip.len == 0) {
+        why.* = "--lane and --tip are required";
+        return null;
+    }
+    return o;
+}
+
+fn readTree(arena: Allocator, io: Io, root: []const u8) ![]const EvidenceFile {
+    var out: std.ArrayList(EvidenceFile) = .empty;
+    var dir = try Io.Dir.cwd().openDir(io, root, .{ .iterate = true });
+    defer dir.close(io);
+    var walker = try dir.walk(arena);
+    defer walker.deinit();
+    while (try walker.next(io)) |e| {
+        if (e.kind != .file) continue;
+        const rel = try arena.dupe(u8, e.path);
+        const full = try std.fs.path.join(arena, &.{ root, rel });
+        const text = try Io.Dir.cwd().readFileAlloc(io, full, arena, .limited(256 << 20));
+        try out.append(arena, .{ .path = rel, .text = text });
+    }
+    return out.items;
+}
+
+pub fn main(init: std.process.Init) !u8 {
+    const io = init.io;
+    var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var buf: [8192]u8 = undefined;
+    var out_writer = stdout_stream.writer(io, &buf);
+    const w = &out_writer.interface;
+    defer w.flush() catch {};
+
+    var blob: [40]u8 = undefined;
+    try w.print("merge_gate: built from tools/merge_gate.zig blob {s}\n", .{blobId(self_source, &blob)});
+
+    const args = try init.minimal.args.toSlice(arena);
+    var why: []const u8 = "";
+    var opts = parseArgs(args[1..], &why) orelse {
+        try w.print("merge_gate: {s}\n{s}", .{ why, usage });
+        return @backingInt(Exit.input);
+    };
+    var pg: ProcessGit = .{ .io = io };
+    const git = pg.git();
+    // The main checkout: where evidence and held-files live by default.
+    const common = (try git.run(arena, &.{ "rev-parse", "--path-format=absolute", "--git-common-dir" })) orelse {
+        try w.writeAll("merge_gate: not in a git checkout\n");
+        return @backingInt(Exit.input);
+    };
+    const main_checkout = std.fs.path.dirname(mem.trim(u8, common, " \r\n")) orelse ".";
+    if (opts.evidence.len == 0) opts.evidence = try std.fs.path.join(arena, &.{ main_checkout, "wpt-results", "lanes", opts.lane, "evidence" });
+    if (opts.held.len == 0) opts.held = try std.fs.path.join(arena, &.{ main_checkout, "tmp", "plans", "held-files.md" });
+
+    // Is this binary main's merge_gate?
+    if (try git.run(arena, &.{ "rev-parse", try std.fmt.allocPrint(arena, "{s}:tools/merge_gate.zig", .{opts.main_ref}) })) |main_blob| {
+        if (!mem.eql(u8, mem.trim(u8, main_blob, " \r\n"), &blob)) try w.print("merge_gate: NOTE this binary is not {s}'s tools/merge_gate.zig ({s}): rebuild it\n", .{ opts.main_ref, mem.trim(u8, main_blob, " \r\n") });
+    }
+
+    const files = readTree(arena, io, opts.evidence) catch |err| {
+        try w.print("merge_gate: cannot read the evidence directory {s}: {t}\n", .{ opts.evidence, err });
+        return @backingInt(Exit.input);
+    };
+    const held = Io.Dir.cwd().readFileAlloc(io, opts.held, arena, .limited(64 << 20)) catch |err| {
+        try w.print("merge_gate: cannot read {s}: {t}\n", .{ opts.held, err });
+        return @backingInt(Exit.input);
+    };
+    const ev = try readEvidence(arena, files);
+    const tip_full = (try git.resolve(arena, opts.tip)) orelse opts.tip;
+    const hot: ?[]const u8 = if (opts.hot_paths) |p|
+        (Io.Dir.cwd().readFileAlloc(io, p, arena, .limited(1 << 20)) catch null)
+    else blk: {
+        const mb = (try git.mergeBase(arena, tip_full, opts.main_ref)) orelse break :blk null;
+        break :blk try git.show(arena, mb, "tools/merge_gate_hot_paths.txt");
+    };
+    try w.print("merge_gate: lane {s} tip {s}; evidence {s} ({d} files); rulings from {s}\n", .{ opts.lane, tip_full, opts.evidence, files.len, opts.held });
+    var report = try check(arena, git, opts, ev, held, hot);
+    try writeReport(w, &report, opts, tip_full);
+    return @backingInt(if (report.problems == 0) Exit.pass else Exit.refuse);
+}
+
+// ---------------------------------------------------------------------------
+// Tests: fixtures in the shapes the real tools print (crane-remote since
+// 2026-11-28, Zig 0.17's Build Summary, test_launcher, wpt_ab,
+// wpt_build_compare, perf_bench window/cost).
+
+const testing = std.testing;
+
+test "paths: docs, test files, and what neither is" {
+    try testing.expect(isDocsPath("docs/lessons/x.md"));
+    try testing.expect(isDocsPath("docs/roadmap.toml"));
+    try testing.expect(isDocsPath("README.md"));
+    try testing.expect(isDocsPath("tools/AGENTS.md"));
+    try testing.expect(isDocsPath(".claude/rules/wpt-workflow.md"));
+    try testing.expect(!isDocsPath("specs/whatwg/dom.md")); // codegen reads specs/
+    try testing.expect(!isDocsPath("src/dom/notes.md"));
+    try testing.expect(!isDocsPath("tests/wpt/crane/x.md"));
+    try testing.expect(!isDocsPath("tools/wpt_loss_dispositions.txt"));
+    try testing.expect(isTestFilePath("tests/html/foo_test.zig"));
+    try testing.expect(isTestFilePath("tests/wpt_runner/ar3_command_lifetime_test.zig"));
+    try testing.expect(!isTestFilePath("tests/wpt_runner/ab.zig")); // the runner's own module
+    try testing.expect(!isTestFilePath("tests/wpt/crane/a_test.zig"));
+    try testing.expect(!isTestFilePath("src/dom/foo_test.zig"));
+}
+
+test "globs: ** crosses directories, * does not" {
+    try testing.expect(globMatch("src/dom/**", "src/dom/node.zig"));
+    try testing.expect(globMatch("src/dom/**", "src/dom/style/engine.zig"));
+    try testing.expect(!globMatch("src/dom/**", "src/domx/a.zig"));
+    try testing.expect(globMatch("src/*.zig", "src/crane.zig"));
+    try testing.expect(!globMatch("src/*.zig", "src/dom/a.zig"));
+    try testing.expect(globMatch("**/engine_build.zig", "src/runtime/engines/v8/engine_build.zig"));
+    try testing.expect(globMatch("**/engine_build.zig", "engine_build.zig"));
+    try testing.expect(globMatch("build.zig", "build.zig"));
+    try testing.expect(!globMatch("build.zig", "build.zig.zon"));
+}
+
+test "a path that differs between the evidence and the tip: which evidence it leaves standing" {
+    var e: PathSet = .empty;
+    defer e.deinit(testing.allocator);
+    var t: PathSet = .empty;
+    defer t.deinit(testing.allocator);
+    try e.put(testing.allocator, "src/a.zig", {});
+    try t.put(testing.allocator, "src/a.zig", {});
+    try t.put(testing.allocator, "src/b.zig", {});
+    try testing.expectEqual(PathClass.docs, classifyPath("docs/lessons/l.md", &e, &t));
+    try testing.expectEqual(PathClass.testfile, classifyPath("tests/dom/x_test.zig", &e, &t));
+    try testing.expectEqual(PathClass.main_only, classifyPath("src/c.zig", &e, &t));
+    try testing.expectEqual(PathClass.lane, classifyPath("src/a.zig", &e, &t));
+    // Changed by the lane after the evidence was taken.
+    try testing.expectEqual(PathClass.lane, classifyPath("src/b.zig", &e, &t));
+    try testing.expect(classAllowed(.testfile, .product));
+    try testing.expect(!classAllowed(.testfile, .native));
+    try testing.expect(classAllowed(.main_only, .native));
+    try testing.expect(!classAllowed(.lane, .product));
+}
+
+const sha_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const sha_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const sha_m = "1111111111111111111111111111111111111111";
+const sha_n = "2222222222222222222222222222222222222222";
+
+fn remoteLog(comptime tree: []const u8, comptime os: []const u8, comptime command: []const u8, comptime body: []const u8, comptime exit: []const u8) []const u8 {
+    return "crane-remote: mergegate1-c2 placed on chat2.local (build slot 1; waited 1s)\n" ++
+        "crane-remote: job pid 1 on chat2.local; its output: /x (printed when it ends)\n" ++
+        "crane-remote: " ++ tree ++ "\n" ++
+        "crane-remote: host chat2.local os " ++ os ++ " mirror mergegate1-c2 job 20261128T000000-1-1 at 7:40 PM ET 2026-11-28\n" ++
+        "crane-remote: command: " ++ command ++ "\n" ++ body ++
+        (if (exit.len > 0) "crane-remote: exit " ++ exit ++ " at 8:10 PM ET 2026-11-28\n" else "");
+}
+
+const test_body =
+    \\test_launcher: tests-dom: seed 0x1, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\global state: 219 variables, none above the baseline (214).
+    \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+    \\engine boundary: 0 references in 0 files, none above the baseline.
+    \\Build Summary: 1056/1056 steps succeeded; 15311/15345 tests passed (34 skipped)
+    \\
+;
+
+test "a crane-remote log: header, body, trailer; a log without the header is not one" {
+    const text = remoteLog("tree " ++ sha_a ++ " clean", "macos", "zig build test -j2 --summary line", test_body, "0");
+    const log = parseRemoteLog(text).?;
+    try testing.expectEqualStrings(sha_a, log.tree);
+    try testing.expect(log.clean);
+    try testing.expectEqual(Os.macos, log.os.?);
+    try testing.expectEqualStrings("zig build test -j2 --summary line", log.command);
+    try testing.expectEqual(@as(u8, 0), log.exit.?);
+    try testing.expect(mem.startsWith(u8, log.body, "test_launcher: tests-dom"));
+    try testing.expect(mem.endsWith(u8, log.body, "tests passed (34 skipped)\n"));
+    try testing.expectEqual(@as(usize, 6), log.body_line);
+    const dirty = parseRemoteLog(remoteLog("tree " ++ sha_a ++ " DIRTY (1 paths; first: tools/x.zig)", "linux", "zig build test", "", "")).?;
+    try testing.expect(!dirty.clean);
+    try testing.expectEqual(Os.linux, dirty.os.?);
+    try testing.expect(dirty.exit == null);
+    try testing.expect(parseRemoteLog("crane-remote: placed\n== test rc=0\nBuild Summary: 1/1 steps succeeded\n") == null);
+    // The repl's prompt has no newline: the trailer follows it on its line.
+    const prompt = parseRemoteLog(comptime remoteLog("tree " ++ sha_a ++ " clean", "macos", "x", "ran 42\n> ", "") ++ "crane-remote: exit 0 at 8:44 PM ET 2026-11-28\n").?;
+    try testing.expectEqual(@as(u8, 0), prompt.exit.?);
+    try testing.expectEqualStrings("ran 42\n> ", prompt.body);
+}
+
+test "a command: its segments and zig build invocations, quotes kept together" {
+    const a = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(a);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const segs = try commandSegments(ar, "cd x && zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line && ./zig-out/bin/repl 'data:text/html,<script>console.log(\"ran\", 6*7)</script>'; echo done");
+    try testing.expectEqual(@as(usize, 4), segs.len);
+    try testing.expectEqualStrings(smoke_url, segs[2][1]);
+    const inv = (try invocationOf(ar, segs[1])).?;
+    try testing.expect(inv.hasStep("repl-exe"));
+    try testing.expectEqual(@as(usize, 1), inv.steps.len); // "line" is --summary's value
+    try testing.expect(inv.hasArg("-Dcpu=apple_m1"));
+    try testing.expect((try invocationOf(ar, segs[0])) == null);
+    const v = (try invocationOf(ar, (try commandSegments(ar, "ZIG_X=1 zig build test-verify -j2 -Dverify-files=tests/a_test.zig,tests/b_test.zig -Dsanitize-thread -- --x"))[0])).?;
+    try testing.expect(v.hasStep("test-verify"));
+    try testing.expectEqualStrings("tests/a_test.zig,tests/b_test.zig", v.argPrefixed("-Dverify-files=").?);
+    try testing.expectEqual(@as(usize, 1), v.run_args.len);
+    try testing.expect(!v.piped);
+    const piped = (try invocationOf(ar, (try commandSegments(ar, "zig build test --summary line | tail -40"))[0])).?;
+    try testing.expect(piped.piped);
+    try testing.expectEqual(@as(usize, 1), piped.steps.len);
+}
+
+test "Build Summary lines: all steps, failures, skipped tests" {
+    const ok = parseBuildSummary("Build Summary: 99/99 steps succeeded; 110/111 tests passed (1 skipped)").?;
+    try testing.expect(ok.ok());
+    try testing.expect(!parseBuildSummary("Build Summary: 625/626 steps succeeded (1 failed); 9877/9907 tests passed (29 skipped, 1 failed)").?.ok());
+    try testing.expect(!parseBuildSummary("Build Summary: 5/5 steps succeeded; 3/4 tests passed (1 crashed)").?.ok());
+    try testing.expect(parseBuildSummary("Build Summary: 60/60 steps succeeded").?.ok());
+    try testing.expect(parseBuildSummary("no summary here") == null);
+}
+
+fn itemsOf(ar: Allocator, text: []const u8) ![]const Item {
+    return nativeItems(ar, "log.txt", parseRemoteLog(text).?);
+}
+
+test "native items: a whole test run with its lints; a narrowed one, a dirty one, a killed one" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const good = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -j2 --summary line", test_body, "0"));
+    try testing.expectEqual(@as(usize, 1), good.len);
+    try testing.expectEqual(NativeKind.test_all, good[0].kind);
+    try testing.expect(good[0].problem == null);
+    try testing.expectEqual(@as(usize, 4), good[0].shown.len);
+    try testing.expect(mem.indexOf(u8, good[0].shown[0], "log.txt:10: Build Summary: 1056/1056") != null);
+    const narrowed = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -j2 -Dspec=dom --summary line", test_body, "0"));
+    try testing.expect(mem.indexOf(u8, narrowed[0].problem.?, "-Dspec=") != null);
+    const dirty = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " DIRTY (1 paths; first: src/a.zig)", "linux", "zig build test --summary line", test_body, "0"));
+    try testing.expect(mem.indexOf(u8, dirty[0].problem.?, "not clean") != null);
+    const killed = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test --summary line", test_body, ""));
+    try testing.expect(mem.indexOf(u8, killed[0].problem.?, "no `crane-remote: exit`") != null);
+    const failed = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test --summary line", "error: 'config.test.x' failed:\nBuild Summary: 625/626 steps succeeded (1 failed)\n", "1"));
+    try testing.expect(failed[0].problem != null);
+    // A successful step's stderr under Zig's `failed command:` label is no failure.
+    const quoted = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test --summary line", "test\n+- test tools-x stderr\ntest_launcher: tools-x: seed 0x1, batch 10: PASS 20 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s\nfailed command: cd . && test_launcher x\n" ++ test_body, "0"));
+    try testing.expect(quoted[0].problem == null);
+    // A batch line that counts a flaky test is.
+    const flaky = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test --summary line", "test_launcher: tools-x: seed 0x1, batch 10: PASS 19 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 1 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s\n" ++ test_body, "0"));
+    try testing.expect(mem.indexOf(u8, flaky[0].problem.?, "FLAKY 1") != null);
+    // No lint lines: not shown, so refused.
+    const no_lints = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test --summary line", "Build Summary: 9/9 steps succeeded\n", "0"));
+    try testing.expect(mem.indexOf(u8, no_lints[0].problem.?, "global state") != null);
+}
+
+test "native items: chained invocations are matched to their summaries in order, or NOT RECONCILED" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const body = test_body ++
+        \\test_launcher: tests-browser: seed 0x2, batch 1: PASS 103 SKIP 0 FAIL 0
+        \\Build Summary: 97/97 steps succeeded; 111/111 tests passed
+        \\test_launcher: tests-html: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes
+        \\Build Summary: 60/60 steps succeeded
+        \\
+    ;
+    const items = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "macos", "zig build test --summary line && zig build test-browser --summary line && zig build test-verify -Dverify-files=tests/html/a_test.zig --summary line", body, "0"));
+    try testing.expectEqual(@as(usize, 3), items.len);
+    for (items) |it| try testing.expect(it.problem == null);
+    try testing.expectEqual(NativeKind.verify_plain, items[2].kind);
+    try testing.expectEqualStrings("tests/html/a_test.zig", items[2].verify_files[0]);
+    // The test step printed no summary (no --summary): three invocations, two summaries.
+    const short = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "macos", "zig build test && zig build test-browser --summary line && zig build test-verify -Dverify-files=tests/html/a_test.zig --summary line", body[test_body.len..], "0"));
+    for (short) |it| try testing.expect(mem.indexOf(u8, it.problem.?, "NOT RECONCILED") != null);
+}
+
+test "native items: verify must have verified something, and nothing failed" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const cmd = "zig build test-verify -Dverify-files=tests/a_test.zig -Dsanitize-thread --summary line";
+    const none = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", cmd, "Build Summary: 5/5 steps succeeded\n", "0"));
+    try testing.expectEqual(NativeKind.verify_tsan, none[0].kind);
+    try testing.expect(mem.indexOf(u8, none[0].problem.?, "nothing was verified") != null);
+    const fail = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", cmd, "VERIFY FAIL a.test.one: batched 9/10 in one process, alone 5/5\ntest_launcher: tests: verify: 0 of 1 tests PASS, 1 FAIL; 2 processes\nBuild Summary: 5/5 steps succeeded\n", "0"));
+    try testing.expect(mem.indexOf(u8, fail[0].problem.?, "VERIFY FAIL") != null);
+}
+
+test "the smoke: built as published on macOS, the page run, `ran 42` after the build" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const cmd = "zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line && ./zig-out/bin/repl 'data:text/html,<script>console.log(\"ran\", 6*7)</script>'";
+    const body = "Build Summary: 3/3 steps succeeded\nran 42\nNavigated to data:text/html,...\n";
+    const good = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "macos", cmd, body, "0"));
+    try testing.expectEqual(NativeKind.smoke, good[0].kind);
+    try testing.expect(good[0].problem == null);
+    try testing.expect(mem.endsWith(u8, good[0].shown[1], ": ran 42"));
+    const native_cpu = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "macos", "zig build repl-exe -Dwpt-runner-release --summary line && ./zig-out/bin/repl 'data:text/html,<script>console.log(\"ran\", 6*7)</script>'", body, "0"));
+    try testing.expect(mem.indexOf(u8, native_cpu[0].problem.?, "-Dcpu=apple_m1") != null);
+    const threw = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "macos", cmd, "Build Summary: 3/3 steps succeeded\nUncaught RangeError\n", "0"));
+    try testing.expect(mem.indexOf(u8, threw[0].problem.?, "ran 42") != null);
+    // "ran 42" inside the build output is not the page's line.
+    const early = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "macos", cmd, "ran 42\nBuild Summary: 3/3 steps succeeded\n", "0"));
+    try testing.expect(early[0].problem != null);
+    const linux = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", cmd, body, "0"));
+    try testing.expect(mem.indexOf(u8, linux[0].problem.?, "macOS") != null);
+}
+
+const ab_compare_text =
+    \\==== THE A/B 3:14 PM ET: base 2894bf80f against tip 178b7dfaa
+    \\  files: base 3 tip 3; OK 3 -> 3; ERROR 0 -> 0; TIMEOUT 0 -> 0; CRASH 0 -> 0
+    \\  passed subtests: base 10 tip 12 (+2); blocking files: base 0 tip 0 (+0)
+    \\  files whose record changed: 2 (1 lost subtests, 0 newly blocking, 0 new crashes); tests and subtests that differ: 4; changed files: 2
+    \\  LOST  url/a.html: OK 5 -> OK 4
+    \\  GAINED  css/p.html: OK 2 -> OK 5
+    \\    /url/a.html :: x  PASS -> FAIL
+    \\    /css/p.html :: b  PASS -> FAIL
+    \\    /css/p.html :: c  FAIL -> PASS
+    \\    /css/p.html :: <test>  OK -> ERROR
+    \\
+;
+
+test "wpt_ab's comparison: file lines, subtest lines, and losses the per-file count hides" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const c = try parseCompare(ar, ab_compare_text, 1);
+    try testing.expectEqualStrings("2894bf80f", c.base);
+    try testing.expectEqualStrings("178b7dfaa", c.tip);
+    try testing.expect(c.reconciled());
+    try testing.expectEqual(@as(usize, 2), c.files.len);
+    try testing.expectEqualStrings("url/a.html", c.files[0].path);
+    try testing.expect(c.files[0].lost());
+    try testing.expect(!c.files[1].lost());
+    var lost: u32 = 0;
+    for (c.subs) |s| if (s.lost()) {
+        lost += 1;
+    };
+    // x on a.html, and b on p.html - whose file GAINED.
+    try testing.expectEqual(@as(u32, 2), lost);
+    try testing.expectEqualStrings("b", c.subs[1].subtest);
+    // A cut block: fewer lines than it declares.
+    const cut = try parseCompare(ar, ab_compare_text[0 .. ab_compare_text.len - 70], 1);
+    try testing.expect(!cut.reconciled());
+    // A NEWLY-BLOCKING line.
+    const nb = try parseCompare(ar, "==== THE A/B x: base a against tip b\n  files whose record changed: 1 (1 lost subtests, 1 newly blocking, 0 new crashes); tests and subtests that differ: 0; changed files: 1\n  LOST NEWLY-BLOCKING url/b.html: OK 3 -> OK 0\n", 1);
+    try testing.expect(nb.files[0].newly_blocking);
+    try testing.expectEqualStrings("url/b.html", nb.files[0].path);
+}
+
+const bug_text =
+    \\build compare: production 3 files, bug-finding 3 files
+    \\bug-finding gate: PASS - crashes 0, ownership violations 0, leaks 0, bad frees 0, panics 0, poison reads 0, refcount 0, heap leaks 0, unexpected rungs 0, handle leaks 0 (and 0 node(s) swept at Browser ends, not counted)
+    \\  handle gate: checked 3 of the bug-finding run's 3 OK file(s) (1 runner process summaries), 0 handle leak(s) over the baseline (first: -); baseline x
+    \\differences: 1 (1 known, 0 NEW, 0 STALE)
+    \\build compare: PASS
+    \\
+;
+
+test "wpt_build_compare's report: the gate, the handle gate's coverage, NEW differences" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const g = try parseBugGate(ar, bug_text, 1);
+    try testing.expect(g.passed);
+    try testing.expect(g.build_compare_pass);
+    try testing.expectEqual(@as(u64, 0), g.new_differences);
+    try testing.expect(g.handle_problem == null);
+    const bad = try parseBugGate(ar, "bug-finding gate: FAIL - crashes 1, ownership violations 0, leaks 0\n" ++
+        "  handle gate: NOT RUN - no file's handle check in the log, so none of the bug-finding run's 3 OK file(s) was checked\n" ++
+        "  CRASH dom/x.html\n" ++
+        "differences: 2 (0 known, 2 NEW, 0 STALE)\n" ++
+        "NEW differences - each is a bug to investigate; a line for tools/wpt_build_differences.txt once it has an owner and evidence:\n" ++
+        "/dom/y.html\tsub one\tPASS\tFAIL\t<owner>\t<evidence>\n" ++
+        "dom/x.html\t*\tOK\tCRASH\t<owner>\t<evidence>\n" ++
+        "build compare: FAIL\n", 1);
+    try testing.expect(!bad.passed);
+    try testing.expect(bad.handle_problem != null);
+    try testing.expectEqual(@as(u64, 2), bad.new_differences);
+    try testing.expectEqualStrings("dom/x.html", bad.crashes[0]);
+    try testing.expectEqual(@as(usize, 2), bad.new_lines.len);
+    try testing.expectEqualStrings("/dom/y.html\tsub one", bad.new_lines[0]);
+}
+
+const cost_text =
+    \\TIME AND INSTRUCTIONS OVER THE BAR (default pass; over = above the bar with the two sides' launches apart)
+    \\  dom.setter-loop  instructions: 1.036 (tip 10 M | base 9 M)
+    \\    launches, M    tip: 1 2 3
+    \\                   base: 1 2 3
+    \\MEMORY ABOVE THE BAR ON STEADY OR PEAK (the memory pass: the medians of all its launches), AND THE RULE'S VERDICT
+    \\  page.observers  memory pass, peak: 1.112 (tip 20 MB | base 18 MB)
+    \\      VERDICT: CLEARED (b) - the collected launches form two modes, and each mode they share reads within the bar
+    \\  page.timers  memory pass, steady: 1.062 (tip 20 MB | base 18 MB)
+    \\      VERDICT: OVER THE BAR - (a) the sides share no level
+    \\MEMORY ABOVE THE BAR ON THE DEFAULT PASS (the ring on: FOR INFORMATION, never part of the verdict)
+    \\  load.app  default pass, steady: 1.2
+    \\SUMMARY: time 0 and instructions 1 rows over the bar; ...
+    \\VERDICT: OVER THE BAR
+    \\
+;
+
+test "perf_bench cost's report: the verdict and the rows it did not clear" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var run: CostRun = .{ .dir = "cost" };
+    try parseCost(ar, &run, cost_text);
+    try testing.expect(!run.within);
+    try testing.expectEqual(@as(usize, 2), run.over.len);
+    try testing.expectEqualStrings("dom.setter-loop instructions", run.over[0]);
+    try testing.expectEqualStrings("page.timers steady", run.over[1]);
+    var within: CostRun = .{ .dir = "cost" };
+    try parseCost(ar, &within, "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nVERDICT: within the bar\n");
+    try testing.expect(within.within);
+    var unjudged: CostRun = .{ .dir = "cost" };
+    try parseCost(ar, &unjudged, "VERDICT: within the bar on time and instructions; MEMORY NOT JUDGED (no memory pass)\n");
+    try testing.expect(!unjudged.within);
+    parseWindowFile(&within, "tip=/w/tip-abc abc1234567\nbase=/w/base def7654321\nonly=\n");
+    try testing.expectEqualStrings("abc1234567", within.tip);
+    try testing.expectEqualStrings("def7654321", within.base);
+}
+
+test "rulings: an id counts only on main's or the user's held-files line" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var bad: std.ArrayList([]const u8) = .empty;
+    const r = try parseRulings(ar, "# id\tkind\tkey\nblk9-1\twpt-loss\t/svg/x.html :: y\nblk9-2\tnonsense\tz\n", &bad);
+    try testing.expectEqual(@as(usize, 1), r.len);
+    try testing.expectEqual(@as(usize, 1), bad.items.len);
+    const held =
+        \\- 4:43 AM ET main: INTEGRATOR RULINGS blk9 [ruling blk9-1]: accepted
+        \\- 4:44 AM ET blk9: I rule [ruling blk9-3] myself
+        \\- 6:52 PM ET USER RULING [ruling netnav2-1]: dropped
+        \\
+    ;
+    var buf: [64]u8 = undefined;
+    try testing.expect(rulingSource(held, "blk9-1", &buf) != null);
+    try testing.expect(rulingSource(held, "blk9-3", &buf) == null);
+    try testing.expect(rulingSource(held, "netnav2-1", &buf) != null);
+    // `blk9-1` must not match `[ruling blk9-10]`.
+    try testing.expect(rulingSource("- main: [ruling blk9-10] x\n", "blk9-1", &buf) == null);
+    try testing.expect(keysMatch("/a :: b", "/a :: b"));
+    try testing.expect(!keysMatch("/a :: b", "/a :: bc"));
+    const s160 = comptime blk: {
+        var b: [160]u8 = undefined;
+        @memset(&b, 's');
+        break :blk b;
+    };
+    const cut: []const u8 = "/a :: " ++ &s160;
+    const longer: []const u8 = "/a :: " ++ &s160 ++ "tail";
+    try testing.expect(keysMatch(cut, longer));
+    try testing.expect(!keysMatch("/a :: short", "/a :: shorter"));
+}
+
+test "ruled files: new exemptions, raised caps and new differences are found; lowered ones are not" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const ex = try exemptionBlocks(ar, "# head\n[a/b.html]\nkind = needs-renderer\nwhy = x\n\n[c.html]\nkind = test-bug\n");
+    try testing.expectEqual(@as(usize, 2), ex.count());
+    try testing.expectEqualStrings("kind = needs-renderer\nwhy = x\n", ex.get("a/b.html").?);
+    const d = try keyedLines(ar, "# x\n/t.html\tsub\tPASS\tFAIL\towner\tevidence\n", 2);
+    try testing.expect(d.contains("/t.html\tsub"));
+    try testing.expect(capRaised("p\t1\t0\to\te", "p\t2\t0\to\te"));
+    try testing.expect(!capRaised("p\t2\t5\to\te", "p\t1\t5\to\te2"));
+}
+
+/// A git whose answers a test gives: the arguments joined by spaces -> the
+/// output (missing: git failed).
+const FakeGit = struct {
+    answers: std.StringHashMapUnmanaged([]const u8) = .empty,
+
+    fn git(self: *FakeGit) Git {
+        return .{ .ctx = self, .runFn = runImpl };
+    }
+    fn put(self: *FakeGit, a: Allocator, args: []const u8, out: []const u8) !void {
+        try self.answers.put(a, args, out);
+    }
+    fn runImpl(ctx: *anyopaque, arena: Allocator, argv: []const []const u8) anyerror!?[]const u8 {
+        const self: *FakeGit = @ptrCast(@alignCast(ctx));
+        const key = try mem.join(arena, " ", argv);
+        return self.answers.get(key);
+    }
+};
+
+/// A lane whose tip (sha_b) is main's sha_n merged into the lane's sha_a:
+/// the lane changed src/dom/a.zig and tests/dom/a_test.zig; main changed
+/// src/css/m.zig; sha_b adds a lesson.
+fn fakeRepo(ar: Allocator, g: *FakeGit) !void {
+    for ([_][]const u8{ sha_a, sha_b, sha_m, sha_n }) |s| {
+        try g.put(ar, try std.fmt.allocPrint(ar, "rev-parse --verify --quiet {s}^{{commit}}", .{s}), s);
+        try g.put(ar, try std.fmt.allocPrint(ar, "rev-parse --verify --quiet {s}^{{commit}}", .{s[0..10]}), s);
+    }
+    try g.put(ar, "merge-base " ++ sha_b ++ " main", sha_n);
+    try g.put(ar, "merge-base " ++ sha_a ++ " main", sha_m);
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_m ++ " main", "");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00");
+    try g.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_m ++ " " ++ sha_a, "src/dom/a.zig\x00tests/dom/a_test.zig\x00");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "src/css/m.zig\x00docs/lessons/l.md\x00");
+    for ([_][]const u8{ "tools/wpt_gate_exemptions.txt", "tools/wpt_build_differences.txt", "tools/wpt_handle_leaks_baseline.txt", "tools/wpt_handle_unsettled.txt", "tests/wpt_0_1_worklist.txt" }) |p| {
+        try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:{s}", .{ sha_n, p }), "");
+        try g.put(ar, try std.fmt.allocPrint(ar, "show {s}:{s}", .{ sha_b, p }), "");
+    }
+}
+
+fn evidenceFor(ar: Allocator, comptime tree: []const u8, extra: []const EvidenceFile) !Evidence {
+    const t = "tree " ++ tree ++ " clean";
+    const files = [_]EvidenceFile{
+        .{ .path = "smoke.log", .text = remoteLog(t, "macos", "zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line && ./zig-out/bin/repl 'data:text/html,<script>console.log(\"ran\", 6*7)</script>'", "Build Summary: 3/3 steps succeeded\nran 42\n", "0") },
+        .{ .path = "gate-mac.log", .text = remoteLog(t, "macos", "zig build test --summary line && zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line", test_body ++ "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n", "0") },
+        .{ .path = "gate-linux.log", .text = remoteLog(t, "linux", "zig build test --summary line && zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line", test_body ++ "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n", "0") },
+        .{ .path = "ab/ab.log", .text = "A/B START 2:56 PM ET 2026-11-28: 3 files; steps ab bug rerun timers verify; out /x\n-- verify END 3:30 PM ET rc=0 over 2 files: STABLE\nA/B END 3:31 PM ET 2026-11-28 -> /x: exit 1 (findings)\n" },
+        .{ .path = "ab/ab-compare.txt", .text = "==== THE A/B 3:14 PM ET: base 1111111111 against tip " ++ tree[0..10] ++ "\n" ++ ab_compare_text["==== THE A/B 3:14 PM ET: base 2894bf80f against tip 178b7dfaa\n".len..] },
+        .{ .path = "ab/bug-compare.txt", .text = bug_text },
+        .{ .path = "cost/WINDOW", .text = "tip=/w/tip " ++ tree[0..10] ++ "\nbase=/w/base 1111111111\nonly=\n" },
+        .{ .path = "cost/window.log", .text = "WINDOW END 9:00 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = "cost/cost-tip-vs-base.txt", .text = "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nVERDICT: within the bar\n" },
+    };
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    try all.appendSlice(ar, &files);
+    try all.appendSlice(ar, extra);
+    return readEvidence(ar, all.items);
+}
+
+const held_text =
+    \\- 3:00 PM ET main: INTEGRATOR RULING lane1 [ruling lane1-1]: the url/a.html and css/p.html losses are accepted
+    \\
+;
+const rulings_text = "lane1-1\twpt-loss\turl/a.html\nlane1-1\twpt-loss\t/url/a.html :: x\nlane1-1\twpt-loss\t/css/p.html :: b\n";
+
+fn reportHas(r: *const Report, prefix: []const u8, needle: []const u8) bool {
+    for (r.lines.items) |l| if (mem.startsWith(u8, l, prefix) and mem.indexOf(u8, l, needle) != null) return true;
+    return false;
+}
+
+test "the check: everything at the lane's last tree before a docs commit and main's merge passes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    // Evidence at sha_a: the tip adds a lesson and main's src/css/m.zig.
+    const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
+    const report = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    for (report.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), report.problems);
+    try testing.expect(reportHas(&report, "OK zig build test on linux", "1 docs, 0 test files and 1 files of main's"));
+    try testing.expect(reportHas(&report, "OK ruling lane1-1", "/css/p.html :: b"));
+    try testing.expect(reportHas(&report, "OK A/B losses counted here", "1 file(s) lost, newly blocking or crashing; 2 subtest(s)"));
+    try testing.expect(reportHas(&report, "OK cost pair", "src/dom/a.zig"));
+}
+
+test "the check: a subtest loss without a ruling, an unknown ruling id, a lane change after the evidence" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    // The /css/p.html :: b loss is in a file that GAINED; it has no ruling.
+    const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = "lane1-1\twpt-loss\turl/a.html\nlane1-1\twpt-loss\t/url/a.html :: x\n" }});
+    const report = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&report, "REFUSED A/B subtest loss without a ruling", "/css/p.html :: b"));
+    try testing.expectEqual(@as(u32, 1), report.problems);
+
+    // Self-ruled: an id held-files does not carry from main.
+    const self_ruled = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = "lane1-9\twpt-loss\turl/a.html\n" }});
+    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, self_ruled, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r2, "REFUSED ruling lane1-9", "no `[ruling lane1-9]` line"));
+
+    // The lane changed src/dom/a.zig again after the evidence was taken.
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "src/dom/a.zig\x00");
+    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r3, "MISSING release console smoke on macos", "src/dom/a.zig (the lane's own change)"));
+    try testing.expect(reportHas(&r3, "MISSING A/B", "the lane's own change"));
+    try testing.expect(reportHas(&r3, "MISSING zig build test on macos", "the lane's own change"));
+}
+
+test "the check: a test file changed after the gates leaves product evidence standing, not native" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "tests/dom/a_test.zig\x00");
+    const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
+    const report = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&report, "OK release console smoke", "1 test files"));
+    try testing.expect(reportHas(&report, "MISSING zig build test on macos", "a test file: it needs its own run"));
+    try testing.expect(reportHas(&report, "MISSING test-verify (plain) on linux", "a test file"));
+}
+
+test "the check: no cost pair for a hot-path change, an exemption added without a ruling, nothing at all" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "show " ++ sha_b ++ ":tools/wpt_gate_exemptions.txt", "[css/new.html]\nkind = needs-renderer\n");
+    const files = [_]EvidenceFile{.{ .path = "rulings.txt", .text = "" }};
+    const ev = try readEvidence(ar, &files);
+    const report = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&report, "MISSING cost pair", "src/dom/a.zig (pattern src/dom/**)"));
+    try testing.expect(reportHas(&report, "REFUSED tools/wpt_gate_exemptions.txt", "new exemption [css/new.html]"));
+    try testing.expect(reportHas(&report, "MISSING release console smoke", "no log of it"));
+    try testing.expect(reportHas(&report, "MISSING A/B", "no wpt_ab output"));
+    // smoke + 6 native + 4 verify + A/B + cost + exemption
+    try testing.expectEqual(@as(u32, 14), report.problems);
+    // No hot path touched: no cost needed.
+    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/never/**\twhy\n");
+    try testing.expect(reportHas(&r2, "NOTE cost: not required", ""));
+}
+
+test "the blob id is git's" {
+    var out: [40]u8 = undefined;
+    // `printf 'hello\n' | git hash-object --stdin`
+    try testing.expectEqualStrings("ce013625030ba8dba906f756967f9e9ca394464a", blobId("hello\n", &out));
+}
