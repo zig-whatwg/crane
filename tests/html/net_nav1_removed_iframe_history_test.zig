@@ -2,11 +2,12 @@
 //! - Item 2: navigationRequest and workerScriptRequest set
 //!   `traversable_for_user_prompts` cleanly (HTML "create navigation params
 //!   by fetching" step 3; Fetch "request's traversable for user prompts").
-//! - Item 4: Removed iframe's history steps (Golden Rule 2: HTML #6315 +
-//!   Firefox 158+ drop the removed iframe's entries, shrinking history.length
-//!   and skipping its step on history.back(); JointHistory.navigationEntries
-//!   keeps its current index on the preceding used step right after
-//!   removeNavigable).
+//! - Item 4: a removed iframe's history steps go at once (user ruling
+//!   2026-11-28, joint_history.zig removeNavigable has the evidence):
+//!   history.length shrinks synchronously and history.back() skips the
+//!   step; JointHistory.navigationEntries' current index is the used step at
+//!   or before the view step, right after removeNavigable and while a
+//!   traversal applies (Chrome's GetCurrentEntryIndex).
 
 const std = @import("std");
 const testing = std.testing;
@@ -83,6 +84,29 @@ test "Item 4: JointHistory.navigationEntries keeps current index on preceding st
     try testing.expectEqual(@as(usize, 2), entries.items.len);
     try testing.expectEqual(@as(usize, 1), current);
     try testing.expectEqualStrings("http://a.test/b", entries.items[current].url);
+}
+
+test "Item 4: JointHistory.navigationEntries' current index is a running traversal's target, as Chrome's GetCurrentEntryIndex is the pending entry's" {
+    const allocator = testing.allocator;
+    var h = JointHistory.init(allocator);
+    defer h.deinit();
+    const top: u64 = 1;
+    try h.addInitialEntry(top, "http://a.test/a", null, "http://a.test");
+    try h.commitDocument(top, "http://a.test/b", null, "http://a.test", .push);
+    try h.commitDocument(top, "http://a.test/c", null, "http://a.test", .push);
+
+    var entries: std.ArrayList(NavigationEntry) = .empty;
+    defer entries.deinit(allocator);
+    try testing.expectEqual(@as(usize, 2), try h.navigationEntries(allocator, &entries));
+
+    // history.go(-2) applies step 0: until its step 20, the current index
+    // is the target's (Chrome: pending_entry_index_ during a history
+    // navigation).
+    h.beginApply(7, 0);
+    try testing.expectEqual(@as(usize, 0), try h.navigationEntries(allocator, &entries));
+    try testing.expectEqualStrings("http://a.test/a", entries.items[0].url);
+    h.endApply(7);
+    try testing.expectEqual(@as(usize, 0), try h.navigationEntries(allocator, &entries));
 }
 
 const HistorySite = struct {
