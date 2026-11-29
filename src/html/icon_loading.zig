@@ -1,38 +1,38 @@
-//! HTML §4.6.8.9 link type `"icon"` selection and default `/favicon.ico` fetching.
+//! HTML 4.6.8.9 link type "icon": selecting a document's icon and fetching
+//! it, and the default `/favicon.ico`.
 //!
 //! Spec: https://html.spec.whatwg.org/multipage/links.html#rel-icon
 //! Spec: https://html.spec.whatwg.org/multipage/semantics.html#fetching-and-processing-a-resource-from-a-link-element
 //!
-//! Browser consensus (Golden Rule 2; 3-browser probe on chat.local 2026-11-25
-//! against Chrome 157.0.8103.78, Firefox 159.0.1, Safari 27.2):
-//! - Top-level documents only: iframes, `<iframe srcdoc>`, `about:blank`,
-//!   `data:`, `blob:`, and `file:` never fetch icons (Blink
-//!   `LocalFrame::UpdateFaviconURL`, WebKit `DocumentLoader::startIconLoading`,
-//!   Gecko `LinkHandlerChild`).
-//! - Timing: icon selection and fetching run after the document's `load` event
-//!   and `pageshow` (`Document` `completeLoading`), never delaying `load` and
-//!   never firing `load`/`error` events on `<link>`.
-//! - Selection (HTML §4.6.8.9): `<link rel="icon">` candidates in document tree
-//!   order are filtered by `media` and supported `type` (`image/*` when present),
-//!   ranked by `sizes` (scalable `"any"` / `image/svg+xml` > closest bitmap size
-//!   > unspecified), with equal candidates broken by last in tree order. When a
-//!   candidate fails (network error or non-ok HTTP status), the next candidate is
-//!   tried.
-//! - Dynamic updates after load (Chrome + Firefox 2/3 majority): inserting,
-//!   modifying, or removing a `<link rel="icon">` after `completely_loaded`
-//!   coalesces a task to re-select and fetch if the winning candidate changed.
-//!   Removing a `<link rel="icon">` never re-triggers default `/favicon.ico`.
-//! - Default `/favicon.ico`: when a top-level HTTP(S) document finishes loading
-//!   with no `<link rel="icon">` defining a link, resolve `"/favicon.ico"`
-//!   against the document's URL (not its base URL) and fetch with
-//!   `destination = "image"`, `mode = "no-cors"`, `credentials_mode = "include"`,
-//!   `use_url_credentials = true`, `initiator_type = null` (HTML §4.6.8.9 +
-//!   Fetch §2.2.5: no `PerformanceResourceTiming` entry), and silent CSP
-//!   pre-check without violation reporting (Blink `Document::DefaultFaviconAllowedByCSP`,
-//!   crbug.com/820846).
-//! - CDP Network visibility (Chrome 157): both `<link rel="icon">` and default
-//!   `/favicon.ico` carry `is_favicon = true` so `fetch_observer` emits
-//!   `type: "Other"` and `initiator.type: "other"` after `Page.loadEventFired`.
+//! What the browsers do (golden rule 2), measured by lane icon2's probe
+//! (tmp/plans/icon2-evidence/probe/: Chrome 158.0.8127.37 headless, Firefox
+//! 161.0, Safari 27.2; 2026-11-29) and read in their source (Chromium
+//! 94dcf5810a, WebKit 7b383b2a637d, Gecko 46b47ff24af5):
+//! - Top-level documents only: no frame's document loads an icon (Blink
+//!   LocalFrame::UpdateFaviconURL, WebKit DocumentLoader::startIconLoading's
+//!   main-frame check, Gecko LinkHandlerChild ignores sub-frames).
+//! - Every top-level document loads its explicit icon whatever its URL's
+//!   scheme: file: (all three, measured), blob: (all three), data: (Safari;
+//!   Chrome sends the request) and about:blank (Chrome and Firefox; WebKit
+//!   never loads icons for an about: document - see PENDING USER RULING A5).
+//!   The default `/favicon.ico` is for HTTP(S) documents only (the spec, and
+//!   Blink Document::IconURLs, WebKit startIconLoading, Gecko addRootIcon).
+//! - Timing: after the document's load event, from a queued task (Blink's
+//!   DidFinishLoad, Gecko's pageshow, WebKit's IconController); an icon never
+//!   delays load and fires no load or error event at its <link>.
+//! - Selection (HTML 4.6.8.9): candidates filtered by `media` and an
+//!   `image/*` `type`, ranked by `sizes` (scalable, then the closest bitmap at
+//!   or over the desired size, then unspecified), equal ones broken by the last
+//!   in tree order; a candidate that fails gives way to the next.
+//! - Dynamic updates after load re-select (Chrome and Firefox); removing the
+//!   last icon link does not bring back the default `/favicon.ico`.
+//! - Every icon fetch: destination "image", no-cors (or the crossorigin
+//!   attribute's mode), credentials included, after load.
+//! - CDP: both kinds carry `is_favicon`, which fetch_observer reports as
+//!   type "Other", initiator "other", after Page.loadEventFired (Chrome 158).
+//!
+//! The choices that wait on a user ruling are constants in one block below,
+//! each marked "PENDING USER RULING" (main's ruling icon2-1).
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -52,6 +52,45 @@ const ReferrerPolicy = fetch.internal.ReferrerPolicy;
 const log = std.log.scoped(.icon_loading);
 
 const max_parsed_sizes = 16;
+
+// ---------------------------------------------------------------------------
+// PENDING USER RULING (lane icon2; main's ruling icon2-1: implemented as the
+// lane recommends until the user rules). Each choice is decided here, once;
+// tests/html/icon1_icon_fetch_test.zig states the same expectations at its top.
+// ---------------------------------------------------------------------------
+
+/// PENDING USER RULING (icon2 A1+A2): the icon fetches' resource timing. All
+/// three browsers give the default `/favicon.ico` a PerformanceResourceTiming
+/// entry; the spec gives it none (its request sets no initiator type, and
+/// Fetch's "fetch response handover" marks resource timing only for a
+/// non-null one). Chrome and Firefox report "other" for it and for an
+/// explicit icon; Safari "icon" for both (WebKit IconLoader::startLoading,
+/// cachedResourceRequestInitiatorTypes().icon); the spec "link" for an
+/// explicit icon (HTML "default fetch and process the linked resource" step
+/// 5). Null: no entry.
+const default_favicon_initiator_type: ?fetch.internal.request.InitiatorType = .other;
+const link_icon_initiator_type: fetch.internal.request.InitiatorType = .other;
+
+/// PENDING USER RULING (icon2 A3): a default `/favicon.ico` that CSP blocks
+/// reports its violation (securitypolicyviolation and the policy's report),
+/// as Firefox and Safari do and the spec's fetch does (its client is the
+/// Document). False: checked silently and never fetched, as Chrome
+/// (Document::DefaultFaviconAllowedByCSP, kSuppressReporting, crbug.com/820846).
+const default_favicon_csp_reports = true;
+
+/// PENDING USER RULING (icon2 A5): a top-level about:blank document loads its
+/// explicit icon (Chrome and Firefox, measured). False: never, as WebKit
+/// (DocumentLoader::startIconLoading returns for an about: URL).
+const about_blank_loads_icons = true;
+
+/// PENDING USER RULING (icon2 A8): only the <link> children of the document's
+/// head element are icon candidates (Blink Document::IconURLs walks
+/// head()'s HTMLLinkElement children; WebKit LinkIconCollector::iconsOfTypes
+/// childrenOfType<HTMLLinkElement>(*head)); in a document whose root is an
+/// SVG svg element, every link in it (Blink: Traversal::FirstWithin from the
+/// root; Gecko takes any link of the document, LinkHandlerChild's
+/// DOMLinkAdded). False: every link in the document, in tree order.
+const only_head_children = true;
 
 /// One parsed bitmap size from a `<link rel="icon" sizes="...">` attribute.
 pub const IconSize = struct {
@@ -323,6 +362,14 @@ fn discardRealm(realm: runtime.Context) void {
     }
 }
 
+/// Whether `document`'s URL is an about: URL (WebKit's
+/// URL::protocolIsAbout in DocumentLoader::startIconLoading).
+fn isAboutDocument(document: *runtime.Instance) bool {
+    const url = interfaces.Document.get_URL(document) catch return false;
+    defer document.ctx.allocator.free(url);
+    return url.len >= 6 and std.ascii.eqlIgnoreCase(url[0..6], "about:");
+}
+
 /// Whether `document` is shown by a top-level browsing context (not an iframe,
 /// frame, srcdoc, or detached document).
 fn isTopLevel(document: *runtime.Instance) bool {
@@ -347,6 +394,7 @@ fn isTopLevel(document: *runtime.Instance) bool {
 pub fn onDocumentLoaded(document: *runtime.Instance) void {
     if (!document.ctx.hasEngine()) return;
     if (!isTopLevel(document)) return;
+    if (!about_blank_loads_icons and isAboutDocument(document)) return;
 
     const load = getOrCreateLoad(document) orelse return;
     load.allow_default_fallback = true;
@@ -361,6 +409,7 @@ pub fn onLinkChanged(document: *runtime.Instance) void {
     if (!document.ctx.hasEngine()) return;
     if (!dom.document_lifecycle.isCompletelyLoaded(document)) return;
     if (!isTopLevel(document)) return;
+    if (!about_blank_loads_icons and isAboutDocument(document)) return;
 
     const load = getOrCreateLoad(document) orelse return;
     queueRefreshTask(load);
@@ -469,51 +518,83 @@ fn refreshIcons(load: *IconLoad, allow_default_fallback: bool) void {
     startNextCandidate(load);
 }
 
-/// Walk `document` in document tree order and append every matching
-/// `<link rel="icon">` candidate to `load.candidates`, sorted by
-/// `(score DESC, tree_index DESC)`. Returns whether the document contained any
-/// `<link>` with the `"icon"` keyword and a valid non-empty `href`.
+/// Append every matching `<link rel="icon">` candidate of `document` to
+/// `load.candidates`, sorted by `(score DESC, tree_index DESC)`, and return
+/// whether any of them declares an icon (the "icon" keyword and a non-empty
+/// `href`), which suppresses the default `/favicon.ico`. The candidates are
+/// the head element's link children, or, in a document whose root is an SVG
+/// svg element, every link under it (PENDING USER RULING icon2 A8,
+/// `only_head_children`); every link of the document in tree order without
+/// that rule.
 fn collectLinkCandidates(document: *runtime.Instance, load: *IconLoad) bool {
-    const root = dom.instance_bridge.getNodeBase(document) orelse return false;
     const desired_size = desiredIconSize(document);
-    var has_declared = false;
-    var tree_index: usize = 0;
-
-    var current: ?*dom.NodeBase = root.firstChild();
-    while (current) |node| {
-        if (node.node_type == dom.NodeBase.ELEMENT_NODE) {
-            if (dom.instance_bridge.getInstanceTyped(runtime.Instance, node)) |instance| {
-                if (instance.stateAs(interfaces.HTMLLinkElement.State) != null) {
-                    if (maybeCollectLink(instance, document, load, desired_size, tree_index)) {
-                        has_declared = true;
-                    }
-                    tree_index += 1;
-                }
-            }
+    var collector: Collector = .{ .document = document, .load = load, .desired_size = desired_size };
+    if (only_head_children) {
+        if (interfaces.Document.get_head(document) catch null) |head| {
+            // HTML's "the head element of a document": its children only.
+            const head_node = dom.instance_bridge.getNodeBase(head) orelse return false;
+            var child = head_node.firstChild();
+            while (child) |node| : (child = node.next_sibling) collector.visit(node);
+        } else if (svgRoot(document)) |root| {
+            collector.walk(root);
         }
-        // Pre-order tree traversal within the document tree.
-        if (node.firstChild()) |child| {
-            current = child;
-        } else {
-            var cursor: ?*dom.NodeBase = node;
-            current = null;
-            while (cursor) |c| {
-                if (c == root) break;
-                if (c.next_sibling) |sib| {
-                    current = sib;
-                    break;
-                }
-                cursor = c.parent_node;
-            }
-        }
+    } else {
+        const root = dom.instance_bridge.getNodeBase(document) orelse return false;
+        collector.walk(root);
     }
 
     if (load.candidates.items.len > 1) {
         std.mem.sort(Candidate, load.candidates.items, {}, Candidate.lessThan);
         dedupCandidates(load);
     }
-    return has_declared;
+    return collector.has_declared;
 }
+
+/// The document element when it is an SVG svg element (Blink's
+/// IsSVGDocument() && IsA<SVGSVGElement>(documentElement())).
+fn svgRoot(document: *runtime.Instance) ?*dom.NodeBase {
+    const element = (interfaces.Document.get_documentElement(document) catch null) orelse return null;
+    if (element.stateAs(interfaces.SVGSVGElement.State) == null) return null;
+    return dom.instance_bridge.getNodeBase(element);
+}
+
+const Collector = struct {
+    document: *runtime.Instance,
+    load: *IconLoad,
+    desired_size: u32,
+    tree_index: usize = 0,
+    has_declared: bool = false,
+
+    fn visit(self: *Collector, node: *dom.NodeBase) void {
+        if (node.node_type != dom.NodeBase.ELEMENT_NODE) return;
+        const instance = dom.instance_bridge.getInstanceTyped(runtime.Instance, node) orelse return;
+        if (instance.stateAs(interfaces.HTMLLinkElement.State) == null) return;
+        if (maybeCollectLink(instance, self.document, self.load, self.desired_size, self.tree_index)) self.has_declared = true;
+        self.tree_index += 1;
+    }
+
+    /// `root`'s descendants, in tree order (pre-order).
+    fn walk(self: *Collector, root: *dom.NodeBase) void {
+        var current: ?*dom.NodeBase = root.firstChild();
+        while (current) |node| {
+            self.visit(node);
+            if (node.firstChild()) |child| {
+                current = child;
+            } else {
+                var cursor: ?*dom.NodeBase = node;
+                current = null;
+                while (cursor) |c| {
+                    if (c == root) break;
+                    if (c.next_sibling) |sib| {
+                        current = sib;
+                        break;
+                    }
+                    cursor = c.parent_node;
+                }
+            }
+        }
+    }
+};
 
 fn dedupCandidates(load: *IconLoad) void {
     var write: usize = 0;
@@ -625,20 +706,23 @@ fn appendDefaultFaviconCandidate(document: *runtime.Instance, load: *IconLoad) v
     const href = interfaces.URL.get_href(parsed) catch return;
     defer document.ctx.allocator.free(href);
 
-    appendDefaultCandidate(load.allocator, &load.candidates, href);
+    // Out of memory: no default icon this time (the user agent "may").
+    appendDefaultCandidate(load.allocator, &load.candidates, href) catch |err|
+        log.debug("no default /favicon.ico candidate: {}", .{err});
 }
 
 /// Append the default `/favicon.ico` candidate for `href` (copied) to
-/// `candidates`.
-fn appendDefaultCandidate(allocator: std.mem.Allocator, candidates: *std.ArrayListUnmanaged(Candidate), href: []const u8) void {
-    const owned_url = allocator.dupe(u8, href) catch return;
+/// `candidates`. A failed allocation frees every copy it made and is the
+/// caller's.
+fn appendDefaultCandidate(allocator: std.mem.Allocator, candidates: *std.ArrayListUnmanaged(Candidate), href: []const u8) error{OutOfMemory}!void {
+    const owned_url = try allocator.dupe(u8, href);
     errdefer allocator.free(owned_url);
-    const nonce = allocator.dupe(u8, "") catch return;
+    const nonce = try allocator.dupe(u8, "");
     errdefer allocator.free(nonce);
-    const integrity = allocator.dupe(u8, "") catch return;
+    const integrity = try allocator.dupe(u8, "");
     errdefer allocator.free(integrity);
 
-    candidates.append(allocator, .{
+    try candidates.append(allocator, .{
         .url = owned_url,
         .cors = .no_cors,
         .referrer_policy = .empty,
@@ -648,11 +732,7 @@ fn appendDefaultCandidate(allocator: std.mem.Allocator, candidates: *std.ArrayLi
         .score = 0,
         .tree_index = 0,
         .is_default_favicon = true,
-    }) catch {
-        allocator.free(integrity);
-        allocator.free(nonce);
-        allocator.free(owned_url);
-    };
+    });
 }
 
 fn isHttpScheme(url: []const u8) bool {
@@ -739,11 +819,8 @@ fn startCandidateFetch(load: *IconLoad, cand: *const Candidate) !?*AsyncFetch {
     if (cand.integrity.len != 0) try request.setIntegrityMetadata(cand.integrity);
     if (cand.nonce.len != 0) try request.setCryptographicNonceMetadata(cand.nonce);
 
-    // HTML §4.2.4.3 step 5: `<link rel="icon">` sets initiator_type = "link"
-    // (preserving Resource Timing for explicit icon links and crane/cs3-icon-allowed).
-    // HTML §4.6.8.9 default `/favicon.ico`: initiator_type remains null per
-    // Fetch §2.2.5 (no PerformanceResourceTiming entry).
-    request.initiator_type = if (cand.is_default_favicon) null else .link;
+    // Resource timing: PENDING USER RULING icon2 A1+A2 (above).
+    request.initiator_type = if (cand.is_default_favicon) default_favicon_initiator_type else link_icon_initiator_type;
 
     if (globalOf(load.realm)) |global| {
         var client = try dom.global_settings.requestClient(global);
@@ -751,11 +828,9 @@ fn startCandidateFetch(load: *IconLoad, cand: *const Candidate) !?*AsyncFetch {
         try fetch.internal.populateRequestFromClient(request, client.request);
     }
 
-    if (cand.is_default_favicon) {
-        // Blink `Document::DefaultFaviconAllowedByCSP` (crbug.com/820846):
-        // check CSP silently (no securitypolicyviolation event, no HTTP or CDP
-        // request when blocked) so strict `img-src 'none'` pages are not
-        // spammed with violations for an implicit default icon lookup.
+    if (cand.is_default_favicon and !default_favicon_csp_reports) {
+        // PENDING USER RULING icon2 A3 (above), Chrome's way: CSP checked
+        // silently, and a blocked default icon never fetched.
         request.csp_violation_reporter = null;
         if (fetch.algorithms.csp_check.shouldRequestBeBlocked(request)) {
             return null;
@@ -854,9 +929,7 @@ fn appendDefaultCandidateUnderTest(allocator: std.mem.Allocator) !void {
         for (candidates.items) |*c| c.deinit(allocator);
         candidates.deinit(allocator);
     }
-    appendDefaultCandidate(allocator, &candidates, "https://example.test/favicon.ico");
-    // A failed allocation must reach the caller: a candidate missing here
-    // with no error is one swallowed.
+    try appendDefaultCandidate(allocator, &candidates, "https://example.test/favicon.ico");
     try std.testing.expectEqual(@as(usize, 1), candidates.items.len);
     try std.testing.expectEqualStrings("https://example.test/favicon.ico", candidates.items[0].url);
     try std.testing.expect(candidates.items[0].is_default_favicon);
