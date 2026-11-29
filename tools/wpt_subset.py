@@ -695,6 +695,18 @@ INCLUDE = [
     # script-count, performance-bind, stream-source-location and
     # promise-import (spec PR #46 open) - none in the Editor's Draft.
     ('long-animation-frame/',      'Long Animation Frames'),
+    # Lane bindfix2 batch 2 ([ruling bindfix2-3], the integrator's approval,
+    # 2026-11-29): Event Timing's counts and interactions, which all three
+    # ship (wpt.fyi stable 2026-11-28 at WPT 67903cd58b: event-counts-zero,
+    # event-click-counts, event-counts-maplike-validate-iterators and
+    # interaction-count-click/-press-key/-tap 1/1 in Chrome 158, Firefox 161
+    # and Safari 27.2; idlharness.window 33/34 in each). Only these files: the
+    # rest of event-timing/ asserts durations measured to the next paint and
+    # pointer geometry, which wait for a renderer.
+    ('event-timing/event-counts-', 'Event Timing: performance.eventCounts'),
+    ('event-timing/event-click-counts.html', 'Event Timing: eventCounts after clicks'),
+    ('event-timing/interaction-count-', 'Event Timing: performance.interactionCount'),
+    ('event-timing/idlharness', 'Event Timing: interface shape conformance'),
     ('hr-time/',                   'High Resolution Time'),
     ('beacon/',                    'Beacon'),
     ('eventsource/',               'Server-Sent Events'),
