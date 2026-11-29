@@ -1533,10 +1533,12 @@ pub const EventLoop = struct {
     pub const min_idle_period_ns: i64 = 1 * std.time.ns_per_ms;
 
     /// `realm`'s window asks for an idle period: `start` runs when the next
-    /// one starts. Asking again before then is asking once.
+    /// one starts. The same steps asking again before then is asking once;
+    /// another caller's steps in the same realm (the Window's idle callbacks,
+    /// html.icon_loading's default /favicon.ico) are a request of their own.
     pub fn requestIdlePeriod(self: *Self, realm: runtime.Context, start: idle_periods.StartIdlePeriod) void {
         for (self.idle_requests.items) |request| {
-            if (request.realm == realm) return;
+            if (request.realm == realm and request.start == start) return;
         }
         self.idle_requests.append(self.allocator, .{ .realm = realm, .start = start }) catch {
             std.log.err("event loop: out of memory asking for an idle period; dropped", .{});

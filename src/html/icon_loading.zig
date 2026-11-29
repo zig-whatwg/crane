@@ -17,9 +17,11 @@
 //!   never loads icons for an about: document; the user's ruling icon2-4).
 //!   The default `/favicon.ico` is for HTTP(S) documents only (the spec, and
 //!   Blink Document::IconURLs, WebKit startIconLoading, Gecko addRootIcon).
-//! - Timing: after the document's load event, from a queued task (Blink's
-//!   DidFinishLoad, Gecko's pageshow, WebKit's IconController); an icon never
-//!   delays load and fires no load or error event at its <link>.
+//! - Timing: an explicit icon after the document's load event, from a queued
+//!   task (Blink's DidFinishLoad, Gecko's pageshow, WebKit's IconController);
+//!   the default `/favicon.ico` later still, at the first idle point after
+//!   load (the user's ruling icon2-8, Chrome's timing: `defaultFaviconIdle`).
+//!   An icon never delays load and fires no load or error event at its <link>.
 //! - Selection (HTML 4.6.8.9): candidates filtered by `media` and an
 //!   `image/*` `type`, ranked by `sizes` (scalable, then the closest bitmap at
 //!   or over the desired size, then unspecified), equal ones broken by the last
@@ -253,6 +255,10 @@ const IconLoad = struct {
     active_fetch: ?*AsyncFetch = null,
     update_queued: bool = false,
     allow_default_fallback: bool = false,
+    /// The default `/favicon.ico` on its way to the first idle point after
+    /// load (the user's ruling icon2-8): `.waiting_idle` until the event loop
+    /// starts an idle period, `.task_queued` until that period's task runs.
+    default_state: enum { none, waiting_idle, task_queued } = .none,
     document_abort_pending: bool = false,
     destroying: bool = false,
 
@@ -278,7 +284,7 @@ const IconLoad = struct {
     }
 
     fn releaseIfIdle(self: *IconLoad) void {
-        if (self.active_fetch == null and !self.update_queued) {
+        if (self.active_fetch == null and !self.update_queued and self.default_state == .none) {
             self.destroy();
         }
     }
@@ -497,6 +503,123 @@ const UpdateTask = struct {
     }
 };
 
+/// The default `/favicon.ico` at the first idle point after load (the user's
+/// ruling icon2-8, Chrome's timing). Blink hands a document's icon URLs to the
+/// browser only once its load event has finished (LocalFrame::
+/// UpdateFaviconURL, third_party/blink/renderer/core/frame/local_frame.cc at
+/// Chromium 94dcf5810a), the browser acts only once the document's onload has
+/// completed (ContentFaviconDriver::DidUpdateFaviconURL,
+/// components/favicon/content/content_favicon_driver.cc), and FaviconHandler
+/// downloads after an asynchronous favicon-database lookup
+/// (components/favicon/core/favicon_handler.cc
+/// DownloadCurrentCandidateOrAskFaviconService, ScheduleImageDownload, then
+/// WebContents::DownloadImage): Chrome 157 headless started the fetch 11-15 ms
+/// after load and its entry showed about 52 ms after, never at load or after
+/// a setTimeout(0) (lane icon2's probe, tmp/plans/icon2-evidence/probe2/).
+/// Crane's point is HTML's: the event loop's first idle period (8.1.7.3 step
+/// 5, "start an idle period" when no task is runnable), which this asks for
+/// through dom.idle_periods. Its start runs no script: it queues the task
+/// that fetches.
+fn defaultFaviconIdle(realm: runtime.Context, period: dom.idle_periods.Period) void {
+    _ = period;
+    if (!realm.hasEngine()) return;
+    for (loadsIn(realm)) |load| {
+        if (load.default_state != .waiting_idle) continue;
+        queueDefaultFaviconTask(load);
+    }
+}
+
+fn queueDefaultFaviconTask(load: *IconLoad) void {
+    const document = load.document;
+    const loop = document.ctx.getOptionalEventLoop() orelse {
+        load.default_state = .none;
+        load.releaseIfIdle();
+        return;
+    };
+    const allocator = document.ctx.allocator;
+    const task = allocator.create(DefaultFaviconTask) catch {
+        load.default_state = .none;
+        load.releaseIfIdle();
+        return;
+    };
+    const pin = engine.retainValue(document.ctx, .{ .instance = document }) catch {
+        allocator.destroy(task);
+        load.default_state = .none;
+        load.releaseIfIdle();
+        return;
+    };
+    task.* = .{
+        .document = document,
+        .generation = runtime.SlabAllocator.generationOf(document),
+        .realm = document.ctx,
+        .allocator = allocator,
+        .pin = pin,
+    };
+    load.default_state = .task_queued;
+    loop.queueTask(.{
+        .callback = &DefaultFaviconTask.run,
+        .context = task,
+        .drop = &DefaultFaviconTask.drop,
+        .document = document,
+        .document_generation = task.generation,
+        .source = .internal,
+    });
+}
+
+const DefaultFaviconTask = struct {
+    document: *runtime.Instance,
+    generation: u64,
+    realm: runtime.Context,
+    allocator: std.mem.Allocator,
+    pin: engine.Owned,
+
+    fn run(context: ?*anyopaque) void {
+        const self: *@This() = @ptrCast(@alignCast(context orelse return));
+        const document = self.document;
+        const generation = self.generation;
+        const realm = self.realm;
+        self.destroy();
+        if (!realm.hasEngine() or runtime.SlabAllocator.generationOf(document) != generation) return;
+        const load = findForDocument(document) orelse return;
+        // A declared icon since load cancelled it (refreshIcons).
+        if (load.default_state != .task_queued) return;
+        load.default_state = .none;
+        fetchDefaultFavicon(load);
+    }
+
+    fn drop(context: ?*anyopaque) void {
+        const self: *@This() = @ptrCast(@alignCast(context orelse return));
+        if (runtime.SlabAllocator.generationOf(self.document) == self.generation) {
+            if (findForDocument(self.document)) |load| {
+                if (load.default_state == .task_queued) load.default_state = .none;
+                load.releaseIfIdle();
+            }
+        }
+        self.destroy();
+    }
+
+    fn destroy(self: *@This()) void {
+        self.pin.release();
+        self.allocator.destroy(self);
+    }
+};
+
+/// HTML 4.6.8.9's default steps, at the idle point: the document still has
+/// no icon of its own, and no icon fetch of its own runs.
+fn fetchDefaultFavicon(load: *IconLoad) void {
+    if (!load.documentIsLive() or !load.realm.hasEngine() or !isTopLevel(load.document) or load.active_fetch != null) {
+        load.releaseIfIdle();
+        return;
+    }
+    load.clearCandidates();
+    appendDefaultFaviconCandidate(load.document, load);
+    if (load.candidates.items.len == 0) {
+        load.releaseIfIdle();
+        return;
+    }
+    startNextCandidate(load);
+}
+
 fn refreshIcons(load: *IconLoad, allow_default_fallback: bool) void {
     if (!load.documentIsLive() or !load.realm.hasEngine() or !isTopLevel(load.document)) {
         load.releaseIfIdle();
@@ -507,11 +630,16 @@ fn refreshIcons(load: *IconLoad, allow_default_fallback: bool) void {
     load.clearCandidates();
 
     const has_declared = collectLinkCandidates(load.document, load);
+    // A declared icon is no "absence of a link with the icon keyword": a
+    // default `/favicon.ico` still waiting for its idle point is not fetched.
+    if (has_declared) load.default_state = .none;
     if (!has_declared and allow_default_fallback) {
         // Only the initial post-load pass falls back to `/favicon.ico`.
         // Dynamic removal of `<link rel="icon">` after load does NOT
-        // re-trigger default `/favicon.ico`.
-        appendDefaultFaviconCandidate(load.document, load);
+        // re-trigger default `/favicon.ico`. The user's ruling icon2-8: it
+        // waits for the first idle point after load (`defaultFaviconIdle`).
+        load.default_state = .waiting_idle;
+        dom.idle_periods.requestIdlePeriod(load.realm, &defaultFaviconIdle);
     }
     if (load.candidates.items.len == 0) {
         load.releaseIfIdle();
