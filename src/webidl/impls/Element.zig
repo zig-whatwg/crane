@@ -1088,9 +1088,16 @@ fn attributeChangeSteps(
     value: ?[]const u8,
     namespace: ?[]const u8,
 ) void {
-    // Every step below concerns attributes in no namespace.
-    if (namespace != null) return;
     const internal = getInternal(instance) orelse return;
+    // DOM "handle attribute changes" step 3 runs the attribute change steps
+    // with the attribute's namespace, and the element types' own steps that
+    // take a namespaced attribute see it: SVG's URL references, href or
+    // xlink:href (SVG 2 16.1.2; Blink SVGURIReference::IsKnownAttribute -
+    // SVGAnimatedHref's href in either namespace - and WebKit's
+    // SVGURIReference::isKnownAttribute; Gecko SVGImageElement::AfterSetAttr
+    // takes kNameSpaceID_None or kNameSpaceID_XLink). The steps between here
+    // and them are for attributes in no namespace.
+    if (namespace != null) return namespacedAttributeChangeSteps(instance, internal, local_name, old_value, value, namespace);
 
     if (rare_data.get(internal.rareHolder().*, .references)) |refs| refs.attributeChanged(runtime.allocatorOf(instance), local_name);
 
@@ -1160,6 +1167,28 @@ fn attributeChangeSteps(
     }
     if (!own_name.isHtml()) return;
     dom.attribute_change_steps.run(instance, own_name.local_name, local_name, old_value, value, namespace);
+}
+
+/// The attribute change steps for an attribute in a namespace: the steps
+/// installed per attribute (each checks the namespace it takes:
+/// svg_resources' href, SVGScriptElement's href, document_animations' href
+/// through runSvg; the nonce, media, id, poster, loading and popover steps
+/// return for any namespace) and an SVG element type's own steps
+/// (SVGFEImageElement's xlink:href). The HTML element types' steps (`run`)
+/// are all "if namespace is null" steps in HTML, keyed by local name alone,
+/// so a namespaced attribute does not reach them.
+fn namespacedAttributeChangeSteps(
+    instance: *runtime.Instance,
+    internal: *InternalState,
+    local_name: []const u8,
+    old_value: ?[]const u8,
+    value: ?[]const u8,
+    namespace: ?[]const u8,
+) void {
+    const own_name = internal.data.name;
+    const element_namespace = own_name.namespace_uri orelse return;
+    dom.attribute_change_steps.runForAttribute(instance, element_namespace, local_name, old_value, value, namespace);
+    if (own_name.namespace == .svg) dom.attribute_change_steps.runSvg(instance, own_name.local_name, local_name, old_value, value, namespace);
 }
 
 /// Whether an attribute change left its value as it was (both absent, or
