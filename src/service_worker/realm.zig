@@ -1058,6 +1058,15 @@ pub fn registrationCount(scope: *runtime.BrowserScope) usize {
     return manager.registrationCount();
 }
 
+/// dom.service_worker_clients' `terminate_running`: "Terminate Service
+/// Worker" for every service worker the Browser whose scope is `scope` is
+/// starting or running (Manager.terminateRunning; none made: 0). Test
+/// harness only - the WPT runner's bug-finding settle.
+pub fn terminateRunning(scope: *runtime.BrowserScope) usize {
+    const manager = scope.existing(Manager) orelse return 0;
+    return manager.terminateRunning();
+}
+
 /// dom.service_worker_clients' `focused`: html.focus's focus update steps
 /// report that `realm`'s document's browsing context was focused at `at_ns`
 /// (monotonic, nanoseconds) - the window client's last focus time, which

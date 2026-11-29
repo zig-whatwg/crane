@@ -257,3 +257,49 @@ test "the job hook reads /proc as it is: this process's own stat names its paren
     try testing.expectEqualStrings("sleep", sleeper.comm);
     try testing.expectEqual(pool_slot.ownPid(), sleeper.ppid);
 }
+
+// The keeper's drain waits for every live ticket in ~/crane-slotq (a build
+// about to run), and a ticket's waiter waits while the host is closed: a
+// waiter that kept its ticket through a window's drain deadlocked server1
+// for 1 h 53 min (the CI job hook of run 46191589666, 4:18-6:11 PM ET
+// 2026-11-28). A waiter holds no place in the queue while a window holds
+// the host, as a crane-remote job waits off the host, and takes the same
+// place back when the host opens.
+
+test "a waiter holds no ticket while a window holds the host, so the drain cannot wait for it" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    try h.write("crane-max-jobs", "2");
+    const mine = try std.fmt.allocPrint(a, "100.{d}", .{pool_slot.ownPid()});
+    const path = try std.fmt.allocPrint(a, "crane-slotq/{s}", .{mine});
+    try h.write(path, ""); // it was waiting when the drain began
+    try h.write("crane-pool-closed", "wq-drain 2026-11-28 21:18 UTC drain for prescan2-l2\n");
+    const closed = try pool_slot.waitStep(a, testing.io, h.host, "ci-46191589666", mine, pool_slot.ownPid(), 1_000);
+    try testing.expect(closed == .wait);
+    try testing.expect(std.mem.indexOf(u8, closed.wait, "closed for a timed window") != null);
+    try testing.expect(!h.exists(path));
+    // The window ends: the same place back, and the slot.
+    try h.tmp.dir.deleteFile(testing.io, "crane-pool-closed");
+    const open = try pool_slot.waitStep(a, testing.io, h.host, "ci-46191589666", mine, pool_slot.ownPid(), 1_000);
+    try testing.expectEqual(@as(u32, 1), open.took);
+}
+
+test "a waiter that gave up its ticket for a window keeps its FIFO place when the host opens" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    try h.write("crane-max-jobs", "1");
+    // An older live waiter (the parent stands in) and this one.
+    const older = try std.fmt.allocPrint(a, "50.{d}", .{std.posix.getppid()});
+    try h.write(try std.fmt.allocPrint(a, "crane-slotq/{s}", .{older}), "");
+    const mine = try std.fmt.allocPrint(a, "100.{d}", .{pool_slot.ownPid()});
+    const path = try std.fmt.allocPrint(a, "crane-slotq/{s}", .{mine});
+    try h.write("crane-pool-closed", "x-l 2026-11-28 21:18 UTC QUEUE ab window\n");
+    _ = try pool_slot.waitStep(a, testing.io, h.host, "nightly", mine, pool_slot.ownPid(), 1_000);
+    try testing.expect(!h.exists(path));
+    try h.tmp.dir.deleteFile(testing.io, "crane-pool-closed");
+    const behind = try pool_slot.waitStep(a, testing.io, h.host, "nightly", mine, pool_slot.ownPid(), 1_000);
+    try testing.expectEqualStrings("0 of 1 build slots busy, 1 waiting ahead", behind.wait);
+    try testing.expect(h.exists(path)); // the same name: the same place
+}

@@ -2261,16 +2261,29 @@ pub const TreeBuilder = struct {
                     // Acknowledge self-closing flag
                 } else if (std.mem.eql(u8, name, "meta")) {
                     try self.insertVoidHtmlElement(tag);
-                    // Browser deviation, stated: HTML's next step - "change
-                    // the encoding" to the one the element declares while the
-                    // confidence is tentative - is not taken. The encoding is
-                    // the one the meta scan decided before parsing
-                    // (parser/meta_charset_scan.zig); Blink and WebKit have no
-                    // later path, and a meta the scan does not reach changes
-                    // nothing in Chrome, Firefox or Safari
-                    // (html/syntax/charset/after-head-after-1kb.html: mismatch
-                    // in all three at wpt.fyi 2358bd4835; whatwg/html#6962,
-                    // open, describes the shared behaviour).
+                    // Browser deviation, stated (golden rule 2, all three
+                    // browsers, no newer spec merged): HTML's next step -
+                    // "change the encoding" to the one the element declares
+                    // while the confidence is tentative - is not taken. The
+                    // encoding is the one the meta scan decided before any
+                    // byte was decoded (parser/meta_charset_scan.zig, held by
+                    // scripted_parser.zig receiveBytes), and a meta the scan
+                    // did not reach changes nothing in Chrome, Firefox or
+                    // Safari:
+                    // - Blink (chromium e256b00939) html_tree_builder.cc and
+                    //   WebKit (ef4af54523) HTMLTreeBuilder.cpp have no
+                    //   charset path; Gecko (firefox 0a8b275f07)
+                    //   nsHtml5TreeBuilder::checkMetaCharset calls
+                    //   nsHtml5StreamParser::internalEncodingDeclaration,
+                    //   which returns false ("EncMetaTooLate") once the scan
+                    //   is over;
+                    // - html/syntax/charset/after-head-after-1kb.html
+                    //   (mismatch reftest) passes in all three at wpt.fyi
+                    //   67903cd58b; lane prescan2's probe (m3 case,
+                    //   tmp/plans/prescan2-evidence/) kept windows-1252 in
+                    //   Chrome 157, Firefox 161 and Safari 27;
+                    // - whatwg/html#6962 and its open PR #7205 would remove
+                    //   this step.
                 } else if (std.mem.eql(u8, name, "title")) {
                     try self.parseGenericRCDATA(tag);
                 } else if (std.mem.eql(u8, name, "noscript") and self.scripting_enabled) {

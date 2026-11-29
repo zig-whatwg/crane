@@ -5,9 +5,17 @@
 //! Page.domContentEventFired, as Chrome 157 does - Blink reports a title
 //! once its element has its children (HTMLTitleElement's ChildrenChanged /
 //! FinishParsingChildren -> Document::UpdateTitle), not at the end of
-//! parsing. With or without the encoding named (/streamed-charset.html and
-//! /streamed.html), Crane's network parser decodes and parses the first chunk
-//! while the meta charset scan runs (lane prescan1), matching Chrome 157.
+//! parsing - for a body whose encoding the transport names
+//! (/streamed-charset.html), which all three browsers parse as it arrives.
+//! With no encoding named (/streamed.html), Firefox and Safari hold the body
+//! until the meta charset scan ends - here, its end - and so does Crane
+//! (lane prescan2, golden rule 2, browser majority; ruling of main, 12:27 PM
+//! ET 2026-11-28): the title is not listed before DOMContentLoaded. Chrome
+//! parses the first chunk at once (Blink TextResourceDecoder::Decode), a
+//! recorded Chrome difference. Probes, tmp/plans/prescan2-evidence/ (the
+//! mcp1 case, this page's shape with a report script): the first chunk's
+//! script ran at 13 ms in Chrome 157, at 311 ms in Firefox 161 and 309 ms in
+//! Safari 27 - after the 300 ms gap.
 //!
 //! COMPARING with Chrome: run Chrome for Testing 157 with
 //! `--headless=new --remote-debugging-port=<port> --user-data-dir=<empty dir> about:blank`
@@ -124,34 +132,6 @@ fn titleTiming(allocator: Allocator, client: *cdp.Client, url: []const u8) !Seen
     };
 }
 
-/// Which later work this file waits on: a red case pinning what it must
-/// achieve passes while it is red and fails when it turns green unannounced
-/// (lesson testing-a-red-test-for-an-unlanded-step-asserts-that-it-is-still-red.md).
-const landed = struct {
-    /// The queued parser item (main, 11:54 PM ET 2026-11-23, lane prescan1):
-    /// the navigation parser decodes and parses each chunk while the meta
-    /// charset scan runs, as Blink's TextResourceDecoder::Decode does,
-    /// instead of holding the bytes until the scan concludes
-    /// (src/html/scripted_parser.zig receiveBytes, NetworkInput).
-    const network_parser_decodes_while_scanning = true;
-};
-
-/// Assert `holds`, or - while `step_landed` is false - that it does not.
-fn knownRed(comptime step_landed: bool, holds: bool, what: []const u8) !void {
-    if (step_landed) {
-        if (!holds) {
-            std.debug.print("REGRESSION (its step has landed): {s}\n", .{what});
-            return error.PropertyLost;
-        }
-        return;
-    }
-    if (holds) {
-        std.debug.print("TURNED GREEN (mark its step landed): {s}\n", .{what});
-        return error.KnownRedTurnedGreen;
-    }
-    std.debug.print("known red until its step: {s}\n", .{what});
-}
-
 /// What the browser showed for the streamed page at `page_path`: Chrome for
 /// Testing when CRANE_CDP_TRACE_CHROME_PORT names one, else a Crane.
 fn observe(allocator: Allocator, page_path: []const u8) !struct { seen: Seen, chrome: bool } {
@@ -195,13 +175,15 @@ test "a parsed title is in Target.getTargets before DOMContentLoaded when the bo
     try testing.expect(!result.seen.event_at_all);
 }
 
-test "a parsed title is in Target.getTargets before DOMContentLoaded with no charset named" {
+test "with no charset named, the parsed title waits for the meta charset scan, as Firefox and Safari hold it" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const result = try observe(gpa.allocator(), "/streamed.html");
     try testing.expect(!result.seen.event_at_all);
-    // Both Chrome and Crane decode and parse the 60-byte first chunk while
-    // the meta charset scan runs in parallel.
+    // A recorded Chrome difference: Chrome parses the 60-byte first chunk
+    // while the meta charset scan runs, so it lists the title early.
     if (result.chrome) return testing.expect(result.seen.listed_before_dcl);
-    try knownRed(landed.network_parser_decodes_while_scanning, result.seen.listed_before_dcl, "a no-charset streamed page's title is in getTargets before DOMContentLoaded");
+    // Crane holds the body until the scan ends, as Firefox and Safari do:
+    // the title comes with the last chunk, just before DOMContentLoaded.
+    try testing.expect(!result.seen.listed_before_dcl);
 }
