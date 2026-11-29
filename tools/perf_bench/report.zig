@@ -472,15 +472,41 @@ pub fn versus(arena: Allocator, m: *const Model, round: u32, browser: EngineName
     return compare(arena, m, round, .crane, browser);
 }
 
+/// The headline workloads every browser with rows in `round` (`Model.standing`)
+/// ran, and Crane too: one set for every browser's figures, so that a browser
+/// that ran more workloads (or an engine's table that differs) cannot move its
+/// percentage by set alone (audit I M3, 2026-11-28).
+pub fn commonWorkloads(arena: Allocator, m: *const Model, round: u32) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    for (try m.workloads(arena, round)) |w| {
+        if (!inHeadline(w)) continue;
+        const c = m.rowsFor(round, .crane, w) orelse continue;
+        if (c.kind == .gc_bench) continue;
+        const all = for (browsers) |b| {
+            if (m.standing(round, b) == null) continue; // not run in this report
+            const r = m.rowsFor(round, b, w) orelse break false;
+            if (r.kind == .gc_bench) break false;
+        } else true;
+        if (all) try out.append(arena, w);
+    }
+    return out.items;
+}
+
 /// `subject` against `other` in `round`: the geometric mean, over the
 /// headline's workloads both ran, of `subject`'s figure over `other`'s
 /// (`browser` and `version` name `other`).
 pub fn compare(arena: Allocator, m: *const Model, round: u32, subject: EngineName, other: EngineName) !Versus {
+    return compareOver(arena, m, round, subject, other, null);
+}
+
+/// `compare` restricted to `only` (workload names) when given.
+pub fn compareOver(arena: Allocator, m: *const Model, round: u32, subject: EngineName, other: EngineName, only: ?[]const []const u8) !Versus {
     var v: Versus = .{ .browser = other, .round = m.standing(round, other) };
     var t: std.ArrayList(f64) = .empty;
     var mem: std.ArrayList(f64) = .empty;
     for (try m.workloads(arena, round)) |w| {
         if (!inHeadline(w)) continue;
+        if (only) |set| if (!containsStr(set, w)) continue;
         const b = m.rowsFor(round, other, w) orelse continue;
         // gc_bench's rows are Crane-only, with a history of their own.
         if (b.kind == .gc_bench) continue;
@@ -888,7 +914,8 @@ pub fn progress(arena: Allocator, m: *const Model) ![]const ProgressPoint {
             p.commit = c.version;
             break;
         };
-        for (browsers, 0..) |b, i| p.vs[i] = try compare(arena, m, r, .crane, b);
+        const common = try commonWorkloads(arena, m, r);
+        for (browsers, 0..) |b, i| p.vs[i] = try compareOver(arena, m, r, .crane, b, common);
         try out.append(arena, p);
     }
     return out.items;
@@ -1361,7 +1388,8 @@ pub const Output = struct {
 
 pub fn render(arena: Allocator, m: *const Model, o: Options) !Output {
     var vs: [browsers.len]Versus = undefined;
-    for (browsers, 0..) |b, i| vs[i] = try versus(arena, m, m.latest_round, b);
+    const common = try commonWorkloads(arena, m, m.latest_round);
+    for (browsers, 0..) |b, i| vs[i] = try compareOver(arena, m, m.latest_round, .crane, b, common);
     var figures: card.Figures = .{ .round = m.latest_round };
     for (vs, 0..) |v, i| {
         figures.time[i] = if (v.time_ratio) |r| percent(r) else null;
@@ -1415,7 +1443,7 @@ fn writePage(w: W, arena: Allocator, m: *const Model, vs: []const Versus, o: Opt
     }
     try w.print(" <a href=\"{s}\">WPT results</a>.</p>\n</header>\n", .{o.assets});
 
-    try writeHeadline(w, vs, m.latest_round);
+    try writeHeadline(w, arena, m, vs, m.latest_round);
     try writeProgress(w, arena, m);
     try writeElementMemory(w, arena, m);
     try writeDrift(w, arena, m);
@@ -1548,8 +1576,9 @@ fn ratioClass(r: f64) []const u8 {
     return if (r <= 1.0) "ratio-good" else "ratio-bad";
 }
 
-fn writeHeadline(w: W, vs: []const Versus, round: u32) !void {
-    try w.writeAll("<section id=\"headline\"><h2>Crane against each browser</h2>\n<p>Crane&rsquo;s time and memory as a percentage of the browser&rsquo;s: the geometric mean, over the workloads both engines ran, of Crane&rsquo;s figure divided by the browser&rsquo;s. Below 100% Crane uses less. Start-up and the harness&rsquo;s own floor are rows of their own below, not in these figures.</p>\n");
+fn writeHeadline(w: W, arena: Allocator, m: *const Model, vs: []const Versus, round: u32) !void {
+    const common = try commonWorkloads(arena, m, round);
+    try w.print("<section id=\"headline\"><h2>Crane against each browser</h2>\n<p>Crane&rsquo;s time and memory as a percentage of the browser&rsquo;s: the geometric mean of Crane&rsquo;s figure divided by the browser&rsquo;s, over the {d} workloads every browser ran, the same set for every row (a browser that ran fewer workloads sets the set; the counts below are those that also have the figure). Below 100% Crane uses less. Crane is the release build, ReleaseSafe, the production build; the ReleaseFast build is a section of its own and is never in these figures. Start-up and the harness&rsquo;s own floor are rows of their own below, not in these figures.</p>\n", .{common.len});
     try w.writeAll("<div class=\"table-wrap\"><table class=\"listing\"><thead><tr><th scope=\"col\">Browser</th><th scope=\"col\">Version</th><th scope=\"col\" class=\"n\">Time</th><th scope=\"col\" class=\"n\">Workloads</th><th scope=\"col\" class=\"n\">Memory</th><th scope=\"col\" class=\"n\">Workloads</th></tr></thead><tbody>\n");
     for (vs) |v| {
         try w.print("<tr><th scope=\"row\">{s}</th><td>", .{v.browser.label()});
@@ -1940,8 +1969,9 @@ fn writeReleaseFast(w: W, arena: Allocator, m: *const Model) !void {
     try w.writeAll("<section id=\"release-fast\"><h2>Crane ReleaseFast</h2>\n<p>The same release build with only the optimize mode changed: Crane&rsquo;s Zig code and its C libraries ReleaseFast, no runtime safety checks and no C sanitizer, the same V8 and snapshot. Its time and memory as a percentage of the release build&rsquo;s (ReleaseSafe) and of each browser&rsquo;s, the same geometric means as above. The comparison above stays the release build&rsquo;s.</p>\n");
     try w.writeAll("<div class=\"table-wrap\"><table class=\"listing\"><thead><tr><th scope=\"col\">Against</th><th scope=\"col\">Version</th><th scope=\"col\" class=\"n\">Time</th><th scope=\"col\" class=\"n\">Workloads</th><th scope=\"col\" class=\"n\">Memory</th><th scope=\"col\" class=\"n\">Workloads</th></tr></thead><tbody>\n");
     const others = [_]EngineName{.crane} ++ browsers;
+    const common = try commonWorkloads(arena, m, round);
     for (others) |o| {
-        const v = try compare(arena, m, round, .crane_fast, o);
+        const v = try compareOver(arena, m, round, .crane_fast, o, if (o == .crane) null else common);
         try w.print("<tr><th scope=\"row\">{s}</th><td>", .{if (o == .crane) "Crane ReleaseSafe" else o.label()});
         if (v.version) |ver| try html.text(w, ver) else try w.writeAll("not run");
         try w.writeAll("</td>");

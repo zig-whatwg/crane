@@ -74,7 +74,8 @@ pub fn recordedCommandLine() ?[]const u8 {
 
 /// Format `args` into `buf` for the crash banner:
 /// - uses only the basename of `argv[0]` (avoids leaking local paths)
-/// - redacts secret-bearing flag values and URL `user:pass@` credentials
+/// - redacts secret-bearing flag values, URL `user:pass@` credentials and the
+///   values of secret-named URL query / fragment parameters
 /// - single-quotes arguments containing whitespace or shell metacharacters
 /// - truncates cleanly with ` ...` if the full command exceeds `buf.len`
 pub fn formatCommandLine(buf: []u8, args: []const []const u8) []const u8 {
@@ -180,30 +181,111 @@ fn containsAsciiCaseInsensitive(haystack: []const u8, needle: []const u8) bool {
     return false;
 }
 
+/// Whether a URL parameter NAME carries a secret: the flag list plus the
+/// signed-URL and OAuth names (`sig`, `signature`, `key`, `code`, `credential`,
+/// `session`). Chromium keeps no query strings in crash keys by policy of its
+/// callers (the `url` key is the origin-stripped GURL spec the caller passes,
+/// components/crash/core/common/crash_key.h only truncates); Crane takes the
+/// same spirit and keeps the URL but drops the secret values.
+fn isSensitiveParamName(name: []const u8) bool {
+    if (isSensitiveFlagName(name)) return true;
+    for ([_][]const u8{ "signature", "credential", "session", "jwt", "bearer" }) |n| {
+        if (containsAsciiCaseInsensitive(name, n)) return true;
+    }
+    for ([_][]const u8{ "sig", "key", "code", "sid", "pwd", "pass" }) |n| {
+        if (std.ascii.eqlIgnoreCase(name, n)) return true;
+    }
+    return false;
+}
+
+/// Whether `s` is a URL whose query or fragment has a secret-named parameter.
+fn hasUrlQuerySecret(s: []const u8) bool {
+    const scheme_end = std.mem.indexOf(u8, s, "://") orelse return false;
+    var it = ParamIterator{ .s = s[scheme_end + 3 ..] };
+    while (it.next()) |p| if (p.secret) return true;
+    return false;
+}
+
+const Param = struct { start: usize, name: []const u8, value_start: usize, end: usize, secret: bool };
+
+/// Walks the `name=value` parameters of a URL's query and fragment
+/// (separators `?`, `#`, `&`, `;`); positions are offsets into `s`.
+const ParamIterator = struct {
+    s: []const u8,
+    i: usize = 0,
+    started: bool = false,
+
+    fn next(self: *ParamIterator) ?Param {
+        if (!self.started) {
+            self.started = true;
+            self.i = std.mem.indexOfAny(u8, self.s, "?#") orelse return null;
+            self.i += 1;
+        }
+        while (self.i <= self.s.len) {
+            if (self.i == self.s.len) return null;
+            const start = self.i;
+            const end = std.mem.indexOfAnyPos(u8, self.s, start, "&;#?") orelse self.s.len;
+            self.i = end + 1;
+            const eq = std.mem.indexOfScalarPos(u8, self.s[0..end], start, '=') orelse continue;
+            const name = self.s[start..eq];
+            return .{ .start = start, .name = name, .value_start = eq + 1, .end = end, .secret = isSensitiveParamName(name) };
+        }
+        return null;
+    }
+};
+
+/// Appends `s` with every secret-named query / fragment parameter's value
+/// replaced by `<redacted>`; `userinfo` credentials too when present.
+fn appendSanitizedUrlArg(buf: []u8, pos: *usize, s: []const u8) bool {
+    // Build the sanitized text in `tmp` (the userinfo and parameter edits), then
+    // quote it as one shell argument.
+    var tmp: [4096]u8 = undefined;
+    var n: usize = 0;
+    const scheme_end = std.mem.indexOf(u8, s, "://") orelse return appendShellArg(buf, pos, s);
+    const head_end = scheme_end + 3;
+    // userinfo
+    const after = s[head_end..];
+    const auth_end = std.mem.indexOfAny(u8, after, "/?#") orelse after.len;
+    const at = std.mem.lastIndexOfScalar(u8, after[0..auth_end], '@');
+    var from: usize = head_end;
+    if (n + head_end > tmp.len) return appendShellArg(buf, pos, "<url too long to sanitize>");
+    @memcpy(tmp[n .. n + head_end], s[0..head_end]);
+    n += head_end;
+    if (at) |a| {
+        const red = "<redacted>@";
+        if (n + red.len > tmp.len) return appendShellArg(buf, pos, "<url too long to sanitize>");
+        @memcpy(tmp[n .. n + red.len], red);
+        n += red.len;
+        from = head_end + a + 1;
+    }
+    var it = ParamIterator{ .s = after };
+    var cursor = from;
+    while (it.next()) |p| {
+        if (!p.secret) continue;
+        const vs = head_end + p.value_start;
+        const ve = head_end + p.end;
+        if (vs < cursor) continue;
+        const red = "<redacted>";
+        if (n + (vs - cursor) + red.len > tmp.len) return appendShellArg(buf, pos, "<url too long to sanitize>");
+        @memcpy(tmp[n .. n + (vs - cursor)], s[cursor..vs]);
+        n += vs - cursor;
+        @memcpy(tmp[n .. n + red.len], red);
+        n += red.len;
+        cursor = ve;
+    }
+    if (n + (s.len - cursor) > tmp.len) return appendShellArg(buf, pos, "<url too long to sanitize>");
+    @memcpy(tmp[n .. n + (s.len - cursor)], s[cursor..]);
+    n += s.len - cursor;
+    return appendShellArg(buf, pos, tmp[0..n]);
+}
+
+/// Whether `s` is a URL with anything to redact: `user:pass@` or a secret query/fragment value.
 fn hasUrlCredentials(s: []const u8) bool {
     const scheme_end = std.mem.indexOf(u8, s, "://") orelse return false;
     const after_scheme = s[scheme_end + 3 ..];
     const auth_end = std.mem.indexOfAny(u8, after_scheme, "/?#") orelse after_scheme.len;
     const authority = after_scheme[0..auth_end];
-    return std.mem.indexOfScalar(u8, authority, '@') != null;
-}
-
-fn appendSanitizedUrlArg(buf: []u8, pos: *usize, s: []const u8) bool {
-    const scheme_end = std.mem.indexOf(u8, s, "://") orelse return appendShellArg(buf, pos, s);
-    const after_scheme = s[scheme_end + 3 ..];
-    const auth_end = std.mem.indexOfAny(u8, after_scheme, "/?#") orelse after_scheme.len;
-    const authority = after_scheme[0..auth_end];
-    const at = std.mem.lastIndexOfScalar(u8, authority, '@') orelse return appendShellArg(buf, pos, s);
-
-    const prefix = s[0 .. scheme_end + 3];
-    const rest = after_scheme[at + 1 ..];
-    const quote = needsShellQuoting(prefix) or needsShellQuoting(rest);
-    if (quote and !appendRaw(buf, pos, "'")) return false;
-    if (!appendQuotedBody(buf, pos, prefix, quote)) return false;
-    if (!appendRaw(buf, pos, "<redacted>@")) return false;
-    if (!appendQuotedBody(buf, pos, rest, quote)) return false;
-    if (quote and !appendRaw(buf, pos, "'")) return false;
-    return true;
+    return std.mem.indexOfScalar(u8, authority, '@') != null or hasUrlQuerySecret(s);
 }
 
 fn needsShellQuoting(s: []const u8) bool {
@@ -349,8 +431,8 @@ pub fn handleSegfault(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuCon
     handleCrashSignal(addr, name, opt_ctx);
 }
 
-/// Install fatal signal handlers for SIGSEGV, SIGABRT, SIGBUS, SIGILL, and
-/// SIGFPE using the thread's alternate signal stack (`SA.ONSTACK`).
+/// Install fatal signal handlers for SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE and
+/// SIGTRAP using the thread's alternate signal stack (`SA.ONSTACK`).
 pub fn installSignalHandlers(info: BuildInfo) void {
     active_info = info;
     if (comptime builtin.os.tag == .windows or !std.debug.have_segfault_handling_support) return;
@@ -382,6 +464,9 @@ fn setFatalSignals(act: *const std.posix.Sigaction) void {
     std.posix.sigaction(.BUS, act, null);
     std.posix.sigaction(.ILL, act, null);
     std.posix.sigaction(.FPE, act, null);
+    // SIGTRAP: arm64 `brk` and x86 `int3` - what UBSan's trap mode and
+    // `@trap()` raise (macOS: EXC_BREAKPOINT). SIGILL above covers x86 `ud2`.
+    std.posix.sigaction(.TRAP, act, null);
 }
 
 fn handleFatalSignalPosix(sig: std.posix.SIG, info: *const std.posix.siginfo_t, ctx_ptr: ?*anyopaque) callconv(.c) noreturn {
@@ -400,6 +485,7 @@ fn extractSignalInfo(sig: std.posix.SIG, info: *const std.posix.siginfo_t) struc
         .BUS => "SIGBUS (Bus error)",
         .ILL => "SIGILL (Illegal instruction)",
         .FPE => "SIGFPE (Arithmetic exception)",
+        .TRAP => "SIGTRAP (Trace/breakpoint trap)",
         else => "Fatal signal",
     };
     if (sig == .ABRT) return .{ null, name };
