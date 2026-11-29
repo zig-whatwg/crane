@@ -2949,3 +2949,47 @@ test "the check: a file loss made only of subtests PASS|FAIL on both builds is k
         }
     }
 }
+
+test "known timing-bound: a one-subtest file whose flip leaves it OK with none passing is still known; a status change is not" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const nav = "service-workers/service-worker/navigation-timing-extended.https.html";
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "show " ++ sha_n ++ ":tools/wpt_loss_dispositions.txt", dispositions_text);
+    for ([_][]const u8{ "OK 1 -> OK 0", "OK 1 -> TIMEOUT 0" }, 0..) |change, k| {
+        var files: std.ArrayList(EvidenceFile) = .empty;
+        for (try evidenceFiles(ar, sha_a)) |f| if (!mem.startsWith(u8, f.path, "ab/")) try files.append(ar, f);
+        try files.append(ar, .{ .path = "ab5/ab.log", .text = "A/B START 2:56 PM ET 2026-11-28: 3 files; steps ab bug rerun verify; out /x\n-- verify END 3:30 PM ET rc=0 over 1 files: STABLE\nA/B END 3:31 PM ET 2026-11-28 -> /x: exit 1 (findings)\n" });
+        try files.append(ar, .{ .path = "ab5/ab-compare.txt", .text = try std.fmt.allocPrint(ar, "==== THE A/B 3:14 PM ET: base 1111111111 against tip {s}\n" ++
+            "  files whose record changed: 1 (1 lost subtests, 1 newly blocking, 0 new crashes); tests and subtests that differ: 1; changed files: 1\n" ++
+            "  LOST NEWLY-BLOCKING {s}: {s}\n" ++
+            "    /{s} :: Service worker controlled navigation timing  PASS -> FAIL\n", .{ sha_a[0..10], nav, change, nav }) });
+        try files.append(ar, .{ .path = "ab5/bug-compare.txt", .text = bug_text });
+        const ev = try readEvidence(ar, files.items);
+        const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+        if (k == 0) {
+            for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+            try testing.expectEqual(@as(u32, 0), r.problems);
+            try testing.expect(reportHas(&r, "OK A/B loss, known timing-bound (disposition 237)", "NEWLY-BLOCKING"));
+        } else {
+            try testing.expect(reportHas(&r, "REFUSED A/B loss without a ruling", "OK 1 -> TIMEOUT 0"));
+        }
+    }
+}
+
+test "evidence: an A/B out directory is read before a window log that printed the same A/B" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const log = "A/B START 2:56 PM ET 2026-11-28: 3 files; steps ab bug rerun verify; out /x\n" ++ ab_compare_text ++ "A/B END 3:31 PM ET 2026-11-28 -> /x: exit 1 (findings)\n";
+    const ev = try readEvidence(ar, &[_]EvidenceFile{
+        .{ .path = "ab-window.log", .text = log },
+        .{ .path = "ab-x/ab.log", .text = "A/B START 2:56 PM ET 2026-11-28: 3 files; steps ab bug rerun verify; out /x\nA/B END 3:31 PM ET 2026-11-28 -> /x: exit 1 (findings)\n" },
+        .{ .path = "ab-x/ab-compare.txt", .text = ab_compare_text },
+    });
+    try testing.expectEqual(@as(usize, 2), ev.abs.len);
+    try testing.expectEqualStrings("ab-x/ab.log", ev.abs[0].file);
+    try testing.expectEqualStrings("ab-window.log", ev.abs[1].file);
+}
