@@ -260,7 +260,7 @@ pub const AgentRecord = struct {
     /// navigation kept for them, and the host's observer. Read and written on
     /// the agent's own thread only (the walk reads it in a collection's
     /// atomic pause); freed with the record (removeAgent).
-    worlds: @import("protocol_worlds.zig").AgentWorlds = .{},
+    worlds: @import("protocol_worlds.zig").AgentWorlds,
     /// [webassembly_streaming]: the compilations handed to the host's
     /// compilePotentialWebAssemblyResponse that it has not ended
     /// (protocol_webassembly.zig); the agent's end ends and frees them,
@@ -270,7 +270,7 @@ pub const AgentRecord = struct {
     /// the collected entries waiting for the last of them to end
     /// (wrapper_cache.TeardownHolds). Read and written on the agent's own
     /// thread only; its storage is freed with the record (forgetAgent).
-    teardown_holds: @import("wrapper_cache.zig").TeardownHolds = .{},
+    teardown_holds: @import("wrapper_cache.zig").TeardownHolds,
     /// The agent's realms (context_manager.Realms): the context manager's
     /// record of every context it hosts for the agent, live and retired -
     /// as Blink keeps an isolate's state on its V8PerIsolateData and WebKit
@@ -278,7 +278,7 @@ pub const AgentRecord = struct {
     /// only; ended by the agent's end (context_manager.endAgentRealms), which
     /// frees this agent's realms and no other's. It was a threadlocal, which
     /// the thread's host agent's end took down whole.
-    realms: context_manager.Realms = .{},
+    realms: context_manager.Realms,
     /// The agent's module records alive, by identity hash
     /// (protocol_modules.Records), for the callbacks V8 hands a module - a
     /// Link's referrer, import.meta. Read and written on the agent's own
@@ -573,7 +573,6 @@ pub fn realmsOf(isolate: *ffi.Isolate) ?*context_manager.Realms {
     std.Io.Threaded.mutexLockUncancelable(&agents_lock);
     defer std.Io.Threaded.mutexUnlock(&agents_lock);
     const record = agents.get(isolate) orelse return null;
-    if (record.realms.allocator == null) record.realms.allocator = record.allocator;
     return &record.realms;
 }
 
