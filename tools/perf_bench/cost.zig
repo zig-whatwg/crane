@@ -1133,6 +1133,62 @@ test "the cost table: the rule's verdict stays the medians'; the levels and the 
     try testing.expect(std.mem.indexOf(u8, alone.written(), "AND THE RULE'S VERDICT\n  not judged: no memory pass\n") != null);
 }
 
+test "the cost table: a row marked L prints its two levels' figures, not just the mark" {
+    // Decision 5 of the audit-fix round (main, 2026-11-29: "report a row's
+    // two V8 levels separately"): a table row whose memory-pass figure sits
+    // on two levels says, under the row, each level's footprint, how many
+    // launches of each side reached it, and the tip / base ratio on it - so a
+    // reader of the table sees both levels of a bimodal row, not one median.
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var default_records: std.ArrayList(journal.Record) = .empty;
+    var memory_records: std.ArrayList(journal.Record) = .empty;
+    for (0..9) |i| {
+        const run: u32 = @intCast(i);
+        const jitter: u64 = @as(u64, i) * 4096;
+        if (i < 3) {
+            try default_records.append(a, try testRecord(a, .crane, "tip1", "streams.reader", run, 10, 1_000_000, 320 * mib, 400 * mib, null));
+            try default_records.append(a, try testRecord(a, .crane_base, "base1", "streams.reader", run, 10, 1_000_000, 320 * mib, 400 * mib, null));
+            try default_records.append(a, try testRecord(a, .crane, "tip1", "dom.clone-node", run, 10, 1_000_000, 100 * mib, 110 * mib, null));
+            try default_records.append(a, try testRecord(a, .crane_base, "base1", "dom.clone-node", run, 10, 1_000_000, 100 * mib, 110 * mib, null));
+            try default_records.append(a, try testRecord(a, .crane, "tip1", "dom.flat", run, 10, 1_000_000, 100 * mib, 110 * mib, null));
+            try default_records.append(a, try testRecord(a, .crane_base, "base1", "dom.flat", run, 10, 1_000_000, 100 * mib, 110 * mib, null));
+        }
+        // Two levels both sides reached: the tip high in 7 of 9, the base in 3.
+        try memory_records.append(a, try testRecord(a, .crane, "tip1", "streams.reader", run, 10, 1, (if (i < 2) @as(u64, 297) else 308) * mib + jitter, 400 * mib, 250 * mib + jitter));
+        try memory_records.append(a, try testRecord(a, .crane_base, "base1", "streams.reader", run, 10, 1, (if (i < 6) @as(u64, 297) else 308) * mib + jitter, 400 * mib, 250 * mib + jitter));
+        // Two levels no side shares: the tip on the low one, the base on the high one.
+        try memory_records.append(a, try testRecord(a, .crane, "tip1", "dom.clone-node", run, 10, 1, 271 * mib + jitter, 300 * mib, 200 * mib));
+        try memory_records.append(a, try testRecord(a, .crane_base, "base1", "dom.clone-node", run, 10, 1, 280 * mib + jitter, 300 * mib, 200 * mib));
+        // One level: no L, and no levels line.
+        try memory_records.append(a, try testRecord(a, .crane, "tip1", "dom.flat", run, 10, 1, 150 * mib + jitter, 300 * mib, 200 * mib));
+        try memory_records.append(a, try testRecord(a, .crane_base, "base1", "dom.flat", run, 10, 1, 150 * mib + jitter, 300 * mib, 200 * mib));
+    }
+    const default = try passOf(a, default_records.items);
+    const memory = try passOf(a, memory_records.items);
+    var out: Io.Writer.Allocating = .init(a);
+    _ = try write(&out.writer, a, &default, &memory, .{});
+    const text = out.written();
+    const table = text[std.mem.indexOf(u8, text, "ALL ROWS").?..std.mem.indexOf(u8, text, "SUMMARY:").?];
+
+    const reader_row = std.mem.indexOf(u8, table, "  streams.reader").?;
+    const reader_line_end = reader_row + std.mem.indexOfScalar(u8, table[reader_row..], '\n').?;
+    try testing.expect(std.mem.endsWith(u8, table[reader_row..reader_line_end], " L"));
+    // The next line: both levels, each side's count on each, the ratio on each.
+    try testing.expect(std.mem.startsWith(u8, table[reader_line_end + 1 ..], "      L steady:    low 297.0 MB (tip 2 / base 6) 1.000 | high 308.0 MB (tip 7 / base 3) 1.000\n"));
+
+    const clone_row = std.mem.indexOf(u8, table, "  dom.clone-node").?;
+    const clone_line_end = clone_row + std.mem.indexOfScalar(u8, table[clone_row..], '\n').?;
+    try testing.expect(std.mem.endsWith(u8, table[clone_row..clone_line_end], " L"));
+    try testing.expect(std.mem.startsWith(u8, table[clone_line_end + 1 ..], "      L steady:    low 271.0 MB (tip 9 / base 0) - | high 280.0 MB (tip 0 / base 9) - : the sides share no level\n"));
+
+    const flat_row = std.mem.indexOf(u8, table, "  dom.flat").?;
+    const flat_line_end = flat_row + std.mem.indexOfScalar(u8, table[flat_row..], '\n').?;
+    try testing.expect(!std.mem.endsWith(u8, table[flat_row..flat_line_end], " L"));
+    try testing.expect(!std.mem.startsWith(u8, table[flat_line_end + 1 ..], "      L "));
+}
+
 fn levelsFor(low_ratio: ?f64, high_ratio: ?f64) Joint.Levels {
     return .{ .low = 297 * mib, .high = 308 * mib, .tip_low = 4, .tip_high = 5, .base_low = 5, .base_high = 4, .low_ratio = low_ratio, .high_ratio = high_ratio, .share_chance = 1 };
 }
