@@ -40,8 +40,9 @@
 //! listed files.
 //!
 //! Exit: 0 no loss and every gate held; 1 a finding (a file that lost
-//! subtests, a new blocking file or crash, the bug-finding gate, a verify
-//! that is not stable) - the report names each, the ruling is the
+//! subtests, a subtest that lost its PASS - in a file that gained too -, a
+//! new blocking file or crash, the bug-finding gate, a verify that is not
+//! stable) - the report names each, the ruling is the
 //! integrator's; 2 an input check; 3 a STOP file; 4 a run is incomplete
 //! (its records are not the list: no verdict).
 
@@ -334,6 +335,13 @@ pub const SubtestChange = struct {
     subtest: []const u8,
     base: []const u8,
     tip: []const u8,
+
+    /// A subtest that passed on the base and does not on the tip (a missing
+    /// one included). A test's own status (`subtest` empty) is the file
+    /// record's business: FileChange counts it.
+    pub fn lost(s: SubtestChange) bool {
+        return s.subtest.len > 0 and std.mem.eql(u8, s.base, "PASS") and !std.mem.eql(u8, s.tip, "PASS");
+    }
 };
 
 /// Every test and subtest of a listed file whose result differs between the
@@ -379,19 +387,27 @@ pub const Findings = struct {
     lost_files: u32 = 0,
     newly_blocking: u32 = 0,
     new_crashes: u32 = 0,
+    lost_subtests: u32 = 0,
 
-    pub fn of(files: []const FileChange) Findings {
+    /// The files' findings, and every subtest that lost its PASS - in a file
+    /// whose passed count rose too: a per-file count hides those (lane maj1's
+    /// 7 lost subtests in files that gained; lesson
+    /// workflow-a-per-file-ab-hides-subtest-losses, lane mergegate1).
+    pub fn of(files: []const FileChange, subtests: []const SubtestChange) Findings {
         var f: Findings = .{};
         for (files) |c| {
             if (c.lost()) f.lost_files += 1;
             if (c.newlyBlocking()) f.newly_blocking += 1;
             if (c.newCrash()) f.new_crashes += 1;
         }
+        for (subtests) |s| if (s.lost()) {
+            f.lost_subtests += 1;
+        };
         return f;
     }
 
     pub fn any(f: Findings) bool {
-        return f.lost_files + f.newly_blocking + f.new_crashes > 0;
+        return f.lost_files + f.newly_blocking + f.new_crashes + f.lost_subtests > 0;
     }
 };
 
@@ -748,11 +764,11 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
                 const subs = try subtestChanges(arena, &base_run, &tip_run, list);
                 changed = try changedFiles(arena, files, subs);
                 _ = try w.writeList("changed.txt", changed);
-                const findings = Findings.of(files);
+                const findings = Findings.of(files, subs);
                 var report: Io.Writer.Allocating = .init(arena);
                 try report.writer.print("==== THE A/B {s}: base {s} against tip {s}\n", .{ w.when(false), if (base) |b| b.commit else generationCommit(opts.base_generation.?).?, tip.commit });
                 try writeSides(&report.writer, base_side, e.side);
-                try report.writer.print("  files whose record changed: {d} ({d} lost subtests, {d} newly blocking, {d} new crashes); tests and subtests that differ: {d}; changed files: {d}\n", .{ files.len, findings.lost_files, findings.newly_blocking, findings.new_crashes, subs.len, changed.len });
+                try report.writer.print("  files whose record changed: {d} ({d} lost subtests, {d} newly blocking, {d} new crashes); tests and subtests that differ: {d}; changed files: {d}; subtests that lost their PASS: {d}\n", .{ files.len, findings.lost_files, findings.newly_blocking, findings.new_crashes, subs.len, changed.len, findings.lost_subtests });
                 for (files) |f| try report.writer.print("  {s}{s} {s}: {s} {d} -> {s} {d}\n", .{ if (f.lost()) "LOST " else if (f.tip_passed > f.base_passed) "GAINED " else "", if (f.newlyBlocking()) "NEWLY-BLOCKING" else "", f.path, f.base_status, f.base_passed, f.tip_status, f.tip_passed });
                 for (subs) |s| try report.writer.print("    {s} :: {s}  {s} -> {s}\n", .{ s.test_id, if (s.subtest.len > 0) s.subtest[0..@min(s.subtest.len, 160)] else "<test>", s.base, s.tip });
                 const text = report.written();
@@ -795,7 +811,7 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
                         if (!e.complete) return ended(&w, .incomplete);
                     }
                     const files = try fileChanges(arena, rows[0], rows[1], changed);
-                    const f = Findings.of(files);
+                    const f = Findings.of(files, &.{});
                     w.say("   rerun {d}: {d} of the {d} changed files differ again ({d} lost subtests, {d} newly blocking, {d} new crashes)", .{ i, files.len, changed.len, f.lost_files, f.newly_blocking, f.new_crashes });
                 }
             },
@@ -1056,13 +1072,13 @@ test "the comparison: files that lost subtests, newly blocking or crashing, and 
     const tip = [_]journal.Record{ rec("url/a.any.js", .ok, 9, 1), rec("url/b.html", .ok, 0, 3), rec("url/c.html", .crash, 0, 0), rec("url/d.html", .ok, 4, 0) };
     const files = try fileChanges(a, &base, &tip, &list);
     try testing.expectEqual(@as(usize, 4), files.len);
-    const f = Findings.of(files);
+    const f = Findings.of(files, &.{});
     try testing.expectEqual(@as(u32, 3), f.lost_files);
     // b.html: OK with nothing passing now. c.html: a crash.
     try testing.expectEqual(@as(u32, 2), f.newly_blocking);
     try testing.expectEqual(@as(u32, 1), f.new_crashes);
     try testing.expect(f.any());
-    try testing.expect(!Findings.of(files[3..]).any());
+    try testing.expect(!Findings.of(files[3..], &.{}).any());
 
     // The result streams: a generated test is named by its source file.
     var b_run: build_compare.Run = .{};
@@ -1083,6 +1099,41 @@ test "the comparison: files that lost subtests, newly blocking or crashing, and 
     const changed = try changedFiles(a, files, subs);
     try testing.expectEqual(@as(usize, 4), changed.len);
     try testing.expectEqualStrings("url/a.any.js", changed[0]);
+    // y went PASS -> FAIL: one subtest lost, counted with the files.
+    try testing.expectEqual(@as(u32, 1), Findings.of(files, subs).lost_subtests);
+}
+
+test "a subtest that loses its PASS is a finding even when its file's passed count rises (lesson workflow-a-per-file-ab-hides-subtest-losses)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const list = [_][]const u8{"css/p.html"};
+    // The file gains: 2 passed -> 3 passed. Per file, nothing was lost.
+    const base = [_]journal.Record{rec("css/p.html", .ok, 2, 2)};
+    const tip = [_]journal.Record{rec("css/p.html", .ok, 3, 1)};
+    const files = try fileChanges(a, &base, &tip, &list);
+    try testing.expect(!Findings.of(files, &.{}).any());
+    var b_run: build_compare.Run = .{};
+    var t_run: build_compare.Run = .{};
+    try b_run.addStream(a,
+        \\{"test":"/css/p.html","status":"OK","subtests":[{"name":"a","status":"PASS"},{"name":"b","status":"PASS"},{"name":"c","status":"FAIL"},{"name":"d","status":"FAIL"}]}
+    );
+    try t_run.addStream(a,
+        \\{"test":"/css/p.html","status":"OK","subtests":[{"name":"a","status":"PASS"},{"name":"b","status":"FAIL"},{"name":"c","status":"PASS"},{"name":"d","status":"PASS"},{"name":"e","status":"PASS"}]}
+    );
+    const subs = try subtestChanges(a, &b_run, &t_run, &list);
+    // b lost; c, d gained; e is new on the tip (a gain, not a loss).
+    try testing.expectEqual(@as(usize, 4), subs.len);
+    const f = Findings.of(files, subs);
+    try testing.expectEqual(@as(u32, 0), f.lost_files);
+    try testing.expectEqual(@as(u32, 1), f.lost_subtests);
+    try testing.expect(f.any());
+    // A subtest that only the base had, PASS, is lost too (the tip lost it).
+    const gone = [_]SubtestChange{.{ .source = "css/p.html", .test_id = "/css/p.html", .subtest = "z", .base = "PASS", .tip = build_compare.missing }};
+    try testing.expectEqual(@as(u32, 1), Findings.of(&.{}, &gone).lost_subtests);
+    // A harness status change is not a subtest loss.
+    const harness = [_]SubtestChange{.{ .source = "css/p.html", .test_id = "/css/p.html", .subtest = "", .base = "PASS", .tip = "FAIL" }};
+    try testing.expectEqual(@as(u32, 0), Findings.of(&.{}, &harness).lost_subtests);
 }
 
 test "the A/B's summary lines" {
