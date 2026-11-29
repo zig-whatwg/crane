@@ -27,7 +27,6 @@ pub fn installHooks() void {
 /// request's user agent client). On the client's thread; the strings are
 /// BORROWED for the request's step.
 fn read(client: *anyopaque) http_fetch.UserAgentOverride {
-    if (http_fetch.isOpaqueTraversable(client)) return .{};
     const global: *runtime.Instance = @ptrCast(@alignCast(client));
     if (std.mem.eql(u8, global.vtable.name, "Window")) {
         const bc = dom.browser_state.browsingContextOf(global) orelse return .{};
@@ -38,7 +37,7 @@ fn read(client: *anyopaque) http_fetch.UserAgentOverride {
             .extra_headers = overrides.extra_headers,
             .network_offline = overrides.network_offline,
             .network_rules = overrides.network_rules,
-            .has_traversable = true,
+            .traversable = bc.getTop().id,
         };
     }
     // A worker's requests carry the user agent copy it was made with, and
@@ -55,8 +54,11 @@ fn read(client: *anyopaque) http_fetch.UserAgentOverride {
 /// - for a navigation's request to copy as it is made
 /// (InternalRequest.setOverrideSnapshot; Chrome applies DevTools overrides
 /// to a navigation once, at its start, keyed by its frame:
-/// devtools_instrumentation.cc ApplyNetworkRequestOverrides). BORROWED
-/// until the tab's overrides next change; on the navigable's thread.
+/// devtools_instrumentation.cc ApplyNetworkRequestOverrides) - and the
+/// tab's id, which is that request's traversable for user prompts (HTML
+/// "create navigation params by fetching" step 3: "navigable's top-level
+/// traversable"). BORROWED until the tab's overrides next change; on the
+/// navigable's thread.
 pub fn ofNavigable(navigable: *dom.browser_state.BrowsingContext) http_fetch.UserAgentOverride {
     const overrides = &navigable.getTop().host_overrides;
     return .{
@@ -65,7 +67,7 @@ pub fn ofNavigable(navigable: *dom.browser_state.BrowsingContext) http_fetch.Use
         .extra_headers = overrides.extra_headers,
         .network_offline = overrides.network_offline,
         .network_rules = overrides.network_rules,
-        .has_traversable = true,
+        .traversable = navigable.getTop().id,
     };
 }
 

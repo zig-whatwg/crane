@@ -1514,22 +1514,6 @@ fn userAgentOf(request: *const InternalRequest) []const u8 {
 /// the request carries the client (content/browser/devtools/protocol/
 /// emulation_handler.cc ApplyOverrides; the network service's request
 /// headers). Null fields: no override.
-/// Non-dereferenceable sentinel standing for a traversable for user prompts on
-/// requests whose fetch may outlive or run off the thread of its creator Window
-/// (HTML "create navigation params by fetching" step 3; a Window-created
-/// worker's script request). Fetch's 401/407 steps only test the `.traversable`
-/// tag; readers that expect a Window `*runtime.Instance` guard with
-/// `isOpaqueTraversable`.
-const opaque_traversable_sentinel: u8 = 0;
-
-pub fn opaqueTraversable() *anyopaque {
-    return @ptrCast(@constCast(&opaque_traversable_sentinel));
-}
-
-pub fn isOpaqueTraversable(ptr: *anyopaque) bool {
-    return ptr == @as(*const anyopaque, @ptrCast(&opaque_traversable_sentinel));
-}
-
 pub const UserAgentOverride = struct {
     user_agent: ?[]const u8 = null,
     accept_language: ?[]const u8 = null,
@@ -1542,9 +1526,12 @@ pub const UserAgentOverride = struct {
     /// global offline flag and URL-matched rules.
     network_offline: bool = false,
     network_rules: []const NetworkRule = &.{},
-    /// Whether the creator realm has a top-level traversable for user prompts
-    /// (true for a Window or navigable, false for a worker realm).
-    has_traversable: bool = false,
+    /// The tab these overrides are of - its top-level traversable's
+    /// navigable id - for a request made now from them and fetched away
+    /// from its Window (a navigation's, a Window's worker's script request):
+    /// the request's traversable for user prompts (request.Traversable.tab).
+    /// Null where no tab is (a worker realm's).
+    traversable: ?u64 = null,
 };
 
 /// One DevTools extra header.
@@ -1552,9 +1539,9 @@ pub const ExtraHeader = internal_request.ExtraHeader;
 pub const NetworkConditions = internal_request.NetworkConditions;
 pub const NetworkRule = internal_request.NetworkRule;
 
-/// Reads the override of the tab a Window client (`traversable`: the
-/// request's traversable for user prompts, a Window standing for its
-/// navigable's traversable) is in - or, given a worker client's global (the
+/// Reads the override of the tab a Window client (`traversable`: the Window
+/// that stands in for its navigable in the request's traversable for user
+/// prompts, request.Traversable.window) is in - or, given a worker client's global (the
 /// request's user agent client), the copy of its tab's override the worker
 /// took when it was made (Chrome's dedicated worker creation params). The tab's state is HTML's - its
 /// top-level traversable's - which fetch does not import, so its owner
@@ -1584,7 +1571,9 @@ pub fn userAgentOverrideOf(request: *const InternalRequest) UserAgentOverride {
     };
     const reader = user_agent_override_reader.get() orelse return .{};
     return switch (request.traversable_for_user_prompts) {
-        .traversable => |traversable| reader(traversable),
+        // A Window client's request reads its Window's tab now; one fetched
+        // away from every Window carries its copy (above), or none.
+        .traversable => |traversable| if (traversable.window) |window| reader(window) else .{},
         // A worker client's request has no traversable (no-traversable, by
         // spec): it carries its global instead, whose copy of its tab's
         // override the reader answers (RequestClient.user_agent_client).
@@ -2759,7 +2748,7 @@ test "HTTP-network-or-cache fetch step 14: a 401 to a stream upload from a windo
     defer request.deinit();
     try request.setOrigin("https://a.test");
     try request.setMethod("POST");
-    request.traversable_for_user_prompts = .{ .traversable = &window_token };
+    request.traversable_for_user_prompts = .{ .traversable = .{ .tab = 1, .window = &window_token } };
     request.body = .{ .body = try Body.fromSource(allocator, .none, 0) };
 
     const controller = try @import("../internal/fetch_controller.zig").FetchController.init(allocator);
@@ -2793,7 +2782,7 @@ test "HTTP-network-or-cache fetch step 14: a 401 to a stream upload from a windo
     stands.deinit();
 
     // Nor for a CORS request, or one without credentials.
-    request.traversable_for_user_prompts = .{ .traversable = &window_token };
+    request.traversable_for_user_prompts = .{ .traversable = .{ .tab = 1, .window = &window_token } };
     request.response_tainting = .cors;
     const cors_401 = try InternalResponse.init(allocator);
     cors_401.status = 401;

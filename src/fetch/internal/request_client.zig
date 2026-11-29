@@ -31,10 +31,10 @@ pub const RequestClient = struct {
     /// referrer source of a "client" referrer: a Window's document's URL, a
     /// worker's creation URL. Null or empty for none.
     referrer_source: ?[]const u8 = null,
-    /// A Window's navigable's traversable - the Window stands in for it, as
-    /// only whether there is one is ever read (HTTP-network-or-cache fetch
-    /// step 14). Null for any other global: "no-traversable".
-    traversable: ?*anyopaque = null,
+    /// A Window's navigable's traversable navigable, with the Window that
+    /// stands in for its navigable (request.Traversable). Null for any other
+    /// global, and for a Window whose navigable is null: "no-traversable".
+    traversable: ?request_mod.Traversable = null,
     /// A global that is not a Window, whose user agent override its requests
     /// send (http_fetch.userAgentOverrideOf): a dedicated worker carries a
     /// copy of its tab's (Chrome's creation-params copy, which
@@ -219,10 +219,11 @@ test "populate request from client: traversable, origin, referrer and jar" {
     try populateRequestFromClient(request, .{
         .origin = "https://example.com",
         .referrer_source = "https://example.com/page",
-        .traversable = &window,
+        .traversable = .{ .tab = 7, .window = &window },
         .cookie_jar = &jar,
     });
-    try std.testing.expect(request.traversable_for_user_prompts == .traversable);
+    try std.testing.expectEqual(@as(u64, 7), request.traversable_for_user_prompts.traversable.tab);
+    try std.testing.expect(request.traversable_for_user_prompts.traversable.window == @as(*anyopaque, &window));
     try std.testing.expectEqualStrings("https://example.com", request.origin.origin);
     try std.testing.expectEqualStrings("https://example.com/page", request.referrer.url);
     try std.testing.expect(request.cookie_jar == &jar);
@@ -284,7 +285,7 @@ test "populate request from client: what the request already has stands" {
     request.traversable_for_user_prompts = .no_traversable;
     request.cookie_jar = &other;
     var window: u8 = 0;
-    try populateRequestFromClient(request, .{ .origin = "https://example.com", .referrer_source = "https://example.com/", .traversable = &window, .cookie_jar = &jar });
+    try populateRequestFromClient(request, .{ .origin = "https://example.com", .referrer_source = "https://example.com/", .traversable = .{ .tab = 7, .window = &window }, .cookie_jar = &jar });
     try std.testing.expectEqualStrings("https://other.example", request.origin.origin);
     try std.testing.expect(request.referrer == .no_referrer);
     try std.testing.expect(request.traversable_for_user_prompts == .no_traversable);
