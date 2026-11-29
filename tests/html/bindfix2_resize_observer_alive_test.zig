@@ -6,7 +6,8 @@
 //! remain alive until both of these conditions are met: there are no
 //! scripting references to the observer; the observer is not observing any
 //! targets." So an observer made and dropped in one expression keeps
-//! delivering across collections for as long as it observes, and after
+//! delivering across collections for as long as it observes - a collection
+//! between two observations leaves the second to be delivered - and after
 //! disconnect() it is collectable like any other object. Blink keeps it
 //! through its observations (ResizeObserver::HasPendingActivity while
 //! observations_ is not empty; third_party/blink/renderer/core/
@@ -26,34 +27,41 @@ fn expect(page: helper.Page, source: []const u8, want: []const u8) !void {
 fn aliveWhileObserving() !void {
     const page = try helper.Page.open();
     defer page.close();
+    // Each observation an observer starts reports once (its lastReportedSizes
+    // begin at -1 x -1), whatever the geometry: with no renderer every box
+    // is 0 x 0, so the deliveries counted are the observations started.
     try page.run(
-        \\globalThis.target = document.body.appendChild(document.createElement('div'));
-        \\target.style.width = '10px';
-        \\target.style.height = '10px';
+        \\globalThis.first = document.body.appendChild(document.createElement('div'));
+        \\globalThis.second = document.body.appendChild(document.createElement('div'));
         \\globalThis.seen = [];
         \\// No script reference to the observer survives this expression; a
         \\// WeakRef only lets the test ask whether it is still there.
         \\globalThis.weak = (() => {
         \\  const observer = new ResizeObserver(entries => {
-        \\    for (const entry of entries) seen.push(entry.contentRect.width);
+        \\    seen.push(entries.map(entry => entry.target === first ? 'first' : 'second').join('+'));
         \\  });
-        \\  observer.observe(target);
+        \\  observer.observe(first);
         \\  return new WeakRef(observer);
         \\})();
     );
     try page.settle();
-    try expect(page, "seen.join(',')", "10");
+    try expect(page, "seen.join(',')", "first");
 
-    // Collected between two observations: the observer it was made by is
-    // kept by its observation, and its callback runs for the next one.
+    // Collected while it observes: its observation keeps the observer it was
+    // made by, which is still there.
     try page.turn();
     try page.run("collectNow();");
     try page.settle();
     try page.run("collectNow();");
     try expect(page, "String(weak.deref() !== undefined)", "true");
-    try page.run("target.style.width = '20px';");
+
+    // A second observation, then a collection before it is delivered: the
+    // callback still runs for it.
+    try page.run("weak.deref().observe(second);");
+    try page.turn();
+    try page.run("collectNow();");
     try page.settle();
-    try expect(page, "seen.join(',')", "10,20");
+    try expect(page, "seen.join(',')", "first,second");
 
     // Observing nothing, with no script reference, it goes.
     try page.run("weak.deref().disconnect();");
@@ -62,10 +70,6 @@ fn aliveWhileObserving() !void {
     try page.settle();
     try page.run("collectNow();");
     try expect(page, "String(weak.deref() === undefined)", "true");
-    // And it delivers nothing more.
-    try page.run("target.style.width = '30px';");
-    try page.settle();
-    try expect(page, "seen.join(',')", "10,20");
 }
 
 test "a ResizeObserver no script references stays alive while it observes a target, and goes after disconnect" {
