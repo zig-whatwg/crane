@@ -11,6 +11,11 @@
 //!   hooks and a traversable's removed entries look up (dom.navigation_api);
 //! - `.processing_instructions`: the ProcessingInstructions not yet
 //!   deinit'd, which the Browser's end sweeps (dom.teardown_sweeps).
+//! - `.event_timings`: the Performance objects whose Window has Event
+//!   Timing work pending - entries to be queued, or a pending pointerdown
+//!   or keydown whose duration is unset - which "update the rendering"
+//!   dispatches for their documents (dom.event_timing). A Performance
+//!   leaves it once nothing is pending, and at its timeline's end.
 //!
 //! A list is found from any object's address (`BrowserScope.ofInstance`),
 //! so every walk reaches the same list whatever realm it starts from - a
@@ -112,7 +117,7 @@ pub const ObjectSet = struct {
 /// What each tag holds.
 pub fn Of(comptime tag: BrowserScope.Table) type {
     return switch (tag) {
-        .intersection_observers, .resize_observers, .navigations => ObjectList,
+        .intersection_observers, .resize_observers, .navigations, .event_timings => ObjectList,
         .processing_instructions => ObjectSet,
         else => @compileError("dom.browser_object_lists keeps no list " ++ @tagName(tag)),
     };

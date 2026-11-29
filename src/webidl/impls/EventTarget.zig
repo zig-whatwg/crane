@@ -1854,6 +1854,12 @@ fn dispatchOnPath(dispatch_path: *dom_module.event_dispatch.DispatchPath, target
     // can invalidate it mid-dispatch.
     const event_type_string = interfaces.Event.get_type(event) catch runtime.DOMString.initEmpty();
     const event_type = event_type_string.asSlice();
+    // Event Timing 3.1, right after step 1: compute interactionId and
+    // initialize event timing (dom.event_timing); right before the dispatch
+    // returns, whichever way, finalize event timing. An untrusted event -
+    // every script's dispatchEvent - pays one branch.
+    const timing_entry = dom_module.event_timing.beginDispatch(event, state.is_trusted, event_type);
+    defer dom_module.event_timing.endDispatch(timing_entry, event, target);
     const bubbles = interfaces.Event.get_bubbles(event) catch false;
     // The type every listener is matched against, looked up once for the
     // whole dispatch (dom.event_listener_list.Key): the event's type cannot

@@ -228,6 +228,10 @@ pub const BrowserScope = struct {
         /// timing info), read at every task's start and end and every
         /// script entry point (lane loaf1).
         frame_timing,
+        /// dom.browser_object_lists: the Browser's Performance objects whose
+        /// Window has Event Timing work pending, which "update the
+        /// rendering" dispatches (dom.event_timing; lane bindfix2).
+        event_timings,
     };
     const table_count = @typeInfo(Table).@"enum".field_names.len;
 

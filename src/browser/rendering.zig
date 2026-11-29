@@ -928,6 +928,14 @@ fn updateTheRendering(frames: *Frames) void {
         if (dispatchState(frames, &token) == null) break;
         if (document.current()) dom_mod.frame_timing.markPaintTiming(document.document, frame);
     }
+    // Event Timing 3.2, right after the step that calls mark paint timing:
+    // for each fully active document, "dispatch pending Event Timing
+    // entries" (dom.event_timing; a document whose Window has none pending
+    // reads one list and makes no Performance).
+    for (documents.items) |document| {
+        if (dispatchState(frames, &token) == null) break;
+        if (document.current()) dom_mod.event_timing.dispatchPendingEntries(document.document);
+    }
     // 22. Update the rendering or user interface (the host's: Crane draws nothing).
     // 23. CSS Position 4 "process top layer removals".
     for (documents.items) |document| {
