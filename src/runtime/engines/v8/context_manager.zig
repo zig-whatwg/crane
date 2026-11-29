@@ -210,9 +210,10 @@ pub const InterfaceObjects = struct {
 /// one thread at a time - without a lock.
 pub const Realms = struct {
     /// What the entries and both lists are allocated with: the agent's
-    /// (engine.AgentOptions.allocator), set when the record is first asked
-    /// for them (protocol_agents.realmsOf), or a test's (`useAllocator`).
-    allocator: ?std.mem.Allocator = null,
+    /// (engine.AgentOptions.allocator), given by createAgent with no default
+    /// and no fallback - an allocation here never leaves the agent's heap
+    /// (audit report-B L3) - or a test's (`useAllocator`).
+    allocator: std.mem.Allocator,
 
     /// Map from the context's key (`keyOf`: its Crane id) to its entry.
     ///
@@ -251,7 +252,7 @@ pub const Realms = struct {
     is_tearing_down: bool = false,
 
     fn alloc(self: *const Realms) std.mem.Allocator {
-        return self.allocator orelse @import("protocol_agents.zig").currentAllocator();
+        return self.allocator;
     }
 };
 
