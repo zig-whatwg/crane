@@ -730,7 +730,6 @@ const feature_table = [_]struct { []const u8, FeatureId }{
     .{ "inverted-colors", .inverted_colors },
     .{ "color-gamut", .color_gamut },
     .{ "dynamic-range", .dynamic_range },
-    .{ "prefers-reduced-data", .prefers_reduced_data },
     .{ "scripting", .scripting },
     .{ "-webkit-device-pixel-ratio", .webkit_device_pixel_ratio },
     // Range features MQ5 defines that the environment has no fact for:
@@ -739,8 +738,26 @@ const feature_table = [_]struct { []const u8, FeatureId }{
     .{ "vertical-viewport-segments", .unanswered_range },
 };
 
+/// PENDING USER RULING (lane icon2 B3: prefers-reduced-data, Media Queries 5
+/// section 12.6). Unknown, as Chrome 158, Firefox 161 and Safari 27.2 treat
+/// it: none ships it. Chromium's runtime_enabled_features.json5 has
+/// PrefersReducedData "experimental", and CDP's emulation of it changes no
+/// query in Chrome 158 (lane icon2's probe); Gecko has no implementation;
+/// WebKit/standards-positions#219 is open with "concerns: privacy", and the
+/// spec carries csswg-drafts#10076 (fingerprinting); wpt.fyi
+/// css/mediaqueries/prefers-reduced-data.html is 13/17 in all three
+/// (2026-11-28). No newer spec is involved, so golden rule 2 follows the
+/// browsers - a stated deviation from section 12.6. True gives the feature
+/// back: its evaluation, keywords and CDP emulation stay in place.
+pub const prefers_reduced_data_known = false;
+
+const known_features = feature_table ++ if (prefers_reduced_data_known)
+    [_]struct { []const u8, FeatureId }{.{ "prefers-reduced-data", .prefers_reduced_data }}
+else
+    [_]struct { []const u8, FeatureId }{};
+
 fn lookupFeature(name: []const u8) FeatureId {
-    for (feature_table) |entry| {
+    for (known_features) |entry| {
         if (std.mem.eql(u8, entry[0], name)) return entry[1];
     }
     return .unknown;
