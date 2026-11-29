@@ -923,7 +923,9 @@ test "candidateScore prefers scalable, then closest >= desired square, then unsp
     try std.testing.expect(png_8 > unsized);
 }
 
-fn appendDefaultCandidateUnderTest(allocator: std.mem.Allocator) !void {
+// anyerror: checkAllAllocationFailures needs error.OutOfMemory in the error
+// set whatever the candidate's own signature reports.
+fn appendDefaultCandidateUnderTest(allocator: std.mem.Allocator) anyerror!void {
     var candidates: std.ArrayListUnmanaged(Candidate) = .empty;
     defer {
         for (candidates.items) |*c| c.deinit(allocator);
