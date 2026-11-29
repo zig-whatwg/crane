@@ -902,3 +902,63 @@ test "only the head's link children are icon candidates; a link elsewhere neithe
         }
     }.run);
 }
+
+test "the default /favicon.ico waits for the first idle point after load: no fetch and no entry by a setTimeout(0) after load, both after it" {
+    // The user's ruling icon2-8: Chrome's timing. Blink hands the icon URLs to
+    // the browser only once the load event has finished (LocalFrame::
+    // UpdateFaviconURL), the browser acts once the document's onload has
+    // completed (ContentFaviconDriver::DidUpdateFaviconURL) and downloads after
+    // an asynchronous favicon-database lookup (FaviconHandler) - Chrome 157
+    // headless started the fetch 11-15 ms after load, its entry visible about
+    // 52 ms after, never at load or after a setTimeout(0) (lane icon2's probe,
+    // tmp/plans/icon2-evidence/probe2/). Crane starts it at the first idle
+    // period after load. Explicit icons keep their task right after load.
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{
+                    .path = "/idle.html",
+                    .body =
+                    \\<!doctype html>
+                    \\<head><title>idle</title></head>
+                    \\<script>
+                    \\globalThis.__entryAtTimeout0 = null;
+                    \\globalThis.__markerDone = false;
+                    \\window.addEventListener('load', () => setTimeout(() => {
+                    \\  globalThis.__entryAtTimeout0 = performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'));
+                    \\  const x = new XMLHttpRequest();
+                    \\  x.open('GET', '/after-timeout0', false);
+                    \\  x.send();
+                    \\  globalThis.__markerDone = true;
+                    \\}, 0));
+                    \\</script>
+                    \\<p>idle</p>
+                    ,
+                },
+                .{ .path = "/after-timeout0", .content_type = "text/plain", .body = "ok" },
+                .{ .path = "/favicon.ico", .content_type = "image/x-icon", .body = png_bytes },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+
+            const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+            defer browser.deinit();
+            var url_buf: [128]u8 = undefined;
+            try browser.navigate(try server.url(&url_buf, "/idle.html"), .window);
+            const ctx = browser.current_context orelse return error.NoPage;
+
+            try waitForJsTrue(browser, ctx, "globalThis.__markerDone === true");
+            try waitForServerPath(browser, server, "/favicon.ico");
+            const at_timeout0 = try ctx.evaluateScriptToString("String(globalThis.__entryAtTimeout0)", testing.allocator);
+            defer testing.allocator.free(at_timeout0);
+            try testing.expectEqualStrings("false", at_timeout0);
+            // The fetch itself began after the setTimeout(0)'s task: the server
+            // heard that task's synchronous request first.
+            const marker = server.indexOfPath("/after-timeout0") orelse return error.MissingMarker;
+            const favicon = server.indexOfPath("/favicon.ico") orelse return error.MissingFavicon;
+            try testing.expect(marker < favicon);
+            // And its entry arrives later (the user's ruling icon2-2).
+            try waitForJsTrue(browser, ctx, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'))");
+        }
+    }.run);
+}
