@@ -126,3 +126,60 @@ test "read as it now is (ReadMode.as_is), a part that is its whole file is open-
     // Read with the snapshot, the whole file ends at its 4 bytes.
     try testing.expectEqual(@as(usize, 1), data.pieceAt(.{ .part = 0, .offset = 4 }, 16, .snapshot).at.part);
 }
+
+/// A source over `content` that counts its reads by kind: `read` (an
+/// allocation of its own, which the caller copies) and `read_into` (straight
+/// into the caller's buffer).
+const Counted = struct {
+    content: []const u8,
+    reads: u32 = 0,
+    reads_into: u32 = 0,
+
+    const with_into: file.FileSourceOps = .{ .read = &read, .read_into = &readInto, .release = &release };
+    const without_into: file.FileSourceOps = .{ .read = &read, .release = &release };
+
+    fn read(ctx: *anyopaque, offset: u64, length: u32, allocator: std.mem.Allocator) file.FileReadError![]u8 {
+        const self: *Counted = @ptrCast(@alignCast(ctx));
+        self.reads += 1;
+        const start: usize = @intCast(@min(offset, self.content.len));
+        return allocator.dupe(u8, self.content[start..@min(start + length, self.content.len)]);
+    }
+    fn readInto(ctx: *anyopaque, offset: u64, dest: []u8, _: file.ReadMode) file.FileReadError!usize {
+        const self: *Counted = @ptrCast(@alignCast(ctx));
+        self.reads_into += 1;
+        const start: usize = @intCast(@min(offset, self.content.len));
+        const n = @min(dest.len, self.content.len - start);
+        @memcpy(dest[0..n], self.content[start..][0..n]);
+        return n;
+    }
+    fn release(_: *anyopaque) void {}
+};
+
+test "a file part is read straight into the caller's buffer when its source can (read_into), else read and copied" {
+    // A source that reads into: FileBacking.readInto and materialize use it,
+    // and never `read` (no allocation and copy of a chunk of its own).
+    var with: Counted = .{ .content = "0123456789" };
+    const into_backing = try file.FileBacking.init(testing.allocator, &with, &Counted.with_into, 10, 0);
+    defer into_backing.release();
+    var dest: [4]u8 = undefined;
+    try testing.expectEqual(@as(usize, 4), try into_backing.readInto(3, &dest, .snapshot, testing.allocator));
+    try testing.expectEqualStrings("3456", &dest);
+    const parts = try testing.allocator.alloc(file.Part, 1);
+    parts[0] = .{ .file = .{ .backing = into_backing.retain(), .offset = 2, .length = 6 } };
+    const data = try BlobData.initParts(testing.allocator, parts, 6, "");
+    defer data.deinit();
+    const all = try data.materialize(testing.allocator);
+    defer testing.allocator.free(all);
+    try testing.expectEqualStrings("234567", all);
+    try testing.expectEqual(@as(u32, 0), with.reads);
+    try testing.expectEqual(@as(u32, 2), with.reads_into);
+
+    // A source with `read` only: readInto reads and copies.
+    var without: Counted = .{ .content = "abcdef" };
+    const read_backing = try file.FileBacking.init(testing.allocator, &without, &Counted.without_into, 6, 0);
+    defer read_backing.release();
+    var short: [3]u8 = undefined;
+    try testing.expectEqual(@as(usize, 3), try read_backing.readInto(1, &short, .snapshot, testing.allocator));
+    try testing.expectEqualStrings("bcd", &short);
+    try testing.expectEqual(@as(u32, 1), without.reads);
+}
