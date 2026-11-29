@@ -273,12 +273,13 @@ const png_bytes =
     "\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82";
 
 // ---------------------------------------------------------------------------
-// Expectations that wait on a user ruling (lane icon2, main's ruling icon2-1:
-// implemented as recommended, provisionally). Each is decided here, once, and
-// in src/html/icon_loading.zig's "PENDING USER RULING" block.
+// The golden-rule-2 expectations, each decided here, once, with its ruling
+// (the user's, relayed by main, 2026-11-29), as in src/html/icon_loading.zig's
+// block; the one marked PENDING USER RULING still waits on the user.
 // ---------------------------------------------------------------------------
 
-/// PENDING USER RULING (icon2 A1+A2: icon fetches' resource timing). The
+/// The user's ruling icon2-2 (icon fetches' resource timing): an entry for
+/// the default /favicon.ico, initiatorType "other" for every icon fetch. The
 /// initiatorType of the default /favicon.ico's PerformanceResourceTiming
 /// entry, or null for none, and of an explicit <link rel=icon>'s. Probe:
 /// Chrome and Firefox "other" for both, Safari "icon" for both. The spec:
@@ -288,13 +289,14 @@ const png_bytes =
 const default_favicon_initiator_type: ?[]const u8 = "other";
 const link_icon_initiator_type = "other";
 
-/// PENDING USER RULING (icon2 A3: a CSP-blocked default /favicon.ico). Firefox
+/// The user's ruling icon2-3 (a CSP-blocked default /favicon.ico fires
+/// securitypolicyviolation and sends the report). Firefox
 /// and Safari fire securitypolicyviolation and send the report (the spec: the
 /// fetch's client is the Document); Chrome checks silently and fetches nothing
 /// (Document::DefaultFaviconAllowedByCSP, crbug.com/820846).
 const default_favicon_csp_reports = true;
 
-/// PENDING USER RULING (icon2 A5: about:blank). Chrome and Firefox fetch an
+/// The user's ruling icon2-4 (about:blank fetches explicit icons). Chrome and Firefox fetch an
 /// explicit icon of a top-level about:blank document; WebKit never loads
 /// icons for one (DocumentLoader::startIconLoading returns for about: URLs).
 const about_blank_fetches_icons = true;
@@ -355,8 +357,8 @@ test "default /favicon.ico fetched after load with credentials, image headers, i
             try testing.expectEqualStrings(page_url, req.referer);
             try testing.expect(std.mem.indexOf(u8, req.accept, "image/") != null);
 
-            // The default /favicon.ico's resource timing (PENDING USER RULING
-            // icon2 A1, above): one entry after load, or none.
+            // The default /favicon.ico's resource timing (the user's ruling
+            // icon2-2, above): one entry after load.
             if (default_favicon_initiator_type != null)
                 try waitForJsTrue(browser, ctx, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'))");
             const rt_favicon = try ctx.evaluateScriptToString(
@@ -423,7 +425,7 @@ test "link rel=icon selection: filters media/type, prefers sizes=any, last in tr
             try browser.navigate(try server.url(&url_buf, "/multi.html"), .window);
             try waitForServerPath(browser, server, "/iany.svg");
             try pumpAfterDone(browser);
-            // Its resource timing entry (PENDING USER RULING icon2 A2, above).
+            // Its resource timing entry (the user's ruling icon2-2, above).
             const multi = browser.current_context orelse return error.NoPage;
             try waitForJsTrue(browser, multi, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/iany.svg'))");
             const rt_link = try multi.evaluateScriptToString(
@@ -635,7 +637,7 @@ test "CSP img-src none blocks the default /favicon.ico and a link rel=icon; each
             var url_buf: [128]u8 = undefined;
 
             // 1. The default /favicon.ico is blocked: no HTTP request, and a
-            // securitypolicyviolation or none (PENDING USER RULING icon2 A3,
+            // securitypolicyviolation (the user's ruling icon2-3,
             // above).
             try browser.navigate(try server.url(&url_buf, "/csp-plain.html"), .window);
             var ctx = browser.current_context orelse return error.NoPage;
@@ -813,7 +815,7 @@ test "an explicit icon is fetched in a top-level file:, data:, blob: and about:b
             }
 
             // about:blank: a popup's initial about:blank document, given an
-            // icon after it loaded (PENDING USER RULING icon2 A5, above).
+            // icon after it loaded (the user's ruling icon2-4, above).
             {
                 const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
                 defer browser.deinit();

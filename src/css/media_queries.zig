@@ -730,6 +730,13 @@ const feature_table = [_]struct { []const u8, FeatureId }{
     .{ "inverted-colors", .inverted_colors },
     .{ "color-gamut", .color_gamut },
     .{ "dynamic-range", .dynamic_range },
+    // Section 12.6, the user's ruling icon2-5 (2026-11-29): implemented per
+    // the spec although no browser ships it (Chrome 158 has it behind
+    // PrefersReducedData "experimental", Gecko and WebKit not at all; wpt.fyi
+    // css/mediaqueries/prefers-reduced-data.html 13/17 in all three) - the
+    // user chose the spec over the browsers. A Browser answers no-preference
+    // unless CDP Emulation.setEmulatedMedia emulates it.
+    .{ "prefers-reduced-data", .prefers_reduced_data },
     .{ "scripting", .scripting },
     .{ "-webkit-device-pixel-ratio", .webkit_device_pixel_ratio },
     // Range features MQ5 defines that the environment has no fact for:
@@ -738,26 +745,8 @@ const feature_table = [_]struct { []const u8, FeatureId }{
     .{ "vertical-viewport-segments", .unanswered_range },
 };
 
-/// PENDING USER RULING (lane icon2 B3: prefers-reduced-data, Media Queries 5
-/// section 12.6). Unknown, as Chrome 158, Firefox 161 and Safari 27.2 treat
-/// it: none ships it. Chromium's runtime_enabled_features.json5 has
-/// PrefersReducedData "experimental", and CDP's emulation of it changes no
-/// query in Chrome 158 (lane icon2's probe); Gecko has no implementation;
-/// WebKit/standards-positions#219 is open with "concerns: privacy", and the
-/// spec carries csswg-drafts#10076 (fingerprinting); wpt.fyi
-/// css/mediaqueries/prefers-reduced-data.html is 13/17 in all three
-/// (2026-11-28). No newer spec is involved, so golden rule 2 follows the
-/// browsers - a stated deviation from section 12.6. True gives the feature
-/// back: its evaluation, keywords and CDP emulation stay in place.
-pub const prefers_reduced_data_known = false;
-
-const known_features = feature_table ++ if (prefers_reduced_data_known)
-    [_]struct { []const u8, FeatureId }{.{ "prefers-reduced-data", .prefers_reduced_data }}
-else
-    [_]struct { []const u8, FeatureId }{};
-
 fn lookupFeature(name: []const u8) FeatureId {
-    for (known_features) |entry| {
+    for (feature_table) |entry| {
         if (std.mem.eql(u8, entry[0], name)) return entry[1];
     }
     return .unknown;
@@ -1991,35 +1980,18 @@ test "preference features (section 12)" {
     try expectF("(dynamic-range: invalid)");
     try expectF("not (dynamic-range: invalid)");
 
-    // prefers-reduced-data (section 12.6).
-    if (expect_prefers_reduced_data_known) {
-        try expectT("(prefers-reduced-data: no-preference)");
-        try expectF("(prefers-reduced-data: reduce)");
-        try expectF("(prefers-reduced-data)");
-        try expectT("not (prefers-reduced-data)");
-        try expectMatch("(prefers-reduced-data: reduce)", .{ .prefers_reduced_data = .reduce }, true);
-        try expectMatch("(prefers-reduced-data)", .{ .prefers_reduced_data = .reduce }, true);
-        try expectMatch("(prefers-reduced-data: no-preference)", .{ .prefers_reduced_data = .reduce }, false);
-    } else {
-        // An unknown feature: every form false, its negation too (3.2).
-        for ([_][]const u8{ "(prefers-reduced-data)", "(prefers-reduced-data: no-preference)", "(prefers-reduced-data: reduce)" }) |query| {
-            try expectF(query);
-            var buf: [64]u8 = undefined;
-            try expectF(try std.fmt.bufPrint(&buf, "not {s}", .{query}));
-            try expectMatch(query, .{ .prefers_reduced_data = .reduce }, false);
-        }
-    }
+    // prefers-reduced-data (section 12.6; the user's ruling icon2-5: the
+    // spec's feature, though no browser ships it).
+    try expectT("(prefers-reduced-data: no-preference)");
+    try expectF("(prefers-reduced-data: reduce)");
+    try expectF("(prefers-reduced-data)");
+    try expectT("not (prefers-reduced-data)");
+    try expectMatch("(prefers-reduced-data: reduce)", .{ .prefers_reduced_data = .reduce }, true);
+    try expectMatch("(prefers-reduced-data)", .{ .prefers_reduced_data = .reduce }, true);
+    try expectMatch("(prefers-reduced-data: no-preference)", .{ .prefers_reduced_data = .reduce }, false);
     try expectF("(prefers-reduced-data: none)");
     try expectF("not (prefers-reduced-data: none)");
 }
-
-/// PENDING USER RULING (icon2 B3: prefers-reduced-data): unknown, as Chrome
-/// 158, Firefox 161 and Safari 27.2 treat it - none ships it (Chromium
-/// runtime_enabled_features.json5 PrefersReducedData "experimental"; Gecko
-/// has no implementation; WebKit/standards-positions#219 open, "concerns:
-/// privacy"; wpt.fyi css/mediaqueries/prefers-reduced-data.html 13/17 in all
-/// three). The code's switch is `prefers_reduced_data_known`.
-const expect_prefers_reduced_data_known = false;
 
 test "scripting (section 9.1)" {
     try expectT("(scripting: enabled)");

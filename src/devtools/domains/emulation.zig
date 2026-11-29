@@ -238,6 +238,9 @@ pub fn setEmulatedMedia(session: *PageSession, params: E.setEmulatedMedia.Params
         } else if (std.mem.eql(u8, feature.name, "dynamic-range")) {
             media.dynamic_range = if (std.mem.eql(u8, value, "standard")) .standard else if (std.mem.eql(u8, value, "high")) .high else null;
         } else if (std.mem.eql(u8, feature.name, "prefers-reduced-data")) {
+            // Media Queries 5 section 12.6, emulated by the user's ruling
+            // icon2-5 (2026-11-29): the spec's feature, which no browser
+            // ships (Chrome 158 accepts this feature and changes no query).
             media.reduced_data = if (std.mem.eql(u8, value, "reduce")) .reduce else if (std.mem.eql(u8, value, "no-preference")) .no_preference else null;
         }
     }

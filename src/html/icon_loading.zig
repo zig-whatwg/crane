@@ -14,7 +14,7 @@
 //! - Every top-level document loads its explicit icon whatever its URL's
 //!   scheme: file: (all three, measured), blob: (all three), data: (Safari;
 //!   Chrome sends the request) and about:blank (Chrome and Firefox; WebKit
-//!   never loads icons for an about: document - see PENDING USER RULING A5).
+//!   never loads icons for an about: document; the user's ruling icon2-4).
 //!   The default `/favicon.ico` is for HTTP(S) documents only (the spec, and
 //!   Blink Document::IconURLs, WebKit startIconLoading, Gecko addRootIcon).
 //! - Timing: after the document's load event, from a queued task (Blink's
@@ -31,8 +31,8 @@
 //! - CDP: both kinds carry `is_favicon`, which fetch_observer reports as
 //!   type "Other", initiator "other", after Page.loadEventFired (Chrome 158).
 //!
-//! The choices that wait on a user ruling are constants in one block below,
-//! each marked "PENDING USER RULING" (main's ruling icon2-1).
+//! The golden-rule-2 choices are constants in one block below, each with its
+//! ruling (icon2-2, -3, -4) or marked "PENDING USER RULING" (A8).
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -54,31 +54,34 @@ const log = std.log.scoped(.icon_loading);
 const max_parsed_sizes = 16;
 
 // ---------------------------------------------------------------------------
-// PENDING USER RULING (lane icon2; main's ruling icon2-1: implemented as the
-// lane recommends until the user rules). Each choice is decided here, once;
+// The golden-rule-2 choices, each decided here, once, with its ruling (lane
+// icon2; the user's rulings relayed by main, 2026-11-29). The one still
+// marked PENDING USER RULING waits on the user (main's ruling icon2-1:
+// implemented as the lane recommends until then).
 // tests/html/icon1_icon_fetch_test.zig states the same expectations at its top.
 // ---------------------------------------------------------------------------
 
-/// PENDING USER RULING (icon2 A1+A2): the icon fetches' resource timing. All
-/// three browsers give the default `/favicon.ico` a PerformanceResourceTiming
+/// The user's ruling icon2-2: the icon fetches' resource timing - an entry
+/// for the default `/favicon.ico`, and initiatorType "other" for every icon
+/// fetch, default and explicit. All three browsers give the default `/favicon.ico` a PerformanceResourceTiming
 /// entry; the spec gives it none (its request sets no initiator type, and
 /// Fetch's "fetch response handover" marks resource timing only for a
 /// non-null one). Chrome and Firefox report "other" for it and for an
 /// explicit icon; Safari "icon" for both (WebKit IconLoader::startLoading,
 /// cachedResourceRequestInitiatorTypes().icon); the spec "link" for an
 /// explicit icon (HTML "default fetch and process the linked resource" step
-/// 5). Null: no entry.
+/// 5): a stated deviation from both, by the ruling. Null would be no entry.
 const default_favicon_initiator_type: ?fetch.internal.request.InitiatorType = .other;
 const link_icon_initiator_type: fetch.internal.request.InitiatorType = .other;
 
-/// PENDING USER RULING (icon2 A3): a default `/favicon.ico` that CSP blocks
-/// reports its violation (securitypolicyviolation and the policy's report),
+/// The user's ruling icon2-3: a default `/favicon.ico` that CSP blocks fires
+/// securitypolicyviolation AND sends the policy's report,
 /// as Firefox and Safari do and the spec's fetch does (its client is the
 /// Document). False: checked silently and never fetched, as Chrome
 /// (Document::DefaultFaviconAllowedByCSP, kSuppressReporting, crbug.com/820846).
 const default_favicon_csp_reports = true;
 
-/// PENDING USER RULING (icon2 A5): a top-level about:blank document loads its
+/// The user's ruling icon2-4: a top-level about:blank document loads its
 /// explicit icon (Chrome and Firefox, measured). False: never, as WebKit
 /// (DocumentLoader::startIconLoading returns for an about: URL).
 const about_blank_loads_icons = true;
@@ -819,7 +822,7 @@ fn startCandidateFetch(load: *IconLoad, cand: *const Candidate) !?*AsyncFetch {
     if (cand.integrity.len != 0) try request.setIntegrityMetadata(cand.integrity);
     if (cand.nonce.len != 0) try request.setCryptographicNonceMetadata(cand.nonce);
 
-    // Resource timing: PENDING USER RULING icon2 A1+A2 (above).
+    // Resource timing: the user's ruling icon2-2 (above).
     request.initiator_type = if (cand.is_default_favicon) default_favicon_initiator_type else link_icon_initiator_type;
 
     if (globalOf(load.realm)) |global| {
@@ -829,8 +832,9 @@ fn startCandidateFetch(load: *IconLoad, cand: *const Candidate) !?*AsyncFetch {
     }
 
     if (cand.is_default_favicon and !default_favicon_csp_reports) {
-        // PENDING USER RULING icon2 A3 (above), Chrome's way: CSP checked
-        // silently, and a blocked default icon never fetched.
+        // Chrome's way, which the user's ruling icon2-3 (above) did not
+        // take: CSP checked silently, and a blocked default icon never
+        // fetched.
         request.csp_violation_reporter = null;
         if (fetch.algorithms.csp_check.shouldRequestBeBlocked(request)) {
             return null;
