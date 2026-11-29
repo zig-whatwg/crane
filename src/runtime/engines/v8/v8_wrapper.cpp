@@ -10164,6 +10164,20 @@ bool v8_Array_Set(Global<Array>* arr, Global<Context>* context, uint32_t index, 
     return result.FromMaybe(false);
 }
 
+/// array.length = length - ArraySetLength in one step, the elements past it
+/// deleted - with no handle made for the caller: a list the adapter keeps in
+/// an Array (observable_array.zig's backing list) shrinks with this. False if
+/// it could not be written.
+bool v8_Array_SetLength(Global<Array>* arr, Global<Context>* context, uint32_t length) {
+    Isolate* isolate = Isolate::GetCurrent();
+    NativeStepScope native_step(isolate);  // not a script call: no kAuto checkpoint (NativeStepScope)
+    HandleScope handle_scope(isolate);
+    Local<Context> local_context = context->Get(isolate);
+    Local<Array> local_arr = arr->Get(isolate);
+    Local<String> key = String::NewFromUtf8Literal(isolate, "length", NewStringType::kInternalized);
+    return local_arr->Set(local_context, key, Integer::NewFromUnsigned(isolate, length)).FromMaybe(false);
+}
+
 /// Object.freeze(object): SetIntegrityLevel(kFrozen). False if it could not be
 /// frozen - a proxy trap can refuse, and can throw.
 bool v8_Object_Freeze(Global<Object>* object, Global<Context>* context) {
@@ -11820,6 +11834,21 @@ void v8_FunctionCallbackInfo_SetReturnValueGlobal(const FunctionCallbackInfo<Val
     // the return slot: no HandleScope and no Local copy (perf3 phase 1b; a
     // scope and a copy per wrapper or handle result before).
     info->GetReturnValue().Set(*global);
+}
+
+/// The call's result is `array[index]`, read in the call's current context,
+/// with no handle made for it: a trap that answers an element of a list the
+/// adapter keeps in an Array (observable_array.zig's get trap). Undefined
+/// when the element cannot be read.
+void v8_FunctionCallbackInfo_SetReturnValueArrayElement(const FunctionCallbackInfo<Value>* info, Global<Array>* arr, uint32_t index) {
+    Isolate* isolate = info->GetIsolate();
+    HandleScope handle_scope(isolate);
+    Local<Value> value;
+    if (!arr || arr->IsEmpty() || !arr->Get(isolate)->Get(isolate->GetCurrentContext(), index).ToLocal(&value)) {
+        info->GetReturnValue().SetUndefined();
+        return;
+    }
+    info->GetReturnValue().Set(value);
 }
 
 void v8_Function_Dispose(Global<Function>* fn) {

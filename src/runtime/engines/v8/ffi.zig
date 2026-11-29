@@ -190,6 +190,10 @@ pub const FunctionCallbackInfo = opaque {
     /// Use this for values from v8_String_NewFromUtf8, v8_Number_New, etc. which return Global handles.
     pub extern fn v8_FunctionCallbackInfo_SetReturnValueGlobal(self: *const FunctionCallbackInfo, global_ptr: ?*anyopaque) void;
 
+    /// Set the return value to `arr[index]`, read in the current context,
+    /// making no handle; undefined when it cannot be read.
+    pub extern fn v8_FunctionCallbackInfo_SetReturnValueArrayElement(self: *const FunctionCallbackInfo, arr: *Array, index: u32) void;
+
     /// Get data associated with the function template
     pub extern fn v8_FunctionCallbackInfo_Data(self: *const FunctionCallbackInfo) *Value;
 
@@ -1865,6 +1869,9 @@ pub extern fn v8_Array_Get(context: *Context, arr: *Array, index: u32) ?*Value;
 /// CreateDataProperty(arr, index, value) - defines the element, never a [[Set]]
 /// (no Array.prototype setter runs): for arrays the engine builds.
 pub extern fn v8_Array_Set(arr: *Array, context: *Context, index: u32, value: *Value) bool;
+/// arr.length = length (ArraySetLength: the elements past it deleted), making
+/// no handle. False if it could not be written.
+pub extern fn v8_Array_SetLength(arr: *Array, context: *Context, length: u32) bool;
 /// Object.freeze(object). False if it could not be frozen.
 pub extern fn v8_Object_Freeze(object: *Object, context: *Context) bool;
 pub extern fn v8_Array_Dispose(arr: *Array) void;
