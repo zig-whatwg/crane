@@ -442,3 +442,37 @@ test "netnav2: Fetch.continueRequest's postData sends its own Content-Length, on
     const headers = cdp.at(extra.value, "params.headers").?.object;
     try testing.expectEqualStrings("11", headerInJson(headers, "content-length") orelse return error.MissingContentLength);
 }
+
+test "netnav2: a dedicated worker's fetch under the tab's Accept-Language override sends the default Accept-Language, with the user agent copy (Chrome)" {
+    // Probe, lane netnav2 2026-11-28 (tmp/netnav2/probe/cdp_nested.mjs,
+    // Chrome 157.0.8103.51 headless): with Emulation.setUserAgentOverride
+    // NestedUA/1.0 + fr-FR on the page, the worker's fetch('/from-outer-worker')
+    // sent NestedUA/1.0 and `Accept-Language: en-US,en;q=0.9`.
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var page = try Page.open(gpa.allocator());
+    defer page.close();
+    try page.ok("Emulation.setUserAgentOverride", "{\"userAgent\":\"LangUA/1.0\",\"acceptLanguage\":\"fr-FR\"}");
+    const page_fetch = try page.evaluate("fetch('/from-page').then(r => r.text())");
+    gpa.allocator().free(page_fetch);
+    const r = try page.evaluate(
+        \\new Promise((resolve) => {
+        \\  const w = new Worker('/outer-worker.js');
+        \\  const poll = () => fetch('/page.html').then(() => resolve('started'));
+        \\  setTimeout(poll, 200);
+        \\})
+    );
+    gpa.allocator().free(r);
+    var waited: usize = 0;
+    while (page.site.findRecord("GET /from-outer-worker ") == null and waited < 5_000) : (waited += 50) {
+        const tick = try page.evaluate("new Promise(r => setTimeout(() => r('t'), 50))");
+        gpa.allocator().free(tick);
+    }
+    // The page's own request carries the override.
+    const from_page = page.site.findRecord("GET /from-page ") orelse return error.MissingPageFetch;
+    try testing.expect(std.mem.indexOf(u8, from_page, "lang=fr-FR ") != null);
+    // The worker's: the user agent copy, the default languages.
+    const from_worker = page.site.findRecord("GET /from-outer-worker ") orelse return error.MissingWorkerFetch;
+    try testing.expect(std.mem.indexOf(u8, from_worker, "ua=LangUA/1.0 ") != null);
+    try testing.expect(std.mem.indexOf(u8, from_worker, "lang=fr-FR ") == null);
+}
