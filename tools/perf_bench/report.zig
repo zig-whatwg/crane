@@ -3494,3 +3494,26 @@ test "Ladybird joins the headline, round tables, history, memory per element and
     try testing.expect(std.mem.indexOf(u8, out.index_html, "In the engines that render - Ladybird - a node in the document also gets a layout object") != null);
     try testing.expect(out.card_png.len > 100);
 }
+
+test "headline: every browser's figures run over the one workload set every browser ran" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Chrome ran dom.a and dom.b; Ladybird only dom.a. Over its own set Crane/Chrome
+    // would be sqrt(1*4)=2; over the common set (dom.a) it is 1.
+    const m = try build(a, &.{
+        try timed(a, 0, .crane, "c0", "dom.a", 0, 10, 50),
+        try timed(a, 0, .crane, "c0", "dom.b", 0, 40, 50),
+        try timed(a, 0, .chrome, "1", "dom.a", 0, 10, 50),
+        try timed(a, 0, .chrome, "1", "dom.b", 0, 10, 50),
+        try timed(a, 0, .ladybird, "2026.47.8", "dom.a", 0, 20, 100),
+    });
+    const set = try commonWorkloads(a, &m, 0);
+    try testing.expectEqual(@as(usize, 1), set.len);
+    const v = try compareOver(a, &m, 0, .crane, .chrome, set);
+    try testing.expectEqual(@as(usize, 1), v.time_n);
+    try testing.expectApproxEqAbs(@as(f64, 1.0), v.time_ratio.?, 1e-9);
+    const out = try render(a, &m, .{});
+    try testing.expect(std.mem.indexOf(u8, out.index_html, "the 1 workloads every browser ran") != null);
+    try testing.expect(std.mem.indexOf(u8, out.index_html, "Crane is the release build, ReleaseSafe") != null);
+}
