@@ -27,7 +27,12 @@
 //!   log;
 //! - one directory per perf_bench window out (`WINDOW`, `window.log`,
 //!   `cost-tip-vs-base.txt`);
-//! - `rulings.txt`: `<ruling id>\t<kind>\t<key>` per ruled finding. An id
+//! - `rulings.txt`: `<ruling id>\t<kind>\t<key>` per ruled finding - kinds
+//!   wpt-loss (a file path, or `<test id> :: <subtest>`), bug-gate (a CRASH
+//!   path, a NEW difference's `<test>\t<subtest>`, or `*`), cost (`<workload>
+//!   <measure>`, or `*`), cost-waived (`*`, or `only`), ab-waived (`*`),
+//!   exemption, build-difference, handle-baseline, handle-unsettled and
+//!   worklist-removal (the list entry's key). An id
 //!   counts only when tmp/plans/held-files.md has a line from main (` main:`)
 //!   or a `USER RULING` line carrying `[ruling <id>]`: a lane cannot rule on
 //!   its own findings.
@@ -988,7 +993,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal" };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal" };
 
 pub const Ruling = struct { id: []const u8, kind: RulingKind, key: []const u8, line_no: usize, used: bool = false };
 
@@ -1274,7 +1279,7 @@ pub const Context = struct {
             const class = classifyPath(p, &lane_e, &c.lane_at_tip);
             if (!classAllowed(class, reach)) return .{ .problem = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip in {s} ({s})", .{ tree[0..10], p, switch (class) {
                 .testfile => "a test file: it needs its own run",
-                .lane => "the lane's own change",
+                .lane => "a file the lane changes, changed again after the evidence - by the lane, or by a merge of main that overlaps it",
                 else => unreachable,
             } }), .how = "" };
             switch (class) {
@@ -1472,7 +1477,8 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                 } else try report.refused("WPT verify not STABLE: {s}:{d}: {s}", .{ run.file, v.line_no, v.line });
             } else try report.missing("WPT --repeat=10 --verify: the A/B changed files, and {s} has no `-- verify END ...: STABLE` line", .{run.file});
         } else try report.note("WPT verify: the A/B changed no file (Crane tests the lane added are checked by hand)", .{});
-    } else try report.missing("A/B: {s}", .{ab_nearest orelse "no wpt_ab output in the evidence directory"});
+    } else if (!try ruled(ev.rulings, held, .@"ab-waived", "*", &report))
+        try report.missing("A/B: {s}", .{ab_nearest orelse "no wpt_ab output in the evidence directory (a branch that changes nothing a runner runs needs an `ab-waived *` ruling)"});
 
     // 3. The cost pair, when a hot path changed.
     var hot_hit: ?[]const u8 = null;
@@ -2180,9 +2186,9 @@ test "the check: a subtest loss without a ruling, an unknown ruling id, a lane c
     // The lane changed src/dom/a.zig again after the evidence was taken.
     try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "src/dom/a.zig\x00");
     const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
-    try testing.expect(reportHas(&r3, "MISSING release console smoke on macos", "src/dom/a.zig (the lane's own change)"));
-    try testing.expect(reportHas(&r3, "MISSING A/B", "the lane's own change"));
-    try testing.expect(reportHas(&r3, "MISSING zig build test on macos", "the lane's own change"));
+    try testing.expect(reportHas(&r3, "MISSING release console smoke on macos", "src/dom/a.zig (a file the lane changes"));
+    try testing.expect(reportHas(&r3, "MISSING A/B", "a file the lane changes"));
+    try testing.expect(reportHas(&r3, "MISSING zig build test on macos", "a file the lane changes"));
 }
 
 test "the check: a test file changed after the gates leaves product evidence standing, not native" {
@@ -2215,6 +2221,11 @@ test "the check: no cost pair for a hot-path change, an exemption added without 
     try testing.expect(reportHas(&report, "MISSING A/B", "no wpt_ab output"));
     // smoke + 6 native + 4 verify + A/B + cost + exemption
     try testing.expectEqual(@as(u32, 14), report.problems);
+    // An A/B main waived.
+    const waived = try readEvidence(ar, &[_]EvidenceFile{.{ .path = "rulings.txt", .text = "lane1-2\tab-waived\t*\n" }});
+    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, waived, held_text ++ "- 3:01 PM ET main: [ruling lane1-2] no runner change: no A/B\n", "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r3, "OK ruling lane1-2 (ab-waived *)", "no runner change"));
+    try testing.expect(!reportHas(&r3, "MISSING A/B", ""));
     // No hot path touched: no cost needed.
     const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/never/**\twhy\n");
     try testing.expect(reportHas(&r2, "NOTE cost: not required", ""));
