@@ -3775,6 +3775,29 @@ pub fn isRenderedForFocus(element: *runtime.Instance) Error!bool {
     return renderedInFlatTree(element, true, true);
 }
 
+/// Whether `element` generates a principal box, as far as computed style
+/// says: connected, in the flat tree of a document with a browsing
+/// context, not display: none (nor any flat-tree ancestor), not display:
+/// contents itself, and not in skipped contents - Blink's "has a
+/// LayoutObject" (dom.containing_block reads it; lane io2). An element
+/// whose style cannot be resolved has none.
+pub fn generatesPrincipalBox(element: *runtime.Instance) bool {
+    return renderedInFlatTree(element, false, false) catch false;
+}
+
+/// `element`'s parent in the flat tree, when it is an element: its assigned
+/// slot, its parent element, or the host of the shadow root it is a child
+/// of. Null at the document, for an unassigned light child of a shadow
+/// host, and outside a tree (dom.containing_block; lane io2).
+pub fn flatTreeParentElement(element: *runtime.Instance) ?*runtime.Instance {
+    const node = instance_bridge.getNodeBase(element) orelse return null;
+    var slotted = false;
+    return switch (flatParent(node, &slotted)) {
+        .element => |parent| instanceOf(parent),
+        .root, .none => null,
+    };
+}
+
 fn renderedInFlatTree(element: *runtime.Instance, comptime accepts_contents: bool, comptime check_interactivity: bool) Error!bool {
     const node = instance_bridge.getNodeBase(element) orelse return false;
     if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return false;

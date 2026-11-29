@@ -709,6 +709,13 @@ INCLUDE = [
     ('intersection-observer/callback-cross-realm-report-exception.html', 'IntersectionObserver cross-realm exception reporting (no geometry)'),
     ('intersection-observer/thresholds-frozen-array.html', 'IntersectionObserver.thresholds FrozenArray (no geometry)'),
     ('intersection-observer/root-margin-scroll-margin-units.html', 'IntersectionObserver rootMargin/scrollMargin unit serialization (no geometry)'),
+    # Lane smalls2 io2 (2026-11-28, main's approval 12:10 AM ET 11-29): run the
+    # update intersection observations steps 5-6 (another document; outside the
+    # root's containing block chain, read from computed style) are geometry-free
+    # since smalls2; all three browsers ship IntersectionObserver. Tip 10/10
+    # STABLE, base 0/10 (server1, repeat series, pair smalls2-io).
+    ('intersection-observer/explicit-root-different-document.html', 'IntersectionObserver step 5: a target in another document is not intersecting (no geometry since smalls2)'),
+    ('intersection-observer/not-in-containing-block-chain.html', 'IntersectionObserver step 6: a target outside the root\'s containing block chain is not intersecting (no geometry since smalls2)'),
     # Codex row 131's candidates (2026-11-01): files its CSS property-family work
     # changed outside the parsing directories, screened against the scope line
     # (merged or ratified spec, shipped by at least one browser, not tentative, no
