@@ -95,6 +95,8 @@ fn restoreWindow(ctx: *Context, window_id: i64) !void {
 fn listPages(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Response) anyerror!void {
     _ = .{ ctx, args, page };
     response.include_pages = true;
+    // src/tools/pages.ts: response.setListThirdPartyDeveloperTools().
+    response.list_third_party_tools = true;
 }
 
 fn selectPage(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Response) anyerror!void {
@@ -104,6 +106,8 @@ fn selectPage(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *
     try emulateFocus(ctx, target);
     ctx.session.select(target);
     response.include_pages = true;
+    // src/tools/pages.ts: response.setListThirdPartyDeveloperTools().
+    response.list_third_party_tools = true;
     response.page = target;
     if (registry.boolArg(args, "bringToFront") orelse false) try command(ctx, target, "Page.bringToFront", "{}");
 }
@@ -123,6 +127,8 @@ fn closePage(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *R
         target.closed = true;
     }
     response.include_pages = true;
+    // src/tools/pages.ts: response.setListThirdPartyDeveloperTools().
+    response.list_third_party_tools = true;
 }
 
 fn newPage(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Response) anyerror!void {
@@ -205,6 +211,8 @@ fn newPage(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Res
         return err;
     };
     response.include_pages = true;
+    // src/tools/pages.ts: response.setListThirdPartyDeveloperTools().
+    response.list_third_party_tools = true;
 }
 
 /// handle_dialog: Dialog.accept(promptText) / dismiss() - awaited; an
@@ -321,6 +329,8 @@ fn navigatePage(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response:
         target.clearDialog(ctx.session.allocator);
     }
     response.include_pages = true;
+    // src/tools/pages.ts: response.setListThirdPartyDeveloperTools().
+    response.list_third_party_tools = true;
 }
 
 /// timeoutSchema: 0 or less means the default (null).

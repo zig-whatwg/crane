@@ -2933,6 +2933,81 @@
       ]
     },
     {
+      "name": "flags: --categoryEmulation=false and --no-category-memory",
+      "about": "Lane mcpflags1: a default-on category turned off (src/config/category-options.ts; src/ToolHandler.ts getDisabledReason): its tools leave tools/list and a call to one is InvalidParams \"Tool <name> disabled\"; the yargs =false and --no- forms on both servers.",
+      "flags": [
+        "--categoryEmulation=false",
+        "--no-category-memory"
+      ],
+      "calls": [
+        {
+          "list_tools": [
+            "emulate",
+            "resize_page",
+            "take_heapsnapshot",
+            "click",
+            "list_pages",
+            "take_snapshot"
+          ]
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "colorScheme": "dark"
+          }
+        },
+        {
+          "tool": "resize_page",
+          "args": {
+            "pageId": 1,
+            "width": 300,
+            "height": 200
+          }
+        },
+        {
+          "tool": "take_heapsnapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "/tmp/x.heapsnapshot"
+          }
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "name": "flags: --slim --no-category-debugging",
+      "about": "Lane mcpflags1: the slim tools are filtered by their own categories after the mode check (getDisabledReason): evaluate and screenshot (debugging) go, navigate stays.",
+      "slim": true,
+      "flags": [
+        "--no-category-debugging"
+      ],
+      "calls": [
+        {
+          "list_tools": [
+            "navigate",
+            "evaluate",
+            "screenshot"
+          ]
+        },
+        {
+          "tool": "evaluate",
+          "args": {
+            "script": "1"
+          }
+        },
+        {
+          "tool": "navigate",
+          "args": {
+            "url": "{fixture}/title.html"
+          }
+        }
+      ]
+    },
+    {
       "name": "memory: analysis of a heap snapshot Chrome took of a page",
       "about": "Audit M6: the --memoryDebugging analysis tools on a full-size heap (Chrome's own snapshot of a fixture page, before and after 2,000 more objects, copied to Crane's side), not only the hand-made fixtures.",
       "memory_debugging": true,
@@ -3228,6 +3303,16 @@
       "case": "input: covered, disabled, pointer-events none, read-only, far below",
       "call": 9,
       "reason": "Where the clicks land and at what coordinates: Chrome clicks the centre of each element's box - the overlay covers the covered button's centre, so the overlay gets the pointer events and the click, and the far button is scrolled into view first (scrollY 992) - while Crane's element input targets the element itself, with clientX/Y 0 and nothing scrolled (the user's ruling 2026-11-23, option 2; main's ruling (c), 2026-11-27). Geometry is approx-layout's (0.2)."
+    },
+    {
+      "case": "third-party tools: discovery, list, execute",
+      "call": 7,
+      "reason": "params \"{\" is not JSON: the reference answers with V8 JSON.parse's SyntaxError text (\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\"), Crane's Zig parser with \"Invalid JSON\". Known and queued: V8 JsonParser's messages reproduced in Zig (src/json/json-parser.cc, message-template.h, BSD-3) are queue item 37 mcp-followups (main, 3:31 PM ET 2026-11-28); the entry comes off when it lands."
+    },
+    {
+      "case": "flags: --maxNavigationSaved=2 and --redactNetworkHeaders",
+      "call": 3,
+      "reason": "The redaction is equal (sec-fetch-* and content-length read <redacted> on both servers); the navigation request's headers differ. Accept: Crane sends Fetch's document Accept, text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, as Firefox (mozilla-firefox/firefox 0a8b275f07ab netwerk/protocol/http/nsHttpHandler.cpp DocumentAcceptHeader, images off by default) and Safari (WebKit/WebKit 862e1827a0d4 Source/WebCore/loader/cache/CachedResourceRequest.cpp acceptHeaderValueFromType MainResource; probe, Safari 27.2 on chat.local 2026-11-28) do; Chrome alone adds image/jxl,avif,webp,apng and signed-exchange (main's ruling, 4:03 PM ET 2026-11-28). Sec-Fetch-User: Chrome sends it on a browser-UI navigation and Crane does not - a known gap, queue item 46 secfetchuser1 (HTML: a browser-UI navigation's source snapshot params have transient activation, so the request's user-activation is set; Crane's navigate leaves it false with no source document); this part comes off when it lands. And as in \"network: list, filter, details\" call 5: Chrome's UA client hints and user-agent (Crane/0.1, ruling 2026-11-21) and Blink's header order."
     }
   ]
 }

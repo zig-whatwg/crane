@@ -74,7 +74,60 @@ pub const ListOptions = struct {
     /// `--maxNavigationSaved` (default 3): named in the two
     /// includePreserved* descriptions.
     max_navigation_saved: u32 = 3,
+    /// The default-on categories (`--no-category-<name>`).
+    categories: Categories = .{},
 };
+
+/// chrome-devtools-mcp v1.13.0's default-on tool categories
+/// (src/config/category-options.ts: every ToolCategory without
+/// offByDefault), each a `--category<Name>` flag whose default is true;
+/// `--no-category-<name>` disables the tools whose definition's
+/// `annotations.category` names it. The off-by-default categories are flags
+/// of their own (category_network_mocks, category_experimental_third_party),
+/// or tools Crane does not have (extensions, pwa, webauthn, webmcp).
+pub const Categories = struct {
+    input: bool = true,
+    navigation: bool = true,
+    emulation: bool = true,
+    performance: bool = true,
+    network: bool = true,
+    debugging: bool = true,
+    memory: bool = true,
+
+    /// Whether the tools of `category` (an `annotations.category` value)
+    /// are on: a category this set does not name is decided elsewhere.
+    pub fn allows(self: Categories, category: []const u8) bool {
+        inline for (@typeInfo(Categories).@"struct".field_names) |name| {
+            if (std.mem.eql(u8, category, name)) return @field(self, name);
+        }
+        return true;
+    }
+
+    pub fn all(self: Categories) bool {
+        inline for (@typeInfo(Categories).@"struct".field_names) |name| {
+            if (!@field(self, name)) return false;
+        }
+        return true;
+    }
+};
+
+/// `tool`'s `annotations.category`, read from the copied definition it
+/// lists (schemas/tools.json, or slim.json for a slim tool): the
+/// definition is the one place it is written. Null when it has none.
+pub fn categoryOf(tool: Tool) ?[]const u8 {
+    const source = if (tool.slim) @embedFile("schemas/slim.json") else @embedFile("schemas/tools.json");
+    var buffer: [128]u8 = undefined;
+    const needle = std.fmt.bufPrint(&buffer, "\"name\": \"{s}\"", .{tool.name}) catch return null;
+    const at = std.mem.indexOf(u8, source, needle) orelse return null;
+    // The definition ends where the next one's name starts.
+    const end = std.mem.indexOfPos(u8, source, at + needle.len, "\"name\": \"") orelse source.len;
+    const definition = source[at..end];
+    const annotations = std.mem.indexOf(u8, definition, "\"annotations\": {") orelse return null;
+    const key = "\"category\": \"";
+    const start = (std.mem.indexOfPos(u8, definition, annotations, key) orelse return null) + key.len;
+    const stop = std.mem.indexOfScalarPos(u8, definition, start, '"') orelse return null;
+    return definition[start..stop];
+}
 
 /// Whether `tool` is offered under `flags`: ToolHandler's enabled check -
 /// the tool's category on and its conditions met (chrome-devtools-mcp
@@ -82,8 +135,13 @@ pub const ListOptions = struct {
 /// absent from tools/list, and a call to it is "Tool <name> disabled".
 pub fn offered(tool: Tool, flags: ListOptions) bool {
     if (tool.javascript_evaluation and !flags.javascript_evaluation) return false;
-    if (flags.slim) return tool.slim;
-    if (tool.slim) return false;
+    if (flags.slim != tool.slim) return false;
+    // getDisabledReason: the category's flag, after the mode check (a
+    // category this flag set does not name is one of the flags below).
+    if (!flags.categories.all()) {
+        if (categoryOf(tool)) |category| if (!flags.categories.allows(category)) return false;
+    }
+    if (flags.slim) return true;
     if (tool.memory_debugging and !flags.memory_debugging) return false;
     if (tool.category_network_mocks and !flags.category_network_mocks) return false;
     if (tool.category_experimental_third_party and !flags.category_experimental_third_party) return false;
@@ -326,6 +384,30 @@ test {
     _ = @import("heap_regex.zig");
 }
 
+test "categoryOf: every tool's category is its copied definition's annotations.category" {
+    for ([_][]const u8{ @embedFile("schemas/tools.json"), @embedFile("schemas/slim.json") }) |source| {
+        const parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, source, .{});
+        defer parsed.deinit();
+        for (parsed.value.object.get("tools").?.array.items) |definition| {
+            const tool = find(definition.object.get("name").?.string) orelse continue;
+            const want = definition.object.get("annotations").?.object.get("category").?.string;
+            try std.testing.expectEqualStrings(want, categoryOf(tool).?);
+        }
+    }
+}
+
+test "a default-on category turned off disables its tools, slim ones included" {
+    const off: Categories = .{ .emulation = false };
+    try std.testing.expect(disabledWith(.{ .categories = off }, "emulate"));
+    try std.testing.expect(disabledWith(.{ .categories = off }, "resize_page"));
+    try std.testing.expect(!disabledWith(.{ .categories = off }, "click"));
+    try std.testing.expect(disabledWith(.{ .slim = true, .categories = .{ .debugging = false } }, "evaluate"));
+    try std.testing.expect(!disabledWith(.{ .slim = true, .categories = .{ .debugging = false } }, "navigate"));
+    try std.testing.expect(disabledWith(.{ .memory_debugging = true, .categories = .{ .memory = false } }, "get_heapsnapshot_summary"));
+    try std.testing.expect(disabledWith(.{ .categories = .{ .memory = false } }, "take_heapsnapshot"));
+    try std.testing.expect(Categories.allows(.{}, "networkMocks"));
+}
+
 test "disabled: a copied tool off by default, not one offered by default or unknown" {
     try std.testing.expect(disabledWith(.{}, "mock_network"));
     try std.testing.expect(disabledWith(.{}, "install_extension"));
@@ -397,6 +479,7 @@ pub fn call(context: *anyopaque, arena: Allocator, name: []const u8, arguments: 
         try logpoints.initUniverse(session, resolved);
         try logpoint_tools.syncSourceMaps(&ctx, resolved);
         if (tool.set_page) response.page = resolved;
+        response.routed_page = resolved;
         if (tool.blocked_by_dialog) if (resolved.dialog) |d| {
             response.error_message = try std.fmt.allocPrint(arena, "A dialog is open ({s}: {s}).", .{ d.type, d.message });
             return try response.finish(session);
@@ -412,6 +495,21 @@ pub fn call(context: *anyopaque, arena: Allocator, name: []const u8, arguments: 
     };
     if (page) |resolved| if (!resolved.closed) {
         logpoint_tools.syncSourceMaps(&ctx, resolved) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+    };
+    // McpResponse.handle's #handleThirdPartyDeveloperTools: the category
+    // on, the tool asked, and the response has a page.
+    if (session.category_experimental_third_party and response.list_third_party_tools) if (response.routed_page) |routed| if (!routed.closed) {
+        response.third_party_tools = third_party_tools.section(&ctx, routed) catch |err| switch (err) {
+            error.ToolFailed => blk: {
+                response.error_message = ctx.failure orelse "Error";
+                break :blk null;
+            },
+            error.OutOfMemory => return error.OutOfMemory,
+            else => blk: {
+                response.error_message = try std.fmt.allocPrint(arena, "{t}", .{err});
+                break :blk null;
+            },
+        };
     };
     try session.initPages();
     return try response.finish(session);

@@ -945,6 +945,13 @@ fn installRunner(c: *Context, repo: []const u8) !void {
     try c.exec(null, &.{ "systemctl", "--user", "daemon-reload" });
     try c.exec(null, &.{ "systemctl", "--user", "enable", "--now", unit });
     try c.exec(null, &.{ "systemctl", "--user", "--no-pager", "status", unit });
+    // A job hook is an always() step, and the runner never cancels one
+    // (actions/runner src/Runner.Worker/StepsRunner.cs re-tests a running
+    // step's condition on a cancel; docs/adrs/1751-runner-job-hooks.md:
+    // hooks "always() execute"), so `gh run cancel` leaves a job waiting
+    // in its hook for a window to end; force-cancel bypasses always()
+    // (main's ruling, 6:19 PM ET 2026-11-28).
+    c.log.line("install-runner: to cancel a job waiting in its hook: gh api -X POST repos/" ++ repo_slug ++ "/actions/runs/<id>/force-cancel", .{});
 }
 
 /// The runner's release tarball into `dir`, checked against its published

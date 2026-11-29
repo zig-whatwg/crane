@@ -9,7 +9,12 @@
 # its whole length, whatever its workflow defines: install-runner writes the
 # runner's job hooks (ACTIONS_RUNNER_HOOK_JOB_STARTED / _COMPLETED in
 # ~/actions-runner/.env, run as `crane_release ci-hook`), read when run.sh
-# starts.
+# starts. A job whose hook waits for a slot while a timed window holds
+# server1 holds no place in the queue (the window's drain does not wait for
+# it) and starts when the window ends. The runner never cancels a hook (an
+# always() step), so `gh run cancel` leaves such a job waiting; to cancel a
+# job waiting in its hook:
+#   gh api -X POST repos/zig-whatwg/crane/actions/runs/<id>/force-cancel
 [Unit]
 Description=Crane GitHub Actions runner (self-hosted, crane-server1)
 After=network-online.target

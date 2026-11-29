@@ -40,6 +40,20 @@ pub const Response = struct {
     detailed_console: ?[]const u8 = null,
     network_list: ?[]const []const u8 = null,
     console_list: ?[]const []const u8 = null,
+    /// McpResponse.setListThirdPartyDeveloperTools: the tool asks for the
+    /// page's third-party developer tools (list_3p_developer_tools, and
+    /// list_pages, select_page, close_page, new_page and navigate_page in
+    /// chrome-devtools-mcp v1.13.0 src/tools/pages.ts at b1e35e3ab).
+    list_third_party_tools: bool = false,
+    /// McpResponse's #page: the page a page-scoped tool was routed to
+    /// (ToolHandler's `response.setPage(page)`, the page-scoped path only).
+    /// `page` above also names the selected page for a browser-wide tool
+    /// that shows the pages; this does not.
+    routed_page: ?*Page = null,
+    /// #handleThirdPartyDeveloperTools's groups, formatted: computed by the
+    /// dispatcher when the category is on, the tool asked and there is a
+    /// routed page (src/McpResponse.ts).
+    third_party_tools: ?[]const []const u8 = null,
 
     pub const WaitResult = struct {
         /// The URL after the action, when the page navigated.
@@ -97,6 +111,10 @@ pub const Response = struct {
         }
         if (self.detailed_network) |text| try out.append(self.arena, text);
         if (self.detailed_console) |text| try out.append(self.arena, text);
+        // McpResponse.format: the third-party developer tools after the
+        // attached request and message (and extensions, which Crane has
+        // none of), before the lists.
+        if (self.third_party_tools) |section| try out.appendSlice(self.arena, section);
         if (self.network_list) |section| try out.appendSlice(self.arena, section);
         if (self.console_list) |section| try out.appendSlice(self.arena, section);
         if (self.error_message) |message| try out.append(self.arena, try std.fmt.allocPrint(self.arena, "Error: {s}", .{message}));

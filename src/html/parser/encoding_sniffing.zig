@@ -410,67 +410,6 @@ pub fn mayStartXmlDeclaration(bytes: []const u8) bool {
     return false;
 }
 
-/// Reverse a `windows-1252`-decoded UTF-8 string back to its original bytes
-/// (0x00..0xFF), using the Encoding Standard's exact windows-1252 bijection.
-/// Returns `null` if any code point is outside the windows-1252 image (e.g.
-/// inserted by a character reference or script), matching the safety guard of
-/// Blink's `Document::SetEncodingData` while preserving 0x80..0x9F losslessly.
-pub fn windows1252Reverse(allocator: std.mem.Allocator, utf8_text: []const u8) !?[]u8 {
-    if (!std.unicode.utf8ValidateSlice(utf8_text)) return null;
-    var out: std.ArrayListUnmanaged(u8) = .empty;
-    errdefer out.deinit(allocator);
-    try out.ensureTotalCapacity(allocator, utf8_text.len);
-    var view = std.unicode.Utf8View.initUnchecked(utf8_text);
-    var iter = view.iterator();
-    while (iter.nextCodepoint()) |cp| {
-        const b = windows1252Byte(cp) orelse {
-            out.deinit(allocator);
-            return null;
-        };
-        try out.append(allocator, b);
-    }
-    return try out.toOwnedSlice(allocator);
-}
-
-fn windows1252Byte(cp: u21) ?u8 {
-    if (cp <= 0x7F or (cp >= 0xA0 and cp <= 0xFF)) return @intCast(cp);
-    return switch (cp) {
-        0x20AC => 0x80,
-        0x0081 => 0x81,
-        0x201A => 0x82,
-        0x0192 => 0x83,
-        0x201E => 0x84,
-        0x2026 => 0x85,
-        0x2020 => 0x86,
-        0x2021 => 0x87,
-        0x02C6 => 0x88,
-        0x2030 => 0x89,
-        0x0160 => 0x8A,
-        0x2039 => 0x8B,
-        0x0152 => 0x8C,
-        0x008D => 0x8D,
-        0x017D => 0x8E,
-        0x008F => 0x8F,
-        0x0090 => 0x90,
-        0x2018 => 0x91,
-        0x2019 => 0x92,
-        0x201C => 0x93,
-        0x201D => 0x94,
-        0x2022 => 0x95,
-        0x2013 => 0x96,
-        0x2014 => 0x97,
-        0x02DC => 0x98,
-        0x2122 => 0x99,
-        0x0161 => 0x9A,
-        0x203A => 0x9B,
-        0x0153 => 0x9C,
-        0x009D => 0x9D,
-        0x017E => 0x9E,
-        0x0178 => 0x9F,
-        else => null,
-    };
-}
-
 /// Decode `input` with `encoding`'s decoder, without BOM sniffing, errors as
 /// U+FFFD. Owned by `allocator`.
 pub fn decodeWith(allocator: std.mem.Allocator, input: []const u8, encoding: Encoding) ![]u8 {

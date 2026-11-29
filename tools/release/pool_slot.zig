@@ -13,7 +13,9 @@
 //! - ~/crane-slotq/<epoch>.<pid>: FIFO tickets. A waiter takes a free slot
 //!   only while fewer live older tickets wait than slots are free.
 //! - ~/crane-pool-closed: a timed window holds the host; no slot is taken
-//!   while it exists, and the window's drain waits for the slots held.
+//!   while it exists, and the window's drain waits for the slots held - and
+//!   for the live tickets, so a waiter holds none while the host is closed
+//!   (`waitStep`).
 //! - ~/crane-waits.log: one line per slot taken and given back.
 //!
 //! A build already inside a slot or a window takes none: a second slot
@@ -273,6 +275,26 @@ pub fn attempt(arena: Allocator, io: Io, host: Host, name: []const u8, ticket: [
     return .{ .wait = try std.fmt.allocPrint(arena, "{d} of {d} build slots busy, {d} waiting ahead", .{ max - free, max, ahead }) };
 }
 
+/// One turn of a waiter's loop. While a timed window holds the host
+/// (~/crane-pool-closed), the waiter holds NO ticket: the keeper's drain
+/// counts every live ticket in ~/crane-slotq as a build about to run and
+/// waits for it, while the ticket's waiter waits for the window, so a
+/// waiter that kept its ticket through a drain deadlocked server1 for 1 h
+/// 53 min (the CI job hook of run 46191589666, 4:18-6:11 PM ET
+/// 2026-11-28). A crane-remote job waits the same way, off the host, until
+/// it is placed. When the host opens, the waiter takes the SAME ticket
+/// name back, `<epoch>.<pid>` from when it first asked: its FIFO place.
+pub fn waitStep(arena: Allocator, io: Io, host: Host, name: []const u8, ticket: []const u8, holder_pid: i64, now_s: i64) !Attempt {
+    const ticket_path = try host.path(arena, &.{ "crane-slotq", ticket });
+    if (try host.closedBy(arena, io)) |by| {
+        Io.Dir.cwd().deleteFile(io, ticket_path) catch {};
+        return .{ .wait = try std.fmt.allocPrint(arena, "the host is closed for a timed window: {s} (holding no place in the queue, so its drain does not wait for this)", .{by}) };
+    }
+    try Io.Dir.cwd().createDirPath(io, try host.path(arena, &.{"crane-slotq"}));
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = ticket_path, .data = "" });
+    return attempt(arena, io, host, name, ticket, holder_pid, now_s);
+}
+
 /// A slot this process holds, or the one it inherited.
 pub const Held = struct {
     /// The slot taken here; null when inherited (nothing to give back).
@@ -325,12 +347,10 @@ pub fn claimAs(arena: Allocator, io: Io, host: Host, env: *const std.process.Env
     const t0 = nowSeconds(io);
     const ticket = try std.fmt.allocPrint(arena, "{d}.{d}", .{ t0, pid });
     const ticket_path = try host.path(arena, &.{ "crane-slotq", ticket });
-    try Io.Dir.cwd().createDirPath(io, try host.path(arena, &.{"crane-slotq"}));
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = ticket_path, .data = "" });
     defer Io.Dir.cwd().deleteFile(io, ticket_path) catch {};
     var said: []const u8 = "";
     while (true) {
-        switch (try attempt(arena, io, host, name, ticket, holder_pid, nowSeconds(io))) {
+        switch (try waitStep(arena, io, host, name, ticket, holder_pid, nowSeconds(io))) {
             .took => |slot| {
                 const t1 = nowSeconds(io);
                 appendWaits(arena, io, host, try std.fmt.allocPrint(arena, "{s} slot mirror={s} slot={d} waited={d}s\n", .{ try stamp(arena, t1), name, slot, t1 - t0 }));
