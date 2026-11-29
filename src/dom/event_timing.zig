@@ -426,9 +426,13 @@ fn dropEntry(entry: *Instance) void {
 
 /// The Window has work for "dispatch pending Event Timing entries": its
 /// Performance joins its Browser's `.event_timings` list, and the Window's
-/// document asks for a rendering opportunity - the update that dispatches
-/// the entries (a user agent renders after input, as Chrome schedules a
-/// main frame).
+/// document asks for an opportunity that dispatches the entries and does
+/// nothing else ([ruling bindfix2-7] option B; update_the_rendering.
+/// requestEventTimingDispatch has Chrome's presentation-feedback path this
+/// stands for): browsers always have frames, Crane renders only on request,
+/// and an input with no visible effect expects no rendering update (Long
+/// Animation Frames §3.2.1 record task end time step 7). Queue 52 (frame
+/// over-request) is related.
 fn noteWork(timeline: *performance_timeline.Timeline) void {
     const state = &timeline.event_timing;
     if (!state.listed) {
@@ -438,7 +442,7 @@ fn noteWork(timeline: *performance_timeline.Timeline) void {
     }
     const global = performance_timeline.globalOf(timeline.owner.ctx) orelse return;
     const document = interfaces.Window.get_document(global) catch return;
-    update_the_rendering.requestFrame(document);
+    update_the_rendering.requestEventTimingDispatch(document);
 }
 
 /// The Timeline ends: off its Browser's list.
