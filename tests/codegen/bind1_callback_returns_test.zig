@@ -2,22 +2,23 @@
 //! either converted by generated code or listed (lane bind1, 2026-11-24).
 //!
 //! WebIDL "invoke a callback function" converts the returned value to the
-//! callback's return type. Codegen generates no invocation yet, so an impl
-//! converts by hand - and nothing said which callbacks those are: the
-//! createParserOptions callback's `SetHTMLUnsafeOptions?` was found only when
-//! its dictionary's union left codegen's table of hand-converted unions.
-//! `callback_returns_converted_by_impl` is that list, at its true size: this
-//! test reads every generated callback (src/webidl/callbacks/, which
-//! `codegen-check` keeps equal to the IDL) and requires the list to be
-//! exactly the ones whose return type is neither `undefined` nor `any`.
-//! Batch B6 generates the invocation and takes entries out; the count below
-//! only goes down.
+//! callback's return type. Before batch B6 codegen generated no invocation,
+//! so an impl converted by hand - and nothing said which callbacks those
+//! were: the createParserOptions callback's `SetHTMLUnsafeOptions?` was found
+//! only when its dictionary's union left codegen's table of hand-converted
+//! unions. `callback_returns_converted_by_impl` is that list, at its true
+//! size: this test reads every generated callback (src/webidl/callbacks/,
+//! which `codegen-check` keeps equal to the IDL), requires each to have its
+//! generated `invoke`, and requires the list to be exactly the ones an impl
+//! still converts whose return type is neither `undefined` nor `any`. B6 took
+//! it to zero; it stays there (the hand-built ARGUMENTS are held at zero by
+//! tools/lint_callback_invocations.zig, lane bindfix2).
 
 const std = @import("std");
 const codegen = @import("codegen");
 const testing = std.testing;
 
-const Entry = struct { []const u8, []const u8, codegen.callback_returns.Conversion };
+const Entry = struct { []const u8, []const u8 };
 const list: []const Entry = &codegen.callback_returns.callback_returns_converted_by_impl;
 
 fn read(path: []const u8) ![]u8 {
@@ -93,7 +94,7 @@ test "the callback returns an impl still converts only shrink" {
     try testing.expectEqual(@as(usize, 0), list.len);
 }
 
-const IfaceEntry = struct { []const u8, []const u8, []const u8, codegen.callback_returns.Conversion };
+const IfaceEntry = struct { []const u8, []const u8, []const u8 };
 const ProseEntry = struct { []const u8, []const u8 };
 const iface_list: []const IfaceEntry = &codegen.callback_returns.callback_interface_returns_converted_by_impl;
 const prose_list: []const ProseEntry = &codegen.callback_returns.prose_dictionary_conversions_by_impl;
