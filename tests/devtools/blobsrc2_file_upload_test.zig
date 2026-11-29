@@ -48,7 +48,8 @@ fn setFile(h: *Harness, path: []const u8) !void {
 /// was sent - "cl=<Content-Length> len=<bytes> sum=<byte sum> head=<first
 /// 24 bytes>"; `/beacon` the same, kept; `/last` the kept answer, taken ("" before
 /// one arrives: sendBeacon's response is one script never sees); `/redirect`
-/// a 307 to `/echo`.
+/// a 307 to `/echo`; `/auth` a 401 Basic challenge, and with an
+/// Authorization header the same as `/echo`.
 const Server = struct {
     allocator: std.mem.Allocator,
     listener: LoopbackListener,
@@ -131,7 +132,12 @@ const Server = struct {
         var body_buffer: [256]u8 = undefined;
         var status: []const u8 = "200 OK";
         var extra: []const u8 = "";
-        const body: []const u8 = if (std.mem.eql(u8, target, "/"))
+        const authorized = headerValue(head, "authorization") != null;
+        const body: []const u8 = if (std.mem.eql(u8, target, "/auth") and !authorized) blk: {
+            status = "401 Unauthorized";
+            extra = "WWW-Authenticate: Basic realm=\"blobsrc2\"\r\n";
+            break :blk "denied";
+        } else if (std.mem.eql(u8, target, "/"))
             "<!doctype html><input type=file id=f>"
         else if (std.mem.eql(u8, target, "/redirect")) blk: {
             status = "307 Temporary Redirect";
@@ -145,7 +151,7 @@ const Server = struct {
             const taken = body_buffer[0..self.last_len];
             self.last_len = 0;
             break :blk taken;
-        } else if (std.mem.eql(u8, target, "/echo") or std.mem.eql(u8, target, "/beacon")) blk: {
+        } else if (std.mem.eql(u8, target, "/echo") or std.mem.eql(u8, target, "/beacon") or std.mem.eql(u8, target, "/auth")) blk: {
             const text = try std.fmt.bufPrint(&body_buffer, "cl={s} len={d} sum={d} head={s}", .{ content_length orelse "none", len, sum, first[0..first_len] });
             if (std.mem.eql(u8, target, "/beacon")) {
                 std.Io.Threaded.mutexLockUncancelable(&self.mutex);
@@ -275,6 +281,23 @@ test "a readable file-backed File uploads its bytes through fetch, XHR, a 307 re
         \\  return 'no beacon arrived';
         \\})()
     ));
+
+    // A 401's replay with credentials (HTTP-network-or-cache fetch step 15.2:
+    // the body safely extracted again from its source - the Blob) sends the
+    // file's bytes again; the credentials come from the remote end
+    // (Fetch.continueWithAuth, Puppeteer's authenticate()).
+    try setFile(&h, try std.fs.path.join(h.arena(), &.{ root, "small.txt" }));
+    _ = try h.call("Fetch.enable", "{\"handleAuthRequests\":true,\"patterns\":[{\"urlPattern\":\"*auth\"}]}");
+    const from = h.seen.items.len;
+    _ = try evaluate(&h, "(() => { window.authAnswer = fetch('/auth', { method: 'POST', body: document.getElementById('f').files[0] }).then(r => r.text()); return 'asked'; })()");
+    const paused = h.seen.items[try h.waitEvent("Fetch.requestPaused", from)].value;
+    const paused_id = paused.object.get("params").?.object.get("requestId").?.string;
+    _ = try h.call("Fetch.continueRequest", try std.fmt.allocPrint(h.arena(), "{{\"requestId\":\"{s}\"}}", .{paused_id}));
+    const auth = h.seen.items[try h.waitEvent("Fetch.authRequired", from)].value;
+    const auth_id = auth.object.get("params").?.object.get("requestId").?.string;
+    _ = try h.call("Fetch.continueWithAuth", try std.fmt.allocPrint(h.arena(), "{{\"requestId\":\"{s}\",\"authChallengeResponse\":{{\"response\":\"ProvideCredentials\",\"username\":\"u\",\"password\":\"p\"}}}}", .{auth_id}));
+    try testing.expectEqualStrings(try expected(&h, small), try evaluate(&h, "window.authAnswer.then(t => t)"));
+    _ = try h.call("Fetch.disable", "{}");
 
     // A multipart body carries the file's bytes as its part.
     try setFile(&h, try std.fs.path.join(h.arena(), &.{ root, "small.txt" }));
