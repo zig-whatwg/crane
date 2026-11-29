@@ -493,8 +493,26 @@ fn readAllBytes(instance: *runtime.Instance, as: ReadAs) anyerror!runtime.JSValu
     // two chunks, where reading the whole file in one task held it for the
     // length of the file (lane blobsrc2, finding 3b). In-memory bytes are
     // all there: one task, as before.
-    if (!task.blob_data.isMemoryOnly()) {
-        if (dom.blob_bytes.ChunkedRead.start(instance.ctx, task.blob_data, dom.blob_bytes.read_all_chunk, dom.blob_bytes.readModeFor(.blob_read), task.chunkedClient()) catch null) |read| {
+    if (!task.blob_data.isMemoryOnly()) chunked: {
+        const mode = dom.blob_bytes.readModeFor(.blob_read);
+        // Read with its snapshot, the blob's bytes are its size: they go
+        // straight into a buffer of that size (ChunkedRead.startInto), as
+        // FileReader's do - no chunk copied, no buffer grown. A buffer that
+        // cannot be had is the whole read's: one task, as before.
+        if (mode == .snapshot) {
+            const size = std.math.cast(usize, task.blob_data.size()) orelse break :chunked;
+            const into = task.allocator.alloc(u8, size) catch break :chunked;
+            if (dom.blob_bytes.ChunkedRead.startInto(instance.ctx, task.blob_data, dom.blob_bytes.read_all_chunk, task.chunkedClient(), into) catch null) |read| {
+                task.chunked = read;
+                task.into = into;
+                task.reading_into = true;
+                read.next();
+                return promise.take();
+            }
+            task.allocator.free(into);
+            break :chunked;
+        }
+        if (dom.blob_bytes.ChunkedRead.start(instance.ctx, task.blob_data, dom.blob_bytes.read_all_chunk, mode, task.chunkedClient()) catch null) |read| {
             task.chunked = read;
             read.next();
             return promise.take();
@@ -521,6 +539,12 @@ const ReadTask = struct {
     /// ("read all bytes" - Streams "read-loop" appends each chunk). Owned.
     chunked: ?*dom.blob_bytes.ChunkedRead = null,
     bytes: std.ArrayListUnmanaged(u8) = .empty,
+    /// A read with the snapshot: the buffer of the blob's size its chunks
+    /// are read straight into (ChunkedRead.startInto), and how much of it
+    /// they filled. Owned.
+    into: []u8 = &.{},
+    reading_into: bool = false,
+    got: usize = 0,
 
     fn chunkedClient(self: *ReadTask) dom.blob_bytes.ChunkedRead.Client {
         return .{ .context = self, .chunk = onChunk, .end = onEnd, .failed = onFailed, .dropped = onDropped };
@@ -529,7 +553,10 @@ const ReadTask = struct {
     /// Streams "read-loop": a chunk's bytes appended, then the next read.
     fn onChunk(context: *anyopaque, chunk: []const u8) void {
         const self: *ReadTask = @ptrCast(@alignCast(context));
-        self.bytes.appendSlice(self.allocator, chunk) catch return onFailed(context, error.OutOfMemory);
+        // Read with the snapshot, the chunk is in its place in `into`.
+        if (self.reading_into) {
+            self.got += chunk.len;
+        } else self.bytes.appendSlice(self.allocator, chunk) catch return onFailed(context, error.OutOfMemory);
         self.chunked.?.next();
     }
 
@@ -538,6 +565,11 @@ const ReadTask = struct {
     fn onEnd(context: *anyopaque) void {
         const self: *ReadTask = @ptrCast(@alignCast(context));
         defer self.finishChunked();
+        if (self.reading_into) {
+            // Every byte of the snapshot, or it is not the file it was.
+            if (self.got != self.into.len) return self.rejectWith(error.NotReadableError);
+            return self.settle(self.into);
+        }
         self.settle(self.bytes.items);
     }
 
@@ -633,6 +665,7 @@ const ReadTask = struct {
     fn finish(self: *ReadTask) void {
         engine.releasePromiseCapability(&self.capability);
         self.bytes.deinit(self.allocator);
+        if (self.into.len > 0) self.allocator.free(self.into);
         self.blob_data.deinit();
         self.allocator.destroy(self);
     }

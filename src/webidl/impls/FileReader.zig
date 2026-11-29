@@ -304,6 +304,12 @@ const ReadOperation = struct {
     /// 9, isFirstChunk), and when step 10.4.3 last queued a progress event.
     chunked: ?*blob_bytes.ChunkedRead = null,
     appended: std.ArrayListUnmanaged(u8) = .empty,
+    /// A read with the snapshot (readModeFor(.file_reader)): the buffer of
+    /// the blob's size the chunks are read straight into (ChunkedRead.
+    /// startInto), and how much of it they filled. Owned.
+    into: []u8 = &.{},
+    reading_into: bool = false,
+    got: usize = 0,
     first_chunk: bool = true,
     last_progress_ns: ?u64 = null,
 
@@ -371,6 +377,7 @@ const ReadOperation = struct {
         if (!self.terminated or self.queued > 0 or self.busy > 0) return;
         self.endChunkedRead();
         self.appended.deinit(self.allocator);
+        if (self.into.len > 0) self.allocator.free(self.into);
         if (self.blob_data) |d| d.deinit();
         if (self.bytes.len > 0) self.allocator.free(self.bytes);
         self.allocator.free(self.blob_type);
@@ -456,10 +463,32 @@ const ReadOperation = struct {
             // loop runs its other tasks between two chunks (lane blobsrc2,
             // finding 3b). In-memory bytes are one chunk, read here.
             if (!data.isMemoryOnly()) {
-                if (blob_bytes.ChunkedRead.start(self.reader.ctx, data, blob_bytes.read_all_chunk, blob_bytes.readModeFor(.file_reader), self.chunkedClient()) catch null) |read| {
+                const mode = blob_bytes.readModeFor(.file_reader);
+                // Read with its snapshot, the blob's bytes are its size: they
+                // go straight into a buffer of that size, sized before the
+                // first chunk - no chunk copied, no buffer grown (Blink:
+                // FileReaderAccumulator::DidStartLoading allocates its
+                // ArrayBufferContents of total_bytes up front, and
+                // DidReceiveData copies each chunk into its place -
+                // third_party/blink/renderer/core/fileapi/
+                // file_reader_client.cc, chromium 77bba5f356).
+                const into: ?[]u8 = if (mode == .snapshot) blk: {
+                    const size = std.math.cast(usize, data.size()) orelse return self.failRead(error.OutOfMemory);
+                    break :blk self.allocator.alloc(u8, size) catch return self.failRead(error.OutOfMemory);
+                } else null;
+                const started = if (into) |buffer|
+                    blob_bytes.ChunkedRead.startInto(self.reader.ctx, data, blob_bytes.read_all_chunk, self.chunkedClient(), buffer)
+                else
+                    blob_bytes.ChunkedRead.start(self.reader.ctx, data, blob_bytes.read_all_chunk, mode, self.chunkedClient());
+                if (started catch null) |read| {
                     self.chunked = read;
+                    if (into) |buffer| {
+                        self.into = buffer;
+                        self.reading_into = true;
+                    }
                     return read.next();
                 }
+                if (into) |buffer| self.allocator.free(buffer);
             }
             self.bytes = data.materialize(self.allocator) catch |err| {
                 self.failRead(err);
@@ -491,8 +520,11 @@ const ReadOperation = struct {
             self.maybeFree();
         }
         if (!self.loadStartOnFirstChunk()) return;
-        // 10.4.1-2. Append bs to bytes.
-        self.appended.appendSlice(self.allocator, chunk) catch return self.failRead(error.OutOfMemory);
+        // 10.4.1-2. Append bs to bytes - read with the snapshot, already in
+        // its place in `into`.
+        if (self.reading_into) {
+            self.got += chunk.len;
+        } else self.appended.appendSlice(self.allocator, chunk) catch return self.failRead(error.OutOfMemory);
         // 10.4.3. "If roughly 50ms have passed since these steps were last
         // invoked, queue a task to fire a progress event called progress":
         // at the first chunk (never invoked before), then at most every
@@ -520,7 +552,13 @@ const ReadOperation = struct {
         }
         self.endChunkedRead();
         if (!self.loadStartOnFirstChunk()) return;
-        self.bytes = self.appended.toOwnedSlice(self.allocator) catch return self.failRead(error.OutOfMemory);
+        if (self.reading_into) {
+            // Every byte of the snapshot, or it is not the file it was.
+            if (self.got != self.into.len) return self.failRead(error.NotReadableError);
+            self.bytes = self.into;
+            self.into = &.{};
+            self.reading_into = false;
+        } else self.bytes = self.appended.toOwnedSlice(self.allocator) catch return self.failRead(error.OutOfMemory);
         self.queue(.done);
     }
 

@@ -275,6 +275,10 @@ pub const ChunkedRead = struct {
     cancelled: bool = false,
     queued: bool = false,
     done: bool = false,
+    /// `startInto`'s buffer, the client's, sized to the data: each chunk is
+    /// read straight into its place, and the client is given that place.
+    into: ?[]u8 = null,
+    filled: usize = 0,
 
     pub const Client = struct {
         context: *anyopaque,
@@ -307,6 +311,20 @@ pub const ChunkedRead = struct {
             .mode = mode,
             .client = client,
         };
+        return self;
+    }
+
+    /// A chunked read of `data` read with its snapshot (`ReadMode.snapshot`,
+    /// so `data.size()` bytes) straight into `into`, the caller's buffer of
+    /// exactly that size: no chunk is copied, and no buffer grows - the bytes
+    /// are read once, into their place (lane blobsrc2, finding 3b; Blink's
+    /// FileReaderLoader reads into an ArrayBufferBuilder it sizes from the
+    /// blob's length up front, FileReaderLoader::OnStartLoading). Each
+    /// `Client.chunk` is the slice of `into` the chunk filled.
+    pub fn startInto(realm: runtime.Context, data: *file.BlobData, chunk_size: u32, client: Client, into: []u8) error{OutOfMemory}!?*ChunkedRead {
+        std.debug.assert(into.len == data.size());
+        const self = (try start(realm, data, chunk_size, .snapshot, client)) orelse return null;
+        self.into = into;
         return self;
     }
 
@@ -375,13 +393,35 @@ pub const ChunkedRead = struct {
                 },
                 .bytes => |bytes| {
                     self.cursor.offset += bytes.len;
-                    return client.chunk(client.context, bytes);
+                    const into = self.into orelse return client.chunk(client.context, bytes);
+                    // startInto: the bytes in their place.
+                    if (bytes.len > into.len - self.filled) return self.fail(error.NotReadableError);
+                    const dest = into[self.filled..][0..bytes.len];
+                    @memcpy(dest, bytes);
+                    self.filled += bytes.len;
+                    return client.chunk(client.context, dest);
                 },
                 .file => |range| {
-                    const bytes = range.backing.read(range.offset, range.length, self.mode, self.allocator) catch |err| {
-                        self.done = true;
-                        return client.failed(client.context, err);
-                    };
+                    if (self.into) |into| {
+                        // startInto: the range read straight into its place,
+                        // with the snapshot. A data that gives more than its
+                        // size is not the data it was (File API 7.1).
+                        if (range.length > into.len - self.filled) return self.fail(error.NotReadableError);
+                        const dest = into[self.filled..][0..range.length];
+                        const got = range.backing.readInto(range.offset, dest, .snapshot, self.allocator) catch |err| return self.fail(err);
+                        if (range.length == 0) {
+                            // A 0-byte part that is still there: on to the next.
+                            self.cursor = .{ .part = self.cursor.part + 1 };
+                            continue;
+                        }
+                        // A file that gave nothing where its snapshot said
+                        // it had bytes is not the file it was.
+                        if (got == 0) return self.fail(error.NotReadableError);
+                        self.filled += got;
+                        self.cursor.offset += got;
+                        return client.chunk(client.context, dest[0..got]);
+                    }
+                    const bytes = range.backing.read(range.offset, range.length, self.mode, self.allocator) catch |err| return self.fail(err);
                     defer self.allocator.free(bytes);
                     if (range.length == 0) {
                         // A 0-byte part that is still there: on to the next.
@@ -396,8 +436,7 @@ pub const ChunkedRead = struct {
                         }
                         // A file that gave nothing where its snapshot said
                         // it had bytes is not the file it was.
-                        self.done = true;
-                        return client.failed(client.context, error.NotReadableError);
+                        return self.fail(error.NotReadableError);
                     }
                     if (self.mode == .as_is and bytes.len < range.length) {
                         self.cursor = .{ .part = self.cursor.part + 1 };
@@ -406,6 +445,12 @@ pub const ChunkedRead = struct {
                 },
             }
         }
+    }
+
+    /// The read is over with `err`: the client's failure step.
+    fn fail(self: *ChunkedRead, err: file.FileReadError) void {
+        self.done = true;
+        self.client.failed(self.client.context, err);
     }
 };
 
