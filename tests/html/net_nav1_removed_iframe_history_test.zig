@@ -1,7 +1,7 @@
 //! Lane net-nav1 (Items 2 & 4):
-//! - Item 2: navigationRequest and workerScriptRequest set
-//!   `traversable_for_user_prompts` cleanly (HTML "create navigation params
-//!   by fetching" step 3; Fetch "request's traversable for user prompts").
+//! - Item 2: navigationRequest and workerScriptRequest set the request's
+//!   traversable for user prompts to its tab (HTML "create navigation params
+//!   by fetching" step 3; Fetch "populate request from client" step 1).
 //! - Item 4: a removed iframe's history steps go at once (user ruling
 //!   2026-11-28, joint_history.zig removeNavigable has the evidence):
 //!   history.length shrinks synchronously and history.back() skips the
@@ -22,31 +22,47 @@ const NavigationEntry = html_core.navigation.joint_history.NavigationEntry;
 const nav_fetch = html_core.navigation.fetch_integration;
 const script_fetch = html_core.workers.script_fetch;
 
-test "Item 2: navigationRequest sets traversable_for_user_prompts and use_url_credentials" {
+test "Item 2: a navigation's request has its navigable's top-level traversable - its tab - and the use-URL-credentials flag" {
+    // HTML "create navigation params by fetching" step 3. The tab is named
+    // by the overrides the call site copies (user_agent_override.ofNavigable);
+    // two tabs are two traversables (net-nav1 gave every request one shared
+    // placeholder pointer).
     const allocator = testing.allocator;
-    const req = try nav_fetch.navigationRequest(allocator, "http://example.test/page", .{});
-    defer req.deinit();
-    try testing.expect(req.traversable_for_user_prompts == .traversable);
-    try testing.expect(req.use_url_credentials);
+    const in_tab_7 = try nav_fetch.navigationRequest(allocator, "http://example.test/page", .{ .user_agent_override = .{ .traversable = 7 } });
+    defer in_tab_7.deinit();
+    try testing.expectEqual(@as(u64, 7), in_tab_7.traversable_for_user_prompts.traversable.tab);
+    // Fetched away from every Window: none stands in for the navigable.
+    try testing.expect(in_tab_7.traversable_for_user_prompts.traversable.window == null);
+    try testing.expect(in_tab_7.use_url_credentials);
+
+    const in_tab_8 = try nav_fetch.navigationRequest(allocator, "http://example.test/page", .{ .user_agent_override = .{ .traversable = 8 } });
+    defer in_tab_8.deinit();
+    try testing.expectEqual(@as(u64, 8), in_tab_8.traversable_for_user_prompts.traversable.tab);
+
+    // No navigable to name: no traversable.
+    const unnamed = try nav_fetch.navigationRequest(allocator, "http://example.test/page", .{});
+    defer unnamed.deinit();
+    try testing.expect(unnamed.traversable_for_user_prompts == .no_traversable);
 }
 
-test "Item 2: workerScriptRequest resolves traversable_for_user_prompts from creator kind" {
+test "Item 2: a worker's script request has its outside settings' tab when a Window made it, no-traversable when a worker did" {
+    // Fetch "populate request from client" step 1, resolved where the outside
+    // settings are (the worker's thread fetches the request): a Window's
+    // navigable's traversable navigable, else "no-traversable".
     const allocator = testing.allocator;
-
-    // Window creator: user_agent_override.has_traversable = true -> .traversable
-    const win_req = try script_fetch.workerScriptRequest(allocator, "http://example.test/w.js", .{
-        .user_agent_override = .{ .has_traversable = true },
+    const from_window = try script_fetch.workerScriptRequest(allocator, "http://example.test/w.js", .{
+        .user_agent_override = .{ .traversable = 9 },
     });
-    defer win_req.deinit();
-    try testing.expect(win_req.traversable_for_user_prompts == .traversable);
-    try testing.expect(win_req.use_url_credentials);
+    defer from_window.deinit();
+    try testing.expectEqual(@as(u64, 9), from_window.traversable_for_user_prompts.traversable.tab);
+    try testing.expect(from_window.traversable_for_user_prompts.traversable.window == null);
+    try testing.expect(from_window.use_url_credentials);
 
-    // Worker creator (nested worker) or clientless: .no_traversable (never left .client)
-    const nested_req = try script_fetch.workerScriptRequest(allocator, "http://example.test/nested.js", .{
-        .user_agent_override = .{ .has_traversable = false },
-    });
-    defer nested_req.deinit();
-    try testing.expect(nested_req.traversable_for_user_prompts == .no_traversable);
+    // A nested worker's (user_agent_override.ofRealm gives a worker realm
+    // nothing).
+    const nested = try script_fetch.workerScriptRequest(allocator, "http://example.test/nested.js", .{});
+    defer nested.deinit();
+    try testing.expect(nested.traversable_for_user_prompts == .no_traversable);
 }
 
 test "Item 4: JointHistory.navigationEntries keeps current index on preceding step right after removeNavigable" {

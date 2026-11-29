@@ -25,7 +25,7 @@ test "step 15.3, the stated deviation (user ruling 2026-11-28): use-URL-credenti
     defer request.deinit();
     request.use_url_credentials = true;
     request.credentials_mode = .include;
-    request.traversable_for_user_prompts = .{ .traversable = &token };
+    request.traversable_for_user_prompts = .{ .traversable = .{ .tab = 1, .window = &token } };
 
     const controller = try FetchController.init(allocator);
     defer controller.deinit();
@@ -72,7 +72,7 @@ test "step 15.3-15.4: use-URL-credentials set and credentials in the URL sends t
     defer request.deinit();
     request.use_url_credentials = true;
     request.credentials_mode = .include;
-    request.traversable_for_user_prompts = .{ .traversable = &token };
+    request.traversable_for_user_prompts = .{ .traversable = .{ .tab = 1, .window = &token } };
 
     const controller = try FetchController.init(allocator);
     defer controller.deinit();
@@ -115,7 +115,7 @@ test "step 16: a 407 prompts with a traversable, and is a network error with no-
 
     const request = try InternalRequest.init(allocator, "http://example.test/page");
     defer request.deinit();
-    request.traversable_for_user_prompts = .{ .traversable = &token };
+    request.traversable_for_user_prompts = .{ .traversable = .{ .tab = 1, .window = &token } };
 
     const controller = try FetchController.init(allocator);
     defer controller.deinit();
