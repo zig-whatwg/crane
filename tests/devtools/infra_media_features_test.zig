@@ -13,6 +13,13 @@ const BrowserHost = browser_mod.BrowserHost;
 const Browser = browser_mod.Browser;
 const LeakChecked = replay.LeakChecked;
 
+/// PENDING USER RULING (lane icon2 B3: prefers-reduced-data): unknown, as all
+/// three browsers ship it, and CDP's emulation of it accepted with no effect,
+/// as Chrome 158 does (lane icon2's probe, tmp/plans/icon2-evidence/: after
+/// setEmulatedMedia {prefers-reduced-data: reduce}, matchMedia('(prefers-
+/// reduced-data: reduce)').matches stays false).
+const reduced_data_known = false;
+
 const CdpPage = struct {
     host: *BrowserHost,
     tab: Browser.TabId,
@@ -101,7 +108,7 @@ test "CDP Emulation.setEmulatedMedia supports prefers-reduced-transparency, inve
     try testing.expect(!try page.evalBool("matchMedia('(inverted-colors: inverted)').matches"));
     try testing.expect(!try page.evalBool("matchMedia('(inverted-colors)').matches"));
 
-    try testing.expect(try page.evalBool("matchMedia('(prefers-reduced-data: no-preference)').matches"));
+    try testing.expectEqual(reduced_data_known, try page.evalBool("matchMedia('(prefers-reduced-data: no-preference)').matches"));
     try testing.expect(!try page.evalBool("matchMedia('(prefers-reduced-data: reduce)').matches"));
     try testing.expect(!try page.evalBool("matchMedia('(prefers-reduced-data)').matches"));
 
@@ -118,9 +125,9 @@ test "CDP Emulation.setEmulatedMedia supports prefers-reduced-transparency, inve
     try testing.expect(!try page.evalBool("matchMedia('(inverted-colors: none)').matches"));
     try testing.expect(try page.evalBool("matchMedia('(inverted-colors)').matches"));
 
-    try testing.expect(try page.evalBool("matchMedia('(prefers-reduced-data: reduce)').matches"));
+    try testing.expectEqual(reduced_data_known, try page.evalBool("matchMedia('(prefers-reduced-data: reduce)').matches"));
     try testing.expect(!try page.evalBool("matchMedia('(prefers-reduced-data: no-preference)').matches"));
-    try testing.expect(try page.evalBool("matchMedia('(prefers-reduced-data)').matches"));
+    try testing.expectEqual(reduced_data_known, try page.evalBool("matchMedia('(prefers-reduced-data)').matches"));
 
     const color = try page.evalString(allocator, "getComputedStyle(document.getElementById('box')).color");
     defer allocator.free(color);
@@ -130,7 +137,7 @@ test "CDP Emulation.setEmulatedMedia supports prefers-reduced-transparency, inve
     try testing.expectEqualStrings("rgb(3, 3, 3)", bg);
     const border = try page.evalString(allocator, "getComputedStyle(document.getElementById('box')).borderTopColor");
     defer allocator.free(border);
-    try testing.expectEqualStrings("rgb(4, 4, 4)", border);
+    try testing.expectEqualStrings(if (reduced_data_known) "rgb(4, 4, 4)" else "rgb(2, 2, 2)", border);
 
     // Clear overrides with empty values
     try page.setFeatures(
@@ -138,7 +145,7 @@ test "CDP Emulation.setEmulatedMedia supports prefers-reduced-transparency, inve
     );
     try testing.expect(try page.evalBool("matchMedia('(prefers-reduced-transparency: no-preference)').matches"));
     try testing.expect(try page.evalBool("matchMedia('(inverted-colors: none)').matches"));
-    try testing.expect(try page.evalBool("matchMedia('(prefers-reduced-data: no-preference)').matches"));
+    try testing.expectEqual(reduced_data_known, try page.evalBool("matchMedia('(prefers-reduced-data: no-preference)').matches"));
 }
 
 test "CDP Emulation.setEmulatedMedia supports color-gamut and dynamic-range ascending semantics and resets on detach" {

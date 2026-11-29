@@ -1974,17 +1974,35 @@ test "preference features (section 12)" {
     try expectF("(dynamic-range: invalid)");
     try expectF("not (dynamic-range: invalid)");
 
-    // prefers-reduced-data (section 12.6)
-    try expectT("(prefers-reduced-data: no-preference)");
-    try expectF("(prefers-reduced-data: reduce)");
-    try expectF("(prefers-reduced-data)");
-    try expectT("not (prefers-reduced-data)");
-    try expectMatch("(prefers-reduced-data: reduce)", .{ .prefers_reduced_data = .reduce }, true);
-    try expectMatch("(prefers-reduced-data)", .{ .prefers_reduced_data = .reduce }, true);
-    try expectMatch("(prefers-reduced-data: no-preference)", .{ .prefers_reduced_data = .reduce }, false);
+    // prefers-reduced-data (section 12.6).
+    if (expect_prefers_reduced_data_known) {
+        try expectT("(prefers-reduced-data: no-preference)");
+        try expectF("(prefers-reduced-data: reduce)");
+        try expectF("(prefers-reduced-data)");
+        try expectT("not (prefers-reduced-data)");
+        try expectMatch("(prefers-reduced-data: reduce)", .{ .prefers_reduced_data = .reduce }, true);
+        try expectMatch("(prefers-reduced-data)", .{ .prefers_reduced_data = .reduce }, true);
+        try expectMatch("(prefers-reduced-data: no-preference)", .{ .prefers_reduced_data = .reduce }, false);
+    } else {
+        // An unknown feature: every form false, its negation too (3.2).
+        for ([_][]const u8{ "(prefers-reduced-data)", "(prefers-reduced-data: no-preference)", "(prefers-reduced-data: reduce)" }) |query| {
+            try expectF(query);
+            var buf: [64]u8 = undefined;
+            try expectF(try std.fmt.bufPrint(&buf, "not {s}", .{query}));
+            try expectMatch(query, .{ .prefers_reduced_data = .reduce }, false);
+        }
+    }
     try expectF("(prefers-reduced-data: none)");
     try expectF("not (prefers-reduced-data: none)");
 }
+
+/// PENDING USER RULING (icon2 B3: prefers-reduced-data): unknown, as Chrome
+/// 158, Firefox 161 and Safari 27.2 treat it - none ships it (Chromium
+/// runtime_enabled_features.json5 PrefersReducedData "experimental"; Gecko
+/// has no implementation; WebKit/standards-positions#219 open, "concerns:
+/// privacy"; wpt.fyi css/mediaqueries/prefers-reduced-data.html 13/17 in all
+/// three). The code's switch is `prefers_reduced_data_known`.
+const expect_prefers_reduced_data_known = false;
 
 test "scripting (section 9.1)" {
     try expectT("(scripting: enabled)");

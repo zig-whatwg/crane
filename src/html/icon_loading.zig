@@ -847,3 +847,23 @@ test "candidateScore prefers scalable, then closest >= desired square, then unsp
     try std.testing.expect(png_32 > png_8);
     try std.testing.expect(png_8 > unsized);
 }
+
+fn appendDefaultCandidateUnderTest(allocator: std.mem.Allocator) !void {
+    var candidates: std.ArrayListUnmanaged(Candidate) = .empty;
+    defer {
+        for (candidates.items) |*c| c.deinit(allocator);
+        candidates.deinit(allocator);
+    }
+    appendDefaultCandidate(allocator, &candidates, "https://example.test/favicon.ico");
+    // A failed allocation must reach the caller: a candidate missing here
+    // with no error is one swallowed.
+    try std.testing.expectEqual(@as(usize, 1), candidates.items.len);
+    try std.testing.expectEqualStrings("https://example.test/favicon.ico", candidates.items[0].url);
+    try std.testing.expect(candidates.items[0].is_default_favicon);
+}
+
+test "the default /favicon.ico candidate frees what it copied and reports a failed allocation" {
+    // Every allocation the candidate makes, failed in turn: each failure
+    // reaches the caller as error.OutOfMemory and nothing it copied is kept.
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, appendDefaultCandidateUnderTest, .{});
+}

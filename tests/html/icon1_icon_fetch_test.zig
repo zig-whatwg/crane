@@ -1,10 +1,12 @@
-//! Lane icon1: HTML §4.6.8.9 link rel="icon" selection (sizes, type, media,
-//! tree-order tie-break, fallback on failure), default /favicon.ico after load
-//! for top-level HTTP(S) documents, dynamic updates, non-applicable documents
-//! (data:, about:blank, iframes, srcdoc), CSP img-src (silent for default
-//! /favicon.ico, reported for <link rel="icon">), no link load/error events,
-//! no document load delay, no PerformanceResourceTiming pollution for default
-//! /favicon.ico, and 0 leaks on mid-fetch teardown.
+//! Lanes icon1 and icon2: HTML 4.6.8.9 link rel="icon" selection (sizes,
+//! type, media, tree-order tie-break, fallback on failure), default
+//! /favicon.ico after load for top-level HTTP(S) documents only, explicit
+//! icons in every top-level document whatever its scheme (file:, data:,
+//! blob:, about:blank), none in iframes or srcdoc, dynamic updates, CSP
+//! img-src, no link load/error events, no document load delay, the icon
+//! fetches' resource timing, and 0 leaks on mid-fetch teardown. The
+//! three-browser evidence is lane icon2's probe (tmp/plans/icon2-evidence/;
+//! Chrome 158.0.8127.37 headless, Firefox 161.0, Safari 27.2, 2026-11-29).
 
 const std = @import("std");
 const testing = std.testing;
@@ -270,7 +272,40 @@ const png_bytes =
     "\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01" ++
     "\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82";
 
-test "default /favicon.ico fetched after load with credentials, image headers, ignores <base>, no ResourceTiming" {
+// ---------------------------------------------------------------------------
+// Expectations that wait on a user ruling (lane icon2, main's ruling icon2-1:
+// implemented as recommended, provisionally). Each is decided here, once, and
+// in src/html/icon_loading.zig's "PENDING USER RULING" block.
+// ---------------------------------------------------------------------------
+
+/// PENDING USER RULING (icon2 A1+A2: icon fetches' resource timing). The
+/// initiatorType of the default /favicon.ico's PerformanceResourceTiming
+/// entry, or null for none, and of an explicit <link rel=icon>'s. Probe:
+/// Chrome and Firefox "other" for both, Safari "icon" for both. The spec:
+/// no entry for the default (its request has no initiator type; Fetch marks
+/// resource timing only for a non-null one) and "link" for an explicit icon
+/// (HTML "default fetch and process the linked resource" step 5).
+const default_favicon_initiator_type: ?[]const u8 = "other";
+const link_icon_initiator_type = "other";
+
+/// PENDING USER RULING (icon2 A3: a CSP-blocked default /favicon.ico). Firefox
+/// and Safari fire securitypolicyviolation and send the report (the spec: the
+/// fetch's client is the Document); Chrome checks silently and fetches nothing
+/// (Document::DefaultFaviconAllowedByCSP, crbug.com/820846).
+const default_favicon_csp_reports = true;
+
+/// PENDING USER RULING (icon2 A5: about:blank). Chrome and Firefox fetch an
+/// explicit icon of a top-level about:blank document; WebKit never loads
+/// icons for one (DocumentLoader::startIconLoading returns for about: URLs).
+const about_blank_fetches_icons = true;
+
+/// PENDING USER RULING (icon2 A8: which links are candidates). Chrome
+/// (Document::IconURLs) and WebKit (LinkIconCollector::iconsOfTypes) take only
+/// the <link> children of the document's head; Gecko any link of the
+/// document (LinkHandlerChild's DOMLinkAdded).
+const only_head_children = true;
+
+test "default /favicon.ico fetched after load with credentials, image headers, ignores <base>; its resource timing" {
     try onFreshThread(struct {
         fn run() !void {
             const routes = [_]Route{
@@ -320,14 +355,16 @@ test "default /favicon.ico fetched after load with credentials, image headers, i
             try testing.expectEqualStrings(page_url, req.referer);
             try testing.expect(std.mem.indexOf(u8, req.accept, "image/") != null);
 
-            // HTML §4.6.8.9 + Fetch §2.2.5: default /favicon.ico has initiatorType = null
-            // and MUST NOT pollute performance.getEntriesByType("resource").
-            const rt_has_favicon = try ctx.evaluateScriptToString(
-                "String(performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico')))",
+            // The default /favicon.ico's resource timing (PENDING USER RULING
+            // icon2 A1, above): one entry after load, or none.
+            if (default_favicon_initiator_type != null)
+                try waitForJsTrue(browser, ctx, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'))");
+            const rt_favicon = try ctx.evaluateScriptToString(
+                "JSON.stringify(performance.getEntriesByType('resource').filter(e => e.name.endsWith('/favicon.ico')).map(e => e.initiatorType))",
                 testing.allocator,
             );
-            defer testing.allocator.free(rt_has_favicon);
-            try testing.expectEqualStrings("false", rt_has_favicon);
+            defer testing.allocator.free(rt_favicon);
+            try testing.expectEqualStrings(if (default_favicon_initiator_type) |t| "[\"" ++ t ++ "\"]" else "[]", rt_favicon);
         }
     }.run);
 }
@@ -386,6 +423,15 @@ test "link rel=icon selection: filters media/type, prefers sizes=any, last in tr
             try browser.navigate(try server.url(&url_buf, "/multi.html"), .window);
             try waitForServerPath(browser, server, "/iany.svg");
             try pumpAfterDone(browser);
+            // Its resource timing entry (PENDING USER RULING icon2 A2, above).
+            const multi = browser.current_context orelse return error.NoPage;
+            try waitForJsTrue(browser, multi, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/iany.svg'))");
+            const rt_link = try multi.evaluateScriptToString(
+                "JSON.stringify(performance.getEntriesByType('resource').filter(e => e.name.endsWith('/iany.svg')).map(e => e.initiatorType))",
+                testing.allocator,
+            );
+            defer testing.allocator.free(rt_link);
+            try testing.expectEqualStrings("[\"" ++ link_icon_initiator_type ++ "\"]", rt_link);
             try testing.expect(!server.hasPath("/favicon.ico"));
             try testing.expect(!server.hasPath("/badmedia.png"));
             try testing.expect(!server.hasPath("/badtype.txt"));
@@ -494,7 +540,7 @@ test "dynamic link rel=icon insertion and href update after load; removal does n
     }.run);
 }
 
-test "no icon fetch on data:, about:blank, iframes, or srcdoc" {
+test "no default /favicon.ico for data: or about:blank, and no icon fetch in iframes or srcdoc" {
     try onFreshThread(struct {
         fn run() !void {
             const routes = [_]Route{
@@ -546,7 +592,7 @@ test "no icon fetch on data:, about:blank, iframes, or srcdoc" {
     }.run);
 }
 
-test "CSP img-src none: silent skip for default /favicon.ico, reported violation for link rel=icon" {
+test "CSP img-src none blocks the default /favicon.ico and a link rel=icon; each reports as the browsers do" {
     try onFreshThread(struct {
         fn run() !void {
             const routes = [_]Route{
@@ -588,15 +634,18 @@ test "CSP img-src none: silent skip for default /favicon.ico, reported violation
 
             var url_buf: [128]u8 = undefined;
 
-            // 1. Default /favicon.ico blocked silently by CSP (no HTTP request, no spv event).
+            // 1. The default /favicon.ico is blocked: no HTTP request, and a
+            // securitypolicyviolation or none (PENDING USER RULING icon2 A3,
+            // above).
             try browser.navigate(try server.url(&url_buf, "/csp-plain.html"), .window);
             var ctx = browser.current_context orelse return error.NoPage;
             try waitForJsTrue(browser, ctx, "Boolean(globalThis.__loaded)");
+            if (default_favicon_csp_reports) try waitForJsTrue(browser, ctx, "globalThis.__spv.length >= 1");
             try pumpAfterDone(browser);
             try testing.expect(!server.hasPath("/favicon.ico"));
-            const plain_spv = try ctx.evaluateScriptToString("String(globalThis.__spv.length)", testing.allocator);
+            const plain_spv = try ctx.evaluateScriptToString("JSON.stringify(globalThis.__spv.map(v => v.replace(/:.*\\//, ':/')))", testing.allocator);
             defer testing.allocator.free(plain_spv);
-            try testing.expectEqualStrings("0", plain_spv);
+            try testing.expectEqualStrings(if (default_favicon_csp_reports) "[\"img-src:/favicon.ico\"]" else "[]", plain_spv);
 
             // 2. Explicit <link rel="icon"> blocked WITH securitypolicyviolation.
             try browser.navigate(try server.url(&url_buf, "/csp-link.html"), .window);
@@ -690,6 +739,163 @@ test "post-load icon fetch runs in a queued task after tasks already queued duri
             const task_idx = server.indexOfPath("/queued-during-parse") orelse return error.MissingTaskRequest;
             const icon_idx = server.indexOfPath("/favicon.ico") orelse return error.MissingFaviconRequest;
             try testing.expect(task_idx < icon_idx);
+        }
+    }.run);
+}
+
+test "an explicit icon is fetched in a top-level file:, data:, blob: and about:blank document; the default /favicon.ico only for HTTP(S)" {
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                // The blob: and about:blank documents' creator: its own icon is a
+                // data: URL, so that it asks for no /favicon.ico.
+                .{
+                    .path = "/creator.html",
+                    .body =
+                    \\<!doctype html>
+                    \\<head><link rel="icon" href="data:,"></head>
+                    \\<body>creator</body>
+                    ,
+                },
+                .{ .path = "/file-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/data-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/blob-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/aboutblank-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/favicon.ico", .content_type = "image/x-icon", .body = png_bytes },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+
+            var url_buf: [128]u8 = undefined;
+            var icon_buf: [128]u8 = undefined;
+
+            // file: (Chrome, Firefox and Safari fetch it, the probe).
+            {
+                var tmp = testing.tmpDir(.{});
+                defer tmp.cleanup();
+                const page = try std.fmt.allocPrint(testing.allocator, "<!doctype html><head><link rel=icon href=\"{s}\"></head><p>file</p>", .{try server.url(&icon_buf, "/file-icon.png")});
+                defer testing.allocator.free(page);
+                try tmp.dir.writeFile(testing.io, .{ .sub_path = "icon.html", .data = page });
+                const base = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+                defer testing.allocator.free(base);
+                const url = try std.fmt.allocPrint(testing.allocator, "file://{s}/icon.html", .{base});
+                defer testing.allocator.free(url);
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate("about:blank", .window);
+                try browser.navigateInPlace(url);
+                try waitForServerPath(browser, server, "/file-icon.png");
+            }
+
+            // data: (Safari fetches; Chrome sends the request).
+            {
+                const url = try std.fmt.allocPrint(testing.allocator, "data:text/html,<head><link rel=icon href=\"{s}\"></head><p>data</p>", .{try server.url(&icon_buf, "/data-icon.png")});
+                defer testing.allocator.free(url);
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(url, .window);
+                try waitForServerPath(browser, server, "/data-icon.png");
+            }
+
+            // blob: a top-level navigation to a blob: URL (all three fetch).
+            {
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(try server.url(&url_buf, "/creator.html"), .window);
+                const ctx = browser.current_context orelse return error.NoPage;
+                try waitForJsTrue(browser, ctx, "document.readyState === 'complete'");
+                const script = try std.fmt.allocPrint(testing.allocator,
+                    \\location.href = URL.createObjectURL(new Blob(['<head><link rel=icon href="{s}"></head><p>blob</p>'], {{ type: 'text/html' }}));
+                , .{try server.url(&icon_buf, "/blob-icon.png")});
+                defer testing.allocator.free(script);
+                try ctx.runScript(script);
+                try waitForServerPath(browser, server, "/blob-icon.png");
+            }
+
+            // about:blank: a popup's initial about:blank document, given an
+            // icon after it loaded (PENDING USER RULING icon2 A5, above).
+            {
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(try server.url(&url_buf, "/creator.html"), .window);
+                const ctx = browser.current_context orelse return error.NoPage;
+                try waitForJsTrue(browser, ctx, "document.readyState === 'complete'");
+                const script = try std.fmt.allocPrint(testing.allocator,
+                    \\globalThis.__popup = window.open('about:blank');
+                    \\const l = __popup.document.createElement('link');
+                    \\l.rel = 'icon';
+                    \\l.href = '{s}';
+                    \\__popup.document.head.appendChild(l);
+                , .{try server.url(&icon_buf, "/aboutblank-icon.png")});
+                defer testing.allocator.free(script);
+                try ctx.runScript(script);
+                try waitForJsTrue(browser, ctx, "__popup.location.href === 'about:blank'");
+                if (about_blank_fetches_icons) {
+                    try waitForServerPath(browser, server, "/aboutblank-icon.png");
+                } else {
+                    try pumpAfterDone(browser);
+                    try testing.expect(!server.hasPath("/aboutblank-icon.png"));
+                }
+            }
+
+            // None of these documents is HTTP(S): none asked for /favicon.ico.
+            try testing.expect(!server.hasPath("/favicon.ico"));
+        }
+    }.run);
+}
+
+test "only the head's link children are icon candidates; a link elsewhere neither fetches nor suppresses /favicon.ico" {
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{
+                    .path = "/body-link.html",
+                    .body =
+                    \\<!doctype html>
+                    \\<head><title>body link</title></head>
+                    \\<body><link rel="icon" href="/body-icon.png"><p>body</p></body>
+                    ,
+                },
+                .{
+                    .path = "/nested-link.html",
+                    .body =
+                    \\<!doctype html>
+                    \\<head><title>nested</title><link rel="icon" href="/head-icon.png"></head>
+                    \\<body><div><link rel="icon" href="/nested-icon.png" sizes="any"></div></body>
+                    ,
+                },
+                .{ .path = "/body-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/head-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/nested-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/favicon.ico", .content_type = "image/x-icon", .body = png_bytes },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+
+            const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+            defer browser.deinit();
+            var url_buf: [128]u8 = undefined;
+
+            // PENDING USER RULING icon2 A8 (above): Chrome and WebKit read the
+            // head's children only, so a body link is no icon at all and the
+            // default /favicon.ico is fetched; Gecko would fetch the body link.
+            try browser.navigate(try server.url(&url_buf, "/body-link.html"), .window);
+            if (only_head_children) {
+                try waitForServerPath(browser, server, "/favicon.ico");
+                try pumpAfterDone(browser);
+                try testing.expect(!server.hasPath("/body-icon.png"));
+            } else {
+                try waitForServerPath(browser, server, "/body-icon.png");
+                try pumpAfterDone(browser);
+                try testing.expect(!server.hasPath("/favicon.ico"));
+            }
+
+            // A nested body link (here the better candidate, sizes=any) loses
+            // to the head's.
+            try browser.navigate(try server.url(&url_buf, "/nested-link.html"), .window);
+            try waitForServerPath(browser, server, if (only_head_children) "/head-icon.png" else "/nested-icon.png");
+            try pumpAfterDone(browser);
+            try testing.expect(!server.hasPath(if (only_head_children) "/nested-icon.png" else "/head-icon.png"));
         }
     }.run);
 }

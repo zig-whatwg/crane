@@ -517,3 +517,20 @@ test "geolocation override respects ownership and clears cleanly" {
     try std.testing.expect(overrides.geolocation == null);
     try std.testing.expectEqual(@as(Owner, 0), overrides.geolocation_owner);
 }
+
+test "CSS Color Adjustment 1 section 5.1: the emulated forced colors theme data starts none, is the last setter's, and goes with its setter" {
+    const allocator = std.testing.allocator;
+    var overrides: HostOverrides = .{};
+    defer overrides.deinit(allocator);
+    // "initially none".
+    try std.testing.expectEqual(ForcedColorsModeAutomationTheme.none, overrides.emulatedForcedColorsTheme());
+    overrides.setEmulatedForcedColorsTheme(1, .dark);
+    try std.testing.expectEqual(ForcedColorsModeAutomationTheme.dark, overrides.emulatedForcedColorsTheme());
+    overrides.setEmulatedForcedColorsTheme(2, .light);
+    try std.testing.expectEqual(ForcedColorsModeAutomationTheme.light, overrides.emulatedForcedColorsTheme());
+    // Setter 1 going leaves setter 2's; setter 2 going gives none back.
+    overrides.clearOwnedBy(allocator, 1);
+    try std.testing.expectEqual(ForcedColorsModeAutomationTheme.light, overrides.emulatedForcedColorsTheme());
+    overrides.clearOwnedBy(allocator, 2);
+    try std.testing.expectEqual(ForcedColorsModeAutomationTheme.none, overrides.emulatedForcedColorsTheme());
+}
