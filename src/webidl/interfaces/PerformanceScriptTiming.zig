@@ -49,6 +49,10 @@ pub const PerformanceScriptTiming = struct {
             .{ "forcedStyleAndLayoutDuration", "get_forcedStyleAndLayoutDuration", null },
             .{ "window", "get_window", null },
             .{ "windowAttribution", "get_windowAttribution", null },
+            .{ "sourceLine", "get_sourceLine", null },
+            .{ "sourceColumn", "get_sourceColumn", null },
+            .{ "forcedStyleDuration", "get_forcedStyleDuration", null },
+            .{ "forcedLayoutDuration", "get_forcedLayoutDuration", null },
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
@@ -80,6 +84,10 @@ pub const PerformanceScriptTiming = struct {
             .{ "forcedStyleAndLayoutDuration", "get_forcedStyleAndLayoutDuration", null },
             .{ "window", "get_window", null },
             .{ "windowAttribution", "get_windowAttribution", null },
+            .{ "sourceLine", "get_sourceLine", null },
+            .{ "sourceColumn", "get_sourceColumn", null },
+            .{ "forcedStyleDuration", "get_forcedStyleDuration", null },
+            .{ "forcedLayoutDuration", "get_forcedLayoutDuration", null },
         };
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
@@ -117,8 +125,11 @@ pub const PerformanceScriptTiming = struct {
         sourceCharPosition: i64,
         pauseDuration: DOMHighResTimeStamp,
         forcedStyleAndLayoutDuration: DOMHighResTimeStamp,
-        window: ?*runtime.Instance,
         windowAttribution: ScriptWindowAttribution,
+        sourceLine: i64,
+        sourceColumn: i64,
+        forcedStyleDuration: DOMHighResTimeStamp,
+        forcedLayoutDuration: DOMHighResTimeStamp,
 
         pub const default_to_json = true;
     };
@@ -127,13 +138,17 @@ pub const PerformanceScriptTiming = struct {
         .get_duration = &get_duration,
         .get_entryType = &get_entryType,
         .get_executionStart = &get_executionStart,
+        .get_forcedLayoutDuration = &get_forcedLayoutDuration,
         .get_forcedStyleAndLayoutDuration = &get_forcedStyleAndLayoutDuration,
+        .get_forcedStyleDuration = &get_forcedStyleDuration,
         .get_invoker = &get_invoker,
         .get_invokerType = &get_invokerType,
         .get_name = &get_name,
         .get_pauseDuration = &get_pauseDuration,
         .get_sourceCharPosition = &get_sourceCharPosition,
+        .get_sourceColumn = &get_sourceColumn,
         .get_sourceFunctionName = &get_sourceFunctionName,
+        .get_sourceLine = &get_sourceLine,
         .get_sourceURL = &get_sourceURL,
         .get_startTime = &get_startTime,
         .get_window = &get_window,
@@ -285,6 +300,22 @@ pub const PerformanceScriptTiming = struct {
 
     pub fn get_windowAttribution(instance: *runtime.Instance) anyerror!ScriptWindowAttribution {
         return try PerformanceScriptTimingImpl.get_windowAttribution(instance);
+    }
+
+    pub fn get_sourceLine(instance: *runtime.Instance) anyerror!i64 {
+        return try PerformanceScriptTimingImpl.get_sourceLine(instance);
+    }
+
+    pub fn get_sourceColumn(instance: *runtime.Instance) anyerror!i64 {
+        return try PerformanceScriptTimingImpl.get_sourceColumn(instance);
+    }
+
+    pub fn get_forcedStyleDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        return try PerformanceScriptTimingImpl.get_forcedStyleDuration(instance);
+    }
+
+    pub fn get_forcedLayoutDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        return try PerformanceScriptTimingImpl.get_forcedLayoutDuration(instance);
     }
 
     /// Extended attributes: [Default]

@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const Reducer = runtime.BorrowedCallbackFunction;
 
 pub const Return = runtime.JSValue;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "Reducer" };
 
 pub const Args = struct {
     accumulator: runtime.JSValue,

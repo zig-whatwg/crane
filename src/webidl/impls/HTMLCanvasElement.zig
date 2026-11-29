@@ -383,7 +383,7 @@ const BlobTask = struct {
         defer if (blob) |b| runtime.Instance.releaseIfUnwrapped(b, generation);
         // 4.2.2. "Invoke callback with « result » and "report"."
         const argument: runtime.JSValue = if (blob) |b| .{ .instance = b } else .null;
-        const completion = engine.invokeCallbackFunction(realm, &self.callback, .undefined, &.{argument}, .{
+        const completion = engine.invokeCallbackFunction(realm, "BlobCallback", &self.callback, .undefined, &.{argument}, .{
             .report = .{ .report = reportCallbackException, .host = realm },
         }) catch |err| {
             log.debug("toBlob: the callback was not invoked: {s}", .{@errorName(err)});

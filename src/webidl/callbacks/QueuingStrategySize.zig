@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const QueuingStrategySize = runtime.BorrowedCallbackFunction;
 
 pub const Return = f64;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "QueuingStrategySize" };
 
 pub const Args = struct {
     chunk: runtime.JSValue,

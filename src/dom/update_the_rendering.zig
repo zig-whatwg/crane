@@ -141,6 +141,14 @@ pub const Loop = struct {
     /// refresh grid of `realm`'s event loop: a document timeline's time
     /// before its document's first rendering opportunity.
     latest_refresh: ?*const fn (realm: runtime.Context) ?i64 = null,
+    /// Whether `document`'s event loop has a rendering opportunity armed or
+    /// its rendering task queued: Long Animation Frames §3.2.1 "record task
+    /// end time" step 7, "the user agent believes that updating the
+    /// rendering of document's node navigable would have" a visible effect -
+    /// for a task a script entry point or an event firing started
+    /// (dom.frame_timing.recordPseudoTaskEndTime), where the window event
+    /// loop's own task end asks it directly.
+    rendering_expected: ?*const fn (document: *runtime.Instance) bool = null,
 };
 
 const animations = @import("animations/registry.zig");
@@ -158,6 +166,14 @@ pub fn latestRefresh(realm: runtime.Context) ?i64 {
     const impl = loop.get() orelse return null;
     const get = impl.latest_refresh orelse return null;
     return get(realm);
+}
+
+/// Loop.rendering_expected for `document`: false for a document no Browser
+/// loop runs.
+pub fn renderingExpected(document: *runtime.Instance) bool {
+    const impl = loop.get() orelse return false;
+    const expected = impl.rendering_expected orelse return false;
+    return expected(document);
 }
 
 const step_count = @typeInfo(Step).@"enum".field_names.len;

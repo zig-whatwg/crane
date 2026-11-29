@@ -1056,7 +1056,7 @@ fn invokeCallback(internal: *InternalState) !void {
     // second argument, and observer as the callback this value. If this
     // throws an exception, report the exception.
     const this_value: runtime.JSValue = .{ .instance = observer };
-    const completion = try engine.invokeCallbackFunction(realm, &callback, .{ .value = this_value }, &.{ entries.value, this_value }, .{
+    const completion = try engine.invokeCallbackFunction(realm, "IntersectionObserverCallback", &callback, .{ .value = this_value }, &.{ entries.value, this_value }, .{
         .report = .{ .report = reportException, .host = realm },
     });
     switch (completion) {

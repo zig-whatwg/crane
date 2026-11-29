@@ -161,6 +161,6 @@ pub const XPathNSResolver = struct {
         behavior: engine.ExceptionBehavior,
         allocator: std.mem.Allocator,
     ) engine.Error!engine.Returned(?runtime.DOMString) {
-        return engine.callUserObjectOperationAs(?runtime.DOMString, .{}, realm, callback, "lookupNamespaceURI", this_arg, .{prefix}, behavior, allocator);
+        return engine.callUserObjectOperationAs(?runtime.DOMString, .{ .identifier = "XPathNSResolver" }, realm, callback, "lookupNamespaceURI", this_arg, .{prefix}, behavior, allocator);
     }
 };

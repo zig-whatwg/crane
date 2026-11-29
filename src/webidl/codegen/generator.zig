@@ -1968,7 +1968,7 @@ fn generateInterfaceFile(
     // WebIDL 3.11 "call a user object's operation": typed invoke helpers for
     // callback interfaces (EventListener, NodeFilter, XPathNSResolver).
     if (interface.callback) {
-        try writeCallbackInterfaceInvokers(allocator, w, own_ops.items, type_registry, ir);
+        try writeCallbackInterfaceInvokers(allocator, w, interface.name, own_ops.items, type_registry, ir);
     }
 
     // Close struct
@@ -3428,6 +3428,11 @@ fn appendCallbackBaseZigType(
     }
 }
 
+/// The `engine.ReturnOptions` a generated helper passes: the return type's
+/// interface, a restricted float or ByteString return, and `identifier` -
+/// the callback type's name, which the engine hands HostHooks.
+/// recordTimingInfoForUserCallback (Long Animation Frames' invoker name for
+/// a user callback; Blink's class_like_name_, one per callback type).
 fn formatReturnOptionsLiteral(
     allocator: std.mem.Allocator,
     idl_type: types.IDLType,
@@ -3435,33 +3440,25 @@ fn formatReturnOptionsLiteral(
     ir: ?*const ir_mod.IR,
     used: *CallbackImports,
     inline_interfaces_import: bool,
+    identifier: []const u8,
 ) ![]u8 {
     const iface_name = writer.interfaceTypeName(idl_type, type_registry);
     const restricted = writer.isRestrictedFloat(idl_type, ir);
     const byte_str = writer.isByteString(idl_type, ir);
-    if (iface_name == null and !restricted and !byte_str) {
-        return allocator.dupe(u8, ".{}");
-    }
     var out = std.ArrayList(u8).empty;
     errdefer out.deinit(allocator);
     try out.appendSlice(allocator, ".{ ");
-    var first = true;
     if (iface_name) |name| {
         if (!inline_interfaces_import) used.interfaces = true;
         try out.appendSlice(allocator, if (inline_interfaces_import) ".interface = @import(\"interfaces\")." else ".interface = interfaces.");
         try out.appendSlice(allocator, name);
-        first = false;
+        try out.appendSlice(allocator, ", ");
     }
-    if (restricted) {
-        if (!first) try out.appendSlice(allocator, ", ");
-        try out.appendSlice(allocator, ".restricted_float = true");
-        first = false;
-    }
-    if (byte_str) {
-        if (!first) try out.appendSlice(allocator, ", ");
-        try out.appendSlice(allocator, ".byte_string = true");
-    }
-    try out.appendSlice(allocator, " }");
+    if (restricted) try out.appendSlice(allocator, ".restricted_float = true, ");
+    if (byte_str) try out.appendSlice(allocator, ".byte_string = true, ");
+    try out.appendSlice(allocator, ".identifier = \"");
+    try out.appendSlice(allocator, identifier);
+    try out.appendSlice(allocator, "\" }");
     return out.toOwnedSlice(allocator);
 }
 
@@ -3470,6 +3467,7 @@ fn formatReturnOptionsLiteral(
 fn writeCallbackInterfaceInvokers(
     allocator: std.mem.Allocator,
     w: anytype,
+    interface_name: []const u8,
     own_ops: []const types.Operation,
     type_registry: ?*const ir_mod.TypeRegistry,
     ir: ?*const ir_mod.IR,
@@ -3491,7 +3489,7 @@ fn writeCallbackInterfaceInvokers(
         var used: CallbackImports = .{};
         const ret_type = try formatCallbackZigType(allocator, op.idlType, type_registry, &used);
         defer allocator.free(ret_type);
-        const ret_opts = try formatReturnOptionsLiteral(allocator, op.idlType, type_registry, ir, &used, true);
+        const ret_opts = try formatReturnOptionsLiteral(allocator, op.idlType, type_registry, ir, &used, true, interface_name);
         defer allocator.free(ret_opts);
 
         try w.print("\n    /// WebIDL 3.11 \"call a user object's operation\" for `{s}`.\n", .{op_name});
@@ -3544,7 +3542,7 @@ pub fn generateCallback(
     const ret_opts = if (is_promise)
         try allocator.dupe(u8, ".{}")
     else
-        try formatReturnOptionsLiteral(allocator, callback.idlType, type_registry, ir, &used, false);
+        try formatReturnOptionsLiteral(allocator, callback.idlType, type_registry, ir, &used, false, callback.name);
     defer allocator.free(ret_opts);
 
     var arg_types = std.ArrayList([]u8).empty;
@@ -3627,16 +3625,19 @@ pub fn generateCallback(
     }
 
     if (is_promise) {
-        try w.writeAll(
+        // The callback type's identifier goes to the engine with each call
+        // (HostHooks.recordTimingInfoForUserCallback: Long Animation Frames'
+        // invoker name).
+        try w.print(
             \\/// WebIDL 3.12 "invoke a callback function" for a Promise-returning callback (WebIDL 3.2.24).
             \\pub fn invoke(
             \\    realm: engine.Context,
             \\    callback: *const engine.CallbackFunction,
             \\    this_arg: engine.CallbackThis,
             \\    args: Args,
-            \\) engine.Error!engine.Owned {
-            \\    return engine.invokeCallbackFunctionToPromise(.webidl, realm, callback, this_arg, args);
-            \\}
+            \\) engine.Error!engine.Owned {{
+            \\    return engine.invokeCallbackFunctionToPromise(.webidl, "{s}", realm, callback, this_arg, args);
+            \\}}
             \\
             \\/// WebIDL 3.12 "invoke a callback function" using ECMAScript PromiseResolve (0 extra ticks for same-realm %Promise%).
             \\pub fn invokePromiseResolve(
@@ -3644,11 +3645,11 @@ pub fn generateCallback(
             \\    callback: *const engine.CallbackFunction,
             \\    this_arg: engine.CallbackThis,
             \\    args: Args,
-            \\) engine.Error!engine.Owned {
-            \\    return engine.invokeCallbackFunctionToPromise(.promise_resolve, realm, callback, this_arg, args);
-            \\}
+            \\) engine.Error!engine.Owned {{
+            \\    return engine.invokeCallbackFunctionToPromise(.promise_resolve, "{s}", realm, callback, this_arg, args);
+            \\}}
             \\
-        );
+        , .{ callback.name, callback.name });
     } else {
         try w.writeAll(
             \\/// WebIDL 3.12 "invoke a callback function" with typed arguments and return conversion.

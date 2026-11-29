@@ -535,7 +535,7 @@ test "a callback of one world is handed another world's held value as its own" {
     defer callback.release();
     const argument = try engine.evaluateClassicScript(page.realm, .{ .utf8 = "({ v: 5 })" }, "", null, reporter);
     defer argument.release();
-    const completion = try engine.invokeCallbackFunction(page.realm, &callback, .undefined, &.{argument.value}, .rethrow);
+    const completion = try engine.invokeCallbackFunction(page.realm, "", &callback, .undefined, &.{argument.value}, .rethrow);
     switch (completion) {
         .normal => |value| value.release(),
         .throw => |thrown| {

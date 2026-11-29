@@ -11,7 +11,7 @@ const dictionaries = @import("dictionaries");
 pub const CreateParserOptionsCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = ?dictionaries.SetHTMLUnsafeOptions;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "CreateParserOptionsCallback" };
 
 pub const Args = struct {
     options: dictionaries.SetHTMLUnsafeOptions,

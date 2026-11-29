@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const AudioDataOutputCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "AudioDataOutputCallback" };
 
 pub const Args = struct {
     output: *runtime.Instance,

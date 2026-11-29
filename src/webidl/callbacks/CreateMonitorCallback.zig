@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const CreateMonitorCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "CreateMonitorCallback" };
 
 pub const Args = struct {
     monitor: *runtime.Instance,

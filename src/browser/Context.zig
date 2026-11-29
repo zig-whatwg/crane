@@ -530,7 +530,9 @@ fn windowReporter(realm: runtime.Context) engine.Reporter {
 /// dropped. The callback this value is the WindowProxy. (For animation frames
 /// the spec gives none, so a strict callback should see undefined; the
 /// WindowProxy is what this binding has always passed, and is kept.)
-pub fn invokeReporting(realm: runtime.Context, callback: runtime.JSValue, args: []const runtime.JSValue) void {
+/// `identifier` is the callback's type, as Long Animation Frames names it
+/// ("FrameRequestCallback", "TimerHandler:setTimeout"): static.
+pub fn invokeReporting(realm: runtime.Context, identifier: []const u8, callback: runtime.JSValue, args: []const runtime.JSValue) void {
     // BORROWED: the timer or frame entry keeps the function. No callback
     // context was recorded when it was converted.
     const function = engine.CallbackFunction{ .function = .{ .value = callback }, .context = null };
@@ -544,7 +546,7 @@ pub fn invokeReporting(realm: runtime.Context, callback: runtime.JSValue, args: 
     // reporter synchronously, inside the invocation, so the borrowed callback
     // is still alive then.
     var lazy: CallbackRealmReport = .{ .realm = realm, .callback = callback };
-    const completion = engine.invokeCallbackFunction(realm, &function, .global_this, args, .{ .report = .{ .report = CallbackRealmReport.report, .host = &lazy } }) catch |err| {
+    const completion = engine.invokeCallbackFunction(realm, identifier, &function, .global_this, args, .{ .report = .{ .report = CallbackRealmReport.report, .host = &lazy } }) catch |err| {
         log.debug("a timer or animation frame callback was not invoked: {}", .{err});
         return;
     };
@@ -1096,6 +1098,13 @@ fn runTimerSteps(opaque_data: ?*anyopaque) void {
     data.executing = true;
     defer data.executing = false;
 
+    // Step 8.4 (the timer initialization steps' "6."): record timing info for
+    // timer handler given handler, settings object and repeat (Long
+    // Animation Frames), before the handler runs - for a string handler with
+    // no Function to locate.
+    const timing = dom_mod.script_timing.recordTimingInfoForTimerHandler(data.realm, if (data.handler == .function) data.handler.function else null, data.is_interval);
+    defer dom_mod.script_timing.leave(timing);
+
     switch (data.handler) {
         // Step 8.4: invoke handler given arguments and "report", with callback
         // this value set to thisArg (the WindowProxy).
@@ -1105,7 +1114,7 @@ fn runTimerSteps(opaque_data: ?*anyopaque) void {
         .function => |function| {
             const monitor = dom_mod.performance_monitor.active(data.realm);
             const started: ?i64 = if (monitor) |m| m.willCallback(true) else null;
-            invokeReporting(data.realm, function, data.arguments);
+            invokeReporting(data.realm, if (data.is_interval) "TimerHandler:setInterval" else "TimerHandler:setTimeout", function, data.arguments);
             if (monitor) |m| if (m.didCallback(true, started)) |duration| m.reportHandler(data.realm, if (data.is_interval) "setInterval" else "setTimeout", true, duration);
         },
         // Step 8.5: create a classic script from the string - with the

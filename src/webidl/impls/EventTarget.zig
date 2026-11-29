@@ -1760,6 +1760,17 @@ fn dispatchTrustedWithThrows(target: *runtime.Instance, event: *runtime.Instance
 /// dispatchEvent()'s steps with isTrusted given: false for script (DOM 2.8
 /// step 2), true when the user agent fires the event.
 fn dispatchEventWithTrust(instance: *runtime.Instance, event: *runtime.Instance, trusted: bool, did_throw: ?*bool, target_override: ?*runtime.Instance, only_world: u32) anyerror!bool {
+    // DOM "fire an event" (a trusted dispatch: the user agent fires the
+    // event) step 1: "Let recordingTimingAsTask be the result of calling
+    // start recording task time if needed given target's relevant settings
+    // object" (Long Animation Frames §3.2.1), and step 7: if it is true,
+    // record task end time once the dispatch is done. An event fired outside
+    // any task with a document is a pseudo-task of its own, every listener's
+    // script in it (loaf-event-listener.html's "pseudo-task records all
+    // listeners"); inside one, nothing past the lookup.
+    const pseudo_task = if (trusted) dom_module.script_timing.startRecordingTaskTimeIfNeeded(instance.ctx) else null;
+    defer dom_module.script_timing.endPseudoTask(pseudo_task);
+
     // The event's dispatch state, taken once: every step below works on it.
     // An event with none never ran Event's constructing steps, so its
     // initialized flag is unset.
@@ -2212,6 +2223,12 @@ fn callListener(callback: engine.CallbackInterface, event: *runtime.Instance, cu
         _ = dom_module.window_globals.swapCurrentEvent(w, previous_event);
     };
 
+    // Step 2.12: "If listenerGlobal is a Window object, then record timing
+    // info for event listener given event and listener" (Long Animation
+    // Frames; its settings object is the listener callback's realm's).
+    const timing = if (listener_window != null) dom_module.script_timing.recordTimingInfoForEventListener(listener_realm, event, current_target, held.object.value) else null;
+    defer dom_module.script_timing.leave(timing);
+
     // Step 2.11: call a user object's operation with the listener's callback,
     // "handleEvent", « event », and event's currentTarget attribute value -
     // a function listener is called with `this` bound to it
@@ -2219,7 +2236,7 @@ fn callListener(callback: engine.CallbackInterface, event: *runtime.Instance, cu
     // exception: report exception for listener's callback's corresponding
     // JavaScript object's associated realm's global object."
     var reporter = DispatchReporter{ .realm = realm, .did_throw = did_throw };
-    const completion = engine.callUserObjectOperation(realm, &held, "handleEvent", .{ .value = .{ .instance = current_target } }, &.{.{ .instance = event }}, .{
+    const completion = engine.callUserObjectOperation(realm, "EventListener", &held, "handleEvent", .{ .value = .{ .instance = current_target } }, &.{.{ .instance = event }}, .{
         .report = .{ .report = DispatchReporter.report, .host = &reporter },
     }) catch |err| {
         log.debug("listener call failed: {}", .{err});
@@ -2315,6 +2332,13 @@ fn invokeIdlEventHandler(instance: *runtime.Instance, event: *runtime.Instance, 
         _ = dom_module.window_globals.swapCurrentEvent(w, previous_event);
     };
 
+    // DOM inner invoke step 2.12 for the event handler's listener (Long
+    // Animation Frames "record timing info for event listener"): its source
+    // location is the handler function's, as Blink's JSEventHandler hands
+    // its listener object to the monitor (GetListenerObject).
+    const timing = if (listener_window != null) dom_module.script_timing.recordTimingInfoForEventListener(associatedRealm(callback.function.value) orelse callback.context orelse realm, event, instance, callback.function.value) else null;
+    defer dom_module.script_timing.leave(timing);
+
     // "If an exception gets thrown by the callback, it will be rethrown,
     // ending these steps. The exception will propagate to the DOM event
     // dispatch logic, which will then report it" - for the global of the
@@ -2367,7 +2391,7 @@ fn invokeIdlEventHandler(instance: *runtime.Instance, event: *runtime.Instance, 
         return;
     }
 
-    const completion = engine.invokeCallbackFunction(realm, &callback, .{ .value = .{ .instance = instance } }, args, behavior) catch |err| {
+    const completion = engine.invokeCallbackFunction(realm, "EventHandlerNonNull", &callback, .{ .value = .{ .instance = instance } }, args, behavior) catch |err| {
         log.debug("event handler not invoked: {}", .{err});
         return;
     };

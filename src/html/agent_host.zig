@@ -82,6 +82,12 @@ pub const AgentHost = struct {
     /// read by the window open steps (html.navigation.termination_nesting).
     /// It was one per thread. Read and written on the agent's thread only.
     termination_nesting_level: u32 = 0,
+    /// Long Animation Frames: the agent's roots whose current frame timing
+    /// info has a pending script - what "record timing info for microtask
+    /// checkpoint" (HTML "perform a microtask checkpoint" step 8) finishes
+    /// (dom.script_timing). Links only: nothing to free. Read and written on
+    /// the agent's thread only.
+    script_timing: dom.script_timing.AgentScripts = .{},
 
     pub fn init(allocator: std.mem.Allocator) AgentHost {
         return .{

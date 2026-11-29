@@ -438,9 +438,9 @@ test "invokeCallbackFunctionToPromise: webidl wraps in new Promise, promise_reso
     {
         const cb = try Page.makeCallback(page.realm, "() => 123", page.realm);
         defer cb.release();
-        const p1 = try protocol.invokeCallbackFunctionToPromise(.webidl, page.realm, &cb, .undefined, .{});
+        const p1 = try protocol.invokeCallbackFunctionToPromise(.webidl, "", page.realm, &cb, .undefined, .{});
         defer p1.release();
-        const p2 = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, page.realm, &cb, .undefined, .{});
+        const p2 = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, "", page.realm, &cb, .undefined, .{});
         defer p2.release();
         // V8 PromiseState: 0 = pending, 1 = fulfilled, 2 = rejected.
         try testing.expectEqual(@as(c_int, 1), ffi.v8_Promise_State(@ptrCast(@alignCast(p1.value.handle.ptr))));
@@ -454,9 +454,9 @@ test "invokeCallbackFunctionToPromise: webidl wraps in new Promise, promise_reso
         const cb: protocol.CallbackFunction = .{ .function = setup_res, .context = page.realm };
         defer cb.release();
 
-        const p_webidl = try protocol.invokeCallbackFunctionToPromise(.webidl, page.realm, &cb, .undefined, .{});
+        const p_webidl = try protocol.invokeCallbackFunctionToPromise(.webidl, "", page.realm, &cb, .undefined, .{});
         defer p_webidl.release();
-        const p_pr = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, page.realm, &cb, .undefined, .{});
+        const p_pr = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, "", page.realm, &cb, .undefined, .{});
         defer p_pr.release();
 
         const check_cb = try Page.makeCallback(
@@ -486,7 +486,7 @@ test "invokeCallbackFunctionToPromise: webidl wraps in new Promise, promise_reso
         defer other_p.release();
         const cb = try Page.makeCallback(page.realm, "(p) => p", page.realm);
         defer cb.release();
-        const returned = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, page.realm, &cb, .undefined, .{other_p.borrow()});
+        const returned = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, "", page.realm, &cb, .undefined, .{other_p.borrow()});
         defer returned.release();
         try testing.expect(!protocol.sameValue(page.realm, other_p.borrow(), returned.borrow()));
     }
@@ -499,7 +499,7 @@ test "invokeCallbackFunctionToPromise: webidl wraps in new Promise, promise_reso
             page.realm,
         );
         defer cb.release();
-        const p = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, page.realm, &cb, .undefined, .{});
+        const p = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, "", page.realm, &cb, .undefined, .{});
         defer p.release();
         try testing.expectEqual(@as(c_int, 2), ffi.v8_Promise_State(@ptrCast(@alignCast(p.value.handle.ptr))));
     }
@@ -508,9 +508,9 @@ test "invokeCallbackFunctionToPromise: webidl wraps in new Promise, promise_reso
     {
         const cb = try Page.makeCallback(page.realm, "() => { throw new TypeError('boom'); }", page.realm);
         defer cb.release();
-        const p1 = try protocol.invokeCallbackFunctionToPromise(.webidl, page.realm, &cb, .undefined, .{});
+        const p1 = try protocol.invokeCallbackFunctionToPromise(.webidl, "", page.realm, &cb, .undefined, .{});
         defer p1.release();
-        const p2 = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, page.realm, &cb, .undefined, .{});
+        const p2 = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, "", page.realm, &cb, .undefined, .{});
         defer p2.release();
         // V8 PromiseState: 0 = pending, 1 = fulfilled, 2 = rejected.
         try testing.expectEqual(@as(c_int, 2), ffi.v8_Promise_State(@ptrCast(@alignCast(p1.value.handle.ptr))));
@@ -677,11 +677,11 @@ test "handle counts over 64 calls: zero global handle bytes leaked across all B6
                     .normal => |h| h.release(alloc),
                     .throw => |t| t.release(),
                 }
-                const p1 = try protocol.invokeCallbackFunctionToPromise(.webidl, r, c_str, .undefined, .{runtime.DOMString.initInterned("a")});
+                const p1 = try protocol.invokeCallbackFunctionToPromise(.webidl, "", r, c_str, .undefined, .{runtime.DOMString.initInterned("a")});
                 p1.release();
-                const p1b = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, r, c_str, .undefined, .{runtime.DOMString.initInterned("a")});
+                const p1b = try protocol.invokeCallbackFunctionToPromise(.promise_resolve, "", r, c_str, .undefined, .{runtime.DOMString.initInterned("a")});
                 p1b.release();
-                const p2 = try protocol.invokeCallbackFunctionToPromise(.webidl, r, c_throw, .undefined, .{});
+                const p2 = try protocol.invokeCallbackFunctionToPromise(.webidl, "", r, c_throw, .undefined, .{});
                 p2.release();
                 switch (try protocol.constructCallbackFunctionAs(*runtime.Instance, .{ .interface = interfaces.HTMLElement }, r, c_ctor, .{}, alloc)) {
                     .normal => |h| h.release(alloc),

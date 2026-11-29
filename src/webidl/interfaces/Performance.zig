@@ -150,11 +150,9 @@ pub const Performance = struct {
     /// Generated from [Default] toJSON extended attribute
     pub const PerformanceToJSON = struct {
         timeOrigin: DOMHighResTimeStamp,
-        eventCounts: *runtime.Instance,
         interactionCount: u64,
         timing: *runtime.Instance,
         navigation: *runtime.Instance,
-        onresourcetimingbufferfull: EventHandler,
 
         pub const default_to_json = true;
     };

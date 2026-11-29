@@ -1139,6 +1139,14 @@ pub fn call_send(instance: *runtime.Instance, body: webidl.Opt(?typedefs.Documen
             }
         };
         var owner: SyncOwner = .{ .context = instance.ctx, .instance = instance, .generation = runtime.SlabAllocator.generationOf(instance) };
+        // The XHR's "pause until": HTML "pause" steps 2 and 5 - Long
+        // Animation Frames records the pause's duration for the running
+        // script (Blink: probe::DidFinishSyncXHR, xml_http_request.cc).
+        const time_before_pause_ns: i64 = @intCast(@import("platform").monotonicNow().ns);
+        defer {
+            const paused_ns: i64 = @as(i64, @intCast(@import("platform").monotonicNow().ns)) - time_before_pause_ns;
+            dom_mod.script_timing.recordPauseDuration(owner.context, @as(f64, @floatFromInt(@max(paused_ns, 0))) / std.time.ns_per_ms);
+        }
         send_algo.sendSync(xhr_state, effective_body, .{ .context = &owner, .is_live = SyncOwner.alive }) catch |err| {
             return switch (err) {
                 error.TimeoutError => error.TimeoutError,

@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const PositionErrorCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "PositionErrorCallback" };
 
 pub const Args = struct {
     positionError: *runtime.Instance,

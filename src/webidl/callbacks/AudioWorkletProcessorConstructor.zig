@@ -11,7 +11,7 @@ const interfaces = @import("interfaces");
 pub const AudioWorkletProcessorConstructor = runtime.BorrowedCallbackFunction;
 
 pub const Return = *runtime.Instance;
-pub const return_options: engine.ReturnOptions = .{ .interface = interfaces.AudioWorkletProcessor };
+pub const return_options: engine.ReturnOptions = .{ .interface = interfaces.AudioWorkletProcessor, .identifier = "AudioWorkletProcessorConstructor" };
 
 pub const Args = struct {
     options: runtime.JSValue,

@@ -799,10 +799,10 @@ test "protocol: invoke a callback function - the value, a rethrown or a reported
     defer callback.deinit(allocator);
     const args = [_]runtime.JSValue{ runtime.JSValue.fromNumber(1), runtime.JSValue.fromNumber(2) };
 
-    const plain = try protocol.invokeCallbackFunction(ctx, &callbackFunction(callback, ctx), .undefined, &args, .rethrow);
+    const plain = try protocol.invokeCallbackFunction(ctx, "", &callbackFunction(callback, ctx), .undefined, &args, .rethrow);
     try std.testing.expectEqual(@as(i32, 3), int32Of(plain.normal));
     plain.normal.release();
-    const with_global = try protocol.invokeCallbackFunction(ctx, &callbackFunction(callback, ctx), .global_this, &args, .rethrow);
+    const with_global = try protocol.invokeCallbackFunction(ctx, "", &callbackFunction(callback, ctx), .global_this, &args, .rethrow);
     try std.testing.expectEqual(@as(i32, 103), int32Of(with_global.normal));
     with_global.normal.release();
 
@@ -811,13 +811,13 @@ test "protocol: invoke a callback function - the value, a rethrown or a reported
     var throwing = try bound(thrower.handle);
     defer throwing.deinit(allocator);
     // "rethrow": the thrown value handed back, not pending.
-    const rethrown = try protocol.invokeCallbackFunction(ctx, &callbackFunction(throwing, ctx), .undefined, &.{}, .rethrow);
+    const rethrown = try protocol.invokeCallbackFunction(ctx, "", &callbackFunction(throwing, ctx), .undefined, &.{}, .rethrow);
     try std.testing.expect(rethrown == .throw);
     try std.testing.expect(try holds("rethrown", rethrown.throw.value.handle.ptr, "rethrown === globalThis.invokedError ? 1 : 0"));
     rethrown.throw.release();
     // "report": reported for the callback's realm, then undefined.
     var reports: Reports = .{};
-    const reported = try protocol.invokeCallbackFunction(ctx, &callbackFunction(throwing, ctx), .undefined, &.{}, .{ .report = .{ .report = Reports.report, .host = &reports } });
+    const reported = try protocol.invokeCallbackFunction(ctx, "", &callbackFunction(throwing, ctx), .undefined, &.{}, .{ .report = .{ .report = Reports.report, .host = &reports } });
     try std.testing.expect(reported == .normal);
     try std.testing.expectEqual(protocol.ValueType.undefined, protocol.typeOf(ctx, reported.normal.value));
     try std.testing.expectEqual(@as(usize, 1), reports.count);
@@ -825,7 +825,7 @@ test "protocol: invoke a callback function - the value, a rethrown or a reported
     try std.testing.expect(reports.had_message);
 
     // [LegacyTreatNonObjectAsNull]: not callable, not called.
-    const nothing = try protocol.invokeCallbackFunction(ctx, &callbackFunction(runtime.JSValue.fromNumber(5), ctx), .undefined, &.{}, .rethrow);
+    const nothing = try protocol.invokeCallbackFunction(ctx, "", &callbackFunction(runtime.JSValue.fromNumber(5), ctx), .undefined, &.{}, .rethrow);
     try std.testing.expectEqual(protocol.ValueType.undefined, protocol.typeOf(ctx, nothing.normal.value));
 }
 
@@ -879,7 +879,7 @@ test "protocol: a reported exception is located where it was thrown, a thrown va
     var throwing = try bound(thrower);
     defer throwing.deinit(allocator);
     var from_call: Located = .{};
-    _ = try protocol.invokeCallbackFunction(ctx, &callbackFunction(throwing, ctx), .undefined, &.{}, from_call.behavior());
+    _ = try protocol.invokeCallbackFunction(ctx, "", &callbackFunction(throwing, ctx), .undefined, &.{}, from_call.behavior());
     try std.testing.expectEqual(@as(usize, 1), from_call.count);
     try std.testing.expectEqualStrings(url, from_call.file());
     try std.testing.expectEqual(@as(u32, 2), from_call.lineno);
@@ -891,11 +891,11 @@ test "protocol: a reported exception is located where it was thrown, a thrown va
     var object = try bound(listener);
     defer object.deinit(allocator);
     var from_operation: Located = .{};
-    _ = try protocol.callUserObjectOperation(ctx, &callbackInterface(object, ctx), "acceptNode", .undefined, &.{}, from_operation.behavior());
+    _ = try protocol.callUserObjectOperation(ctx, "", &callbackInterface(object, ctx), "acceptNode", .undefined, &.{}, from_operation.behavior());
     try std.testing.expectEqualStrings(url, from_operation.file());
     try std.testing.expectEqual(@as(u32, 3), from_operation.lineno);
     var from_getter: Located = .{};
-    _ = try protocol.callUserObjectOperation(ctx, &callbackInterface(object, ctx), "handleEvent", .undefined, &.{}, from_getter.behavior());
+    _ = try protocol.callUserObjectOperation(ctx, "", &callbackInterface(object, ctx), "handleEvent", .undefined, &.{}, from_getter.behavior());
     try std.testing.expectEqualStrings(url, from_getter.file());
     try std.testing.expectEqual(@as(u32, 6), from_getter.lineno);
 
@@ -903,10 +903,10 @@ test "protocol: a reported exception is located where it was thrown, a thrown va
     const round = struct {
         fn run(c: runtime.Context, f: runtime.JSValue, o: runtime.JSValue) !void {
             var located: Located = .{};
-            _ = try protocol.invokeCallbackFunction(c, &callbackFunction(f, c), .undefined, &.{}, located.behavior());
-            (try protocol.invokeCallbackFunction(c, &callbackFunction(f, c), .undefined, &.{}, .rethrow)).throw.release();
-            _ = try protocol.callUserObjectOperation(c, &callbackInterface(o, c), "handleEvent", .undefined, &.{}, located.behavior());
-            (try protocol.callUserObjectOperation(c, &callbackInterface(o, c), "acceptNode", .undefined, &.{}, .rethrow)).throw.release();
+            _ = try protocol.invokeCallbackFunction(c, "", &callbackFunction(f, c), .undefined, &.{}, located.behavior());
+            (try protocol.invokeCallbackFunction(c, "", &callbackFunction(f, c), .undefined, &.{}, .rethrow)).throw.release();
+            _ = try protocol.callUserObjectOperation(c, "", &callbackInterface(o, c), "handleEvent", .undefined, &.{}, located.behavior());
+            (try protocol.callUserObjectOperation(c, "", &callbackInterface(o, c), "acceptNode", .undefined, &.{}, .rethrow)).throw.release();
         }
     }.run;
     try round(ctx, throwing, object);
@@ -924,7 +924,7 @@ test "protocol: call a user object's operation - a function, a handleEvent, a th
     defer function.deinit();
     var as_function = try bound(function.handle);
     defer as_function.deinit(allocator);
-    const doubled = try protocol.callUserObjectOperation(ctx, &callbackInterface(as_function, ctx), "handleEvent", .undefined, &args, .rethrow);
+    const doubled = try protocol.callUserObjectOperation(ctx, "", &callbackInterface(as_function, ctx), "handleEvent", .undefined, &args, .rethrow);
     try std.testing.expectEqual(@as(i32, 10), int32Of(doubled.normal));
     doubled.normal.release();
 
@@ -933,7 +933,7 @@ test "protocol: call a user object's operation - a function, a handleEvent, a th
     var as_object = try bound(listener.handle);
     defer as_object.deinit(allocator);
     // thisArg is O, whatever was given.
-    const called = try protocol.callUserObjectOperation(ctx, &callbackInterface(as_object, ctx), "handleEvent", .undefined, &args, .rethrow);
+    const called = try protocol.callUserObjectOperation(ctx, "", &callbackInterface(as_object, ctx), "handleEvent", .undefined, &args, .rethrow);
     try std.testing.expectEqual(@as(i32, 6), int32Of(called.normal));
     called.normal.release();
 
@@ -941,7 +941,7 @@ test "protocol: call a user object's operation - a function, a handleEvent, a th
     defer getter.deinit();
     var throwing_getter = try bound(getter.handle);
     defer throwing_getter.deinit(allocator);
-    const from_get = try protocol.callUserObjectOperation(ctx, &callbackInterface(throwing_getter, ctx), "handleEvent", .undefined, &.{}, .rethrow);
+    const from_get = try protocol.callUserObjectOperation(ctx, "", &callbackInterface(throwing_getter, ctx), "handleEvent", .undefined, &.{}, .rethrow);
     try std.testing.expect(try holds("fromGet", from_get.throw.value.handle.ptr, "fromGet === globalThis.getterError ? 1 : 0"));
     from_get.throw.release();
 
@@ -949,7 +949,7 @@ test "protocol: call a user object's operation - a function, a handleEvent, a th
     defer not_callable.deinit();
     var five = try bound(not_callable.handle);
     defer five.deinit(allocator);
-    const type_error = try protocol.callUserObjectOperation(ctx, &callbackInterface(five, ctx), "handleEvent", .undefined, &.{}, .rethrow);
+    const type_error = try protocol.callUserObjectOperation(ctx, "", &callbackInterface(five, ctx), "handleEvent", .undefined, &.{}, .rethrow);
     try std.testing.expect(try holds("notCallable", type_error.throw.value.handle.ptr, "notCallable instanceof TypeError ? 1 : 0"));
     type_error.throw.release();
 }
@@ -1148,8 +1148,8 @@ test "protocol: the values, callbacks and iteration operations leave no Global b
             _ = protocol.typeOf(c, o);
             _ = protocol.sameValue(c, o, f);
             (try protocol.parseJsonToValue(c, "[1]")).release();
-            (try protocol.invokeCallbackFunction(c, &callbackFunction(f, c), .global_this, &.{runtime.JSValue.fromNumber(1)}, .rethrow)).normal.release();
-            (try protocol.callUserObjectOperation(c, &callbackInterface(o, c), "handleEvent", .undefined, &.{}, .rethrow)).normal.release();
+            (try protocol.invokeCallbackFunction(c, "", &callbackFunction(f, c), .global_this, &.{runtime.JSValue.fromNumber(1)}, .rethrow)).normal.release();
+            (try protocol.callUserObjectOperation(c, "", &callbackInterface(o, c), "handleEvent", .undefined, &.{}, .rethrow)).normal.release();
             const items = try protocol.convertToSequence(c, it, allocator);
             for (items) |item| item.release();
             allocator.free(items);
@@ -1212,22 +1212,22 @@ test "protocol: prepare to run a callback makes the callback context the incumbe
     // A built-in callback has no script frame: the incumbent is the callback
     // context, whichever realm that is.
     recorded_incumbent = null;
-    (try protocol.invokeCallbackFunction(ctx, &callbackFunction(native.value(), other), .undefined, &.{}, .rethrow)).normal.release();
+    (try protocol.invokeCallbackFunction(ctx, "", &callbackFunction(native.value(), other), .undefined, &.{}, .rethrow)).normal.release();
     try std.testing.expectEqual(@as(?runtime.Context, other), recorded_incumbent);
-    (try protocol.invokeCallbackFunction(ctx, &callbackFunction(native.value(), here), .undefined, &.{}, .rethrow)).normal.release();
+    (try protocol.invokeCallbackFunction(ctx, "", &callbackFunction(native.value(), here), .undefined, &.{}, .rethrow)).normal.release();
     try std.testing.expectEqual(@as(?runtime.Context, here), recorded_incumbent);
 
     // A script function is its own incumbent: its frame is newer than the
     // backup entry.
     const script_function = try Made.of("(function () { recordIncumbent(); })");
     defer script_function.deinit();
-    (try protocol.invokeCallbackFunction(ctx, &callbackFunction(script_function.value(), other), .undefined, &.{}, .rethrow)).normal.release();
+    (try protocol.invokeCallbackFunction(ctx, "", &callbackFunction(script_function.value(), other), .undefined, &.{}, .rethrow)).normal.release();
     try std.testing.expectEqual(@as(?runtime.Context, here), recorded_incumbent);
 
     // Call a user object's operation: the same, around the Get and the call.
     const listener = try Made.of("({ handleEvent: recordIncumbent })");
     defer listener.deinit();
-    (try protocol.callUserObjectOperation(ctx, &callbackInterface(listener.value(), other), "handleEvent", .undefined, &.{}, .rethrow)).normal.release();
+    (try protocol.callUserObjectOperation(ctx, "", &callbackInterface(listener.value(), other), "handleEvent", .undefined, &.{}, .rethrow)).normal.release();
     try std.testing.expectEqual(@as(?runtime.Context, other), recorded_incumbent);
 }
 
@@ -1260,7 +1260,7 @@ test "protocol: a kept callback function or interface records the incumbent real
     kept = null;
     defer function.release();
     try std.testing.expectEqual(@as(?runtime.Context, here), function.context);
-    const called = try protocol.invokeCallbackFunction(ctx, &function, .undefined, &.{runtime.JSValue.fromNumber(2)}, .rethrow);
+    const called = try protocol.invokeCallbackFunction(ctx, "", &function, .undefined, &.{runtime.JSValue.fromNumber(2)}, .rethrow);
     defer called.normal.release();
     try std.testing.expectEqual(@as(i32, 3), int32Of(called.normal));
 
@@ -1277,7 +1277,7 @@ test "protocol: a kept callback function or interface records the incumbent real
     v8.interface_mod.freeConvertedArg(runtime.BorrowedCallbackInterface, allocator, converted);
     defer interface.release();
     try std.testing.expectEqual(@as(?runtime.Context, here), interface.context);
-    const result = try protocol.callUserObjectOperation(ctx, &interface, "handleEvent", .undefined, &.{runtime.JSValue.fromNumber(2)}, .rethrow);
+    const result = try protocol.callUserObjectOperation(ctx, "", &interface, "handleEvent", .undefined, &.{runtime.JSValue.fromNumber(2)}, .rethrow);
     defer result.normal.release();
     try std.testing.expectEqual(@as(i32, 6), int32Of(result.normal));
 }
@@ -1440,11 +1440,11 @@ test "protocol: callback contexts, asynchronous iterators and async-from-sync le
     defer values.deinit();
     const round = struct {
         fn run(c: runtime.Context, o: runtime.Context, n: runtime.JSValue, v: runtime.JSValue) !void {
-            (try protocol.invokeCallbackFunction(c, &callbackFunction(n, o), .undefined, &.{}, .rethrow)).normal.release();
+            (try protocol.invokeCallbackFunction(c, "", &callbackFunction(n, o), .undefined, &.{}, .rethrow)).normal.release();
             var counter: Counter = .{ .ctx = c };
             const iterator = try protocol.createAsyncIterator(c, &Counter.steps, &counter);
             const next = try protocol.getProperty(c, iterator.value, "next");
-            const called = try protocol.invokeCallbackFunction(c, &callbackFunction(next.value, c), .{ .value = iterator.value }, &.{}, .rethrow);
+            const called = try protocol.invokeCallbackFunction(c, "", &callbackFunction(next.value, c), .{ .value = iterator.value }, &.{}, .rethrow);
             called.normal.release();
             next.release();
             iterator.release();
@@ -1538,12 +1538,12 @@ test "protocol: a platform object converts to its wrapper in its relevant realm,
     // An argument, and the callback this value.
     const identity = try identityFunction();
     defer identity.deinit();
-    const returned = (try protocol.invokeCallbackFunction(here, &callbackFunction(identity.value(), null), .undefined, &.{platform_object}, .rethrow)).normal;
+    const returned = (try protocol.invokeCallbackFunction(here, "", &callbackFunction(identity.value(), null), .undefined, &.{platform_object}, .rethrow)).normal;
     defer returned.release();
     try std.testing.expect(protocol.sameValue(ctx, returned.value, expected));
     const self_function = try Made.of("(function () { 'use strict'; return this; })");
     defer self_function.deinit();
-    const this_value = (try protocol.invokeCallbackFunction(here, &callbackFunction(self_function.value(), null), .{ .value = platform_object }, &.{}, .rethrow)).normal;
+    const this_value = (try protocol.invokeCallbackFunction(here, "", &callbackFunction(self_function.value(), null), .{ .value = platform_object }, &.{}, .rethrow)).normal;
     defer this_value.release();
     try std.testing.expect(protocol.sameValue(ctx, this_value.value, expected));
 

@@ -12,7 +12,7 @@ const typedefs = @import("typedefs");
 pub const OnErrorEventHandlerNonNull = runtime.BorrowedCallbackFunction;
 
 pub const Return = runtime.JSValue;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "OnErrorEventHandlerNonNull" };
 
 pub const Args = struct {
     event: typedefs.EventOrDOMString,

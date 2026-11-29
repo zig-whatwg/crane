@@ -52,7 +52,6 @@ pub const interface_skip_list = .{
     "DeviceChangeEvent", // MediaDeviceInfo array issues
     "GamepadHapticActuator", // GamepadHapticEffectType array issues
     "MediaMetadata", // ChapterInformation array issues
-    "PerformanceLongAnimationFrameTiming", // PerformanceScriptTiming array issues
     "PressureObserver", // Missing cached field
     "PushManager", // Missing cached field
     "PushSubscriptionOptions", // ArrayBuffer type issues

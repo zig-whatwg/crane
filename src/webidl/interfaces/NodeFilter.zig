@@ -295,6 +295,6 @@ pub const NodeFilter = struct {
         behavior: engine.ExceptionBehavior,
         allocator: std.mem.Allocator,
     ) engine.Error!engine.Returned(u16) {
-        return engine.callUserObjectOperationAs(u16, .{}, realm, callback, "acceptNode", this_arg, .{node}, behavior, allocator);
+        return engine.callUserObjectOperationAs(u16, .{ .identifier = "NodeFilter" }, realm, callback, "acceptNode", this_arg, .{node}, behavior, allocator);
     }
 };

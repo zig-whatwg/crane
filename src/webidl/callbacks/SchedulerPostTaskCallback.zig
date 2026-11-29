@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const SchedulerPostTaskCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = runtime.JSValue;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "SchedulerPostTaskCallback" };
 
 pub const Args = struct {};
 

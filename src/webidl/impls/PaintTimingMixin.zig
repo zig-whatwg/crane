@@ -1,4 +1,13 @@
 //! Implementation for PaintTimingMixin interface
+//!
+//! Spec: https://w3c.github.io/paint-timing/#painttimingmixin
+//!
+//! The mixin's members are implemented once, here, for every interface that
+//! includes it: an entry's paint timing info is its own type's, which this
+//! reads through `dom.performance_timeline` (PerformanceLongAnimationFrameTiming
+//! installs `paint_timing_info`). PerformancePaintTiming reports no paint yet
+//! (`needs-renderer`, dom.frame_timing's note): its members stay as they
+//! were - paintTime not implemented, presentationTime null.
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -8,6 +17,7 @@ const enums = @import("enums");
 const dictionaries = @import("dictionaries");
 const callbacks = @import("callbacks");
 const PaintTimingMixin = interfaces.PaintTimingMixin;
+const performance_timeline = @import("dom").performance_timeline;
 
 pub const State = PaintTimingMixin.State;
 
@@ -39,14 +49,16 @@ pub fn deinit(instance: *runtime.Instance) void {
     _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
 }
 
-/// Getter for paintTime
+/// Getter for paintTime: this's paint timing info's rendering update end
+/// time (Paint Timing 4.1).
 pub fn get_paintTime(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTimeStamp {
-    _ = instance;
-    return error.NotImplemented;
+    const times = performance_timeline.paintTimesOf(instance) orelse return error.NotImplemented;
+    return times.paint_time;
 }
 
-/// Getter for presentationTime
+/// Getter for presentationTime: this's paint timing info's
+/// implementation-defined presentation time, or null.
 pub fn get_presentationTime(instance: *runtime.Instance) anyerror!?typedefs.DOMHighResTimeStamp {
-    _ = instance;
-    return null;
+    const times = performance_timeline.paintTimesOf(instance) orelse return null;
+    return times.presentation_time;
 }
