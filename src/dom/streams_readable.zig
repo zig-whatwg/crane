@@ -509,7 +509,11 @@ pub const UnderlyingSource = struct {
         // An algorithm that returns undefined, unless start exists: invoke it
         // with « controller » and callback this value underlyingSource.
         const start_fn = self.start orelse return .{ .normal = try realm.undefinedValue() };
-        return realm.call(start_fn, self.this, &.{realm.instanceValue(controller)});
+        const controller_arg: typedefs.ReadableStreamController = if (controller.stateAs(interfaces.ReadableByteStreamController.State) != null)
+            .{ .readable_byte_stream_controller = controller }
+        else
+            .{ .readable_stream_default_controller = controller };
+        return realm.invokeAny(callbacks.call.UnderlyingSourceStartCallback, start_fn, self.this, .{ .controller = controller_arg });
     }
 
     fn pullErased(ctx: ?*anyopaque, realm: Realm, controller: *runtime.Instance) js.Error!Value {

@@ -368,7 +368,7 @@ pub const UnderlyingSink = struct {
         const start_fn = self.start orelse return .{ .normal = try realm.undefinedValue() };
         // Step 6: invoke start with « controller », exception behavior
         // "rethrow", callback this value underlyingSink.
-        return realm.call(start_fn, self.this, &.{realm.instanceValue(controller)});
+        return realm.invokeAny(callbacks.call.UnderlyingSinkStartCallback, start_fn, self.this, .{ .controller = controller });
     }
 
     fn writeErased(ctx: ?*anyopaque, realm: Realm, controller: *runtime.Instance, chunk: Value) js.Error!Value {
