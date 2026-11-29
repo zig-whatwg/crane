@@ -3242,7 +3242,10 @@ pub const ObservableArrayOptions = struct {
 
 /// WebIDL "create an observable array exotic object" with an empty backing
 /// list, its values converted per `options.element` and given to the
-/// owner's hooks. ENGINE-OWNED: never released by the caller.
+/// owner's hooks. The backing list is the array's own, as WebIDL's
+/// [[ProxyHandler]].[[BackingList]] is: an edge from the array the collector
+/// traces, never a root, so its values live exactly as long as the array.
+/// ENGINE-OWNED: never released by the caller.
 pub inline fn createObservableArray(realm: Context, options: ObservableArrayOptions) Error!JSValue {
     return impl.createObservableArray(realm, options);
 }

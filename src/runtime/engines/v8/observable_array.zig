@@ -5,7 +5,10 @@
 //! the adapter; host code reaches it through the engine protocol's
 //! `createObservableArray`.
 //! This creates a JavaScript Proxy that wraps an array-like backing store
-//! with change observation callbacks.
+//! with change observation callbacks. The backing list is the handler's, as
+//! WebIDL's [[BackingList]] is: a V8 Array the handler keeps under a private
+//! key, so the collector traces the values from the Proxy and none is a root
+//! (`ObservableArrayState.backing_list`).
 //!
 //! Spec: https://webidl.spec.whatwg.org/#es-observable-array
 //!
@@ -28,20 +31,60 @@ const EngineError = runtime.EngineError;
 /// The agent records, where each agent's registry lives.
 const protocol_agents = @import("protocol_agents.zig");
 
-/// Internal state for an ObservableArray exotic object
-/// This is stored in a registry keyed by the Proxy object
+/// A value the set steps were given, converted to the array's T: for an
+/// ObservableArray<I>, its platform object.
 const ConvertedValue = union(enum) {
     any,
     instance: *runtime.Instance,
 };
 
+/// The private key the handler keeps its [[BackingList]] under.
+const backing_list_key = "crane:observableArray:backingList";
+
+/// The state of an ObservableArray exotic object, found from its Proxy
+/// through its agent's registry.
+///
+/// WebIDL's [[BackingList]] is a slot of the Proxy's handler (WebIDL 3.10
+/// "create an observable array exotic object", step 2): its values live
+/// exactly as long as the array. Two halves keep it here, and every change
+/// writes both, in the same step:
+///
+/// - `backing_list`: the values as JavaScript values, in a V8 Array the
+///   handler keeps under a private key - Proxy -> handler -> Array -> each
+///   value, edges the collector traces, never a root. For an
+///   ObservableArray<any> this IS the backing list; for an
+///   ObservableArray<I> it is what keeps each platform object's wrapper (and
+///   so the platform object) alive for as long as the array.
+/// - `instances`: for an ObservableArray<I>, the backing list's IDL values -
+///   for an interface type the IDL value is the platform object - in order:
+///   what the owner's hooks and the host read, with no engine call. Links,
+///   not holds: `backing_list` keeps each wrapper, and with it the object.
+///
+/// The list was native strong engine handles, each value a root: an adopted
+/// CSSStyleSheet reaches its realm's native context through its map, the
+/// realm reaches the array (its owner's traced slot), and the collection
+/// that would have freed the list waited on the list - every popup, frame
+/// or page that left a sheet adopted kept its realm for its agent's life
+/// (lane hleakcss1; heap snapshots: each leaked native context reached only
+/// by (Global handles) -> CSSStyleSheet). Blink splits it the same way:
+/// ObservableArrayImplHelper::backing_list_ holds the IDL values (traced
+/// Members), and the Proxy's target keeps the backing list object's wrapper
+/// under a private property (chromium 70d757bc028e, third_party/blink/
+/// renderer/platform/bindings/observable_array.cc, ObservableArrayExoticObject
+/// ::Wrap; observable_array.h, ObservableArrayImplHelper::Trace).
 pub const ObservableArrayState = struct {
-    /// Allocator for memory management
     allocator: std.mem.Allocator,
 
-    /// The backing list (per WebIDL spec [[BackingList]])
-    /// Contains the indexed values
-    backing_list: std.ArrayList(JSValue),
+    /// The V8 Array of the backing list's JavaScript values, made at the
+    /// first value stored (an array that stays empty makes none) and kept by
+    /// the handler under `backing_list_key`. This is the state's WEAK handle
+    /// to it, for its own reads: only the handler reaches it, so it is never
+    /// empty while the Proxy lives - both go in one collection.
+    backing_list: ?*v8.Array = null,
+
+    /// For an ObservableArray<I>: the backing list's platform objects, the
+    /// same length and order as `backing_list` (empty for <any>).
+    instances: std.ArrayList(*runtime.Instance) = .empty,
 
     /// The V8 Proxy object this state is associated with
     /// Used to clear weak callback during cleanup
@@ -51,12 +94,6 @@ pub const ObservableArrayState = struct {
     /// createAgent did not make, whose states only the collector frees).
     registry: ?*Registry = null,
 
-    /// Callback for when an indexed value is set
-    on_set_indexed_value: ?*const fn (index: usize, value: JSValue) void = null,
-
-    /// Callback for when an indexed value is deleted
-    on_delete_indexed_value: ?*const fn (index: usize, old_value: JSValue) void = null,
-
     /// The array's T, and its owner's algorithms (engine.createObservableArray).
     element: engine.ObservableArrayElement = .any,
     hooks: ?*const engine.ObservableArrayHooks = null,
@@ -65,24 +102,17 @@ pub const ObservableArrayState = struct {
     owner: ?*runtime.Instance = null,
     owner_generation: u64 = 0,
 
-    /// The target array (string and symbol properties live there) is the
-    /// Proxy's: each trap is given it.
     pub fn init(allocator: std.mem.Allocator) ObservableArrayState {
-        return .{
-            .allocator = allocator,
-            .backing_list = .empty,
-        };
+        return .{ .allocator = allocator };
     }
 
-    /// The backing list's values are the list's own handles: released with
-    /// it, and the Proxy's Global (whose disposal ends its weak arm) with
-    /// them. V8 API calls: never from a first-pass weak callback.
+    /// The list's handle and the Proxy's (whose disposal ends its weak arm)
+    /// go with the state; the values are the list's, in the engine's heap.
+    /// V8 API calls: never from a first-pass weak callback.
     fn destroyWithHandles(self: *ObservableArrayState) void {
-        for (self.backing_list.items) |value| switch (value) {
-            .handle => |h| v8.v8_Value_Dispose(@ptrCast(h.ptr)),
-            else => {},
-        };
-        self.backing_list.deinit(self.allocator); // Zig 0.15: pass allocator
+        if (self.backing_list) |list| v8.v8_Value_Dispose(@ptrCast(list));
+        self.backing_list = null;
+        self.instances.deinit(self.allocator);
         if (self.proxy) |proxy| v8.v8_Value_Dispose(@ptrCast(proxy));
         self.proxy = null;
         self.allocator.destroy(self);
@@ -92,6 +122,64 @@ pub const ObservableArrayState = struct {
         const owner = self.owner orelse return null;
         if (runtime.SlabAllocator.generationOf(owner) != self.owner_generation) return null;
         return owner;
+    }
+
+    /// The backing list's size.
+    fn length(self: *const ObservableArrayState) usize {
+        return switch (self.element) {
+            .platform_object => self.instances.items.len,
+            .any => if (self.backing_list) |list| v8.v8_Array_Length(list) else 0,
+        };
+    }
+
+    /// The backing list's JavaScript value at `index` (< length), OWNED;
+    /// null when the engine could not read it.
+    fn item(self: *const ObservableArrayState, context: *v8.Context, index: usize) ?*v8.Value {
+        const list = self.backing_list orelse return null;
+        return v8.v8_Array_Get(context, list, @intCast(index));
+    }
+
+    /// The context the list was made in (the array's realm), for a native
+    /// read or write outside script; OWNED. Alive while the list is: the
+    /// list reaches it through its map.
+    fn listContext(self: *const ObservableArrayState) ?*v8.Context {
+        const list = self.backing_list orelse return null;
+        return v8.v8_Object_GetCreationContext(@ptrCast(list));
+    }
+
+    /// The V8 Array the values go in: made, and kept by `handler` under
+    /// `backing_list_key`, at the first value stored.
+    fn ensureList(self: *ObservableArrayState, isolate: *v8.Isolate, handler: *v8.Object) *v8.Array {
+        if (self.backing_list) |list| return list;
+        const list = v8.v8_Array_New(isolate, 0);
+        // An edge from the handler (v8_Array_Set defines each element: no
+        // Array.prototype setter runs on it).
+        v8.v8_Object_SetPrivateRef(handler, backing_list_key.ptr, backing_list_key.len, @ptrCast(list));
+        // The handler keeps the list from here: the state's handle is weak.
+        v8.v8_Global_SetWeak(@ptrCast(list), null, backingListCollected);
+        self.backing_list = list;
+        return list;
+    }
+
+    /// The backing list's size is now `new_length` (<= its size): the
+    /// values past it go - in the engine's heap and here, in one step. The
+    /// caller ran their delete steps.
+    fn truncate(self: *ObservableArrayState, context: *v8.Context, new_length: usize) void {
+        if (self.backing_list) |list| _ = v8.v8_Array_SetLength(list, context, @intCast(new_length));
+        if (new_length < self.instances.items.len) self.instances.shrinkRetainingCapacity(new_length);
+    }
+
+    /// WebIDL "set the length" for a new length at or under the size, and
+    /// the setter's "set the length of the backing list to 0": each value
+    /// from the end down to `new_length` deleted (its delete steps), then
+    /// the list shortened once.
+    fn removeFrom(self: *ObservableArrayState, context: *v8.Context, new_length: usize) void {
+        var index = self.length();
+        while (index > new_length) {
+            index -= 1;
+            self.deleteIndexedValue(context, index);
+        }
+        self.truncate(context, new_length);
     }
 
     /// WebIDL "set the indexed value" step 1 for `value`: converted to T -
@@ -114,12 +202,20 @@ pub const ObservableArrayState = struct {
         }
     }
 
-    /// WebIDL "set the indexed value" steps 2-4 for the converted `value`,
-    /// a handle the list owns once stored: the replaced value's delete
-    /// steps, the owner's set steps, then the value stored. False, with an
-    /// exception pending and nothing stored, when a set step threw.
-    fn storeIndexedValue(self: *ObservableArrayState, isolate: *v8.Isolate, index: usize, converted: ConvertedValue, value: *v8.Value) bool {
-        if (index < self.backing_list.items.len) self.deleteIndexedValue(index);
+    /// WebIDL "set the indexed value" steps 2-4 for the converted `value`
+    /// (BORROWED: the list keeps the value itself, in the engine's heap) at
+    /// `index` (<= length), `handler` the Proxy's (needed only while the
+    /// list is still to be made): the replaced value's delete steps, the owner's
+    /// set steps, then the value stored - in the V8 Array and, for an
+    /// ObservableArray<I>, as its platform object. False, with nothing
+    /// stored, when a set step threw (its exception pending) or the engine
+    /// could not store it.
+    fn storeIndexedValue(self: *ObservableArrayState, isolate: *v8.Isolate, context: *v8.Context, handler: ?*v8.Object, index: usize, converted: ConvertedValue, value: *v8.Value) bool {
+        const list = self.backing_list orelse self.ensureList(isolate, handler orelse return false);
+        const len = self.length();
+        // Room first, so that the two halves never disagree.
+        if (converted == .instance and index == len) self.instances.ensureUnusedCapacity(self.allocator, 1) catch return false;
+        if (index < len) self.deleteIndexedValue(context, index);
         switch (converted) {
             .any => {},
             .instance => |instance| if (self.hooks) |hooks| if (hooks.set_indexed_value) |set| if (self.liveOwner()) |owner| {
@@ -129,56 +225,54 @@ pub const ObservableArrayState = struct {
                 };
             },
         }
-        const stored = JSValue{ .handle = .{ .ptr = @ptrCast(value) } };
-        if (index < self.backing_list.items.len) {
-            switch (self.backing_list.items[index]) {
-                .handle => |h| v8.v8_Value_Dispose(@ptrCast(h.ptr)),
-                else => {},
-            }
-            self.backing_list.items[index] = stored;
-        } else {
-            self.backing_list.append(self.allocator, stored) catch return false;
+        if (!v8.v8_Array_Set(list, context, @intCast(index), value)) return false;
+        switch (converted) {
+            .any => {},
+            .instance => |instance| if (index < self.instances.items.len) {
+                self.instances.items[index] = instance;
+            } else {
+                self.instances.appendAssumeCapacity(instance);
+            },
         }
         return true;
     }
 
-    /// The owner's `changed` hook, with the list's values now.
-    fn notifyChanged(self: *ObservableArrayState) void {
+    /// The owner's `changed` hook, with the list's values now. `context`
+    /// reads an ObservableArray<any>'s values; null when there is none.
+    fn notifyChanged(self: *ObservableArrayState, context: ?*v8.Context) void {
         const hooks = self.hooks orelse return;
         const changed = hooks.changed orelse return;
         const owner = self.liveOwner() orelse return;
-        var values: std.ArrayList(*runtime.Instance) = .empty;
-        defer values.deinit(self.allocator);
-        for (self.backing_list.items) |value| switch (value) {
-            .handle => |h| if (conversions.platformObjectOf(@ptrCast(h.ptr))) |instance| values.append(self.allocator, instance) catch return,
-            else => {},
-        };
-        changed(owner, values.items);
+        switch (self.element) {
+            .platform_object => changed(owner, self.instances.items),
+            .any => {
+                const c = context orelse return;
+                var values: std.ArrayList(*runtime.Instance) = .empty;
+                defer values.deinit(self.allocator);
+                for (0..self.length()) |index| {
+                    const value = self.item(c, index) orelse continue;
+                    defer v8.v8_Value_Dispose(value);
+                    if (conversions.platformObjectOf(value)) |instance| values.append(self.allocator, instance) catch return;
+                }
+                changed(owner, values.items);
+            },
+        }
     }
 
     /// WebIDL "delete an indexed value": the owner's delete steps for the
     /// value at `index`.
-    fn deleteIndexedValue(self: *ObservableArrayState, index: usize) void {
+    fn deleteIndexedValue(self: *ObservableArrayState, context: *v8.Context, index: usize) void {
         const hooks = self.hooks orelse return;
         const delete = hooks.delete_indexed_value orelse return;
         const owner = self.liveOwner() orelse return;
-        const value = self.backing_list.items[index];
-        const handle = switch (value) {
-            .handle => |h| h.ptr,
-            else => return,
-        };
-        const instance = conversions.platformObjectOf(@ptrCast(handle)) orelse return;
-        delete(owner, index, instance);
-    }
-
-    /// Remove the last value: its delete steps, then its handle.
-    fn removeLast(self: *ObservableArrayState) void {
-        const last = self.backing_list.items.len - 1;
-        self.deleteIndexedValue(last);
-        const value = self.backing_list.pop().?;
-        switch (value) {
-            .handle => |h| v8.v8_Value_Dispose(@ptrCast(h.ptr)),
-            else => {},
+        switch (self.element) {
+            .platform_object => delete(owner, index, self.instances.items[index]),
+            .any => {
+                const value = self.item(context, index) orelse return;
+                defer v8.v8_Value_Dispose(value);
+                const instance = conversions.platformObjectOf(value) orelse return;
+                delete(owner, index, instance);
+            },
         }
     }
 };
@@ -209,7 +303,7 @@ pub const Registry = struct {
     /// The agent's isolate is entered.
     pub fn destroy(self: *Registry) void {
         // Disposing each Proxy's Global ends its arm (no finalizer runs for
-        // it later); the backing lists' handles go with their states.
+        // it later); each list's weak handle goes with its state.
         var states = self.states.keyIterator();
         while (states.next()) |state| state.*.destroyWithHandles();
         self.states.deinit(self.allocator);
@@ -239,9 +333,9 @@ fn unlinkCollected(data: ?*anyopaque, _: usize) callconv(.c) void {
 }
 
 /// After that collection, at the agent's safe point (never inside V8's
-/// collector: ffi.v8_Global_SetWeakFinalizer), V8 API allowed: the backing
-/// list's handles - strong roots of its values, which would otherwise keep
-/// them alive for the isolate's life - the Proxy's Global, and the state go.
+/// collector: ffi.v8_Global_SetWeakFinalizer), V8 API allowed: the list's
+/// weak handle, the Proxy's Global, and the state go. The list and its
+/// values went with the Proxy, in the engine's heap.
 fn finalizeCollected(data: ?*anyopaque, _: usize) callconv(.c) void {
     const state: *ObservableArrayState = @ptrCast(@alignCast(data orelse return));
     state.destroyWithHandles();
@@ -284,6 +378,8 @@ pub fn create(ctx: Context, options: engine.ObservableArrayOptions) !JSValue {
     // once the Proxy holds it).
     const handler = try createHandler(ctx, state);
     defer v8.v8_Object_Dispose(handler);
+    // Step 2's [[BackingList]] starts empty: its V8 Array is made, and kept
+    // by the handler, at the first value stored (ensureList).
 
     // Create the Proxy - cast Array to Object since Array is a subtype of
     // Object. The Proxy holds its target and handler.
@@ -307,6 +403,10 @@ pub fn create(ctx: Context, options: engine.ObservableArrayOptions) !JSValue {
     // The proxy's Global (v8_Proxy_New makes one), handed over.
     return JSValue{ .handle = .{ .ptr = @ptrCast(proxy) } };
 }
+
+/// The list's weak arm: nothing to do. It goes in the collection that takes
+/// its Proxy, whose finalizer releases this handle with the state.
+fn backingListCollected(_: ?*anyopaque, _: usize) callconv(.c) void {}
 
 /// The Engine table's `createObservableArray` (WebIDL "create an observable
 /// array exotic object" in `realm`). The object is the engine's: the weak
@@ -444,7 +544,7 @@ fn getTrap(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
     defer v8.v8_Value_Dispose(prop);
     // receiver = info.get(2) - not used for simple cases
 
-    const length = state.backing_list.items.len;
+    const length = state.length();
 
     if (v8.v8_Value_IsString(prop)) {
         // Step 3: If P is "length", return length
@@ -456,10 +556,9 @@ fn getTrap(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
         if (arrayIndexKey(prop)) |index| {
             // Step 4: If P is an array index
             if (index >= length) return returnUndefined(info);
-            // The list's own handle, borrowed: setReturnValue copies it.
-            const element = state.backing_list.items[index];
-            info.setReturnValue(@ptrCast(element.handle.ptr));
-            return;
+            // Straight from the list into the return slot: no handle made.
+            const list = state.backing_list orelse return returnUndefined(info);
+            return v8.FunctionCallbackInfo.v8_FunctionCallbackInfo_SetReturnValueArrayElement(info, list, @intCast(index));
         }
         // Not a numeric index - fall through to target lookup
     }
@@ -485,11 +584,10 @@ fn setTrap(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
     defer v8.v8_Value_Dispose(target);
     const prop = info.get(1); // P - the property
     defer v8.v8_Value_Dispose(prop);
-    // V - the value. The backing list keeps the very handle it stores (it
-    // is the list's from then on); on every other path it is released.
+    // V - the value: the backing list keeps the value itself, in the
+    // engine's heap, so the handle is released on every path.
     const value = info.get(2);
-    var value_stored = false;
-    defer if (!value_stored) v8.v8_Value_Dispose(value);
+    defer v8.v8_Value_Dispose(value);
     // The receiver (args[3]) is not used by the simple Object_Set below.
 
     if (v8.v8_Value_IsString(prop)) {
@@ -502,17 +600,17 @@ fn setTrap(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
             const number = v8.v8_Value_NumberValue(value, context);
             if (!(number >= 0) or number != @floor(number)) return returnBoolean(info, isolate, false);
             const new_len: usize = @intFromFloat(@min(number, 4294967295.0));
-            if (new_len > state.backing_list.items.len) return returnBoolean(info, isolate, false);
-            if (state.backing_list.items.len > new_len) {
-                while (state.backing_list.items.len > new_len) state.removeLast();
-                state.notifyChanged();
+            if (new_len > state.length()) return returnBoolean(info, isolate, false);
+            if (state.length() > new_len) {
+                state.removeFrom(context, new_len);
+                state.notifyChanged(context);
             }
             return returnBoolean(info, isolate, true);
         }
 
         if (arrayIndexKey(prop)) |index| {
             // Step 3: If P is an array index, set the indexed value
-            const old_len = state.backing_list.items.len;
+            const old_len = state.length();
 
             // Per spec: index > oldLen returns false (can only append at end)
             if (index > old_len) return returnBoolean(info, isolate, false);
@@ -520,9 +618,12 @@ fn setTrap(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
             // "Set the indexed value": convert, then store - a throw leaves
             // the list as it was.
             const converted = state.convert(isolate, value) orelse return;
-            if (!state.storeIndexedValue(isolate, index, converted, value)) return;
-            value_stored = true;
-            state.notifyChanged();
+            // The handler is the trap's receiver: it keeps the list, made
+            // at the first value stored.
+            const handler: ?*v8.Object = if (state.backing_list == null) info.getThis() else null;
+            defer if (handler) |h| v8.v8_Object_Dispose(h);
+            if (!state.storeIndexedValue(isolate, context, handler, index, converted, value)) return;
+            state.notifyChanged(context);
             return returnBoolean(info, isolate, true);
         }
         // Not a numeric index - fall through to target set
@@ -572,7 +673,7 @@ fn ownKeysTrap(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
     defer v8.v8_Value_Dispose(target);
 
     // Step 2: Let length be handler.[[BackingList]]'s size
-    const length = state.backing_list.items.len;
+    const length = state.length();
 
     // Step 6: Extend keys with O.[[OwnPropertyKeys]]()
     // Note: v8_Object_GetOwnPropertyNames only returns ENUMERABLE properties
@@ -610,7 +711,7 @@ fn ownKeysTrap(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
     idx += 1;
 
     // Step 6: Extend with target's keys, filtering out "length" and array indices
-    // (we already added "length" and indices from backing_list)
+    // (we already added "length" and indices from the backing list)
     for (0..target_keys_len) |i| {
         const key = v8.v8_Array_Get(context, target_keys, @intCast(i)) orelse continue;
         defer v8.v8_Value_Dispose(key);
@@ -687,15 +788,14 @@ fn getOwnPropertyDescriptorTrap(info: *const v8.FunctionCallbackInfo) callconv(.
         const prop = info.get(1);
         defer v8.v8_Value_Dispose(prop);
         if (v8.v8_Value_IsString(prop)) {
-            if (arrayIndexKey(prop)) |index| if (index < state.backing_list.items.len) {
-                switch (state.backing_list.items[index]) {
-                    .handle => |h| _ = setDescriptorField(isolate, context, desc, "value", @ptrCast(h.ptr)),
-                    else => {},
-                }
+            if (arrayIndexKey(prop)) |index| if (index < state.length()) {
+                const element = state.item(context, index) orelse return;
+                defer v8.v8_Value_Dispose(element);
+                _ = setDescriptorField(isolate, context, desc, "value", element);
                 return;
             };
             if (isLengthKey(prop)) {
-                const length = v8.v8_Number_New(isolate, @floatFromInt(state.backing_list.items.len));
+                const length = v8.v8_Number_New(isolate, @floatFromInt(state.length()));
                 defer v8.v8_Value_Dispose(@ptrCast(length));
                 _ = setDescriptorField(isolate, context, desc, "value", @ptrCast(length));
                 return;
@@ -728,12 +828,23 @@ fn stateOf(array: JSValue) ?*ObservableArrayState {
 /// engine.observableArrayItems: the backing list's platform objects.
 pub fn observableArrayItems(array: JSValue, allocator: std.mem.Allocator, out: *std.ArrayList(*runtime.Instance)) EngineError!void {
     const state = stateOf(array) orelse return EngineError.OperationFailed;
-    for (state.backing_list.items) |value| switch (value) {
-        .handle => |h| if (conversions.platformObjectOf(@ptrCast(h.ptr))) |instance| {
-            out.append(allocator, instance) catch return EngineError.OutOfMemory;
+    switch (state.element) {
+        .platform_object => out.appendSlice(allocator, state.instances.items) catch return EngineError.OutOfMemory,
+        .any => {
+            // No list yet: no values.
+            const context = state.listContext() orelse return;
+            defer v8.v8_Context_Dispose(context);
+            for (0..state.length()) |index| {
+                const value = state.item(context, index) orelse continue;
+                defer v8.v8_Value_Dispose(value);
+                // The platform object outlives the handle: the list keeps
+                // its wrapper.
+                if (conversions.platformObjectOf(value)) |instance| {
+                    out.append(allocator, instance) catch return EngineError.OutOfMemory;
+                }
+            }
         },
-        else => {},
-    };
+    }
 }
 
 /// engine.replaceObservableArrayItems: the attribute setter's steps after
@@ -741,20 +852,30 @@ pub fn observableArrayItems(array: JSValue, allocator: std.mem.Allocator, out: *
 pub fn replaceObservableArrayItems(array: JSValue, values: []const JSValue) EngineError!void {
     const state = stateOf(array) orelse return EngineError.OperationFailed;
     const isolate = v8.v8_Isolate_GetCurrent() orelse return EngineError.NoEngine;
-    defer state.notifyChanged();
-    while (state.backing_list.items.len > 0) state.removeLast();
+    // The list's own realm once it has a list; before, the realm script
+    // runs in (the binding's setter, in the owner's realm), where it is made.
+    const context = state.listContext() orelse v8.v8_Isolate_GetCurrentContext(isolate);
+    defer if (context) |c| v8.v8_Context_Dispose(c);
+    defer state.notifyChanged(context);
+    // "Set the length of the backing list to 0" (with no context there is
+    // no list, and nothing to remove).
+    if (context) |c| state.removeFrom(c, 0);
+    if (values.len == 0) return;
+    const c = context orelse return EngineError.OperationFailed;
+    // The handler keeps the list: needed only to make it.
+    const handler: ?*v8.Value = if (state.backing_list == null) blk: {
+        const proxy = state.proxy orelse return EngineError.OperationFailed;
+        break :blk v8.v8_Proxy_GetHandler(proxy) orelse return EngineError.OperationFailed;
+    } else null;
+    defer if (handler) |h| v8.v8_Value_Dispose(h);
     for (values, 0..) |value, index| {
         const handle = switch (value) {
             .handle => |h| h.ptr,
             else => return EngineError.TypeError,
         };
         const converted = state.convert(isolate, @ptrCast(handle)) orelse return EngineError.ExceptionPending;
-        // The list keeps a handle of its own.
-        const own = v8.v8_Global_Clone(@ptrCast(handle)) orelse return EngineError.OutOfMemory;
-        if (!state.storeIndexedValue(isolate, index, converted, own)) {
-            v8.v8_Value_Dispose(own);
-            return EngineError.ExceptionPending;
-        }
+        // The list keeps the value itself; the handle stays the caller's.
+        if (!state.storeIndexedValue(isolate, c, @ptrCast(handler), index, converted, @ptrCast(handle))) return EngineError.ExceptionPending;
     }
 }
 
@@ -774,10 +895,10 @@ fn deletePropertyTrap(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
     if (v8.v8_Value_IsString(prop)) {
         if (isLengthKey(prop)) return returnBoolean(info, isolate, false);
         if (arrayIndexKey(prop)) |index| {
-            const len = state.backing_list.items.len;
+            const len = state.length();
             if (len == 0 or index != len - 1) return returnBoolean(info, isolate, false);
-            state.removeLast();
-            state.notifyChanged();
+            state.removeFrom(context, len - 1);
+            state.notifyChanged(context);
             return returnBoolean(info, isolate, true);
         }
     }
