@@ -1,8 +1,9 @@
 //! A Window's Performance is on its Browser's `.event_timings` list
 //! (dom.browser_object_lists) only while it has Event Timing work pending,
-//! and leaves it on every path: the work is dispatched, the Window's
-//! document is navigated away while a pointerdown still waits for its
-//! pointerup, or the frame whose Window had such work is removed (lane
+//! and leaves it on every path: the work is dispatched (a pointerdown still
+//! waiting for its pointerup, its duration set, is no work until then), the
+//! Window's document is navigated away while it has work, or the frame
+//! whose Window has work is removed (lane
 //! bindfix2 batch 2; the integrator's condition on the list, 2026-11-29).
 //! The list holds a Performance by its address: one left behind after the
 //! Performance's teardown would be read by the next rendering update. Each
@@ -71,12 +72,11 @@ fn navigatedAwayLeaves() !void {
     var pointer = user_input.Pointer{};
     user_input.pointerMove(&pointer, target, .{});
     pointer.click_count = 1;
-    // A pointerdown waiting for its pointerup: pending work after any
-    // rendering update.
+    // A pointerdown waiting for its pointerup, and its mousedown waiting for
+    // the next rendering update: the Window has work pending.
     user_input.pointerDown(&pointer, 0, .{});
-    try page.settle();
     try testing.expectEqual(@as(usize, 1), listed(document));
-    // The document is navigated away with the work pending.
+    // The document is navigated away before any rendering update.
     try page.browser.navigate("about:blank", .window);
     const next = page.browser.current_context orelse return error.NoPage;
     try next.loadHTML("<!doctype html><body>next</body>", .{ .base_url = "about:blank" });
@@ -103,9 +103,8 @@ fn removedFrameLeaves() !void {
     user_input.pointerMove(&pointer, target, .{});
     pointer.click_count = 1;
     user_input.pointerDown(&pointer, 0, .{});
-    try page.settle();
     try testing.expectEqual(@as(usize, 1), listed(document));
-    // The frame goes, its Window with it, with the work pending.
+    // The frame goes, its Window with it, before any rendering update.
     try page.run("document.querySelector('iframe').remove();");
     try collect(page);
     try testing.expectEqual(@as(usize, 0), listed(document));
