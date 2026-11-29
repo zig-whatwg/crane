@@ -1,5 +1,8 @@
-//! Lane net-nav1 (Item 3): RFC 9110 §9.2.2 idempotent retry when a direct HTTP
-//! connection closes with no response (`EmptyResponse`).
+//! A request whose connection closed with no response (`EmptyResponse`): sent
+//! once more on a new connection for GET, HEAD and OPTIONS (user ruling
+//! 2026-11-28, the browsers' majority per mechanism; FetchJob
+//! retryEmptyResponse has the evidence), and resent by libcurl whatever its
+//! method when the connection was a reused one.
 
 const std = @import("std");
 const testing = std.testing;
@@ -120,7 +123,7 @@ fn doRequest(allocator: Allocator, ctx: *NetworkContext, method: []const u8, url
     };
 }
 
-test "Item 3: idempotent methods (GET, HEAD, OPTIONS, PUT, DELETE) retry once on EmptyResponse" {
+test "GET, HEAD and OPTIONS are sent once more, on a new connection, after an empty close" {
     const allocator = testing.allocator;
     const server = try EmptyCloseServer.start(allocator);
     defer server.stop();
@@ -132,8 +135,6 @@ test "Item 3: idempotent methods (GET, HEAD, OPTIONS, PUT, DELETE) retry once on
         .{ .method = "GET", .body = null, .expect_body = "recovered" },
         .{ .method = "HEAD", .body = null, .expect_body = "" },
         .{ .method = "OPTIONS", .body = null, .expect_body = "recovered" },
-        .{ .method = "PUT", .body = "data", .expect_body = "recovered" },
-        .{ .method = "DELETE", .body = null, .expect_body = "recovered" },
     };
 
     for (cases) |c| {
@@ -150,7 +151,7 @@ test "Item 3: idempotent methods (GET, HEAD, OPTIONS, PUT, DELETE) retry once on
     }
 }
 
-test "Item 3: non-idempotent POST does NOT retry on EmptyResponse" {
+test "POST is not sent again after an empty close on a fresh connection" {
     const allocator = testing.allocator;
     const server = try EmptyCloseServer.start(allocator);
     defer server.stop();
@@ -169,7 +170,7 @@ test "Item 3: non-idempotent POST does NOT retry on EmptyResponse" {
     try testing.expectEqual(@as(u32, 1), server.close_once_hits.load(.acquire));
 }
 
-test "Item 3: permanent EmptyResponse fails after at most one retry" {
+test "a connection that always closes empty fails after one resend (RFC 9110 9.2.2: never a retry of a retry)" {
     const allocator = testing.allocator;
     const server = try EmptyCloseServer.start(allocator);
     defer server.stop();
@@ -384,13 +385,12 @@ test "netnav2: a request on a reused keep-alive connection that closes with no r
 }
 
 /// How many times Crane sends a request on a FRESH connection that closes
-/// with no response byte (1 = no resend), per method. Awaiting the user's
-/// ruling (relayed by main) on the browsers' split - mechanism (2): Firefox
-/// and Safari resend GET, HEAD and OPTIONS (the majority), Chrome does not;
-/// mechanism (3): none of the majority resends PUT, DELETE, PATCH or POST;
-/// mechanism (4): how often - 9 / 3 / 0 resends, no majority, so RFC 9110
+/// with no response byte (1 = no resend), per method - user ruling
+/// 2026-11-28: Firefox and Safari resend GET, HEAD and OPTIONS (the
+/// majority), Chrome does not; the majority resends none of PUT, DELETE,
+/// PATCH and POST; how often (9 / 3 / 0 resends) has no majority, so RFC 9110
 /// 9.2.2's "A client SHOULD NOT automatically retry a failed automatic
-/// retry": one. TODO(netnav2): set from the ruling.
+/// retry": once.
 const fresh_connection_attempts = struct {
     const GET: u32 = 2;
     const HEAD: u32 = 2;

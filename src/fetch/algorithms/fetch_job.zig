@@ -135,8 +135,8 @@ pub const FetchJob = struct {
     network_request_is_retry: bool = false,
     /// The next HTTP-network-or-cache fetch run is such a retry.
     retrying: bool = false,
-    /// Whether the current direct idempotent network request already retried
-    /// once on `EmptyResponse` (RFC 9110 §9.2.2).
+    /// Whether the current network request was already sent again after its
+    /// connection closed with no response (`retryEmptyResponse`: once).
     empty_response_retried: bool = false,
     /// HTTP-network-or-cache fetch's use of the HTTP cache while the network
     /// answers `network_request` (steps 11.3-11.5 run on the answer).
@@ -743,11 +743,12 @@ pub const FetchJob = struct {
     pub fn resumeNetwork(self: *FetchJob, result: NetworkError!NetworkResponse) FetchError!Step {
         const allocator = self.allocator;
         // A proxy that could not be reached: the same request again through
-        // the next proxy of its URL's list (fallBackToNextProxy). Otherwise,
-        // retry a direct idempotent request once on a fresh connection when
-        // the socket closed with no response (RFC 9110 §9.2.2).
+        // the next proxy of its URL's list (fallBackToNextProxy). Otherwise a
+        // connection that closed with no response byte: the request once
+        // more, on a new connection, when the browsers' majority would
+        // (retryEmptyResponse).
         if (result) |_| {} else |err| {
-            if (self.fallBackToNextProxy(err) or self.retryIdempotentEmptyResponse(err)) {
+            if (self.fallBackToNextProxy(err) or self.retryEmptyResponse(err)) {
                 return .{ .network = .{ .request = &self.network_request.? } };
             }
         }
@@ -1398,29 +1399,65 @@ pub const FetchJob = struct {
         return true;
     }
 
-    /// RFC 9110 §9.2.2 idempotent HTTP methods safe to automatically resend
-    /// once when a connection closes before returning any response bytes.
-    fn isIdempotentMethod(method: []const u8) bool {
+    /// The methods a request on a FRESH connection that closed with no
+    /// response byte is sent again for: the safe methods Fetch can send
+    /// (Gecko's nsHttpRequestHead::IsSafeMethod is GET, HEAD, OPTIONS and
+    /// TRACE; TRACE is a forbidden method). See `retryEmptyResponse`.
+    fn resentOnEmptyClose(method: []const u8) bool {
         return std.mem.eql(u8, method, "GET") or
             std.mem.eql(u8, method, "HEAD") or
-            std.mem.eql(u8, method, "OPTIONS") or
-            std.mem.eql(u8, method, "PUT") or
-            std.mem.eql(u8, method, "DELETE");
+            std.mem.eql(u8, method, "OPTIONS");
     }
 
-    /// RFC 9110 §9.2.2: retry a direct idempotent HTTP request once on a fresh
-    /// connection when a connection closes with no response (`EmptyResponse`).
-    /// Golden rule 2: Chrome (`net/http/http_network_transaction.cc`
-    /// `HandleIOError`/`ShouldResendRequest`), Firefox (`nsHttpTransaction`),
-    /// and Safari (`CFNetwork`) all silently resend idempotent requests once
-    /// after an empty close before surfacing `ERR_EMPTY_RESPONSE`.
-    fn retryIdempotentEmptyResponse(self: *FetchJob, err: NetworkError) bool {
+    /// A request whose connection closed before any response byte
+    /// (`EmptyResponse`) is sent once more, on a new connection.
+    ///
+    /// User ruling 2026-11-28 (golden rule 2, the majority mechanism by
+    /// mechanism; relayed by main). The browsers split. Probe, lane netnav2
+    /// 2026-11-28 (a raw socket server logging every connection; Chrome
+    /// 157.0.8103.51, Firefox 161.0, Safari 27.0), attempts for a request
+    /// whose connection closed with no response byte:
+    ///
+    ///   case                      Chrome  Firefox  Safari
+    ///   GET/HEAD/OPTIONS, fresh      1       10       4
+    ///   PUT, fresh                   1        1       1
+    ///   DELETE or PATCH, fresh       1       10       1
+    ///   POST, fresh                  1        1       1
+    ///   GET, reused keep-alive       resent on a new connection in all three
+    ///   POST, reused keep-alive      Chrome resent, Safari not
+    ///
+    /// Chromium (net/http/http_network_transaction.cc HandleIOError ->
+    /// ShouldResendRequest, at cba22be200dd) resends only on a "proven"
+    /// connection - reused or a preconnect (http_basic_state.cc
+    /// IsConnectionReused: kReusedIdle or kUnusedIdle) - whatever the method;
+    /// Gecko (netwerk/protocol/http/nsHttpTransaction.cpp Close(), at
+    /// f6fd4acd62d4) restarts when nothing was received and the method is
+    /// safe, the request was not really sent, or the connection was reused,
+    /// up to network.http.request.max-attempts (10); Safari's are CFNetwork's
+    /// (closed source, the probe is the evidence). So:
+    /// 1. A REUSED connection's request that received nothing is sent again
+    ///    whatever its method (Chrome, Firefox): libcurl does it below this
+    ///    layer (Curl_retry_request), pinned by
+    ///    tests/fetch/net_nav1_empty_response_retry_test.zig.
+    /// 2. A FRESH connection's request is sent again for GET, HEAD and
+    ///    OPTIONS (Firefox, Safari) - never PUT, DELETE, PATCH or POST
+    ///    (Chrome and Safari; Firefox for PUT and POST) - and only when its
+    ///    body can be sent again (a ReadableStream's cannot: Gecko's
+    ///    Restart() refuses "streaming request body already started").
+    /// 3. How often: 0, 9 and 3 resends - no majority - so the spec: RFC 9110
+    ///    9.2.2, "A client SHOULD NOT automatically retry a failed automatic
+    ///    retry": once.
+    /// A proxy's failure is the proxy list's (fallBackToNextProxy), and a
+    /// request already on a forced new connection (step 17's 421 retry) is
+    /// not sent again.
+    fn retryEmptyResponse(self: *FetchJob, err: NetworkError) bool {
         if (err != NetworkError.EmptyResponse) return false;
         if (self.empty_response_retried) return false;
         const request = if (self.network_request) |*r| r else return false;
         if (request.proxy) |proxy| if (proxy.url.len > 0) return false;
         if (request.force_new_connection) return false;
-        if (!isIdempotentMethod(request.method)) return false;
+        if (!resentOnEmptyClose(request.method)) return false;
+        if (self.request.body) |body| if (body == .body and body.body.source == .none) return false;
         self.empty_response_retried = true;
         self.network_request_is_retry = true;
         request.force_new_connection = true;
