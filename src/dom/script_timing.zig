@@ -735,20 +735,40 @@ pub fn promiseResolverHook(host: ?*anyopaque, realm: runtime.Context, kind: engi
 }
 
 test "AgentScripts lists a root once and refuses a ninth: the overflowing entry point records nothing" {
-    // Stand-in instances, never dereferenced: a link is compared, not read.
+    // Stand-in instances and realms, never dereferenced: a link and a realm
+    // are compared, not read.
     var stand_ins: [AgentScripts.max_roots + 1]u64 = undefined;
+    var realm_storage: [2][@sizeOf(runtime.ContextData)]u8 align(@alignOf(runtime.ContextData)) = undefined;
+    const realm: runtime.Context = @ptrCast(&realm_storage[0]);
     var scripts: AgentScripts = .{};
     for (0..AgentScripts.max_roots) |i| {
         const link: same_object.Link = .{ .instance = @ptrCast(@alignCast(&stand_ins[i])), .generation = 7 };
-        try std.testing.expect(scripts.add(link));
+        try std.testing.expect(scripts.add(link, realm));
         // The same root again is listed already.
-        try std.testing.expect(scripts.add(link));
+        try std.testing.expect(scripts.add(link, realm));
     }
     try std.testing.expectEqual(@as(u8, AgentScripts.max_roots), scripts.len);
     // A root with the same address but another generation is another root.
-    try std.testing.expect(!scripts.add(.{ .instance = @ptrCast(@alignCast(&stand_ins[0])), .generation = 8 }));
-    try std.testing.expect(!scripts.add(.{ .instance = @ptrCast(@alignCast(&stand_ins[AgentScripts.max_roots])), .generation = 7 }));
+    try std.testing.expect(!scripts.add(.{ .instance = @ptrCast(@alignCast(&stand_ins[0])), .generation = 8 }, realm));
+    try std.testing.expect(!scripts.add(.{ .instance = @ptrCast(@alignCast(&stand_ins[AgentScripts.max_roots])), .generation = 7 }, realm));
     try std.testing.expectEqual(@as(u8, AgentScripts.max_roots), scripts.len);
+}
+
+test "AgentScripts knows the realm each listed pending script's entry point came from: a nested entry point of it returns first" {
+    var stand_in: u64 = undefined;
+    var realm_storage: [2][@sizeOf(runtime.ContextData)]u8 align(@alignOf(runtime.ContextData)) = undefined;
+    const page: runtime.Context = @ptrCast(&realm_storage[0]);
+    const frame: runtime.Context = @ptrCast(&realm_storage[1]);
+    var scripts: AgentScripts = .{};
+    try std.testing.expect(!scripts.hasRealm(page));
+    try std.testing.expect(scripts.add(.{ .instance = @ptrCast(@alignCast(&stand_in)), .generation = 1 }, page));
+    try std.testing.expect(scripts.hasRealm(page));
+    // Another realm of the same root takes create script entry point's
+    // steps, and finds the root's pending script at step 7.
+    try std.testing.expect(!scripts.hasRealm(frame));
+    // The checkpoint that finishes the pending scripts empties the list.
+    scripts.len = 0;
+    try std.testing.expect(!scripts.hasRealm(page));
 }
 
 test "a script of exactly 5 ms is listed: finish the pending script step 9 is equal or greater than" {
