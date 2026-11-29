@@ -133,6 +133,14 @@ fn readBlobLazy(ctx: *anyopaque, allocator: std.mem.Allocator) fetch.internal.Bo
     return data.materialize(allocator);
 }
 
+/// The file.BlobData a lazy body source reads - every lazy body source is
+/// one (a file-backed Blob's, or a FormData's composite) - BORROWED; null for
+/// a source of another kind.
+pub fn lazyBlobData(lazy: fetch.internal.Body.LazySource) ?*@import("file").BlobData {
+    if (lazy.ops != &blob_lazy_ops) return null;
+    return @ptrCast(@alignCast(lazy.ctx));
+}
+
 const blob_lazy_ops: fetch.internal.Body.LazySource.Ops = .{
     .retain = &retainBlobLazy,
     .release = &releaseBlobLazy,
