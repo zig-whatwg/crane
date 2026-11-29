@@ -1024,6 +1024,28 @@ test "create truncates an existing journal" {
     try std.testing.expectEqualStrings("fresh.html", log.records[0].path);
 }
 
+test "a record names the heap rung of the Browser that ran its file, and the name survives a round trip (report-B H1)" {
+    const allocator = std.testing.allocator;
+    var log = try parseLines(allocator,
+        \\{"index":0,"path":"a.html","status":"OK","passed":1,"heap_rung":"full"}
+        \\{"index":1,"path":"b.html","status":"OK","passed":1,"heap_rung":"cage_alone"}
+        \\{"index":2,"path":"c.html","status":"OK","passed":1,"heap_rung":"none"}
+        \\{"index":3,"path":"d.html","status":"CRASH"}
+    );
+    defer log.deinit();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    for (log.records) |rec| try writeRecord(&out.writer, rec);
+    const text = out.written();
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"path\":\"a.html\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, ",\"heap_rung\":\"full\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, ",\"heap_rung\":\"cage_alone\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, ",\"heap_rung\":\"none\"") != null);
+    // A record that names none (the supervisor's, or a journal from before
+    // the field) writes none back: absence stays "not read", never "full".
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, text, "heap_rung"));
+}
+
 test "ownership counters survive a round trip" {
     try expectRoundTrip(.{
         .index = 3,

@@ -1234,6 +1234,92 @@ test "unexpected non-full heap rungs fail the bug-finding gate (§10.2)" {
     try testing.expect(std.mem.indexOf(u8, w.buffered(), "bug-finding gate: FAIL") != null);
 }
 
+fn runOfJournal(arena: Allocator, text: []const u8) !Run {
+    var run: Run = .{};
+    try run.addJournal(arena, try journal.parseLines(arena, text));
+    return run;
+}
+
+fn reportText(report: Report, buf: []u8) ![]const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    try report.write(&w);
+    return w.buffered();
+}
+
+test "the heap rung gate reads the journals: every record a runner wrote names its Browser's rung, and any below full fails (report-B H1)" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var buf: [8192]u8 = undefined;
+
+    // A record the runner writes names the rung of the Browser that ran the
+    // file (journal.Record.heap_rung). A CRASH or TIMEOUT record may be the
+    // supervisor's, written after its child died with no Browser to read:
+    // a missing rung there is not counted.
+    const production = try runOfJournal(arena,
+        \\{"index":0,"path":"dom/a.html","status":"OK","passed":1,"build":"production","heap_rung":"full"}
+        \\{"index":1,"path":"dom/b.html","status":"ERROR","build":"production","heap_rung":"full"}
+        \\{"index":2,"path":"dom/c.html","status":"CRASH","build":"production","message":"process terminated: .{ .signal = 11 }"}
+    );
+    const full = try runOfJournal(arena,
+        \\{"index":0,"path":"dom/a.html","status":"OK","passed":1,"build":"bug-finding","heap_rung":"full"}
+        \\{"index":1,"path":"dom/b.html","status":"ERROR","build":"bug-finding","heap_rung":"full"}
+        \\{"index":2,"path":"dom/c.html","status":"TIMEOUT","build":"bug-finding","message":"supervisor killed a child that made no progress for 60000ms"}
+    );
+    const clean = try reportOf(arena, &production, &full, &.{}, .{}, null, "");
+    try testing.expect(clean.gatePassed());
+    const clean_text = try reportText(clean, &buf);
+    try testing.expect(std.mem.indexOf(u8, clean_text, "unexpected rungs 0") != null);
+    try testing.expect(std.mem.indexOf(u8, clean_text, "heap rung gate: production 2 of 2 record(s) full; bug-finding 2 of 2 record(s) full") != null);
+
+    // A runner that names no rung - one from before the field, or one that
+    // stopped reading it - has not checked any Browser's reservation: the
+    // gate is NOT RUN, never a pass (lesson testing-a-gate-that-only-prints-
+    // fails-nothing-count-it-where-the-verdict-is-made.md).
+    const unread = try runOfJournal(arena,
+        \\{"index":0,"path":"dom/a.html","status":"OK","passed":1,"build":"bug-finding"}
+        \\{"index":1,"path":"dom/b.html","status":"ERROR","build":"bug-finding"}
+    );
+    const not_run = try reportOf(arena, &production, &unread, &.{}, .{}, null, "");
+    try testing.expect(!not_run.gatePassed());
+    const not_run_text = try reportText(not_run, &buf);
+    try testing.expect(std.mem.indexOf(u8, not_run_text, "heap rung gate: NOT RUN - bug-finding: none of its 2 record(s) names a rung") != null);
+    try testing.expect(std.mem.indexOf(u8, not_run_text, "bug-finding gate: FAIL") != null);
+
+    // Some records name it and some do not: NOT RECONCILED.
+    const partly = try runOfJournal(arena,
+        \\{"index":0,"path":"dom/a.html","status":"OK","passed":1,"build":"bug-finding","heap_rung":"full"}
+        \\{"index":1,"path":"dom/b.html","status":"OK","passed":1,"build":"bug-finding"}
+    );
+    const short = try reportOf(arena, &production, &partly, &.{}, .{}, null, "");
+    try testing.expect(!short.gatePassed());
+    try testing.expect(std.mem.indexOf(u8, try reportText(short, &buf), "heap rung gate: NOT RECONCILED - bug-finding: 1 of 2 record(s) name no rung (first: dom/b.html)") != null);
+
+    // A Browser that fell off the full rung ran with general memory on the
+    // host's allocator: the run did not exercise the hardened pools, in
+    // either build (allocator-hardening design 10.2).
+    const fell = try runOfJournal(arena,
+        \\{"index":0,"path":"dom/a.html","status":"OK","passed":1,"build":"bug-finding","heap_rung":"full"}
+        \\{"index":1,"path":"dom/b.html","status":"OK","passed":1,"build":"bug-finding","heap_rung":"cage_alone"}
+        \\{"index":2,"path":"dom/c.html","status":"OK","passed":1,"build":"bug-finding","heap_rung":"none"}
+    );
+    const below = try reportOf(arena, &production, &fell, &.{}, .{}, null, "");
+    try testing.expect(!below.gatePassed());
+    const below_text = try reportText(below, &buf);
+    try testing.expect(std.mem.indexOf(u8, below_text, "unexpected rungs 2") != null);
+    try testing.expect(std.mem.indexOf(u8, below_text, "bug-finding 1 of 3 record(s) full, 2 below it (first: dom/b.html cage_alone)") != null);
+    const production_fell = try runOfJournal(arena,
+        \\{"index":0,"path":"dom/a.html","status":"OK","passed":1,"build":"production","heap_rung":"smaller_cage"}
+    );
+    const production_below = try reportOf(arena, &production_fell, &full, &.{}, .{}, null, "");
+    try testing.expect(!production_below.gatePassed());
+    try testing.expect(std.mem.indexOf(u8, try reportText(production_below, &buf), "unexpected rungs 1") != null);
+
+    // The gate reads the journals whether or not a log was given.
+    const no_log = try reportOf(arena, &production, &unread, &.{}, null, null, "");
+    try testing.expect(!no_log.gatePassed());
+}
+
 test "a V8 handle leak line in the bug-finding log counts in the gate's total, as a heap leak's does" {
     // The bug-finding runner prints this line (main.zig, handle_gate.writeDiagnostic)
     // for a file whose net live_object_globals or wrapper_cache_entries rose past
