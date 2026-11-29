@@ -20,6 +20,10 @@ const harness = @import("cdpd1_harness.zig");
 const Harness = harness.Harness;
 const setUp = harness.setUp;
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
+const browser_mod = @import("browser");
+const devtools = @import("devtools");
+const cdp = @import("cdp_client.zig");
+const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true });
 
 fn evaluate(h: *Harness, expression: []const u8) ![]const u8 {
     var params: std.ArrayList(u8) = .empty;
@@ -282,23 +286,6 @@ test "a readable file-backed File uploads its bytes through fetch, XHR, a 307 re
         \\})()
     ));
 
-    // A 401's replay with credentials (HTTP-network-or-cache fetch step 15.2:
-    // the body safely extracted again from its source - the Blob) sends the
-    // file's bytes again; the credentials come from the remote end
-    // (Fetch.continueWithAuth, Puppeteer's authenticate()).
-    try setFile(&h, try std.fs.path.join(h.arena(), &.{ root, "small.txt" }));
-    _ = try h.call("Fetch.enable", "{\"handleAuthRequests\":true,\"patterns\":[{\"urlPattern\":\"*auth\"}]}");
-    const from = h.seen.items.len;
-    _ = try evaluate(&h, "(() => { window.authAnswer = fetch('/auth', { method: 'POST', body: document.getElementById('f').files[0] }).then(r => r.text()); return 'asked'; })()");
-    const paused = h.seen.items[try h.waitEvent("Fetch.requestPaused", from)].value;
-    const paused_id = paused.object.get("params").?.object.get("requestId").?.string;
-    _ = try h.call("Fetch.continueRequest", try std.fmt.allocPrint(h.arena(), "{{\"requestId\":\"{s}\"}}", .{paused_id}));
-    const auth = h.seen.items[try h.waitEvent("Fetch.authRequired", from)].value;
-    const auth_id = auth.object.get("params").?.object.get("requestId").?.string;
-    _ = try h.call("Fetch.continueWithAuth", try std.fmt.allocPrint(h.arena(), "{{\"requestId\":\"{s}\",\"authChallengeResponse\":{{\"response\":\"ProvideCredentials\",\"username\":\"u\",\"password\":\"p\"}}}}", .{auth_id}));
-    try testing.expectEqualStrings(try expected(&h, small), try evaluate(&h, "window.authAnswer.then(t => t)"));
-    _ = try h.call("Fetch.disable", "{}");
-
     // A multipart body carries the file's bytes as its part.
     try setFile(&h, try std.fs.path.join(h.arena(), &.{ root, "small.txt" }));
     const multipart = try evaluate(&h,
@@ -311,4 +298,72 @@ test "a readable file-backed File uploads its bytes through fetch, XHR, a 307 re
     );
     try testing.expect(std.mem.indexOf(u8, multipart, "head=------") != null or std.mem.indexOf(u8, multipart, "head=--") != null);
     try testing.expect(std.mem.indexOf(u8, multipart, "cl=none") == null);
+}
+
+test "a file-backed body's 401 replay with credentials sends the file again" {
+    // HTTP-network-or-cache fetch step 15.2: the body safely extracted again
+    // from its source - the Blob - and sent with the credentials, which come
+    // from the remote end (Fetch.continueWithAuth: Puppeteer's
+    // authenticate()). The Fetch domain is the browser session's, so this
+    // drives the tab through the devtools server (as cdpt2's tests do).
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const server = try Server.start(allocator);
+    defer server.stop();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const small = "0123456789-small-file";
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "small.txt", .data = small });
+    var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const path = path_buffer[0..try tmp.dir.realPathFile(testing.io, "small.txt", &path_buffer)];
+
+    const host = try browser_mod.BrowserHost.start(allocator, .{});
+    defer host.stop();
+    const tab = try host.createTab(.{});
+    var url_buffer: [96]u8 = undefined;
+    allocator.free(try host.navigate(allocator, tab, try server.url(&url_buffer, "/"), .{ .wait = .complete, .timeout_ms = 10_000 }));
+    const dt = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
+    defer dt.stop();
+    var ws_buffer: [96]u8 = undefined;
+    const client = try cdp.Client.openWebSocket(allocator, dt.port, try std.fmt.bufPrint(&ws_buffer, "/devtools/browser/{s}", .{dt.browser_id.slice()}), null);
+    defer client.close();
+    const targets = try client.call("Target.getTargets", "{}", "");
+    defer targets.deinit();
+    const infos = cdp.at(targets.value, "result.targetInfos").?.array.items;
+    var params: [512]u8 = undefined;
+    const attached = try client.call("Target.attachToTarget", try std.fmt.bufPrint(&params, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{cdp.stringAt(infos[infos.len - 1], "targetId").?}), "");
+    defer attached.deinit();
+    const session = cdp.stringAt(attached.value, "result.sessionId").?;
+
+    // The file, chosen.
+    const doc = try client.call("DOM.getDocument", "{\"depth\":-1}", session);
+    defer doc.deinit();
+    const root: i64 = cdp.at(doc.value, "result.root.nodeId").?.integer;
+    const input = try client.call("DOM.querySelector", try std.fmt.bufPrint(&params, "{{\"nodeId\":{d},\"selector\":\"#f\"}}", .{root}), session);
+    defer input.deinit();
+    const files = try std.json.Stringify.valueAlloc(allocator, [_][]const u8{path}, .{});
+    defer allocator.free(files);
+    const set = try client.call("DOM.setFileInputFiles", try std.fmt.bufPrint(&params, "{{\"nodeId\":{d},\"files\":{s}}}", .{ cdp.at(input.value, "result.nodeId").?.integer, files }), session);
+    set.deinit();
+
+    const enabled = try client.call("Fetch.enable", "{\"handleAuthRequests\":true,\"patterns\":[{\"urlPattern\":\"*auth\"}]}", session);
+    enabled.deinit();
+    const asked = try host.evaluate(allocator, tab, "window.answer = fetch('/auth', { method: 'POST', body: document.getElementById('f').files[0] }).then(r => r.text()); 0", .{}, 10_000);
+    asked.deinit(allocator);
+    const paused = try client.waitEvent("Fetch.requestPaused");
+    defer paused.deinit();
+    const resumed = try client.call("Fetch.continueRequest", try std.fmt.bufPrint(&params, "{{\"requestId\":\"{s}\"}}", .{cdp.stringAt(paused.value, "params.requestId").?}), session);
+    resumed.deinit();
+    const auth = try client.waitEvent("Fetch.authRequired");
+    defer auth.deinit();
+    const answered = try client.call("Fetch.continueWithAuth", try std.fmt.bufPrint(&params, "{{\"requestId\":\"{s}\",\"authChallengeResponse\":{{\"response\":\"ProvideCredentials\",\"username\":\"u\",\"password\":\"p\"}}}}", .{cdp.stringAt(auth.value, "params.requestId").?}), session);
+    answered.deinit();
+    const result = try host.evaluate(allocator, tab, "window.answer", .{ .await_promise = true }, 10_000);
+    defer result.deinit(allocator);
+    var sum: u64 = 0;
+    for (small) |byte| sum += byte;
+    const want = try std.fmt.allocPrint(allocator, "{{\"type\":\"string\",\"value\":\"cl={d} len={d} sum={d} head={s}\"}}", .{ small.len, small.len, sum, small[0..@min(small.len, 24)] });
+    defer allocator.free(want);
+    try testing.expectEqualStrings(want, result.json);
 }

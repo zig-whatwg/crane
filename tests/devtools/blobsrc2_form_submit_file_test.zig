@@ -132,8 +132,12 @@ const Server = struct {
 /// Load the form page and choose `path` as its file.
 fn loadForm(h: *Harness, server: *Server, path: []const u8) !void {
     var url_buf: [96]u8 = undefined;
-    try harness.setUp(h, try server.url(&url_buf, "/"), null);
-    const node = (try h.call("DOM.querySelector", "{\"nodeId\":1,\"selector\":\"#f\"}")).object.get("nodeId").?.integer;
+    try h.load(try server.url(&url_buf, "/"));
+    _ = try h.call("DOM.enable", "{}");
+    // Each document's nodes have ids of their own: the root's is not 1 after
+    // the first.
+    const root = (try h.call("DOM.getDocument", "{\"depth\":-1}")).object.get("root").?.object.get("nodeId").?.integer;
+    const node = (try h.call("DOM.querySelector", try std.fmt.allocPrint(h.arena(), "{{\"nodeId\":{d},\"selector\":\"#f\"}}", .{root}))).object.get("nodeId").?.integer;
     const files = try std.json.Stringify.valueAlloc(h.arena(), [_][]const u8{path}, .{});
     _ = try h.call("DOM.setFileInputFiles", try std.fmt.allocPrint(h.arena(), "{{\"nodeId\":{d},\"files\":{s}}}", .{ node, files }));
 }
