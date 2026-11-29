@@ -55,8 +55,8 @@ const since_box = [4]u32{ 455, 140, 1125, 190 };
 /// is right-aligned at `common_right` on `common_baseline` in the small cut; the
 /// box is blanked when there is no count.
 pub const common_right = 440;
-pub const common_baseline = 288;
-const common_box = [4]u32{ 80, 250, 1120, 300 };
+pub const common_baseline = 280;
+const common_box = [4]u32{ 80, 246, 1120, 296 };
 
 /// The box base.png's "%" (serif 40px, at right + 4) sits in, from its
 /// column's right edge and its row's baseline.
