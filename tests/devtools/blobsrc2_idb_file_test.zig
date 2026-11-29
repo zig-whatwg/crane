@@ -24,8 +24,11 @@
 //!   1fa7bf144c).
 //! Firefox and Safari are the majority, and Crane's behaviour.
 //!
-//! A file CHANGED since its selection is the snapshot check's case, which
-//! the user's ruling R2 decides; until then it fails the same way.
+//! A file CHANGED since its selection is stored as it now is, with no error
+//! (the user's ruling blobsrc2-9: Firefox and Safari store a changed file's
+//! bytes - Firefox 159 in the probe, WebKit's populateBlobsForFileWriting
+//! passes only the path - where Chrome checks the size and aborts with
+//! DataError).
 
 const std = @import("std");
 const testing = std.testing;
@@ -75,7 +78,12 @@ const put_script =
     \\    req.onsuccess = () => log.push('request success');
     \\    req.onerror = () => log.push('request error ' + req.error.name);
     \\    tx.addEventListener('error', (e) => log.push('tx error event from ' + (e.target === req ? 'request' : 'tx')));
-    \\    tx.oncomplete = () => { log.push('complete'); res(); };
+    \\    tx.oncomplete = () => {
+    \\      log.push('complete');
+    \\      const get = db.transaction('s').objectStore('s').get(1);
+    \\      get.onsuccess = () => get.result.f.text().then(t => { log.push('stored ' + get.result.f.size + ' ' + t); res(); }, e => { log.push('stored ' + e.name); res(); });
+    \\      get.onerror = () => { log.push('get ' + get.error.name); res(); };
+    \\    };
     \\    tx.onabort = () => { log.push('abort ' + (tx.error && tx.error.name)); res(); };
     \\  });
     \\  db.close();
@@ -103,15 +111,27 @@ test "put() of a File deleted after selection: request UnknownError, then the tr
 
     // Readable: stored, and read back from the record.
     try setFile(&h, try std.fs.path.join(h.arena(), &.{ root, "kept.txt" }));
-    try testing.expectEqualStrings("request success; complete", try evaluate(&h, put_script));
+    try testing.expectEqualStrings("request success; complete; stored 10 kept-bytes", try evaluate(&h, put_script));
 
     // Deleted after selection.
     try setFile(&h, try std.fs.path.join(h.arena(), &.{ root, "gone.txt" }));
     try tmp.dir.deleteFile(testing.io, "gone.txt");
     try testing.expectEqualStrings("request error UnknownError; tx error event from request; abort UnknownError", try evaluate(&h, put_script));
 
-    // Changed after selection (R2 pending: the snapshot check's failure).
+    // Changed after selection: stored as it now is (ruling blobsrc2-9).
     try setFile(&h, try std.fs.path.join(h.arena(), &.{ root, "changed.txt" }));
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "changed.txt", .data = "now a longer file" });
-    try testing.expectEqualStrings("request error UnknownError; tx error event from request; abort UnknownError", try evaluate(&h, put_script));
+    try testing.expectEqualStrings("request success; complete; stored 17 now a longer file", try evaluate(&h, put_script));
+
+    // Its FileReader still holds the snapshot: a changed file is not the
+    // file that was chosen (File API 7.1, SnapshotState: NotReadableError) -
+    // only uploads and IndexedDB read a file as it now is.
+    try testing.expectEqualStrings("NotReadableError|NotReadableError", try evaluate(&h,
+        \\(async () => {
+        \\  const file = document.getElementById('f').files[0];
+        \\  const reader = await new Promise((res) => { const r = new FileReader(); r.onloadend = () => res(r.error ? r.error.name : 'loaded'); r.readAsText(file); });
+        \\  const text = await file.text().then(() => 'read', e => e.name);
+        \\  return reader + '|' + text;
+        \\})()
+    ));
 }

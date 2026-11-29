@@ -8,6 +8,11 @@
 //! source - the Blob), a FormData's multipart body, a Request's and a
 //! Response's own reads, the Cache API's put, and sendBeacon. A file larger
 //! than one read chunk (1 MiB, file.BlobData) is sent whole.
+//!
+//! A file changed since its selection is uploaded as it now is - fetch(),
+//! XMLHttpRequest and sendBeacon send its new bytes, under its new length,
+//! with no error (the user's ruling blobsrc2-9: the Chrome + Firefox
+//! majority for uploads).
 
 const std = @import("std");
 const testing = std.testing;
@@ -240,6 +245,36 @@ test "a readable file-backed File uploads its bytes through fetch, XHR, a 307 re
             \\})()
         ));
     }
+
+    // Changed since its selection (longer): uploaded as it now is.
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "changed.txt", .data = "before" });
+    try setFile(&h, try std.fs.path.join(h.arena(), &.{ root, "changed.txt" }));
+    const now_is = "after: the file is longer than its snapshot said";
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "changed.txt", .data = now_is });
+    const want_changed = try expected(&h, now_is);
+    try testing.expectEqualStrings(want_changed, try evaluate(&h,
+        \\fetch('/echo', { method: 'POST', body: document.getElementById('f').files[0] }).then(r => r.text())
+    ));
+    try testing.expectEqualStrings(want_changed, try evaluate(&h,
+        \\new Promise((resolve, reject) => {
+        \\  const x = new XMLHttpRequest();
+        \\  x.open('POST', '/echo');
+        \\  x.onload = () => resolve(x.responseText);
+        \\  x.onerror = () => reject(new Error('xhr error'));
+        \\  x.send(document.getElementById('f').files[0]);
+        \\})
+    ));
+    try testing.expectEqualStrings(want_changed, try evaluate(&h,
+        \\(async () => {
+        \\  if (!navigator.sendBeacon('/beacon', document.getElementById('f').files[0])) return 'not queued';
+        \\  for (let i = 0; i < 400; i++) {
+        \\    const got = await fetch('/last').then(r => r.text());
+        \\    if (got) return got;
+        \\    await new Promise(r => setTimeout(r, 25));
+        \\  }
+        \\  return 'no beacon arrived';
+        \\})()
+    ));
 
     // A multipart body carries the file's bytes as its part.
     try setFile(&h, try std.fs.path.join(h.arena(), &.{ root, "small.txt" }));

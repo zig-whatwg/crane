@@ -10,10 +10,11 @@
 //! is a network error). Before, the submission did nothing at all.
 //!
 //! Also: a readable file is uploaded whole; a file changed since its
-//! selection fails the same way while the user's ruling R2 is pending (the
-//! snapshot check); and a navigation that a second one replaces while its
-//! body is being read sends nothing and leaves nothing behind (the harness's
-//! Browser is made with std.testing.allocator).
+//! selection is uploaded as it now is - its new bytes, no error (the user's
+//! ruling blobsrc2-9, the Chrome + Firefox majority for uploads); and a
+//! navigation that a second one replaces while its body is being read sends
+//! nothing and leaves nothing behind (the harness's Browser is made with
+//! std.testing.allocator).
 
 const std = @import("std");
 const testing = std.testing;
@@ -38,8 +39,9 @@ fn evaluate(h: *Harness, expression: []const u8) ![]const u8 {
     return error.UnexpectedResult;
 }
 
-/// `/` the form; `/submit` what it was sent ("received <n> bytes file=<yes|no>"),
-/// counted; `/other` another page.
+/// `/` the form; `/submit` what it was sent ("received <n> bytes file=<yes|no>
+/// changed=<yes|no>": the original file's bytes, a changed file's), counted;
+/// `/other` another page.
 const Server = struct {
     allocator: std.mem.Allocator,
     listener: LoopbackListener,
@@ -99,11 +101,13 @@ const Server = struct {
         const want = contentLength(head);
         var got: usize = 0;
         var saw_file = false;
+        var saw_changed = false;
         while (got < want) {
             if (reader.interface.buffered().len == 0) reader.interface.fillMore() catch break;
             const chunk = reader.interface.buffered();
             const take = @min(chunk.len, want - got);
             if (std.mem.indexOf(u8, chunk[0..take], "file-bytes") != null) saw_file = true;
+            if (std.mem.indexOf(u8, chunk[0..take], "CHANGED") != null) saw_changed = true;
             got += take;
             reader.interface.toss(take);
         }
@@ -112,7 +116,7 @@ const Server = struct {
             "<!doctype html><form id=form method=post enctype=multipart/form-data action=/submit><input name=t value=v><input type=file name=f id=f></form>"
         else if (std.mem.eql(u8, target, "/submit")) blk: {
             _ = self.submits.fetchAdd(1, .acq_rel);
-            break :blk try std.fmt.bufPrint(&body_buffer, "received {d} bytes file={s}", .{ got, if (saw_file) "yes" else "no" });
+            break :blk try std.fmt.bufPrint(&body_buffer, "received {d} bytes file={s} changed={s}", .{ got, if (saw_file) "yes" else "no", if (saw_changed) "yes" else "no" });
         } else if (std.mem.eql(u8, target, "/other"))
             "<!doctype html><p>other</p>"
         else
@@ -150,7 +154,7 @@ fn pathOf(h: *Harness, tmp: *testing.TmpDir, name: []const u8) ![]const u8 {
     return h.arena().dupe(u8, buffer[0..len]);
 }
 
-test "a form submitted with a readable file uploads it; with a file deleted or changed since it was chosen, its navigation commits the error document and sends nothing" {
+test "a form submitted with a readable file uploads it, a changed one its new bytes; with a file deleted since it was chosen, its navigation commits the error document and sends nothing" {
     var h: Harness = undefined;
     try h.init(testing.allocator);
     defer h.deinit();
@@ -166,7 +170,7 @@ test "a form submitted with a readable file uploads it; with a file deleted or c
     try loadForm(&h, server, try pathOf(&h, &tmp, "a.txt"));
     const sent = try submitAndLook(&h, "");
     try testing.expect(std.mem.startsWith(u8, sent, "/submit|tuple|received "));
-    try testing.expect(std.mem.endsWith(u8, sent, " file=yes"));
+    try testing.expect(std.mem.endsWith(u8, sent, " file=yes changed=no"));
     try testing.expectEqual(@as(u32, 1), server.submits.load(.acquire));
 
     // Deleted after selection: the error document, nothing sent.
@@ -175,11 +179,14 @@ test "a form submitted with a readable file uploads it; with a file deleted or c
     try testing.expectEqualStrings("/submit|opaque|", try submitAndLook(&h, ""));
     try testing.expectEqual(@as(u32, 1), server.submits.load(.acquire));
 
-    // Changed after selection (R2 pending: the snapshot check fails it).
+    // Changed after selection, longer: uploaded as it now is (ruling
+    // blobsrc2-9), every byte of it.
     try loadForm(&h, server, try pathOf(&h, &tmp, "changed.txt"));
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "changed.txt", .data = "now a longer file" });
-    try testing.expectEqualStrings("/submit|opaque|", try submitAndLook(&h, ""));
-    try testing.expectEqual(@as(u32, 1), server.submits.load(.acquire));
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "changed.txt", .data = "file-bytes, and since its selection: CHANGED" });
+    const changed = try submitAndLook(&h, "");
+    try testing.expect(std.mem.startsWith(u8, changed, "/submit|tuple|received "));
+    try testing.expect(std.mem.endsWith(u8, changed, " file=yes changed=yes"));
+    try testing.expectEqual(@as(u32, 2), server.submits.load(.acquire));
 }
 
 test "a form navigation replaced by another while its file is being read sends nothing and leaves nothing behind" {
