@@ -1530,16 +1530,6 @@ pub fn isOpaqueTraversable(ptr: *anyopaque) bool {
     return ptr == @as(*const anyopaque, @ptrCast(&opaque_traversable_sentinel));
 }
 
-/// Cross-thread handle to an ancestor tab's current override snapshot (Item 6:
-/// nested worker main script requests inherit the ancestor frame's current UA,
-/// Accept-Language, extra headers, and network conditions, matching Blink's
-/// `OnWorkerMainScriptRequestWillBeSent`).
-pub const AncestorOverrides = struct {
-    scope: *anyopaque,
-    tab_id: u64,
-    copy_into: *const fn (scope: *anyopaque, tab_id: u64, request: *InternalRequest) Allocator.Error!bool,
-};
-
 pub const UserAgentOverride = struct {
     user_agent: ?[]const u8 = null,
     accept_language: ?[]const u8 = null,
@@ -1555,8 +1545,6 @@ pub const UserAgentOverride = struct {
     /// Whether the creator realm has a top-level traversable for user prompts
     /// (true for a Window or navigable, false for a worker realm).
     has_traversable: bool = false,
-    /// Cross-thread lookup for a nested worker's ancestor tab overrides.
-    ancestor_overrides: ?AncestorOverrides = null,
 };
 
 /// One DevTools extra header.

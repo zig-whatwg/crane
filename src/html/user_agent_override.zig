@@ -16,7 +16,6 @@ const runtime = @import("runtime");
 const dom = @import("dom");
 const http_fetch = @import("fetch").algorithms.http_fetch;
 const worker_host = @import("worker_host.zig");
-const WorkerRegistry = @import("worker_registry.zig").WorkerRegistry;
 
 /// Install the reader, once, at process start (src/browser/process.zig).
 pub fn installHooks() void {
@@ -42,8 +41,14 @@ fn read(client: *anyopaque) http_fetch.UserAgentOverride {
             .has_traversable = true,
         };
     }
+    // A worker's requests carry the user agent copy it was made with, and
+    // not the tab's Accept-Language or extra headers: Chrome 157's dedicated
+    // and nested workers' fetch() sent the copied User-Agent with the default
+    // Accept-Language and no extra header while the tab overrode both (lane
+    // netnav2 probe, 2026-11-28). The copy's languages are its navigator's
+    // (navigator.languages), not its requests'.
     const snapshot = worker_host.userAgentOverrideOfRealm(global.ctx) orelse return .{};
-    return .{ .user_agent = snapshot.user_agent, .accept_language = snapshot.accept_language };
+    return .{ .user_agent = snapshot.user_agent };
 }
 
 /// The override of the tab `navigable` is in - its top-level traversable's
@@ -64,63 +69,26 @@ pub fn ofNavigable(navigable: *dom.browser_state.BrowsingContext) http_fetch.Use
     };
 }
 
-/// The override a request whose client is `realm`'s global sends, for a
-/// request made now and fetched elsewhere to copy (a dedicated or shared
-/// worker's script request, made on its creator's thread):
-/// - For a Window realm: its tab's overrides (and binds `realm -> tab_id` plus
-///   publishes the tab's current overrides to the cross-thread
-///   `TabOverrideStore` so nested workers spawned from its workers can read
-///   the ancestor frame's current overrides).
-/// - For a worker realm (nested worker): resolves the root ancestor Window
-///   realm through `WorkerRegistry.ownerChainRoot` and attaches a cross-thread
-///   `AncestorOverrides` lookup so `workerScriptRequest` copies the ancestor
-///   tab's CURRENT UA, Accept-Language, extra headers, and network conditions
-///   under the store lock (matching Blink `OnWorkerMainScriptRequestWillBeSent`).
+/// The override a worker's script request, made now on `realm`'s thread (its
+/// outside settings) and fetched on the worker's, copies: a Window's tab's -
+/// Chrome applies DevTools' overrides to a frame's worker's main script
+/// (devtools_instrumentation.cc OnWorkerMainScriptRequestWillBeSent) - and
+/// none for a worker realm: Chrome sends a nested worker's main script with
+/// its default User-Agent, no Accept-Language override and none of the tab's
+/// extra headers, whatever the tab's overrides are, while that worker's own
+/// requests carry its creator's copy of the user agent (worker_host
+/// ownerUserAgentOverride). Probe, lane netnav2 2026-11-28 (tmp/netnav2/probe
+/// cdp_probe.mjs and cdp_nested.mjs; Chrome 157.0.8103.51 headless, a page
+/// session alone, with Target.setAutoAttach, and with the overrides also
+/// sent to each worker session): outer-worker.js carried NestedUA/1.0,
+/// fr-FR and the extra header; nested-worker-1.js the default UA and
+/// Accept-Language and no extra header, before and after the tab's
+/// overrides changed; the nested worker's fetch() carried NestedUA/1.0.
 /// BORROWED, as `ofNavigable`; on `realm`'s thread.
 pub fn ofRealm(realm: runtime.Context) http_fetch.UserAgentOverride {
     const record = realm.getRealm() orelse return .{};
-    const global_ptr = record.global_object orelse return .{};
-    const global: *runtime.Instance = @ptrCast(@alignCast(global_ptr));
-    if (std.mem.eql(u8, global.vtable.name, "Window")) {
-        const bc = dom.browser_state.browsingContextOf(global) orelse return .{};
-        const top = bc.getTop();
-        if (realm.browser_scope) |scope| {
-            dom.browser_state.TabOverrideStore.bindRealm(scope, @ptrCast(realm), top.id);
-            dom.browser_state.TabOverrideStore.publish(scope, top.id, &top.host_overrides);
-        }
-        const overrides = &top.host_overrides;
-        return .{
-            .user_agent = overrides.user_agent,
-            .accept_language = overrides.accept_language,
-            .extra_headers = overrides.extra_headers,
-            .network_offline = overrides.network_offline,
-            .network_rules = overrides.network_rules,
-            .has_traversable = true,
-        };
-    }
-
-    var base: http_fetch.UserAgentOverride = if (worker_host.userAgentOverrideOfRealm(realm)) |snapshot|
-        .{ .user_agent = snapshot.user_agent, .accept_language = snapshot.accept_language }
-    else
-        .{};
-
-    if (realm.browser_scope) |scope| {
-        if (WorkerRegistry.existingOf(realm)) |registry| {
-            if (worker_host.linkOfScope(realm)) |link| {
-                defer link.release();
-                const root = registry.ownerChainRoot(link);
-                defer root.release();
-                if (root.owner_realm) |owner_realm| {
-                    if (dom.browser_state.TabOverrideStore.tabForRealm(scope, owner_realm)) |tab_id| {
-                        base.ancestor_overrides = .{
-                            .scope = @ptrCast(scope),
-                            .tab_id = tab_id,
-                            .copy_into = &dom.browser_state.TabOverrideStore.copyIntoRequest,
-                        };
-                    }
-                }
-            }
-        }
-    }
-    return base;
+    const global: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return .{}));
+    if (!std.mem.eql(u8, global.vtable.name, "Window")) return .{};
+    const bc = dom.browser_state.browsingContextOf(global) orelse return .{};
+    return ofNavigable(bc);
 }

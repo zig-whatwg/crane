@@ -478,22 +478,15 @@ pub fn workerScriptRequest(
         .no_traversable;
 
     // The outside settings' user agent override, copied now (user agent
-    // data, not a step). For a nested worker, read the ancestor frame's
-    // CURRENT overrides from the thread-safe TabOverrideStore (matching
-    // Blink's OnWorkerMainScriptRequestWillBeSent).
-    var applied_ancestor = false;
-    if (client_override.ancestor_overrides) |ancestor| {
-        applied_ancestor = ancestor.copy_into(ancestor.scope, ancestor.tab_id, internal_request) catch return WorkerScriptError.OutOfMemory;
-    }
-    if (!applied_ancestor) {
-        internal_request.setOverrideSnapshotWithNetwork(
-            client_override.user_agent,
-            client_override.accept_language,
-            client_override.extra_headers,
-            client_override.network_offline,
-            client_override.network_rules,
-        ) catch return WorkerScriptError.OutOfMemory;
-    }
+    // data, not a step): a Window's tab's; a nested worker's script request
+    // carries none (user_agent_override.ofRealm).
+    internal_request.setOverrideSnapshotWithNetwork(
+        client_override.user_agent,
+        client_override.accept_language,
+        client_override.extra_headers,
+        client_override.network_offline,
+        client_override.network_rules,
+    ) catch return WorkerScriptError.OutOfMemory;
     return internal_request;
 }
 
