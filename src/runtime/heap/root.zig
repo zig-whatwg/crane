@@ -238,7 +238,10 @@ pub const Config = struct {
     /// PROT_NONE: lesson architecture-macos-recommit-needs-madv-free-reuse),
     /// up to `retired_spans_max` at once (Linux's vm.max_map_count). Never
     /// an Instance-slot span: reading a freed slot's generation is a legal
-    /// read (SlabAllocator.generationOf).
+    /// read (SlabAllocator.generationOf). Detection only: a freed block takes
+    /// production's path - the window cache's lock-free quarantine, the
+    /// magazine - and its span retires when it empties (audit report-B M3,
+    /// [ruling hardfix2-1]; tests/runtime/hardfix2_bug_finding_quarantine_test.zig).
     retire_freed_spans: bool,
     /// Keep an allocation site per block for the leak report.
     record_sites: bool,
@@ -515,9 +518,10 @@ pub const random_buckets: usize = 2;
 /// it, the magazine keeps the free state out of the block (offsets in a side
 /// array, design 3.4). It relaxes lowest-address-first within its depth
 /// only, and takes a block only from a span at or below its bucket's lowest
-/// span with room (`release`); idle decommit and pressure drain it (`drainMagazines`), and the
-/// bug-finding run, which retires a span the moment it empties, bypasses it.
-/// 0 turns it off.
+/// span with room (`release`); idle decommit and pressure drain it
+/// (`drainMagazines`). The bug-finding run uses it as production does (audit
+/// report-B M3): a span it keeps open is one that run would not have retired
+/// on that release. 0 turns it off.
 pub const magazine_depth: usize = 32;
 
 comptime {
@@ -2293,16 +2297,19 @@ pub const Engine = struct {
             }
             const fill_len = if (cache.poison) div.block_bytes else @min(div.block_bytes, general_objects_zero_cap);
             @memset(ptr[0..fill_len], if (cache.poison) poison_byte else 0);
-            // M8-1: lock-free per-agent quarantine branch (non-bug-finding):
-            // keep cached-class general `.objects` blocks owned by window's
-            // `AgentCache` (`b.live`/`e.used` unchanged, counted in `held`).
-            // On random eviction or `endTask` purge, a single arm64 `ldset`
-            // moves `.quarantined -> .cached` straight into `cache.slots[0]`,
-            // eliminating `objects.mutex` on the hot `.objects` alloc/free path!
+            // M8-1: lock-free per-agent quarantine branch: keep cached-class
+            // general `.objects` blocks owned by window's `AgentCache`
+            // (`b.live`/`e.used` unchanged, counted in `held`). On random
+            // eviction or `endTask` purge, a single arm64 `ldset` moves
+            // `.quarantined -> .cached` straight into `cache.slots[0]`,
+            // eliminating `objects.mutex` on the hot `.objects` alloc/free path.
+            // The bug-finding run takes it too (audit report-B M3, [ruling
+            // hardfix2-1]): its job is to find a use after free in the paths
+            // production's freed blocks take. Its retired spans still come
+            // when the cache gives the blocks back (spill, flush) and a span
+            // empties (`releaseSlot`).
             const window_cache = self.quarantine.window_cache.load(.monotonic);
-            if (!self.config.retire_freed_spans and
-                (window_cache == null or window_cache == cache))
-            {
+            if (window_cache == null or window_cache == cache) {
                 if (window_cache == null) self.quarantine.window_cache.store(cache, .monotonic);
                 cache.held_local[0] += 1;
                 cache.held[0].store(cache.held_local[0], .monotonic);
@@ -3140,7 +3147,15 @@ pub const Engine = struct {
         // more spans than lowest-address-first keeps them in, spans last
         // touched just before idle decommit looked: +0.7 to +1.2 MB steady and
         // collected on the events and tree rows (lane hard1's chat2 runs).
-        if (!b.general and magazine_depth != 0 and b.kind != .large and !self.config.retire_freed_spans and
+        //
+        // The bug-finding run uses the magazine too (audit report-B M3,
+        // [ruling hardfix2-1]): it is production's release past the
+        // quarantine, and its reissue's verify. The condition is the exact
+        // complement of the one `releaseSlot` retires an emptied span under
+        // (`b.current < index`), so no block the magazine takes would have
+        // retired its span on this release; a full or drained magazine gives
+        // its blocks to `releaseSlot`, which retires as before.
+        if (!b.general and magazine_depth != 0 and b.kind != .large and
             (b.current == no_span or index <= b.current) and
             self.pushMagazine(p, b, index, slot)) return;
         self.releaseSlot(p, b, index, slot, self.now_ms.load(.monotonic));
