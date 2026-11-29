@@ -270,6 +270,9 @@ fn readOperation(instance: *runtime.Instance, blob: *runtime.Instance, read_type
 /// read starts, what "package data" needs, and the tasks it has queued. A
 /// FileReader has at most one that abort() can reach; a task of a terminated
 /// one does nothing.
+/// Step 10.4.3's "roughly 50ms" between two progress events.
+const progress_interval_ns: u64 = 50 * std.time.ns_per_ms;
+
 const ReadOperation = struct {
     allocator: std.mem.Allocator,
     reader: *runtime.Instance,
@@ -295,6 +298,14 @@ const ReadOperation = struct {
     /// Active runStep calls on the stack: freeing waits until all return so a
     /// reentrant abort() inside a listener cannot free `self` under us.
     busy: u32 = 0,
+    /// A Blob with file parts: its chunked read (dom.blob_bytes.ChunkedRead,
+    /// a chunk per task - step 10's "in parallel" loop), the bytes appended
+    /// so far (step 10.4.2), whether the first chunk is still to come (step
+    /// 9, isFirstChunk), and when step 10.4.3 last queued a progress event.
+    chunked: ?*blob_bytes.ChunkedRead = null,
+    appended: std.ArrayListUnmanaged(u8) = .empty,
+    first_chunk: bool = true,
+    last_progress_ns: ?u64 = null,
 
     const Step = enum { start, progress, done };
 
@@ -344,11 +355,22 @@ const ReadOperation = struct {
     fn terminate(self: *ReadOperation) void {
         self.terminated = true;
         self.keep.release();
+        self.endChunkedRead();
         self.maybeFree();
+    }
+
+    /// The chunked read, if any, hears nothing more of this operation.
+    fn endChunkedRead(self: *ReadOperation) void {
+        if (self.chunked) |read| {
+            self.chunked = null;
+            read.cancel();
+        }
     }
 
     fn maybeFree(self: *ReadOperation) void {
         if (!self.terminated or self.queued > 0 or self.busy > 0) return;
+        self.endChunkedRead();
+        self.appended.deinit(self.allocator);
         if (self.blob_data) |d| d.deinit();
         if (self.bytes.len > 0) self.allocator.free(self.bytes);
         self.allocator.free(self.blob_type);
@@ -428,6 +450,17 @@ const ReadOperation = struct {
         if (self.blob_data) |data| {
             self.blob_data = null;
             defer data.deinit();
+            // A Blob with file parts is read a chunk per task (step 10's
+            // loop over "reading a chunk from stream"): loadstart on the
+            // first chunk, progress as chunks come, done at the end - the
+            // loop runs its other tasks between two chunks (lane blobsrc2,
+            // finding 3b). In-memory bytes are one chunk, read here.
+            if (!data.isMemoryOnly()) {
+                if (blob_bytes.ChunkedRead.start(self.reader.ctx, data, blob_bytes.read_all_chunk, self.chunkedClient()) catch null) |read| {
+                    self.chunked = read;
+                    return read.next();
+                }
+            }
             self.bytes = data.materialize(self.allocator) catch |err| {
                 self.failRead(err);
                 return;
@@ -442,6 +475,91 @@ const ReadOperation = struct {
         if (self.terminated) return;
         // Step 10.5: end queues done.
         self.queue(.done);
+    }
+
+    fn chunkedClient(self: *ReadOperation) blob_bytes.ChunkedRead.Client {
+        return .{ .context = self, .chunk = onChunk, .end = onEnd, .failed = onFailed, .dropped = onDropped };
+    }
+
+    /// Step 10.2 for the first chunk, and 10.4: a chunk (in a task of its
+    /// own, in the reader's realm).
+    fn onChunk(context: *anyopaque, chunk: []const u8) void {
+        const self: *ReadOperation = @ptrCast(@alignCast(context));
+        self.busy += 1;
+        defer {
+            self.busy -= 1;
+            self.maybeFree();
+        }
+        if (!self.loadStartOnFirstChunk()) return;
+        // 10.4.1-2. Append bs to bytes.
+        self.appended.appendSlice(self.allocator, chunk) catch return self.failRead(error.OutOfMemory);
+        // 10.4.3. "If roughly 50ms have passed since these steps were last
+        // invoked, queue a task to fire a progress event called progress":
+        // at the first chunk (never invoked before), then at most every
+        // 50 ms. Chrome and Firefox fire one for a file read in one chunk
+        // (lane blobsrc2's probe, 2026-11-29: loadstart, progress, load,
+        // loadend).
+        const now: u64 = @intCast(@import("platform").monotonicNow().ns);
+        if (self.last_progress_ns == null or now -| self.last_progress_ns.? >= progress_interval_ns) {
+            self.last_progress_ns = now;
+            self.queue(.progress);
+            if (self.terminated) return;
+        }
+        // 10.4.4. The next chunk.
+        if (self.chunked) |read| read.next();
+    }
+
+    /// Step 10.5: the stream is done - loadstart first when no chunk came
+    /// (an empty file), then the task that runs the rest.
+    fn onEnd(context: *anyopaque) void {
+        const self: *ReadOperation = @ptrCast(@alignCast(context));
+        self.busy += 1;
+        defer {
+            self.busy -= 1;
+            self.maybeFree();
+        }
+        self.endChunkedRead();
+        if (!self.loadStartOnFirstChunk()) return;
+        self.bytes = self.appended.toOwnedSlice(self.allocator) catch return self.failRead(error.OutOfMemory);
+        self.queue(.done);
+    }
+
+    /// Step 10.6: a chunk could not be read.
+    fn onFailed(context: *anyopaque, err: file.FileReadError) void {
+        const self: *ReadOperation = @ptrCast(@alignCast(context));
+        self.busy += 1;
+        defer {
+            self.busy -= 1;
+            self.maybeFree();
+        }
+        self.endChunkedRead();
+        self.failRead(err);
+    }
+
+    /// The reader's realm's tasks no longer run: the operation ends here,
+    /// with its hold on the reader's wrapper (as `runStep` ends one whose
+    /// task cannot run).
+    fn onDropped(context: *anyopaque) void {
+        const self: *ReadOperation = @ptrCast(@alignCast(context));
+        self.endChunkedRead();
+        if (getInternal(self.reader)) |internal| {
+            if (internal.operation == self) internal.operation = null;
+        }
+        if (!self.terminated) {
+            self.terminated = true;
+            self.keep.release();
+        }
+        self.maybeFree();
+    }
+
+    /// Step 10.2: the first fulfilled chunk (or the end, for an empty file)
+    /// fires loadstart. False when a loadstart listener ended this read
+    /// (abort(), or another read).
+    fn loadStartOnFirstChunk(self: *ReadOperation) bool {
+        if (!self.first_chunk) return !self.terminated;
+        self.first_chunk = false;
+        fireProgressEvent(self.reader, "loadstart");
+        return !self.terminated;
     }
 
     /// Step 10.6: stream errored - set state to "done", set error to the

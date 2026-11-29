@@ -343,6 +343,68 @@ pub const BlobData = struct {
         return self.mime_type;
     }
 
+    /// Where a chunked read of a BlobData is (`pieceAt`): a part, and an
+    /// offset in it. A memory-only BlobData is one part.
+    pub const Cursor = struct {
+        part: usize = 0,
+        offset: u64 = 0,
+    };
+
+    /// What a chunked read reads next.
+    pub const Piece = struct {
+        /// The cursor this piece is at: the one asked for, past the parts
+        /// already read to their end. A reader moves to it, then past what
+        /// it read (`offset += n`), or - after a probe - to the next part.
+        at: Cursor,
+        what: union(enum) {
+            /// In-memory bytes, BORROWED: valid while the BlobData lives.
+            bytes: []const u8,
+            /// A range of a file part, read through `backing.ops.read`. A
+            /// `length` of 0 is a probe of a 0-byte file part: its file must
+            /// still be there and unchanged (File API 7.1), as `materialize`
+            /// checks every part's.
+            file: struct { backing: *FileBacking, offset: u64, length: u32 },
+            /// Every byte was read.
+            end,
+        },
+    };
+
+    /// The next read of a chunked read at `cursor`, of at most `max_len`
+    /// bytes (FileAPI "get stream" step 3.1, "reading a chunk from blob" -
+    /// the spec leaves the chunk's size to the implementation).
+    pub fn pieceAt(self: *const BlobData, cursor: Cursor, max_len: u32) Piece {
+        var at = cursor;
+        switch (self.storage) {
+            .memory => |mem| {
+                if (at.part == 0 and at.offset < mem.bytes.len) {
+                    const start: usize = @intCast(at.offset);
+                    return .{ .at = at, .what = .{ .bytes = mem.bytes[start..][0..@min(mem.bytes.len - start, max_len)] } };
+                }
+                return .{ .at = .{ .part = 1 }, .what = .end };
+            },
+            .parts => |parts| {
+                while (at.part < parts.items.len) {
+                    switch (parts.items[at.part]) {
+                        .bytes => |b| if (at.offset < b.len) {
+                            const start: usize = @intCast(at.offset);
+                            return .{ .at = at, .what = .{ .bytes = b[start..][0..@min(b.len - start, max_len)] } };
+                        },
+                        .file => |f| {
+                            if (f.length == 0) return .{ .at = at, .what = .{ .file = .{ .backing = f.backing, .offset = f.offset, .length = 0 } } };
+                            if (at.offset < f.length) return .{ .at = at, .what = .{ .file = .{
+                                .backing = f.backing,
+                                .offset = f.offset + at.offset,
+                                .length = @intCast(@min(f.length - at.offset, max_len)),
+                            } } };
+                        },
+                    }
+                    at = .{ .part = at.part + 1 };
+                }
+                return .{ .at = at, .what = .end };
+            },
+        }
+    }
+
     /// Read all bytes of this BlobData. Borrows with zero allocation when
     /// memory-only; reads and verifies snapshots when file-backed.
     pub fn readBytes(self: *const BlobData, allocator: std.mem.Allocator) FileReadError!MaterializedBytes {

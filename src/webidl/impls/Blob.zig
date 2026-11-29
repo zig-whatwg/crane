@@ -21,6 +21,7 @@ const encoding = @import("encoding");
 const webidl = @import("webidl");
 
 // The byte stream "get stream" returns.
+const dom = @import("dom");
 const js = @import("dom").streams_js;
 const srd = @import("dom").streams_readable;
 
@@ -487,6 +488,18 @@ fn readAllBytes(instance: *runtime.Instance, as: ReadAs) anyerror!runtime.JSValu
         .blob_data = internal.blob_data.retain(),
         .as = as,
     };
+    // A Blob with file parts is read a chunk per task (get stream step 3,
+    // dom.blob_bytes.ChunkedRead): the loop runs its other tasks between
+    // two chunks, where reading the whole file in one task held it for the
+    // length of the file (lane blobsrc2, finding 3b). In-memory bytes are
+    // all there: one task, as before.
+    if (!task.blob_data.isMemoryOnly()) {
+        if (dom.blob_bytes.ChunkedRead.start(instance.ctx, task.blob_data, dom.blob_bytes.read_all_chunk, task.chunkedClient()) catch null) |read| {
+            task.chunked = read;
+            read.next();
+            return promise.take();
+        }
+    }
     task.enqueue();
     return promise.take();
 }
@@ -504,6 +517,51 @@ const ReadTask = struct {
     capability: engine.PromiseCapability,
     blob_data: *file.BlobData,
     as: ReadAs,
+    /// A Blob with file parts: its chunked read, and the bytes read so far
+    /// ("read all bytes" - Streams "read-loop" appends each chunk). Owned.
+    chunked: ?*dom.blob_bytes.ChunkedRead = null,
+    bytes: std.ArrayListUnmanaged(u8) = .empty,
+
+    fn chunkedClient(self: *ReadTask) dom.blob_bytes.ChunkedRead.Client {
+        return .{ .context = self, .chunk = onChunk, .end = onEnd, .failed = onFailed, .dropped = onDropped };
+    }
+
+    /// Streams "read-loop": a chunk's bytes appended, then the next read.
+    fn onChunk(context: *anyopaque, chunk: []const u8) void {
+        const self: *ReadTask = @ptrCast(@alignCast(context));
+        self.bytes.appendSlice(self.allocator, chunk) catch return onFailed(context, error.OutOfMemory);
+        self.chunked.?.next();
+    }
+
+    /// The stream closed: read all bytes' success steps, then each
+    /// method's transform (step 4), in the blob's relevant realm.
+    fn onEnd(context: *anyopaque) void {
+        const self: *ReadTask = @ptrCast(@alignCast(context));
+        defer self.finishChunked();
+        self.settle(self.bytes.items);
+    }
+
+    /// The stream errored: the promise is rejected with the error's
+    /// DOMException (File API 7.1).
+    fn onFailed(context: *anyopaque, err: file.FileReadError) void {
+        const self: *ReadTask = @ptrCast(@alignCast(context));
+        defer self.finishChunked();
+        self.rejectWith(err);
+    }
+
+    /// The blob's realm's tasks no longer run: the read ends unheard.
+    fn onDropped(context: *anyopaque) void {
+        const self: *ReadTask = @ptrCast(@alignCast(context));
+        self.finishChunked();
+    }
+
+    fn finishChunked(self: *ReadTask) void {
+        if (self.chunked) |read| {
+            self.chunked = null;
+            read.cancel();
+        }
+        self.finish();
+    }
 
     fn enqueue(self: *ReadTask) void {
         // A realm with no event loop (an engine-less test's) reads now.
@@ -549,16 +607,16 @@ const ReadTask = struct {
     fn steps(data: ?*anyopaque) void {
         const self: *ReadTask = @ptrCast(@alignCast(data.?));
         const realm = self.blob_realm;
-        var materialized = self.blob_data.readBytes(realm.allocator) catch |err| {
-            // A read error: the promise is rejected with the error's
-            // DOMException (FileAPI "read operation" failure reasons).
-            const dom_err = engine.createDOMException(realm, readErrorName(err), readErrorMessage(err)) catch return;
-            defer dom_err.release();
-            engine.rejectPromise(&self.capability, dom_err.value) catch {};
-            return;
-        };
+        // A read error: the promise is rejected with the error's
+        // DOMException (FileAPI "read operation" failure reasons).
+        var materialized = self.blob_data.readBytes(realm.allocator) catch |err| return self.rejectWith(err);
         defer materialized.deinit();
-        const value = transform(realm, self.as, materialized.slice) catch {
+        self.settle(materialized.slice);
+    }
+
+    /// Each method's step 4 on `bytes`, and the promise resolved with it.
+    fn settle(self: *ReadTask, bytes: []const u8) void {
+        const value = transform(self.blob_realm, self.as, bytes) catch {
             engine.rejectPromise(&self.capability, runtime.JSValue.fromStringRef("The blob could not be read.")) catch {};
             return;
         };
@@ -566,8 +624,15 @@ const ReadTask = struct {
         engine.resolvePromise(&self.capability, value.value) catch {};
     }
 
+    fn rejectWith(self: *ReadTask, err: file.FileReadError) void {
+        const dom_err = engine.createDOMException(self.blob_realm, readErrorName(err), readErrorMessage(err)) catch return;
+        defer dom_err.release();
+        engine.rejectPromise(&self.capability, dom_err.value) catch {};
+    }
+
     fn finish(self: *ReadTask) void {
         engine.releasePromiseCapability(&self.capability);
+        self.bytes.deinit(self.allocator);
         self.blob_data.deinit();
         self.allocator.destroy(self);
     }
