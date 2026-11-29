@@ -1923,10 +1923,17 @@ pub const JointHistory = struct {
         var current: usize = 0;
         for (steps.items) |step| {
             const at_step = self.entryAt(top, step) orelse continue;
-            // HTML "getting the used step" (`usedStepAtOrBefore`): right after
-            // `removeNavigable` drops the active iframe's step (before the
-            // queued creation/destruction update clamps `current_step`), the
-            // current step is the greatest used step <= `view_step`.
+            // The current index is the greatest used step at or before the
+            // view step (HTML "getting the used step", `usedStepAtOrBefore`):
+            // right after `removeNavigable` dropped the step the history was
+            // at, before the queued "update for navigable
+            // creation/destruction" moves `current_step` to that used step;
+            // and while a traversal applies, its target - Chrome's
+            // GetCurrentEntryIndex, which CDP's Page.getNavigationHistory
+            // reports, is the pending entry's index during a history
+            // navigation, else the last committed one
+            // (content/browser/renderer_host/navigation_controller_impl.cc,
+            // at cba22be200dd).
             if (step <= view_step) current = out.items.len;
             var id = at_step.id;
             var record: NavigationEntryRecord = .{};
@@ -2407,19 +2414,37 @@ pub const JointHistory = struct {
     /// step"); until then the step may be unused, and its readers take its
     /// used step.
     ///
-    /// Golden rule 2 ruling (WHATWG HTML #6315 "destroy a child navigable"
-    /// step 7): the spec was updated so destroying a child navigable removes
-    /// its nested history, shrinking `history.length` and skipping its steps on
-    /// `history.back()`, and Firefox 158+ ships that newer behaviour (passing
-    /// WPT `discard_iframe_history_3.html` 1/1, `discard_iframe_history_4.html`
-    /// 1/1, `initial-empty-document/iframe-nosrc.html`, and
-    /// `iframe-src-204.html` at wpt.fyi `ffc4686d11`; Chrome 156/157 tracks the
-    /// gap in crbug.com/40788236 and Safari 27 likewise keeps the entries, 0/1
-    /// on both tests). Under golden rule 2 (newer spec + at least one shipping
-    /// browser), Crane drops the removed iframe's entries immediately and
-    /// updates the remaining documents' views now (integrator's ruling of
-    /// 2026-10-28, preserving all 8 WPT PASS names). A held view (an apply
-    /// running) stays held.
+    /// User ruling 2026-11-28, two parts, both asked of the user directly
+    /// (relayed by main):
+    ///
+    /// (1) The removed navigable's entries leave the joint session history:
+    /// history.length drops, and history.back() skips their steps. This is
+    /// the spec ("destroy a child navigable" step 7 removes the nested
+    /// history; HTML5 already made the joint session history "the union of
+    /// all the session histories of ... the fully active Document objects",
+    /// W3C REC 2014-10-28) and Firefox. It is NOT a "newer spec + one
+    /// shipper" case: the text is old. It is a reading of golden rule 2 for
+    /// long-standing spec text whose non-shipping engines carry open bugs
+    /// calling it their defect: Chromium https://issues.chromium.org/issues/
+    /// 575945210 and WebKit https://bugs.webkit.org/show_bug.cgi?id=328256
+    /// (both filed 2026-10-20, open) and 289295 (2025-03-06, open); no
+    /// WontFix, no standards position against it. WPT has asserted it since
+    /// 2013 (wpt dfe897f0ba: discard_iframe_history_3/4). Probe, lane
+    /// netnav2 2026-11-28 (tmp/netnav2/probe/probe4a.html and 4b: an iframe
+    /// navigated, or pushState()d, then removed): history.length 3 -> 2 and
+    /// the first back() reaches the top's previous entry in Firefox 161.0;
+    /// 3 stays 3 and the first back() does nothing in Chrome 157.0.8103.51
+    /// and Safari 27.0; navigation.entries() unchanged in all three. wpt.fyi
+    /// 67903cd58b (2026-11-28): discard_iframe_history_3 and _4 Chrome 0/1,
+    /// Firefox 1/1, Safari 0/1.
+    ///
+    /// (2) The other documents' views - their History length - are written
+    /// NOW, as Firefox does (it read 2 synchronously after removeChild in the
+    /// probe) and as discard_iframe_history_3/4 assert. Deviation, stated:
+    /// the spec writes them at the queued "update for navigable
+    /// creation/destruction" (its step 18); wpt PR 63955 (open) tests the
+    /// queued timing - revisit if it merges. A held view (an apply running)
+    /// stays held.
     pub fn removeNavigable(self: *JointHistory, navigable: u64) void {
         self.beginChange();
         defer self.endChange();

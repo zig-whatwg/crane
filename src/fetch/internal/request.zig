@@ -454,14 +454,33 @@ pub const Referrer = union(enum) {
     url: []const u8,
 };
 
-/// Traversable for user prompts.
-/// KEEP: traversable uses *anyopaque because this is an internal HTML spec concept
-/// (navigable/traversable per HTML spec), not a WebIDL interface type.
+/// Traversable for user prompts: "no-traversable", "client", or a traversable
+/// navigable.
 pub const TraversableForUserPrompts = union(enum) {
     no_traversable,
     client,
-    /// Internal traversable reference (HTML spec concept, not WebIDL)
-    traversable: *anyopaque,
+    traversable: Traversable,
+};
+
+/// A traversable navigable, as a request holds it.
+/// KEEP: `window` uses *anyopaque because it is an HTML global (fetch sits
+/// below HTML), not a WebIDL interface type.
+pub const Traversable = struct {
+    /// The traversable navigable itself: its tab's id, the top-level
+    /// traversable's navigable id (runtime.TabScope.id, what
+    /// Browser.traversableIds lists). An id, not a pointer, so the request
+    /// can cross to another thread and outlive every Window: a navigation's
+    /// request outlives the Window its commit replaces, and a worker's script
+    /// request is fetched on the worker's thread.
+    tab: u64,
+    /// The request's client's Window, standing in for its navigable (whose
+    /// traversable `tab` is): what DevTools attributes a page's request to,
+    /// and whose tab's overrides the request reads as it goes
+    /// (http_fetch.userAgentOverrideOf). BORROWED with the client's lifetime.
+    /// Null for a request fetched away from every Window - a navigation's, a
+    /// worker's script request - which carries a copy of its tab's overrides
+    /// instead (InternalRequest.override_snapshot).
+    window: ?*anyopaque = null,
 };
 
 /// Redirect taint result.

@@ -1,5 +1,6 @@
-//! Lane net-nav1: CDP Network Content-Length on POST, navigation 401 auth
-//! prompts, and nested worker ancestor-frame UA/extra-header overrides.
+//! CDP Network Content-Length on POST, navigation 401 auth prompts, and the
+//! DevTools overrides a worker's script and requests carry - each checked
+//! against Chrome (lanes net-nav1, netnav2).
 
 const std = @import("std");
 const testing = std.testing;
@@ -153,6 +154,7 @@ const Site = struct {
 
         if (std.mem.eql(u8, path, "/outer-worker.js")) {
             const body =
+                \\fetch('/from-outer-worker');
                 \\onmessage = (e) => {
                 \\  const nested = new Worker(e.data);
                 \\  nested.onmessage = (m) => postMessage(m.data);
@@ -331,7 +333,17 @@ test "Item 2: navigation to 401 Basic challenge raises CDP Fetch.authRequired an
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"authed\"}", title);
 }
 
-test "Item 6: nested worker script request inherits ancestor frame's current UA, Accept-Language, and extra headers" {
+test "netnav2: DevTools overrides reach a Window's worker's main script, never a nested worker's; workers' own requests carry only the user agent copy (Chrome)" {
+    // Probe, lane netnav2 2026-11-28 (tmp/netnav2/probe cdp_probe.mjs,
+    // cdp_nested.mjs; Chrome 157.0.8103.51 headless; the same with a page
+    // session alone, with Target.setAutoAttach, and with the overrides also
+    // sent to each worker session), with X-Nested-Hdr from-tab-1 and
+    // NestedUA/1.0 + fr-FR set, then from-tab-2 and NestedUA/2.0 + de-DE:
+    //   outer-worker.js      NestedUA/1.0, fr-FR, from-tab-1
+    //   its own fetch        NestedUA/1.0, default Accept-Language, none
+    //   nested-worker-N.js   default UA, default Accept-Language, none
+    //   nested fetch         NestedUA/1.0 (the outer worker's copy, also
+    //                        after the update), default, none
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     var page = try Page.open(gpa.allocator());
@@ -341,7 +353,6 @@ test "Item 6: nested worker script request inherits ancestor frame's current UA,
     try page.ok("Network.setExtraHTTPHeaders", "{\"headers\":{\"X-Nested-Hdr\":\"from-tab-1\"}}");
     try page.ok("Emulation.setUserAgentOverride", "{\"userAgent\":\"NestedUA/1.0\",\"acceptLanguage\":\"fr-FR\"}");
 
-    // Start outer worker while tab has UA=NestedUA/1.0, lang=fr-FR, extra=from-tab-1.
     const r1 = try page.evaluate(
         \\new Promise((resolve) => {
         \\  window.__w = new Worker('/outer-worker.js');
@@ -352,19 +363,32 @@ test "Item 6: nested worker script request inherits ancestor frame's current UA,
     defer gpa.allocator().free(r1);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"nested-ok\"}", r1);
 
+    // The Window's worker's main script: the tab's overrides.
+    const outer = page.site.findRecord("GET /outer-worker.js ") orelse return error.MissingOuter;
+    try testing.expect(std.mem.indexOf(u8, outer, "ua=NestedUA/1.0 ") != null);
+    try testing.expect(std.mem.indexOf(u8, outer, "lang=fr-FR ") != null);
+    try testing.expect(std.mem.indexOf(u8, outer, "extra=from-tab-1") != null);
+    // Its own request: the user agent copy only.
+    const outer_fetch = page.site.findRecord("GET /from-outer-worker ") orelse return error.MissingOuterFetch;
+    try testing.expect(std.mem.indexOf(u8, outer_fetch, "ua=NestedUA/1.0 ") != null);
+    try testing.expect(std.mem.indexOf(u8, outer_fetch, "lang=fr-FR ") == null);
+    try testing.expect(std.mem.indexOf(u8, outer_fetch, "extra=-") != null);
+    // The nested worker's main script: no override at all.
     const w1 = page.site.findRecord("GET /nested-worker-1.js ") orelse return error.MissingNested1;
-    try testing.expect(std.mem.indexOf(u8, w1, "ua=NestedUA/1.0 ") != null);
-    try testing.expect(std.mem.indexOf(u8, w1, "lang=fr-FR ") != null);
-    try testing.expect(std.mem.indexOf(u8, w1, "extra=from-tab-1") != null);
-
-    // Nested worker's OWN fetch carries NO page extra headers (matching Blink).
+    try testing.expect(std.mem.indexOf(u8, w1, "ua=NestedUA") == null);
+    try testing.expect(std.mem.indexOf(u8, w1, "lang=fr-FR ") == null);
+    try testing.expect(std.mem.indexOf(u8, w1, "extra=-") != null);
+    // Its own request: its creator's user agent copy.
     const wf = page.site.findRecord("GET /from-nested-worker ") orelse return error.MissingNestedFetch;
+    try testing.expect(std.mem.indexOf(u8, wf, "ua=NestedUA/1.0 ") != null);
+    try testing.expect(std.mem.indexOf(u8, wf, "lang=fr-FR ") == null);
     try testing.expect(std.mem.indexOf(u8, wf, "extra=-") != null);
 
-    // Update the tab's overrides AFTER outer worker was already running, then spawn a second nested worker.
+    // The tab's overrides change while the outer worker runs: a second
+    // nested worker's main script still carries none, and its requests the
+    // outer worker's copy as it was made.
     try page.ok("Network.setExtraHTTPHeaders", "{\"headers\":{\"X-Nested-Hdr\":\"from-tab-2\"}}");
     try page.ok("Network.setUserAgentOverride", "{\"userAgent\":\"NestedUA/2.0\",\"acceptLanguage\":\"de-DE\"}");
-
     const r2 = try page.evaluate(
         \\new Promise((resolve) => {
         \\  window.__w.onmessage = (e) => resolve(e.data);
@@ -373,9 +397,82 @@ test "Item 6: nested worker script request inherits ancestor frame's current UA,
     );
     defer gpa.allocator().free(r2);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"nested-ok\"}", r2);
-
     const w2 = page.site.findRecord("GET /nested-worker-2.js ") orelse return error.MissingNested2;
-    try testing.expect(std.mem.indexOf(u8, w2, "ua=NestedUA/2.0 ") != null);
-    try testing.expect(std.mem.indexOf(u8, w2, "lang=de-DE ") != null);
-    try testing.expect(std.mem.indexOf(u8, w2, "extra=from-tab-2") != null);
+    try testing.expect(std.mem.indexOf(u8, w2, "ua=NestedUA") == null);
+    try testing.expect(std.mem.indexOf(u8, w2, "lang=de-DE ") == null);
+    try testing.expect(std.mem.indexOf(u8, w2, "extra=-") != null);
+    const wf2 = page.site.findRecord("GET /from-nested-worker ") orelse return error.MissingNestedFetch2;
+    try testing.expect(std.mem.indexOf(u8, wf2, "ua=NestedUA/1.0 ") != null);
+}
+
+test "netnav2: Fetch.continueRequest's postData sends its own Content-Length, on the wire and in requestWillBeSentExtraInfo (Chrome)" {
+    // Chrome computes Content-Length where the request is sent, from the
+    // body it sends (net/http/http_network_transaction.cc BuildRequestHeaders:
+    // the upload data stream's size, else `0` for a POST or PUT), so a
+    // DevTools override of the body is measured, not the page's. Probe,
+    // 2026-11-28 (lane netnav2 tmp/netnav2/probe/cdp_continue.mjs, Chrome
+    // 157.0.8103.51 headless): fetch POST 'abc' continued with postData
+    // "hello world" reached the server with `Content-Length: 11`.
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var page = try Page.open(gpa.allocator());
+    defer page.close();
+
+    try page.ok("Network.enable", "{}");
+    try page.ok("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*continue-post*\"}]}");
+    var url_buf: [96]u8 = undefined;
+    var src_buf: [256]u8 = undefined;
+    const post_url = try page.site.url(&url_buf, "/continue-post");
+    gpa.allocator().free(try page.evaluate(try std.fmt.bufPrint(&src_buf, "window.__p = fetch('{s}', {{ method: 'POST', body: 'abc' }}).then(r => r.text()); 'started'", .{post_url})));
+
+    const paused = try page.client.waitEvent("Fetch.requestPaused");
+    defer paused.deinit();
+    var params_buf: [160]u8 = undefined;
+    // "hello world", base64.
+    try page.ok("Fetch.continueRequest", try std.fmt.bufPrint(&params_buf, "{{\"requestId\":\"{s}\",\"postData\":\"aGVsbG8gd29ybGQ=\"}}", .{cdp.stringAt(paused.value, "params.requestId").?}));
+    const done = try page.evaluate("window.__p");
+    defer gpa.allocator().free(done);
+    try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"ok\"}", done);
+
+    const wire = page.site.findRecord("POST /continue-post ") orelse return error.MissingWireRecord;
+    try testing.expect(std.mem.indexOf(u8, wire, "cl_count=1 cl=11 ") != null);
+
+    const extra = try page.client.waitEvent("Network.requestWillBeSentExtraInfo");
+    defer extra.deinit();
+    const headers = cdp.at(extra.value, "params.headers").?.object;
+    try testing.expectEqualStrings("11", headerInJson(headers, "content-length") orelse return error.MissingContentLength);
+}
+
+test "netnav2: a dedicated worker's fetch under the tab's Accept-Language override sends the default Accept-Language, with the user agent copy (Chrome)" {
+    // Probe, lane netnav2 2026-11-28 (tmp/netnav2/probe/cdp_nested.mjs,
+    // Chrome 157.0.8103.51 headless): with Emulation.setUserAgentOverride
+    // NestedUA/1.0 + fr-FR on the page, the worker's fetch('/from-outer-worker')
+    // sent NestedUA/1.0 and `Accept-Language: en-US,en;q=0.9`.
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var page = try Page.open(gpa.allocator());
+    defer page.close();
+    try page.ok("Emulation.setUserAgentOverride", "{\"userAgent\":\"LangUA/1.0\",\"acceptLanguage\":\"fr-FR\"}");
+    const page_fetch = try page.evaluate("fetch('/from-page').then(r => r.text())");
+    gpa.allocator().free(page_fetch);
+    const r = try page.evaluate(
+        \\new Promise((resolve) => {
+        \\  const w = new Worker('/outer-worker.js');
+        \\  const poll = () => fetch('/page.html').then(() => resolve('started'));
+        \\  setTimeout(poll, 200);
+        \\})
+    );
+    gpa.allocator().free(r);
+    var waited: usize = 0;
+    while (page.site.findRecord("GET /from-outer-worker ") == null and waited < 5_000) : (waited += 50) {
+        const tick = try page.evaluate("new Promise(r => setTimeout(() => r('t'), 50))");
+        gpa.allocator().free(tick);
+    }
+    // The page's own request carries the override.
+    const from_page = page.site.findRecord("GET /from-page ") orelse return error.MissingPageFetch;
+    try testing.expect(std.mem.indexOf(u8, from_page, "lang=fr-FR ") != null);
+    // The worker's: the user agent copy, the default languages.
+    const from_worker = page.site.findRecord("GET /from-outer-worker ") orelse return error.MissingWorkerFetch;
+    try testing.expect(std.mem.indexOf(u8, from_worker, "ua=LangUA/1.0 ") != null);
+    try testing.expect(std.mem.indexOf(u8, from_worker, "lang=fr-FR ") == null);
 }

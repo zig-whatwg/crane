@@ -983,6 +983,8 @@ pub fn wouldPrompt(allocator: Allocator, params: *FetchParams, options: HttpFetc
         request.traversable_for_user_prompts != .traversable) return null;
     // 15.2: a stream body with no source is a network error, never a prompt.
     if (request.body) |body| if (body == .body and body.body.source == .none) return null;
+    // 15.3, as httpNetworkOrCacheFetchFinish reads it (the stated deviation
+    // there): no prompt when the URL's credentials are tried first.
     if (request.use_url_credentials and !options.is_authentication_fetch and urlHasCredentials(request.currentUrl())) return null;
     const realm = (try basicChallengeRealmIn(allocator, headers, "WWW-Authenticate")) orelse return null;
     return .{ .source = .server, .realm = realm };
@@ -1028,14 +1030,32 @@ pub fn httpNetworkOrCacheFetchFinish(allocator: Allocator, params: *FetchParams,
         response.deinit();
         return .{ .response = failed };
     };
-    // 15.3: "If request's use-URL-credentials flag is unset, or
-    // isAuthenticationFetch is true, or request's current URL does not include
-    // credentials": prompt the end user (15.3.2) - whoever can answer for one
-    // (`.prompt`: a host's handler, CDP's Fetch.authRequired; with nobody,
-    // `promptAnswered(.none)` hands the 401 on, matching headless Chrome,
-    // Firefox and Safari which deliver the 401 without an interactive prompt).
-    // Only a Basic challenge can be answered: another scheme's 401 is handed on
-    // as it is.
+    // 15.3: "If request's use-URL-credentials flag is unset or
+    // isAuthenticationFetch is true, then": prompt the end user (15.3.2) -
+    // whoever can answer for one (`.prompt`: a host's handler, CDP's
+    // Fetch.authRequired; with nobody, `promptAnswered(.none)` hands the 401
+    // on, there being no prompting UI). Only a Basic challenge can be
+    // answered: another scheme's 401 is handed on as it is.
+    //
+    // Deviation, stated - user ruling 2026-11-28 (golden rule 2, no newer
+    // spec involved: the step dates from the 2015 authentication-fetch design,
+    // and all three browsers agree): with the use-URL-credentials flag set
+    // and NO credentials in the URL, the prompt comes now, at the first 401.
+    // The spec text skips 15.3 there and runs 15.4's authentication fetch,
+    // which sends the same request again (8.21.2.3 has no URL credentials to
+    // add) and prompts at ITS 401 - two requests before any prompt. Probe,
+    // lane netnav2 2026-11-28: a top-level navigation to a 401 Basic URL
+    // with no credentials reached the server ONCE in Chrome 157.0.8103.51,
+    // Firefox 161.0 and Safari 27.0. Chromium's HttpAuthController::
+    // SelectNextAuthIdentityToTry (net/http/http_auth_controller.cc, at
+    // cba22be200dd) tries the URL's identity, then the auth cache, then
+    // default credentials, then none - the prompt - and resends nothing
+    // first; Gecko's nsHttpChannelAuthProvider::GetCredentialsForChallenge
+    // (netwerk/protocol/http/nsHttpChannelAuthProvider.cpp, at f6fd4acd62d4)
+    // takes the URL's identity at the first challenge, then the auth cache
+    // entry, then PromptForIdentity. With credentials in the URL, 15.4 runs as
+    // written: the request goes again with them (both browsers sent it
+    // twice, the second with the URL's `Authorization`).
     const url_creds = if (request.use_url_credentials and !options.is_authentication_fetch)
         try urlCredentials(allocator, request.currentUrl())
     else
@@ -1347,31 +1367,42 @@ fn basicRealmOfValue(allocator: Allocator, header_value: []const u8) !?[]u8 {
 
 /// HTTP-network-or-cache fetch step 8's headers for httpRequest: those it
 /// appends to the request's header list, gathered for the request sent (each
-/// value owned). curl adds `Host` itself; step 8.5-8.8 appends `Content-Length`
-/// here so both the wire request and DevTools' `requestWillBeSentExtraInfo`
-/// carry it (matching Chrome's network service `BuildRequestHeaders`).
+/// value owned). curl adds `Host` itself. Steps 8.5-8.9 append `Content-Length`
+/// here, so the request sent and DevTools' requestWillBeSentExtraInfo carry
+/// the same one; curl sends a request's own Content-Length instead of adding
+/// its own. (Chrome adds it where it sends the request, from the body it
+/// sends: net/http/http_network_transaction.cc BuildRequestHeaders - shown
+/// in requestWillBeSentExtraInfo, not in requestWillBeSent, lane netnav2's
+/// probe of Chrome 157, 2026-11-28; FetchJob.overrideNetworkRequest measures
+/// a DevTools-changed body again.)
 fn httpRequestHeaders(allocator: Allocator, request: *InternalRequest, added: *std.ArrayListUnmanaged(NetworkRequest.Header)) !void {
     const list = &request.header_list;
-    // 8.5. Let contentLengthValue be null.
-    // 8.6. If httpRequest's body is null and httpRequest's method is `POST`
-    //      or `PUT`, then set contentLengthValue to `0`.
-    // 8.7. If httpRequest's body is not null, then set contentLengthValue to
-    //      httpRequest's body's length, serialized and isomorphic encoded.
-    // 8.8. If contentLengthValue is non-null, then append (`Content-Length`,
-    //      contentLengthValue) to httpRequest's header list.
-    if (!list.contains("Content-Length")) {
-        if (request.body) |b| {
-            const len: usize = switch (b) {
-                .bytes => |bytes| bytes.len,
-                .body => |body_obj| body_obj.length orelse body_obj.getBytes().len,
-            };
-            var len_buf: [24]u8 = undefined;
-            const serialized = std.fmt.bufPrint(&len_buf, "{d}", .{len}) catch unreachable;
-            try addHeader(allocator, added, "Content-Length", serialized);
-        } else if (std.mem.eql(u8, request.method, "POST") or std.mem.eql(u8, request.method, "PUT")) {
-            try addHeader(allocator, added, "Content-Length", "0");
-        }
+    // 8.5. Let contentLength be httpRequest's body's length, if httpRequest's
+    //      body is non-null; otherwise null. (A body made from a
+    //      ReadableStream has a null length.)
+    const content_length: ?u64 = if (request.body) |b| switch (b) {
+        .bytes => |bytes| bytes.len,
+        .body => |body| body.length,
+    } else null;
+    // 8.6. Let contentLengthHeaderValue be null.
+    var content_length_header_value: ?[]const u8 = null;
+    var length_buffer: [20]u8 = undefined;
+    // 8.7. If httpRequest's body is null and httpRequest's method is `POST`
+    //      or `PUT`, then set contentLengthHeaderValue to `0`.
+    if (request.body == null and (std.mem.eql(u8, request.method, "POST") or std.mem.eql(u8, request.method, "PUT"))) {
+        content_length_header_value = "0";
     }
+    // 8.8. If contentLength is non-null, then set contentLengthHeaderValue
+    //      to contentLength, serialized and isomorphic encoded.
+    if (content_length) |length| content_length_header_value = std.fmt.bufPrint(&length_buffer, "{d}", .{length}) catch unreachable;
+    // 8.9. If contentLengthHeaderValue is non-null, then append
+    //      (`Content-Length`, contentLengthHeaderValue) to httpRequest's
+    //      header list. (It is a forbidden request-header, so no author list
+    //      has one; a list that does - the user agent's own - keeps it, and
+    //      the request never carries two.)
+    if (content_length_header_value) |value| if (!list.contains("Content-Length")) {
+        try addHeader(allocator, added, "Content-Length", value);
+    };
     // 8.11. If httpRequest's referrer is a URL, append (`Referer`, it
     //       serialized and isomorphic encoded).
     if (request.referrer == .url) try addHeader(allocator, added, "Referer", request.referrer.url);
@@ -1483,32 +1514,6 @@ fn userAgentOf(request: *const InternalRequest) []const u8 {
 /// the request carries the client (content/browser/devtools/protocol/
 /// emulation_handler.cc ApplyOverrides; the network service's request
 /// headers). Null fields: no override.
-/// Non-dereferenceable sentinel standing for a traversable for user prompts on
-/// requests whose fetch may outlive or run off the thread of its creator Window
-/// (HTML "create navigation params by fetching" step 3; a Window-created
-/// worker's script request). Fetch's 401/407 steps only test the `.traversable`
-/// tag; readers that expect a Window `*runtime.Instance` guard with
-/// `isOpaqueTraversable`.
-const opaque_traversable_sentinel: u8 = 0;
-
-pub fn opaqueTraversable() *anyopaque {
-    return @ptrCast(@constCast(&opaque_traversable_sentinel));
-}
-
-pub fn isOpaqueTraversable(ptr: *anyopaque) bool {
-    return ptr == @as(*const anyopaque, @ptrCast(&opaque_traversable_sentinel));
-}
-
-/// Cross-thread handle to an ancestor tab's current override snapshot (Item 6:
-/// nested worker main script requests inherit the ancestor frame's current UA,
-/// Accept-Language, extra headers, and network conditions, matching Blink's
-/// `OnWorkerMainScriptRequestWillBeSent`).
-pub const AncestorOverrides = struct {
-    scope: *anyopaque,
-    tab_id: u64,
-    copy_into: *const fn (scope: *anyopaque, tab_id: u64, request: *InternalRequest) Allocator.Error!bool,
-};
-
 pub const UserAgentOverride = struct {
     user_agent: ?[]const u8 = null,
     accept_language: ?[]const u8 = null,
@@ -1521,11 +1526,12 @@ pub const UserAgentOverride = struct {
     /// global offline flag and URL-matched rules.
     network_offline: bool = false,
     network_rules: []const NetworkRule = &.{},
-    /// Whether the creator realm has a top-level traversable for user prompts
-    /// (true for a Window or navigable, false for a worker realm).
-    has_traversable: bool = false,
-    /// Cross-thread lookup for a nested worker's ancestor tab overrides.
-    ancestor_overrides: ?AncestorOverrides = null,
+    /// The tab these overrides are of - its top-level traversable's
+    /// navigable id - for a request made now from them and fetched away
+    /// from its Window (a navigation's, a Window's worker's script request):
+    /// the request's traversable for user prompts (request.Traversable.tab).
+    /// Null where no tab is (a worker realm's).
+    traversable: ?u64 = null,
 };
 
 /// One DevTools extra header.
@@ -1533,9 +1539,9 @@ pub const ExtraHeader = internal_request.ExtraHeader;
 pub const NetworkConditions = internal_request.NetworkConditions;
 pub const NetworkRule = internal_request.NetworkRule;
 
-/// Reads the override of the tab a Window client (`traversable`: the
-/// request's traversable for user prompts, a Window standing for its
-/// navigable's traversable) is in - or, given a worker client's global (the
+/// Reads the override of the tab a Window client (`traversable`: the Window
+/// that stands in for its navigable in the request's traversable for user
+/// prompts, request.Traversable.window) is in - or, given a worker client's global (the
 /// request's user agent client), the copy of its tab's override the worker
 /// took when it was made (Chrome's dedicated worker creation params). The tab's state is HTML's - its
 /// top-level traversable's - which fetch does not import, so its owner
@@ -1565,7 +1571,9 @@ pub fn userAgentOverrideOf(request: *const InternalRequest) UserAgentOverride {
     };
     const reader = user_agent_override_reader.get() orelse return .{};
     return switch (request.traversable_for_user_prompts) {
-        .traversable => |traversable| reader(traversable),
+        // A Window client's request reads its Window's tab now; one fetched
+        // away from every Window carries its copy (above), or none.
+        .traversable => |traversable| if (traversable.window) |window| reader(window) else .{},
         // A worker client's request has no traversable (no-traversable, by
         // spec): it carries its global instead, whose copy of its tab's
         // override the reader answers (RequestClient.user_agent_client).
@@ -2740,7 +2748,7 @@ test "HTTP-network-or-cache fetch step 14: a 401 to a stream upload from a windo
     defer request.deinit();
     try request.setOrigin("https://a.test");
     try request.setMethod("POST");
-    request.traversable_for_user_prompts = .{ .traversable = &window_token };
+    request.traversable_for_user_prompts = .{ .traversable = .{ .tab = 1, .window = &window_token } };
     request.body = .{ .body = try Body.fromSource(allocator, .none, 0) };
 
     const controller = try @import("../internal/fetch_controller.zig").FetchController.init(allocator);
@@ -2774,7 +2782,7 @@ test "HTTP-network-or-cache fetch step 14: a 401 to a stream upload from a windo
     stands.deinit();
 
     // Nor for a CORS request, or one without credentials.
-    request.traversable_for_user_prompts = .{ .traversable = &window_token };
+    request.traversable_for_user_prompts = .{ .traversable = .{ .tab = 1, .window = &window_token } };
     request.response_tainting = .cors;
     const cors_401 = try InternalResponse.init(allocator);
     cors_401.status = 401;
@@ -2960,6 +2968,53 @@ test "HTTP-network-or-cache fetch step 8: User-Agent, a null body's Content-Leng
     // 8.20: the content codings HTTP-network fetch undoes (no Range now).
     try std.testing.expectEqualStrings("Accept-Encoding", added.items[3].name);
     try std.testing.expectEqualStrings("gzip, deflate", added.items[3].value);
+}
+
+test "HTTP-network-or-cache fetch steps 8.5-8.9: Content-Length is the body's length, and a body of null length (a stream) has none" {
+    const allocator = std.testing.allocator;
+    const Body = @import("../internal/body.zig").Body;
+    const request = try InternalRequest.init(allocator, "http://a.test/x");
+    defer request.deinit();
+    try request.setMethod("POST");
+
+    var added: std.ArrayListUnmanaged(NetworkRequest.Header) = .empty;
+    defer added.deinit(allocator);
+    const contentLength = struct {
+        fn of(a: Allocator, r: *InternalRequest, list: *std.ArrayListUnmanaged(NetworkRequest.Header)) !?[]const u8 {
+            for (list.items) |h| a.free(h.value);
+            list.clearRetainingCapacity();
+            try httpRequestHeaders(a, r, list);
+            var found: ?[]const u8 = null;
+            for (list.items) |h| if (std.ascii.eqlIgnoreCase(h.name, "Content-Length")) {
+                if (found != null) return error.TwoContentLengths;
+                found = h.value;
+            };
+            return found;
+        }
+    }.of;
+    defer for (added.items) |h| allocator.free(h.value);
+
+    // 8.8: a byte sequence's length.
+    request.body = .{ .bytes = "abc" };
+    try std.testing.expectEqualStrings("3", (try contentLength(allocator, request, &added)).?);
+    // 8.8: a body's length.
+    request.body = .{ .body = try Body.fromBytes(allocator, "hello") };
+    try std.testing.expectEqualStrings("5", (try contentLength(allocator, request, &added)).?);
+    request.body.?.body.deinit();
+    // 8.5: a body made from a ReadableStream has a null length, so no
+    // Content-Length - whatever bytes it holds so far.
+    const stream_body = try Body.fromSource(allocator, .none, null);
+    try stream_body.data.appendSlice(allocator, "partial");
+    request.body = .{ .body = stream_body };
+    try std.testing.expectEqual(@as(?[]const u8, null), try contentLength(allocator, request, &added));
+    stream_body.deinit();
+    // 8.7: a null body's POST and PUT send `0`; GET sends none.
+    request.body = null;
+    try std.testing.expectEqualStrings("0", (try contentLength(allocator, request, &added)).?);
+    try request.setMethod("PUT");
+    try std.testing.expectEqualStrings("0", (try contentLength(allocator, request, &added)).?);
+    try request.setMethod("GET");
+    try std.testing.expectEqual(@as(?[]const u8, null), try contentLength(allocator, request, &added));
 }
 
 test "HTTP fetch step 4.5: the TAO check - basic tainting, `*`, the request's origin - else the timing allow failed flag" {
