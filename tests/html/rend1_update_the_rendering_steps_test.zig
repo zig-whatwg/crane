@@ -245,16 +245,40 @@ fn idleStepsAreLazy() !void {
     const document = page.browser.current_context.?.document_instance.?;
     try page.run("requestAnimationFrame(() => {});");
     try page.settle();
+    const settled_ns: i64 = @intCast(@import("platform").monotonicNow().ns);
 
     const scope = runtime.BrowserScope.ofInstance(document);
     try testing.expect(scope.existing(dom.scroll_events.Pending) == null);
     try testing.expect(scope.existing(dom.canvas_2d.PendingLost) == null);
     // Frame timing is recorded for every task with a document (HTML 8.1.7.3
     // steps 2.4 and 4.4, lane loop1), so its state exists; an idle frame
-    // leaves no frame timing info active and completes no frame.
+    // leaves no frame timing info active and completes no frame - unless it
+    // lasted 50 ms of real time, which makes it a long animation frame
+    // (expectOnlyLongFrames).
     try testing.expect(!dom.frame_timing.hasActiveFrameTimingInfo(document));
-    try testing.expectEqual(@as(usize, 0), dom.frame_timing.completedFrames(document).len);
+    try expectOnlyLongFrames(dom.frame_timing.completedFrames(document), settled_ns);
     try testing.expect((try dom.top_layer.ofDocument(document, false)) == null);
+}
+
+/// Long Animation Frames 3.2.1 "record rendering time" step 7 (and "record
+/// task end time" step 7.4): a frame whose duration - from its first task's
+/// start to the rendering update - is under 50 ms is dropped, and one of
+/// 50 ms or more completes. That duration is real time, not work: a host
+/// that does not run the page's thread for 50 ms between the task and the
+/// rendering update makes an idle frame a long one, and the spec requires it
+/// be recorded (lane flakes3: these tests failed "expected 0, found 1" only
+/// beside other jobs). So what holds on every host is the threshold: a
+/// completed frame lasted 50 ms or more on the coarsened times the step
+/// compares (each floored onto the grid, so at least 50 ms less one tick of
+/// raw time), and its rendering update ended before `settled_ns`, read after
+/// the loop settled - so it began at least that long before `settled_ns`.
+/// On a host that ran the test promptly no frame is that old, so a frame
+/// recorded without the 50 ms filter still fails here.
+fn expectOnlyLongFrames(frames: []const dom.frame_timing.CompletedFrame, settled_ns: i64) !void {
+    // Crane's coarsening tick (hr_time.coarsen.DEFAULT_RESOLUTION_NS).
+    const tick_ns: i64 = 125 * std.time.ns_per_us;
+    const threshold_ns: i64 = @as(i64, @intFromFloat(dom.frame_timing.long_frame_threshold_ms * std.time.ns_per_ms)) - tick_ns;
+    for (frames) |frame| try testing.expect(settled_ns - frame.start_time_ns >= threshold_ns);
 }
 
 test "steps 20 & 21: rendering time filters <50ms frames and hands >=50ms frames to markPaintTiming" {
@@ -272,14 +296,17 @@ fn frameTimingAndPaintTimingSteps() !void {
     defer testing.allocator.free(has_paint);
     try testing.expectEqualStrings("false", has_paint);
 
-    // 1. Short frame (<50ms): step 20 drops current frame timing info, records nothing.
+    // 1. Short frame (<50ms): step 20 drops current frame timing info, records
+    //    nothing - unless the host held the thread for 50 ms, which makes it
+    //    a long frame (expectOnlyLongFrames).
     const now_ns: i64 = @intCast(platform.monotonicNow().ns);
     dom.frame_timing.recordTaskStartTime(document, now_ns);
     try testing.expect(dom.frame_timing.hasActiveFrameTimingInfo(document));
     try page.run("requestAnimationFrame(() => {});");
     try page.settle();
     try testing.expect(!dom.frame_timing.hasActiveFrameTimingInfo(document));
-    try testing.expectEqual(@as(usize, 0), dom.frame_timing.completedFrames(document).len);
+    try expectOnlyLongFrames(dom.frame_timing.completedFrames(document), @intCast(platform.monotonicNow().ns));
+    const before_long = dom.frame_timing.completedFrames(document).len;
 
     // 2. Long frame (>=50ms) on top-level (paint-timing eligible) document:
     //    step 15 sets style_and_layout_start_ns, step 20 accumulates periods
@@ -295,11 +322,18 @@ fn frameTimingAndPaintTimingSteps() !void {
     try page.settle();
 
     try testing.expect(!dom.frame_timing.hasActiveFrameTimingInfo(document));
-    const completed = dom.frame_timing.completedFrames(document);
-    try testing.expectEqual(@as(usize, 1), completed.len);
-    try testing.expectEqual(long_start_ns, completed[0].start_time_ns);
-    try testing.expect(completed[0].style_and_layout_start_time_ns > 0);
-    try testing.expectApproxEqAbs(@as(f64, 3.5), completed[0].style_duration_ms, 0.001);
-    try testing.expect(completed[0].paint.presentation_time == null);
-    try testing.expect(completed[0].paint.rendering_update_end_time >= 0);
+    // The frame that began at long_start_ns completes once; any other frame
+    // completed here is one the host stretched past 50 ms.
+    const completed = dom.frame_timing.completedFrames(document)[before_long..];
+    try expectOnlyLongFrames(completed, @intCast(platform.monotonicNow().ns));
+    var long_frame: ?dom.frame_timing.CompletedFrame = null;
+    for (completed) |frame| if (frame.start_time_ns == long_start_ns) {
+        try testing.expect(long_frame == null);
+        long_frame = frame;
+    };
+    const frame = long_frame orelse return error.TestExpectedLongFrame;
+    try testing.expect(frame.style_and_layout_start_time_ns > 0);
+    try testing.expectApproxEqAbs(@as(f64, 3.5), frame.style_duration_ms, 0.001);
+    try testing.expect(frame.paint.presentation_time == null);
+    try testing.expect(frame.paint.rendering_update_end_time >= 0);
 }
