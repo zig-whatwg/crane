@@ -320,6 +320,11 @@ pub const Body = struct {
 
     /// Get the body's bytes without consuming it.
     /// This is an internal operation not exposed to JS.
+    ///
+    /// A body still arriving (`pipe`) or made from a file-backed Blob
+    /// (`lazy`) has none of its bytes here: a reader of either takes them
+    /// from there (fetch_body's PipeStream and LazyStream), and a Zig caller
+    /// that wants a whole body checks both first (lane blobsrc2, finding 3c).
     pub fn getBytes(self: *const Self) []const u8 {
         return self.data.items;
     }
