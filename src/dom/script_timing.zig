@@ -156,9 +156,9 @@ pub fn createScriptEntryPoint(settings: runtime.Context, invoker_type: InvokerTy
     var did_start_recording = false;
     if (relevant == null) {
         // "Start recording task time if needed" steps 4-5: record task
-        // start time given the unsafe shared current time and document.
-        frame_timing.recordTaskStartTime(document, nowNs());
-        relevant = frame_timing.relevantFrameTimingInfo(document);
+        // start time given the unsafe shared current time and document; the
+        // relevant frame timing info is the slot it set.
+        relevant = frame_timing.recordTaskStartTimeFound(document, nowNs());
         did_start_recording = relevant != null;
     }
     // 4-5. Let frameTimingInfo be document's relevant frame timing info; if
@@ -222,10 +222,9 @@ pub fn startRecordingTaskTimeIfNeeded(settings: runtime.Context) ?PseudoTask {
     // 3. If document's relevant frame timing info is non-null, return false.
     if (frame_timing.relevantFrameTimingInfo(document) != null) return null;
     // 4. Record task start time given the unsafe shared current time and
-    //    document.
-    frame_timing.recordTaskStartTime(document, nowNs());
-    // 5. True if document's relevant frame timing info is now non-null.
-    if (frame_timing.relevantFrameTimingInfo(document) == null) return null;
+    //    document. 5. True if document's relevant frame timing info - the
+    //    slot it set - is now non-null.
+    if (frame_timing.recordTaskStartTimeFound(document, nowNs()) == null) return null;
     return .{ .document = same_object.Link.to(document) };
 }
 
@@ -255,8 +254,7 @@ pub fn beginInputTask(document: *Instance) ?InputTask {
     if (frame_timing.relevantFrameTimingInfo(document)) |found| {
         if (found.info().task_open) return null;
     }
-    frame_timing.recordTaskStartTime(document, nowNs());
-    if (frame_timing.relevantFrameTimingInfo(document) == null) return null;
+    if (frame_timing.recordTaskStartTimeFound(document, nowNs()) == null) return null;
     return .{ .document = same_object.Link.to(document) };
 }
 

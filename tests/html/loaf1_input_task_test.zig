@@ -198,3 +198,22 @@ test "an input task in a same-origin iframe that asks for no rendering ends its 
     if (!std.mem.eql(u8, got, expected)) std.debug.print("parent expects a render: move {s}, down {s}, up {s}\n", .{ yesNo(parent_answers[0]), yesNo(parent_answers[1]), yesNo(parent_answers[2]) });
     try testing.expectEqualStrings(expected, got);
 }
+
+test "the frame timing state is the Browser scope's frame_timing table, made at the first task and freed with the scope" {
+    // testing.allocator: whatever the state holds and does not free at the
+    // scope's end fails the test.
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try loadPage(browser, "");
+    const document = try platformObject(browser, "document");
+    const scope = runtime.BrowserScope.ofInstance(document);
+
+    // A frame with a script, so the state holds something of its own.
+    _ = try browser.evaluateScript("setTimeout(function timed() { busy(60); done = true; }, 0);");
+    var turns: usize = 0;
+    while (!try truthy(browser, "done") and turns < 50) : (turns += 1) try loop_settle.settle(browser);
+    try testing.expect(scope.existingTable(.frame_timing, dom.frame_timing.State) != null);
+    // Reached through the table, one load, not a supplement found by name.
+    try testing.expect(scope.existing(dom.frame_timing.State) == null);
+    try testing.expect(dom.frame_timing.completedFrames(document).len > 0);
+}

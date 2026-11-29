@@ -27,6 +27,7 @@
 //!   in V8 bindings and `PerformanceObserver.supportedEntryTypes`.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
@@ -465,15 +466,24 @@ pub fn isPaintTimingEligible(document: *Instance) bool {
 /// Long Animation Frames §3.2.1: "record task start time" given
 /// `unsafe_task_start_ns` (monotonic ns) and `document`.
 pub fn recordTaskStartTime(document: *Instance, unsafe_task_start_ns: i64) void {
+    _ = recordTaskStartTimeFound(document, unsafe_task_start_ns);
+}
+
+/// `recordTaskStartTime`, and then `document`'s relevant frame timing info -
+/// the root's slot it set - or null when it returned at step 1 or 3: what
+/// `relevantFrameTimingInfo(document)` would answer next, without a second
+/// root lookup (dom.script_timing's start recording task time if needed and
+/// create script entry point, steps 4-5).
+pub fn recordTaskStartTimeFound(document: *Instance, unsafe_task_start_ns: i64) ?Relevant {
     // 1. If document is not fully active or visibilityState is "hidden", return.
-    if (!isVisibleAndFullyActive(document)) return;
+    if (!isVisibleAndFullyActive(document)) return null;
     // 2. Let root be document's nearest same-origin root.
     const root = nearestSameOriginRoot(document);
     // 3. If root is not fully active or visibilityState is "hidden", return.
-    if (root != document and !isVisibleAndFullyActive(root)) return;
+    if (root != document and !isVisibleAndFullyActive(root)) return null;
 
     const scope = runtime.BrowserScope.ofInstance(root);
-    const state = scope.of(State) catch return;
+    const state = scope.table(.frame_timing, State) catch return null;
     state.pruneDead();
 
     // 4. If root's current frame timing info is null, set it to a new frame
@@ -490,7 +500,7 @@ pub fn recordTaskStartTime(document: *Instance, unsafe_task_start_ns: i64) void 
             .info = .{},
             .live = false,
             .cross_origin_isolated = cross_origin_isolated,
-        }) catch return;
+        }) catch return null;
         break :blk state.active.items.len - 1;
     };
     const entry = &state.active.items[idx];
@@ -498,6 +508,7 @@ pub fn recordTaskStartTime(document: *Instance, unsafe_task_start_ns: i64) void 
     // 5. Set its current task start time to unsafeTaskStartTime.
     entry.info.current_task_start_time_ns = unsafe_task_start_ns;
     entry.info.task_open = true;
+    return .{ .state = state, .index = idx, .root = root };
 }
 
 /// Long Animation Frames §3.2.1 "record task end time" given
@@ -509,7 +520,7 @@ pub fn recordTaskStartTime(document: *Instance, unsafe_task_start_ns: i64) void 
 /// none, the frame ends with the task (step 7). Read-only when no frame
 /// timing info is active.
 pub fn recordTaskEndTime(document: *Instance, unsafe_task_end_ns: i64, rendering_expected: bool) void {
-    const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return;
+    const state = runtime.BrowserScope.ofInstance(document).existingTable(.frame_timing, State) orelse return;
     if (state.active.items.len == 0) return;
     // 1-2. Let timingInfo be document's relevant frame timing info (its
     // nearest same-origin root's current one); if null, return.
@@ -556,7 +567,7 @@ pub fn documentOfTask(task_document: *anyopaque, generation: u64) ?*Instance {
 /// Append a style or layout period (with coarsened ms timestamps) to `document`'s
 /// relevant frame timing info, if active. Read-only when inactive.
 pub fn recordStyleOrLayoutPeriod(document: *Instance, kind: StyleOrLayoutKind, start_time_ms: f64, end_time_ms: f64) void {
-    const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return;
+    const state = runtime.BrowserScope.ofInstance(document).existingTable(.frame_timing, State) orelse return;
     const root = nearestSameOriginRoot(document);
     const idx = state.findActiveIndex(root) orelse return;
     state.active.items[idx].info.periods.append(state.allocator, .{
@@ -570,14 +581,14 @@ pub fn recordStyleOrLayoutPeriod(document: *Instance, kind: StyleOrLayoutKind, s
 /// hidden or document ceases to be fully active — LoAF §3.2.1). Read-only when
 /// inactive.
 pub fn clearCurrentFrameTimingInfo(document: *Instance) void {
-    const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return;
+    const state = runtime.BrowserScope.ofInstance(document).existingTable(.frame_timing, State) orelse return;
     const idx = state.findActiveIndex(document) orelse return;
     state.endFrame(idx);
 }
 
 /// Read-only: whether `document` currently has an active frame timing info.
 pub fn hasActiveFrameTimingInfo(document: *Instance) bool {
-    const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return false;
+    const state = runtime.BrowserScope.ofInstance(document).existingTable(.frame_timing, State) orelse return false;
     return state.findActiveIndex(document) != null;
 }
 
@@ -595,9 +606,10 @@ pub fn setScriptInitiatedForTest(document: *Instance, value: bool) void {
     found.info().script_initiated = value;
 }
 
-/// Read-only: the completed frames recorded on `document`'s BrowserScope.
+/// Read-only: the completed frames recorded on `document`'s BrowserScope -
+/// in a test build only (queueLongAnimationFrameEntry keeps none otherwise).
 pub fn completedFrames(document: *Instance) []const CompletedFrame {
-    const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return &.{};
+    const state = runtime.BrowserScope.ofInstance(document).existingTable(.frame_timing, State) orelse return &.{};
     return state.completed.items;
 }
 
@@ -606,7 +618,7 @@ pub fn completedFrames(document: *Instance) []const CompletedFrame {
 /// `unsafeStyleAndLayoutStartTime`).
 /// Read-only when no frame timing info is active (0 allocations, 0 clock reads).
 pub fn recordRenderingTime(document: *Instance, frame: update_the_rendering.Frame) void {
-    const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return;
+    const state = runtime.BrowserScope.ofInstance(document).existingTable(.frame_timing, State) orelse return;
     if (state.active.items.len == 0) return;
 
     // 1. Let root be document's nearest same-origin root.
@@ -683,7 +695,7 @@ pub fn markPaintTiming(document: *Instance, frame: update_the_rendering.Frame) v
 
     // Steps 8–9: Let frameTimingInfo be document's current frame timing info;
     // set document's current frame timing info to null.
-    const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return;
+    const state = runtime.BrowserScope.ofInstance(document).existingTable(.frame_timing, State) orelse return;
     const idx = state.findActiveIndex(document) orelse return;
     state.endFrame(idx);
     const info = &state.active.items[idx].info;
@@ -753,7 +765,15 @@ fn queueLongAnimationFrameEntry(state: *State, document: *Instance, info: *Frame
     //    relevant realm, whose timing info is timingInfo and whose paint
     //    timing info is paintTimingInfo (the entry copies what it reads).
     queueTimelineEntry(document, &frame);
-    state.pushCompleted(frame);
+    // The entry holds its own copy; the record is kept only where tests read
+    // it (completedFrames) - a production build holds no second copy of a
+    // frame's scripts (the cost pair's page.observers row).
+    if (builtin.is_test) {
+        state.pushCompleted(frame);
+    } else {
+        var dropped = frame;
+        dropped.deinit(state.allocator);
+    }
 }
 
 /// "Queue a PerformanceEntry" (Performance Timeline 5.1) a new long
@@ -818,7 +838,7 @@ pub const Relevant = struct {
 /// Long Animation Frames §3.2.1: `document`'s "relevant frame timing info" -
 /// its nearest same-origin root's current frame timing info - or null.
 pub fn relevantFrameTimingInfo(document: *Instance) ?Relevant {
-    const state = runtime.BrowserScope.ofInstance(document).existing(State) orelse return null;
+    const state = runtime.BrowserScope.ofInstance(document).existingTable(.frame_timing, State) orelse return null;
     if (state.active.items.len == 0) return null;
     const root = nearestSameOriginRoot(document);
     const index = state.findActiveIndex(root) orelse return null;
@@ -829,7 +849,7 @@ pub fn relevantFrameTimingInfo(document: *Instance) ?Relevant {
 /// a link), or null - for a root found before script ran.
 pub fn currentFrameTimingInfoOf(root: same_object.Link) ?Relevant {
     if (!root.isLive()) return null;
-    const state = runtime.BrowserScope.ofInstance(root.instance).existing(State) orelse return null;
+    const state = runtime.BrowserScope.ofInstance(root.instance).existingTable(.frame_timing, State) orelse return null;
     const index = state.findActiveIndex(root.instance) orelse return null;
     return .{ .state = state, .index = index, .root = root.instance };
 }
