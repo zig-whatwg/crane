@@ -1390,7 +1390,7 @@ pub fn render(arena: Allocator, m: *const Model, o: Options) !Output {
     var vs: [browsers.len]Versus = undefined;
     const common = try commonWorkloads(arena, m, m.latest_round);
     for (browsers, 0..) |b, i| vs[i] = try compareOver(arena, m, m.latest_round, .crane, b, common);
-    var figures: card.Figures = .{ .round = m.latest_round };
+    var figures: card.Figures = .{ .round = m.latest_round, .common = common.len };
     for (vs, 0..) |v, i| {
         figures.time[i] = if (v.time_ratio) |r| percent(r) else null;
         figures.memory[i] = if (v.memory_ratio) |r| percent(r) else null;
@@ -3546,4 +3546,8 @@ test "headline: every browser's figures run over the one workload set every brow
     const out = try render(a, &m, .{});
     try testing.expect(std.mem.indexOf(u8, out.index_html, "the 1 workloads every browser ran") != null);
     try testing.expect(std.mem.indexOf(u8, out.index_html, "Crane is the release build, ReleaseSafe") != null);
+    // The card carries the set's size too (card.zig `common`).
+    const common_card = try card.render(a, .{ .round = 0, .common = set.len });
+    const other_card = try card.render(a, .{ .round = 0, .common = set.len + 40 });
+    try testing.expect(!std.mem.eql(u8, common_card, other_card));
 }

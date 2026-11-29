@@ -26,6 +26,10 @@ pub const Figures = struct {
     /// whose card then shows no progress line at all.
     since_time: ?u64 = null,
     since_memory: ?u64 = null,
+    /// The number of workloads every browser ran, the set the figures above are
+    /// computed over (report.zig `commonWorkloads`): "Geometric means over the N
+    /// workloads every browser ran"; null blanks the whole line.
+    common: ?u64 = null,
 };
 
 const base_png = @embedFile("card/base.png");
@@ -46,6 +50,13 @@ pub const since_memory_right = 1078;
 pub const since_baseline = round_baseline;
 /// The progress line's whole box, blanked on a first round.
 const since_box = [4]u32{ 455, 140, 1125, 190 };
+
+/// The common-set line (audit I M3): its static words are in base.png, the count
+/// is right-aligned at `common_right` on `common_baseline` in the small cut; the
+/// box is blanked when there is no count.
+pub const common_right = 440;
+pub const common_baseline = 288;
+const common_box = [4]u32{ 80, 250, 1120, 300 };
 
 /// The box base.png's "%" (serif 40px, at right + 4) sits in, from its
 /// column's right edge and its row's baseline.
@@ -99,6 +110,12 @@ pub fn render(gpa: Allocator, f: Figures) ![]u8 {
             } else blank(&img, @intFromFloat(cell[1]), since_baseline - percent_height, @intFromFloat(cell[1] + percent_width), since_baseline + percent_descent);
         }
     }
+
+    if (f.common) |n| {
+        const text = std.fmt.bufPrint(&buf, "{d}", .{n}) catch unreachable;
+        const x = common_right - wpt_card.measure(wpt_card.small, text);
+        _ = wpt_card.draw(&img, &atlas, wpt_card.small, text, x, common_baseline, ink);
+    } else blank(&img, common_box[0], common_box[1], common_box[2], common_box[3]);
 
     var out: std.Io.Writer.Allocating = .init(gpa);
     errdefer out.deinit();
@@ -181,4 +198,27 @@ test "the card names the progress since the first round, and a first round's car
     defer h.deinit(testing.allocator);
     try testing.expectEqual(@as(usize, 0), darkIn(h, since_memory_right - 50, since_baseline - 34, since_memory_right + percent_width, since_baseline + 2));
     try testing.expect(darkIn(h, since_time_right - 50, since_baseline - 34, since_time_right, since_baseline + 2) > 30);
+}
+
+test "the card names the size of the common workload set, and blanks its line without one" {
+    const with = try render(testing.allocator, .{ .round = 1, .common = 45 });
+    defer testing.allocator.free(with);
+    var img = try png.decode(testing.allocator, with);
+    defer img.deinit(testing.allocator);
+    const without = try render(testing.allocator, .{ .round = 1 });
+    defer testing.allocator.free(without);
+    var none = try png.decode(testing.allocator, without);
+    defer none.deinit(testing.allocator);
+    // The count lands left of its edge, on the line's baseline.
+    try testing.expect(darkIn(img, common_right - 50, common_baseline - 34, common_right, common_baseline + 2) > 30);
+    // No set: the whole line, words and all, is blank.
+    try testing.expectEqual(@as(usize, 0), darkIn(none, common_box[0], common_box[1], common_box[2], common_box[3]));
+    // The words are in base.png, so the line has ink beyond the count.
+    try testing.expect(darkIn(img, common_box[0], common_box[1], common_right - 60, common_box[3]) > 100);
+    // A wider count (three digits) still ends at the edge.
+    const wide = try render(testing.allocator, .{ .round = 1, .common = 123 });
+    defer testing.allocator.free(wide);
+    var w3 = try png.decode(testing.allocator, wide);
+    defer w3.deinit(testing.allocator);
+    try testing.expect(darkIn(w3, common_right - 70, common_baseline - 34, common_right, common_baseline + 2) > darkIn(img, common_right - 70, common_baseline - 34, common_right, common_baseline + 2));
 }
