@@ -186,3 +186,255 @@ test "Item 3: permanent EmptyResponse fails after at most one retry" {
     try testing.expectEqual(fetch.internal.response.NetError.empty_response, r.net_error);
     try testing.expectEqual(@as(u32, 2), server.always_empty_hits.load(.acquire));
 }
+
+// ---------------------------------------------------------------------------
+// Lane netnav2: the retry checked against the three browsers (golden rule 2).
+//
+// Probe, 2026-11-28 (lane netnav2 tmp/netnav2/probe: a raw socket server on
+// 127.0.0.1 that logs every connection and request; Chrome 157.0.8103.51
+// headless, Firefox 161.0 headless, Safari 27.0), attempts the server saw for
+// a request whose connection closed with no response byte:
+//
+//   case                         Chrome  Firefox  Safari
+//   GET, fresh connection           1       10       4
+//   HEAD, fresh                     1       10       4
+//   OPTIONS, fresh                  1       10       4
+//   PUT, fresh                      1        1       1
+//   DELETE, fresh                   1       10       1
+//   PATCH, fresh                    1       10       1
+//   POST, fresh                     1        1       1
+//   GET, reused keep-alive conn     resent on a new connection, in all three
+//   POST, reused keep-alive conn    Chrome resent; Safari not; Firefox opened
+//                                   a new connection for it (not exercised)
+//
+// Engine code: Chromium net/http/http_network_transaction.cc HandleIOError ->
+// ShouldResendRequest (`stream_->IsConnectionReused() &&
+// !HasReceivedResponse()`, any method; http_basic_state.cc IsConnectionReused
+// = kReusedIdle or kUnusedIdle) at cba22be200dd; Gecko netwerk/protocol/http/
+// nsHttpTransaction.cpp Close() (`!mReceivedData && (IsSafeMethod() ||
+// !reallySentData || connReused)`, network.http.request.max-attempts 10) at
+// f6fd4acd62d4.
+
+/// A keep-alive loopback server. Every connection is numbered; each request
+/// on it is logged with its connection and its index on that connection.
+/// - `/prime`: 200 `primed`, keep-alive.
+/// - `/reused-close`: closed with no response byte when it is NOT its
+///   connection's first request (a server that timed out an idle keep-alive
+///   connection as the request arrived); answered 200 `recovered`, keep-alive,
+///   when it is.
+/// - `/always-empty`: closed with no response byte.
+const KeepAliveServer = struct {
+    allocator: Allocator,
+    listener: LoopbackListener,
+    thread: ?std.Thread = null,
+    active: std.atomic.Value(u32) = .init(0),
+    connections: std.atomic.Value(u32) = .init(0),
+    mutex: std.Io.Mutex = .init,
+    log: std.ArrayListUnmanaged(Hit) = .empty,
+
+    const Hit = struct { connection: u32, index: u32, method: [8]u8, method_len: u8, path: [32]u8, path_len: u8 };
+
+    fn start(allocator: Allocator) !*KeepAliveServer {
+        const self = try allocator.create(KeepAliveServer);
+        errdefer allocator.destroy(self);
+        self.* = .{ .allocator = allocator, .listener = try LoopbackListener.open(.{}) };
+        errdefer self.listener.close();
+        self.thread = try std.Thread.spawn(.{}, acceptLoop, .{self});
+        return self;
+    }
+
+    fn stop(self: *KeepAliveServer) void {
+        self.listener.stop();
+        self.thread.?.join();
+        self.listener.close();
+        while (self.active.load(.acquire) != 0) std.Thread.yield() catch {};
+        self.log.deinit(self.allocator);
+        self.allocator.destroy(self);
+    }
+
+    fn url(self: *const KeepAliveServer, buf: []u8, path: []const u8) ![]const u8 {
+        return std.fmt.bufPrint(buf, "http://127.0.0.1:{d}{s}", .{ self.listener.port(), path });
+    }
+
+    /// The hits on `path`, in arrival order, copied into `out`.
+    fn hitsOn(self: *KeepAliveServer, path: []const u8, out: []Hit) []Hit {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        var n: usize = 0;
+        for (self.log.items) |hit| {
+            if (!std.mem.eql(u8, hit.path[0..hit.path_len], path)) continue;
+            if (n == out.len) break;
+            out[n] = hit;
+            n += 1;
+        }
+        return out[0..n];
+    }
+
+    fn acceptLoop(self: *KeepAliveServer) void {
+        while (self.listener.accept()) |stream| {
+            _ = self.active.fetchAdd(1, .acq_rel);
+            const number = self.connections.fetchAdd(1, .acq_rel) + 1;
+            const t = std.Thread.spawn(.{}, serve, .{ self, stream, number }) catch {
+                _ = self.active.fetchSub(1, .acq_rel);
+                stream.close(std.testing.io);
+                continue;
+            };
+            t.detach();
+        }
+    }
+
+    fn record(self: *KeepAliveServer, connection: u32, index: u32, method: []const u8, path: []const u8) void {
+        var hit: Hit = .{ .connection = connection, .index = index, .method = undefined, .method_len = @intCast(@min(method.len, 8)), .path = undefined, .path_len = @intCast(@min(path.len, 32)) };
+        @memcpy(hit.method[0..hit.method_len], method[0..hit.method_len]);
+        @memcpy(hit.path[0..hit.path_len], path[0..hit.path_len]);
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        self.log.append(self.allocator, hit) catch {};
+    }
+
+    fn serve(self: *KeepAliveServer, stream: std.Io.net.Stream, connection: u32) void {
+        defer _ = self.active.fetchSub(1, .acq_rel);
+        defer stream.close(std.testing.io);
+        var in_buf: [8192]u8 = undefined;
+        var reader = stream.reader(std.testing.io, &in_buf);
+        var out_buf: [512]u8 = undefined;
+        var writer = stream.writer(std.testing.io, &out_buf);
+        var index: u32 = 0;
+        while (true) {
+            while (std.mem.indexOf(u8, reader.interface.buffered(), "\r\n\r\n") == null) {
+                reader.interface.fillMore() catch return;
+            }
+            const buf = reader.interface.buffered();
+            const head_end = std.mem.indexOf(u8, buf, "\r\n\r\n").?;
+            const head = buf[0..head_end];
+            const line_end = std.mem.indexOf(u8, head, "\r\n") orelse return;
+            var parts = std.mem.tokenizeScalar(u8, head[0..line_end], ' ');
+            var method_buf: [8]u8 = undefined;
+            const method_src = parts.next() orelse return;
+            const method = method_buf[0..@min(method_src.len, 8)];
+            @memcpy(method, method_src[0..method.len]);
+            var path_buf: [32]u8 = undefined;
+            const path_src = parts.next() orelse return;
+            const path = path_buf[0..@min(path_src.len, 32)];
+            @memcpy(path, path_src[0..path.len]);
+            var content_len: usize = 0;
+            var lines = std.mem.splitSequence(u8, head, "\r\n");
+            _ = lines.next();
+            while (lines.next()) |line| {
+                const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
+                if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, line[0..colon], " "), "content-length")) {
+                    content_len = std.fmt.parseInt(usize, std.mem.trim(u8, line[colon + 1 ..], " "), 10) catch 0;
+                }
+            }
+            const total = head_end + 4 + content_len;
+            while (reader.interface.buffered().len < total) {
+                reader.interface.fillMore() catch return;
+            }
+            reader.interface.toss(total);
+            index += 1;
+            self.record(connection, index, method, path);
+
+            if (std.mem.eql(u8, path, "/always-empty")) return;
+            if (std.mem.eql(u8, path, "/reused-close") and index >= 2) return;
+            const body: []const u8 = if (std.mem.eql(u8, path, "/prime")) "primed" else "recovered";
+            writer.interface.print("HTTP/1.1 200 OK\r\nContent-Length: {d}\r\nConnection: keep-alive\r\nKeep-Alive: timeout=30\r\n\r\n{s}", .{ body.len, body }) catch return;
+            writer.interface.flush() catch return;
+        }
+    }
+};
+
+test "netnav2: a request on a reused keep-alive connection that closes with no response is resent on a new connection, POST included" {
+    // Mechanism (1): a reused connection's request that received nothing is
+    // sent again on a new connection, whatever its method - Chromium
+    // ShouldResendRequest and Gecko's `connReused` clause; libcurl, Crane's
+    // HTTP/1.1 client, does it itself (Curl_retry_request, a reused
+    // connection with no byte received). Safari resends a GET but not a POST
+    // (the 2-of-3 majority: any method).
+    const allocator = testing.allocator;
+    const server = try KeepAliveServer.start(allocator);
+    defer server.stop();
+
+    var prime_buf: [96]u8 = undefined;
+    var target_buf: [96]u8 = undefined;
+    const prime_url = try server.url(&prime_buf, "/prime");
+    const target_url = try server.url(&target_buf, "/reused-close");
+
+    for ([_][]const u8{ "GET", "POST" }) |method| {
+        var ctx = NetworkContext.init(allocator);
+        defer ctx.deinit();
+        const primed = try doRequest(allocator, &ctx, "GET", prime_url, null);
+        defer allocator.free(primed.body);
+        try testing.expectEqualStrings("primed", primed.body);
+
+        const r = try doRequest(allocator, &ctx, method, target_url, if (std.mem.eql(u8, method, "POST")) "payload" else null);
+        defer allocator.free(r.body);
+        try testing.expect(!r.is_error);
+        try testing.expectEqualStrings("recovered", r.body);
+    }
+    // Each target went first on its primed connection (index 2, closed),
+    // then on a new one (index 1, answered).
+    var hits_buf: [8]KeepAliveServer.Hit = undefined;
+    const hits = server.hitsOn("/reused-close", &hits_buf);
+    try testing.expectEqual(@as(usize, 4), hits.len);
+    for (0..2) |i| {
+        try testing.expectEqual(@as(u32, 2), hits[2 * i].index);
+        try testing.expectEqual(@as(u32, 1), hits[2 * i + 1].index);
+        try testing.expect(hits[2 * i].connection != hits[2 * i + 1].connection);
+    }
+}
+
+/// How many times Crane sends a request on a FRESH connection that closes
+/// with no response byte (1 = no resend), per method. Awaiting the user's
+/// ruling (relayed by main) on the browsers' split - mechanism (2): Firefox
+/// and Safari resend GET, HEAD and OPTIONS (the majority), Chrome does not;
+/// mechanism (3): none of the majority resends PUT, DELETE, PATCH or POST;
+/// mechanism (4): how often - 9 / 3 / 0 resends, no majority, so RFC 9110
+/// 9.2.2's "A client SHOULD NOT automatically retry a failed automatic
+/// retry": one. TODO(netnav2): set from the ruling.
+const fresh_connection_attempts = struct {
+    const GET: u32 = 2;
+    const HEAD: u32 = 2;
+    const OPTIONS: u32 = 2;
+    const PUT: u32 = 1;
+    const DELETE: u32 = 1;
+    const PATCH: u32 = 1;
+    const POST: u32 = 1;
+};
+
+test "netnav2: a fresh connection that closes with no response is resent only for the methods the browser majority resends, and at most once" {
+    const allocator = testing.allocator;
+    const server = try KeepAliveServer.start(allocator);
+    defer server.stop();
+
+    var url_buf: [96]u8 = undefined;
+    const empty_url = try server.url(&url_buf, "/always-empty");
+
+    const cases = [_]struct { method: []const u8, body: ?[]const u8, attempts: u32 }{
+        .{ .method = "GET", .body = null, .attempts = fresh_connection_attempts.GET },
+        .{ .method = "HEAD", .body = null, .attempts = fresh_connection_attempts.HEAD },
+        .{ .method = "OPTIONS", .body = null, .attempts = fresh_connection_attempts.OPTIONS },
+        .{ .method = "PUT", .body = "data", .attempts = fresh_connection_attempts.PUT },
+        .{ .method = "DELETE", .body = null, .attempts = fresh_connection_attempts.DELETE },
+        .{ .method = "PATCH", .body = "data", .attempts = fresh_connection_attempts.PATCH },
+        .{ .method = "POST", .body = "data", .attempts = fresh_connection_attempts.POST },
+    };
+    var seen: usize = 0;
+    for (cases) |c| {
+        var ctx = NetworkContext.init(allocator);
+        defer ctx.deinit();
+        const r = try doRequest(allocator, &ctx, c.method, empty_url, c.body);
+        defer allocator.free(r.body);
+        try testing.expect(r.is_error);
+        try testing.expectEqual(fetch.internal.response.NetError.empty_response, r.net_error);
+        var hits_buf: [32]KeepAliveServer.Hit = undefined;
+        const hits = server.hitsOn("/always-empty", &hits_buf);
+        const sent = hits.len - seen;
+        seen = hits.len;
+        if (sent != c.attempts) {
+            std.debug.print("{s}: {d} attempts, expected {d}\n", .{ c.method, sent, c.attempts });
+            return error.TestUnexpectedResult;
+        }
+        // Every attempt went on a connection of its own.
+        for (hits[hits.len - sent ..]) |hit| try testing.expectEqual(@as(u32, 1), hit.index);
+    }
+}

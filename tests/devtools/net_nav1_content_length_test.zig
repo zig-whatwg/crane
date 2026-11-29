@@ -379,3 +379,41 @@ test "Item 6: nested worker script request inherits ancestor frame's current UA,
     try testing.expect(std.mem.indexOf(u8, w2, "lang=de-DE ") != null);
     try testing.expect(std.mem.indexOf(u8, w2, "extra=from-tab-2") != null);
 }
+
+test "netnav2: Fetch.continueRequest's postData sends its own Content-Length, on the wire and in requestWillBeSentExtraInfo (Chrome)" {
+    // Chrome computes Content-Length where the request is sent, from the
+    // body it sends (net/http/http_network_transaction.cc BuildRequestHeaders:
+    // the upload data stream's size, else `0` for a POST or PUT), so a
+    // DevTools override of the body is measured, not the page's. Probe,
+    // 2026-11-28 (lane netnav2 tmp/netnav2/probe/cdp_continue.mjs, Chrome
+    // 157.0.8103.51 headless): fetch POST 'abc' continued with postData
+    // "hello world" reached the server with `Content-Length: 11`.
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var page = try Page.open(gpa.allocator());
+    defer page.close();
+
+    try page.ok("Network.enable", "{}");
+    try page.ok("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*continue-post*\"}]}");
+    var url_buf: [96]u8 = undefined;
+    var src_buf: [256]u8 = undefined;
+    const post_url = try page.site.url(&url_buf, "/continue-post");
+    gpa.allocator().free(try page.evaluate(try std.fmt.bufPrint(&src_buf, "window.__p = fetch('{s}', {{ method: 'POST', body: 'abc' }}).then(r => r.text()); 'started'", .{post_url})));
+
+    const paused = try page.client.waitEvent("Fetch.requestPaused");
+    defer paused.deinit();
+    var params_buf: [160]u8 = undefined;
+    // "hello world", base64.
+    try page.ok("Fetch.continueRequest", try std.fmt.bufPrint(&params_buf, "{{\"requestId\":\"{s}\",\"postData\":\"aGVsbG8gd29ybGQ=\"}}", .{cdp.stringAt(paused.value, "params.requestId").?}));
+    const done = try page.evaluate("window.__p");
+    defer gpa.allocator().free(done);
+    try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"ok\"}", done);
+
+    const wire = page.site.findRecord("POST /continue-post ") orelse return error.MissingWireRecord;
+    try testing.expect(std.mem.indexOf(u8, wire, "cl_count=1 cl=11 ") != null);
+
+    const extra = try page.client.waitEvent("Network.requestWillBeSentExtraInfo");
+    defer extra.deinit();
+    const headers = cdp.at(extra.value, "params.headers").?.object;
+    try testing.expectEqualStrings("11", headerInJson(headers, "content-length") orelse return error.MissingContentLength);
+}

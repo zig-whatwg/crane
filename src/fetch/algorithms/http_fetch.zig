@@ -2962,6 +2962,53 @@ test "HTTP-network-or-cache fetch step 8: User-Agent, a null body's Content-Leng
     try std.testing.expectEqualStrings("gzip, deflate", added.items[3].value);
 }
 
+test "HTTP-network-or-cache fetch steps 8.5-8.9: Content-Length is the body's length, and a body of null length (a stream) has none" {
+    const allocator = std.testing.allocator;
+    const Body = @import("../internal/body.zig").Body;
+    const request = try InternalRequest.init(allocator, "http://a.test/x");
+    defer request.deinit();
+    try request.setMethod("POST");
+
+    var added: std.ArrayListUnmanaged(NetworkRequest.Header) = .empty;
+    defer added.deinit(allocator);
+    const contentLength = struct {
+        fn of(a: Allocator, r: *InternalRequest, list: *std.ArrayListUnmanaged(NetworkRequest.Header)) !?[]const u8 {
+            for (list.items) |h| a.free(h.value);
+            list.clearRetainingCapacity();
+            try httpRequestHeaders(a, r, list);
+            var found: ?[]const u8 = null;
+            for (list.items) |h| if (std.ascii.eqlIgnoreCase(h.name, "Content-Length")) {
+                if (found != null) return error.TwoContentLengths;
+                found = h.value;
+            };
+            return found;
+        }
+    }.of;
+    defer for (added.items) |h| allocator.free(h.value);
+
+    // 8.8: a byte sequence's length.
+    request.body = .{ .bytes = "abc" };
+    try std.testing.expectEqualStrings("3", (try contentLength(allocator, request, &added)).?);
+    // 8.8: a body's length.
+    request.body = .{ .body = try Body.fromBytes(allocator, "hello") };
+    try std.testing.expectEqualStrings("5", (try contentLength(allocator, request, &added)).?);
+    request.body.?.body.deinit();
+    // 8.5: a body made from a ReadableStream has a null length, so no
+    // Content-Length - whatever bytes it holds so far.
+    const stream_body = try Body.fromSource(allocator, .none, null);
+    try stream_body.data.appendSlice(allocator, "partial");
+    request.body = .{ .body = stream_body };
+    try std.testing.expectEqual(@as(?[]const u8, null), try contentLength(allocator, request, &added));
+    stream_body.deinit();
+    // 8.7: a null body's POST and PUT send `0`; GET sends none.
+    request.body = null;
+    try std.testing.expectEqualStrings("0", (try contentLength(allocator, request, &added)).?);
+    try request.setMethod("PUT");
+    try std.testing.expectEqualStrings("0", (try contentLength(allocator, request, &added)).?);
+    try request.setMethod("GET");
+    try std.testing.expectEqual(@as(?[]const u8, null), try contentLength(allocator, request, &added));
+}
+
 test "HTTP fetch step 4.5: the TAO check - basic tainting, `*`, the request's origin - else the timing allow failed flag" {
     const allocator = std.testing.allocator;
     const Case = struct { tainting: internal_request.ResponseTainting, tao: ?[]const u8, failed: bool };
