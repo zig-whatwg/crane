@@ -78,6 +78,10 @@ pub const Options = struct {
     /// `--pageIdRouting` (`--no-page-id-routing`): page-scoped tools require
     /// `pageId`; false: they take none and act on the selected page.
     page_id_routing: bool = true,
+    /// The default-on tool categories (`--no-category-input`, ...
+    /// `--no-category-memory`): a category turned off hides its tools from
+    /// tools/list, and a call to one is "Tool <name> disabled".
+    categories: tools.Categories = .{},
 };
 
 /// MAX_NAVIGATION_SAVED_LIMIT (src/config/mcp-options.ts).
@@ -115,6 +119,7 @@ pub const McpServer = struct {
             .javascript_evaluation = options.javascript_evaluation,
             .page_id_routing = options.page_id_routing,
             .max_navigation_saved = options.max_navigation_saved,
+            .categories = options.categories,
         });
         errdefer allocator.free(tools_json);
         // The input schemas each call is checked against.
@@ -132,6 +137,7 @@ pub const McpServer = struct {
         session.setMaxNavigationSaved(options.max_navigation_saved);
         session.redact_network_headers = options.redact_network_headers;
         session.source_maps = options.source_maps;
+        session.categories = options.categories;
         self.* = .{
             .allocator = allocator,
             .link = link,
