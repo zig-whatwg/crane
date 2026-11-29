@@ -903,7 +903,7 @@ test "only the head's link children are icon candidates; a link elsewhere neithe
     }.run);
 }
 
-test "the default /favicon.ico waits for the first idle point after load: no fetch and no entry by a setTimeout(0) after load, both after it" {
+test "the default /favicon.ico waits for the first idle point after load: none by a setTimeout(0) after load, nor while tasks keep the loop busy; after them it comes" {
     // The user's ruling icon2-8: Chrome's timing. Blink hands the icon URLs to
     // the browser only once the load event has finished (LocalFrame::
     // UpdateFaviconURL), the browser acts once the document's onload has
@@ -912,7 +912,8 @@ test "the default /favicon.ico waits for the first idle point after load: no fet
     // headless started the fetch 11-15 ms after load, its entry visible about
     // 52 ms after, never at load or after a setTimeout(0) (lane icon2's probe,
     // tmp/plans/icon2-evidence/probe2/). Crane starts it at the first idle
-    // period after load. Explicit icons keep their task right after load.
+    // period after load: while a chain of message tasks keeps a task runnable,
+    // none starts. Explicit icons keep their task right after load.
     try onFreshThread(struct {
         fn run() !void {
             const routes = [_]Route{
@@ -924,18 +925,29 @@ test "the default /favicon.ico waits for the first idle point after load: no fet
                     \\<script>
                     \\globalThis.__entryAtTimeout0 = null;
                     \\globalThis.__markerDone = false;
-                    \\window.addEventListener('load', () => setTimeout(() => {
-                    \\  globalThis.__entryAtTimeout0 = performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'));
-                    \\  const x = new XMLHttpRequest();
-                    \\  x.open('GET', '/after-timeout0', false);
-                    \\  x.send();
-                    \\  globalThis.__markerDone = true;
-                    \\}, 0));
+                    \\window.addEventListener('load', () => {
+                    \\  setTimeout(() => {
+                    \\    globalThis.__entryAtTimeout0 = performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'));
+                    \\  }, 0);
+                    \\  // 300 message tasks, each queuing the next: a task is always
+                    \\  // runnable, so no idle period starts until the last one's
+                    \\  // synchronous request is done.
+                    \\  const ch = new MessageChannel();
+                    \\  let n = 0;
+                    \\  ch.port1.onmessage = () => {
+                    \\    if (++n < 300) { ch.port2.postMessage(0); return; }
+                    \\    const x = new XMLHttpRequest();
+                    \\    x.open('GET', '/after-busy', false);
+                    \\    x.send();
+                    \\    globalThis.__markerDone = true;
+                    \\  };
+                    \\  ch.port2.postMessage(0);
+                    \\});
                     \\</script>
                     \\<p>idle</p>
                     ,
                 },
-                .{ .path = "/after-timeout0", .content_type = "text/plain", .body = "ok" },
+                .{ .path = "/after-busy", .content_type = "text/plain", .body = "ok" },
                 .{ .path = "/favicon.ico", .content_type = "image/x-icon", .body = png_bytes },
             };
             const server = try Server.start(testing.allocator, &routes);
@@ -952,9 +964,9 @@ test "the default /favicon.ico waits for the first idle point after load: no fet
             const at_timeout0 = try ctx.evaluateScriptToString("String(globalThis.__entryAtTimeout0)", testing.allocator);
             defer testing.allocator.free(at_timeout0);
             try testing.expectEqualStrings("false", at_timeout0);
-            // The fetch itself began after the setTimeout(0)'s task: the server
-            // heard that task's synchronous request first.
-            const marker = server.indexOfPath("/after-timeout0") orelse return error.MissingMarker;
+            // The fetch began only after the busy chain: the server heard the
+            // chain's last, synchronous request first.
+            const marker = server.indexOfPath("/after-busy") orelse return error.MissingMarker;
             const favicon = server.indexOfPath("/favicon.ico") orelse return error.MissingFavicon;
             try testing.expect(marker < favicon);
             // And its entry arrives later (the user's ruling icon2-2).
