@@ -290,6 +290,8 @@ pub const document_last_modified = @import("document_last_modified.zig");
 /// objects wrap.
 /// The style engine: cascade and computed style (src/dom/style/).
 pub const style = @import("style/root.zig");
+/// CSS Display's containing block chain, from computed style (lane io2).
+pub const containing_block = @import("containing_block.zig");
 pub const view_transitions = @import("view_transitions.zig");
 /// A Document's script lists, currentScript and what the script processing
 /// model asks of it - its ScriptRunner - and its module and import maps.

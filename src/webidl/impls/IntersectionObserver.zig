@@ -818,9 +818,16 @@ fn computeIntersections(internal: *InternalState) !void {
         if (!obs.target.isLive()) continue;
         const target = obs.target.instance;
 
-        // Get target's bounding rect
-        std.log.debug("[IntersectionObserver] Getting bounding rect for target", .{});
-        const bounding_rect = try interfaces.Element.call_getBoundingClientRect(target);
+        // Steps 5-6: a target the explicit root cannot see skips to step 11
+        // with step 4's zero targetRect and intersectionRect.
+        const skipped = skipsToStep11(internal, target);
+
+        // Step 7: targetRect, the target's bounding box - or step 4's zero
+        // rect for a skipped target.
+        const bounding_rect = if (skipped)
+            try interfaces.DOMRectReadOnly.call_constructor(internal.ctx, webidl.Opt(f64).passed(0), webidl.Opt(f64).passed(0), webidl.Opt(f64).passed(0), webidl.Opt(f64).passed(0))
+        else
+            try interfaces.Element.call_getBoundingClientRect(target);
         // The entry made below takes the rect; an observation that queues
         // none lets it go (nothing else ever names it).
         const bounding_generation = runtime.SlabAllocator.generationOf(bounding_rect);
@@ -870,7 +877,20 @@ fn computeIntersections(internal: *InternalState) !void {
         var intersect_height: f64 = 0;
         var is_intersecting = false;
 
-        if (intersect_right > intersect_left and intersect_bottom > intersect_top) {
+        if (skipped) {
+            // Step 11 after a skip: not intersecting. The step's text
+            // compares step 4's zero targetRect with rootBounds, which can
+            // touch at the origin; all three browsers report a skipped target
+            // as not intersecting whatever the rects - Blink
+            // IntersectionGeometry::RootAndTarget / ComputeRelationship
+            // (intersection_geometry.cc @354c2ed714: kInvalid returns before
+            // any geometry), Gecko DOMIntersectionObserver::Intersect
+            // (dom/base/DOMIntersectionObserver.cpp: `return {isSimilarOrigin}`
+            // with no intersection rect, so Intersects() is false), WebKit
+            // IntersectionObserver::computeIntersectionState
+            // (canComputeIntersection stays false). Golden rule 2, all three
+            // aligned, no newer spec: user ruling 2026-11-28 (lane io2).
+        } else if (intersect_right > intersect_left and intersect_bottom > intersect_top) {
             // Standard intersection: positive-area overlap
             intersect_width = intersect_right - intersect_left;
             intersect_height = intersect_bottom - intersect_top;
@@ -963,6 +983,33 @@ fn computeIntersections(internal: *InternalState) !void {
             obs.previous_is_intersecting = is_intersecting;
         }
     }
+}
+
+/// "Run the update intersection observations steps" steps 5 and 6 for
+/// `target`: whether it skips to step 11 - with an explicit root, a target
+/// not in the root's document (step 5), or, with an Element root, one that
+/// is not a descendant of the root in the containing block chain (step 6;
+/// intersection-observer/explicit-root-different-document.html,
+/// not-in-containing-block-chain.html). The implicit root takes neither.
+///
+/// Step 6's chain is read from computed style (dom.containing_block), and
+/// so is whether target and root generate boxes. Crane lays nothing out:
+/// with no renderer every box is absent (docs/platform-protocol.md 6.9,
+/// D3), which would make every explicit-root target skip here, while the
+/// in-chain targets below keep Crane's stand-in geometry. Box existence is
+/// taken from style for this check only, and the stand-in geometry is left
+/// as it was (main, 2026-11-28).
+fn skipsToStep11(internal: *const InternalState, target: *runtime.Instance) bool {
+    const root = rootOf(internal) orelse return false;
+    const root_is_document = (interfaces.Node.get_nodeType(root) catch 0) == 9;
+    const root_document = if (root_is_document) root else (interfaces.Node.get_ownerDocument(root) catch null);
+    // Step 5: "target is not in the same document as the intersection
+    // root" (Gecko compares OwnerDoc; Blink compares the documents' frames).
+    const target_document = interfaces.Node.get_ownerDocument(target) catch null;
+    if (target_document == null or target_document != root_document) return true;
+    // Step 6, for an Element root only.
+    if (root_is_document) return false;
+    return !@import("dom").containing_block.isContainingBlockAncestor(target, root);
 }
 
 /// Notify intersection observers, step 3 for this observer.
