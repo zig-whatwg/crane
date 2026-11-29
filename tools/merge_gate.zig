@@ -1020,6 +1020,42 @@ pub fn parseUnstable(arena: Allocator, text: []const u8, first_line: usize) !Uns
     return u;
 }
 
+/// Known timing-bound results (main, 4:46 AM ET 2026-11-29): read at the
+/// merge base from tools/wpt_loss_dispositions.txt and
+/// tools/wpt_build_differences.txt.
+pub const TimingBound = struct {
+    files: std.StringHashMapUnmanaged(u32) = .empty,
+    subtests: std.StringHashMapUnmanaged(SubtestFlip) = .empty,
+
+    pub const SubtestFlip = struct { line_no: usize, label: []const u8 };
+
+    pub fn fileGeneration(tb: *const TimingBound, path: []const u8) ?u32 {
+        _ = tb;
+        _ = path;
+        return null; // TODO(gatefix1): red stub
+    }
+    pub fn subtestLine(tb: *const TimingBound, path: []const u8, name: []const u8) ?SubtestFlip {
+        _ = tb;
+        _ = path;
+        _ = name;
+        return null; // TODO(gatefix1): red stub
+    }
+    pub fn explain(tb: *const TimingBound, arena: Allocator, path: []const u8, subtest: ?[]const u8) !?[]const u8 {
+        _ = tb;
+        _ = arena;
+        _ = path;
+        _ = subtest;
+        return null; // TODO(gatefix1): red stub
+    }
+};
+
+pub fn parseTimingBound(arena: Allocator, dispositions: []const u8, differences: []const u8) !TimingBound {
+    _ = arena;
+    _ = dispositions;
+    _ = differences;
+    return .{}; // TODO(gatefix1): red stub
+}
+
 /// A test path in the forms lanes write it: `tests/wpt/crane/x.html`,
 /// `crane/x.html`, `/crane/x.html`.
 fn testPathBody(p: []const u8) []const u8 {
@@ -2656,4 +2692,101 @@ test "the check: a test file main merged after the gates is main's change, not t
     for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
     try testing.expect(reportHas(&r, "OK zig build test on macos", "0 test files, 0 gate data files and 2 files of main's"));
     try testing.expectEqual(@as(u32, 0), r.problems);
+}
+
+const dispositions_text =
+    \\# header
+    \\[service-workers/service-worker/navigation-timing-extended.https.html]
+    \\generation = 236
+    \\kind = timing-bound
+    \\why = x
+    \\
+    \\[service-workers/service-worker/navigation-timing-extended.https.html]
+    \\generation = 237
+    \\kind = timing-bound
+    \\why = y
+    \\
+    \\[css/flaky.html]
+    \\generation = 200
+    \\kind = timing-bound
+    \\why = z
+    \\
+    \\[css/flaky.html]
+    \\generation = 210
+    \\kind = flake
+    \\why = the later entry wins
+    \\
+;
+
+const differences_text = "# x\n" ++
+    "/service-workers/service-worker/navigation-timing-extended.https.html\tService worker controlled navigation timing\tPASS|FAIL\tPASS|FAIL\ttiming-bound\tevidence\n" ++
+    "/dom/x.html\tsub\tPASS\tFAIL\towner\tevidence\n" ++
+    "/nav/y.html\tonly bug\tPASS\tPASS|FAIL\ttiming-bound\tev\n" ++
+    "/js/import.html\tdynamic\tPASS|FAIL\tPASS|FAIL\tupstream wpt#64475\tev\n";
+
+test "known timing-bound: a file whose latest disposition is timing-bound, a subtest PASS|FAIL on both builds" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const tb = try parseTimingBound(ar, dispositions_text, differences_text);
+    const nav = "/service-workers/service-worker/navigation-timing-extended.https.html";
+    try testing.expectEqual(@as(?u32, 237), tb.fileGeneration("service-workers/service-worker/navigation-timing-extended.https.html"));
+    try testing.expectEqual(@as(?u32, 237), tb.fileGeneration(nav));
+    // A later flake entry ends the file's timing-bound disposition.
+    try testing.expect(tb.fileGeneration("css/flaky.html") == null);
+    try testing.expect(tb.subtestLine(nav, "Service worker controlled navigation timing") != null);
+    try testing.expect(tb.subtestLine("/dom/x.html", "sub") == null);
+    // PASS|FAIL on one build only is not a known flip on both.
+    try testing.expect(tb.subtestLine("/nav/y.html", "only bug") == null);
+    try testing.expect(tb.subtestLine("/js/import.html", "dynamic") != null);
+    const why = (try tb.explain(ar, nav, "Service worker controlled navigation timing")).?;
+    try testing.expect(mem.indexOf(u8, why, "known timing-bound (disposition 237)") != null);
+    const flip = (try tb.explain(ar, "/js/import.html", "dynamic")).?;
+    try testing.expect(mem.indexOf(u8, flip, "upstream wpt#64475") != null);
+    // A file-level entry needs the file's disposition; a build difference names one subtest only.
+    try testing.expect((try tb.explain(ar, "/js/import.html", null)) == null);
+    try testing.expect((try tb.explain(ar, nav, null)) != null);
+    try testing.expect((try tb.explain(ar, "/dom/x.html", "sub")) == null);
+}
+
+test "the check: a loss and an unstable verify entry of a known timing-bound subtest need no ruling; the policy is read at the merge base" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const nav = "service-workers/service-worker/navigation-timing-extended.https.html";
+    var files: std.ArrayList(EvidenceFile) = .empty;
+    for (try evidenceFiles(ar, sha_a)) |f| if (!mem.startsWith(u8, f.path, "ab/")) try files.append(ar, f);
+    try files.append(ar, .{ .path = "ab3/ab.log", .text = "A/B START 2:56 PM ET 2026-11-28: 3 files; steps ab bug rerun verify; out /x\n-- verify END 3:30 PM ET rc=1 over 1 files: NOT STABLE (its log has the unstable entries)\nA/B END 3:31 PM ET 2026-11-28 -> /x: exit 1 (findings)\n" });
+    try files.append(ar, .{ .path = "ab3/ab-compare.txt", .text = "==== THE A/B 3:14 PM ET: base 1111111111 against tip " ++ sha_a[0..10] ++ "\n" ++
+        "  files whose record changed: 1 (1 lost subtests, 0 newly blocking, 0 new crashes); tests and subtests that differ: 1; changed files: 1\n" ++
+        "  LOST  " ++ nav ++ ": OK 3 -> OK 2\n" ++
+        "    /" ++ nav ++ " :: Service worker controlled navigation timing  PASS -> FAIL\n" });
+    try files.append(ar, .{ .path = "ab3/bug-compare.txt", .text = bug_text });
+    try files.append(ar, .{ .path = "ab3/verify.log", .text = "verify: UNSTABLE - 2 with a status that differs between the 10 runs:\n" ++
+        "  file " ++ nav ++ ": OK 10; its subtest counts differ: 3 passed, 0 failed, 0 timed out, 0 not run in 7 runs; 2 passed, 1 failed, 0 timed out, 0 not run in 3 runs\n" ++
+        "  subtest /" ++ nav ++ " | Service worker controlled navigation timing: PASS 7, FAIL 3\n" });
+    try files.append(ar, .{ .path = "rulings.txt", .text = "" });
+    const ev = try readEvidence(ar, files.items);
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    // At the merge base (sha_n), not the tip: the lane cannot write its own policy.
+    try g.put(ar, "show " ++ sha_n ++ ":tools/wpt_loss_dispositions.txt", dispositions_text);
+    try g.put(ar, "show " ++ sha_n ++ ":tools/wpt_build_differences.txt", differences_text);
+    try g.put(ar, "show " ++ sha_b ++ ":tools/wpt_build_differences.txt", differences_text);
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r.problems);
+    try testing.expect(reportHas(&r, "OK A/B loss, known timing-bound (disposition 237)", "LOST  " ++ nav));
+    try testing.expect(reportHas(&r, "OK A/B subtest loss, known timing-bound (disposition 237)", "Service worker controlled navigation timing"));
+    try testing.expect(reportHas(&r, "OK WPT verify entry, known timing-bound (disposition 237)", "ab3/verify.log:2: file " ++ nav));
+    try testing.expect(reportHas(&r, "OK WPT verify entry, known timing-bound (disposition 237)", "ab3/verify.log:3: subtest"));
+
+    // The same policy only in the lane's tree: nothing is known, so every finding refuses.
+    var g2: FakeGit = .{};
+    try fakeRepo(ar, &g2);
+    try g2.put(ar, "show " ++ sha_b ++ ":tools/wpt_loss_dispositions.txt", dispositions_text);
+    const r2 = try check(ar, g2.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r2, "REFUSED A/B loss without a ruling", nav));
+    try testing.expect(reportHas(&r2, "REFUSED A/B subtest loss without a ruling", "Service worker controlled navigation timing"));
+    try testing.expect(reportHas(&r2, "REFUSED WPT verify unstable entry without a `verify` ruling", "ab3/verify.log:3:"));
 }
