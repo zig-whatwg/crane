@@ -20,6 +20,16 @@ The V8 adapter's observable_array.zig kept [[BackingList]] as a native list of s
 
 The red native test read native contexts 2 -> 8 and popup records 1 -> 7 for 6 popups or frames whose document or shadow root adopted a sheet, with both close paths: window.close() and the host's Close Window (tests/html/hleakcss1_adopted_sheets_realm_test.zig).
 
-**Fix**: The backing list is a null-prototype V8 Array that the Proxy's handler keeps under a private key, so the chain is Proxy -> handler -> list -> values. This follows WebIDL, where [[BackingList]] is a slot of the [[ProxyHandler]], and Blink, where the target keeps the backing list object's wrapper under a private property and its HeapVector is traced (observable_array.cc, ObservableArrayExoticObject::Wrap). The state keeps a weak handle to the list for its own reads. Only the handler reaches the list, so the list and the Proxy go in one collection. The null prototype keeps a setter that script put on Array.prototype from running when a value is stored. No detach step is needed: with no roots, the values live exactly as long as the array.
+**Fix**: The backing list's JavaScript values now live in a V8 Array that the Proxy's handler keeps under a private key, so the chain is Proxy -> handler -> Array -> values. This follows WebIDL, where [[BackingList]] is a slot of the [[ProxyHandler]], and Blink, where the target keeps the backing list object's wrapper under a private property (observable_array.cc, ObservableArrayExoticObject::Wrap). The state keeps a weak handle to the Array for its own reads. Only the handler reaches it, so the Array and the Proxy go in one collection.
 
-**Takeaway**: **A spec slot on a JavaScript object is part of the object: keep its values on the object (a private property, an array it keeps), where the collector traces them. Side-state strong handles freed by the object's own collection are a cycle through a root whenever the object's realm can reach the object.**
+The first cut read and wrote every value through that Array, and the lane's cost rows went 12-27% over the bar. Each value crossed the C++ seam as a fresh Global: each index read, each truncation's key and number, the changed hook's re-read of every value. On top of that, every array made its list at creation, even one that stays empty.
+
+The fix-first kept the edge and cut the seam:
+- The Array is made at the first value stored.
+- For an ObservableArray<I>, the IDL values (the platform objects) are kept natively, as Blink keeps backing_list_ beside the wrappers. The hooks read them with no engine call, and a seeded random test holds the two halves equal after every trap path.
+- A length write deletes, then shortens once (v8_Array_SetLength).
+- The get trap answers straight from the Array into its return slot.
+
+No detach step is needed: with no roots, the values live exactly as long as the array.
+
+**Takeaway**: **A spec slot on a JavaScript object is part of the object: keep its values on the object (a private property, an array it keeps), where the collector traces them. Side-state strong handles freed by the object's own collection are a cycle through a root whenever the object's realm can reach the object. Keep the engine heap for the edge only: read what the host needs from native links, not through a Global per value.**
