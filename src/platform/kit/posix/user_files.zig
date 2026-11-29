@@ -146,9 +146,12 @@ pub const Table = struct {
 
     /// `readPickedFile`: up to `length` bytes at `offset`, fewer at the end
     /// of the file. Delivers `.not_found` when the file is gone on disk, and
-    /// `.not_readable` when the token is unknown, the file's size or
-    /// modification time changed since its snapshot, or reading fails.
-    pub fn read(self: *Table, file: platform.FileToken, offset: u64, length: u32, reply: platform.Reply(platform.PickedFileRead)) void {
+    /// `.not_readable` when the token is unknown, the path is no longer a
+    /// regular file, reading fails, or - `mode` `.snapshot` - the file's size
+    /// or modification time changed since its snapshot. `.unchecked` reads
+    /// the file as it now is (protocol 6.10.3, the user's ruling
+    /// blobsrc2-9).
+    pub fn read(self: *Table, file: platform.FileToken, offset: u64, length: u32, mode: platform.PickedFileReadMode, reply: platform.Reply(platform.PickedFileRead)) void {
         const fail_not_found: platform.PickedFileRead = .{ .status = .not_found };
         const fail_not_readable: platform.PickedFileRead = .{ .status = .not_readable };
         var path_buffer: [std.fs.max_path_bytes]u8 = undefined;
@@ -170,8 +173,9 @@ pub const Table = struct {
         };
         defer handle.close(io);
         const stat = handle.stat(io) catch return reply.deliver(reply.context, &fail_not_readable);
+        if (stat.kind != .file) return reply.deliver(reply.context, &fail_not_readable);
         // The snapshot check: the file the user chose, unchanged.
-        if (stat.kind != .file or stat.size != expected.size or @as(i64, @intCast(stat.mtime.nanoseconds)) != expected.modified_ns) {
+        if (mode == .snapshot and (stat.size != expected.size or @as(i64, @intCast(stat.mtime.nanoseconds)) != expected.modified_ns)) {
             return reply.deliver(reply.context, &fail_not_readable);
         }
         const available = if (offset >= stat.size) 0 else stat.size - offset;

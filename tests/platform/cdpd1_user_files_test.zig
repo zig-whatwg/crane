@@ -125,27 +125,27 @@ test "userFile answers the file's name, size and time; reads are positional; a f
     try testing.expectEqual(@as(u64, 10), picked.size);
 
     var part: Got = .{};
-    platform.readPickedFile(browser, picked.token, 6, 32, part.data());
+    platform.readPickedFile(browser, picked.token, 6, 32, .snapshot, part.data());
     try testing.expectEqual(platform.PickedFileReadStatus.ok, part.read_status);
     try testing.expectEqualStrings("file", part.bytes[0..part.bytes_len]);
 
     // Blink's snapshot rule: a file modified since it was chosen answers not_readable.
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "note.txt", .data = "a longer replacement" });
     var changed: Got = .{};
-    platform.readPickedFile(browser, picked.token, 0, 32, changed.data());
+    platform.readPickedFile(browser, picked.token, 0, 32, .snapshot, changed.data());
     try testing.expect(changed.delivered);
     try testing.expectEqual(platform.PickedFileReadStatus.not_readable, changed.read_status);
 
     // A file deleted since it was chosen answers not_found.
     try tmp.dir.deleteFile(testing.io, "note.txt");
     var missing_read: Got = .{};
-    platform.readPickedFile(browser, picked.token, 0, 32, missing_read.data());
+    platform.readPickedFile(browser, picked.token, 0, 32, .snapshot, missing_read.data());
     try testing.expect(missing_read.delivered);
     try testing.expectEqual(platform.PickedFileReadStatus.not_found, missing_read.read_status);
 
     platform.releasePickedFile(browser, picked.token);
     var gone: Got = .{};
-    platform.readPickedFile(browser, picked.token, 0, 4, gone.data());
+    platform.readPickedFile(browser, picked.token, 0, 4, .snapshot, gone.data());
     try testing.expect(gone.delivered);
     try testing.expectEqual(platform.PickedFileReadStatus.not_readable, gone.read_status);
 }
@@ -200,7 +200,7 @@ test "userDirectory answers every regular file under it with its relative path, 
     try testing.expectEqual(@as(u64, 3), got.files[0].size);
     try testing.expectEqualStrings("photos/b.txt", got.files[1].relative_());
     var bytes: Got = .{};
-    platform.readPickedFile(browser, got.files[1].token, 0, 8, bytes.data());
+    platform.readPickedFile(browser, got.files[1].token, 0, 8, .snapshot, bytes.data());
     try testing.expectEqualStrings("bb", bytes.bytes[0..bytes.bytes_len]);
 
     // A file is no directory to list.
