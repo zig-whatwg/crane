@@ -1251,6 +1251,7 @@ const ErrorTask = struct {
         // §6.7 step 3: Invoke callback with « error » and "report".
         const completion = engine.invokeCallbackFunction(
             exec_realm,
+            "PositionErrorCallback",
             &self.callback,
             .undefined,
             &.{.{ .instance = err_obj }},
@@ -1391,6 +1392,7 @@ const SuccessTask = struct {
         // « position » and "report".
         const completion = engine.invokeCallbackFunction(
             realm,
+            "PositionCallback",
             &self.callback,
             .undefined,
             &.{.{ .instance = pos }},

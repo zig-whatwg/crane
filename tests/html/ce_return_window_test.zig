@@ -104,7 +104,7 @@ fn exercise() !void {
     try testing.expectEqual(generation, runtime.SlabAllocator.generationOf(returned));
     const converted = try engine.retainValue(realm, .{ .instance = returned });
     defer converted.release();
-    const outcome = try engine.invokeCallbackFunction(realm, &.{ .function = check, .context = realm }, .undefined, &.{converted.value}, .rethrow);
+    const outcome = try engine.invokeCallbackFunction(realm, "", &.{ .function = check, .context = realm }, .undefined, &.{converted.value}, .rethrow);
     switch (outcome) {
         .normal => |value| {
             defer value.release();

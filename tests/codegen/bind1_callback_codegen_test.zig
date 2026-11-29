@@ -67,7 +67,7 @@ test "generated non-promise callbacks emit Return, return_options, typed Args, i
         const unrestricted = try out.fileIn("callbacks", "SampleSize");
         defer testing.allocator.free(unrestricted);
         try testing.expect(contains(unrestricted, "pub const Return = f64;"));
-        try testing.expect(contains(unrestricted, "pub const return_options: engine.ReturnOptions = .{};"));
+        try testing.expect(contains(unrestricted, "pub const return_options: engine.ReturnOptions = .{ .identifier = \"SampleSize\" };"));
 
         const restricted = try out.fileIn("callbacks", "SampleRestricted");
         defer testing.allocator.free(restricted);
@@ -98,9 +98,9 @@ test "generated promise callbacks emit invokeCallbackFunctionToPromise and callb
     defer testing.allocator.free(file);
     try testing.expect(contains(file, "pub const is_promise = true;"));
     try testing.expect(contains(file, "node: *runtime.Instance,"));
-    try testing.expect(contains(file, "engine.invokeCallbackFunctionToPromise(.webidl, realm, callback, this_arg, args)"));
+    try testing.expect(contains(file, "engine.invokeCallbackFunctionToPromise(.webidl, \"SamplePromise\", realm, callback, this_arg, args)"));
     try testing.expect(contains(file, "pub fn invokePromiseResolve("));
-    try testing.expect(contains(file, "engine.invokeCallbackFunctionToPromise(.promise_resolve, realm, callback, this_arg, args)"));
+    try testing.expect(contains(file, "engine.invokeCallbackFunctionToPromise(.promise_resolve, \"SamplePromise\", realm, callback, this_arg, args)"));
 
     const root = try out.fileIn("callbacks", "root");
     defer testing.allocator.free(root);
@@ -116,12 +116,12 @@ test "generated callback interfaces emit typed invoke_<op> calling callUserObjec
     const filter = try out.fileIn("interfaces", "SampleFilter");
     defer testing.allocator.free(filter);
     try testing.expect(contains(filter, "pub fn invoke_acceptNode("));
-    try testing.expect(contains(filter, "engine.callUserObjectOperationAs(u16, .{}, realm, callback, \"acceptNode\", this_arg, .{node}, behavior, allocator)"));
+    try testing.expect(contains(filter, "engine.callUserObjectOperationAs(u16, .{ .identifier = \"SampleFilter\" }, realm, callback, \"acceptNode\", this_arg, .{node}, behavior, allocator)"));
 
     const resolver = try out.fileIn("interfaces", "SampleResolver");
     defer testing.allocator.free(resolver);
     try testing.expect(contains(resolver, "pub fn invoke_lookupNamespaceURI("));
-    try testing.expect(contains(resolver, "engine.callUserObjectOperationAs(?runtime.DOMString, .{}, realm, callback, \"lookupNamespaceURI\", this_arg, .{prefix}, behavior, allocator)"));
+    try testing.expect(contains(resolver, "engine.callUserObjectOperationAs(?runtime.DOMString, .{ .identifier = \"SampleResolver\" }, realm, callback, \"lookupNamespaceURI\", this_arg, .{prefix}, behavior, allocator)"));
 }
 
 test "sequence<double?> in a union typedef emits []const ?f64 and appears in restricted_arms" {

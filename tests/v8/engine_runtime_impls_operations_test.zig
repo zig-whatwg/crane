@@ -300,7 +300,7 @@ fn callbackOf(expression: []const u8) !protocol.CallbackInterface {
 
 /// "Call a user object's operation" acceptNode(5) on `callback`, rethrowing.
 fn acceptNode(ctx: runtime.Context, callback: *const protocol.CallbackInterface) !protocol.Completion {
-    return protocol.callUserObjectOperation(ctx, callback, "acceptNode", .undefined, &.{runtime.JSValue.fromNumber(5)}, .rethrow);
+    return protocol.callUserObjectOperation(ctx, "", callback, "acceptNode", .undefined, &.{runtime.JSValue.fromNumber(5)}, .rethrow);
 }
 
 /// What `completion` threw, exposed to script as `name`; an error if it
@@ -452,8 +452,8 @@ test "every protocol operation's V8 function compiles" {
         const cb_iface: protocol.CallbackInterface = undefined;
         const held_void: protocol.Held(void) = undefined;
         _ = v8.protocol.invokeCallbackFunctionAs(void, .{}, ctx, &cb_fn, .undefined, .{}, .rethrow, std.testing.allocator) catch {};
-        _ = v8.protocol.invokeCallbackFunctionToPromise(.webidl, ctx, &cb_fn, .undefined, .{}) catch {};
-        _ = v8.protocol.invokeCallbackFunctionToPromise(.promise_resolve, ctx, &cb_fn, .undefined, .{}) catch {};
+        _ = v8.protocol.invokeCallbackFunctionToPromise(.webidl, "", ctx, &cb_fn, .undefined, .{}) catch {};
+        _ = v8.protocol.invokeCallbackFunctionToPromise(.promise_resolve, "", ctx, &cb_fn, .undefined, .{}) catch {};
         _ = v8.protocol.constructCallbackFunctionAs(void, .{}, ctx, &cb_fn, .{}, std.testing.allocator) catch {};
         _ = v8.protocol.callUserObjectOperationAs(void, .{}, ctx, &cb_iface, "op", .undefined, .{}, .rethrow, std.testing.allocator) catch {};
         _ = v8.protocol.convertFromJS(void, .{}, ctx, .jsUndefined, std.testing.allocator) catch {};

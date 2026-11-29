@@ -20327,6 +20327,74 @@ bool v8_Isolate_RunningScriptLocation(Isolate* isolate, char** url, size_t* url_
 } // extern "C"
 // ---- end lane: csp2 ----
 
+// ---- lane: loaf1 ----
+/// `value` as malloc'd UTF-8 into `*out` / `*out_len` when it is a non-empty
+/// string; nothing otherwise (and nothing on an allocation failure).
+static void loafCopyUtf8(Isolate* isolate, Local<Value> value, char** out, size_t* out_len) {
+    if (value.IsEmpty() || !value->IsString() || value.As<String>()->Length() == 0) return;
+    String::Utf8Value utf8(isolate, value);
+    if (!*utf8 || utf8.length() <= 0) return;
+    char* copy = static_cast<char*>(malloc(static_cast<size_t>(utf8.length())));
+    if (!copy) return;
+    memcpy(copy, *utf8, static_cast<size_t>(utf8.length()));
+    *out = copy;
+    *out_len = static_cast<size_t>(utf8.length());
+}
+
+extern "C" {
+
+/// engine.functionDefinitionLocation (Long Animation Frames 3.2.2 "apply
+/// source location"): the script `value` was defined in, followed through
+/// bound functions to the target as Blink's CaptureScriptSourceLocation
+/// follows Function::GetBoundFunction
+/// (third_party/blink/renderer/core/frame/animation_frame_timing_monitor.cc,
+/// BSD-3; reproduced, not copied). False when `value` is not a function or
+/// was defined in no script (no script id: a builtin, an API function).
+/// `*url` gets the script origin's resource name and `*name`
+/// Function::GetName as malloc'd UTF-8 (null for none - the caller frees
+/// both), `*muted` the origin's opaque flag (a muted-errors classic script,
+/// ScriptOrigin is_opaque). Only when not muted: `*char_position`
+/// GetScriptStartPosition (0-based) and `*line` / `*column`
+/// GetScriptLocation + 1; each -1 otherwise, or when V8 does not know.
+bool v8_Function_DefinitionLocation(Global<Context>* context, Global<Value>* value, char** url, size_t* url_len, char** name, size_t* name_len, bool* muted, int* char_position, int* line, int* column) {
+    *url = nullptr;
+    *url_len = 0;
+    *name = nullptr;
+    *name_len = 0;
+    *muted = false;
+    *char_position = -1;
+    *line = -1;
+    *column = -1;
+    if (!context || context->IsEmpty() || !value || value->IsEmpty()) return false;
+    Isolate* isolate = Isolate::GetCurrent();
+    HandleScope handle_scope(isolate);
+    Local<Context> local_context = context->Get(isolate);
+    Context::Scope context_scope(local_context);
+    Local<Value> local = value->Get(isolate);
+    if (!local->IsFunction()) return false;
+    Local<Function> function = local.As<Function>();
+    while (true) {
+        Local<Value> bound = function->GetBoundFunction();
+        if (bound.IsEmpty() || !bound->IsFunction()) break;
+        function = bound.As<Function>();
+    }
+    if (function->ScriptId() == UnboundScript::kNoScriptId) return false;
+    ScriptOrigin origin = function->GetScriptOrigin();
+    loafCopyUtf8(isolate, origin.ResourceName(), url, url_len);
+    *muted = origin.Options().IsOpaque();
+    if (*muted) return true;
+    loafCopyUtf8(isolate, function->GetName(), name, name_len);
+    const int start = function->GetScriptStartPosition();
+    if (start >= 0) *char_position = start;
+    Location location = function->GetScriptLocation();
+    if (location.GetLineNumber() >= 0) *line = location.GetLineNumber() + 1;
+    if (location.GetColumnNumber() >= 0) *column = location.GetColumnNumber() + 1;
+    return true;
+}
+
+} // extern "C"
+// ---- end lane: loaf1 ----
+
 // ---- lane: cxsupport ----
 
 /// What the adapter's regexp operations keep per agent (per isolate): one

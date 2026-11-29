@@ -91,7 +91,7 @@ test "constructs: a new object of the class, with the arguments and new.target" 
     );
     defer point.release();
     const args = [_]runtime.JSValue{ runtime.JSValue.fromNumber(1), runtime.JSValue.fromNumber(2) };
-    const completion = try engine.constructCallbackFunction(r, &point, &args);
+    const completion = try engine.constructCallbackFunction(r, "", &point, &args);
     try std.testing.expect(completion == .normal);
     defer completion.normal.release();
     try std.testing.expect(try holds("made", completion.normal, "made instanceof Point && made.x === 1 && made.y === 2 && made.newTarget ? 1 : 0"));
@@ -102,7 +102,7 @@ test "an object the constructor returns is the result" {
     const r = try realm();
     const returning = try callbackOf(r, "(function Returning() { return globalThis.returned = { other: true }; })");
     defer returning.release();
-    const completion = try engine.constructCallbackFunction(r, &returning, &.{});
+    const completion = try engine.constructCallbackFunction(r, "", &returning, &.{});
     try std.testing.expect(completion == .normal);
     defer completion.normal.release();
     try std.testing.expect(try holds("made", completion.normal, "made === globalThis.returned ? 1 : 0"));
@@ -113,7 +113,7 @@ test "a throwing constructor is a throw completion of the thrown value, and noth
     const r = try realm();
     const thrower = try callbackOf(r, "(class Thrower { constructor() { throw globalThis.ctorError = new Error('ctor'); } })");
     defer thrower.release();
-    const completion = try engine.constructCallbackFunction(r, &thrower, &.{});
+    const completion = try engine.constructCallbackFunction(r, "", &thrower, &.{});
     try std.testing.expect(completion == .throw);
     defer completion.throw.release();
     try std.testing.expect(try holds("thrown", completion.throw, "thrown === globalThis.ctorError ? 1 : 0"));
@@ -135,14 +135,14 @@ test "a non-constructor is a throw completion of a TypeError, and is never calle
     for (sources) |source| {
         const callback = try callbackOf(r, source);
         defer callback.release();
-        const completion = try engine.constructCallbackFunction(r, &callback, &.{});
+        const completion = try engine.constructCallbackFunction(r, "", &callback, &.{});
         try std.testing.expect(completion == .throw);
         defer completion.throw.release();
         try std.testing.expect(try holds("thrown", completion.throw, "thrown instanceof TypeError && globalThis.called === false ? 1 : 0"));
     }
     // A primitive is no constructor either.
     const number: engine.CallbackFunction = .{ .function = .{ .value = runtime.JSValue.fromNumber(5) }, .context = r };
-    const completion = try engine.constructCallbackFunction(r, &number, &.{});
+    const completion = try engine.constructCallbackFunction(r, "", &number, &.{});
     try std.testing.expect(completion == .throw);
     defer completion.throw.release();
     try std.testing.expect(try holds("thrown", completion.throw, "thrown instanceof TypeError ? 1 : 0"));
@@ -153,7 +153,7 @@ test "a Proxy of a class is a constructor" {
     const r = try realm();
     const proxied = try callbackOf(r, "new Proxy(class Target { constructor() { this.viaProxy = true; } }, {})");
     defer proxied.release();
-    const completion = try engine.constructCallbackFunction(r, &proxied, &.{});
+    const completion = try engine.constructCallbackFunction(r, "", &proxied, &.{});
     try std.testing.expect(completion == .normal);
     defer completion.normal.release();
     try std.testing.expect(try holds("made", completion.normal, "made.viaProxy === true ? 1 : 0"));
@@ -173,7 +173,7 @@ fn handleBytesLeftBy(r: runtime.Context, callback: *const engine.CallbackFunctio
 
 fn constructRound(r: runtime.Context, callback: *const engine.CallbackFunction) anyerror!void {
     const args = [_]runtime.JSValue{runtime.JSValue.fromNumber(3)};
-    const c = try engine.constructCallbackFunction(r, callback, &args);
+    const c = try engine.constructCallbackFunction(r, "", callback, &args);
     switch (c) {
         .normal, .throw => |v| v.release(),
     }
@@ -183,7 +183,7 @@ fn constructRound(r: runtime.Context, callback: *const engine.CallbackFunction) 
 /// conversion and incumbent scope - as a [[Call]] (a plain function).
 fn invokeRound(r: runtime.Context, callback: *const engine.CallbackFunction) anyerror!void {
     const args = [_]runtime.JSValue{runtime.JSValue.fromNumber(3)};
-    const c = try engine.invokeCallbackFunction(r, callback, .undefined, &args, .rethrow);
+    const c = try engine.invokeCallbackFunction(r, "", callback, .undefined, &args, .rethrow);
     switch (c) {
         .normal, .throw => |v| v.release(),
     }

@@ -36,10 +36,14 @@ pub const LayoutShiftAttribution = struct {
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        pub const methods = .{
+            .{ "toJSON", "call_toJSON", 0 },
+        };
 
         /// Methods defined/overridden by this interface
-        pub const own_methods = .{};
+        pub const own_methods = .{
+            "toJSON",
+        };
 
         /// Methods inherited from parent/mixins (rely on V8 prototype chain)
         pub const inherited_methods = .{};
@@ -65,10 +69,25 @@ pub const LayoutShiftAttribution = struct {
         },
     );
 
+    // ========================================
+    // ToJSON Struct ([Default] toJSON result)
+    // ========================================
+
+    /// ToJSON result struct for LayoutShiftAttribution
+    /// Generated from [Default] toJSON extended attribute
+    pub const LayoutShiftAttributionToJSON = struct {
+        previousRect: *runtime.Instance,
+        currentRect: *runtime.Instance,
+
+        pub const default_to_json = true;
+    };
+
     const delegates = .{
         .get_currentRect = &get_currentRect,
         .get_node = &get_node,
         .get_previousRect = &get_previousRect,
+
+        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -168,5 +187,10 @@ pub const LayoutShiftAttribution = struct {
 
     pub fn get_currentRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
         return try LayoutShiftAttributionImpl.get_currentRect(instance);
+    }
+
+    /// Extended attributes: [Default]
+    pub fn call_toJSON(instance: *runtime.Instance) anyerror!LayoutShiftAttributionToJSON {
+        return try LayoutShiftAttributionImpl.call_toJSON(instance);
     }
 };

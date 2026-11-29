@@ -463,7 +463,7 @@ const Microtask = struct {
     fn run(data: ?*anyopaque, _: runtime.JSValue) void {
         const self: *Microtask = @ptrCast(@alignCast(data.?));
         defer self.deinit();
-        const completion = engine.invokeCallbackFunction(self.realm, &self.callback, .undefined, &.{}, .{
+        const completion = engine.invokeCallbackFunction(self.realm, "VoidFunction", &self.callback, .undefined, &.{}, .{
             .report = .{ .report = reportException, .host = self.realm },
         }) catch return;
         switch (completion) {

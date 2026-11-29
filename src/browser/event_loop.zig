@@ -1320,7 +1320,7 @@ pub const EventLoop = struct {
         defer if (document) |d| {
             // Steps 3 and 4.4: taskEndTime, after the task's microtask
             // checkpoint, and "record task end time" - which ends the frame
-            // here when no rendering update is coming (§3.2.1 step 7). Not
+            // here when no rendering update is coming (§3.2.1 step 8). Not
             // for a document the task destroyed.
             if (runtime.SlabAllocator.generationOf(d) == document_generation)
                 dom.frame_timing.recordTaskEndTime(d, realMonotonicNs(), self.frameArmed());

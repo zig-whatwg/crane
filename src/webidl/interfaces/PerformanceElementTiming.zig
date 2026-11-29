@@ -117,7 +117,6 @@ pub const PerformanceElementTiming = struct {
         identifier: runtime.DOMString,
         naturalWidth: u32,
         naturalHeight: u32,
-        element: ?*runtime.Instance,
         url: runtime.USVString,
         paintTime: DOMHighResTimeStamp,
         presentationTime: ?DOMHighResTimeStamp,

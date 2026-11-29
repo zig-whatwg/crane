@@ -280,7 +280,7 @@ const AnimationFrames = struct {
             const entry = self.animation_frame_callbacks.orderedRemove(index);
             defer entry.callback.release();
             // 3.3. Invoke callback with « now » and "report".
-            const completion = engine.invokeCallbackFunction(realm, &entry.callback, .undefined, &.{.{ .number = now }}, .{
+            const completion = engine.invokeCallbackFunction(realm, "FrameRequestCallback", &entry.callback, .undefined, &.{.{ .number = now }}, .{
                 .report = self.reporter(),
             }) catch continue;
             switch (completion) {
@@ -655,7 +655,7 @@ const TimerCall = struct {
                 const arguments = wctx.allocator.alloc(runtime.JSValue, ctx.arguments.len) catch return;
                 defer wctx.allocator.free(arguments);
                 for (arguments, ctx.arguments) |*argument, owned| argument.* = owned.value;
-                const completion = engine.invokeCallbackFunction(realm, function, .global_this, arguments, .{
+                const completion = engine.invokeCallbackFunction(realm, if (ctx.is_interval) "TimerHandler:setInterval" else "TimerHandler:setTimeout", function, .global_this, arguments, .{
                     .report = wctx.reporter(),
                 }) catch return;
                 switch (completion) {

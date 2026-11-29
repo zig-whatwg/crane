@@ -4463,11 +4463,11 @@ const FrameCallbacks = struct {
 
     /// Both called from `parent`, as its event dispatch and its observers do.
     fn call(self: *const FrameCallbacks, parent: runtime.Context) protocol.Error!void {
-        const ran = try protocol.invokeCallbackFunction(parent, &self.function, .undefined, &.{}, .rethrow);
+        const ran = try protocol.invokeCallbackFunction(parent, "", &self.function, .undefined, &.{}, .rethrow);
         switch (ran) {
             .normal, .throw => |value| value.release(),
         }
-        const called = try protocol.callUserObjectOperation(parent, &self.object, "handleEvent", .undefined, &.{}, .rethrow);
+        const called = try protocol.callUserObjectOperation(parent, "", &self.object, "handleEvent", .undefined, &.{}, .rethrow);
         switch (called) {
             .normal, .throw => |value| value.release(),
         }
@@ -4502,8 +4502,8 @@ test "protocol: a callback of a frame realm a navigation replaced is not run" {
     try std.testing.expect(old.engine_ctx != null);
 
     // Neither runs, and nothing is thrown into the parent.
-    try std.testing.expectError(error.OperationFailed, protocol.invokeCallbackFunction(parent, &callbacks.function, .undefined, &.{}, .rethrow));
-    try std.testing.expectError(error.OperationFailed, protocol.callUserObjectOperation(parent, &callbacks.object, "handleEvent", .undefined, &.{}, .rethrow));
+    try std.testing.expectError(error.OperationFailed, protocol.invokeCallbackFunction(parent, "", &callbacks.function, .undefined, &.{}, .rethrow));
+    try std.testing.expectError(error.OperationFailed, protocol.callUserObjectOperation(parent, "", &callbacks.object, "handleEvent", .undefined, &.{}, .rethrow));
     try expectEval(parent, "String(frameCalls.count)", "2");
 }
 
@@ -4521,8 +4521,8 @@ test "protocol: a callback of a removed frame's realm is not run" {
 
     // The iframe is removed: its navigable is destroyed, its realm detached.
     protocol.destroyWindowRealm(frame, .navigable_destroyed);
-    try std.testing.expectError(error.OperationFailed, protocol.invokeCallbackFunction(parent, &callbacks.function, .undefined, &.{}, .rethrow));
-    try std.testing.expectError(error.OperationFailed, protocol.callUserObjectOperation(parent, &callbacks.object, "handleEvent", .undefined, &.{}, .rethrow));
+    try std.testing.expectError(error.OperationFailed, protocol.invokeCallbackFunction(parent, "", &callbacks.function, .undefined, &.{}, .rethrow));
+    try std.testing.expectError(error.OperationFailed, protocol.callUserObjectOperation(parent, "", &callbacks.object, "handleEvent", .undefined, &.{}, .rethrow));
     try expectEval(parent, "String(frameCalls.count)", "2");
 }
 

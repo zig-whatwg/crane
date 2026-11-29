@@ -22,7 +22,7 @@ pub fn invoke(
     this_arg: engine.CallbackThis,
     args: Args,
 ) engine.Error!engine.Owned {
-    return engine.invokeCallbackFunctionToPromise(.webidl, realm, callback, this_arg, args);
+    return engine.invokeCallbackFunctionToPromise(.webidl, "ValidateAssertionCallback", realm, callback, this_arg, args);
 }
 
 /// WebIDL 3.12 "invoke a callback function" using ECMAScript PromiseResolve (0 extra ticks for same-realm %Promise%).
@@ -32,5 +32,5 @@ pub fn invokePromiseResolve(
     this_arg: engine.CallbackThis,
     args: Args,
 ) engine.Error!engine.Owned {
-    return engine.invokeCallbackFunctionToPromise(.promise_resolve, realm, callback, this_arg, args);
+    return engine.invokeCallbackFunctionToPromise(.promise_resolve, "ValidateAssertionCallback", realm, callback, this_arg, args);
 }

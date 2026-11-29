@@ -11,7 +11,7 @@ const dictionaries = @import("dictionaries");
 pub const ReportingObserverCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "ReportingObserverCallback" };
 
 pub const Args = struct {
     reports: []const dictionaries.Report,

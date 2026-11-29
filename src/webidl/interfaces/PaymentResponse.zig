@@ -118,7 +118,6 @@ pub const PaymentResponse = struct {
         payerName: ?runtime.DOMString,
         payerEmail: ?runtime.DOMString,
         payerPhone: ?runtime.DOMString,
-        onpayerdetailchange: EventHandler,
 
         pub const default_to_json = true;
     };

@@ -11,7 +11,7 @@ const enums = @import("enums");
 pub const NotificationPermissionCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "NotificationPermissionCallback" };
 
 pub const Args = struct {
     permission: enums.NotificationPermission,

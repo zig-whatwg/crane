@@ -441,7 +441,7 @@ fn invokeCallback(observer: *runtime.Instance, internal: *InternalState, entries
     };
     defer sequence.release();
     const this_value: runtime.JSValue = .{ .instance = observer };
-    const completion = try engine.invokeCallbackFunction(realm, &callback, .{ .value = this_value }, &.{ sequence.value, this_value }, .{
+    const completion = try engine.invokeCallbackFunction(realm, "ResizeObserverCallback", &callback, .{ .value = this_value }, &.{ sequence.value, this_value }, .{
         .report = .{ .report = reportException, .host = realm },
     });
     switch (completion) {

@@ -11,7 +11,7 @@ const interfaces = @import("interfaces");
 pub const CustomElementConstructor = runtime.BorrowedCallbackFunction;
 
 pub const Return = *runtime.Instance;
-pub const return_options: engine.ReturnOptions = .{ .interface = interfaces.HTMLElement };
+pub const return_options: engine.ReturnOptions = .{ .interface = interfaces.HTMLElement, .identifier = "CustomElementConstructor" };
 
 pub const Args = struct {};
 

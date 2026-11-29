@@ -62,6 +62,9 @@ extern "c" fn getentropy(buf: [*]u8, len: usize) c_int;
 /// frozen array of supported entry types lists them in).
 /// https://w3c.github.io/timing-entrytypes-registry/#registry
 pub const EntryType = enum {
+    /// Long Animation Frames (the registry: availableFromTimeline true,
+    /// maxBufferSize 200), a Window's alone.
+    @"long-animation-frame",
     mark,
     measure,
     navigation,
@@ -88,24 +91,27 @@ pub const EntryType = enum {
     pub fn maxBufferSize(self: EntryType) ?usize {
         return switch (self) {
             .mark, .measure, .navigation, .resource => null,
+            .@"long-animation-frame" => 200,
         };
     }
 
     /// The registry's availableFromTimeline.
     pub fn availableFromTimeline(self: EntryType) bool {
         return switch (self) {
-            .mark, .measure, .navigation, .resource => true,
+            .mark, .measure, .navigation, .resource, .@"long-animation-frame" => true,
         };
     }
 
     /// Whether this engine produces entries of this type for a global of
     /// this kind: what the frozen array of supported entry types lists, and
     /// what observe() accepts. "navigation" is a Window's alone (Navigation
-    /// Timing 3.1: supportedEntryTypes "for Window contexts").
+    /// Timing 3.1: supportedEntryTypes "for Window contexts"), and so is
+    /// "long-animation-frame" (Long Animation Frames §3: "for Window
+    /// contexts").
     pub fn isSupported(self: EntryType, kind: GlobalKind) bool {
         return switch (self) {
             .mark, .measure, .resource => true,
-            .navigation => kind == .window,
+            .navigation, .@"long-animation-frame" => kind == .window,
         };
     }
 };
@@ -825,7 +831,7 @@ fn notifyObserver(timeline: *Timeline, realm: runtime.Context, po: *Observer) !v
     // 3.3.9. Invoke po's observer callback with « observerEntryList, po,
     // callbackOptions », "report", and po.
     const observer_value: runtime.JSValue = .{ .instance = po.instance };
-    const completion = try engine.invokeCallbackFunction(realm, &callback, .{ .value = observer_value }, &.{ .{ .instance = observer_entry_list }, observer_value, callback_options.value }, .{
+    const completion = try engine.invokeCallbackFunction(realm, "PerformanceObserverCallback", &callback, .{ .value = observer_value }, &.{ .{ .instance = observer_entry_list }, observer_value, callback_options.value }, .{
         .report = .{ .report = reportException, .host = realm },
     });
     switch (completion) {
@@ -1794,6 +1800,36 @@ pub const Measures = struct {
     create: *const fn (realm: runtime.Context, measure_name: []const u8, start_time: f64, end_time: f64, detail: ?runtime.JSValue) anyerror!*Instance,
 };
 
+/// What PerformanceLongAnimationFrameTiming supplies (Long Animation Frames).
+pub const LongAnimationFrames = struct {
+    /// A new PerformanceLongAnimationFrameTiming in `realm` - a document's
+    /// relevant realm - whose timing info and paint timing info are
+    /// `frame`'s (dom.frame_timing.CompletedFrame, BORROWED: what the entry
+    /// keeps it copies), its PerformanceEntry initialized. The caller's
+    /// until the engine wraps it.
+    create: *const fn (realm: runtime.Context, frame: *const anyopaque) anyerror!*Instance,
+    /// The paint timing info of `entry`, a PerformanceLongAnimationFrameTiming
+    /// (PaintTimingMixin's getters read it); null for another instance.
+    paint_timing_info: *const fn (entry: *Instance) ?PaintTimes,
+};
+
+/// A paint timing info as PaintTimingMixin reads it (Paint Timing 3.1): its
+/// relative rendering update end time and its presentation time, or null.
+pub const PaintTimes = struct {
+    paint_time: f64,
+    presentation_time: ?f64,
+};
+
+/// What PerformanceScriptTiming supplies (Long Animation Frames).
+pub const ScriptTimings = struct {
+    /// A new PerformanceScriptTiming in `realm` (a long animation frame
+    /// entry's relevant realm) whose timing info is `script`
+    /// (dom.frame_timing.ScriptTimingInfo, BORROWED: copied) and whose
+    /// window attribution is `window_attribution` (the ScriptWindowAttribution
+    /// value). The caller's until the engine wraps it.
+    create: *const fn (realm: runtime.Context, script: *const anyopaque, window_attribution: []const u8) anyerror!*Instance,
+};
+
 /// HTML "report an exception" for a global, which this module cannot reach
 /// itself (src/html): installed by the observer's owner.
 pub const ExceptionReporter = *const fn (global: *Instance, info: *const engine.ErrorInfo) void;
@@ -1807,6 +1843,8 @@ const Hooks = struct {
     entry_lists: ?EntryLists = null,
     measures: ?Measures = null,
     exception_reporter: ?ExceptionReporter = null,
+    long_animation_frames: ?LongAnimationFrames = null,
+    script_timings: ?ScriptTimings = null,
 };
 
 // process-wide: function pointers the timeline's owners (Performance, PerformanceEntry, PerformanceObserver, PerformanceObserverEntryList, PerformanceMeasure) install once at process start (crane.Process), the same for every instance
@@ -1848,6 +1886,35 @@ pub fn installMeasures(impl: Measures) void {
 /// Called by PerformanceObserver's installHooks, once, at process start.
 pub fn installExceptionReporter(reporter: ExceptionReporter) void {
     hooks.installField("exception_reporter", reporter);
+}
+
+/// Called by PerformanceLongAnimationFrameTiming's installHooks, once, at
+/// process start.
+pub fn installLongAnimationFrames(impl: LongAnimationFrames) void {
+    hooks.installField("long_animation_frames", impl);
+}
+
+/// Called by PerformanceScriptTiming's installHooks, once, at process start.
+pub fn installScriptTimings(impl: ScriptTimings) void {
+    hooks.installField("script_timings", impl);
+}
+
+/// A new PerformanceLongAnimationFrameTiming (LongAnimationFrames.create).
+pub fn createLongAnimationFrame(realm: runtime.Context, frame: *const anyopaque) !*Instance {
+    const impl = hooks.read().long_animation_frames orelse return error.NotSupported;
+    return impl.create(realm, frame);
+}
+
+/// The paint timing info of a long animation frame entry, or null.
+pub fn paintTimesOf(entry: *Instance) ?PaintTimes {
+    const impl = hooks.read().long_animation_frames orelse return null;
+    return impl.paint_timing_info(entry);
+}
+
+/// A new PerformanceScriptTiming (ScriptTimings.create).
+pub fn createScriptTiming(realm: runtime.Context, script: *const anyopaque, window_attribution: []const u8) !*Instance {
+    const impl = hooks.read().script_timings orelse return error.NotSupported;
+    return impl.create(realm, script, window_attribution);
 }
 
 /// The timeline of `realm`'s global object, or null.
@@ -1993,4 +2060,16 @@ test "navigation entries are a Window's alone; the other supported types are eve
     try std.testing.expect(std.mem.indexOfScalar(EntryType, worker_types, .navigation) == null);
     try std.testing.expect(std.mem.indexOfScalar(EntryType, worker_types, .resource) != null);
     try std.testing.expectEqual(@as(usize, 0), supportedAmong(&.{"navigation"}, .worker).count());
+}
+
+test "long-animation-frame is a Window's alone, buffered up to 200 entries and available from the timeline" {
+    // The timing entry types registry: "long-animation-frame",
+    // availableFromTimeline true, maxBufferSize 200; Long Animation Frames
+    // §3: supported "for Window contexts".
+    const loaf = EntryType.fromName("long-animation-frame") orelse return error.Unknown;
+    try std.testing.expectEqualStrings("long-animation-frame", loaf.name());
+    try std.testing.expectEqual(@as(?usize, 200), loaf.maxBufferSize());
+    try std.testing.expect(loaf.availableFromTimeline());
+    try std.testing.expect(std.mem.indexOfScalar(EntryType, supportedEntryTypes(.window), loaf) != null);
+    try std.testing.expect(std.mem.indexOfScalar(EntryType, supportedEntryTypes(.worker), loaf) == null);
 }

@@ -279,7 +279,7 @@ pub fn originOffsets(start: engine.SourcePosition) struct { line: c_int, column:
     };
 }
 
-fn evaluate(scope: ScriptScope, source: engine.ScriptSource, url: []const u8, host_defined: ?*anyopaque, muted_errors: bool) Error!Evaluation {
+fn evaluate(scope: ScriptScope, source: engine.ScriptSource, url: []const u8, host_defined: ?*anyopaque, muted_errors: bool, evaluation_starting: ?engine.EvaluationStarting) Error!Evaluation {
     const isolate = scope.isolate;
     const context = scope.context();
 
@@ -295,6 +295,12 @@ fn evaluate(scope: ScriptScope, source: engine.ScriptSource, url: []const u8, ho
     if (url.len > 0) name = try support.newString(isolate, url);
 
     var evaluation = Evaluation{ .compiled = ffi.v8_Script_CompileWithHostDefined_Safe(context, text.text, name, text.line_offset, text.column_offset, host_defined, muted_errors) };
+    // Step 3, the host's (ClassicScriptOptions.evaluation_starting): Long
+    // Animation Frames "record classic script execution start time", once
+    // the script is created and before it is evaluated - parsed or not,
+    // as step 3 precedes step 6. (Step 4's "prepare to run script" is done
+    // already: unobservable, the steps run no script.)
+    if (evaluation_starting) |starting| starting.steps(starting.data);
     // "Create a classic script": a script that does not parse has a parse
     // error, which run a classic script step 6 turns into the evaluation
     // status - thrown, like anything evaluation throws.
@@ -319,6 +325,8 @@ const EvaluateAndReport = struct {
     url: []const u8,
     host_defined: ?*anyopaque,
     muted_errors: bool = false,
+    /// HTML "run a classic script" step 3's host steps (ClassicScriptOptions).
+    evaluation_starting: ?engine.EvaluationStarting = null,
     reporter: engine.Reporter,
     /// Keep the normal completion's value.
     keep_value: bool,
@@ -332,7 +340,7 @@ const EvaluateAndReport = struct {
     fn run(data: ?*anyopaque) callconv(.c) void {
         const self: *EvaluateAndReport = @ptrCast(@alignCast(data orelse return));
         // 5-7. The evaluation status: the parse error, or ScriptEvaluation.
-        var evaluation = evaluate(self.scope, self.source, self.url, self.host_defined, self.muted_errors) catch |err| {
+        var evaluation = evaluate(self.scope, self.source, self.url, self.host_defined, self.muted_errors, self.evaluation_starting) catch |err| {
             self.failure = err;
             return;
         };
@@ -367,8 +375,9 @@ pub fn runClassicScript(realm: Context, source: engine.ScriptSource, url: []cons
 }
 
 pub fn runClassicScriptWithOptions(realm: Context, source: engine.ScriptSource, url: []const u8, options: engine.ClassicScriptOptions, reporter: engine.Reporter) Error!void {
-    // 1-3. The settings object is the realm's; "check if we can run script"
-    // and the long-animation-frame timing are the host's.
+    // 1-2. The settings object is the realm's; "check if we can run script"
+    // is the host's. 3. The long-animation-frame timing is the host's too,
+    // called between creating and evaluating (options.evaluation_starting).
     // 4. Prepare to run script.
     var call = EvaluateAndReport{
         .scope = try prepareToRunScript(realm),
@@ -377,6 +386,7 @@ pub fn runClassicScriptWithOptions(realm: Context, source: engine.ScriptSource, 
         .url = url,
         .host_defined = options.host_defined,
         .muted_errors = options.muted_errors,
+        .evaluation_starting = options.evaluation_starting,
         .reporter = reporter,
         .keep_value = false,
     };
@@ -637,6 +647,40 @@ pub fn runningScriptLocation(agent: *engine.Agent, allocator: Allocator) Error!?
         // Message::kNoLineNumberInfo and kNoColumnInfo are 0: unknown.
         .line = if (line > 0) @intCast(line) else 0,
         .column = if (column > 0) @intCast(column) else 0,
+    };
+}
+
+/// Long Animation Frames "apply source location": where `function`
+/// (BORROWED) was defined, through bound functions
+/// (ffi.v8_Function_DefinitionLocation). Null when it is not a function -
+/// an inline value included - or was defined in no script.
+pub fn functionDefinitionLocation(realm: Context, function: JSValue, allocator: Allocator) Error!?engine.FunctionDefinitionLocation {
+    const value = support.handleOf(function) orelse return null;
+    if (ffi.v8_Global_IsEmpty(value)) return null;
+    const entered = try support.enter(realm);
+    defer entered.leave();
+    var url: ?[*]u8 = null;
+    var url_len: usize = 0;
+    var name: ?[*]u8 = null;
+    var name_len: usize = 0;
+    var muted = false;
+    var char_position: c_int = -1;
+    var line: c_int = -1;
+    var column: c_int = -1;
+    const found = ffi.v8_Function_DefinitionLocation(entered.context(), value, &url, &url_len, &name, &name_len, &muted, &char_position, &line, &column);
+    defer if (url) |p| std.c.free(p);
+    defer if (name) |p| std.c.free(p);
+    if (!found) return null;
+    const url_copy = try allocator.dupe(u8, if (url) |p| p[0..url_len] else "");
+    errdefer allocator.free(url_copy);
+    const name_copy = try allocator.dupe(u8, if (name) |p| p[0..name_len] else "");
+    return .{
+        .url = url_copy,
+        .muted_errors = muted,
+        .name = name_copy,
+        .char_position = char_position,
+        .line = line,
+        .column = column,
     };
 }
 

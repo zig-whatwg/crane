@@ -108,8 +108,6 @@ pub const PerformanceContainerTiming = struct {
         intersectionRect: *runtime.Instance,
         size: u64,
         firstRenderTime: DOMHighResTimeStamp,
-        lastPaintedElement: ?*runtime.Instance,
-        rootElement: ?*runtime.Instance,
         paintTime: DOMHighResTimeStamp,
         presentationTime: ?DOMHighResTimeStamp,
 

@@ -12,7 +12,7 @@ const dictionaries = @import("dictionaries");
 pub const EncodedVideoChunkOutputCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "EncodedVideoChunkOutputCallback" };
 
 pub const Args = struct {
     chunk: *runtime.Instance,
