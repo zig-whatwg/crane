@@ -624,6 +624,23 @@ fn writeLevels(w: W, l: Joint.Levels) !void {
     try w.print("; the chance of these shares from one coin {d:.3}{s}\n", .{ l.share_chance, if (l.tipHigherShare()) " - the tip is on the high level more often" else "" });
 }
 
+/// The table's line under a row marked L, one per leveled figure of the
+/// memory pass (decision 5 of the audit-fix round, main 2026-11-29: "report a
+/// row's two V8 levels separately"): "      L steady:    low 297.0 MB (tip 2 /
+/// base 6) 1.000 | high 308.0 MB (tip 7 / base 3) 1.000" - each level's
+/// footprint, each side's launches on it, and the tip / base ratio on it
+/// ("-" where one side never reached it).
+fn writeLevelsRow(w: W, label: []const u8, l: Joint.Levels) !void {
+    try w.print("      L {s}:", .{label});
+    try w.splatByteAll(' ', 10 -| label.len);
+    try w.print("low {d:.1} MB (tip {d} / base {d}) ", .{ f64Of(l.low) / mb, l.tip_low, l.base_low });
+    if (l.low_ratio) |r| try w.print("{d:.3}", .{r}) else try w.writeByte('-');
+    try w.print(" | high {d:.1} MB (tip {d} / base {d}) ", .{ f64Of(l.high) / mb, l.tip_high, l.base_high });
+    if (l.high_ratio) |r| try w.print("{d:.3}", .{r}) else try w.writeByte('-');
+    if (!l.shared()) try w.writeAll(" : the sides share no level");
+    try w.writeByte('\n');
+}
+
 /// One memory finding in full: the figure's ratio, every launch, the
 /// levels, and the row's collected figure from the memory pass where it
 /// has one, with every launch of that too; for a steady or peak figure
@@ -835,15 +852,17 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
         inline for (.{ Measure.time, Measure.instructions, Measure.steady, Measure.peak }) |m| {
             try writeCell(w, try reading(gpa, row, m), bar, if (m.isMemory()) .information else .plain);
         }
+        var row_levels: [3]?Joint.Levels = .{ null, null, null };
         if (memory) |p| {
             try w.writeAll(" |");
             var leveled = false;
             if (p.row(row.workload)) |mrow| {
                 const collected = try reading(gpa, mrow, .collected);
-                inline for (.{ Measure.steady, Measure.peak, Measure.collected }) |m| {
+                inline for (.{ Measure.steady, Measure.peak, Measure.collected }, 0..) |m, mi| {
                     const r = try reading(gpa, mrow, m);
-                    if (r) |x| if (x.levels != null) {
+                    if (r) |x| if (x.levels) |l| {
                         leveled = true;
+                        row_levels[mi] = l;
                     };
                     // The collected figure is not a figure of the bar: no flag.
                     if (m == .collected) {
@@ -854,6 +873,10 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
             if (leveled) try w.writeAll(" L");
         }
         try w.writeByte('\n');
+        // A row marked L: each leveled figure's two levels, under the row.
+        inline for (.{ "steady", "peak", "collected" }, 0..) |label, mi| {
+            if (row_levels[mi]) |l| try writeLevelsRow(w, label, l);
+        }
     }
     try w.print("SUMMARY: time {d} and instructions {d} rows over the bar; memory (the memory pass) {d} steady or peak figures above it - {d} cleared by (a) common levels within the bar, {d} cleared by (b) the collected figure, {d} NOT CLEARED; {d} memory figures whose sides share no level; {d} default-pass memory figures above the bar, for information\n", .{
         summary.time_over, summary.instructions_over, summary.memory_over, summary.memory_cleared_levels, summary.memory_cleared_collected, summary.memory_not_cleared, summary.memory_apart_levels, summary.default_pass_above,
