@@ -983,6 +983,8 @@ pub fn wouldPrompt(allocator: Allocator, params: *FetchParams, options: HttpFetc
         request.traversable_for_user_prompts != .traversable) return null;
     // 15.2: a stream body with no source is a network error, never a prompt.
     if (request.body) |body| if (body == .body and body.body.source == .none) return null;
+    // 15.3, as httpNetworkOrCacheFetchFinish reads it (the stated deviation
+    // there): no prompt when the URL's credentials are tried first.
     if (request.use_url_credentials and !options.is_authentication_fetch and urlHasCredentials(request.currentUrl())) return null;
     const realm = (try basicChallengeRealmIn(allocator, headers, "WWW-Authenticate")) orelse return null;
     return .{ .source = .server, .realm = realm };
@@ -1028,14 +1030,32 @@ pub fn httpNetworkOrCacheFetchFinish(allocator: Allocator, params: *FetchParams,
         response.deinit();
         return .{ .response = failed };
     };
-    // 15.3: "If request's use-URL-credentials flag is unset, or
-    // isAuthenticationFetch is true, or request's current URL does not include
-    // credentials": prompt the end user (15.3.2) - whoever can answer for one
-    // (`.prompt`: a host's handler, CDP's Fetch.authRequired; with nobody,
-    // `promptAnswered(.none)` hands the 401 on, matching headless Chrome,
-    // Firefox and Safari which deliver the 401 without an interactive prompt).
-    // Only a Basic challenge can be answered: another scheme's 401 is handed on
-    // as it is.
+    // 15.3: "If request's use-URL-credentials flag is unset or
+    // isAuthenticationFetch is true, then": prompt the end user (15.3.2) -
+    // whoever can answer for one (`.prompt`: a host's handler, CDP's
+    // Fetch.authRequired; with nobody, `promptAnswered(.none)` hands the 401
+    // on, there being no prompting UI). Only a Basic challenge can be
+    // answered: another scheme's 401 is handed on as it is.
+    //
+    // Deviation, stated - user ruling 2026-11-28 (golden rule 2, no newer
+    // spec involved: the step dates from the 2015 authentication-fetch design,
+    // and all three browsers agree): with the use-URL-credentials flag set
+    // and NO credentials in the URL, the prompt comes now, at the first 401.
+    // The spec text skips 15.3 there and runs 15.4's authentication fetch,
+    // which sends the same request again (8.21.2.3 has no URL credentials to
+    // add) and prompts at ITS 401 - two requests before any prompt. Probe,
+    // lane netnav2 2026-11-28: a top-level navigation to a 401 Basic URL
+    // with no credentials reached the server ONCE in Chrome 157.0.8103.51,
+    // Firefox 161.0 and Safari 27.0. Chromium's HttpAuthController::
+    // SelectNextAuthIdentityToTry (net/http/http_auth_controller.cc, at
+    // cba22be200dd) tries the URL's identity, then the auth cache, then
+    // default credentials, then none - the prompt - and resends nothing
+    // first; Gecko's nsHttpChannelAuthProvider::GetCredentialsForChallenge
+    // (netwerk/protocol/http/nsHttpChannelAuthProvider.cpp, at f6fd4acd62d4)
+    // takes the URL's identity at the first challenge, then the auth cache
+    // entry, then PromptForIdentity. With credentials in the URL, 15.4 runs as
+    // written: the request goes again with them (both browsers sent it
+    // twice, the second with the URL's `Authorization`).
     const url_creds = if (request.use_url_credentials and !options.is_authentication_fetch)
         try urlCredentials(allocator, request.currentUrl())
     else

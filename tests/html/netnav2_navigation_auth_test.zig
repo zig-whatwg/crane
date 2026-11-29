@@ -16,8 +16,8 @@
 //! headless Chrome, shown). Chromium's HttpAuthController::
 //! SelectNextAuthIdentityToTry tries the URL's identity, the auth cache and
 //! default credentials, then none - the prompt - and resends nothing first.
-//! Awaiting the user's ruling (relayed by main). TODO(netnav2): set
-//! `navigation_requests_before_prompt` from it.
+//! User ruling 2026-11-28: prompt at the first 401, as all three browsers do
+//! (the stated deviation at http_fetch.zig httpNetworkOrCacheFetchFinish).
 
 const std = @import("std");
 const testing = std.testing;
@@ -25,8 +25,8 @@ const browser_mod = @import("browser");
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 
 /// Requests a navigation to a 401 Basic URL with no credentials sends before
-/// its 401 is handed on with no one to prompt (spec text: 2; the three
-/// browsers: 1).
+/// its 401 is handed on with no one to prompt: the three browsers' 1 (the
+/// spec text's would be 2).
 const navigation_requests_before_prompt: u32 = 1;
 
 const AuthSite = struct {

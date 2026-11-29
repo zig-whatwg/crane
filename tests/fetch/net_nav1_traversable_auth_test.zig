@@ -1,5 +1,6 @@
-//! Lane net-nav1 (Item 2): Fetch HTTP-network-or-cache fetch step 15.3 / 16
-//! prompt behavior with `traversable_for_user_prompts` and `use_url_credentials`.
+//! Fetch HTTP-network-or-cache fetch steps 15.3 and 16: when a 401 or 407 is
+//! prompted for, given the request's traversable for user prompts and its
+//! use-URL-credentials flag.
 
 const std = @import("std");
 const testing = std.testing;
@@ -12,7 +13,11 @@ const FetchController = fetch.internal.FetchController;
 const FetchTimingInfo = fetch.internal.FetchTimingInfo;
 const NetworkResponse = fetch.network.NetworkResponse;
 
-test "Item 2: step 15.3 prompts when use_url_credentials is set but URL has no credentials" {
+test "step 15.3, the stated deviation (user ruling 2026-11-28): use-URL-credentials set and no credentials in the URL prompts at the first 401" {
+    // The spec text would skip the prompt here and resend the same request
+    // (15.4, with nothing to add at 8.21.2.3); Chrome, Firefox and Safari
+    // prompt at once (http_fetch.zig, httpNetworkOrCacheFetchFinish, has the
+    // evidence).
     const allocator = testing.allocator;
     var token: u8 = 0;
 
@@ -59,7 +64,7 @@ test "Item 2: step 15.3 prompts when use_url_credentials is set but URL has no c
     }
 }
 
-test "Item 2: step 15.3 retries with URL credentials when URL has embedded credentials, does not prompt first" {
+test "step 15.3-15.4: use-URL-credentials set and credentials in the URL sends them before any prompt" {
     const allocator = testing.allocator;
     var token: u8 = 0;
 
@@ -104,7 +109,7 @@ test "Item 2: step 15.3 retries with URL credentials when URL has embedded crede
     }
 }
 
-test "Item 2: step 16 407 prompts when traversable is set, returns network error when no_traversable" {
+test "step 16: a 407 prompts with a traversable, and is a network error with no-traversable (16.1)" {
     const allocator = testing.allocator;
     var token: u8 = 0;
 
