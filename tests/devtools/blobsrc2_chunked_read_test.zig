@@ -163,3 +163,33 @@ test "a page that goes away in the middle of chunked reads leaves nothing behind
     _ = try h.call("Page.navigate", "{\"url\":\"data:text/html,<p>next</p>\"}");
     try testing.expectEqualStrings("next", try evaluate(&h, "new Promise(r => setTimeout(() => r(document.body.textContent), 0))"));
 }
+
+test "stream() and textStream() of a file gone or changed since its selection error with a TypeError; text(), bytes() and arrayBuffer() reject with the DOMException" {
+    // The user's ruling blobsrc2-10 (R3): the stream's error is a TypeError,
+    // as Chrome 157 ("network error") and Firefox 159 ("Error in input
+    // stream") error it in lane blobsrc2's probe (chat.local, 2026-11-29
+    // 2:33 PM UTC); Safari 27.2 errors it with the NotFoundError DOMException.
+    // The promise-returning reads keep NotFoundError / NotReadableError, the
+    // Chrome + Safari majority (Firefox: AbortError).
+    var h: Harness = undefined;
+    try h.init(testing.allocator);
+    defer h.deinit();
+    try setUp(&h, data_page, null);
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "gone.txt", .data = "gone-bytes" });
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const path = buffer[0..try tmp.dir.realPathFile(testing.io, "gone.txt", &buffer)];
+    try setFile(&h, try h.arena().dupe(u8, path));
+    try tmp.dir.deleteFile(testing.io, "gone.txt");
+
+    const reads =
+        \\(async () => {
+        \\  const file = document.getElementById('f').files[0];
+        \\  const streamError = async (stream) => { try { const r = stream.getReader(); for (;;) { if ((await r.read()).done) return 'closed'; } } catch (e) { return e.constructor.name; } };
+        \\  const rejection = async (p) => { try { await p; return 'resolved'; } catch (e) { return e.name; } };
+        \\  return [await streamError(file.stream()), await streamError(file.textStream()), await rejection(file.text()), await rejection(file.bytes()), await rejection(file.arrayBuffer())].join('|');
+        \\})()
+    ;
+    try testing.expectEqualStrings("TypeError|TypeError|NotFoundError|NotFoundError|NotFoundError", try evaluate(&h, reads));
+}
