@@ -50,12 +50,18 @@ pub const supported_types = [_][]const u8{
     "dragenter",         "dragleave",         "dragover",           "drop",
 };
 
+/// `supported_types`' indices by name, bucketed by length: a type of
+/// another length - most of what the user agent fires (load, message,
+/// progress) - is turned away by its length alone, or by a compare or two.
+const type_indices = std.StaticStringMap(usize).initComptime(blk: {
+    var kvs: [supported_types.len]struct { []const u8, usize } = undefined;
+    for (supported_types, 0..) |name, i| kvs[i] = .{ name, i };
+    break :blk kvs;
+});
+
 /// The index of `name` in `supported_types`, or null.
 pub fn typeIndex(name: []const u8) ?usize {
-    for (supported_types, 0..) |candidate, i| {
-        if (std.mem.eql(u8, candidate, name)) return i;
-    }
-    return null;
+    return type_indices.get(name);
 }
 
 /// §3.5 step 1 and §3.8 step 9.4.2.1: "a small number chosen by the user
