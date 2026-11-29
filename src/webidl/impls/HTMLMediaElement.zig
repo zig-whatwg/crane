@@ -155,9 +155,13 @@ pub const InternalState = struct {
         if (!self.activity.playing) self.unregister();
         self.syncDelay();
         self.activity.sync();
-        self.styleStateChanged();
     }
-    fn styleStateChanged(self: *InternalState) void {
+    /// LoadState.pseudo_classes_changed: a match of :playing, :paused,
+    /// :seeking, :buffering or :stalled moved (LoadState.set, the one writer
+    /// of what they read), so styles are stale - the way Blink's setters call
+    /// Element::PseudoStateChanged.
+    fn pseudoClassesChanged(load: *LoadState) void {
+        const self: *InternalState = @alignCast(@fieldParentPtr("load", load));
         if (self.activity.instance) |instance| dom.style.dynamicStateChanged(instance);
     }
     fn cancel(self: *InternalState) void {
@@ -171,11 +175,9 @@ pub const InternalState = struct {
         for (self.pending_play.items) |*promise| engine.releasePromiseCapability(promise);
         self.pending_play.clearRetainingCapacity();
         self.activity.sync();
-        self.styleStateChanged();
     }
     fn selectLater(self: *InternalState) !void {
         const generation = self.load.beginSelection();
-        self.styleStateChanged();
         self.syncDelay();
         try self.register();
         self.delayUntilSelection();
@@ -539,7 +541,6 @@ pub const InternalState = struct {
 
     /// Queue what a ready-state change asks (4.8.11.7), in its order.
     fn readyChanged(self: *InternalState, change: LoadState.ReadyChange) !void {
-        self.styleStateChanged();
         if (change.loadedmetadata) try self.event("loadedmetadata");
         if (change.loadeddata) {
             self.syncDelay();
@@ -574,7 +575,6 @@ pub const InternalState = struct {
         // yet (src/html/permissions_policy.zig is not delivered), so every
         // document is allowed, as a top-level or same-origin one is.
         const steps = self.load.autoplay() orelse return;
-        self.styleStateChanged();
         // Step 2: the show poster flag was set; time marches on.
         if (steps.time_marches_on) self.timeMarchesOn(false);
         if (steps.play_event) try self.event("play");
@@ -929,7 +929,6 @@ pub const InternalState = struct {
     fn performSeek(self: *InternalState, target: f64) !void {
         // Steps 2-11: nothing with no resource; the position moves now.
         _ = self.load.beginSeek(target) orelse return;
-        self.styleStateChanged();
         self.holdOfficial();
         try self.seekInParallel();
     }
@@ -948,7 +947,6 @@ pub const InternalState = struct {
         // The current playback position up to now, before it stops moving.
         self.advanceClock();
         if (!self.load.pause()) return;
-        self.styleStateChanged();
         self.syncClock();
         // Internal pause steps 2.2-2.3: take the pending play promises; one task
         // fires timeupdate and pause, then rejects them.
@@ -961,7 +959,6 @@ fn seekStable(context: *anyopaque, generation: u64) void {
     if (generation != self.load.generation) return;
     // Step 14: only the newest seek finishes.
     if (!self.load.finishSeek(self.load.seek_id)) return;
-    self.styleStateChanged();
     // The frame at the new position may have another size.
     self.followSize(null);
     // Step 16: time marches on.
@@ -1037,6 +1034,7 @@ pub fn init(allocator: std.mem.Allocator, comptime StateType: type, vtable: *con
     const self = try arena.create(InternalState);
     errdefer arena.destroy(InternalState, self);
     self.* = .{ .arena = arena, .activity = .{ .allocator = allocator, .instance = instance, .owner = self, .run = runTask, .abort = abortOwner, .free = freeOwner, .source_of = taskSource }, .resource = .{ .allocator = allocator, .ctx = ctx, .owner = self, .notify = InternalState.queueRead }, .load = LoadState.init(allocator) };
+    self.load.pseudo_classes_changed = InternalState.pseudoClassesChanged;
     try Registry.set(instance, self);
     instance.getState(State).own._internal = self;
     return instance;
@@ -1074,14 +1072,13 @@ pub fn installHooks() void {
 fn selectorState(instance: *runtime.Instance) ?dom.media_elements.SelectorState {
     if (instance.stateAs(State) == null) return null;
     const self = data(instance);
+    const matches = self.load.pseudoClasses();
     return .{
-        .paused = self.load.paused,
-        .seeking = self.load.seeking,
-        .network_state = @backingInt(self.load.network),
-        .ready_state = @backingInt(self.load.ready),
-        .stalled = self.load.stalled,
+        .paused = matches.paused,
+        .seeking = matches.seeking,
+        .buffering = matches.buffering,
+        .stalled = matches.stalled,
         .muted = get_muted(instance) catch false,
-        .volume = self.volume,
         // HTML 4.8.11.13: this UA does not lock playback volume.
         .volume_locked = false,
     };
@@ -1157,13 +1154,13 @@ fn documentAbortSteps(context: ?*anyopaque) void {
         return;
     };
     if (self.load.ready == .nothing) {
-        self.load.network = .empty;
+        self.load.set(.network, .empty);
         self.load.show_poster = true;
         self.event("emptied") catch {
             self.cancel();
             return;
         };
-    } else self.load.network = .idle;
+    } else self.load.set(.network, .idle);
     self.unregister();
     self.syncDelay();
     self.activity.sync();
@@ -1430,7 +1427,6 @@ fn selection(self: *InternalState) !void {
                 if (!self.activity.playing) self.unregister();
                 self.syncDelay();
                 self.activity.sync();
-                self.styleStateChanged();
                 observeLazy(instance);
                 return;
             }
@@ -1539,15 +1535,13 @@ fn runTask(context: *anyopaque, task: *common.Task) void {
         .track_event, .select_tracks, .track_change => unreachable,
         .progress_tick => {
             if (self.activity.fetching and self.progress.takeProgress()) {
-                self.load.stalled = false;
-                self.styleStateChanged();
+                self.load.set(.stalled, false);
                 if (task.event) |event| event.dispatch();
             }
         },
         .stalled => {
             if (self.activity.fetching and self.progress.takeStalled()) {
-                self.load.stalled = true;
-                self.styleStateChanged();
+                self.load.set(.stalled, true);
                 if (task.event) |event| event.dispatch();
             }
         },
@@ -1629,8 +1623,7 @@ fn runTask(context: *anyopaque, task: *common.Task) void {
             // Reaching the end, step 3.
             fire(instance, "timeupdate");
             if (self.load.endedPlayback(self.looping()) and self.load.playback_rate >= 0 and !self.load.paused) {
-                self.load.paused = true;
-                self.styleStateChanged();
+                self.load.set(.paused, true);
                 self.syncClock();
                 fire(instance, "pause");
                 rejectPending(self, "AbortError") catch {};
@@ -1675,7 +1668,6 @@ fn loadAlgorithm(instance: *runtime.Instance) anyerror!void {
     self.endFetch();
     self.unregister();
     const reset = self.load.beginLoad();
-    self.styleStateChanged();
     // Step 7.5's readyState back to HAVE_NOTHING unsets every cue's active
     // flag (4.8.11.11.1), as Blink's CueTimeline::OnReadyStateReset does.
     if (reset.forget_tracks) self.deactivateCues();
@@ -1733,7 +1725,6 @@ pub fn call_play(instance: *runtime.Instance) anyerror!runtime.JSValue {
     self.advanceClock();
     const loop = self.looping();
     const steps = self.load.play(loop);
-    self.styleStateChanged();
     if (steps.select) self.selectLater() catch self.cancel();
     // Step 2's seek sets the position now; the rest of it runs in parallel
     // (seek step 5), so its events and ready-state change follow step 3's.

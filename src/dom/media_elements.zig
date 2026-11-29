@@ -109,15 +109,15 @@ pub const ListOperations = struct {
     append: *const fn (*runtime.Instance, *runtime.Instance) anyerror!void,
     remove: *const fn (*runtime.Instance, *runtime.Instance) void,
 };
-/// Read-only HTML 4.16.3 inputs; returned by value and never retained.
+/// HTML 4.16.3's media pseudo-class matches, as the media element's owner
+/// computes them from its state (:playing is !paused); returned by value and
+/// never retained.
 pub const SelectorState = struct {
     paused: bool,
     seeking: bool,
-    network_state: u16,
-    ready_state: u16,
+    buffering: bool,
     stalled: bool,
     muted: bool,
-    volume: f64,
     volume_locked: bool,
 };
 pub const SelectorStateReader = *const fn (*runtime.Instance) ?SelectorState;

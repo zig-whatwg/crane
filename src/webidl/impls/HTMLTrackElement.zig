@@ -440,11 +440,31 @@ fn attributeChanged(instance: *runtime.Instance, name: []const u8, _: ?[]const u
         const unchanged = std.mem.eql(u8, self.url orelse "", url orelse "");
         if (self.url) |old| self.activity.allocator.free(old);
         self.url = url;
-        // All three browsers (Chrome, Firefox, Safari) keep existing cues when
-        // src is assigned the same URL (whatwg/html#2916;
-        // track-element-src-change.html). When the URL changes or is removed,
-        // immediately empty the text track's list of cues (HTML 4.8.11.11.3;
-        // Gecko AfterSetAttr).
+        // The same URL, in either spelling (the same value through the IDL
+        // setter or setAttribute, or its absolute form): the cues stay and
+        // nothing loads. Chrome 157, Firefox 161 and Safari 27.0 all keep them
+        // (lane media2's probe, tmp/probes/media2-track/RESULT.md; Blink
+        // HTMLTrackElement::LoadTimerFired returns on url == url_, WebKit
+        // LoadableTextTrack::scheduleLoad on url == m_url, Gecko's SetSrc
+        // writes no attribute for an equal string). HTML 4.8.11.11.3 would
+        // empty them ("set, changed, or removed"); whatwg/html#2916 asks it to
+        // compare the URL first. track-element-src-change.html cannot show
+        // this for Chrome or Safari: both fail its earlier new-URL step.
+        //
+        // A new URL, or src removed: empty the list of cues immediately, as
+        // HTML 4.8.11.11.3 says and Gecko does (HTMLTrackElement::AfterSetAttr
+        // -> MaybeClearAllCues). Deviation from golden rule 2, scoped (user
+        // ruling 2026-11-28 [ruling media2-1]): spec + Firefox over the Chrome
+        // + Safari majority, which keeps the old cues until a task and
+        // empties them there (Blink ParseAttribute -> ScheduleLoad's timer ->
+        // LoadTimerFired's track_->Reset(); WebKit attributeChanged ->
+        // scheduleLoad's queued task -> LoadableTextTrack::scheduleLoad's
+        // removeAllCues(); chromium and WebKit main, 2026-11-28).
+        // whatwg/html#2916 has been open since 2017 with no spec change. This
+        // keeps track-element-src-change.html, -error.html and
+        // src-clear-cues.html passing (Chrome 158 and Safari 27.2 fail them at
+        // "cues list is reset immediately", Firefox 161 passes; wpt.fyi
+        // 67903cd58b).
         if (!unchanged) {
             if (self.track) |track| hooks.clearTrackCues(track);
         }
