@@ -179,7 +179,12 @@ pub const GateData = struct {
 /// The gate data files. No build compiles them in, so a lane change to one
 /// leaves build evidence (the smoke, a cost pair) and the native builds
 /// standing; the WPT runners and their tools read them, so it voids an A/B
-/// and its bug-finding gate.
+/// and its bug-finding gate. The rule follows what reads each file: build.zig
+/// `addSuiteRuntimeInputs` makes the wpt_runner suites open the first four at
+/// run time (tests/wpt_runner/config.zig's worklist allowlist test,
+/// build_compare.zig's "committed known-differences file parses" and
+/// "checked-in unsettled list parses" tests), so a change to one of those
+/// also voids `zig build test` and verify (main, 12:56 AM ET 2026-11-29).
 pub const gate_data_files = [_]GateData{
     .{ .path = "tests/wpt_0_1_worklist.txt", .suite_reads = true },
     .{ .path = "tools/wpt_build_differences.txt", .suite_reads = true },
