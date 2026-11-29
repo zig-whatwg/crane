@@ -1958,8 +1958,13 @@ test "a path that differs between the evidence and the tip: which evidence it le
     try e.put(testing.allocator, "src/a.zig", {});
     try t.put(testing.allocator, "src/a.zig", {});
     try t.put(testing.allocator, "src/b.zig", {});
+    try t.put(testing.allocator, "tests/dom/x_test.zig", {});
     try testing.expectEqual(PathClass.docs, classifyPath("docs/lessons/l.md", &e, &t));
+    // A test file the lane changed after the evidence.
     try testing.expectEqual(PathClass.testfile, classifyPath("tests/dom/x_test.zig", &e, &t));
+    // A test file only main changed (a merge of main brings it): main's,
+    // which leaves every evidence standing, as any other file of main's.
+    try testing.expectEqual(PathClass.main_only, classifyPath("tests/html/m_test.zig", &e, &t));
     try testing.expectEqual(PathClass.main_only, classifyPath("src/c.zig", &e, &t));
     try testing.expectEqual(PathClass.lane, classifyPath("src/a.zig", &e, &t));
     // Changed by the lane after the evidence was taken.
@@ -2634,4 +2639,18 @@ test "verify coverage: a changed tools/*.zig or tests/wpt_runner/*.zig with test
     try testing.expect(!reportHas(&r, "MISSING", "tools/y.zig"));
     try testing.expect(reportHas(&r, "NOTE verify needs", "tools/x.zig"));
     try testing.expect(reportHas(&r, "NOTE verify needs", "tests/wpt_runner/z.zig"));
+}
+
+test "the check: a test file main merged after the gates is main's change, not the lane's: the native gates stand" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "tests/html/m_test.zig\x00src/css/m.zig\x00");
+    const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expect(reportHas(&r, "OK zig build test on macos", "0 test files, 0 gate data files and 2 files of main's"));
+    try testing.expectEqual(@as(u32, 0), r.problems);
 }
