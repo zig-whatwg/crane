@@ -23,7 +23,7 @@ const Observed = struct {
     }
 
     fn changed(load: *LoadState) void {
-        const self: *Observed = @fieldParentPtr("load", load);
+        const self: *Observed = @alignCast(@fieldParentPtr("load", load));
         const now: u8 = @bitCast(load.pseudoClasses());
         if (now == self.reported) self.spurious += 1;
         self.reported = now;

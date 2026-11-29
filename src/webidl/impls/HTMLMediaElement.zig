@@ -161,7 +161,7 @@ pub const InternalState = struct {
     /// of what they read), so styles are stale - the way Blink's setters call
     /// Element::PseudoStateChanged.
     fn pseudoClassesChanged(load: *LoadState) void {
-        const self: *InternalState = @fieldParentPtr("load", load);
+        const self: *InternalState = @alignCast(@fieldParentPtr("load", load));
         if (self.activity.instance) |instance| dom.style.dynamicStateChanged(instance);
     }
     fn cancel(self: *InternalState) void {

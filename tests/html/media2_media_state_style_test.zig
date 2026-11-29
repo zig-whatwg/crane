@@ -58,7 +58,7 @@ const prelude =
     \\  }
     \\  const after = media.nextElementSibling;
     \\  if (after && after.id === 'after') {
-    \\    const want = media.matches(':buffering');
+    \\    const want = after.matches('audio:buffering ~ #after');
     \\    const got = getComputedStyle(after).color === 'rgb(0, 0, 1)';
     \\    if (want !== got) failures.push(`${label}: :buffering ~ #after computed ${got}, matches() ${want} (${describe(media)})`);
     \\  }
