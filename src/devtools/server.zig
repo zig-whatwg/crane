@@ -36,6 +36,7 @@ const targets = @import("targets.zig");
 const host_bridge = @import("host_bridge.zig");
 const browser_side = @import("browser_side.zig");
 const browser_target = @import("browser_target.zig");
+const memory_domain = @import("domains/memory.zig");
 const protocol = @import("protocol/root.zig");
 const PageSession = @import("page_session.zig").PageSession;
 const fetch_interception = @import("fetch_interception.zig");
@@ -1052,7 +1053,11 @@ pub const Server = struct {
             };
         const dot = std.mem.indexOfScalar(u8, command.method, '.') orelse command.method.len;
         const domain = command.method[0..dot];
-        const devtools_side = std.mem.eql(u8, domain, "Target") or std.mem.eql(u8, domain, "Browser") or session.kind != .page;
+        // A page session's Memory.simulatePressureNotification too: Chrome's
+        // MemoryHandler answers it in the browser process for a frame's
+        // session as for the browser's (domains/memory.zig).
+        const devtools_side = std.mem.eql(u8, domain, "Target") or std.mem.eql(u8, domain, "Browser") or session.kind != .page or
+            memory_domain.answeredOnDevtoolsThread(command.method);
         if (devtools_side) {
             return dispatch.dispatch(browser_target.Handlers, session, arena, &command);
         }

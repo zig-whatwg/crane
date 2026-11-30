@@ -120,6 +120,10 @@ pub const GLOBAL_INTERNAL_FIELD_COUNT = interface_mod.GLOBAL_INTERNAL_FIELD_COUN
 pub const wrapper_cache_mod = @import("wrapper_cache.zig");
 pub const WrapperCache = wrapper_cache_mod.WrapperCache;
 
+/// The engine protocol's modules on V8 - for tests/v8 to read an agent's
+/// module records (`recordCount`).
+pub const protocol_modules = @import("protocol_modules.zig");
+
 /// Isolate ownership checking (Phase 5 groundwork) - see isolate_ownership.zig.
 pub const isolate_ownership = @import("isolate_ownership.zig");
 

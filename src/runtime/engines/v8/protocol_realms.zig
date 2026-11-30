@@ -541,6 +541,24 @@ pub fn createWindowRealm(options: *const engine.WindowRealmOptions) Error!Contex
     return realm;
 }
 
+/// Whether `instance` is a Window realm's own Window - the global platform
+/// object its realm bound - as the realm answers it: its realm record names
+/// it from the moment its global is bound (`bindWindowToGlobal`, before the
+/// global's wrapper-cache entry is made) until the realm's end retires the
+/// record (context_manager), and the record is the realm's own, so a Window
+/// of another realm, or any object of any type that is no realm's global,
+/// answers false. It compared the vtable's NAME with "Window" (wrapper_cache,
+/// `tracedEdgeHolderOfWindow`): any object whose interface read "Window" was
+/// kept past its wrapper's death and lost its traced edges (lane smallrt1,
+/// queue 36; tests/v8/smallrt1_window_by_realm_test.zig). Two loads, no
+/// lookup: the wrapper cache asks it of every finalized wrapper.
+pub fn isRealmWindow(instance: *const engine.Instance) bool {
+    const record = instance.ctx.getRealm() orelse return false;
+    if (!record.isWindow()) return false;
+    const global = record.global_object orelse return false;
+    return @as(*const anyopaque, global) == @as(*const anyopaque, instance);
+}
+
 /// Where `window`'s traced edges hang (protocol_tracing.zig): its realm's
 /// retained store, which its global's GlobalAnchor traces - so they live
 /// exactly while its global object does - never the WindowProxy, which a
@@ -559,12 +577,14 @@ pub const TracedEdgeHolder = union(enum) {
 };
 
 pub fn tracedEdgeHolderOfWindow(window: *engine.Instance) TracedEdgeHolder {
-    // A Window with no realm made here (its realm not finished, or ended):
-    // never wrap it as an ordinary object - its wrapper is a global object
-    // or nothing.
-    const is_window = std.mem.eql(u8, window.vtable.name, "Window");
-    const state = stateOf(window.ctx) orelse return if (is_window) .gone else .not_a_realm_window;
-    if (state.window != window) return if (is_window) .gone else .not_a_realm_window;
+    // Not the Window its realm bound as its global: an ordinary owner. Asked
+    // of the realm, never of the type's name (lane smallrt1).
+    if (!isRealmWindow(window)) return .not_a_realm_window;
+    // Its realm's Window, its realm not finished (bound, its state not yet
+    // recorded): never wrapped as an ordinary object - its wrapper is the
+    // global object, whose retained store is not there yet.
+    const state = stateOf(window.ctx) orelse return .gone;
+    if (state.window != window) return .gone;
     // The store of this realm's own anchor - after a hand-on too: the
     // context's entry keeps the anchor the realm was attached with, which
     // reads gone once its global object is collected.
@@ -700,20 +720,10 @@ pub fn bindWindowToGlobal(
         log.debug("the realm's Window was not recorded: {}", .{err});
     };
 
-    // The global IS the Window's wrapper - and its cache entry takes the
-    // handle over, releasing it when the realm ends (removeContext). Not
-    // taken (no cache, out of memory), it is released once the global is
-    // set up.
-    const adopted = blk: {
-        const storage = realm.getV8WrapperCacheStorage() orelse break :blk false;
-        const cache: *WrapperCache = @ptrCast(@alignCast(storage));
-        _ = cache.set(window, global, isolate) catch break :blk false;
-        break :blk true;
-    };
-    defer if (!adopted) ffi.v8_Object_Dispose(global);
-
     // The realm record - context, agent, global object: cross-realm errors,
-    // the realm's intrinsics, and "the realm's global object".
+    // the realm's intrinsics, and "the realm's global object" - made before
+    // the global's cache entry, so that the realm answers for its Window
+    // (`isRealmWindow`) from that entry's first moment.
     if (realm.realm == null) {
         if (runtime.Realm.init(allocator, .{
             .engine_realm = @ptrCast(context),
@@ -728,6 +738,18 @@ pub fn bindWindowToGlobal(
             context_manager.setRealmForContext(context, record) catch {};
         } else |err| log.debug("the realm record was not made: {}", .{err});
     }
+
+    // The global IS the Window's wrapper - and its cache entry takes the
+    // handle over, releasing it when the realm ends (removeContext). Not
+    // taken (no cache, out of memory), it is released once the global is
+    // set up.
+    const adopted = blk: {
+        const storage = realm.getV8WrapperCacheStorage() orelse break :blk false;
+        const cache: *WrapperCache = @ptrCast(@alignCast(storage));
+        _ = cache.set(window, global, isolate) catch break :blk false;
+        break :blk true;
+    };
+    defer if (!adopted) ffi.v8_Object_Dispose(global);
 
     // WebIDL 3.7.6/3.7.7, [Global]: Window's regular attributes and
     // operations - its mixins' included - are own properties of the global
