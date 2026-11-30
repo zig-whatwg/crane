@@ -169,7 +169,13 @@ test "defineProperty (WebIDL 3.10.1): an index or \"length\" as data properties 
             try expectEval(realm, "{ [Reflect.defineProperty(arr, 'length', { get() { return 1; } }), Reflect.defineProperty(arr, 'length', { configurable: true }), Reflect.defineProperty(arr, 'length', { enumerable: true }), Reflect.defineProperty(arr, 'length', { writable: false }), Reflect.defineProperty(arr, 'length', {}), Reflect.defineProperty(arr, 'length', { value: 5 }), Reflect.defineProperty(arr, 'length', { value: 1, writable: true }), arr.join()].join('|') }", "false|false|false|false|true|false|true|z");
             try expectEval(realm, "{ try { Object.defineProperty(arr, 'length', { value: 1.5 }); 'no throw' } catch (e) { e.constructor.name } }", "RangeError");
             // Any other key is the target's own [[DefineOwnProperty]], whatever its shape.
-            try expectEval(realm, "{ Object.defineProperty(arr, 'hidden', { value: 1 }); const d = Object.getOwnPropertyDescriptor(arr, 'hidden'); [d.value, d.writable, d.enumerable, d.configurable, Object.getOwnPropertyNames(arr).join()].join('|') }", "1|false|false|false|0,length,hidden");
+            // Step 2 reads the descriptor object's own fields - the caller's
+            // descriptor, which keeps its "!" true - so a "get" a page puts on
+            // Object.prototype between the caller's conversion and the trap's
+            // changes nothing ([ruling oarray2-3]: Firefox and Safari; Chrome
+            // re-reads with [[HasProperty]] and throws a TypeError).
+            try expectEval(realm, "{ const numeric = Object.create(null); numeric.value = 1; numeric.writable = true; numeric.configurable = true; const descriptor = new Proxy(Object.create(null), { has(t, k) { if (k === 'set') { Object.defineProperty(Object.prototype, 'get', numeric); Object.defineProperty(Object.prototype, 'set', numeric); } return false; } }); let r; try { r = Reflect.defineProperty(arr, 'reentrant', descriptor); } catch (e) { r = e.constructor.name; } finally { delete Object.prototype.get; delete Object.prototype.set; } const d = Object.getOwnPropertyDescriptor(arr, 'reentrant'); [r, d !== undefined, d.writable, d.configurable].join() }", "true,true,false,false");
+            try expectEval(realm, "{ Object.defineProperty(arr, 'hidden', { value: 1 }); const d = Object.getOwnPropertyDescriptor(arr, 'hidden'); [d.value, d.writable, d.enumerable, d.configurable, Object.getOwnPropertyNames(arr).join()].join('|') }", "1|false|false|false|0,length,reentrant,hidden");
         }
     }.body);
 }
@@ -207,7 +213,7 @@ test "getOwnPropertyDescriptor (WebIDL 3.10.4): \"length\" non-configurable, ind
             try expectEval(realm, "{ [String(Object.getOwnPropertyDescriptor(arr, 1)), String(Object.getOwnPropertyDescriptor(arr, 'push')), String(Object.getOwnPropertyDescriptor(arr, Symbol.iterator)), arr.hasOwnProperty('push'), arr.hasOwnProperty(0), Object.keys(arr).join(), Object.entries(arr).join()].join('|') }", "undefined|undefined|undefined|false|true|0|0,a");
             // FromPropertyDescriptor defines its fields (CreateDataProperty): an
             // Object.prototype setter a page adds sees none of them.
-            try expectEval(realm, "{ let hits = 0; for (const k of ['value', 'writable', 'enumerable', 'configurable']) Object.defineProperty(Object.prototype, k, { set(v) { hits++; }, configurable: true }); Object.getOwnPropertyDescriptor(arr, 0); Object.getOwnPropertyDescriptor(arr, 'length'); for (const k of ['value', 'writable', 'enumerable', 'configurable']) delete Object.prototype[k]; String(hits) }", "0");
+            try expectEval(realm, "{ let hits = 0; for (const k of ['value', 'writable', 'enumerable', 'configurable']) Object.defineProperty(Object.prototype, k, Object.assign(Object.create(null), { set(v) { hits++; }, configurable: true })); Object.getOwnPropertyDescriptor(arr, 0); Object.getOwnPropertyDescriptor(arr, 'length'); for (const k of ['value', 'writable', 'enumerable', 'configurable']) delete Object.prototype[k]; String(hits) }", "0");
         }
     }.body);
 }
@@ -265,4 +271,9 @@ test "the handler is a null-prototype object with WebIDL's eight traps: nothing 
             try expectEval(realm, "{ const proto = Array.prototype; const saved = globalThis.Array; globalThis.Array = undefined; let r; try { r = Object.getPrototypeOf(arr) === proto; } finally { globalThis.Array = saved; } String(r) }", "true");
         }
     }.body);
+}
+
+test "the defineProperty trap's descriptor has one layout on both sides of the seam" {
+    // v8_wrapper.cpp ObservableArrayDescriptor and ffi.ObservableArrayDescriptor.
+    try testing.expectEqual(@sizeOf(ffi.ObservableArrayDescriptor), ffi.v8_ObservableArrayDescriptor_Size());
 }

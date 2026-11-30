@@ -104,6 +104,12 @@ test "adoptedStyleSheets setter: the whole sequence converts to CSSStyleSheet be
             // length to 0; 5. each set step, then append (a NotAllowedError
             // there stops with the sheets before it adopted).
             try expectEval(browser, "{ document.adoptedStyleSheets = [s[0]]; const r = []; try { document.adoptedStyleSheets = [s[1], {}]; r.push('no throw'); } catch (e) { r.push(e.name); } r.push(ids(document.adoptedStyleSheets), color()); try { document.adoptedStyleSheets = [s[2], plain, s[1]]; r.push('no throw'); } catch (e) { r.push(e.name); } r.push(ids(document.adoptedStyleSheets), color()); r.join('|') }", "TypeError|0|rgb(0, 0, 0)|NotAllowedError|2|rgb(2, 0, 0)");
+            // A set step that throws partway, from a longer list: every old
+            // value goes (the length set to 0), then the values before the
+            // throw are the list - in place of three sheets, one.
+            try expectEval(browser, "{ root.adoptedStyleSheets = [s[0], s[1], s[2]]; let r; try { root.adoptedStyleSheets = [s[2], plain, s[1]]; r = 'no throw'; } catch (e) { r = e.name; } [r, ids(root.adoptedStyleSheets), root.adoptedStyleSheets.length, root.adoptedStyleSheets[1] === undefined, Object.keys(root.adoptedStyleSheets).join()].join('|') }", "NotAllowedError|2|1|true|0");
+            // And the shorter list replaces the longer one whole.
+            try expectEval(browser, "{ root.adoptedStyleSheets = [s[0], s[1], s[2]]; root.adoptedStyleSheets = [s[1]]; [ids(root.adoptedStyleSheets), root.adoptedStyleSheets.length].join('|') }", "1|1");
         }
     }.body);
 }
