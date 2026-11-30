@@ -276,15 +276,16 @@ pub const Config = struct {
     }
 };
 
-/// How long an emptied State span stays committed before an idle loop
-/// decommits it (design 5.1: libpas's 1.5 s on Mac, 750 ms elsewhere; 1 s here).
-pub const decommit_age_ms: u32 = 1000;
-/// How long an emptied general span or MRU general large run stays committed
-/// before an idle loop decommits it (M7-3: matches `memory_release.idle_delay_ns`,
-/// 200 ms, so active timed loops keep their hot empty-span cache and 4 MiB MRU
-/// large-run ring with zero syscalls while idle pages reclaim to zero beside
-/// libc's idle release).
-pub const general_decommit_age_ms: u32 = 200;
+/// How long an emptied span - any partition's, any kind's - stays committed
+/// before an idle turn decommits it: the window loop's own idle delay
+/// (`memory_release.idle_delay_ns`, 200 ms), so a page that went idle gives
+/// its spans back beside libc's idle release. One age for every kind (lane
+/// hardfix3 D1, queue 80): State spans waited 1 s (libpas's 1.5 s on Mac),
+/// and a memory reading taken half a second after a churn counted what it
+/// had freed (costfix1, 2026-11-30: page.timers +6.8% at a 500 ms settle).
+/// While the loop works, what waits is bounded by its dirty bytes instead
+/// (`Engine.emptied`).
+pub const decommit_age_ms: u32 = 200;
 
 /// What a heap check found.
 pub const Violation = enum(u8) {
@@ -343,12 +344,6 @@ inline fn isSharedPartition(pid: PartitionId) bool {
     return pid == .objects or pid == .bytes;
 }
 
-/// Whether empty spans of `b` in `pid` use adaptive active retention + 200 ms
-/// idle decommit (general pools and satellites).
-inline fn usesAdaptiveRetention(pid: PartitionId, b: *const Bucket) bool {
-    return b.general or pid == .satellite;
-}
-
 // ============================================================================
 // Out-of-line metadata: span entries, slot maps, chunks
 // ============================================================================
@@ -374,8 +369,11 @@ pub const SpanEntry = extern struct {
     /// Its bucket, in its partition; `no_bucket` while unopened.
     bucket: u16,
     state: SpanState,
-    /// Per-span/page flags (M8-2: `flag_map_decommitted` on the first span of
-    /// an OS bitmap page whose slots are all inactive and decommitted).
+    /// Per-span/page flags: `flag_map_decommitted` (M8-2) on the first span
+    /// of an OS bitmap page whose slots are all inactive and decommitted;
+    /// `flag_empty_dirty` while it is an emptied, committed span counted in
+    /// its partition's empty dirty bytes; `flag_in_ring` while its partition's
+    /// empty-span ring names it (lane hardfix3 D1, `Engine.emptied`).
     flags: u8 = 0,
     /// Blocks it holds.
     slots: u16,
@@ -383,10 +381,15 @@ pub const SpanEntry = extern struct {
     used: u16,
     /// Of `used`, the quarantined ones.
     quarantined: u16,
-    /// No slot below this one is free.
+    /// No slot below this one is free. While the span is empty and in its
+    /// partition's empty-span ring (`flag_in_ring`), its place in the ring
+    /// instead: an empty span's every slot is free, so the hint says nothing
+    /// then, and it is set back to 0 when the span is used again
+    /// (`Engine.leftEmpty`).
     hint: u16,
     /// Slots at and above this one were never issued since the span was
-    /// (re)committed: they read zero, whatever the fill.
+    /// opened (production) or committed again (a poisoning heap): they read
+    /// zero, whatever the fill (`Engine.reuseReleased`).
     issued_hi: u16,
     /// Spans of its run: 1, or a large block's count.
     run: u16,
@@ -404,6 +407,8 @@ pub const SpanEntry = extern struct {
 
     const no_bucket: u16 = std.math.maxInt(u16);
     const flag_map_decommitted: u8 = 1;
+    const flag_empty_dirty: u8 = 2;
+    const flag_in_ring: u8 = 4;
 };
 
 comptime {
@@ -467,10 +472,6 @@ const Bucket = struct {
     general: bool = false,
     /// Its spans in the empty tier now (committed, no block in use).
     empty_count: u32 = 0,
-    /// Adaptive active empty-span cap for general class buckets (M8-4b):
-    /// starts tight (2 for <= 2 KiB, 1 for > 2 KiB), doubles on fast (< 200 ms)
-    /// recommit thrashing up to `empty_class_thrash_cap`, and resets on idle.
-    empty_cap: u16 = 0,
     /// Blocks allocated (not quarantined) now, and issued over the heap's
     /// life.
     live: u32 = 0,
@@ -687,23 +688,18 @@ const Partition = struct {
     /// many it holds.
     huge_table: u32 = no_chunk,
     huge_count: u32 = 0,
-    /// Committed bytes of general large runs currently in the empty tier
-    /// (objects partition: maintained by `setTier`, bounded by
-    /// `empty_large_budget_bytes`: M8-4b).
-    empty_large_bytes: usize = 0,
-    /// MRU ring of committed empty objects large-run span indices (oldest at
-    /// index 0, newest at `empty_large_len - 1`): hot 32-96 KiB loops hit
-    /// 100% with zero syscalls, evicting oldest past `empty_large_ring_cap`
-    /// or `empty_large_budget_bytes` (M8-4b).
-    empty_large_ring: [empty_large_ring_cap]u32 = @splat(no_span),
-    empty_large_len: u8 = 0,
-    /// Committed empty general class spans currently in the empty tier
-    /// (maintained by `setTier`, bounded by `empty_class_budget`: M8-4b).
-    empty_class_spans: usize = 0,
-    /// Adaptive per-partition active empty-class budget (starts tight at
-    /// `empty_class_budget_default`, expands up to `empty_class_thrash_cap`
-    /// only when buckets actually recommit-thrash, resets on idle: M8-4b).
-    empty_class_budget: usize = empty_class_budget_default,
+    /// The empty-span cache (lane hardfix3 D1; PartitionAlloc's empty slot
+    /// span ring, partition_page.cc SlotSpanMetadata::RegisterEmpty @
+    /// Chromium 461c62b66d7c, reproduced): the dirty bytes of its emptied,
+    /// committed spans (`flag_empty_dirty`), and the ring that names them in
+    /// the order they emptied - a pool chunk run of `empty_ring_len` span
+    /// indices, `no_chunk` until the partition first empties a span; the
+    /// next place to write is the oldest entry. The `bytes` partition's free
+    /// committed runs (`bytes_free_committed_bytes`) count against the same
+    /// budget (`Engine.emptyBudget`).
+    empty_dirty: usize = 0,
+    empty_ring: u32 = no_chunk,
+    empty_ring_next: u16 = 0,
     /// `bytes` coalescing large-run pool (M8-3): sorted by `first`, stored
     /// lazily in `Engine`'s shared metadata pool.
     bytes_runs_chunk: u32 = no_chunk,
@@ -744,25 +740,34 @@ comptime {
     if (cache_class_count > 15) @compileError("M8-1 quarantine class tag (class + 1) must fit in low 4 alignment bits");
 }
 
-/// M8-4b (tight default + thrash-adaptive active empty-span retention):
-/// - Objects large runs: 4-slot / 256 KiB MRU ring (covers 100% of hot
-///   32-96 KiB loops on style/fetch/parser while cutting `load.docs` empty
-///   objects large runs from 848 KiB to <= 256 KiB).
-/// - Bytes coalescing large runs (M8-3): 4 MiB active committed pool so
-///   streaming `ArrayList` growth reuses & coalesces with zero recommits,
-///   reclaimed to 0 KiB at 200 ms idle.
-/// - General class spans: start tight (`2` for <= 2 KiB, `1` for > 2 KiB,
-///   `32` spans/partition), and double a `<= 2 KiB` bucket's cap up to
-///   `empty_class_thrash_cap` (512 spans = 8 MiB) ONLY when a span is
-///   recommitted within `< general_decommit_age_ms` (proven thrashing, e.g.
-///   `parser`'s 42k `cls_imm`), resetting to default on idle reclaim.
-const empty_large_ring_cap: usize = 4;
-const empty_large_budget_bytes: usize = 256 * KiB;
-const bytes_free_committed_budget: usize = 4 * MiB;
-const empty_class_small_default: u16 = 2;
-const empty_class_large_default: u16 = 1;
-const empty_class_budget_default: usize = 32;
-const empty_class_thrash_cap: u16 = 512;
+/// The empty-span cache's bounds (lane hardfix3 D1): an emptied span waits
+/// committed, so a loop that empties and refills spans makes no system call,
+/// and the oldest go back first once their dirty bytes pass the budget.
+/// PartitionAlloc's (partition_page.cc SlotSpanMetadata::RegisterEmpty and
+/// partition_root.cc ShrinkEmptySlotSpansRing @ Chromium 461c62b66d7c,
+/// reproduced): a ring of the spans in the order they emptied - an entry
+/// overwritten when the ring comes round is decommitted - and a cap on the
+/// empty spans' dirty bytes of the committed bytes >> 3 (>> 2 in the
+/// foreground), past which the oldest are decommitted down to half. It
+/// replaced counts per bucket (2 empty spans for a class up to 2 KiB, 1 past
+/// it, 1 per large run, a 4-run / 256 KiB large ring), which decommitted and
+/// recommitted spans inside hot loops - madvise and mprotect were 0.7-1.9
+/// points of the main thread on six perf rows and 0 with libc (hardfix3
+/// step 1) - and a thrash-adaptive cap that grew to 512 spans (8 MiB) a
+/// partition while a loop ran (the peaks: create-element +8.3 MB). A count
+/// is a guess at how many kinds one operation empties (lesson architecture-
+/// a-cache-of-emptied-spans-bounded-by-count-thrashes-when-one-operation-
+/// empties-more-kinds-than-it-holds.md): the bound is bytes.
+pub const empty_ring_len: usize = 1 << 10;
+/// The budget's share of the partition's committed span bytes: >> 3, 1/8
+/// (PartitionAlloc's max_empty_slot_spans_dirty_bytes_shift = 3; 2 in the
+/// foreground). Measured against >> 2 by the cost pair.
+pub const empty_budget_shift: u6 = 3;
+/// The budget's floor per partition (node, satellite, objects, bytes): a
+/// small heap's working set of emptied spans. The bytes partition keeps the
+/// 4 MiB its coalescing run pool was measured to need (M8-3: a streamed
+/// body's ArrayList growth reuses its freed runs with no recommit).
+pub const empty_budget_floor = [4]usize{ 1 * MiB, 1 * MiB, 1 * MiB, 4 * MiB };
 
 /// An agent's general-memory cache (design 3.7): per small class (<= 2 KiB)
 /// of the objects and bytes partitions, a stack of released blocks' offsets -
@@ -1147,18 +1152,16 @@ pub const Engine = struct {
                     .slots = @intCast(span_bytes / bytes),
                     .kind = .class,
                     .general = true,
-                    .empty_cap = if (bytes <= cache_max_bytes) empty_class_small_default else empty_class_large_default,
                 };
             }
             if (pid == .bytes) {
-                return .{ .block_bytes = 0, .fill_bytes = 0, .slots = 1, .run = 1, .kind = .large, .general = true, .empty_cap = 0 };
+                return .{ .block_bytes = 0, .fill_bytes = 0, .slots = 1, .run = 1, .kind = .large, .general = true };
             }
             const run = local - GeneralClasses.count + 1;
-            return .{ .block_bytes = @intCast(run * span_bytes), .fill_bytes = @intCast(run * span_bytes), .slots = 1, .run = @intCast(run), .kind = .large, .general = true, .empty_cap = 1 };
+            return .{ .block_bytes = @intCast(run * span_bytes), .fill_bytes = @intCast(run * span_bytes), .slots = 1, .run = @intCast(run), .kind = .large, .general = true };
         }
         // Satellite buckets (batch B2): exact 16-B classes (`Classes`) up to
-        // 4 KiB + 8/16 KiB, then large runs up to 2 MiB, with adaptive empty
-        // span retention matching general pools.
+        // 4 KiB + 8/16 KiB, then large runs up to 2 MiB.
         if (pid == .satellite) {
             if (index < Classes.count) {
                 const bytes = Classes.bytes(index);
@@ -1167,11 +1170,10 @@ pub const Engine = struct {
                     .fill_bytes = @intCast(bytes),
                     .slots = @intCast(span_bytes / bytes),
                     .kind = .class,
-                    .empty_cap = if (bytes <= cache_max_bytes) empty_class_small_default else empty_class_large_default,
                 };
             }
             const run = index - Classes.count + 1;
-            return .{ .block_bytes = @intCast(run * span_bytes), .fill_bytes = @intCast(run * span_bytes), .slots = 1, .run = @intCast(run), .kind = .large, .empty_cap = 1 };
+            return .{ .block_bytes = @intCast(run * span_bytes), .fill_bytes = @intCast(run * span_bytes), .slots = 1, .run = @intCast(run), .kind = .large };
         }
         const class_end: usize = switch (pid) {
             .node => node_groups * Classes.count,
@@ -1493,36 +1495,7 @@ pub const Engine = struct {
         const t = @backingInt(tier);
         const was = c.masks[t] & bit != 0;
         if (tier == .empty and was != on) {
-            if (on) {
-                b.empty_count += 1;
-                if (usesAdaptiveRetention(p.id, b)) {
-                    if (b.kind == .large) {
-                        p.empty_large_bytes += b.block_bytes;
-                    } else if (b.kind == .class) {
-                        p.empty_class_spans += 1;
-                    }
-                }
-            } else {
-                b.empty_count -= 1;
-                if (usesAdaptiveRetention(p.id, b)) {
-                    if (b.kind == .large) {
-                        p.empty_large_bytes -= b.block_bytes;
-                        const span_idx = c.spans[e.ordinal];
-                        const len: usize = p.empty_large_len;
-                        for (0..len) |i| {
-                            if (p.empty_large_ring[i] == span_idx) {
-                                var k = i;
-                                while (k + 1 < len) : (k += 1) p.empty_large_ring[k] = p.empty_large_ring[k + 1];
-                                p.empty_large_ring[len - 1] = no_span;
-                                p.empty_large_len -= 1;
-                                break;
-                            }
-                        }
-                    } else if (b.kind == .class) {
-                        p.empty_class_spans -= 1;
-                    }
-                }
-            }
+            if (on) b.empty_count += 1 else b.empty_count -= 1;
         }
         if (on) {
             c.masks[t] |= bit;
@@ -1577,19 +1550,6 @@ pub const Engine = struct {
             e.issued_hi = 0;
         }
         const now_ms = self.now_ms.load(.monotonic);
-        // M8-4b: adaptive thrash detection — if a cached-class general span was
-        // just decommitted (< general_decommit_age_ms ago) and is already needed
-        // again, expand this bucket's and partition's active empty-span budget
-        // up to `empty_class_thrash_cap` (resets on 200 ms idle reclaim).
-        if (usesAdaptiveRetention(p.id, b) and b.kind == .class and b.block_bytes <= cache_max_bytes and !was_retired and
-            now_ms -% e.empty_since < general_decommit_age_ms)
-        {
-            const next_cap: u16 = @min(empty_class_thrash_cap, @max(b.empty_cap, empty_class_small_default) *| 2);
-            b.empty_cap = next_cap;
-            if (p.empty_class_budget < empty_class_thrash_cap) {
-                p.empty_class_budget = @min(empty_class_thrash_cap, @max(p.empty_class_budget * 2, @as(usize, next_cap)));
-            }
-        }
         e.hint = 0;
         e.state = .active;
         e.empty_since = now_ms;
@@ -1711,6 +1671,7 @@ pub const Engine = struct {
             b.current = index;
         }
         const e = self.entry(index);
+        if (e.used == 0) self.leftEmpty(p, e);
         const map = self.slotMap(index);
         const slot = findFree(map, e.hint, e.slots) orelse unreachable;
         slotSet(map, slot, .allocated, isSharedPartition(p.id));
@@ -2411,6 +2372,7 @@ pub const Engine = struct {
 
     fn takeSlotFromSpan(self: *Engine, p: *Partition, b: *Bucket, index: u32) usize {
         const e = self.entry(index);
+        if (e.used == 0) self.leftEmpty(p, e);
         const map = self.slotMap(index);
         const slot = findFree(map, e.hint, e.slots) orelse unreachable;
         slotSet(map, slot, .cached, true);
@@ -2762,8 +2724,20 @@ pub const Engine = struct {
         p.bytes_free_committed_bytes += run_bytes;
         p.stats.spans_empty += run;
         self.insertBytesFreeRun(p, first, run, true, now_ms);
-        const cap: usize = if (self.config.retire_freed_spans) 0 else bytes_free_committed_budget;
-        if (p.bytes_free_committed_bytes > cap) self.evictBytesFreeRuns(p, cap);
+        self.boundFreeRuns(p);
+    }
+
+    /// The bytes partition's free committed runs wait in the empty-span
+    /// cache's budget (D1): past it, what waits goes back the oldest first.
+    /// The bug-finding run keeps none (detection: a freed run is released at
+    /// once).
+    fn boundFreeRuns(self: *Engine, p: *Partition) void {
+        if (self.config.retire_freed_spans) {
+            if (p.bytes_free_committed_bytes > 0) self.evictBytesFreeRuns(p, 0);
+            return;
+        }
+        const budget = self.emptyBudget(p);
+        if (emptyWaiting(p) > budget) self.shrinkEmpty(p, @min(emptyWaiting(p) / 2, budget));
     }
 
     fn resizeBytesLarge(self: *Engine, offset: usize, old_run: usize, new_run: usize, old_size: usize, new_size: usize) bool {
@@ -2789,8 +2763,7 @@ pub const Engine = struct {
             p.bytes_free_committed_bytes += drop_bytes;
             p.stats.spans_empty += drop;
             self.insertBytesFreeRun(p, drop_first, drop, true, now_ms);
-            const cap: usize = if (self.config.retire_freed_spans) 0 else bytes_free_committed_budget;
-            if (p.bytes_free_committed_bytes > cap) self.evictBytesFreeRuns(p, cap);
+            self.boundFreeRuns(p);
             return true;
         }
         // Grow in place: check if the immediately trailing run in the same super page is free!
@@ -3237,47 +3210,121 @@ pub const Engine = struct {
         if (e.used == 0) {
             self.setTier(p, b, e, .empty, true);
             p.stats.spans_empty += 1;
-            // M8-4b: tight default + thrash-adaptive active empty-span retention:
-            // - objects/satellite large runs keep up to 4 runs / 256 KiB in an MRU ring
-            //   (100% hit on hot 32-96 KiB loops, cuts `load.docs` empty large);
-            // - general & satellite class spans keep up to `b.empty_cap` (2 for <= 2 KiB,
-            //   1 for > 2 KiB, adapting up to 512 only on fast < 200 ms recommit
-            //   thrashing) within `p.empty_class_budget`, and all reclaim at
-            //   200 ms idle (`general_decommit_age_ms`).
-            if (usesAdaptiveRetention(p.id, b)) {
-                if (b.kind == .large) {
-                    if (b.empty_count > 1) {
-                        self.releaseSpan(p, b, @intCast(index), false);
-                        return;
-                    }
-                    while (p.empty_large_len >= empty_large_ring_cap or
-                        (p.empty_large_len > 0 and p.empty_large_bytes > empty_large_budget_bytes))
-                    {
-                        const before_len = p.empty_large_len;
-                        const victim = p.empty_large_ring[0];
-                        const ve = self.entry(victim);
-                        self.releaseSpan(p, &self.buckets(p.id)[ve.bucket], victim, false);
-                        if (p.empty_large_len == before_len) break;
-                    }
-                    if (p.empty_large_len < empty_large_ring_cap and p.empty_large_bytes <= empty_large_budget_bytes) {
-                        p.empty_large_ring[p.empty_large_len] = @intCast(index);
-                        p.empty_large_len += 1;
-                    } else {
-                        self.releaseSpan(p, b, @intCast(index), false);
-                        return;
-                    }
-                } else if (b.empty_count > b.empty_cap or p.empty_class_spans > p.empty_class_budget) {
-                    self.releaseSpan(p, b, @intCast(index), false);
-                    return;
-                }
-            }
             // The bug-finding run makes it inaccessible at once - unless it
             // is the span the bucket allocates from next (no lower span has
             // room): a block made and freed alone would otherwise retire and
             // recommit its span on every cycle.
             if (self.config.retire_freed_spans and b.kind != .instance and
                 b.current != no_span and b.current < index and
-                self.retired.load(.monotonic) < Config.retired_spans_max) self.releaseSpan(p, b, @intCast(index), true);
+                self.retired.load(.monotonic) < Config.retired_spans_max)
+            {
+                self.releaseSpan(p, b, @intCast(index), true);
+                return;
+            }
+            self.emptied(p, @intCast(index));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // The empty-span cache (lane hardfix3 D1)
+    // ------------------------------------------------------------------
+
+    /// The dirty bytes `p`'s emptied spans and freed runs may hold while
+    /// they wait for an idle turn: the committed span bytes >> shift, never
+    /// under the partition's floor (`empty_budget_shift`, `empty_budget_floor`).
+    fn emptyBudget(self: *const Engine, p: *const Partition) usize {
+        _ = self;
+        return @max(empty_budget_floor[@backingInt(p.id)], p.stats.committed_span_bytes >> empty_budget_shift);
+    }
+
+    /// What waits now: emptied spans and the bytes partition's free
+    /// committed runs.
+    inline fn emptyWaiting(p: *const Partition) usize {
+        return p.empty_dirty + p.bytes_free_committed_bytes;
+    }
+
+    /// The ring of `p`'s emptied spans, made at its first use (a run of pool
+    /// chunks, every entry `no_span`); null when the pool has no room - the
+    /// budget is then kept by decommitting the span that emptied.
+    fn emptyRing(self: *Engine, p: *Partition) ?[*]u32 {
+        if (p.empty_ring == no_chunk) {
+            p.empty_ring = self.poolAlloc(p, empty_ring_len * @sizeOf(u32)) catch return null;
+            const ring: [*]u32 = @ptrFromInt(self.heap.window_base + self.meta_pool_base + @as(usize, p.empty_ring) * @sizeOf(Chunk));
+            @memset(ring[0..empty_ring_len], no_span);
+            return ring;
+        }
+        return @ptrFromInt(self.heap.window_base + self.meta_pool_base + @as(usize, p.empty_ring) * @sizeOf(Chunk));
+    }
+
+    /// Span `index` of `p` has emptied (its last block went back): it waits,
+    /// committed, counted in the partition's empty dirty bytes and named in
+    /// its ring as the newest. The ring's oldest entry, overwritten, goes
+    /// back to the OS; and past the budget the oldest go back until what
+    /// waits is half the budget (PartitionAlloc's RegisterEmpty and
+    /// ShrinkEmptySlotSpansRing, partition_page.cc / partition_root.cc @
+    /// Chromium 461c62b66d7c, reproduced). Never this span first: a free
+    /// followed by an allocation of its class finds it committed.
+    fn emptied(self: *Engine, p: *Partition, index: u32) void {
+        const e = self.entry(index);
+        std.debug.assert(e.used == 0 and e.state == .active and e.flags & (SpanEntry.flag_empty_dirty | SpanEntry.flag_in_ring) == 0);
+        p.empty_dirty += @as(usize, e.run) * span_bytes;
+        e.flags |= SpanEntry.flag_empty_dirty;
+        const ring = self.emptyRing(p) orelse {
+            if (emptyWaiting(p) > self.emptyBudget(p)) self.releaseSpan(p, &self.buckets(p.id)[e.bucket], index, false);
+            return;
+        };
+        const at = p.empty_ring_next;
+        const oldest = ring[at];
+        if (oldest != no_span) self.decommitEmpty(p, oldest);
+        ring[at] = index;
+        e.flags |= SpanEntry.flag_in_ring;
+        e.hint = at;
+        p.empty_ring_next = @intCast((@as(usize, at) + 1) % empty_ring_len);
+        const budget = self.emptyBudget(p);
+        if (emptyWaiting(p) > budget) self.shrinkEmpty(p, @min(emptyWaiting(p) / 2, budget));
+    }
+
+    /// The span at `e` stops waiting - a block is issued from it again, or
+    /// it is decommitted: out of the empty dirty bytes and out of the ring,
+    /// its hint the lowest slot again.
+    fn leftEmpty(self: *Engine, p: *Partition, e: *SpanEntry) void {
+        if (e.flags & SpanEntry.flag_empty_dirty != 0) {
+            p.empty_dirty -= @as(usize, e.run) * span_bytes;
+            e.flags &= ~SpanEntry.flag_empty_dirty;
+        }
+        if (e.flags & SpanEntry.flag_in_ring != 0) {
+            const ring = self.emptyRing(p).?;
+            std.debug.assert(ring[e.hint] != no_span);
+            ring[e.hint] = no_span;
+            e.flags &= ~SpanEntry.flag_in_ring;
+            e.hint = 0;
+        }
+    }
+
+    /// Decommit span `index` if it still waits empty.
+    fn decommitEmpty(self: *Engine, p: *Partition, index: u32) void {
+        const e = self.entry(index);
+        if (e.state != .active or e.used != 0) return;
+        self.releaseSpan(p, &self.buckets(p.id)[e.bucket], index, false);
+    }
+
+    /// Decommit what waits, the oldest first, until it is at most `target`:
+    /// the ring's spans from its oldest entry on, then (the bytes partition)
+    /// its free committed runs, oldest first.
+    fn shrinkEmpty(self: *Engine, p: *Partition, target: usize) void {
+        if (self.emptyRing(p)) |ring| {
+            var at: usize = p.empty_ring_next;
+            var seen: usize = 0;
+            while (emptyWaiting(p) > target and p.empty_dirty > 0 and seen < empty_ring_len) : (seen += 1) {
+                const index = ring[at];
+                if (index != no_span) self.decommitEmpty(p, index);
+                at = (at + 1) % empty_ring_len;
+            }
+        }
+        if (p.id == .bytes) {
+            if (emptyWaiting(p) > target and p.bytes_free_committed_bytes > 0) {
+                self.evictBytesFreeRuns(p, p.bytes_free_committed_bytes -| (emptyWaiting(p) - target));
+            }
         }
     }
 
@@ -3292,6 +3339,7 @@ pub const Engine = struct {
         } else {
             self.heap.decommit(index * span_bytes, bytes) catch return;
         }
+        self.leftEmpty(p, e);
         e.state = if (retire) .retired else .decommitted;
         self.setTier(p, b, e, .room, false);
         self.setTier(p, b, e, .empty, false);
@@ -3363,14 +3411,13 @@ pub const Engine = struct {
     /// The dirty bytes `pid`'s emptied spans may hold while they wait for an
     /// idle turn (a test's question; lane hardfix3 D1).
     pub fn emptySpanBudget(self: *Engine, pid: PartitionId) usize {
-        return self.partition(pid).empty_class_budget * span_bytes;
+        return self.emptyBudget(self.partition(pid));
     }
 
     /// The dirty bytes of `pid`'s emptied spans and freed runs that wait for
     /// an idle turn now (a test's question; lane hardfix3 D1, D2).
     pub fn emptySpanDirtyBytes(self: *Engine, pid: PartitionId) usize {
-        const p = self.partition(pid);
-        return p.stats.spans_empty * span_bytes;
+        return emptyWaiting(self.partition(pid));
     }
 
     /// Whether the quarantine holds `ptr` now (a test's question).
@@ -3568,17 +3615,16 @@ pub const Engine = struct {
         var result: DecommitResult = .{};
         // A span only an agent's cache keeps open would stay committed: this
         // thread's agents give their blocks back first, aged from the idle
-        // window already waited (`general_decommit_age_ms`) so idle-flushed
-        // spans decommit on this pass instead of waiting another cycle (M7-3).
-        const gen_age = @min(min_age_ms, general_decommit_age_ms);
-        self.flushCachesOfThisThread(now_ms -% gen_age);
+        // window already waited (`min_age_ms`) so idle-flushed spans
+        // decommit on this pass instead of waiting another cycle (M7-3).
+        self.flushCachesOfThisThread(now_ms -% min_age_ms);
         const on_owner = if (self.node.owner) |owner| owner == platform.currentThreadToken() else true;
         if (on_owner) {
             self.drainMagazines(&self.node);
             self.decommitIn(&self.node, now_ms, min_age_ms, budget, &result);
             self.decommitBitmapPages(&self.node);
             self.drainMagazines(&self.satellite);
-            self.decommitIn(&self.satellite, now_ms, gen_age, budget, &result);
+            self.decommitIn(&self.satellite, now_ms, min_age_ms, budget, &result);
             self.decommitBitmapPages(&self.satellite);
         }
         {
@@ -3593,7 +3639,7 @@ pub const Engine = struct {
             defer std.Io.Threaded.mutexUnlock(&self.bytes.mutex);
             self.drainMagazines(&self.bytes);
             self.decommitIn(&self.bytes, now_ms, min_age_ms, budget, &result);
-            self.decommitBytesRunsAged(&self.bytes, now_ms, gen_age, budget, &result);
+            self.decommitBytesRunsAged(&self.bytes, now_ms, min_age_ms, budget, &result);
             self.decommitBitmapPages(&self.bytes);
         }
         return result;
@@ -3601,9 +3647,8 @@ pub const Engine = struct {
 
     fn decommitIn(self: *Engine, p: *Partition, now_ms: u32, min_age_ms: u32, budget: usize, result: *DecommitResult) void {
         if (p.stats.spans_empty == 0) return;
-        var reset_budget = false;
         for (self.buckets(p.id)) |*b| {
-            const age_limit: u32 = if (usesAdaptiveRetention(p.id, b)) @min(min_age_ms, general_decommit_age_ms) else min_age_ms;
+            const age_limit = min_age_ms;
             var id = b.hints[@backingInt(Tier.empty)];
             while (id != no_chunk) : (id = self.chunk(p, id).next) {
                 const c = self.chunk(p, id);
@@ -3623,15 +3668,8 @@ pub const Engine = struct {
                     }
                     self.releaseSpan(p, b, index, false);
                     result.decommitted += 1;
-                    if (usesAdaptiveRetention(p.id, b) and b.kind == .class) {
-                        b.empty_cap = if (b.block_bytes <= cache_max_bytes) empty_class_small_default else empty_class_large_default;
-                        reset_budget = true;
-                    }
                 }
             }
-        }
-        if (reset_budget and p.empty_class_spans <= empty_class_budget_default) {
-            p.empty_class_budget = empty_class_budget_default;
         }
     }
 
