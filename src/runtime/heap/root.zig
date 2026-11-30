@@ -3922,7 +3922,9 @@ pub const Engine = struct {
     }
 
     /// Memory pressure (design 5.4): purge the quarantine and decommit every
-    /// empty span. From the window agent's thread.
+    /// empty span. From the window agent's thread - for a critical event,
+    /// in the task after the one that collected, so the spans that
+    /// collection emptied are among them (src/browser/platform_events.zig).
     pub fn relievePressure(self: *Engine) usize {
         self.purge();
         var total: usize = 0;

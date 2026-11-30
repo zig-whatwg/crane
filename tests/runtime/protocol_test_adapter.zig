@@ -438,6 +438,10 @@ pub fn sameValue(_: Context, a: JSValue, b: JSValue) bool {
         .instance => |x| b == .instance and x == b.instance,
     };
 }
+/// engine.identityHash (lane rejprom1): NotSupported, as engine.WeakHold.
+pub fn identityHash(_: Context, _: JSValue) Error!u32 {
+    return error.NotSupported;
+}
 /// ECMAScript ToBoolean over the IDL arms. Only an engine makes a handle,
 /// and this adapter has none: a handle is an object.
 pub fn toBoolean(_: Context, value: JSValue) bool {
@@ -760,6 +764,23 @@ pub fn tracedHoldIsEmpty(_: engine.TracedHold) bool {
 pub fn releaseTracedHold(_: engine.TracedHold) void {}
 /// No collector tracing (the holds are strong): nothing to trace.
 pub fn traceHeld(_: *Tracer, _: engine.TracedHold) void {}
+
+/// engine.WeakHold (lane rejprom1): NotSupported. The test adapter holds no value
+/// weakly here; the one host that does (html.rejected_promises) runs only on
+/// an engine with `promise_rejection_tracking`, which this one does not have.
+pub fn keepValueWeak(_: Context, _: JSValue) Error!engine.WeakHold {
+    return error.NotSupported;
+}
+pub fn weakHoldValue(_: Context, _: engine.WeakHold) Error!?Owned {
+    return error.NotSupported;
+}
+pub fn weakHoldIs(_: Context, _: engine.WeakHold, _: JSValue) bool {
+    return false;
+}
+pub fn weakHoldIsEmpty(_: engine.WeakHold) bool {
+    return true;
+}
+pub fn releaseWeakHold(_: engine.WeakHold) void {}
 pub fn traceWrapperOf(_: *Tracer, _: *Instance) void {}
 pub fn traceVisitOnce(_: *Tracer, _: *const anyopaque) bool {
     return true;

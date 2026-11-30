@@ -1134,7 +1134,7 @@ fn isCache(cache: *const WrapperCache, other: ?*const WrapperCache) bool {
 /// (protocol_realms.tracedEdgeHolderOfWindow), which outlives every world
 /// realm of it. None while its agent has made no world realm.
 fn eachOtherWrapper(owner: *engine.Instance, except: ?*const WrapperCache, context: anytype, comptime visit: fn (@TypeOf(context), *ffi.Object) bool) void {
-    if (std.mem.eql(u8, owner.vtable.name, "Window")) return;
+    if (isOwnWindow(owner)) return;
     const worlds = worldsOfRealm(owner.ctx) orelse return;
     if (!worlds.active) return;
     const main = mainRealmOf(owner.ctx);
@@ -1199,11 +1199,11 @@ fn forEachOtherWorldCache(instance: *engine.Instance, except: *const WrapperCach
     }
 }
 
-/// Whether `instance` is the Window of the Window realm it belongs to
-/// (protocol_realms.windowRealmFacts).
+/// Whether `instance` is the Window of the Window realm it belongs to - the
+/// realm's answer from its global's binding on, never the type's name
+/// (protocol_realms.isRealmWindow; lane smallrt1).
 fn isOwnWindow(instance: *engine.Instance) bool {
-    const facts = @import("protocol_realms.zig").windowRealmFacts(instance.ctx) orelse return false;
-    return facts.window == instance;
+    return @import("protocol_realms.zig").isRealmWindow(instance);
 }
 
 /// engine.keepPlatformObjectAlive, the other worlds' half: hold every wrapper

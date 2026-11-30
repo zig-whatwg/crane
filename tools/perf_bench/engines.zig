@@ -7,7 +7,10 @@
 //!   crane       the console, `repl <url>`: Crane's headless browser
 //!               (docs/console.md), its stdin a pipe held open so the page
 //!               stays live until the runner closes it; crane_fast is the
-//!               same console from the ReleaseFast release build;
+//!               same console from the ReleaseFast release build. In the
+//!               pressure pass of a lane's cost pair (`--pressure`) it runs
+//!               in its remote-debugging mode instead (`LaunchOptions.
+//!               remote_debugging`: [ruling perf-2], [ruling mempress1-3]);
 //!   chrome      `--headless=new <url>` with a fresh --user-data-dir;
 //!   firefox     `--headless --profile <dir> <url>`, the profile's user.js
 //!               turning off first-run pages, telemetry and updates;
@@ -355,6 +358,18 @@ pub const LaunchOptions = struct {
     /// true), and Firefox, Safari and Lightpanda have no switch that gives a
     /// page either.
     collect: bool = false,
+    /// The pressure pass of a lane's cost pair (`perf_bench run --pressure`;
+    /// [ruling perf-2] and [ruling mempress1-3], 2026-11-30): a Crane console runs in its
+    /// remote-debugging mode, `--remote-debugging-port=<port>` beside the
+    /// page's URL - the headless browser a CDP client drives - so that after
+    /// each workload's collection the runner can send it the critical
+    /// memory-pressure notice over CDP (Memory.simulatePressureNotification,
+    /// runner.zig `PressureLink`). The page is still the one on the command
+    /// line (the console opens its first window on it: tools/browser_cli.zig
+    /// openFirstWindow), and the mode reads no input, so there is no stdin to
+    /// hold: the runner ends it as it ends a browser, SIGTERM to its group.
+    /// Crane's engines only; no other engine's launch changes.
+    remote_debugging: bool = false,
 };
 
 /// Chrome's switches for a retained page: `gc()` on the global
@@ -379,7 +394,11 @@ pub fn launchWith(arena: Allocator, pin: Pin, url: []const u8, profile: []const 
                 try argv.append(arena, f);
                 try flags.append(arena, f);
             }
-            return .{ .argv = argv.items, .flags = flags.items, .drive = .argv, .stdin_pipe = true, .cwd = std.fs.path.dirname(pin.binary) };
+            if (options.remote_debugging) {
+                try argv.append(arena, try std.fmt.allocPrint(arena, "--remote-debugging-port={d}", .{port}));
+                try flags.append(arena, "--remote-debugging-port=<port>");
+            }
+            return .{ .argv = argv.items, .flags = flags.items, .drive = .argv, .stdin_pipe = !options.remote_debugging, .cwd = std.fs.path.dirname(pin.binary) };
         },
         .chrome => {
             try argv.append(arena, pin.binary);
@@ -603,6 +622,43 @@ test "a retained page: Chrome's page may ask for a collection and read its JS he
     }) |pin| {
         const x = try launch(a, pin, url, "/p/2", 9333);
         const y = try launchWith(a, pin, url, "/p/2", 9333, .{ .collect = true });
+        try expectStrings(x.argv, y.argv);
+        try expectStrings(x.flags, y.flags);
+    }
+}
+
+test "a Crane console in a collected pass: its remote-debugging mode on the port given, no stdin to hold, every other engine as it was" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sha = "abababababababababababababababababababababababababababababababab";
+    const url = "http://127.0.0.1:8000/workloads/timers.html?perf=t&collect=1";
+    inline for (.{ Name.crane, Name.crane_base, Name.crane_fast, Name.crane_control }) |name| {
+        const pin: Pin = .{ .name = name, .version = "v", .build = "b", .binary = "/bins/tip/repl", .sha256 = sha, .commit = "c", .optimize = "o", .v8 = "v8" };
+        const l = try launchWith(a, pin, url, "/p", 9333, .{ .collect = true, .remote_debugging = true });
+        // The page on the command line, as always, and the debugging port:
+        // Puppeteer's launch of a headless browser (tools/repl.zig serveDevtools).
+        try expectStrings(&.{ "/bins/tip/repl", url, "--proxy=direct", "--timeout=900000", "--remote-debugging-port=9333" }, l.argv);
+        // The journal records the mode, not the port of one launch.
+        try expectStrings(&.{ "--proxy=direct", "--timeout=900000", "--remote-debugging-port=<port>" }, l.flags);
+        // That mode reads no input: nothing to hold open, and the runner ends
+        // it with SIGTERM to its group.
+        try testing.expect(!l.stdin_pipe);
+        try testing.expectEqual(Drive.argv, l.drive);
+        try testing.expectEqualStrings("/bins/tip", l.cwd.?);
+        // Without it, the console as it always was.
+        const plain = try launchWith(a, pin, url, "/p", 0, .{ .collect = true });
+        try expectStrings(&.{ "/bins/tip/repl", url, "--proxy=direct", "--timeout=900000" }, plain.argv);
+        try testing.expect(plain.stdin_pipe);
+    }
+    // No other engine has the mode in this runner: their launch is the same.
+    inline for (.{
+        Pin{ .name = .chrome, .version = "157", .build = "b", .binary = "/c/chrome", .sha256 = sha },
+        Pin{ .name = .firefox, .version = "159", .build = "b", .binary = "/f/firefox", .sha256 = sha },
+        Pin{ .name = .lightpanda, .version = "n", .build = "b", .binary = "/l/lightpanda", .sha256 = sha },
+    }) |pin| {
+        const x = try launchWith(a, pin, url, "/p/2", 9333, .{ .collect = true });
+        const y = try launchWith(a, pin, url, "/p/2", 9333, .{ .collect = true, .remote_debugging = true });
         try expectStrings(x.argv, y.argv);
         try expectStrings(x.flags, y.flags);
     }

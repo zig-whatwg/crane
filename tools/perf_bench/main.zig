@@ -5,36 +5,44 @@
 //!                  --round=<n> --runs=<n> --pin=<file> [--pin=<file> ...]
 //!                  [--profiles=<dir>] [--stop-file=<f>] [--only=<text>]
 //!                  [--iterations=<n>] [--warmup=<n>] [--settle-ms=<n>] [--port=<n>]
-//!                  [--collected] [--max-timeouts=<n>] [--same-commit]
+//!                  [--collected | --pressure] [--max-timeouts=<n>] [--same-commit]
 //!       every engine pinned on every page of the suite, <runs> times, in
 //!       alternating order; the journal is <out>/journal.jsonl. --collected
 //!       (a memory-only pass of a lane's cost pair, never a round): each
 //!       timed workload's footprint is read once more after a full
-//!       collection the page asks for. The run stops when <n> launches of
+//!       collection the page asks for. --pressure (the pressure pass,
+//!       [ruling mempress1-3]): a collected pass whose Crane consoles run in
+//!       their remote-debugging mode and get the critical memory-pressure
+//!       notice over CDP after each collection; only its collected figure is
+//!       read. The run stops when <n> launches of
 //!       one engine in a row (default 3; 0: never) ended in a timeout or a
 //!       crash. Exit 0: every launch made; 3: a STOP file ended it; 4: the
 //!       guard did (its STOPPED line says which engine and why).
 //!       --same-commit (and `check`'s): a Crane base of the tip's own commit,
 //!       a base-vs-base pair (engines.zig checkPinSet)
-//!   perf_bench cost --default=<dir> [--memory=<dir>] [--bar=<ratio>]
+//!   perf_bench cost [--default=<dir>] [--memory=<dir>] [--pressure=<dir>] [--bar=<ratio>]
 //!       a lane's cost pair (crane against crane_base) read against the 3%
 //!       bar: time, CPU and instructions from the default pass's journals,
 //!       memory judged on the memory pass alone (the default pass's memory
 //!       is printed for information); a steady or peak figure above the bar
 //!       is cleared by common levels within the bar or by the collected figure
-//!       (AGENTS.md's rule; cost.zig; docs/performance.md, "A lane's cost
-//!       pair"). Exit 1 when a row is over the bar and not cleared
+//!       - the pressure pass's where one is given (AGENTS.md's rule; cost.zig;
+//!       docs/performance.md, "A lane's cost pair"). With --memory and no
+//!       --default, memory alone is judged. Exit 1 when a row is over the bar
+//!       and not cleared
 //!   perf_bench window --tip=<console dir> --tip-commit=<sha>
 //!                  (--base=<console dir> --base-commit=<sha> | --alone)
 //!                  --out=<dir> [--out-exists=refuse|move-aside]
 //!                  [--tree-head=<file> [--tree-differs=<reason>]]
-//!                  [--steps=D,M,C] [--runs=7] [--memory-runs=9] [--round=10]
+//!                  [--steps=D,M,C (or with P)] [--runs=7] [--memory-runs=9] [--round=10]
 //!                  [--suite=...] [--root=...] [--only=<text>] [--stop-file=<f> ...]
 //!                  [--load-max=3] [--quiet-wait-s=3600] [--max-timeouts=3]
 //!                  [--check-timeout-s=60] [--any-host] [--same-commit] [--dry-run]
 //!       a lane's cost window, whole: the consoles and the mirror checked,
-//!       perf_bench check, the default pass, the memory pass and the cost
-//!       verdict, each pass's records counted first (window.zig). Exit 0
+//!       perf_bench check, the default pass, the memory pass, the pressure
+//!       pass where the verdict needs one (on demand, or every page with
+//!       --steps naming P) and the cost verdict, each pass's records counted
+//!       first (window.zig). Exit 0
 //!       within the bar, 1 over it, 2 an input check, 3 STOP, 4 a pass
 //!       incomplete (no verdict), 5 the host never went quiet
 //!   perf_bench check --suite=... --root=... --pin=<file> ...
@@ -175,7 +183,8 @@ pub fn main(init: std.process.Init) !void {
             .warmup = args.int(u32, "warmup", 3),
             .settle_ms = args.int(u32, "settle-ms", 500),
             .port = args.int(u16, "port", 0),
-            .collected = args.get("collected") != null,
+            .collected = args.get("collected") != null or args.get("pressure") != null,
+            .pressure = args.get("pressure") != null,
             .max_failed_in_a_row = args.int(u32, "max-timeouts", 3),
         });
         const outcome = try r.run();
@@ -189,7 +198,7 @@ pub fn main(init: std.process.Init) !void {
             std.process.exit(outcome.exitCode());
         }
     } else if (std.mem.eql(u8, cmd, "window")) {
-        const steps = window.parseSteps(arena, args.get("steps") orelse "D,M,C") catch |err| fail("--steps: {t} (D, M and C, comma-separated)", .{err});
+        const steps = window.parseSteps(arena, args.get("steps") orelse "D,M,C") catch |err| fail("--steps: {t} (D, M, P and C, comma-separated)", .{err});
         const out_exists = args.get("out-exists") orelse "refuse";
         const move_aside = if (std.mem.eql(u8, out_exists, "move-aside")) true else if (std.mem.eql(u8, out_exists, "refuse")) false else fail("--out-exists={s}: refuse or move-aside", .{out_exists});
         const alone = args.get("alone") != null;
@@ -652,14 +661,30 @@ fn costPass(arena: Allocator, io: Io, dir: []const u8) !cost.Pass {
 }
 
 fn writeCost(arena: Allocator, io: Io, args: *const Args) !void {
-    const default_dir = args.need("default");
+    // --memory alone (a window run with --steps=M,C): the memory pass is
+    // judged by the rule, and time and instructions are not (cost.Options
+    // `memory_only`; main, 2026-11-30).
+    const memory_only = args.get("default") == null;
+    if (memory_only and args.get("memory") == null) fail("cost needs --default=<dir>, --memory=<dir>, or both", .{});
+    const default_dir = args.get("default") orelse args.need("memory");
     const default = try costPass(arena, io, default_dir);
     var memory: ?cost.Pass = null;
     if (args.get("memory")) |dir| memory = try costPass(arena, io, dir);
+    // --pressure: the pressure pass, whose collected figure rule (b) reads
+    // ([ruling mempress1-3]).
+    var pressure: ?cost.Pass = null;
+    if (args.get("pressure")) |dir| pressure = try costPass(arena, io, dir);
     const bar = if (args.get("bar")) |text| std.fmt.parseFloat(f64, text) catch fail("--bar={s} is not a ratio", .{text}) else cost.default_bar;
     if (!(bar > 1)) fail("--bar={d} is not above 1: the bar is the tip's figure over the base's", .{bar});
     var out: Io.Writer.Allocating = .init(arena);
-    const summary = try cost.write(&out.writer, arena, &default, if (memory) |*p| p else null, .{ .bar = bar, .default_name = default_dir, .memory_name = args.get("memory") orelse "" });
+    const summary = try cost.write(&out.writer, arena, &default, if (memory) |*p| p else null, .{
+        .bar = bar,
+        .default_name = default_dir,
+        .memory_name = args.get("memory") orelse "",
+        .memory_only = memory_only,
+        .pressure = if (pressure) |*p| p else null,
+        .pressure_name = args.get("pressure") orelse "",
+    });
     // The table is the command's result: on stdout, appended (a streaming
     // write: stdout may be a log other processes write to).
     var buf: [4096]u8 = undefined;

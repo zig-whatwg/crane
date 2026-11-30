@@ -3,7 +3,7 @@
 /performance/'s card without its numbers: base.png (1200x630), drawn once in the WPT site's faces.
 The numbers are composited onto it by tools/perf_bench/card.zig from the WPT site's own digit atlas
 (tools/wpt_site/card/atlas.png). The positions below are card.zig's constants (column_right,
-time_baseline, memory_baseline, round_x, round_baseline): change both together.
+time_baseline, memory_baseline, round_x, round_baseline, common_right, common_baseline): change both together.
 How it was made, and how to remake it: README.md beside this file.
 -->
 <html lang="en">
@@ -62,6 +62,10 @@ document.fonts.load('600 40px "Source Serif 4"').then(() => document.fonts.load(
   text(s, SINCE_MEMORY_RIGHT - 70, ROUND_BASELINE, "memory", "sans", 24, 500, "#5a5e63", { "text-anchor": "end" });
   for (const right of [SINCE_TIME_RIGHT, SINCE_MEMORY_RIGHT]) text(s, right + 4, ROUND_BASELINE, "%", "serif", 40, 400, "#5a5e63");
   text(s, 80, 236, "CRANE’S TIME AND MEMORY AS A PERCENTAGE OF EACH BROWSER’S", "sans", 21, 600, "#5a5e63", { "letter-spacing": "1.7" });
+  // The common-set line (card.zig common_right = 440, common_baseline = 280, common_box 80,246..1120,296): the count is
+  // composited in the small cut, right-aligned at 440; a card with no set blanks the box.
+  text(s, 80, 280, "Geometric means over the", "sans", 22, 500, "#5a5e63");
+  text(s, 452, 280, "workloads every browser ran", "sans", 22, 500, "#5a5e63");
   const rule = (y) => { const l = document.createElementNS(NS, "rect"); l.setAttribute("x", 80); l.setAttribute("y", y); l.setAttribute("width", 1040); l.setAttribute("height", 1); l.setAttribute("fill", "#d9dce0"); s.append(l); };
   ["Chrome", "Firefox", "Safari", "Lightpanda", "Ladybird"].forEach((l, i) => text(s, COLUMN_RIGHT[i] + 34, 316, l, "sans", 22, 600, "#202124", { "text-anchor": "end" }));
   rule(336);
@@ -70,7 +74,7 @@ document.fonts.load('600 40px "Source Serif 4"').then(() => document.fonts.load(
   for (const right of COLUMN_RIGHT) for (const y of [TIME_BASELINE, MEMORY_BASELINE]) text(s, right + 4, y, "%", "serif", 40, 400, "#5a5e63");
   rule(548);
   text(s, 80, 590, "zig-whatwg.github.io/crane/performance", "sans", 21, 500, "#202124");
-  text(s, 1120, 590, "Lower is better; geometric means over the workloads both ran", "sans", 19, 400, "#5a5e63", { "text-anchor": "end" });
+  text(s, 1120, 590, "Lower is better", "sans", 19, 400, "#5a5e63", { "text-anchor": "end" });
   document.title = "ready";
 });
 </script>

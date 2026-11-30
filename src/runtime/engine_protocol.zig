@@ -646,7 +646,10 @@ pub const HostHooks = struct {
     /// `request` until `finishDynamicImport`.
     loadImportedModule: ?*const fn (host: ?*anyopaque, realm: Context, referrer: ImportReferrer, specifier: []const u8, type_attribute: ?[]const u8, request: *ImportRequest) void = null,
     /// HostGetImportMetaProperties [module_scripts]: `import.meta.url` of the
-    /// module the host defined as `module_host_defined`.
+    /// module the host defined as `module_host_defined`. "" when the host no
+    /// longer has that script (its document's module map let it go): the
+    /// engine then answers the URL ParseModule was given - the script's base
+    /// URL - which its record keeps while its module lives.
     importMetaUrl: ?*const fn (host: ?*anyopaque, module_host_defined: *anyopaque) []const u8 = null,
     /// HTML HostGetImportMetaProperties(moduleRecord) steps 4-6
     /// [module_scripts]: import.meta.resolve. The engine makes the builtin
@@ -2817,6 +2820,75 @@ pub inline fn forgetUnwrappedTracedOwner(owner: *Instance) void {
     impl.forgetUnwrappedTracedOwner(owner);
 }
 
+/// An owner's WEAK hold of a JavaScript value (lane rejprom1, ruling
+/// rejprom1-1): it never keeps the value alive - HTML's "outstanding
+/// rejected promises weak set" (8.1.4.7), which "must not create strong
+/// references to any of its members". The collector takes the value when
+/// nothing else reaches it, and the hold reads empty from then on; nothing
+/// runs when it does - the owner reads emptiness when it needs it. A value
+/// the collector never takes (.undefined, .null, a boolean, a number) is kept
+/// by value and never reads empty. Blink: RejectedPromises::Message's promise
+/// and exception handles made weak (MakePromiseWeak, rejected_promises.cc);
+/// WebKit: JSC::Weak, in a JSC::WeakGCMap (RejectedPromiseTracker.h).
+///
+/// OWNED: `release` exactly once, on the agent's thread while the agent
+/// lives, never inside a collection. Read with `weakHoldValue` (a STRONG
+/// Owned of the value, or null once it was collected) and `weakHoldIs`
+/// (identity, made without a strong handle). V8: a heap cell holding a
+/// v8::Global made weak with no callback - a phantom handle, which V8 resets
+/// in the collection that finds its value dead - counted on its agent's
+/// record. JavaScriptCore: a JSManagedValue with no owner (the public
+/// Objective-C API: weak, nil once collected). The JavaScriptCore, QuickJS
+/// and test adapters answer NotSupported today: the one host that holds
+/// values weakly (html.rejected_promises) runs only on an engine with
+/// `promise_rejection_tracking`, which none of them has.
+pub const WeakHold = union(enum) {
+    /// A value the collector never takes, kept by value.
+    inline_value: JSValue,
+    /// The engine's weak handle.
+    weak: *anyopaque,
+
+    /// Whether the collector took the value.
+    pub fn isEmpty(self: WeakHold) bool {
+        return weakHoldIsEmpty(self);
+    }
+
+    /// End the hold.
+    pub fn release(self: WeakHold) void {
+        releaseWeakHold(self);
+    }
+};
+
+/// Keep `value` as a `WeakHold`. A platform object is held as its wrapper in
+/// its relevant realm, and reads empty once that wrapper is collected.
+/// error.TypeError for a host string (`.string`): it has no engine identity
+/// to hold weakly. OWNED.
+pub inline fn keepValueWeak(realm: Context, value: JSValue) Error!WeakHold {
+    return impl.keepValueWeak(realm, value);
+}
+
+/// The value `hold` keeps, as a STRONG hold the caller releases - null once
+/// the collector took it. OWNED.
+pub inline fn weakHoldValue(realm: Context, hold: WeakHold) Error!?Owned {
+    return impl.weakHoldValue(realm, hold);
+}
+
+/// SameValue(the value `hold` keeps, `value`): false once the collector took
+/// it. Makes no strong hold of the held value.
+pub inline fn weakHoldIs(realm: Context, hold: WeakHold, value: JSValue) bool {
+    return impl.weakHoldIs(realm, hold, value);
+}
+
+/// Whether the collector took the value `hold` kept.
+pub inline fn weakHoldIsEmpty(hold: WeakHold) bool {
+    return impl.weakHoldIsEmpty(hold);
+}
+
+/// End `hold` (OWNED: exactly once; see `WeakHold`).
+pub inline fn releaseWeakHold(hold: WeakHold) void {
+    impl.releaseWeakHold(hold);
+}
+
 // ============================================================================
 // 4.5 ECMAScript values
 // ============================================================================
@@ -2891,6 +2963,19 @@ pub inline fn createDate(realm: Context, time_value: f64) Error!Owned {
 /// SameValue(x, y).
 pub inline fn sameValue(realm: Context, a: JSValue, b: JSValue) bool {
     return impl.sameValue(realm, a, b);
+}
+
+/// An object's identity hash: the same for the object's whole life, whether
+/// or not a collection moves it, so that a host table keyed by an object's
+/// identity finds it in one probe - what the engines key their own Map and
+/// WeakMap by (V8: Object::GetIdentityHash; JavaScriptCore and QuickJS: their
+/// non-moving cell's address). Two objects may share a hash: a table confirms
+/// with `sameValue` or `weakHoldIs`. error.TypeError for a value that is not
+/// an object. Lane rejprom1 (ruling rejprom1-2): the outstanding rejected
+/// promises weak set, keyed by promise as WebKit's JSC::WeakGCMap and Gecko's
+/// promise-ID table are.
+pub inline fn identityHash(realm: Context, value: JSValue) Error!u32 {
+    return impl.identityHash(realm, value);
 }
 
 /// ECMAScript ToBoolean(`value`) (7.1.2): false for undefined, null, false,
