@@ -271,7 +271,7 @@ pub fn browserPath(arena: Allocator, io: Io, port: u16) ![]const u8 {
     if (!std.mem.startsWith(u8, head, "HTTP/1.1 200")) return error.BadVersionResponse;
     // The body: Content-Length bytes, or to the end of the connection.
     const length: ?usize = blk: {
-        const at = std.ascii.indexOfIgnoreCase(head, "\r\ncontent-length:") orelse break :blk null;
+        const at = std.ascii.findIgnoreCase(head, "\r\ncontent-length:") orelse break :blk null;
         const value_start = at + "\r\ncontent-length:".len;
         const value_end = std.mem.indexOfPos(u8, head, value_start, "\r\n") orelse break :blk null;
         break :blk std.fmt.parseInt(usize, std.mem.trim(u8, head[value_start..value_end], " \t"), 10) catch null;
