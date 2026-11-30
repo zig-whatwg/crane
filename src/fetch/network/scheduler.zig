@@ -1062,11 +1062,15 @@ pub const NetworkThread = struct {
                 }
             }
             if (!over and ex.head_published and t.bodyReceived().len > 0) {
+                // Read under the lock: the agent clears it when it takes the
+                // body.
+                var full = false;
                 lock(&ex.mutex);
                 const appended = if (ex.cancelled) true else if (ex.body.appendSlice(ex.allocator, t.bodyReceived())) true else |_| false;
                 if (appended) {
                     ex.encoded = t.encodedBodyBytes();
                     if (ex.body.items.len >= max_buffered) ex.buffer_full = true;
+                    full = ex.buffer_full;
                 } else if (!ex.cancelled) {
                     ex.end = .{ .result = .{ .stream = NetworkError.OutOfMemory }, .at_ns = nowNs() };
                     over = true;
@@ -1075,7 +1079,7 @@ pub const NetworkThread = struct {
                 t.consumeBody();
                 news = true;
                 // Past the bound: stop reading now, before the next perform.
-                if (ex.buffer_full and ex.receiving and ex.in_multi) {
+                if (full and ex.receiving and ex.in_multi) {
                     kit_curl.multi.setReceiving(t.handle, false);
                     ex.receiving = false;
                 }
