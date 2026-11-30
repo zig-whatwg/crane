@@ -695,6 +695,11 @@ LOSS_KEYS = {
     'fixed': {'commit', 'test', 'repro'},
     'timing-bound': {'tick_us', 'gap_us', 'pass_rate', 'condition', 'measured_at', 'paths'},
 }
+# A timing-bound entry's resolved state (lane gatefix2, [ruling gatefix2-4]): the three
+# together or none. A fix that takes the sub-tick gap out of the result (resolved_by, merged)
+# ends what the entry explains: like a `fixed` entry, it explains a loss only in a generation
+# whose head does not contain the fix.
+RESOLVED_KEYS = {'resolved', 'resolved_by', 'resolved_evidence'}
 
 
 # The `fixed` kind (lane flaky5, 2026-11-05): under the one-flake rule a repeat flake
@@ -793,9 +798,15 @@ def render_timing_bound(dispositions, repo=None, head='HEAD'):
         return ''
     items = []
     for (path, _), e in entries:
-        stale = timing_bound_stale(e, repo=repo, head=head)
-        mark = (f' <b>STALE</b> <span class="dim">(changed since: {html.escape(", ".join(stale))})</span>'
-                if stale else '')
+        if 'resolved_by' in e:
+            # Resolved by a fix: the gap no longer decides the result, so the code it ran
+            # through moving says nothing - RESOLVED, never STALE.
+            mark = (f' <b>RESOLVED</b> <span class="dim">({html.escape(e["resolved"])} by '
+                    f'<code>{html.escape(e["resolved_by"])}</code>: {html.escape(e["resolved_evidence"])})</span>')
+        else:
+            stale = timing_bound_stale(e, repo=repo, head=head)
+            mark = (f' <b>STALE</b> <span class="dim">(changed since: {html.escape(", ".join(stale))})</span>'
+                    if stale else '')
         items.append(
             f'<li><code>{html.escape(path)}</code> <span class="dim">since generation {e["generation"]}</span>{mark}'
             f'<div>{html.escape(e["why"])}</div><ul class="samples">'
@@ -865,7 +876,7 @@ def parse_loss_dispositions(text, worklist, repo=None):
     out, cur = {}, None
     first_flake = {}
     common = {'generation', 'kind', 'why'}
-    allowed = common.union(*LOSS_KEYS.values())
+    allowed = common.union(*LOSS_KEYS.values(), RESOLVED_KEYS)
     in_worklist = set(worklist)
 
     def finish(entry):
@@ -889,7 +900,8 @@ def parse_loss_dispositions(text, worklist, repo=None):
         required = common | LOSS_KEYS[kind]
         for key in sorted(required - values.keys()):
             error(f'missing "{key}" for {kind}')
-        for key in sorted(values.keys() - required):
+        optional = RESOLVED_KEYS if kind == 'timing-bound' else set()
+        for key in sorted(values.keys() - required - optional):
             error(f'key "{key}" is not evidence for {kind}')
         if kind == 'flake':
             for key in sorted(LOSS_KEYS[kind]):
@@ -958,6 +970,23 @@ def parse_loss_dispositions(text, worklist, repo=None):
                 if not listed or not _git_ok(repo, 'cat-file', '-e', f'{commit}:{listed}'):
                     error(f'path "{listed}" is not in the measured commit {commit}: paths name the code '
                           'the gap runs through')
+            given = RESOLVED_KEYS & values.keys()
+            if given and given != RESOLVED_KEYS:
+                error('resolved, resolved_by and resolved_evidence go together: the date, the fix and its evidence')
+            if given:
+                try:
+                    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', values['resolved']):
+                        raise ValueError()
+                    datetime.date.fromisoformat(values['resolved'])
+                except ValueError:
+                    error('resolved must be a valid YYYY-MM-DD date')
+                fix = values['resolved_by']
+                if not re.fullmatch(r'[0-9a-f]{7,40}', fix):
+                    error('resolved_by must be the fix\'s commit id (7 to 40 lowercase hex digits)')
+                if not git_is_commit(fix, repo):
+                    error(f'resolved_by {fix} is not a commit of this repository')
+                if not git_contains('HEAD', fix, repo):
+                    error(f'resolved_by {fix} is not an ancestor of HEAD: a fix resolves an entry once it is merged')
         else:
             for key in LOSS_KEYS[kind]:
                 if not re.fullmatch(r'[0-9a-f]{40}', values[key]):
@@ -1037,6 +1066,11 @@ def loss_disposition(generation, loss, dispositions, head=None, repo=None):
         # A fix explains only a generation measured without it: one whose head contains
         # the fix lost the subtest with the fix in, and one git cannot place proves nothing.
         if git_contains(head, entry['commit'], repo or REPO) is not False:
+            return None
+    if entry and entry['kind'] == 'timing-bound' and 'resolved_by' in entry:
+        # Resolved by a fix: the same rule - a generation with the fix in its head lost
+        # the subtest with the gap gone from the result, the bug again.
+        if git_contains(head, entry['resolved_by'], repo or REPO) is not False:
             return None
     return entry
 

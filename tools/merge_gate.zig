@@ -67,7 +67,8 @@
 //!
 //! Known timing-bound results need no ruling (`TimingBound`): an A/B loss or
 //! an unstable WPT verify entry of a file whose latest disposition in
-//! tools/wpt_loss_dispositions.txt is timing-bound, or of a subtest
+//! tools/wpt_loss_dispositions.txt is timing-bound (and not resolved by a
+//! fix, `resolved_by`: lane gatefix2), or of a subtest
 //! tools/wpt_build_differences.txt lists PASS|FAIL on both builds, is
 //! printed with that record and accepted; both files are read at the merge
 //! base.
@@ -1543,12 +1544,15 @@ fn bothOutcomes(field: []const u8) bool {
 
 pub fn parseTimingBound(arena: Allocator, dispositions: []const u8, differences: []const u8) !TimingBound {
     var tb: TimingBound = .{};
-    // The dispositions: per path, the entry of the highest generation.
+    // The dispositions: per path, the entry of the highest generation. A
+    // timing-bound entry resolved by a fix (`resolved_by`, lane gatefix2)
+    // is not timing-bound: the merge base holds the fix.
     const Latest = struct { gen: u32, timing_bound: bool };
     var latest: std.StringArrayHashMapUnmanaged(Latest) = .empty;
     var path: ?[]const u8 = null;
     var gen: ?u32 = null;
     var kind: []const u8 = "";
+    var resolved = false;
     var lines = mem.splitScalar(u8, dispositions, '\n');
     while (true) {
         const raw = lines.next();
@@ -1557,7 +1561,7 @@ pub fn parseTimingBound(arena: Allocator, dispositions: []const u8, differences:
         if (raw == null or header) {
             if (path) |pth| if (gen) |g| {
                 const key = testPathBody(pth);
-                const tbd = mem.eql(u8, kind, "timing-bound");
+                const tbd = mem.eql(u8, kind, "timing-bound") and !resolved;
                 const gop = try latest.getOrPut(arena, key);
                 if (!gop.found_existing or g >= gop.value_ptr.gen) gop.value_ptr.* = .{ .gen = g, .timing_bound = tbd };
             };
@@ -1565,13 +1569,14 @@ pub fn parseTimingBound(arena: Allocator, dispositions: []const u8, differences:
             path = l[1 .. l.len - 1];
             gen = null;
             kind = "";
+            resolved = false;
             continue;
         }
         if (l.len == 0 or l[0] == '#' or path == null) continue;
         const eq = mem.indexOfScalar(u8, l, '=') orelse continue;
         const k = mem.trim(u8, l[0..eq], " ");
         const v = mem.trim(u8, l[eq + 1 ..], " ");
-        if (mem.eql(u8, k, "generation")) gen = std.fmt.parseInt(u32, v, 10) catch null else if (mem.eql(u8, k, "kind")) kind = v;
+        if (mem.eql(u8, k, "generation")) gen = std.fmt.parseInt(u32, v, 10) catch null else if (mem.eql(u8, k, "kind")) kind = v else if (mem.eql(u8, k, "resolved_by")) resolved = true;
     }
     for (latest.keys(), latest.values()) |k, v| if (v.timing_bound) try tb.files.put(arena, k, v.gen);
     // The build differences: a subtest PASS|FAIL on both builds.
