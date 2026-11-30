@@ -240,7 +240,10 @@ fn onFreshThread(comptime body: fn () anyerror!void) !void {
     var run: Run = .{};
     const thread = try std.Thread.spawn(.{}, Run.thread, .{&run});
     thread.join();
-    if (run.failure) |err| return err;
+    if (run.failure) |err| {
+        std.debug.print("failed with {s}\n", .{@errorName(err)});
+        return err;
+    }
 }
 
 fn waitForServerPath(browser: *browser_mod.Browser, server: *Server, path: []const u8) !void {
@@ -968,9 +971,65 @@ test "the default /favicon.ico waits for the first idle point after load: none b
             // chain's last, synchronous request first.
             const marker = server.indexOfPath("/after-busy") orelse return error.MissingMarker;
             const favicon = server.indexOfPath("/favicon.ico") orelse return error.MissingFavicon;
-            try testing.expect(marker < favicon);
+            if (marker >= favicon) {
+                std.debug.print("the server heard /favicon.ico at {d}, the busy chain's end at {d}\n", .{ favicon, marker });
+                return error.FaviconBeforeTheBusyChainEnded;
+            }
             // And its entry arrives later (the user's ruling icon2-2).
             try waitForJsTrue(browser, ctx, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'))");
+        }
+    }.run);
+}
+
+test "the default /favicon.ico waits for the first idle point after load: none while 300 due timers keep the loop busy" {
+    // The same claim as the message-chain test above, with timers: 300
+    // setTimeout(..., 0) calls made in the load handler are all due at once,
+    // so no idle period starts (computeDeadline: the next timer is due now)
+    // until the last has run its synchronous request.
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{
+                    .path = "/idle-timers.html",
+                    .body =
+                    \\<!doctype html>
+                    \\<head><title>idle timers</title></head>
+                    \\<script>
+                    \\globalThis.__markerDone = false;
+                    \\window.addEventListener('load', () => {
+                    \\  let n = 0;
+                    \\  for (let i = 0; i < 300; ++i) setTimeout(() => {
+                    \\    if (++n < 300) return;
+                    \\    const x = new XMLHttpRequest();
+                    \\    x.open('GET', '/after-timers', false);
+                    \\    x.send();
+                    \\    globalThis.__markerDone = true;
+                    \\  }, 0);
+                    \\});
+                    \\</script>
+                    \\<p>idle timers</p>
+                    ,
+                },
+                .{ .path = "/after-timers", .content_type = "text/plain", .body = "ok" },
+                .{ .path = "/favicon.ico", .content_type = "image/x-icon", .body = png_bytes },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+
+            const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+            defer browser.deinit();
+            var url_buf: [128]u8 = undefined;
+            try browser.navigate(try server.url(&url_buf, "/idle-timers.html"), .window);
+            const ctx = browser.current_context orelse return error.NoPage;
+
+            try waitForJsTrue(browser, ctx, "globalThis.__markerDone === true");
+            try waitForServerPath(browser, server, "/favicon.ico");
+            const marker = server.indexOfPath("/after-timers") orelse return error.MissingMarker;
+            const favicon = server.indexOfPath("/favicon.ico") orelse return error.MissingFavicon;
+            if (marker >= favicon) {
+                std.debug.print("the server heard /favicon.ico at {d}, the last timer's request at {d}\n", .{ favicon, marker });
+                return error.FaviconBeforeTheTimersEnded;
+            }
         }
     }.run);
 }
