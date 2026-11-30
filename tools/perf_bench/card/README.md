@@ -7,13 +7,13 @@ for both cards, so they cannot drift apart.
 
 | File | What it is |
 |------|------------|
-| `base.png` | 1200x630: the card without its numbers - title, "Round", the progress line ("Since round 0:", time and memory, their `%` signs), the five browser columns (Chrome, Firefox, Safari, Lightpanda, Ladybird), the two rows and their `%` signs, footer |
+| `base.png` | 1200x630: the card without its numbers - title, the common-set line ("Geometric means over the" N "workloads every browser ran"; N composited at `common_right`), "Round", the progress line ("Since round 0:", time and memory, their `%` signs), the five browser columns (Chrome, Firefox, Safari, Lightpanda, Ladybird), the two rows and their `%` signs, footer |
 | `source.html` | the page it is drawn from, in the WPT site's faces (`../../wpt_site/assets/fonts/`) |
 
 The positions in `source.html` (`COLUMN_RIGHT`, `TIME_BASELINE`, `MEMORY_BASELINE`,
 `SINCE_TIME_RIGHT`, `SINCE_MEMORY_RIGHT`, `ROUND_BASELINE` and "Round"'s end) are `column_right`,
 `time_baseline`, `memory_baseline`, `since_time_right`, `since_memory_right`, `round_baseline` and
-`round_x` in `card.zig`: change them together. `zig build test` checks that each figure lands where its cell is.
+`round_x`, `common_right` and `common_baseline` in `card.zig`: change them together. `zig build test` checks that each figure lands where its cell is.
 
 ## Remaking it
 
@@ -34,3 +34,5 @@ kill %1; rm -rf ../tmp/card-prof
 ```
 
 Open the image before committing it: a capture taken before the fonts load shows a fallback face.
+
+Remade 2026-11-29 (lane crashperf1, the common-set line) with the pool's Chrome on chat.local: the page server's loopback port did not answer on that host, so the page was shot from a copy of source.html with the two fonts inlined as data: URIs (`file://`), same page otherwise.

@@ -24,6 +24,18 @@ noinline fn triggerAbort() noreturn {
     std.c.abort();
 }
 
+/// A hardware trap the way UBSan's traps arrive: SIGTRAP (arm64 `brk`,
+/// x86 `int3`), SIGILL (x86 `ud2`).
+noinline fn triggerTrap() noreturn {
+    std.posix.raise(.TRAP) catch {};
+    unreachable;
+}
+
+noinline fn triggerIll() noreturn {
+    std.posix.raise(.ILL) catch {};
+    unreachable;
+}
+
 pub fn main(init: std.process.Init) !void {
     crash_handler.installSignalHandlers(build_info);
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -33,5 +45,9 @@ pub fn main(init: std.process.Init) !void {
         triggerPanic();
     } else if (std.mem.eql(u8, args[1], "abort")) {
         triggerAbort();
+    } else if (std.mem.eql(u8, args[1], "trap")) {
+        triggerTrap();
+    } else if (std.mem.eql(u8, args[1], "ill")) {
+        triggerIll();
     }
 }
