@@ -69,11 +69,31 @@ pub const StreamClient = struct {
 
 pub const NetworkScheduler = struct {
     allocator: Allocator,
+    /// Who hears that the network has something for this scheduler's agent:
+    /// the agent's event loop, whose wait it ends (its TaskSink). Null: no
+    /// one - the agent finds it at its next `pump`.
+    wake: ?Wake = null,
     /// Made on the first `start`.
     multi: ?*curl.CURLM = null,
     /// Every transfer not yet finalized: in the multi handle, or waiting out
     /// a retry's backoff.
     jobs: std.ArrayListUnmanaged(*Job) = .empty,
+
+    /// A wake target: `wake` may be called from any thread, until the
+    /// scheduler lets it go (`setWake`, `deinit`), which then calls
+    /// `release` (the reference the target was handed with), if any.
+    pub const Wake = struct {
+        context: *anyopaque,
+        wake: *const fn (context: *anyopaque) void,
+        release: ?*const fn (context: *anyopaque) void = null,
+    };
+
+    /// Who to wake when the network has something for this agent (null:
+    /// no one). The previous target is let go.
+    pub fn setWake(self: *NetworkScheduler, target: ?Wake) void {
+        if (self.wake) |old| if (old.release) |release| release(old.context);
+        self.wake = target;
+    }
 
     /// A transfer the scheduler drives, and who hears when it ends.
     pub const Job = struct {
@@ -145,6 +165,7 @@ pub const NetworkScheduler = struct {
 
     /// Cancel every transfer, with no callbacks, and close the multi handle.
     pub fn deinit(self: *NetworkScheduler) void {
+        self.setWake(null);
         while (self.jobs.items.len > 0) self.cancel(self.jobs.items[self.jobs.items.len - 1]);
         self.jobs.deinit(self.allocator);
         if (self.multi) |multi| _ = curl.multi_cleanup(multi);
