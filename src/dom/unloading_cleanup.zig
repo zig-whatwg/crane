@@ -64,9 +64,19 @@ pub const Environments = enum { documents_and_workers, documents };
 
 const Entry = struct { step: Step, kind: Kind, environments: Environments };
 
-const max_steps = 24;
+/// The list's capacity: an install past it panics at the process start
+/// (hook.List.append), so every binary would stop. 64 since lane smallrt1
+/// (queue 40): the start installed 24 steps into 24 slots then.
+/// tests/html/smallrt1_unloading_slots_test.zig fails while the process
+/// start's installs leave fewer than 8 slots free - raise it then.
+pub const max_steps = 64;
 /// Process-wide, written once at start-up (hook.zig).
 var steps: hook.Hook(hook.List(Entry, max_steps)) = .init(.empty);
+
+/// How many steps are installed.
+pub fn installedCount() usize {
+    return steps.read().len;
+}
 
 /// Install `step` as a document step: HTML's unloading document cleanup
 /// steps, run at every unload of a document. Idempotent: the same function
@@ -95,7 +105,7 @@ fn installKind(step: Step, kind: Kind, environments: Environments) void {
     const list = steps.installing();
     for (list.slice()) |entry| if (entry.step == step) return;
     // A step dropped here would be cleanup that never runs: past the
-    // capacity the append panics (there are far fewer owners than slots).
+    // capacity the append panics (`max_steps` keeps room for more owners).
     list.append(.{ .step = step, .kind = kind, .environments = environments });
 }
 

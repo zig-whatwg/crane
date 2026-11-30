@@ -46,9 +46,20 @@ const Record = struct {
     identity_hash: c_int,
     /// Its agent's isolate: the agent whose `Records` it is on.
     isolate: *ffi.Isolate,
-    /// Its realm was detached (`weakenRealmRecords`): `module` is a weak
-    /// handle from then on, and reads empty once the collector took it.
+    /// Its realm was detached (`weakenRealmRecords`), or the host let it go
+    /// while its module may live on (`orphan`): `module` is a weak handle
+    /// from then on, and reads empty once the collector took it.
     weak: bool = false,
+    /// The URL a JavaScript module was parsed with (ParseModule's), OWNED:
+    /// HTML's module script's base URL - createJavaScriptModuleScript hands
+    /// the one string to both - which import.meta.url serializes once the
+    /// host's script is gone (`onImportMetaUrl`). Null for a JSON or
+    /// synthetic module, which has no import.meta.
+    url: ?[]u8 = null,
+    /// The host released it while its module may still be reached
+    /// (`orphan`): the adapter's own, freed when its module is collected
+    /// (`moduleCollected`) or with its agent (`endAgent`).
+    orphaned: bool = false,
 };
 
 fn recordOf(record: *engine.ModuleRecord) *Record {
@@ -90,7 +101,7 @@ fn liveModule(r: *const Record) ?*ffi.Module {
 /// nothing anyway.
 pub fn weakenRealmRecords(isolate: *ffi.Isolate, realm: Context) void {
     const records = protocol_agents.modulesOf(isolate) orelse return;
-    var lists = records.valueIterator();
+    var lists = records.map.valueIterator();
     while (lists.next()) |list| {
         for (list.items) |r| {
             if (r.realm == realm) weaken(r);
@@ -101,35 +112,81 @@ pub fn weakenRealmRecords(isolate: *ffi.Isolate, realm: Context) void {
 fn weaken(r: *Record) void {
     if (r.weak) return;
     r.weak = true;
-    // Released as before (releaseModuleRecord): v8_Module_Dispose ends the
-    // weak arm with the handle.
-    ffi.v8_Global_SetWeak(@ptrCast(r.module), null, moduleCollected);
+    // A finalizer arm (v8_Global_SetWeakFinalizer): V8's first pass resets
+    // the handle (v8_wrapper.cpp WeakCallbackWrapper - V8's Reset
+    // obligation is the wrapper's there), and `moduleCollected` runs at the
+    // agent's next safe point. Disposing the handle first - the host's
+    // release, an orphan's end - ends the arm with it and cancels the
+    // finalizer (releaseWeakArm, the handle not surviving: docs/lessons/
+    // architecture-whoever-ends-a-weak-arm-inherits-v8-s-reset.md).
+    ffi.v8_Global_SetWeakFinalizer(@ptrCast(r.module), r, null, moduleCollected);
 }
 
-/// The collector took a weak record's module (V8's first pass: no engine
-/// call). The handle reads empty; the record stays its host's to release.
-fn moduleCollected(_: ?*anyopaque, _: usize) callconv(.c) void {}
+/// The collector took a weak record's module; this is its agent's safe
+/// point after the collection, where engine work is allowed. The handle
+/// reads empty. A record the host still holds stays its host's to release;
+/// an orphan - the host let it go - is the adapter's, and goes now.
+fn moduleCollected(data: ?*anyopaque, _: usize) callconv(.c) void {
+    const r: *Record = @ptrCast(@alignCast(data orelse return));
+    if (!r.orphaned) return;
+    if (protocol_agents.modulesOf(r.isolate)) |records| records.forgetOrphan(r);
+    freeRecord(r);
+}
 
 /// One agent's module records alive, by their module's identity hash (which
 /// V8 does not promise unique: a collision is told apart with Equals): a
 /// field of its record (protocol_agents.AgentRecord.modules), as modules
 /// belong to an agent. It was a `threadlocal`, every agent's on the thread
 /// in one map. Its storage goes with its last record, and with its agent
-/// (`endAgent`).
-// tombstones: freed (clearAndFree) with its last record, which each page's end brings (its module map releases every record), and with its agent
-pub const Records = std.AutoHashMapUnmanaged(c_int, std.ArrayListUnmanaged(*Record));
+/// (`endAgent`). The orphans - records the host let go while their module
+/// may live on (`orphan`) - are the adapter's: off the map, listed apart,
+/// and found after the host's records (`find`).
+pub const Records = struct {
+    /// The host's records.
+    // tombstones: freed (clearAndFree) with its last record, which each page's end brings (its module map releases every record), and with its agent
+    map: std.AutoHashMapUnmanaged(c_int, std.ArrayListUnmanaged(*Record)) = .empty,
+    /// The orphans, in no order: each freed by its module's collection
+    /// (`moduleCollected`) or by the agent's end.
+    orphans: std.ArrayListUnmanaged(*Record) = .empty,
+
+    pub const empty: Records = .{};
+
+    /// The host's records, a list per identity hash.
+    pub fn valueIterator(self: *const Records) std.AutoHashMapUnmanaged(c_int, std.ArrayListUnmanaged(*Record)).ValueIterator {
+        return self.map.valueIterator();
+    }
+
+    /// `r` is an orphan no more (its module was collected).
+    fn forgetOrphan(self: *Records, r: *Record) void {
+        for (self.orphans.items, 0..) |o, i| {
+            if (o != r) continue;
+            _ = self.orphans.swapRemove(i);
+            break;
+        }
+        if (self.orphans.items.len == 0) self.orphans.clearAndFree(r.allocator);
+    }
+
+    /// How many records the agent keeps - the host's and the orphans - for
+    /// the tests that a record goes with its module.
+    pub fn count(self: *const Records) usize {
+        var n: usize = self.orphans.items.len;
+        var lists = self.map.valueIterator();
+        while (lists.next()) |list| n += list.items.len;
+        return n;
+    }
+};
 
 fn register(record: *Record) Error!void {
     // Every record is parsed in a realm, and every realm is an agent's.
     const records = protocol_agents.modulesOf(record.isolate) orelse return error.OperationFailed;
-    const entry = records.getOrPut(record.allocator, record.identity_hash) catch return error.OutOfMemory;
+    const entry = records.map.getOrPut(record.allocator, record.identity_hash) catch return error.OutOfMemory;
     if (!entry.found_existing) entry.value_ptr.* = .empty;
     entry.value_ptr.append(record.allocator, record) catch return error.OutOfMemory;
 }
 
 fn unregister(record: *Record) void {
     const records = protocol_agents.modulesOf(record.isolate) orelse return;
-    const list = records.getPtr(record.identity_hash) orelse return;
+    const list = records.map.getPtr(record.identity_hash) orelse return;
     for (list.items, 0..) |r, i| {
         if (r == record) {
             _ = list.swapRemove(i);
@@ -138,18 +195,25 @@ fn unregister(record: *Record) void {
     }
     if (list.items.len == 0) {
         list.deinit(record.allocator);
-        _ = records.remove(record.identity_hash);
+        _ = records.map.remove(record.identity_hash);
     }
     // The map's own memory goes with its last record.
-    if (records.count() == 0) records.clearAndFree(record.allocator);
+    if (records.map.count() == 0) records.map.clearAndFree(record.allocator);
 }
 
-/// The agent's end, once its realms have ended (protocol_agents.removeAgent):
-/// the map's storage goes. A record still on it is the host's to release.
+/// The agent's end, once its realms have ended (protocol_agents.removeAgent),
+/// its isolate still alive: its orphans go - their handles disposed, which
+/// ends their arms and cancels a finalizer still queued - and the map's
+/// storage with them. A record still on it is the host's to release.
 pub fn endAgent(records: *Records, allocator: std.mem.Allocator) void {
-    var lists = records.valueIterator();
+    const orphans = records.orphans;
+    records.orphans = .empty;
+    for (orphans.items) |r| freeRecord(r);
+    var owned = orphans;
+    owned.deinit(allocator);
+    var lists = records.map.valueIterator();
     while (lists.next()) |list| list.deinit(allocator);
-    records.deinit(allocator);
+    records.map.deinit(allocator);
     records.* = .empty;
 }
 
@@ -157,18 +221,29 @@ pub fn endAgent(records: *Records, allocator: std.mem.Allocator) void {
 /// agent whose isolate this is.
 fn find(isolate: *ffi.Isolate, module: *ffi.Module, identity_hash: c_int) ?*Record {
     const records = protocol_agents.modulesOf(isolate) orelse return null;
-    const list = records.get(identity_hash) orelse return null;
-    for (list.items) |r| {
+    if (records.map.get(identity_hash)) |list| {
+        for (list.items) |r| {
+            const live = liveModule(r) orelse continue;
+            if (ffi.v8_Module_Equals(live, module)) return r;
+        }
+    }
+    // An orphan: rare, and only import.meta asks for one.
+    for (records.orphans.items) |r| {
+        if (r.identity_hash != identity_hash) continue;
         const live = liveModule(r) orelse continue;
         if (ffi.v8_Module_Equals(live, module)) return r;
     }
     return null;
 }
 
-fn newRecord(isolate: *ffi.Isolate, module: *ffi.Module, realm: Context, host_defined: ?*anyopaque) Error!*engine.ModuleRecord {
+/// `url`: a JavaScript module's (ParseModule's), kept for import.meta; null
+/// for a module that has no import.meta.
+fn newRecord(isolate: *ffi.Isolate, module: *ffi.Module, realm: Context, host_defined: ?*anyopaque, url: ?[]const u8) Error!*engine.ModuleRecord {
     const alloc = protocol_agents.allocatorOf(isolate);
     const record = alloc.create(Record) catch return error.OutOfMemory;
     errdefer alloc.destroy(record);
+    const owned_url: ?[]u8 = if (url) |u| alloc.dupe(u8, u) catch return error.OutOfMemory else null;
+    errdefer if (owned_url) |u| alloc.free(u);
     record.* = .{
         .allocator = alloc,
         .module = module,
@@ -176,6 +251,7 @@ fn newRecord(isolate: *ffi.Isolate, module: *ffi.Module, realm: Context, host_de
         .host_defined = host_defined,
         .identity_hash = ffi.v8_Module_GetIdentityHash(module),
         .isolate = isolate,
+        .url = owned_url,
     };
     try register(record);
     // A record made in a realm detached already is no root from the start.
@@ -227,7 +303,7 @@ pub fn parseModule(realm: Context, source: []const u8, start: engine.SourcePosit
         }
     }
 
-    return .{ .record = newRecord(entered.isolate, module, realm, host_defined) catch |err| {
+    return .{ .record = newRecord(entered.isolate, module, realm, host_defined, if (url.len > 0) url else null) catch |err| {
         ffi.v8_Module_Dispose(module);
         return err;
     } };
@@ -249,7 +325,7 @@ pub fn parseJSONModule(realm: Context, source: []const u8, url: []const u8, host
         @intCast(url.len),
         &parse_error,
     ) orelse return .{ .parse_error = try caughtError(parse_error) };
-    return .{ .record = newRecord(entered.isolate, module, realm, host_defined) catch |err| {
+    return .{ .record = newRecord(entered.isolate, module, realm, host_defined, null) catch |err| {
         ffi.v8_Module_Dispose(module);
         return err;
     } };
@@ -269,7 +345,7 @@ pub fn createDefaultExportSyntheticModule(realm: Context, value: JSValue, url: [
         url.ptr,
         @intCast(url.len),
     ) orelse return error.OperationFailed;
-    return newRecord(entered.isolate, module, realm, host_defined) catch |err| {
+    return newRecord(entered.isolate, module, realm, host_defined, null) catch |err| {
         ffi.v8_Module_Dispose(module);
         return err;
     };
@@ -386,13 +462,53 @@ const EvaluateCall = struct {
 };
 
 /// The end of the host's hold on a record. The module lives on while V8
-/// needs it (another module's import of it, a namespace object).
+/// needs it (another module's import of it, a namespace object, one of its
+/// functions script still holds), and so does a JavaScript module's record
+/// (`orphan`): HTML's module script is its Module Record's [[HostDefined]],
+/// which lives with the record - HostGetImportMetaProperties reads its base
+/// URL whenever import.meta is first touched, its document destroyed or
+/// not. The host lets its scripts go with its document's module map (lane
+/// smallrt1, queue 35: a navigated-away frame's module read import.meta.url
+/// undefined, tests/html/smallrt1_import_meta_destroyed_test.zig).
 pub fn releaseModuleRecord(record: *engine.ModuleRecord) void {
     const r = recordOf(record);
-    const alloc = r.allocator;
+    if (r.url != null and orphan(r)) return;
+    freeRecord(r);
+}
+
+/// Keep `r`, which its host let go, while its module may still be reached:
+/// weak, with no host script, listed among its agent's orphans until its
+/// module's collection frees it (`moduleCollected`) or its agent ends. False
+/// when it cannot be kept - its module is collected already, or no room to
+/// list it: the caller frees it, as before.
+fn orphan(r: *Record) bool {
+    const records = protocol_agents.modulesOf(r.isolate) orelse return false;
+    if (liveModule(r) == null) return false;
+    records.orphans.append(r.allocator, r) catch return false;
+    // The host's no more: off its map.
     unregister(r);
+    r.host_defined = null;
+    r.orphaned = true;
+    weaken(r);
+    return true;
+}
+
+/// Free `r`: off its agent's map (an orphan is not on it), its handle
+/// disposed (ending a weak arm and any finalizer it queued), its URL and
+/// itself.
+fn freeRecord(r: *Record) void {
+    const alloc = r.allocator;
+    if (!r.orphaned) unregister(r);
     ffi.v8_Module_Dispose(r.module);
+    if (r.url) |url| alloc.free(url);
     alloc.destroy(r);
+}
+
+/// How many module records `isolate`'s agent keeps, its orphans included:
+/// for the tests that an orphan goes with its module and with its agent.
+pub fn recordCount(isolate: *ffi.Isolate) usize {
+    const records = protocol_agents.modulesOf(isolate) orelse return 0;
+    return records.count();
 }
 
 // ============================================================================
@@ -493,10 +609,26 @@ pub fn onImportMetaUrl(isolate: *ffi.Isolate, module: *ffi.Module, identity_hash
     const agent = protocol_agents.callbackRecordOf(isolate) orelse return null;
     const url_of = agent.hooks.importMetaUrl orelse return null;
     const record = find(isolate, module, identity_hash) orelse return null;
-    const host_defined = record.host_defined orelse return null;
-    const url = url_of(agent.host, host_defined);
-    len.* = url.len;
-    return url.ptr;
+    // The host's script while it has it ("" once it has not: its document's
+    // module map let it go first) - or what the host answers for a record
+    // with no URL of its own.
+    if (record.host_defined) |host_defined| {
+        const url = url_of(agent.host, host_defined);
+        if (url.len != 0 or record.url == null) {
+            len.* = url.len;
+            return url.ptr;
+        }
+    }
+    // Its own: the URL it was parsed with, the script's base URL - which
+    // outlives the script's document, as the module script outlives it in
+    // HTML (its record's [[HostDefined]]). Firefox 161 and Safari 27 answer
+    // it after a frame's removal or navigation; Chrome 157 makes an empty
+    // import.meta (v8_initializer.cc HostGetImportMetaProperties returns
+    // once its Modulator is gone). The spec and the majority: the user's
+    // ruling smallrt1-2.
+    const own = record.url orelse return null;
+    len.* = own.len;
+    return own.ptr;
 }
 
 /// HostGetImportMetaProperties(moduleRecord), steps 4-6: the steps of the

@@ -79,9 +79,10 @@ pub const SharedWorkerManager = struct {
     /// link's terminate or a post.
     mutex: std.Io.Mutex = .init,
     entries: std.ArrayListUnmanaged(*Entry) = .empty,
-    /// The armed timers of extended lifetimes (`OrphanTimer`), under
-    /// `mutex`: what `closeOrphansNow` clears.
-    orphan_timers: std.ArrayListUnmanaged(OrphanTimer) = .empty,
+    /// The armed timers of extended lifetimes (`ExtendedTimer`) - an
+    /// orphan's close and a cached owner set's suspension - under `mutex`:
+    /// what `closeOrphansNow` clears.
+    extended_timers: std.ArrayListUnmanaged(ExtendedTimer) = .empty,
 
     /// What a SharedWorker constructor's steps match a worker against.
     /// Every slice BORROWED.
@@ -112,10 +113,15 @@ pub const SharedWorkerManager = struct {
         epoch: u64,
     };
 
-    /// The timer an extended lifetime's owner set armed on its loop (the
-    /// worker host's ExtendedOrphan), noted here (`noteOrphanTimer`) so the
-    /// worker can be closed before it fires (`closeOrphansNow`).
-    pub const OrphanTimer = struct {
+    /// A timer an extended lifetime armed on its owner's loop, noted here
+    /// (`noteExtendedTimer`) so that closing the worker before it fires
+    /// clears it (`closeOrphansNow`): the worker host's ExtendedOrphan - its
+    /// owner set emptied, it closes when the timeout passes - and its
+    /// ExtendedInactive - its every owner went into the back/forward cache,
+    /// it is suspended when the timeout passes ("in extended lifetime" step
+    /// 5; lane smallrt1 added it: closed with its owners evicted, the worker
+    /// left that timer armed for its 10 s).
+    pub const ExtendedTimer = struct {
         /// The worker's link, BORROWED: the timer's record holds a
         /// reference until it is freed.
         link: *WorkerLink,
@@ -211,7 +217,7 @@ pub const SharedWorkerManager = struct {
         for (self.entries.items) |entry| self.destroyEntry(entry);
         self.entries.deinit(self.allocator);
         // Each timer's record was dropped with its loop, which forgot it.
-        self.orphan_timers.deinit(self.allocator);
+        self.extended_timers.deinit(self.allocator);
     }
 
     /// The manager of the Browser `realm` belongs to; null for a realm with
@@ -573,30 +579,31 @@ pub const SharedWorkerManager = struct {
         return .{ .doomed = realms };
     }
 
-    /// Note the timer an extended lifetime armed for its orphan (the worker
-    /// host's ExtendedOrphan.arm), for `closeOrphansNow`. Unnoted when there
-    /// is no memory for it: the timer then simply fires.
-    pub fn noteOrphanTimer(self: *SharedWorkerManager, timer: OrphanTimer) void {
+    /// Note a timer an extended lifetime armed (the worker host's
+    /// ExtendedOrphan.arm and ExtendedInactive.arm), for `closeOrphansNow`.
+    /// Unnoted when there is no memory for it: the timer then simply fires.
+    pub fn noteExtendedTimer(self: *SharedWorkerManager, timer: ExtendedTimer) void {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
-        self.orphan_timers.append(self.allocator, timer) catch {};
+        self.extended_timers.append(self.allocator, timer) catch {};
     }
 
     /// The timer whose record is `record` fired, or was dropped with its
     /// loop: no longer armed.
-    pub fn forgetOrphanTimer(self: *SharedWorkerManager, record: *const anyopaque) void {
+    pub fn forgetExtendedTimer(self: *SharedWorkerManager, record: *const anyopaque) void {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
-        for (self.orphan_timers.items, 0..) |timer, index| {
+        for (self.extended_timers.items, 0..) |timer, index| {
             if (timer.record != record) continue;
-            _ = self.orphan_timers.swapRemove(index);
+            _ = self.extended_timers.swapRemove(index);
             return;
         }
     }
 
     /// Close every worker whose owner set is empty now - one in its
-    /// extended lifetime too, before its timer fires, which is cleared (its
-    /// record freed) - and say how many. Its epoch moves on, so nothing
+    /// extended lifetime too, before its timers fire, which are cleared
+    /// (their records freed): the orphan's close and the suspension armed
+    /// while its owners were cached - and say how many. Its epoch moves on, so nothing
     /// armed for the emptying that made it an orphan closes it again.
     ///
     /// TEST HARNESS ONLY - the WPT runner's bug-finding settle (tests/
@@ -613,21 +620,21 @@ pub const SharedWorkerManager = struct {
     pub fn closeOrphansNow(self: *SharedWorkerManager) usize {
         var closing: std.ArrayListUnmanaged(*WorkerLink) = .empty;
         defer closing.deinit(self.allocator);
-        var timers: std.ArrayListUnmanaged(OrphanTimer) = .empty;
+        var timers: std.ArrayListUnmanaged(ExtendedTimer) = .empty;
         defer timers.deinit(self.allocator);
         {
             std.Io.Threaded.mutexLockUncancelable(&self.mutex);
             defer std.Io.Threaded.mutexUnlock(&self.mutex);
             closing.ensureTotalCapacity(self.allocator, self.entries.items.len) catch return 0;
-            timers.ensureTotalCapacity(self.allocator, self.orphan_timers.items.len) catch return 0;
+            timers.ensureTotalCapacity(self.allocator, self.extended_timers.items.len) catch return 0;
             for (self.entries.items) |entry| {
                 if (entry.owners.items.len != 0) continue;
                 entry.orphan_epoch +%= 1;
                 closing.appendAssumeCapacity(entry.link.retain());
             }
             var index: usize = 0;
-            while (index < self.orphan_timers.items.len) {
-                const timer = self.orphan_timers.items[index];
+            while (index < self.extended_timers.items.len) {
+                const timer = self.extended_timers.items[index];
                 const closes = for (closing.items) |link| {
                     if (link == timer.link) break true;
                 } else false;
@@ -635,7 +642,7 @@ pub const SharedWorkerManager = struct {
                     index += 1;
                     continue;
                 }
-                timers.appendAssumeCapacity(self.orphan_timers.swapRemove(index));
+                timers.appendAssumeCapacity(self.extended_timers.swapRemove(index));
             }
         }
         // Outside the lock: clearing hands each record back, and its free

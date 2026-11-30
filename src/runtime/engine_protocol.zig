@@ -646,7 +646,10 @@ pub const HostHooks = struct {
     /// `request` until `finishDynamicImport`.
     loadImportedModule: ?*const fn (host: ?*anyopaque, realm: Context, referrer: ImportReferrer, specifier: []const u8, type_attribute: ?[]const u8, request: *ImportRequest) void = null,
     /// HostGetImportMetaProperties [module_scripts]: `import.meta.url` of the
-    /// module the host defined as `module_host_defined`.
+    /// module the host defined as `module_host_defined`. "" when the host no
+    /// longer has that script (its document's module map let it go): the
+    /// engine then answers the URL ParseModule was given - the script's base
+    /// URL - which its record keeps while its module lives.
     importMetaUrl: ?*const fn (host: ?*anyopaque, module_host_defined: *anyopaque) []const u8 = null,
     /// HTML HostGetImportMetaProperties(moduleRecord) steps 4-6
     /// [module_scripts]: import.meta.resolve. The engine makes the builtin
