@@ -11,6 +11,10 @@
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
+const runtime = @import("runtime");
+const engine = @import("engine");
+const dom = @import("dom");
+const html = @import("html");
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 
 const Header = struct {
@@ -1050,6 +1054,117 @@ test "only an HTTP(S) document waits for the default /favicon.ico: a data: docum
                 try pumpAfterDone(browser);
             }
             try testing.expectEqual(@as(usize, 1), server.countPath("/favicon.ico"));
+        }
+    }.run);
+}
+
+/// The Browser's one open top-level browsing context besides its page's: the
+/// popup a test opened.
+fn popupOf(browser: *browser_mod.Browser) ?*html.BrowsingContext {
+    const realm = browser.getRealm() orelse return null;
+    const navigables = dom.browser_state.navigablesOf(realm) orelse return null;
+    const record = realm.getRealm() orelse return null;
+    const page_window: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return null));
+    const page_bc = dom.browser_state.browsingContextOf(page_window);
+    for (navigables.contexts()) |bc| {
+        if (bc.parent != null or bc.orphaned or bc.is_closed) continue;
+        if (page_bc != null and bc == page_bc.?) continue;
+        return bc;
+    }
+    return null;
+}
+
+/// The realm of `bc`'s active Window.
+fn activeRealmOf(bc: *html.BrowsingContext) ?runtime.Context {
+    const window: *runtime.Instance = @ptrCast(@alignCast(bc.getActiveWindow() orelse return null));
+    return window.ctx;
+}
+
+fn ignoreScriptError(_: ?*anyopaque, _: *const engine.ErrorInfo) void {}
+
+/// `source` evaluated in `realm`, ToString'd: owned by testing.allocator.
+fn evaluateIn(realm: runtime.Context, source: []const u8) ![]u8 {
+    return engine.evaluateClassicScriptToString(realm, .{ .utf8 = source }, "", null, testing.allocator, .{ .report = ignoreScriptError });
+}
+
+/// Turn `browser`'s loop until `source`, evaluated in the realm the popup
+/// shows, is "true": the popup's browsing context.
+fn waitForPopupTrue(browser: *browser_mod.Browser, source: []const u8) !*html.BrowsingContext {
+    for (0..500) |_| {
+        if (popupOf(browser)) |bc| if (activeRealmOf(bc)) |realm| {
+            const answer = try evaluateIn(realm, source);
+            defer testing.allocator.free(answer);
+            if (std.mem.eql(u8, answer, "true")) return bc;
+        };
+        _ = try browser.runEventLoopBlocking(10);
+    }
+    return error.TimedOutWaitingForPopup;
+}
+
+test "a page the back/forward cache keeps while its default /favicon.ico waits for its idle point lets its icon load go when the cache evicts it" {
+    // A traversal aborts nothing (HTML "apply the history step" has no "abort
+    // a document"), so a page that history.back() leaves while its default
+    // /favicon.ico still waits for the first idle point after its load (the
+    // user's ruling icon2-8) is kept in the back/forward cache with its icon
+    // load. When the cache evicts the page, HTML "destroy a document" step 2
+    // aborts it ("cancel any instances of the fetch algorithm in the context
+    // of document") before its realm ends. Without that step the icon load
+    // stayed in the ended realm's list until the Browser's end: A/B #3's
+    // bug-finding heap leak (one 96 B block made in onDocumentLoaded), in the
+    // runner that had run fetch/fetch-later/activate-after.https.window.js,
+    // whose noopener popup is navigated and sent back "so that BFCache will
+    // work".
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{ .path = "/host.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>host</p>" },
+                .{ .path = "/a.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>a</p>" },
+                .{ .path = "/b.html", .body = busy_after_load_page },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+            var url_buf: [128]u8 = undefined;
+
+            var leaked: usize = 0;
+            {
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(try server.url(&url_buf, "/host.html"), .window);
+                const page = browser.current_context orelse return error.NoPage;
+                try waitForJsTrue(browser, page, "document.readyState === 'complete'");
+
+                // A noopener popup - alone in its browsing context group, as a
+                // kept page must be - at /a.html, navigated to /b.html: A is
+                // kept, and B loads, its default /favicon.ico waiting for an
+                // idle point that B's posted-message chain holds off.
+                try page.runScript("window.open('/a.html', '_blank', 'noopener');");
+                const popup = try waitForPopupTrue(browser, "location.pathname === '/a.html' && document.readyState === 'complete'");
+                testing.allocator.free(try evaluateIn(activeRealmOf(popup).?, "location.href = '/b.html'; 'navigating'"));
+                _ = try waitForPopupTrue(browser, "location.pathname === '/b.html' && globalThis.__n > 20");
+                const realm_b = activeRealmOf(popup).?;
+                try testing.expectEqual(@as(usize, 1), realm_b.objects(.icon_loads).items.len);
+
+                // Back to A: B is kept, and its icon load with it.
+                testing.allocator.free(try evaluateIn(realm_b, "history.back(); 'traversing'"));
+                _ = try waitForPopupTrue(browser, "location.pathname === '/a.html'");
+                const cache = browser.scope.existing(browser_mod.back_forward_cache.BackForwardCache) orelse return error.NoBackForwardCache;
+                try testing.expectEqual(@as(usize, 1), cache.count());
+                try testing.expectEqual(@as(usize, 1), realm_b.objects(.icon_loads).items.len);
+
+                // The cache lets B go, as the next navigation of the Browser's
+                // page does (Browser.navigate): its document is destroyed, its
+                // icon load ending with its fetches, before its realm ends.
+                browser_mod.back_forward_cache.evictAllIn(browser.scope);
+                try pumpAfterDone(browser);
+                try testing.expectEqual(@as(usize, 0), cache.count());
+                try testing.expectEqual(@as(usize, 0), realm_b.objects(.icon_loads).items.len);
+
+                // And nothing of it is left at the Browser's end.
+                browser.scope.heap_leak_count_out = &leaked;
+            }
+            try testing.expectEqual(@as(usize, 0), leaked);
+            // B never reached its idle point: nothing asked for /favicon.ico.
+            try testing.expect(!server.hasPath("/favicon.ico"));
         }
     }.run);
 }
