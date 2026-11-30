@@ -8825,6 +8825,11 @@ fn destroyKeptTree(integration: *IFrameIntegration, documents: []const dom_modul
         if (runtime.SlabAllocator.generationOf(entry.document) != entry.generation) continue;
         if (!dom_module.bfcache.isKept(entry.document)) continue;
         if (history) |h| h.forgetDocument(@ptrCast(entry.document));
+        // "Destroy a document" step 2, "abort a document", which its unload
+        // skipped for a kept document (dom.navigables.destroyWindowDocuments
+        // runs only the store steps for one), as destroyKeptDocument does
+        // ([ruling icon2-10]).
+        if (entry.document.ctx.hasEngine()) dom_module.document_fetches.abortAll(entry.document.ctx);
         document_lifecycle.destroy(entry.document);
         dom_module.window_documents.destroyed(entry.document.ctx);
     }
@@ -8907,6 +8912,17 @@ fn evictKeptPage(page: *const dom_module.bfcache.KeptPage) void {
     destroyKeptFrames(page.frames, record.parked.items, history);
     if (runtime.SlabAllocator.generationOf(page.document) == page.document_generation) {
         if (history) |h| h.forgetDocument(@ptrCast(page.document));
+        // "Destroy a document" step 2, "abort a document": the fetches in
+        // the document's context are canceled, firing nothing, before it is
+        // destroyed and its realm ends - as destroyKeptFrames does for the
+        // page's frames and destroyKeptDocumentAndRealm for a page that was
+        // not cached after all. A page that a traversal left was never
+        // aborted (HTML "apply the history step" has no "abort a document"),
+        // so a fetch owner's record of it - html.icon_loading's default
+        // /favicon.ico waiting for its idle point - was still in the realm,
+        // and stayed in its list past the realm's end ([ruling icon2-10];
+        // tests/html/icon1_icon_fetch_test.zig).
+        dom_module.document_fetches.abortAll(page.realm);
         document_lifecycle.destroy(page.document);
     }
     engine.destroyWindowRealm(page.realm, .global_detached);
