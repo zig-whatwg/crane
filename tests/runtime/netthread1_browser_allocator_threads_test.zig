@@ -135,7 +135,8 @@ test "one agent cache's allocator called at once by its owner and by the network
     // The window agent's cache, attached on this thread as Browser.init
     // attaches it on the Browser's: this thread is its owner.
     const cache = try engine.attachAgent();
-    defer engine.detachAgent(cache);
+    var attached = true;
+    defer if (attached) engine.detachAgent(cache);
     const browser_allocator = cache.allocator();
 
     var to_agent: Handoff = .{};
@@ -153,6 +154,10 @@ test "one agent cache's allocator called at once by its owner and by the network
     try testing.expectEqual(@as(?anyerror, null), network.failed);
     try testing.expectEqual(@as(?anyerror, null), agent.failed);
     try testing.expectEqual(@as(?heap.Violation, null), engine.takeViolation());
+    // The cache's own free lists hold blocks for its next allocations: let
+    // them go before counting what is left (hard1b's agents detach first too).
+    engine.detachAgent(cache);
+    attached = false;
     const Count = struct {
         fn line(_: void, _: heap.LeakLine) void {}
     };
