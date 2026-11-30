@@ -1375,6 +1375,18 @@ pub fn parseBugGate(arena: Allocator, text: []const u8, first_line: usize) !BugG
             in_new = true;
         } else if (mem.startsWith(u8, l, "STALE known differences")) {
             in_new = false;
+        } else if (mem.startsWith(u8, l, "intermittent: ")) {
+            // build_compare's note on a KNOWN intermittent entry, printed
+            // after the NEW and STALE sections for the next runs' --history
+            // (tests/wpt_runner/build_compare.zig): a known entry this run
+            // did or did not show, never a NEW difference - though it holds
+            // a tab, as a NEW line does (queue 94: icon2's 8 `clean` lines
+            // were refused as NEW). It ends the NEW section.
+            in_new = false;
+            const rest = l["intermittent: ".len..];
+            if (mem.startsWith(u8, rest, "seen ")) {
+                g.intermittent_seen += 1;
+            } else if (mem.startsWith(u8, rest, "clean ")) g.intermittent_clean += 1;
         } else if (in_new and mem.indexOfScalar(u8, l, '\t') != null) {
             // <test>\t<subtest>\t...: the key is the first two fields.
             var it = mem.splitScalar(u8, l, '\t');
@@ -2248,6 +2260,8 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         try report.ok("  {s}:{d}: {s}", .{ run.bug_file, g.gate.?.line_no, g.gate.?.line });
         try report.ok("  {s}:{d}: {s}", .{ run.bug_file, g.differences.?.line_no, g.differences.?.line });
         try report.quote(try std.fmt.allocPrint(arena, "bug-finding: {s}; {s}", .{ g.gate.?.line, g.differences.?.line }));
+        if (g.intermittent_seen + g.intermittent_clean > 0)
+            try report.note("bug-finding: {d} known intermittent entr(ies) of tools/wpt_build_differences.txt seen and {d} clean in this run ({s}: `intermittent:` lines; known, not NEW)", .{ g.intermittent_seen, g.intermittent_clean, run.bug_file });
         if (g.handle_problem) |h| try report.refused("bug-finding gate: {s}:{d}: {s}", .{ run.bug_file, h.line_no, h.line });
         if (!g.passed or !g.build_compare_pass or g.new_differences > 0 or g.stale_differences > 0) {
             var keyed: u32 = 0;
