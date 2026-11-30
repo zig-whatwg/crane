@@ -704,6 +704,11 @@ const Partition = struct {
     /// Bytes of freed huge regions made inaccessible at their free and
     /// discarded at idle or past the budget (lane hardfix3 D2).
     huge_pending_bytes: usize = 0,
+    /// Bytes added to the empty-span budget while the partition thrashes
+    /// (D1b, [ruling hardfix3-2]). Read and written under the partition's
+    /// lock (objects, bytes) or on its owner thread (node, satellite), as
+    /// the budget is.
+    empty_boost: usize = 0,
     /// `bytes` coalescing large-run pool (M8-3): sorted by `first`, stored
     /// lazily in `Engine`'s shared metadata pool.
     bytes_runs_chunk: u32 = no_chunk,
@@ -799,6 +804,9 @@ pub const empty_budget_shift: u6 = 3;
 /// 4 MiB its coalescing run pool was measured to need (M8-3: a streamed
 /// body's ArrayList growth reuses its freed runs with no recommit).
 pub const empty_budget_floor = [4]usize{ 1 * MiB, 1 * MiB, 1 * MiB, 4 * MiB };
+/// The most a thrashing partition's budget grows by (`Partition.empty_boost`,
+/// D1b): main a42968317's thrash cap, 512 spans (8 MiB) a partition, in bytes.
+pub const empty_boost_max: usize = 8 * MiB;
 
 /// An agent's general-memory cache (design 3.7): per small class (<= 2 KiB)
 /// of the objects and bytes partitions, a stack of released blocks' offsets -
@@ -3540,6 +3548,12 @@ pub const Engine = struct {
     /// idle turn (a test's question; lane hardfix3 D1).
     pub fn emptySpanBudget(self: *Engine, pid: PartitionId) usize {
         return self.emptyBudget(self.partition(pid));
+    }
+
+    /// The bytes `pid`'s budget has grown by while it thrashes (a test's
+    /// question; lane hardfix3 D1b).
+    pub fn emptySpanBoost(self: *Engine, pid: PartitionId) usize {
+        return self.partition(pid).empty_boost;
     }
 
     /// The dirty bytes of `pid`'s emptied spans and freed runs that wait for
