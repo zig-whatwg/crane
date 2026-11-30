@@ -1,6 +1,15 @@
 # Debugging: V8 delays a finished marking up to 50 ms for its task - and a burst of the task's own re-runs arms the delay for the next long script
 
 **Date**: 2026-11-24
+**Status** (2026-11-30, lane gatefix2): measured again on the observers page, and the page fixed.
+
+Census on main 24fd5c257 (wpt-results/lanes/gatefix2/census/census-3/: 15 launches of the published console and 15 of a traced one):
+- the level of each construct row followed the delay in every traced launch. intersection-construct was delayed twice at an average of 5-21 ms (steady 70-82 MB, peak 109-127 MB); it never delayed at an average of 82-88 ms (39-41 MB, 50 MB);
+- the low launches were exactly those whose resize row ended at its 64 MB level;
+- with --no-incremental-marking-task, every row read one level.
+
+The fix was in the instrument, not in Crane ([ruling gatefix2-5]). Each observers row now has a page of its own, so it starts in a fresh process with V8's average unset and is never delayed. One level per row in 15/15 launches (census/split-1/; docs/performance.md, "One timed row per page where rows steer one another"). For a timed row with this signature, first ask whether the row before it arms the delay; giving it a page of its own is the test.
+
 **Lesson**: A memory row whose peak roughly doubles while live objects, per-object bytes and allocation sites are equal may be V8's completion delay: when an incremental marking finishes inside a running script, V8 waits up to 50 ms for its marking task before the final pause, if its recorded average time-to-task is at most 50 ms. Grep a `--trace-incremental-marking` run for `Completion: Delaying GC via stack guard` before reading anything else.
 
 **Why**: V8 15.7.112.43 `src/heap/incremental-marking.cc`: `AdvanceOnAllocation` (:747) requests the final pause through the stack guard only when `ShouldWaitForTask()` (:571) is false. `TryInitializeTaskTimeout` (:605-670) allows a delay of `max(50 ms, 10% of the marking's wall time)` less the time the scheduled task has already waited, when `GCTracer::AverageTimeToIncrementalMarkingTask()` exists and is at most that allowance. The average is a halving one (`src/heap/gc-tracer.cc` `RecordTimeToIncrementalMarkingTask`: `avg = (avg + sample) / 2`), with one sample per run of the marking task (`src/heap/incremental-marking-job.cc` `Task::RunInternal`). While marking is running the task re-posts itself ("Using regular task based on flags"), and an idle event loop runs each re-post at once: every one is a sample near 0 ms. Three re-runs take an average of 205 ms to 25.6 ms. A task scheduled in the middle of a long script, on the other hand, records the rest of the script: 100 to 300 ms. So the average an embedder with long synchronous tasks holds is a two-valued state, and which value a script meets is decided by how the script before it ended. While the pause is delayed, marking stays open: what the script allocates is allocated black and survives the cycle, V8 computes its next limits from that larger heap, and Crane's structures sized by a peak (the Browser's state arena, which returns no chunk; malloc's dirty pages) keep it.

@@ -125,6 +125,31 @@ statement, the workload says so: that is its browser equivalent.
 Rendering and layout are not Crane's (it draws nothing), so no workload times them; the
 browsers' footprints include their rendering processes, as running them headless does.
 
+### One timed row per page where rows steer one another
+
+**What changed.** The four `observers.*` rows were one page until lane gatefix2 (queue 75, [ruling gatefix2-5], 2026-11-30). Now each has a page of its own, `workloads/observers-<row>.html`, with the workload's code byte for byte. Each row therefore runs in a fresh process, the rule the retained pages already follow ("Memory per element"). The single `page.observers` row became four `page.observers-<row>` rows.
+
+**Why.** On the shared page, a row's memory read one of two or three levels, decided by how the row before it ended.
+
+V8 15.7 holds a finished incremental marking for its task, up to 50 ms, when its recorded average time-to-task is short (`incremental-marking.cc` `TryInitializeTaskTimeout`). The end of the previous row sets that average. While the marking is held, the 20,000-observer loop's dead observers are allocated black and survive the cycle, and V8's next limits rise (lesson debugging-v8-delays-a-finished-marking-for-its-task-and-a-burst-of-task-reruns-arms-the-delay.md).
+
+The census, on one console of main 24fd5c257 (wpt-results/lanes/gatefix2/census/census-3, 15 launches):
+- resize-construct's steady figure read 41.8, 56.0-57.3 or 64.1-64.4 MB;
+- intersection-construct's steady figure read 39-41, 70-71 or 79-82 MB, and its peak 49-127 MB;
+- the traced console tied every launch's level to "Delaying GC via stack guard" against "Not delaying";
+- with V8's marking task off (`--no-incremental-marking-task`), every row read one level.
+
+A page of its own starts each row with the average unset, so V8 never delays. In the split test (census/split-1: 15 launches on each of two consoles), every row's steady and collected figures read one level. The V8 trace was identical in every launch: no delay, and the same scavenge and mark-compact counts.
+
+**The one-time step.** From the first round after the split, the published series shows a step on these rows:
+- resize-construct steady about 42 MB (was mostly 56);
+- intersection-construct steady about 44 MB (was 39-82), collected about 17 MB;
+- mutation-deliver steady about 30 MB, up from 25, because it no longer follows mutation-construct in the same process.
+
+It is the instrument's change, not Crane's. Compare the rows across it only as such.
+
+**Left open.** intersection-construct's peak still spreads 56.3-68.9 MB across launches whose V8 traces are identical. This is suspected to be the phase of the 50 ms peak sampler over a short spike in a fast-allocating row, and it is not measured yet (queue 81: a finer sampler or a high-water counter).
+
 ### Crane-only rows
 
 `perf_bench gc-bench` runs gc_bench's rows (`tools/perf_bench/gcbench.zig`, the bodies the lanes'
