@@ -51,6 +51,7 @@ const journal = @import("journal.zig");
 const suite_mod = @import("suite.zig");
 const engines = @import("engines.zig");
 const runner = @import("runner.zig");
+const cost = @import("cost.zig");
 const common = @import("window_common");
 const easternTime = common.easternTime;
 const utcStamp = common.utcStamp;
@@ -73,6 +74,8 @@ pub const Step = enum {
     D,
     /// The memory pass.
     M,
+    /// The pressure pass, every page ([ruling mempress1-3]).
+    P,
     /// The verdict.
     C,
 };
@@ -595,6 +598,8 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
             return ended(&w, opts.out, .stopped);
         }
         switch (step) {
+            // TODO(mempress1): stub - the pressure pass is not run yet.
+            .P => w.say("== P: not implemented", .{}),
             .D, .M => {
                 if (w.quietGate(step)) |code| return ended(&w, opts.out, code);
                 const memory = step == .M;
@@ -691,16 +696,32 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
     return ended(&w, opts.out, .within);
 }
 
+/// The on-demand pressure pass ([ruling mempress1-3]): the pages whose
+/// memory-pass figures are over the bar and not cleared by rule (a), and
+/// those figures. TODO(mempress1): stub - never asks for one.
+pub fn onDemandPressure(arena: Allocator, memory_records: []const journal.Record, bar: f64) !struct { pages: []const []const u8, triggers: []const cost.Trigger } {
+    _ = .{ arena, memory_records, bar };
+    return .{ .pages = &.{}, .triggers = &.{} };
+}
+
 /// The verdict's command, `perf_bench cost` over the window's whole passes:
 /// the default pass with the memory pass, either alone, or null when the
 /// window has none. TODO(mempress1): stub - the memory pass alone is refused.
-pub fn costArgs(arena: Allocator, out: []const u8, have_default: bool, have_memory: bool) Allocator.Error!?[]const []const u8 {
+pub fn costArgs(arena: Allocator, out: []const u8, have_default: bool, have_memory: bool, have_pressure: bool) Allocator.Error!?[]const []const u8 {
+    _ = have_pressure;
     if (!have_default) return null;
     var args: std.ArrayList([]const u8) = .empty;
     try args.append(arena, "cost");
     try args.append(arena, try std.fmt.allocPrint(arena, "--default={s}/default", .{out}));
     if (have_memory) try args.append(arena, try std.fmt.allocPrint(arena, "--memory={s}/memory", .{out}));
     return args.items;
+}
+
+/// The pressure pass's --only for `pages`: comma-separated (runner.pageSelected).
+/// TODO(mempress1): stub.
+pub fn onlyOf(arena: Allocator, pages: []const []const u8) Allocator.Error![]const u8 {
+    _ = .{ arena, pages };
+    return "";
 }
 
 // ---------------------------------------------------------------------------
@@ -823,6 +844,8 @@ test "steps" {
     try testing.expectEqualSlices(Step, &.{ .M, .C }, try parseSteps(a, "M C"));
     try testing.expectError(error.UnknownStep, parseSteps(a, "D,X"));
     try testing.expectError(error.NoSteps, parseSteps(a, ","));
+    // The pressure pass, forced ([ruling mempress1-3]).
+    try testing.expectEqualSlices(Step, &.{ .M, .P, .C }, try parseSteps(a, "M,P,C"));
 }
 
 fn countRecord(name: engines.Name, workload: []const u8, run_index: u32, status: journal.Status) journal.Record {
@@ -911,19 +934,74 @@ test "the verdict's command: both passes, or the memory pass alone (main, 2026-1
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    const both = (try costArgs(a, "/o", true, true)).?;
+    const both = (try costArgs(a, "/o", true, true, false)).?;
     try testing.expectEqual(@as(usize, 3), both.len);
     try testing.expectEqualStrings("cost", both[0]);
     try testing.expectEqualStrings("--default=/o/default", both[1]);
     try testing.expectEqualStrings("--memory=/o/memory", both[2]);
-    const default_only = (try costArgs(a, "/o", true, false)).?;
+    const default_only = (try costArgs(a, "/o", true, false, false)).?;
     try testing.expectEqual(@as(usize, 2), default_only.len);
     try testing.expectEqualStrings("--default=/o/default", default_only[1]);
     // --steps=M,C: the memory verdict, no --default.
-    const memory_only = (try costArgs(a, "/o", false, true)).?;
+    const memory_only = (try costArgs(a, "/o", false, true, false)).?;
     try testing.expectEqual(@as(usize, 2), memory_only.len);
     try testing.expectEqualStrings("cost", memory_only[0]);
     try testing.expectEqualStrings("--memory=/o/memory", memory_only[1]);
     // Neither: nothing to judge.
-    try testing.expect((try costArgs(a, "/o", false, false)) == null);
+    try testing.expect((try costArgs(a, "/o", false, false, false)) == null);
+}
+
+fn pressureRecord(arena: Allocator, name: engines.Name, page: []const u8, workload: []const u8, run_index: u32, settled: u64, peak: u64) !journal.Record {
+    var r = countRecord(name, workload, run_index, .ok);
+    r.page = page;
+    r.engine.version = if (name == .crane) "tip" else "base";
+    r.ops = 1;
+    r.wall_ms = try arena.dupe(f64, &.{1});
+    r.memory = .{ .footprint_start = settled, .footprint_end = settled, .footprint_peak = peak, .resident_end = settled, .processes = 1, .footprint_settled = settled, .footprint_collected = settled / 2 };
+    return r;
+}
+
+test "the on-demand pressure pass: a memory figure over the bar that (a) does not clear asks for P on exactly its page; a clean pass asks for none ([ruling mempress1-3])" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const mib: u64 = 1024 * 1024;
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (0..9) |i| {
+        const run_index: u32 = @intCast(i);
+        const j: u64 = @as(u64, i) * 4096;
+        // workloads/blob.html: a real 5% on steady, one level - over, (a) cannot clear it.
+        try records.append(a, try pressureRecord(a, .crane, "workloads/blob.html", "blob.slice", run_index, 315 * mib / 10 + j, 60 * mib));
+        try records.append(a, try pressureRecord(a, .crane_base, "workloads/blob.html", "blob.slice", run_index, 30 * mib + j, 60 * mib));
+        // workloads/events.html: two shared levels, the tip high more often - over, cleared by (a).
+        const tip_level: u64 = if (i < 2) 17 else 19;
+        const base_level: u64 = if (i < 6) 17 else 19;
+        try records.append(a, try pressureRecord(a, .crane, "workloads/events.html", "events.custom-event", run_index, tip_level * mib + j, 40 * mib));
+        try records.append(a, try pressureRecord(a, .crane_base, "workloads/events.html", "events.custom-event", run_index, base_level * mib + j, 40 * mib));
+        // workloads/timers.html: clean.
+        try records.append(a, try pressureRecord(a, .crane, "workloads/timers.html", "timers.message-channel", run_index, 20 * mib + j, 50 * mib));
+        try records.append(a, try pressureRecord(a, .crane_base, "workloads/timers.html", "timers.message-channel", run_index, 20 * mib + j, 50 * mib));
+    }
+    const plan = try onDemandPressure(a, records.items, cost.default_bar);
+    try testing.expectEqual(@as(usize, 1), plan.pages.len);
+    try testing.expectEqualStrings("workloads/blob.html", plan.pages[0]);
+    try testing.expectEqual(@as(usize, 1), plan.triggers.len);
+    try testing.expectEqualStrings("blob.slice", plan.triggers[0].workload);
+    // The pressure pass's --only names exactly those pages.
+    try testing.expectEqualStrings("workloads/blob.html", try onlyOf(a, plan.pages));
+    // A clean memory pass: no pressure pass.
+    var clean: std.ArrayList(journal.Record) = .empty;
+    for (records.items) |r| if (std.mem.eql(u8, r.page, "workloads/timers.html")) try clean.append(a, r);
+    const none = try onDemandPressure(a, clean.items, cost.default_bar);
+    try testing.expectEqual(@as(usize, 0), none.pages.len);
+    // The verdict then reads the pressure pass beside the other two.
+    const all = (try costArgs(a, "/o", true, true, true)).?;
+    try testing.expectEqual(@as(usize, 4), all.len);
+    try testing.expectEqualStrings("--pressure=/o/pressure", all[3]);
+    const memory_pressure = (try costArgs(a, "/o", false, true, true)).?;
+    try testing.expectEqual(@as(usize, 3), memory_pressure.len);
+    try testing.expectEqualStrings("--memory=/o/memory", memory_pressure[1]);
+    try testing.expectEqualStrings("--pressure=/o/pressure", memory_pressure[2]);
+    // Several pages: comma-separated, as runner.pageSelected reads --only.
+    try testing.expectEqualStrings("workloads/blob.html,workloads/events.html", try onlyOf(a, &.{ "workloads/blob.html", "workloads/events.html" }));
 }

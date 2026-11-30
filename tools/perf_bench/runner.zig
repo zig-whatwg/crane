@@ -67,6 +67,11 @@ pub const Config = struct {
     /// (collector.zig). The page then runs at another pace, so such a
     /// pass's times are not a round's, and no published round is run so.
     collected: bool = false,
+    /// The pressure pass (`--pressure`, [ruling mempress1-3]): a collected
+    /// pass whose Crane consoles run in their remote-debugging mode and get
+    /// the critical memory-pressure notice at each `pressure` mark; its only
+    /// figure is the collected one. TODO(mempress1): stub.
+    pressure: bool = false,
     /// `--max-timeouts`: the run stops when this many launches of one
     /// engine IN A ROW ended without the page finishing - the time ran out,
     /// or the engine exited first (`FailureGuard`). 0: never.
@@ -881,6 +886,19 @@ pub fn pageUrlFor(arena: Allocator, port: u16, page: suite_mod.Page, token: []co
     });
 }
 
+/// A timed page's URL in the pressure pass (`Config.pressure`): its collected
+/// URL with `pressure=1`, which tells the harness to post the `pressure` mark
+/// after each collection. TODO(mempress1): stub.
+pub fn pressureUrl(arena: Allocator, page: suite_mod.Page, url: []const u8) ![]const u8 {
+    return collectedUrl(arena, page, url);
+}
+
+/// Whether a launch of `pin` in a run of `config` is Crane in its
+/// remote-debugging mode. TODO(mempress1): stub (the collected pass).
+pub fn remoteDebugging(config: Config, pin: engines.Pin) bool {
+    return config.collected and pin.name.isCrane();
+}
+
 /// A timed page's URL in a collected pass (`Config.collected`): the page's
 /// own URL with `collect=1`, which tells the harness to ask for a
 /// collection after each workload's settled mark. Every other kind of page
@@ -1295,4 +1313,50 @@ test "a collected pass's records say how each collected figure was read: after t
     }
     try testing.expectEqualStrings("forced_gc", records[1].counters[0].name);
     try testing.expectEqual(@as(usize, 2), records[1].counters.len);
+}
+
+test "the pressure pass alone runs Crane in its remote-debugging mode and asks the page for the pressure mark; the memory pass is exactly as before" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const timed: suite_mod.Page = .{ .page = "workloads/timers.html", .kind = .timed, .workloads = &.{"timers.message-channel"} };
+    const plain = try pageUrlFor(a, 8123, timed, "crane.3.0.0", 10, 3, 500);
+    const collected = try collectedUrl(a, timed, plain);
+    // The memory pass's URL: collect=1 and nothing else, as before lane mempress1.
+    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/timers.html?perf=crane.3.0.0&iterations=10&warmup=3&steps=0&settle=500&collect=1", collected);
+    // The pressure pass's: the same, and pressure=1.
+    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/timers.html?perf=crane.3.0.0&iterations=10&warmup=3&steps=0&settle=500&collect=1&pressure=1", try pressureUrl(a, timed, plain));
+    // No other kind of page is asked for it.
+    const chain: suite_mod.Page = .{ .page = "load/news.html", .kind = .chain, .steps = 10, .workloads = &.{"load.news"} };
+    const chain_url = try pageUrlFor(a, 8123, chain, "t.0", 10, 3, 500);
+    try testing.expectEqualStrings(chain_url, try pressureUrl(a, chain, chain_url));
+    const sha = "abababababababababababababababababababababababababababababababab";
+    const crane: engines.Pin = .{ .name = .crane, .version = "v", .build = "b", .binary = "/b/repl", .sha256 = sha };
+    const base: engines.Pin = .{ .name = .crane_base, .version = "v", .build = "b", .binary = "/m/repl", .sha256 = sha };
+    const chrome: engines.Pin = .{ .name = .chrome, .version = "157", .build = "b", .binary = "/c/chrome", .sha256 = sha };
+    const cfg = struct {
+        fn of(collected_pass: bool, pressure_pass: bool) Config {
+            return .{ .suite = .{ .format = "crane-perf-suite/1", .pages = &.{} }, .root = "", .out_dir = "", .profile_root = "", .round = 0, .runs = 1, .pins = &.{}, .host = undefined, .environ = undefined, .collected = collected_pass, .pressure = pressure_pass };
+        }
+    }.of;
+    // The memory pass (--collected): the console, as before.
+    try testing.expect(!remoteDebugging(cfg(true, false), crane));
+    try testing.expect(!remoteDebugging(cfg(true, false), base));
+    try testing.expect(!remoteDebugging(cfg(false, false), crane));
+    // The pressure pass: both Crane sides, no browser.
+    try testing.expect(remoteDebugging(cfg(true, true), crane));
+    try testing.expect(remoteDebugging(cfg(true, true), base));
+    try testing.expect(!remoteDebugging(cfg(true, true), chrome));
+}
+
+test "--only takes several pages, comma-separated: the on-demand pressure pass's pages" {
+    const blob: suite_mod.Page = .{ .page = "workloads/blob.html", .kind = .timed, .workloads = &.{"blob.slice"} };
+    const events: suite_mod.Page = .{ .page = "workloads/events.html", .kind = .timed, .workloads = &.{"events.custom-event"} };
+    const timers: suite_mod.Page = .{ .page = "workloads/timers.html", .kind = .timed, .workloads = &.{"timers.message-channel"} };
+    try testing.expect(pageSelected(blob, "workloads/blob.html,workloads/events.html"));
+    try testing.expect(pageSelected(events, "workloads/blob.html,workloads/events.html"));
+    try testing.expect(!pageSelected(timers, "workloads/blob.html,workloads/events.html"));
+    // One text, as before.
+    try testing.expect(pageSelected(timers, "timers"));
+    try testing.expect(!pageSelected(timers, "blob"));
 }

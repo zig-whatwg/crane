@@ -577,7 +577,34 @@ pub const Options = struct {
     /// --default, a window run with --steps=M,C): the memory pass is judged
     /// by the rule, and time and instructions are not. TODO(mempress1): stub.
     memory_only: bool = false,
+    /// The pressure pass ([ruling mempress1-3]): rule (b) reads its collected
+    /// figure. TODO(mempress1): stub - not read yet.
+    pressure: ?*const Pass = null,
+    pressure_name: []const u8 = "",
 };
+
+/// A memory-pass figure over the bar that rule (a) does not clear: what
+/// the on-demand pressure pass is run for ([ruling mempress1-3]).
+pub const Trigger = struct {
+    page: []const u8,
+    workload: []const u8,
+    measure: Measure,
+    ratio: f64,
+};
+
+/// The memory pass's figures over the bar that (a) does not clear.
+/// TODO(mempress1): stub.
+pub fn pressureTriggers(gpa: Allocator, memory: *const Pass, bar: f64) Allocator.Error![]const Trigger {
+    _ = .{ gpa, memory, bar };
+    return &.{};
+}
+
+/// The pages of `triggers`, each once, in their order.
+/// TODO(mempress1): stub.
+pub fn triggerPages(gpa: Allocator, triggers: []const Trigger) Allocator.Error![]const []const u8 {
+    _ = .{ gpa, triggers };
+    return &.{};
+}
 
 /// What the rule says of one steady or peak figure.
 pub const Verdict = enum {
@@ -1877,4 +1904,107 @@ test "a memory pass alone (no default pass in the window): memory judged by the 
     const summary2 = try write(&out2.writer, a, &memory2, &memory2, .{ .memory_only = true });
     try testing.expect(!summary2.failed());
     try testing.expect(std.mem.indexOf(u8, out2.written(), "VERDICT: within the bar on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)") != null);
+}
+
+/// `testRecord` on another page.
+fn testRecordOn(arena: Allocator, name: journal.EngineName, version: []const u8, page: []const u8, workload: []const u8, run: u32, settled: u64, peak: u64, collected: ?u64) !journal.Record {
+    var r = try testRecord(arena, name, version, workload, run, 10, 1, settled, peak, collected);
+    r.page = page;
+    return r;
+}
+
+test "the on-demand pressure pass's pages: the memory pass's figures over the bar that rule (a) does not clear, and only those" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (0..9) |i| {
+        const run: u32 = @intCast(i);
+        const j: u64 = @as(u64, i) * 4096;
+        // blob.slice: a real 5% on peak, one level - over, and (a) cannot clear it.
+        try records.append(a, try testRecordOn(a, .crane, "tip1", "workloads/blob.html", "blob.slice", run, 30 * mib + j, 63 * mib + j, 20 * mib + j));
+        try records.append(a, try testRecordOn(a, .crane_base, "base1", "workloads/blob.html", "blob.slice", run, 30 * mib + j, 60 * mib + j, 20 * mib + j));
+        // events.custom-event: the tip high more often on two shared levels - over, cleared by (a).
+        const tip_level: u64 = if (i < 2) 17 else 19;
+        const base_level: u64 = if (i < 6) 17 else 19;
+        try records.append(a, try testRecordOn(a, .crane, "tip1", "workloads/events.html", "events.custom-event", run, tip_level * mib + j, 40 * mib, 14 * mib + j));
+        try records.append(a, try testRecordOn(a, .crane_base, "base1", "workloads/events.html", "events.custom-event", run, base_level * mib + j, 40 * mib, 14 * mib + j));
+        // timers.message-channel: clean.
+        try records.append(a, try testRecordOn(a, .crane, "tip1", "workloads/timers.html", "timers.message-channel", run, 20 * mib + j, 50 * mib + j, 14 * mib + j));
+        try records.append(a, try testRecordOn(a, .crane_base, "base1", "workloads/timers.html", "timers.message-channel", run, 20 * mib + j, 50 * mib + j, 14 * mib + j));
+    }
+    const memory = try passOf(a, records.items);
+    const triggers = try pressureTriggers(a, &memory, default_bar);
+    try testing.expectEqual(@as(usize, 1), triggers.len);
+    try testing.expectEqualStrings("workloads/blob.html", triggers[0].page);
+    try testing.expectEqualStrings("blob.slice", triggers[0].workload);
+    try testing.expectEqual(Measure.peak, triggers[0].measure);
+    try testing.expect(triggers[0].ratio > 1.04 and triggers[0].ratio < 1.06);
+    const pages = try triggerPages(a, triggers);
+    try testing.expectEqual(@as(usize, 1), pages.len);
+    try testing.expectEqualStrings("workloads/blob.html", pages[0]);
+    // A clean pass asks for none.
+    var clean: std.ArrayList(journal.Record) = .empty;
+    for (records.items) |r| if (std.mem.eql(u8, r.workload, "timers.message-channel")) try clean.append(a, r);
+    const clean_pass = try passOf(a, clean.items);
+    try testing.expectEqual(@as(usize, 0), (try pressureTriggers(a, &clean_pass, default_bar)).len);
+}
+
+test "rule (b) reads the pressure pass's collected figure; where its two sides were read differently, the memory pass's own; steady and peak stay the memory pass's" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var default_records: std.ArrayList(journal.Record) = .empty;
+    var memory_records: std.ArrayList(journal.Record) = .empty;
+    var pressure_records: std.ArrayList(journal.Record) = .empty;
+    var differ_records: std.ArrayList(journal.Record) = .empty;
+    for (0..9) |i| {
+        const run: u32 = @intCast(i);
+        const j: u64 = @as(u64, i) * 4096;
+        try default_records.append(a, try testRecordOn(a, .crane, "tip1", "workloads/blob.html", "blob.slice", run, 30 * mib + j, 60 * mib, null));
+        try default_records.append(a, try testRecordOn(a, .crane_base, "base1", "workloads/blob.html", "blob.slice", run, 30 * mib + j, 60 * mib, null));
+        // The memory pass: steady 5% over, one level; its own collected reads 5% over too
+        // (500 ms after the forced collection).
+        try memory_records.append(a, try testRecordOn(a, .crane, "tip1", "workloads/blob.html", "blob.slice", run, 315 * mib / 10 + j, 60 * mib, 21 * mib + j));
+        try memory_records.append(a, try testRecordOn(a, .crane_base, "base1", "workloads/blob.html", "blob.slice", run, 30 * mib + j, 60 * mib, 20 * mib + j));
+        // The pressure pass: after the critical notice the two hold the same. Its steady and
+        // peak are wild, and must never be read.
+        try pressure_records.append(a, try withNotice(a, try testRecordOn(a, .crane, "tip1", "workloads/blob.html", "blob.slice", run, 90 * mib + j, 200 * mib, 16 * mib + j), 1));
+        try pressure_records.append(a, try withNotice(a, try testRecordOn(a, .crane_base, "base1", "workloads/blob.html", "blob.slice", run, 30 * mib + j, 60 * mib, 16 * mib + j), 1));
+        // A pressure pass against a base from before the notice: the base could not answer it.
+        try differ_records.append(a, try withNotice(a, try testRecordOn(a, .crane, "tip1", "workloads/blob.html", "blob.slice", run, 30 * mib + j, 60 * mib, 16 * mib + j), 1));
+        try differ_records.append(a, try withNotice(a, try testRecordOn(a, .crane_base, "base1", "workloads/blob.html", "blob.slice", run, 30 * mib + j, 60 * mib, 16 * mib + j), 0));
+    }
+    const default = try passOf(a, default_records.items);
+    const memory = try passOf(a, memory_records.items);
+    const pressure = try passOf(a, pressure_records.items);
+    const differ = try passOf(a, differ_records.items);
+    // Without a pressure pass: the memory pass's own collected figure, as before - over.
+    {
+        var out: Io.Writer.Allocating = .init(a);
+        const summary = try write(&out.writer, a, &default, &memory, .{});
+        try testing.expectEqual(@as(usize, 1), summary.memory_over);
+        try testing.expectEqual(@as(usize, 1), summary.memory_not_cleared);
+    }
+    // With it: (b) reads its collected figure (1.000) and clears; steady stays the memory pass's 1.05.
+    {
+        var out: Io.Writer.Allocating = .init(a);
+        const summary = try write(&out.writer, a, &default, &memory, .{ .pressure = &pressure, .pressure_name = "/w/pressure" });
+        const text = out.written();
+        try testing.expectEqual(@as(usize, 1), summary.memory_over);
+        try testing.expectEqual(@as(usize, 1), summary.memory_cleared_collected);
+        try testing.expect(std.mem.indexOf(u8, text, "blob.slice  memory pass, steady: 1.050") != null);
+        try testing.expect(std.mem.indexOf(u8, text, "collected (the pressure pass: after a full collection and the critical memory-pressure notice): 1.000") != null);
+        // The header names the pressure pass's pages and why they were run.
+        try testing.expect(std.mem.indexOf(u8, text, "pressure pass /w/pressure: 1 page (workloads/blob.html)") != null);
+        try testing.expect(std.mem.indexOf(u8, text, "blob.slice steady 1.050") != null);
+    }
+    // Its two sides read differently: the memory pass's own collected figure, said so - over.
+    {
+        var out: Io.Writer.Allocating = .init(a);
+        const summary = try write(&out.writer, a, &default, &memory, .{ .pressure = &differ, .pressure_name = "/w/pressure" });
+        const text = out.written();
+        try testing.expectEqual(@as(usize, 1), summary.memory_not_cleared);
+        try testing.expect(std.mem.indexOf(u8, text, "the pressure pass read the two sides differently (tip: after the notice in 9 of 9 launches; base: in 0 of 9): the memory pass's own collected figure") != null);
+    }
 }
