@@ -1,6 +1,8 @@
 //! The domains the devtools thread serves: Browser and Target for every
-//! session, Security for the browser target, and Runtime's one command a
-//! tab target answers (tmp/plans/cdp-part1-design.md 3.2).
+//! session, Security for the browser target, Runtime's one command a
+//! tab target answers (tmp/plans/cdp-part1-design.md 3.2), and the Memory
+//! command Chrome answers in the browser process for a browser or page
+//! session (domains/memory.zig).
 //!
 //! Chromium's browser-side handlers are the model (content/browser/devtools/
 //! protocol/target_handler.cc, browser_handler.cc, security_handler.cc;
@@ -28,6 +30,7 @@ pub const Handlers = struct {
     pub const Target = TargetDomain;
     pub const Security = SecurityDomain;
     pub const Runtime = RuntimeDomain;
+    pub const Memory = @import("domains/memory.zig");
 };
 
 fn serverOf(session: *Session) *Server {
