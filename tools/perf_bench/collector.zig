@@ -24,7 +24,10 @@
 //!           one sample of making them, `gc` and `js_heap` as for before
 //! A timed record's CPU and instructions are the process set's between its
 //! begin and end readings; its memory, the footprints at both and the peak
-//! the 50 ms sampler saw between them.
+//! the 50 ms sampler saw between them - and, where the host keeps one, the
+//! kernel's high-water mark over the same span (`footprint_peak_hw`: the
+//! runner starts each process's interval again at the begin mark and sets
+//! `hw_armed`; [ruling tools3-2]).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -87,6 +90,9 @@ const Pending = struct {
     begin: proc.Reading,
     footprint_start: u64,
     peak: u64,
+    /// The set's high-water interval was started again at this begin mark:
+    /// the end reading's `peakInterval` is this workload's.
+    hw: bool = false,
 };
 
 pub const Collector = struct {
@@ -113,6 +119,10 @@ pub const Collector = struct {
     /// The reading of the page's last collected mark, while no workload has
     /// begun since: the page's own row is then read after a collection too.
     last_collected: ?u64 = null,
+    /// Set by the runner for the begin mark it hands over when it started
+    /// every process's high-water interval again right after that mark's
+    /// reading (proc.resetPeak).
+    hw_armed: bool = false,
 
     const Before = struct { gc: []const u8, js_heap: ?f64 };
 
@@ -167,7 +177,8 @@ pub const Collector = struct {
             self.last_collected = null;
             if (!self.listed(mark.workload)) return self.note("begin of an unlisted workload: {s}", .{mark.workload});
             const p = try self.arena.create(Pending);
-            p.* = .{ .workload = try self.arena.dupe(u8, mark.workload), .begin = reading.*, .footprint_start = footprint, .peak = footprint };
+            p.* = .{ .workload = try self.arena.dupe(u8, mark.workload), .begin = reading.*, .footprint_start = footprint, .peak = footprint, .hw = self.hw_armed };
+            self.hw_armed = false;
             self.pending = p;
         } else if (std.mem.eql(u8, t, "end")) {
             const p = self.pending orelse return self.note("end without begin: {s}", .{mark.workload});
@@ -185,6 +196,7 @@ pub const Collector = struct {
                 .footprint_peak = @max(p.peak, @max(footprint, p.footprint_start)),
                 .resident_end = reading.resident(),
                 .processes = @intCast(reading.count),
+                .footprint_peak_hw = if (p.hw) reading.peakInterval() else null,
             };
             if (r.wall_ms.len == 0 or r.ops == 0) {
                 r.status = .@"error";
@@ -295,6 +307,8 @@ pub const Collector = struct {
             .footprint_peak = @max(self.peak_run, @max(end, loaded.footprint())),
             .resident_end = settled.resident(),
             .processes = @intCast(settled.count),
+            // The launch's: each process's mark since it started.
+            .footprint_peak_hw = settled.peakLifetime(),
         };
         try self.records.append(self.arena, r);
         try self.startup(workload);
@@ -314,6 +328,7 @@ pub const Collector = struct {
             .footprint_peak = @max(self.peak_run, @max(end, loaded.footprint())),
             .resident_end = done.resident(),
             .processes = @intCast(done.count),
+            .footprint_peak_hw = done.peakLifetime(),
             .footprint_settled = end,
             // In a collected pass the done mark follows the last workload's
             // collection with nothing run since: the page's row is collected
@@ -460,6 +475,47 @@ test "timed: begin and end make one record, with the CPU and memory between them
     try testing.expectEqual(journal.Status.unsupported, records[2].status);
     try testing.expectEqualStrings("TypeError: x", records[2].message.?);
     try journal.validate(records[2]);
+}
+
+fn hwReading(pid: i32, footprint: u64, interval: u64, lifetime: u64) proc.Reading {
+    var r = fakeReading(pid, 1, footprint);
+    r.usages[0].peak_interval = interval;
+    r.usages[0].peak_lifetime = lifetime;
+    return r;
+}
+
+test "the kernel's high-water mark: a workload's when its interval started at its begin mark, the launch's on the page's row ([ruling tools3-2])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var c: Collector = .{ .arena = a, .base = test_base, .page = .{ .page = "p.html", .kind = .timed, .workloads = &.{ "dom.a", "dom.b" } } };
+    try c.onMark(.{ .type = "loaded", .load_ms = 20 }, 300, &hwReading(9, 100, 100, 120));
+    // dom.a: the runner started the interval at its begin mark. The sampler
+    // saw 400 at most; the spike between two samples reached 690.
+    c.hw_armed = true;
+    try c.onMark(.{ .type = "begin", .workload = "dom.a" }, 310, &hwReading(9, 150, 150, 150));
+    try testing.expect(!c.hw_armed);
+    c.notePeak(400);
+    try c.onMark(.{ .type = "end", .workload = "dom.a", .ops = 1, .wall_ms = &.{1.0} }, 330, &hwReading(9, 200, 690, 700));
+    // dom.b: not armed (the host keeps no mark, or the reset failed): none.
+    try c.onMark(.{ .type = "begin", .workload = "dom.b" }, 340, &hwReading(9, 150, 690, 700));
+    try c.onMark(.{ .type = "end", .workload = "dom.b", .ops = 1, .wall_ms = &.{1.0} }, 350, &hwReading(9, 160, 690, 700));
+    try c.onMark(.{ .type = "done" }, 360, &hwReading(9, 160, 690, 700));
+    const records = try c.finish(.done);
+    try testing.expectEqual(@as(u64, 400), records[0].memory.?.footprint_peak);
+    try testing.expectEqual(@as(?u64, 690), records[0].memory.?.footprint_peak_hw);
+    try testing.expectEqual(@as(?u64, null), records[1].memory.?.footprint_peak_hw);
+    // The page's row: the launch's mark (each process's since it started).
+    try testing.expectEqualStrings("page.attributes", records[2].workload);
+    try testing.expectEqual(@as(?u64, 700), records[2].memory.?.footprint_peak_hw);
+    // A host that keeps none: no figure on any row.
+    var d: Collector = .{ .arena = a, .base = test_base, .page = .{ .page = "p.html", .kind = .timed, .workloads = &.{"dom.a"} } };
+    try d.onMark(.{ .type = "loaded", .load_ms = 20 }, 300, &fakeReading(9, 1, 100));
+    d.hw_armed = true;
+    try d.onMark(.{ .type = "begin", .workload = "dom.a" }, 310, &fakeReading(9, 1, 150));
+    try d.onMark(.{ .type = "end", .workload = "dom.a", .ops = 1, .wall_ms = &.{1.0} }, 330, &fakeReading(9, 1, 200));
+    try d.onMark(.{ .type = "done" }, 360, &fakeReading(9, 1, 160));
+    for (try d.finish(.done)) |r| try testing.expectEqual(@as(?u64, null), r.memory.?.footprint_peak_hw);
 }
 
 test "a workload the page never ended is a timeout, or a crash when the engine exited" {

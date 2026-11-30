@@ -186,6 +186,16 @@ pub const Memory = struct {
     /// it was, and a perf_bench from before 2026-11-17 reads every journal
     /// but a collected pass's.
     footprint_collected: ?u64 = null,
+    /// macOS: the kernel's high-water mark of the set's footprint over the
+    /// same span as `footprint_peak` - begin to end for a timed workload
+    /// (its interval started again at the begin mark), the launch for a
+    /// page's own row - with every transient peak a 50 ms sampler can miss
+    /// ([ruling tools3-2], queue 81: observers.intersection-construct's
+    /// sampled peak spread 56.3-68.9 MB over identical launches). Summed
+    /// over the set's processes, so exact for one process (Crane) and an
+    /// upper bound for several. Absent where the host keeps no such mark: a
+    /// line without the field is byte for byte what it was.
+    footprint_peak_hw: ?u64 = null,
 };
 
 pub const Record = struct {
@@ -467,6 +477,21 @@ test "a collected pass's row carries the footprint after a collection; every oth
     const back = try parseLine(arena.allocator(), std.mem.trimEnd(u8, out.written(), "\n"));
     try testing.expectEqual(@as(?u64, 1100), back.memory.?.footprint_collected);
     try testing.expectEqual(@as(?u64, 1150), back.memory.?.footprint_settled);
+}
+
+test "a row with the kernel's high-water mark carries it last in its memory; every other line is what it was ([ruling tools3-2])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const plain = try parseLine(arena.allocator(), std.mem.trimEnd(u8, golden_timed, "\n"));
+    try testing.expectEqual(@as(?u64, null), plain.memory.?.footprint_peak_hw);
+    var r = sampleTimed();
+    r.memory.?.footprint_peak_hw = 2048;
+    var out: Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try writeLine(&out.writer, r);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\"processes\":1,\"footprint_peak_hw\":2048}") != null);
+    const back = try parseLine(arena.allocator(), std.mem.trimEnd(u8, out.written(), "\n"));
+    try testing.expectEqual(@as(?u64, 2048), back.memory.?.footprint_peak_hw);
 }
 
 test "the pinned line reads back into the same record" {
