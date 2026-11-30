@@ -104,10 +104,10 @@ fn holderOf(owner: *Instance) Holder {
 /// wraps nothing more, an object with no template - draws no edge and is no
 /// failure, as before (`onlyMemory`).
 ///
-/// TODO(traceerr1, after flakes4's merge): an owner script has not seen keeps
-/// its child in the wrapper cache's `deferEdge`, which allocates AFTER the
-/// child was wrapped; that hold is to be reserved before the wrap
-/// (WrapperCache.reserveDeferredEdge), so its failure too changes nothing.
+/// An owner script has not seen keeps its child in its realm's wrapper
+/// cache, whose storage for the edge is reserved BEFORE the child is wrapped
+/// (WrapperCache.reserveDeferredEdge): a failure there wraps nothing, and a
+/// wrap that succeeds is always kept.
 pub fn traceChildChecked(owner: *Instance, child: *Instance, slot: TracedSlot) engine.Error!void {
     var buffer: [128]u8 = undefined;
     // A slot name too long for a key is a caller's bug, never memory: no
@@ -127,10 +127,16 @@ pub fn traceChildChecked(owner: *Instance, child: *Instance, slot: TracedSlot) e
         .object => |object| ffi.v8_Global_Dispose(object),
         .unwrapped, .none => {},
     };
+    // An unwrapped owner's edge storage first, so a failure wraps nothing.
+    if (holder == .unwrapped) try holder.unwrapped.reserveDeferredEdge(owner, key);
     // The child's wrapper, held for the length of the call too.
-    const child_wrapper = support.relevantWrapper(entered.isolate, child) catch |err| return onlyMemory(err);
+    const child_wrapper = support.relevantWrapper(entered.isolate, child) catch |err| {
+        if (holder == .unwrapped) holder.unwrapped.cancelDeferredEdge(owner, key);
+        return onlyMemory(err);
+    };
     if (!ffi.v8_Value_IsObject(child_wrapper)) {
         ffi.v8_Global_Dispose(child_wrapper);
+        if (holder == .unwrapped) holder.unwrapped.cancelDeferredEdge(owner, key);
         return;
     }
     switch (holder) {
@@ -139,7 +145,7 @@ pub fn traceChildChecked(owner: *Instance, child: *Instance, slot: TracedSlot) e
             ffi.v8_Object_SetPrivateRef(@ptrCast(object), key.ptr, @intCast(key.len), child_wrapper);
         },
         // The cache takes the child's Global over, on failure too.
-        .unwrapped => |cache| try cache.deferEdge(owner, key, child_wrapper),
+        .unwrapped => |cache| try cache.fillDeferredEdge(owner, key, child_wrapper),
         .none => ffi.v8_Global_Dispose(child_wrapper),
     }
 }
@@ -176,15 +182,20 @@ pub fn traceValueChecked(owner: *Instance, value: engine.JSValue, slot: TracedSl
         .object => |object| ffi.v8_Global_Dispose(object),
         .unwrapped, .none => {},
     };
+    // An unwrapped owner's edge storage first, as traceChildChecked's.
+    if (holder == .unwrapped) try holder.unwrapped.reserveDeferredEdge(owner, key);
     // Held for the length of the call, so nothing made below collects it.
-    const held = support.ownGlobal(entered, value) catch |err| return onlyMemory(err);
+    const held = support.ownGlobal(entered, value) catch |err| {
+        if (holder == .unwrapped) holder.unwrapped.cancelDeferredEdge(owner, key);
+        return onlyMemory(err);
+    };
     switch (holder) {
         .object => |object| {
             defer ffi.v8_Global_Dispose(held);
             ffi.v8_Object_SetPrivateRef(@ptrCast(object), key.ptr, @intCast(key.len), held);
         },
         // The cache takes the Global over, on failure too.
-        .unwrapped => |cache| try cache.deferEdge(owner, key, held),
+        .unwrapped => |cache| try cache.fillDeferredEdge(owner, key, held),
         .none => ffi.v8_Global_Dispose(held),
     }
 }

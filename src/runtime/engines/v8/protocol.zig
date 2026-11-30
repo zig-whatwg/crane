@@ -1287,8 +1287,7 @@ fn hasOwnRealmWrapper(instance: *Instance) bool {
 /// wrapper cache record, or in the table its wrapper takes it from
 /// (wrapper_cache.holdForPendingActivity).
 pub fn keepPlatformObjectAliveChecked(instance: *Instance) Error!void {
-    if (instance.vtable.counted != null) return @import("node_wrappers.zig").keepChecked(instance);
-    worker_realm.keepPlatformObjectAlive(instance);
+    return worker_realm.keepPlatformObjectAlive(instance);
 }
 
 pub fn releasePlatformObject(instance: *Instance) void {

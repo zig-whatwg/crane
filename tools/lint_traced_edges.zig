@@ -20,9 +20,11 @@
 //! What is counted, in src/**/*.zig through std.zig.Ast's tokens (tests left
 //! out): a call `R.M(` whose receiver R and member M are one of `counted` -
 //! the protocol's void helpers through `engine` (or `@import("engine")`),
-//! and the adapter's own void paths that drop the same failure until their
-//! files convert (wrapper_cache's keepOpaqueRoot and holdForPendingActivity,
-//! worker_realm's keep).
+//! and the adapter's own void path that drops the same failure
+//! (protocol_tracing.traceChild, which wrapper_cache's keepOpaqueRoot
+//! calls). The adapter's keeps report theirs since lane traceerr1
+//! (wrapper_cache.holdForPendingActivity, worker_realm's and node_wrappers'
+//! keeps), so they are not counted.
 //!
 //! Each site carries its classification on a line in the comment block
 //! directly above it:
@@ -72,9 +74,6 @@ pub const counted = [_]Counted{
     // The V8 adapter's own void paths over the same failures.
     .{ .receiver = "tracing", .member = "traceChild", .op = "traceChild" },
     .{ .receiver = "protocol_tracing", .member = "traceChild", .op = "traceChild" },
-    .{ .receiver = "node_wrappers", .member = "keep", .op = "keepPlatformObjectAlive" },
-    .{ .receiver = "wrapper_cache", .member = "holdForPendingActivity", .op = "keepPlatformObjectAlive" },
-    .{ .receiver = "worker_realm", .member = "keepPlatformObjectAlive", .op = "keepPlatformObjectAlive" },
 };
 
 fn countedOp(receiver: []const u8, member: []const u8) ?[]const u8 {
@@ -590,13 +589,14 @@ test "@import(\"engine\") as the receiver, and the adapter's own void paths" {
         \\fn f() void {
         \\    @import("engine").traceChild(a, b, s);
         \\    tracing.traceChild(a, b, s);
-        \\    return node_wrappers.keep(a);
+        \\    protocol_tracing.traceChild(a, b, s);
         \\}
-        \\pub fn g(i: *I) void {
-        \\    wrapper_cache.holdForPendingActivity(i);
-        \\    worker_realm.keepPlatformObjectAlive(i);
+        \\pub fn g(i: *I) !void {
+        \\    try wrapper_cache.holdForPendingActivity(i);
+        \\    try worker_realm.keepPlatformObjectAlive(i);
+        \\    try node_wrappers.keepChecked(i);
         \\}
-    , &.{ "f traceChild", "f traceChild", "f keepPlatformObjectAlive", "g keepPlatformObjectAlive", "g keepPlatformObjectAlive" });
+    , &.{ "f traceChild", "f traceChild", "f traceChild" });
 }
 
 test "calls in tests and in comments or strings are not counted" {

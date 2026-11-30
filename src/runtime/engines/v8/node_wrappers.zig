@@ -615,12 +615,6 @@ pub fn keepChecked(instance: *runtime.Instance) error{OutOfMemory}!void {
     holdKept(isolate, instance, slot, gop.value_ptr);
 }
 
-/// `keepChecked` with its failure dropped, for the wrapper cache's
-/// `holdForPendingActivity` until it reports failure itself (lane traceerr1).
-pub fn keep(instance: *runtime.Instance) void {
-    keepChecked(instance) catch {};
-}
-
 /// engine.releasePlatformObject for a node: one keep ends; at the last its
 /// root goes. A release with no keep - never taken, or taken once and
 /// released twice - changes nothing and is reported in Debug, as the
