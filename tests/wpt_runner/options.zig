@@ -810,7 +810,11 @@ test "matchesFilter" {
     try testing.expect(!options.matchesFilter("urlpattern/urlpattern.any.js"));
 }
 
-test "matchesFilter with specific files overrides directory filters" {
+test "matchesFilter with specific files and directory filters matches either (the union)" {
+    // Lane flakes4 (queue 89): the named files used to override the
+    // directories, so a run given both dropped every directory silently.
+    // WPT's own runner makes each path, file or directory, an include rule
+    // (tools/wptrunner/wptrunner/testloader.py TestFilter).
     const testing = std.testing;
     const allocator = testing.allocator;
 
@@ -821,7 +825,9 @@ test "matchesFilter with specific files overrides directory filters" {
     try options.specific_files.append(allocator, try allocator.dupe(u8, "dom/events/Event.html"));
 
     try testing.expect(options.matchesFilter("dom/events/Event.html"));
-    try testing.expect(!options.matchesFilter("url/url-constructor.any.js"));
+    try testing.expect(options.matchesFilter("url/url-constructor.any.js"));
+    try testing.expect(!options.matchesFilter("dom/events/EventTarget.html"));
+    try testing.expect(!options.matchesFilter("urlpattern/urlpattern.any.js"));
 }
 
 test "config is reachable from options" {

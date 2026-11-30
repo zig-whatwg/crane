@@ -793,3 +793,92 @@ test "discoverTests supports --crashtests and --include-crashtests without chang
         try testing.expectEqual(@as(usize, 3), result.total_manifest_urls);
     }
 }
+
+const mixed_paths_manifest =
+    \\{"version": 9, "url_base": "/", "items": {"testharness": {
+    \\  "dom": {
+    \\    "nodes": {"Node-appendChild.html": ["h", [null, {}]], "Node-cloneNode.html": ["h", [null, {}]]},
+    \\    "events": {"Event-constructors.any.js": ["h", ["dom/events/Event-constructors.any.html", {}]],
+    \\               "EventTarget-dispatchEvent.html": ["h", [null, {}]]}
+    \\  }
+    \\}}}
+;
+
+const mixed_paths_files = [_][]const u8{
+    "dom/nodes/Node-appendChild.html",
+    "dom/nodes/Node-cloneNode.html",
+    "dom/events/Event-constructors.any.js",
+    "dom/events/EventTarget-dispatchEvent.html",
+};
+
+test "named files and directories together discover the union, each file once" {
+    // Lane flakes4 (queue 89): given a file and a directory, discovery ran the
+    // named files only and dropped every directory without a word (rejprom1's
+    // leaks run, 2026-11-30: 2 of 17 files, "Found 2 test files in 0
+    // directories"). WPT's own runner takes both kinds as include rules and
+    // runs every test either matches (tools/wptrunner/wptrunner/
+    // wptcommandline.py: test_list joins `include`; testloader.py
+    // TestFilter).
+    const allocator = testing.allocator;
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeManifestTree(tmp.dir, mixed_paths_manifest, &mixed_paths_files);
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(root);
+
+    // A file outside the directory, and the directory: all three.
+    {
+        var options = testOptions(allocator);
+        defer options.deinit();
+        options.wpt_root = root;
+        try options.specific_files.append(allocator, try allocator.dupe(u8, "dom/nodes/Node-cloneNode.html"));
+        try options.filters.append(allocator, try allocator.dupe(u8, "dom/events"));
+        var result = try discoverTests(allocator, options);
+        defer result.deinit();
+        try testing.expectEqual(@as(usize, 3), result.test_files.items.len);
+        // The named files first, as named; then each directory's files in
+        // the order a directory run takes them.
+        try testing.expectEqualStrings("dom/nodes/Node-cloneNode.html", result.test_files.items[0].path);
+        try testing.expectEqualStrings("dom/events/Event-constructors.any.js", result.test_files.items[1].path);
+        try testing.expectEqualStrings("dom/events/EventTarget-dispatchEvent.html", result.test_files.items[2].path);
+    }
+
+    // A file inside the directory - named by its test URL - and the
+    // directory: each source once.
+    {
+        var options = testOptions(allocator);
+        defer options.deinit();
+        options.wpt_root = root;
+        try options.specific_files.append(allocator, try allocator.dupe(u8, "dom/events/Event-constructors.any.html"));
+        try options.filters.append(allocator, try allocator.dupe(u8, "dom/events/"));
+        try options.filters.append(allocator, try allocator.dupe(u8, "dom/nodes"));
+        var result = try discoverTests(allocator, options);
+        defer result.deinit();
+        try testing.expectEqual(@as(usize, 4), result.test_files.items.len);
+        try testing.expectEqualStrings("dom/events/Event-constructors.any.js", result.test_files.items[0].path);
+        try testing.expectEqualStrings("dom/events/EventTarget-dispatchEvent.html", result.test_files.items[1].path);
+        try testing.expectEqualStrings("dom/nodes/Node-appendChild.html", result.test_files.items[2].path);
+        try testing.expectEqualStrings("dom/nodes/Node-cloneNode.html", result.test_files.items[3].path);
+    }
+
+    // Files alone and directories alone are unchanged.
+    {
+        var options = testOptions(allocator);
+        defer options.deinit();
+        options.wpt_root = root;
+        try options.specific_files.append(allocator, try allocator.dupe(u8, "dom/nodes/Node-cloneNode.html"));
+        var result = try discoverTests(allocator, options);
+        defer result.deinit();
+        try testing.expectEqual(@as(usize, 1), result.test_files.items.len);
+    }
+    {
+        var options = testOptions(allocator);
+        defer options.deinit();
+        options.wpt_root = root;
+        try options.filters.append(allocator, try allocator.dupe(u8, "dom/events"));
+        var result = try discoverTests(allocator, options);
+        defer result.deinit();
+        try testing.expectEqual(@as(usize, 2), result.test_files.items.len);
+    }
+}
