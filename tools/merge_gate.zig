@@ -1329,6 +1329,12 @@ pub const BugGate = struct {
     handle_problem: ?Found = null,
     crashes: []const []const u8 = &.{},
     new_lines: []const []const u8 = &.{},
+    /// `intermittent: seen|clean <test>\t<subtest>`: build_compare's note on
+    /// each KNOWN intermittent entry of tools/wpt_build_differences.txt,
+    /// whether this run showed it (for --history's STALE count) - never a
+    /// NEW difference.
+    intermittent_seen: u32 = 0,
+    intermittent_clean: u32 = 0,
 };
 
 fn isHandleProblem(l: []const u8) bool {
@@ -3048,6 +3054,47 @@ test "wpt_build_compare's report: the gate, the handle gate's coverage, NEW diff
     try testing.expectEqualStrings("dom/x.html", bad.crashes[0]);
     try testing.expectEqual(@as(usize, 2), bad.new_lines.len);
     try testing.expectEqualStrings("/dom/y.html\tsub one", bad.new_lines[0]);
+}
+
+const fixture_intermittent = @embedFile("merge_gate_fixtures/icon2-bug-compare-intermittent.txt");
+
+test "wpt_build_compare's report: an `intermittent: seen|clean` line after the NEW section is a known entry's note, not a NEW difference (queue 94, icon2's A/B 2026-11-30)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    // icon2's FULL A/B at 509077127: 4 NEW differences, then the 8
+    // `intermittent: clean` lines build_compare prints for the known
+    // intermittent entries of tools/wpt_build_differences.txt this run did
+    // not show (tests/wpt_runner/build_compare.zig, `Verdict.intermittent`).
+    const g = try parseBugGate(ar, fixture_intermittent, 1);
+    try testing.expectEqual(@as(u64, 4), g.new_differences);
+    try testing.expectEqual(@as(usize, 4), g.new_lines.len);
+    for (g.new_lines) |l| try testing.expect(!mem.startsWith(u8, l, "intermittent: "));
+    try testing.expectEqualStrings("/performance-timeline/droppedentriescount.any.html\tDropped entries only surfaced on the first callback.", g.new_lines[0]);
+    try testing.expectEqualStrings("/content-security-policy/script-src/script-src-trusted_types_eval_multiple_policies_allowed.window.html\tIndirect `eval` is allowed when every policy allows it.", g.new_lines[3]);
+    // The notes, counted: 8 clean, 0 seen.
+    try testing.expectEqual(@as(u32, 8), g.intermittent_clean);
+    try testing.expectEqual(@as(u32, 0), g.intermittent_seen);
+    try testing.expect(!g.build_compare_pass);
+
+    // `seen` lines too, and with no NEW section before them.
+    const seen = try parseBugGate(ar, "differences: 1 (1 known, 0 NEW, 0 STALE)\n" ++
+        "intermittent: seen /dom/a.html\tsub a\n" ++
+        "intermittent: clean /dom/b.html\t*\n" ++
+        "build compare: PASS\n", 1);
+    try testing.expectEqual(@as(usize, 0), seen.new_lines.len);
+    try testing.expectEqual(@as(u32, 1), seen.intermittent_seen);
+    try testing.expectEqual(@as(u32, 1), seen.intermittent_clean);
+    // A NEW line after the notes would be another report's: the notes end
+    // the NEW section.
+    const after = try parseBugGate(ar, "differences: 1 (0 known, 1 NEW, 0 STALE)\n" ++
+        "NEW differences - each is a bug to investigate; a line for tools/wpt_build_differences.txt once it has an owner and evidence:\n" ++
+        "/dom/y.html\tsub one\tPASS\tFAIL\t<owner>\t<evidence>\n" ++
+        "intermittent: clean /dom/b.html\tsub b\n" ++
+        "/dom/z.html\tsub two\tPASS\tFAIL\t<owner>\t<evidence>\n" ++
+        "build compare: FAIL\n", 1);
+    try testing.expectEqual(@as(usize, 1), after.new_lines.len);
+    try testing.expectEqualStrings("/dom/y.html\tsub one", after.new_lines[0]);
 }
 
 const cost_text =
