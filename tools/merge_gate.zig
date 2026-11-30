@@ -3428,7 +3428,7 @@ test "the check: an unstable WPT verify passes only with a `verify` ruling for e
     try testing.expect(reportHas(&r4, "REFUSED WPT verify not STABLE", "no tally of its unstable entries"));
 }
 
-test "verify coverage: a changed tools/*.zig or tests/wpt_runner/*.zig with test blocks must be verified; one without is not" {
+test "verify coverage: a changed tools/**/*.zig or tests/wpt_runner/*.zig with test blocks must be verified; one without is not" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const ar = arena.allocator();
@@ -3437,23 +3437,29 @@ test "verify coverage: a changed tools/*.zig or tests/wpt_runner/*.zig with test
     try testing.expect(!hasTestBlock("const s =\n    \\\\test \"not one\"\n;\n// test \"nor this\"\n"));
     try testing.expect(isTestHostPath("tools/merge_gate.zig"));
     try testing.expect(isTestHostPath("tests/wpt_runner/ab.zig"));
-    try testing.expect(!isTestHostPath("tools/sub/x.zig"));
+    // A tool's subdirectory too (main, 2026-11-29, lane gatefix2: test-verify
+    // takes tools/** since then): tools/perf_bench/cost.zig.
+    try testing.expect(isTestHostPath("tools/sub/x.zig"));
+    try testing.expect(isTestHostPath("tools/perf_bench/cost.zig"));
+    try testing.expect(!isTestHostPath("tests/wpt_runner/sub/x.zig"));
     try testing.expect(!isTestHostPath("tools/wpt_subset.py"));
     try testing.expect(!isTestHostPath("src/dom/node.zig"));
     var g: FakeGit = .{};
     try fakeRepo(ar, &g);
-    const lane = "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00tools/x.zig\x00tools/y.zig\x00tests/wpt_runner/z.zig\x00";
+    const lane = "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00tools/x.zig\x00tools/y.zig\x00tests/wpt_runner/z.zig\x00tools/perf_bench/w.zig\x00";
     try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, lane);
     try g.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ sha_b, lane);
     try g.put(ar, "show " ++ sha_b ++ ":tools/x.zig", "pub fn main() void {}\ntest \"x\" {}\n");
     try g.put(ar, "show " ++ sha_b ++ ":tools/y.zig", "pub fn main() void {}\n");
     try g.put(ar, "show " ++ sha_b ++ ":tests/wpt_runner/z.zig", "test \"z\" {}\n");
+    try g.put(ar, "show " ++ sha_b ++ ":tools/perf_bench/w.zig", "test \"w\" {}\n");
     const ev = try evidenceFor(ar, sha_b, &.{.{ .path = "rulings.txt", .text = rulings_text }});
     const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
     try testing.expect(reportHas(&r, "MISSING test-verify (plain) on macos", "does not name tools/x.zig"));
     try testing.expect(!reportHas(&r, "MISSING", "tools/y.zig"));
     try testing.expect(reportHas(&r, "NOTE verify needs", "tools/x.zig"));
     try testing.expect(reportHas(&r, "NOTE verify needs", "tests/wpt_runner/z.zig"));
+    try testing.expect(reportHas(&r, "NOTE verify needs", "tools/perf_bench/w.zig"));
 }
 
 test "the check: a test file main merged after the gates is main's change, not the lane's: the native gates stand" {
