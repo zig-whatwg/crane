@@ -776,6 +776,36 @@ it says so and reads the memory pass's own collected figure, read the old way on
 forced collection, no notice) cannot be set against pressure-pass figures**; steady, peak and the
 published rounds are read exactly as before.
 
+**The proof** (lane mempress1, 2026-11-30, the lane's tip 0cf2a11a3;
+wpt-results/lanes/mempress1/evidence/):
+
+- **Base-vs-base, chat.local** (one release console against itself, `--steps=M,P,C`, 9 launches a
+  side, bvb-0cf2a11a3/): no memory figure above the bar. Outside the rows `cost` marks as two
+  levels, the memory pass's tip/base ratios are within 1.7% (largest deviation: steady 0.015, peak
+  0.017; mean 0.0016 and 0.0014). The pressure pass's collected figure reads a geometric mean of
+  0.9993. Its launches spread less than the memory pass's collected figure: per-row relative median
+  absolute deviation, 90th percentile, 0.0051 and 0.0056 against 0.0096 and 0.0094. Against the
+  memory pass's collected figure it reads a geometric mean of 0.907 over 83 rows, with
+  `parser.inner-html-large` 61.7 -> 15.1 MB, `parser.dom-parser` 44.6 -> 15.7 MB and `page.parser`
+  26.1 -> 15.1 MB. The smallest pages read up to 3% higher in it (`dom.setter-loop` 14.0 ->
+  14.5 MB); that pass also runs the consoles in their remote-debugging mode. Each pass took
+  37 minutes.
+- **The rc9 `page.timers` pair** (rc9 against rc9^, each with the lane's src commits applied,
+  rc9pair-pressure-bc8908693/): the memory pass reads steady 1.068 (19.5 | 18.3 MB), as costfix1
+  read it at the default settle. The pressure pass reads collected 0.999 (14.6 | 14.6 MB):
+  CLEARED (b). Costfix1's 2 s settle read 0.998.
+- **The cost pair, the tip against main a42968317** (costpair-0cf2a11a3/): D, M and C, with P on
+  demand. P ran for `workloads/fetch.html` only (`fetch.loopback-json` steady 1.033) and took 4
+  minutes. Main's console has no Memory domain, so its side read no notice, and `cost` fell back to
+  the memory pass's own collected figure (1.002). Verdict: within the bar.
+- **Linux, server1** (base-vs-base, 5 launches a side, the memory pass then a full pressure pass,
+  linux-bvb-0cf2a11a3/): the notice was answered before 415 of the 415 collected readings on each
+  side. Against the memory pass's collected figure, the pressure pass reads a geometric mean of
+  0.904 (`parser.inner-html-large` 55.4 -> 8.9 MB). Base-vs-base, its collected figure reads a
+  geometric mean of 1.0113, and two rows stay over the bar against themselves (`page.style` 1.057,
+  `json.stringify` 1.054). That is Linux's memory noise at 5 launches (below), and it is why a
+  Linux pair is evidence, never the bar.
+
 ## perf_bench on Linux
 
 `perf_bench` runs on Linux (lane tl2, 2026-11-17: `tools/perf_bench/proc_linux.zig`), so a server1
