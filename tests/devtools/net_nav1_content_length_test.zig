@@ -314,7 +314,12 @@ test "Item 2: navigation to 401 Basic challenge raises CDP Fetch.authRequired an
     const auth_url2 = try page2.site.url(&url_buf2, "/auth");
     gpa.allocator().free(try page2.evaluate(try std.fmt.bufPrint(&src_buf, "location.href = '{s}'; 0", .{auth_url2})));
 
-    const paused = try page2.client.waitEvent("Fetch.requestPaused");
+    // The navigation's own paused request, not the default /favicon.ico's:
+    // page2's first page fetches it at the first idle point after load
+    // (ruling icon2-8), and under the "*" pattern it can pause first - and
+    // the navigation's "abort a document" then ends it, so continuing its id
+    // failed.
+    const paused = try page2.client.waitNetworkEventFor("Fetch.requestPaused", .{ .url_suffix = "/auth" });
     defer paused.deinit();
     const id = cdp.stringAt(paused.value, "params.requestId").?;
     var continue_params: [256]u8 = undefined;
