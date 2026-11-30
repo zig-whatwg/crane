@@ -20,8 +20,8 @@
 //!   javascript: URL" runs script in the navigable's active document, which
 //!   is no longer fully active - so a javascript: URL does nothing there
 //!   (HTML runs no task of a document that is not fully active). Any other
-//!   navigation replaces it: this test's recovery for that frame is a data:
-//!   URL.
+//!   navigation replaces it: this test's recovery for that frame is an
+//!   about:blank (Navigation.recovery says why not a data: URL).
 //!
 //! What remains, stated: HTML makes the new document before it unloads the
 //! old one ("attempt to populate the history entry's document" precedes
@@ -77,13 +77,34 @@ const Navigation = enum {
     /// The navigation that must work afterwards, with memory to spare. A
     /// javascript: URL runs in the frame's active document, which a failed
     /// round may have unloaded already ("evaluate a javascript: URL" needs
-    /// it fully active), so the javascript: frame is checked with a data:
-    /// URL, a navigation that needs nothing of the document it replaces.
+    /// it fully active), so the javascript: frame is checked with a
+    /// navigation that needs nothing of the document it replaces: about:blank,
+    /// whose document takes the page's origin, so the next round's javascript:
+    /// URL runs there. (It was a data: URL, whose document is opaque: every
+    /// later javascript: URL was a cross-origin one, which "navigate to a
+    /// javascript: URL" step 4 ignores - round 0 failed nothing and the sweep
+    /// ended there, untested, until lane flakes4's check that a round which
+    /// failed nothing ran its work. v8up_abandoned_navigation_test's
+    /// javascript_frame_recovery is the same about:blank.)
     fn recovery(self: Navigation, allocator: std.mem.Allocator, text: []const u8) ![]u8 {
         return switch (self) {
             .srcdoc => self.script(allocator, text),
-            .javascript_url => std.fmt.allocPrint(allocator, "document.getElementById('n').src = 'data:text/html,<p id=t>{s}</p>';", .{text}),
+            .javascript_url => std.fmt.allocPrint(allocator, "document.getElementById('n').src = 'about:blank?{s}';", .{text}),
         };
+    }
+
+    /// Whether the frame's new document is the recovery's for `text`.
+    fn recovered(self: Navigation, page: anytype, realm: runtime.Context, text: []const u8) !bool {
+        switch (self) {
+            .srcdoc => return frameShows(page, realm, self, text),
+            .javascript_url => {
+                const url = try page.evaluateScriptToString("(() => { const d = document.getElementById('n').contentDocument; return d ? d.URL : 'none'; })()", testing.allocator);
+                defer testing.allocator.free(url);
+                var want_buffer: [64]u8 = undefined;
+                const want = try std.fmt.bufPrint(&want_buffer, "about:blank?{s}", .{text});
+                return std.mem.eql(u8, url, want);
+            },
+        }
     }
 };
 
@@ -133,7 +154,7 @@ fn navigateAndWait(browser: anytype, page: anytype, realm: runtime.Context, navi
     try loop_settle.settle(browser);
     const now = (try frameDocument(page, realm, navigation)) orelse return false;
     if (now == before and runtime.SlabAllocator.generationOf(now) == before_generation) return false;
-    return frameShows(page, realm, navigation, text);
+    return navigation.recovered(page, realm, text);
 }
 
 fn sweep(navigation: Navigation, rounds: usize) !void {
@@ -173,7 +194,7 @@ fn sweep(navigation: Navigation, rounds: usize) !void {
         }
         // The navigable is still usable: the next navigation shows its
         // document.
-        const text = try std.fmt.bufPrint(&text_buffer, "round {d}", .{round});
+        const text = try std.fmt.bufPrint(&text_buffer, "round-{d}", .{round});
         if (!try navigateAndWait(browser, page, realm, navigation, text)) {
             std.debug.print("{s}: after failing allocation {d}, the frame never navigated again\n", .{ @tagName(navigation), round });
             return error.WedgedNavigable;
