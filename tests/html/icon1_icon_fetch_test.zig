@@ -285,23 +285,28 @@ const png_bytes =
 // block (the user's rulings icon2-2 to icon2-6).
 // ---------------------------------------------------------------------------
 
-/// The user's ruling icon2-2 (icon fetches' resource timing): an entry for
-/// the default /favicon.ico, initiatorType "other" for every icon fetch. The
-/// initiatorType of the default /favicon.ico's PerformanceResourceTiming
-/// entry, or null for none, and of an explicit <link rel=icon>'s. Probe:
-/// Chrome and Firefox "other" for both, Safari "icon" for both. The spec:
-/// no entry for the default (its request has no initiator type; Fetch marks
-/// resource timing only for a non-null one) and "link" for an explicit icon
-/// (HTML "default fetch and process the linked resource" step 5).
-const default_favicon_initiator_type: ?[]const u8 = "other";
+/// Icon fetches' resource timing. The initiatorType of the default
+/// /favicon.ico's PerformanceResourceTiming entry, or null for none, and of
+/// an explicit <link rel=icon>'s. Probe: Chrome and Firefox "other" for both,
+/// Safari "icon" for both. The spec: no entry for the default (its request
+/// has no initiator type; Fetch marks resource timing only for a non-null
+/// one) and "link" for an explicit icon (HTML "default fetch and process the
+/// linked resource" step 5). The user's ruling icon2-2 chose "other" for
+/// every icon fetch; the user's ruling icon2-12 (2026-11-30) gives the
+/// default /favicon.ico the spec's - no entry - which keeps it out of a
+/// page's resource timing as the browsers' WPT runs do (Firefox's test
+/// profile never requests it; Chrome's entry comes about 52 ms after load).
+/// An explicit icon keeps icon2-2's "other".
+const default_favicon_initiator_type: ?[]const u8 = null;
 const link_icon_initiator_type = "other";
 
-/// The user's ruling icon2-3 (a CSP-blocked default /favicon.ico fires
-/// securitypolicyviolation and sends the report). Firefox
-/// and Safari fire securitypolicyviolation and send the report (the spec: the
-/// fetch's client is the Document); Chrome checks silently and fetches nothing
-/// (Document::DefaultFaviconAllowedByCSP, crbug.com/820846).
-const default_favicon_csp_reports = true;
+/// A CSP-blocked default /favicon.ico. The user's ruling icon2-3 had it fire
+/// securitypolicyviolation and send the report, as Firefox and Safari do (the
+/// spec: the fetch's client is the Document); the user's ruling icon2-13
+/// (2026-11-30) takes Chrome's - checked silently and fetched nothing
+/// (Document::DefaultFaviconAllowedByCSP, crbug.com/820846). An explicit
+/// <link rel=icon> still reports.
+const default_favicon_csp_reports = false;
 
 /// The user's ruling icon2-4 (about:blank fetches explicit icons). Chrome and Firefox fetch an
 /// explicit icon of a top-level about:blank document; WebKit never loads
@@ -315,7 +320,7 @@ const about_blank_fetches_icons = true;
 /// document (LinkHandlerChild's DOMLinkAdded).
 const only_head_children = true;
 
-test "default /favicon.ico fetched after load with credentials, image headers, ignores <base>; its resource timing" {
+test "[ruling icon2-12] the default /favicon.ico, fetched after load with credentials and image headers and ignoring <base>, makes no resource timing entry; an explicit icon's has initiatorType other" {
     try onFreshThread(struct {
         fn run() !void {
             const routes = [_]Route{
@@ -338,6 +343,9 @@ test "default /favicon.ico fetched after load with credentials, image headers, i
                     .content_type = "image/x-icon",
                     .body = png_bytes,
                 },
+                // The explicit-icon guard: a page declaring its icon.
+                .{ .path = "/declared.html", .body = "<!doctype html><head><link rel=icon href=/explicit.png></head><p>declared</p>" },
+                .{ .path = "/explicit.png", .content_type = "image/png", .body = png_bytes },
             };
             const server = try Server.start(testing.allocator, &routes);
             defer server.stop();
@@ -365,8 +373,9 @@ test "default /favicon.ico fetched after load with credentials, image headers, i
             try testing.expectEqualStrings(page_url, req.referer);
             try testing.expect(std.mem.indexOf(u8, req.accept, "image/") != null);
 
-            // The default /favicon.ico's resource timing (the user's ruling
-            // icon2-2, above): one entry after load.
+            // The default /favicon.ico's resource timing (above): none (the
+            // user's ruling icon2-12, the spec's), where icon2-2 had one
+            // "other" entry after load.
             if (default_favicon_initiator_type != null)
                 try waitForJsTrue(browser, ctx, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'))");
             const rt_favicon = try ctx.evaluateScriptToString(
@@ -375,6 +384,19 @@ test "default /favicon.ico fetched after load with credentials, image headers, i
             );
             defer testing.allocator.free(rt_favicon);
             try testing.expectEqualStrings(if (default_favicon_initiator_type) |t| "[\"" ++ t ++ "\"]" else "[]", rt_favicon);
+
+            // The guard: an explicit icon still has its entry, "other" (the
+            // user's ruling icon2-2, which icon2-12 leaves standing for it).
+            try browser.navigate(try server.url(&url_buf, "/declared.html"), .window);
+            const declared = browser.current_context orelse return error.NoPage;
+            try waitForServerPath(browser, server, "/explicit.png");
+            try waitForJsTrue(browser, declared, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/explicit.png'))");
+            const rt_explicit = try declared.evaluateScriptToString(
+                "JSON.stringify(performance.getEntriesByType('resource').filter(e => e.name.endsWith('/explicit.png')).map(e => e.initiatorType))",
+                testing.allocator,
+            );
+            defer testing.allocator.free(rt_explicit);
+            try testing.expectEqualStrings("[\"" ++ link_icon_initiator_type ++ "\"]", rt_explicit);
         }
     }.run);
 }
@@ -602,7 +624,7 @@ test "no default /favicon.ico for data: or about:blank, and no icon fetch in ifr
     }.run);
 }
 
-test "CSP img-src none blocks the default /favicon.ico and a link rel=icon; each reports as the browsers do" {
+test "[ruling icon2-13] CSP img-src none: a blocked default /favicon.ico is checked silently, no securitypolicyviolation; a blocked explicit link rel=icon still reports" {
     try onFreshThread(struct {
         fn run() !void {
             const routes = [_]Route{
@@ -644,9 +666,9 @@ test "CSP img-src none blocks the default /favicon.ico and a link rel=icon; each
 
             var url_buf: [128]u8 = undefined;
 
-            // 1. The default /favicon.ico is blocked: no HTTP request, and a
-            // securitypolicyviolation (the user's ruling icon2-3,
-            // above).
+            // 1. The default /favicon.ico is blocked: no HTTP request, and no
+            // securitypolicyviolation (the user's ruling icon2-13, Chrome's
+            // silent check; icon2-3 had one, above).
             try browser.navigate(try server.url(&url_buf, "/csp-plain.html"), .window);
             var ctx = browser.current_context orelse return error.NoPage;
             try waitForJsTrue(browser, ctx, "Boolean(globalThis.__loaded)");
