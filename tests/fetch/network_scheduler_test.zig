@@ -430,7 +430,7 @@ const SlotChain = struct {
         self.links_left -= 1;
         const link = self.scheduler.start(testing.allocator, self.request, linkDone, self) catch return;
         if (self.waiter_job) |waiter| {
-            if (waiter.slot_wait and !link.slot_wait) self.passed_the_waiter += 1;
+            if (waiter.exchange.slot_waiting.load(.acquire) and !link.exchange.slot_waiting.load(.acquire)) self.passed_the_waiter += 1;
         }
     }
 

@@ -169,6 +169,12 @@ pub const NetworkScheduler = struct {
         head_delivered: bool = false,
         /// Its reader asked the network to stop (`pause`).
         paused: bool = false,
+        /// Body bytes taken from the exchange and not yet handed on, from
+        /// `pending_off` (the exchange's allocator's), and their encoded
+        /// size so far.
+        pending: std.ArrayListUnmanaged(u8) = .empty,
+        pending_off: usize = 0,
+        pending_encoded: u64 = 0,
 
         /// Whether this transfer's response has started arriving: a byte of
         /// its header block is in, or its head is.
@@ -341,8 +347,8 @@ pub const NetworkScheduler = struct {
 
     /// Stop receiving `job`'s body for now - its reader is behind. The
     /// network thread stops reading the socket (CURLPAUSE_RECV), so the peer
-    /// is held back by TCP flow control; what arrived already is still
-    /// delivered.
+    /// is held back by TCP flow control; what arrived already waits in the
+    /// exchange until `unpause`.
     pub fn pause(self: *NetworkScheduler, job: *Job) void {
         if (self.indexOf(job) == null or job.paused) return;
         job.paused = true;
@@ -353,14 +359,17 @@ pub const NetworkScheduler = struct {
         ex.thread.poke();
     }
 
-    /// Go on receiving after `pause`.
+    /// Go on receiving after `pause`: what waited in the exchange is listed
+    /// for the next `pump`.
     pub fn unpause(self: *NetworkScheduler, job: *Job) void {
         if (self.indexOf(job) == null or !job.paused) return;
         job.paused = false;
         const ex = job.exchange;
         lock(&ex.mutex);
         ex.reader_paused = false;
+        const waiting = job.pending_off < job.pending.items.len or ex.body.items.len > 0 or ex.end != null;
         unlock(&ex.mutex);
+        if (waiting) ex.port.post(ex);
         ex.thread.poke();
     }
 
@@ -416,6 +425,29 @@ pub const NetworkScheduler = struct {
     fn deliverOne(self: *NetworkScheduler, job: *Job, ex: *Exchange) bool {
         switch (job.client) {
             .stream => |client| {
+                // The body taken from the exchange, a piece at a time: a reader
+                // that falls behind pauses between pieces (its pipe's high-water
+                // mark), not a whole take later.
+                if (job.pending_off < job.pending.items.len) {
+                    if (job.paused) return false;
+                    const rest = job.pending.items[job.pending_off..];
+                    const n = @min(rest.len, delivery_piece);
+                    // Copied out first: the callback may cancel this very job,
+                    // which frees what it took.
+                    const bytes = job.allocator.dupe(u8, rest[0..n]) catch return false;
+                    const allocator = job.allocator;
+                    defer allocator.free(bytes);
+                    const encoded = job.pending_encoded;
+                    job.pending_off += n;
+                    if (job.pending_off == job.pending.items.len) {
+                        job.pending.deinit(ex.allocator);
+                        job.pending = .empty;
+                        job.pending_off = 0;
+                    }
+                    if (client.encoded) |report| report(client.context, encoded);
+                    client.data(client.context, bytes);
+                    return true;
+                }
                 lock(&ex.mutex);
                 if (ex.head) |head| {
                     ex.head = null;
@@ -424,20 +456,26 @@ pub const NetworkScheduler = struct {
                     client.head(client.context, head);
                     return true;
                 }
+                // Its reader is behind: what arrived waits in the exchange (up
+                // to `max_buffered`; the thread stopped reading), as a
+                // browser's body waits in its data pipe while the page's stream
+                // does not read it. `unpause` lists it again.
+                if (job.paused) {
+                    unlock(&ex.mutex);
+                    return false;
+                }
                 if (ex.body.items.len > 0) {
-                    // Taken out first: the callback may cancel this very job.
-                    var bytes = ex.body;
+                    job.pending.deinit(ex.allocator);
+                    job.pending = ex.body;
+                    job.pending_off = 0;
+                    job.pending_encoded = ex.encoded;
                     ex.body = .empty;
-                    const encoded = ex.encoded;
                     const drained = ex.buffer_full;
                     ex.buffer_full = false;
                     unlock(&ex.mutex);
-                    defer bytes.deinit(ex.allocator);
                     // The thread stopped reading at its bound: go on.
                     if (drained) ex.thread.poke();
-                    if (client.encoded) |report| report(client.context, encoded);
-                    client.data(client.context, bytes.items);
-                    return true;
+                    return self.deliverOne(job, ex);
                 }
                 if (ex.end) |end| {
                     ex.end = null;
@@ -467,12 +505,16 @@ pub const NetworkScheduler = struct {
         }
     }
 
+    /// How much of a body one `data` call hands on at most.
+    const delivery_piece: usize = 64 * 1024;
+
     /// Take `job` out of the scheduler and free it, before its last callback
     /// runs: the exchange forgets it, and the agent's reference goes.
     fn finalize(self: *NetworkScheduler, job: *Job) void {
         const index = self.indexOf(job).?;
         _ = self.jobs.orderedRemove(index);
         const ex = job.exchange;
+        job.pending.deinit(ex.allocator);
         ex.job = null;
         ex.release();
         job.allocator.destroy(job);
@@ -571,7 +613,7 @@ pub const Port = struct {
 
     /// The thread: `ex` has news. Listed once until the agent takes it; the
     /// first news since the agent last looked wakes it.
-    fn post(self: *Port, ex: *Exchange) void {
+    pub fn post(self: *Port, ex: *Exchange) void {
         lock(&self.mutex);
         if (self.closed or ex.listed) {
             unlock(&self.mutex);
