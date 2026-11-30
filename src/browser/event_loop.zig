@@ -1589,8 +1589,11 @@ pub const EventLoop = struct {
     fn startIdlePeriod(self: *Self, now: i64) bool {
         if (!self.idleRequestsRunnable()) return false;
         // A runnable task: not idle. Tasks waiting for their documents are
-        // not runnable ("has no runnable task").
-        if (self.runnableQueued()) return false;
+        // not runnable ("has no runnable task"). A task in the loop's sink
+        // is runnable too: a port's message (a task on its port message
+        // queue, HTML 9.4.4) or another thread's waits there for step 3b or
+        // the next turn, and a chain of them never leaves the queue empty.
+        if (self.runnableQueued() or self.sink.hasPosted()) return false;
         if (!self.idlePeriodMayStart(now)) return false;
         // Step 5.2's computeDeadline, before anything starts: a period that
         // could not last min_idle_period_ns is delayed ("start an idle
