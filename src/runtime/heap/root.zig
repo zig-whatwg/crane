@@ -373,7 +373,9 @@ pub const SpanEntry = extern struct {
     /// of an OS bitmap page whose slots are all inactive and decommitted;
     /// `flag_empty_dirty` while it is an emptied, committed span counted in
     /// its partition's empty dirty bytes; `flag_in_ring` while its partition's
-    /// empty-span ring names it (lane hardfix3 D1, `Engine.emptied`).
+    /// empty-span ring names it (lane hardfix3 D1, `Engine.emptied`);
+    /// `flag_shed` while it is decommitted because the budget shed it, its
+    /// `empty_since` then the time it was shed (D1b, `Engine.decommitEmpty`).
     flags: u8 = 0,
     /// Blocks it holds.
     slots: u16,
@@ -409,6 +411,7 @@ pub const SpanEntry = extern struct {
     const flag_map_decommitted: u8 = 1;
     const flag_empty_dirty: u8 = 2;
     const flag_in_ring: u8 = 4;
+    const flag_shed: u8 = 8;
 };
 
 comptime {
@@ -704,8 +707,11 @@ const Partition = struct {
     /// Bytes of freed huge regions made inaccessible at their free and
     /// discarded at idle or past the budget (lane hardfix3 D2).
     huge_pending_bytes: usize = 0,
-    /// Bytes added to the empty-span budget while the partition thrashes
-    /// (D1b, [ruling hardfix3-2]). Read and written under the partition's
+    /// Bytes added to the empty-span budget while the partition thrashes:
+    /// the bytes of each span the budget shed and a block wanted again
+    /// before an idle turn could age it out, up to `empty_boost_max`; 0 again
+    /// when an idle turn decommits an aged span (D1b, [ruling hardfix3-2],
+    /// `Engine.reuseReleased`). Read and written under the partition's
     /// lock (objects, bytes) or on its owner thread (node, satellite), as
     /// the budget is.
     empty_boost: usize = 0,
@@ -797,7 +803,10 @@ comptime {
 pub const empty_ring_len: usize = 1 << 10;
 /// The budget's share of the partition's committed span bytes: >> 3, 1/8
 /// (PartitionAlloc's max_empty_slot_spans_dirty_bytes_shift = 3; 2 in the
-/// foreground). Measured against >> 2 by the cost pair.
+/// foreground). >> 2 measured no better where it mattered (lane hardfix3:
+/// parser rows 1.031 -> 1.025 instructions against main a42968317): one
+/// collection's churn is 4-8 MiB a partition there, past any share of a
+/// small heap's committed bytes - what D1b's boost answers.
 pub const empty_budget_shift: u6 = 3;
 /// The budget's floor per partition (node, satellite, objects, bytes): a
 /// small heap's working set of emptied spans. The bytes partition keeps the
@@ -806,6 +815,9 @@ pub const empty_budget_shift: u6 = 3;
 pub const empty_budget_floor = [4]usize{ 1 * MiB, 1 * MiB, 1 * MiB, 4 * MiB };
 /// The most a thrashing partition's budget grows by (`Partition.empty_boost`,
 /// D1b): main a42968317's thrash cap, 512 spans (8 MiB) a partition, in bytes.
+/// Static floors of 8 MiB measured the same instructions but held 4 MB more
+/// at the peak of rows that never reuse it (dom.build-tree 1.148): the boost
+/// grows only where a shed span is wanted again ([ruling hardfix3-2]).
 pub const empty_boost_max: usize = 8 * MiB;
 
 /// An agent's general-memory cache (design 3.7): per small class (<= 2 KiB)
@@ -1619,6 +1631,20 @@ pub const Engine = struct {
             e.issued_hi = 0;
         }
         const now_ms = self.now_ms.load(.monotonic);
+        // A span the budget shed, wanted again before an idle turn could
+        // have aged it out: one collection's churn is more than the budget
+        // holds, and each cycle would decommit and commit it again. Its
+        // bytes join the partition's boost, up to `empty_boost_max`: the
+        // boost is the shortfall measured, a collection's churn where a
+        // parser drops a document, a few spans where a loop barely misses
+        // (D1b, [ruling hardfix3-2]; main a42968317's M8-4b thrash-adaptive
+        // retention, in bytes and per partition - doubling reached the cap
+        // after four spans and held 4 MB at dom.build-tree's peak).
+        if (e.flags & SpanEntry.flag_shed != 0) {
+            e.flags &= ~SpanEntry.flag_shed;
+            if (now_ms -% e.empty_since < decommit_age_ms)
+                p.empty_boost = @min(empty_boost_max, p.empty_boost + bytes);
+        }
         e.hint = 0;
         e.state = .active;
         e.empty_since = now_ms;
@@ -3366,10 +3392,11 @@ pub const Engine = struct {
 
     /// The dirty bytes `p`'s emptied spans and freed runs may hold while
     /// they wait for an idle turn: the committed span bytes >> shift, never
-    /// under the partition's floor (`empty_budget_shift`, `empty_budget_floor`).
+    /// under the partition's floor (`empty_budget_shift`, `empty_budget_floor`),
+    /// and its boost while it thrashes (`Partition.empty_boost`, D1b).
     fn emptyBudget(self: *const Engine, p: *const Partition) usize {
         _ = self;
-        return @max(empty_budget_floor[@backingInt(p.id)], p.stats.committed_span_bytes >> empty_budget_shift);
+        return @max(empty_budget_floor[@backingInt(p.id)], p.stats.committed_span_bytes >> empty_budget_shift) + p.empty_boost;
     }
 
     /// What waits now: emptied spans, the bytes partition's free committed
@@ -3405,7 +3432,7 @@ pub const Engine = struct {
         p.empty_dirty += @as(usize, e.run) * span_bytes;
         e.flags |= SpanEntry.flag_empty_dirty;
         const ring = self.emptyRing(p) orelse {
-            if (emptyWaiting(p) > self.emptyBudget(p)) self.releaseSpan(p, &self.buckets(p.id)[e.bucket], index, false);
+            if (emptyWaiting(p) > self.emptyBudget(p)) self.decommitEmpty(p, index);
             return;
         };
         const at = p.empty_ring_next;
@@ -3436,11 +3463,18 @@ pub const Engine = struct {
         }
     }
 
-    /// Decommit span `index` if it still waits empty.
+    /// Decommit span `index` if it still waits empty - the budget sheds it:
+    /// marked, with the time, so a block that wants it again before an idle
+    /// turn could have aged it out shows the partition thrashes (D1b,
+    /// `reuseReleased`).
     fn decommitEmpty(self: *Engine, p: *Partition, index: u32) void {
         const e = self.entry(index);
         if (e.state != .active or e.used != 0) return;
         self.releaseSpan(p, &self.buckets(p.id)[e.bucket], index, false);
+        if (e.state == .decommitted) {
+            e.flags |= SpanEntry.flag_shed;
+            e.empty_since = self.now_ms.load(.monotonic);
+        }
     }
 
     /// Decommit what waits, the oldest first, until it is at most `target`:
@@ -3838,6 +3872,9 @@ pub const Engine = struct {
                     }
                     self.releaseSpan(p, b, index, false);
                     result.decommitted += 1;
+                    // An idle turn reclaims: the partition's thrash is over
+                    // (D1b), its budget the base again.
+                    p.empty_boost = 0;
                 }
             }
         }
