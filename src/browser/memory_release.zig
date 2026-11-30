@@ -67,9 +67,9 @@
 //!    (process.start MemoryHoldOff); `Gate` is the rule over it.
 //!
 //! The OS's memory-pressure notification asks through the same gate: a
-//! critical one is a task of the window's loop that calls
-//! engine.notifyMemoryPressure and then `Gate.release(.pressure)`
-//! (platform_events.zig). Not here yet: a host that stops turning an idle
+//! critical one is two tasks of the window's loop, the first calling
+//! engine.notifyMemoryPressure, the second relieving the Browser heap and
+//! then calling `Gate.release(.pressure)` (platform_events.zig). Not here yet: a host that stops turning an idle
 //! loop (it gets no idle turn to ask on).
 
 const std = @import("std");
