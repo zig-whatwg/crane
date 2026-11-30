@@ -305,6 +305,9 @@ pub fn construct(info: *const v8.FunctionCallbackInfo, self: *const Constructor)
         const stamp: u32 = if (algorithm) |queue| queue.freshStamp() else 0;
         receiver = cache.setConstructed(instance, this_obj, isolate, stamp) catch |err| {
             unbindReceiver(this_obj);
+            // [wrap_tracking]: setInstance marked it wrapped; the receiver it
+            // bound reaches it no more (lane flakes4, queue 85).
+            cache.discardedBind(instance);
             instance.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(instance));
             const function_ctx_owned = info.getFunctionCreationContext();
             defer if (function_ctx_owned) |c| v8.v8_Context_Dispose(c);
@@ -541,6 +544,9 @@ fn bindConstructedElement(self: *const Constructor, receiver: *v8.Object, elemen
         // element, which nothing owns through it (Codex row 15 Q22).
         log.warn("a constructed {s}'s wrapper was not cached: {s}", .{ self.interface_name, @errorName(err) });
         unbindReceiver(receiver);
+        // [wrap_tracking]: setInstance marked it wrapped; the receiver it
+        // bound reaches it no more (lane flakes4, queue 85).
+        cache.discardedBind(element);
         return err;
     };
     return true;

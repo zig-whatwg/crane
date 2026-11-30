@@ -468,6 +468,10 @@ pub fn wrapInstanceAsV8Object(
                 // (engine.releaseNodeWrappers) is wrapped no more: expected.
                 if (err != error.AgentEnded) log.warn("the wrapper of a {s} was not cached: {s}", .{ interface_name, @errorName(err) });
                 discardUncachedWrapper(final_object);
+                // [wrap_tracking]: the object discarded here may have been
+                // the instance's only one - then nothing reaches it, and the
+                // mark made above must say so (lane flakes4, queue 85).
+                cache.discardedBind(instance);
                 return err;
             };
             if (is_iframe) {
