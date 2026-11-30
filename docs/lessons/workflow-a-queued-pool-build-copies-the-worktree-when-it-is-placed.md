@@ -12,5 +12,8 @@
 2. Reuse the lane's mirror name for it: the mirror's cache serves both trees, and the next tip build resyncs the mirror.
 3. Write the commit into the frozen directory's README on the Mac side; the host cannot read it from the tree.
 4. Remove the extra worktree as soon as its binaries are frozen.
+5. For a red run: once it is queued, edit only untracked scratch (tmp/), or hold the fix as a patch or script. Apply it after the `crane-remote: job pid N on <host>` line (wait with one background `until grep` on the job's local log), then confirm the red tree in the log's `tree <sha> clean` line.
 
-**Takeaway**: **A queued crane-remote job builds the worktree as it is when a slot frees, not as it was when you queued it: build a fixed commit from a clean worktree of its own.**
+**Recurrence: a red run** (2026-11-30, lane mempress1). The same copy can turn a red run green. Lane mempress1 queued a red run of its D1 test while chat.local was closed for a cost window and chat2's slots were full, and the job waited 2,007 s for a slot. The fix was written and ready to apply. Applied during the wait, it would have gone into the run and voided the red evidence. The lane kept the fix in a script under tmp/ and applied it only after the job was placed. `crane-remote: job pid N on <host>` appears in the local output once the job has started, and from then on the mirror holds the synced tree. The log's `crane-remote: tree <sha> clean|DIRTY` line names the tree that ran, but it is printed at the end, too late to keep the run red.
+
+**Takeaway**: **A queued crane-remote job builds the worktree as it is when a slot frees, not as it was when you queued it: build a fixed commit from a clean worktree of its own, and touch no tracked file between queueing a red run and its `job pid` line.**
