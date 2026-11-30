@@ -54,30 +54,13 @@ const CdpPage = struct {
         self.host.stop();
     }
 
-    /// What the CPU throttle has paused the page's event loop so far, in
-    /// total (EventLoop.cpu_throttle_paused_ns, its own record), read on the
-    /// Browser's thread.
-    fn throttlePausedNs(self: *CdpPage) !u64 {
-        const Read = struct {
-            paused: u64 = 0,
-            fn run(ctx: ?*anyopaque, b: *Browser) void {
-                const read: *@This() = @ptrCast(@alignCast(ctx.?));
-                const loop = b.event_loop orelse return;
-                read.paused = loop.cpu_throttle_paused_ns;
-            }
-        };
-        var read: Read = .{};
-        try self.host.call(&read, Read.run);
-        return read.paused;
-    }
-
     /// `evalNumber` of `expr`, and what the throttle paused the loop while
     /// it ran.
     fn evalTimed(self: *CdpPage, expr: []const u8) !struct { ms: f64, paused_ms: f64 } {
-        const before = try self.throttlePausedNs();
+        const before = try throttlePausedNs(self.host);
         const ms = try self.evalNumber(expr);
-        const after = try self.throttlePausedNs();
-        return .{ .ms = ms, .paused_ms = @as(f64, @floatFromInt(after - before)) / std.time.ns_per_ms };
+        const after = try throttlePausedNs(self.host);
+        return .{ .ms = ms, .paused_ms = pausedMs(before, after) };
     }
 
     fn evalNumber(self: *CdpPage, expr: []const u8) !f64 {
@@ -124,6 +107,27 @@ const busy_tasks_expr =
     \\  return performance.now() - start;
     \\})()
 ;
+
+/// What the CPU throttle has paused `host`'s event loop so far, in total
+/// (EventLoop.cpu_throttle_paused_ns, its own record), read on the Browser's
+/// thread.
+fn throttlePausedNs(host: *BrowserHost) !u64 {
+    const Read = struct {
+        paused: u64 = 0,
+        fn run(ctx: ?*anyopaque, b: *Browser) void {
+            const read: *@This() = @ptrCast(@alignCast(ctx.?));
+            const loop = b.event_loop orelse return;
+            read.paused = loop.cpu_throttle_paused_ns;
+        }
+    };
+    var read: Read = .{};
+    try host.call(&read, Read.run);
+    return read.paused;
+}
+
+fn pausedMs(before: u64, after: u64) f64 {
+    return @as(f64, @floatFromInt(after - before)) / std.time.ns_per_ms;
+}
 
 fn parseScriptNumber(text: []const u8) !f64 {
     const start_marker = "```json\n";
@@ -262,20 +266,25 @@ test "MCP emulate cpuThrottlingRate formats output, scales timeout, persists acr
     try testing.expect(!r.is_error);
     try testing.expect(std.mem.indexOf(u8, r.text, "Emulating CPU throttling: 4x slowdown") != null);
 
+    const throttled_before = try throttlePausedNs(h.host);
     const throttled_resp = try h.tool("evaluate_script", "{\"pageId\":1,\"function\":\"async () => { const s = performance.now(); for (let i = 0; i < 5; i++) { await new Promise(r => setTimeout(() => { const t = performance.now(); while (performance.now() - t < 6) {} r(); }, 0)); } await new Promise(r => setTimeout(r, 0)); return performance.now() - s; }\"}");
     try testing.expect(!throttled_resp.is_error);
     const throttled_ms = try parseScriptNumber(throttled_resp.text);
     try testing.expect(throttled_ms >= 95.0);
+    try testing.expect(pausedMs(throttled_before, try throttlePausedNs(h.host)) >= throttled_pause_floor_ms);
 
     // Reset with rate 1 clears line and restores speed.
     r = try h.tool("emulate", "{\"pageId\":1,\"cpuThrottlingRate\":1}");
     try testing.expect(!r.is_error);
     try testing.expectEqualStrings("Emulation configured successfully", r.text);
 
+    const fast_before = try throttlePausedNs(h.host);
     const fast_resp = try h.tool("evaluate_script", "{\"pageId\":1,\"function\":\"async () => { const s = performance.now(); for (let i = 0; i < 5; i++) { await new Promise(r => setTimeout(() => { const t = performance.now(); while (performance.now() - t < 6) {} r(); }, 0)); } await new Promise(r => setTimeout(r, 0)); return performance.now() - s; }\"}");
     try testing.expect(!fast_resp.is_error);
-    const fast_ms = try parseScriptNumber(fast_resp.text);
-    try testing.expect(fast_ms < throttled_ms * 0.75);
+    // Rate 1 runs no throttle code: asserted on the throttle's record, not
+    // on `fast < 0.75 x throttled`, which a loaded host can break.
+    try testing.expect(try parseScriptNumber(fast_resp.text) >= 20.0);
+    try testing.expectEqual(@as(f64, 0), pausedMs(fast_before, try throttlePausedNs(h.host)));
 
     // Set 4 again, then omit cpuThrottlingRate -> cleared.
     r = try h.tool("emulate", "{\"pageId\":1,\"cpuThrottlingRate\":4}");
