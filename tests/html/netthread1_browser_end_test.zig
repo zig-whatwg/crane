@@ -339,7 +339,9 @@ test "P5 ended, not delivered: a Browser that ends with a whole response publish
                 return port.hasNews();
             }
         }.f);
-        try testing.expectEqual(@as(usize, 1), browser.agent_host.fetches.scheduler.inFlight());
+        // Still the agent's: undelivered. (Not "the only one": the document's
+        // default /favicon.ico may be in flight beside it.)
+        try testing.expect(browser.agent_host.fetches.scheduler.inFlight() >= 1);
     }
     browser.deinit();
 }
