@@ -446,10 +446,13 @@ const SlotChain = struct {
         const link = self.scheduler.start(testing.allocator, self.request, linkDone, self) catch return;
         if (self.waiter_job) |waiter| {
             // Passed: the new link holds a slot while the waiter, started
-            // before it, holds none. (A slot handed to the waiter counts as
-            // the waiter's at once, though the network thread starts its
-            // transfer a moment later.)
-            if (!self.context.holdsConnectionSlot(waiter.exchange) and self.context.holdsConnectionSlot(link.exchange)) self.passed_the_waiter += 1;
+            // before it, still waits and holds none. A slot handed to the
+            // waiter counts as the waiter's at once (the network thread
+            // starts its transfer a moment later); a waiter whose transfer
+            // already ended - its slot given back, its completion not yet
+            // delivered - waits no more.
+            const waiting = waiter.exchange.slot_waiting.load(.acquire) and !self.context.holdsConnectionSlot(waiter.exchange);
+            if (waiting and self.context.holdsConnectionSlot(link.exchange)) self.passed_the_waiter += 1;
         }
     }
 
