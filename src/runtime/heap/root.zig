@@ -3338,6 +3338,27 @@ pub const Engine = struct {
         self.quarantine.active.store(false, .monotonic);
     }
 
+    /// The state of the span `ptr` is in (a test's question).
+    pub fn spanStateOf(self: *Engine, ptr: *const anyopaque) ?SpanState {
+        const offset = self.offsetOf(@intFromPtr(ptr)) orelse return null;
+        const pid = self.partitionOfOffset(offset) orelse return null;
+        if (offset >= self.partition(pid).frontier) return null;
+        return self.entry(offset / span_bytes).state;
+    }
+
+    /// The dirty bytes `pid`'s emptied spans may hold while they wait for an
+    /// idle turn (a test's question; lane hardfix3 D1).
+    pub fn emptySpanBudget(self: *Engine, pid: PartitionId) usize {
+        return self.partition(pid).empty_class_budget * span_bytes;
+    }
+
+    /// The dirty bytes of `pid`'s emptied spans and freed runs that wait for
+    /// an idle turn now (a test's question; lane hardfix3 D1, D2).
+    pub fn emptySpanDirtyBytes(self: *Engine, pid: PartitionId) usize {
+        const p = self.partition(pid);
+        return p.stats.spans_empty * span_bytes;
+    }
+
     /// Whether the quarantine holds `ptr` now (a test's question).
     pub fn isQuarantined(self: *Engine, ptr: *const anyopaque) bool {
         const entries = self.quarantineEntries();
