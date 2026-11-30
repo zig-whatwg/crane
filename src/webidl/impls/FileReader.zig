@@ -246,10 +246,12 @@ fn readOperation(instance: *runtime.Instance, blob: *runtime.Instance, read_type
     if (internal.state == .loading) return error.InvalidStateError;
 
     // 5-9, and 10's reading. "Let stream be the result of calling get stream
-    // on blob", read chunk by chunk "in parallel", appending each to bytes:
-    // Retain the Blob's data now and defer reading to the queued task so a
-    // file-backed Blob is read asynchronously (and abort() before the task
-    // runs cancels cleanly without reading disk).
+    // on blob", read chunk by chunk "in parallel", appending each to bytes.
+    // An in-memory Blob's bytes are all there and never change, so they are
+    // the one chunk its stream yields, read here (`ReadOperation.create`).
+    // A Blob with file parts keeps its data and is read from the queued
+    // `.start` task, a chunk per task (abort() before that task runs reads
+    // nothing from disk).
     const op = try ReadOperation.create(instance, blob, read_type, encoding_name);
 
     // 2. Set fr's state to "loading".
@@ -260,10 +262,35 @@ fn readOperation(instance: *runtime.Instance, blob: *runtime.Instance, read_type
     internal.setError(null, null);
 
     internal.operation = op;
-    // Queue the initial read task: on success it fires loadstart (step 10.2)
-    // and queues progress (when non-empty) + done; on failure it runs step
-    // 10.6 (state = done, error = DOMException, fire error, then loadend).
-    op.queue(.start);
+    if (op.blob_data != null) {
+        // File parts: the initial read task reads the first chunk; on
+        // success it fires loadstart (step 10.2) and goes on chunk by chunk,
+        // on failure it runs step 10.6 (state = done, error = DOMException,
+        // fire error, then loadend).
+        return op.queue(.start);
+    }
+    // In memory: the chunk is in hand when the steps go "in parallel", so
+    // the tasks the read queues are queued at once, in their order, and the
+    // loop's next turn runs them - as before lane blobsrc1 (c2ebe05c1),
+    // whose start task left progress and the end for a second turn (lane
+    // costfix1, ruling costfix1-2; blob.filereader-memory time 1.051,
+    // instructions 1.026 against 417701aad). A queue with no loop runs each
+    // step at once: the read is held here until all three are queued, so a
+    // loadstart listener's abort() cannot free it under the next.
+    op.busy += 1;
+    defer {
+        op.busy -= 1;
+        op.maybeFree();
+    }
+    // 10.2. The first chunk read - or the end, for an empty blob - queues a
+    //       task to fire a progress event called loadstart at fr.
+    op.queue(.loadstart);
+    // 10.4.3. A chunk read queues a progress event, "if roughly 50ms have
+    //         passed since these steps were last invoked" - they never were,
+    //         at the first chunk. An empty blob has no chunk, and no progress.
+    if (!op.terminated and op.bytes.len > 0) op.queue(.progress);
+    // 10.5. The end queues a task to run the rest (`finish`).
+    if (!op.terminated) op.queue(.done);
 }
 
 /// A read operation in flight: the retained BlobData, the bytes read once the
@@ -281,10 +308,12 @@ const ReadOperation = struct {
     /// let go).
     keep: same_object.Pin = .{},
     read_type: ReadType,
-    /// Retained BlobData to read when the initial task runs (released once
-    /// read or when the operation is freed).
+    /// A Blob with file parts: its retained BlobData, read from the initial
+    /// task (released once read or when the operation is freed). Null for an
+    /// in-memory Blob, whose bytes `create` took.
     blob_data: ?*file.BlobData,
-    /// "bytes": the blob's, materialized when `.start` runs. Owned.
+    /// "bytes": the blob's - an in-memory Blob's from `create`, a file's
+    /// once its chunks are read. Owned.
     bytes: []u8 = &.{},
     /// blob's type, for "package data". Owned.
     blob_type: []u8,
@@ -313,7 +342,9 @@ const ReadOperation = struct {
     first_chunk: bool = true,
     last_progress_ns: ?u64 = null,
 
-    const Step = enum { start, progress, done };
+    /// `start`: a file's first chunk (step 10's loop); `loadstart`,
+    /// `progress`, `done`: steps 10.2, 10.4.3 and 10.5's tasks.
+    const Step = enum { start, loadstart, progress, done };
 
     fn create(reader: *runtime.Instance, blob: *runtime.Instance, read_type: ReadType, encoding_name: ?[]const u8) !*ReadOperation {
         const allocator = reader.ctx.allocator;
@@ -323,13 +354,20 @@ const ReadOperation = struct {
         errdefer allocator.free(type_copy);
         const encoding_copy: ?[]u8 = if (encoding_name) |e| try allocator.dupe(u8, e) else null;
         errdefer if (encoding_copy) |e| allocator.free(e);
+        // An in-memory Blob's bytes, the one chunk its stream yields, are
+        // copied now (a Blob without data is no bytes); a Blob with file
+        // parts keeps its data for the initial task to read.
+        const data = blob_bytes.dataOf(blob);
+        const in_memory: ?[]const u8 = if (data) |d| d.memoryBytes() else "";
+        const bytes: []u8 = if (in_memory) |b| (if (b.len > 0) try allocator.dupe(u8, b) else &.{}) else &.{};
+        errdefer if (bytes.len > 0) allocator.free(bytes);
         const self = try allocator.create(ReadOperation);
-        const retained = if (blob_bytes.dataOf(blob)) |d| d.retain() else null;
         self.* = .{
             .allocator = allocator,
             .reader = reader,
             .read_type = read_type,
-            .blob_data = retained,
+            .blob_data = if (in_memory == null) data.?.retain() else null,
+            .bytes = bytes,
             .blob_type = type_copy,
             .encoding_name = encoding_copy,
         };
@@ -444,15 +482,18 @@ const ReadOperation = struct {
             const op = self.op;
             switch (self.step) {
                 .start => op.startAndLoadStart(),
+                .loadstart => fireProgressEvent(op.reader, "loadstart"),
                 .progress => fireProgressEvent(op.reader, "progress"),
                 .done => op.finish(),
             }
         }
     };
 
-    /// Step 10.1-10.6: read the Blob's bytes; on failure run step 10.6
-    /// (error then loadend, no loadstart); on success fire loadstart (step
-    /// 10.2) and queue progress (when non-empty) + done.
+    /// The initial task of a Blob with file parts (an in-memory Blob's read
+    /// queues its three tasks at once: `readOperation`). Step 10.1-10.6: read
+    /// the Blob's bytes; on failure run step 10.6 (error then loadend, no
+    /// loadstart); on success fire loadstart (step 10.2) and queue progress
+    /// (when non-empty) + done.
     fn startAndLoadStart(self: *ReadOperation) void {
         if (self.blob_data) |data| {
             self.blob_data = null;
@@ -461,7 +502,9 @@ const ReadOperation = struct {
             // loop over "reading a chunk from stream"): loadstart on the
             // first chunk, progress as chunks come, done at the end - the
             // loop runs its other tasks between two chunks (lane blobsrc2,
-            // finding 3b). In-memory bytes are one chunk, read here.
+            // finding 3b). Only when no chunked read can start (a realm
+            // with no event loop, or no memory for it) is the whole of it
+            // read here, at once.
             if (!data.isMemoryOnly()) {
                 const mode = blob_bytes.readModeFor(.file_reader);
                 // Read with its snapshot, the blob's bytes are its size: they

@@ -708,6 +708,13 @@ pub const releaseTracedHold = protocol_tracing.releaseTracedHold;
 pub const traceHeld = protocol_tracing.traceHeld;
 pub const traceWrapperOf = protocol_tracing.traceWrapperOf;
 
+const protocol_weak_holds = @import("protocol_weak_holds.zig");
+pub const keepValueWeak = protocol_weak_holds.keepValueWeak;
+pub const weakHoldValue = protocol_weak_holds.weakHoldValue;
+pub const weakHoldIs = protocol_weak_holds.weakHoldIs;
+pub const weakHoldIsEmpty = protocol_weak_holds.weakHoldIsEmpty;
+pub const releaseWeakHold = protocol_weak_holds.releaseWeakHold;
+
 // ============================================================================
 // 4.5 ECMAScript values
 // ============================================================================
@@ -723,6 +730,7 @@ pub const isArrayExoticObject = protocol_values.isArrayExoticObject;
 pub const createDate = protocol_values.createDate;
 pub const typeOf = protocol_values.typeOf;
 pub const sameValue = protocol_values.sameValue;
+pub const identityHash = protocol_weak_holds.identityHash;
 pub const toBoolean = protocol_values.toBoolean;
 
 pub fn retainValue(realm: Context, value: JSValue) Error!Owned {
