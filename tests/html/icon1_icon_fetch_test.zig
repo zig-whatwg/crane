@@ -932,7 +932,7 @@ test "only the head's link children are icon candidates; a link elsewhere neithe
     }.run);
 }
 
-test "the default /favicon.ico waits for the first idle point after load: none by a setTimeout(0) after load, nor while posted messages keep the loop busy; after them it comes" {
+test "the default /favicon.ico waits for the first idle point after load: none while posted messages keep the loop busy; after them it comes, and makes no resource timing entry" {
     // The user's ruling icon2-8: Chrome's timing. Blink hands the icon URLs to
     // the browser only once the load event has finished (LocalFrame::
     // UpdateFaviconURL), the browser acts once the document's onload has
@@ -949,7 +949,10 @@ test "the default /favicon.ico waits for the first idle point after load: none b
     // Neither due timers (they run ahead of the queued tasks) nor a
     // MessageChannel chain (an idle period can start while a port message
     // waits in the loop's cross-thread sink - lane idleattr1's, reported by
-    // lane icon2) tells the two timings apart.
+    // lane icon2) tells the two timings apart. The fetch makes no resource
+    // timing entry (the user's ruling icon2-12, the spec's: its request has no
+    // initiator type), so the server's request order is the proof of the
+    // timing: the chain's last request comes first.
     try onFreshThread(struct {
         fn run() !void {
             const routes = [_]Route{
@@ -960,11 +963,7 @@ test "the default /favicon.ico waits for the first idle point after load: none b
                     \\<head><title>idle posted</title></head>
                     \\<script>
                     \\globalThis.__markerDone = false;
-                    \\globalThis.__entryAtTimeout0 = null;
                     \\window.addEventListener('load', () => {
-                    \\  setTimeout(() => {
-                    \\    globalThis.__entryAtTimeout0 = performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'));
-                    \\  }, 0);
                     \\  let n = 0;
                     \\  window.addEventListener('message', () => {
                     \\    if (++n < 300) { window.postMessage(n, '*'); return; }
@@ -993,12 +992,6 @@ test "the default /favicon.ico waits for the first idle point after load: none b
 
             try waitForJsTrue(browser, ctx, "globalThis.__markerDone === true");
             try waitForServerPath(browser, server, "/favicon.ico");
-            // With no resource timing entry for the default favicon (the
-            // user's ruling icon2-12) this holds trivially; the server's
-            // order below is the proof of the timing.
-            const at_timeout0 = try ctx.evaluateScriptToString("String(globalThis.__entryAtTimeout0)", testing.allocator);
-            defer testing.allocator.free(at_timeout0);
-            try testing.expectEqualStrings("false", at_timeout0);
             // The fetch began only after the chain: the server heard the last
             // message's synchronous request first.
             const marker = server.indexOfPath("/after-posted") orelse return error.MissingMarker;
@@ -1007,11 +1000,17 @@ test "the default /favicon.ico waits for the first idle point after load: none b
                 std.debug.print("the server heard /favicon.ico at {d}, the chain's last request at {d}\n", .{ favicon, marker });
                 return error.FaviconBeforeTheChainEnded;
             }
-            // Its entry, when the default favicon has one, arrives later; it
-            // has none since the user's ruling icon2-12 (the spec: its
-            // request has no initiator type).
-            if (default_favicon_initiator_type != null)
-                try waitForJsTrue(browser, ctx, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'))");
+            // And it makes no resource timing entry (the user's ruling
+            // icon2-12), read once the fetch has ended - its icon load
+            // released - and the loop has run on.
+            try waitForIconLoadsGone(browser, ctx);
+            try pumpAfterDone(browser);
+            const entries = try ctx.evaluateScriptToString(
+                "JSON.stringify(performance.getEntriesByType('resource').filter(e => e.name.endsWith('/favicon.ico')).map(e => e.initiatorType))",
+                testing.allocator,
+            );
+            defer testing.allocator.free(entries);
+            try testing.expectEqualStrings("[]", entries);
         }
     }.run);
 }
@@ -1022,6 +1021,16 @@ test "the default /favicon.ico waits for the first idle point after load: none b
 fn iconLoadsIn(ctx: *browser_mod.Context) usize {
     const realm = ctx.realm orelse return 0;
     return realm.objects(.icon_loads).items.len;
+}
+
+/// Runs the loop until `ctx`'s realm keeps no icon load: every icon fetch of
+/// its documents has ended and its load is released.
+fn waitForIconLoadsGone(browser: *browser_mod.Browser, ctx: *browser_mod.Context) !void {
+    for (0..400) |_| {
+        if (iconLoadsIn(ctx) == 0) return;
+        _ = try browser.runEventLoopBlocking(10);
+    }
+    return error.TimedOutWaitingForIconLoads;
 }
 
 /// A page that, from its load event on, keeps a window.postMessage task
