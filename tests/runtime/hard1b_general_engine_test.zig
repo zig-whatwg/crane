@@ -446,8 +446,12 @@ test "M7-3 (D1): idle decommit reclaims every emptied span - general class spans
     try testing.expectEqual(@as(usize, 0), engine.emptySpanDirtyBytes(.bytes));
 }
 
-test "M3: AgentCache uses depth 8 and refill never opens extra spans for large or fresh classes" {
-    try testing.expectEqual(@as(usize, 8), heap.cache_depth);
+test "M3 (D3): AgentCache keeps 8 KiB of a class, 8 to 64 blocks, and refill never opens extra spans for large or fresh classes" {
+    // Lane hardfix3 D3: a depth of 8 for every class became a limit per class.
+    try testing.expectEqual(@as(usize, 64), heap.cache_depth);
+    try testing.expectEqual(@as(usize, 64), heap.cacheLimit(heap.GeneralClasses.of(48)));
+    try testing.expectEqual(@as(usize, 16), heap.cacheLimit(heap.GeneralClasses.of(512)));
+    try testing.expectEqual(@as(usize, 8), heap.cacheLimit(heap.GeneralClasses.of(2048)));
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     const engine = try generalEngine(&scope);

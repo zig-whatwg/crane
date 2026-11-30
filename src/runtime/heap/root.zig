@@ -734,10 +734,32 @@ const huge_regions_max: usize = 4096;
 /// A huge block's span entry's bucket.
 const huge_bucket: u16 = std.math.maxInt(u16) - 1;
 
-/// How many blocks an agent's cache keeps per cached class of each general
-/// partition (batch B, M3: W2 measured depth 8 equal on time and strictly
-/// lower on memory than 32 and 128).
-pub const cache_depth: usize = 8;
+/// The most blocks an agent's cache keeps for one class of a general
+/// partition (lane hardfix3 D3). Each class keeps `cacheLimit(class)` of
+/// them: as many as `cache_class_bytes` hold, at most 64, at least 8 (batch
+/// B's depth for every class). PartitionAlloc's ThreadCache sizes its small
+/// buckets the same way - a count per bucket that falls with the bucket's
+/// size (thread_cache.h kSmallBucketBaseCount 64 x kDefaultMultiplier 2,
+/// limited by kDefaultSizeThreshold) - and fills 1/8 of a bucket's limit at a
+/// time (kBatchFillRatio), Chromium 461c62b66d7c. A depth of 8 for every
+/// class made each task at the quarantine's cap refill from spans on
+/// allocation and spill to them on eviction under the objects lock: 0.7-2.4
+/// points of the main thread on the general pools' rows (hardfix3 step 1;
+/// batch B's W2 had measured the depths before the quarantine took general
+/// objects blocks).
+pub const cache_depth: usize = 64;
+/// The bytes one class of an agent's cache holds at most (D3).
+pub const cache_class_bytes: usize = 8 * 1024;
+/// The blocks an agent's cache keeps for `class`: `cache_class_bytes` worth,
+/// within [8, `cache_depth`].
+pub fn cacheLimit(class: usize) usize {
+    return cache_limit[class];
+}
+const cache_limit: [cache_class_count]u16 = blk: {
+    var limits: [cache_class_count]u16 = undefined;
+    for (0..cache_class_count) |c| limits[c] = @intCast(@max(8, @min(cache_depth, cache_class_bytes / GeneralClasses.bytes(c))));
+    break :blk limits;
+};
 
 /// Largest general class cached in `AgentCache` (M3): classes past 2 KiB
 /// (3-16 KiB) go straight to the shared path so large spans are never
@@ -2276,7 +2298,7 @@ pub const Engine = struct {
             @memset(ptr[0..div.block_bytes], poison_byte);
         }
         var count = cache.counts[pi][class];
-        if (count == cache_depth) {
+        if (count == cache_limit[class]) {
             @branchHint(.cold);
             self.spillCacheLocked(cache, expected, want, class, false);
             count = cache.counts[pi][class];
@@ -2294,7 +2316,8 @@ pub const Engine = struct {
         @branchHint(.cold);
         const p = self.partition(pid);
         const pi = cacheIndex(pid);
-        const half = cache_depth / 2;
+        const limit: usize = cache_limit[class];
+        const half = limit / 2;
         const arr = &cache.slots[pi][class];
         if (already_locked) {
             self.giveBack(p, want, arr[0..half], null);
@@ -2303,16 +2326,17 @@ pub const Engine = struct {
             defer std.Io.Threaded.mutexUnlock(&p.mutex);
             self.giveBack(p, want, arr[0..half], null);
         }
-        std.mem.copyForwards(u32, arr[0 .. cache_depth - half], arr[half..cache_depth]);
-        cache.counts[pi][class] = cache_depth - half;
+        std.mem.copyForwards(u32, arr[0 .. limit - half], arr[half..limit]);
+        cache.counts[pi][class] = @intCast(limit - half);
         cache.held_local[pi] -|= half;
         cache.held[pi].store(cache.held_local[pi], .monotonic);
         cache.held_bytes_local[pi] -|= half * general_slot_div[class].block_bytes;
         cache.held_bytes[pi].store(cache.held_bytes_local[pi], .monotonic);
     }
 
-    /// Fill `cache`'s stack for `class` of `pid` with up to `want` blocks
-    /// (at most `cache_depth` and at most ~2 KiB), lowest address first, under
+    /// Fill `cache`'s stack for `class` of `pid` with up to `want` blocks (a
+    /// quarter of the class's limit, D3, and at most ~2 KiB), lowest address
+    /// first, under
     /// the partition's lock. Past the first block, only already-committed spans
     /// with room are drawn from (`takeSlotExisting`): refill never opens or
     /// recommits an extra span just to top up a cache (M3/M7-4).
@@ -2324,7 +2348,7 @@ pub const Engine = struct {
         const pi = cacheIndex(pid);
         const arr = &cache.slots[pi][class];
         const bb = general_slot_div[class].block_bytes;
-        const want: usize = @min(cache_depth, @max(@as(usize, 1), 2048 / bb));
+        const want: usize = @max(@as(usize, 1), @min(@as(usize, cache_limit[class]) / 4, 2048 / bb));
         std.Io.Threaded.mutexLockUncancelable(&p.mutex);
         defer std.Io.Threaded.mutexUnlock(&p.mutex);
         var got: [cache_depth]u32 = undefined;
@@ -3640,7 +3664,7 @@ pub const Engine = struct {
         const map: *[map_words]u64 = @ptrFromInt(cache.bitmaps_base + index * (map_words * 8));
         slotReleaseQuarantinedToCached(map, slot);
         var count = cache.counts[0][class];
-        if (count == cache_depth) {
+        if (count == cache_limit[class]) {
             @branchHint(.cold);
             self.spillCacheLocked(cache, .objects, generalBucket(.objects, class, 0), class, objects_locked);
             count = cache.counts[0][class];
