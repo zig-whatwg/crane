@@ -18,10 +18,15 @@
 //!   tmp/remote/crane-remote.sh prints since 2026-11-28 (`crane-remote: tree
 //!   <sha> clean|DIRTY ...`, `host <h> os <os> ...`, `command: <cmd>`, and
 //!   `crane-remote: exit <rc> at ...`): the tree, the OS and the command are
-//!   read from the log, the kind of gate from the command. A command may chain
-//!   several `zig build` invocations; each must print its Build Summary
-//!   (`--summary line`), and the summaries are matched to the invocations in
-//!   order - a count that does not match is NOT RECONCILED;
+//!   read from the log, the kind of gate from the command. A command of
+//!   several lines is read from the `crane-remote: script: N lines` block
+//!   before `command:` (crane-remote since lane gatefix2, 2026-11-29: each
+//!   line as written), the way the shell reads it - lines, comments,
+//!   heredocs, and the variables an earlier line assigns; a log from before
+//!   the block has only the flattened line, read as it always was. A command
+//!   may chain several `zig build` invocations; each must print its Build
+//!   Summary (`--summary line`), and the summaries are matched to the
+//!   invocations in order - a count that does not match is NOT RECONCILED;
 //! - one directory per wpt_ab out (`ab.log`, `ab-compare.txt`,
 //!   `bug-compare.txt`, and for a verify that was not STABLE the runner's
 //!   tally, `verify.log` or `verify/repeat-tally.txt`), or the crane-pool
@@ -62,13 +67,16 @@
 //!
 //! Known timing-bound results need no ruling (`TimingBound`): an A/B loss or
 //! an unstable WPT verify entry of a file whose latest disposition in
-//! tools/wpt_loss_dispositions.txt is timing-bound, or of a subtest
+//! tools/wpt_loss_dispositions.txt is timing-bound (and not resolved by a
+//! fix, `resolved_by`: lane gatefix2), or of a subtest
 //! tools/wpt_build_differences.txt lists PASS|FAIL on both builds, is
 //! printed with that record and accepted; both files are read at the merge
 //! base.
 //!
 //! Verify is required for every changed tests/**/*_test.zig, and for every
-//! changed tools/*.zig or tests/wpt_runner/*.zig that declares a test.
+//! changed tools/**/*.zig or tests/wpt_runner/*.zig that declares a test,
+//! but the test launcher's own files (tools/test_launcher/**: the launcher
+//! cannot verify itself; [ruling gatefix2-3]).
 //!
 //! Policy is read at merge-base(T, main), never from the lane's tree: the
 //! hot-path list (tools/merge_gate_hot_paths.txt) a cost pair is required
@@ -95,15 +103,24 @@ pub const Exit = enum(u8) { pass = 0, refuse = 1, input = 2 };
 // ---------------------------------------------------------------------------
 // Paths: what a difference between two trees can be.
 
-/// A tool or a WPT-runner module, whose tests live in the file itself
-/// (tools/*.zig, tests/wpt_runner/*.zig): test-verify takes it by name
-/// (-Dverify-files=tools/merge_gate.zig).
+/// A tool's file or a WPT-runner module, whose tests live in the file
+/// itself (tools/**/*.zig, tests/wpt_runner/*.zig): test-verify takes it by
+/// name from the executable that holds it (-Dverify-files=tools/merge_gate.zig,
+/// tools/perf_bench/cost.zig; build.zig finishTestVerify, lane gatefix2).
 pub fn isTestHostPath(p: []const u8) bool {
     if (!mem.endsWith(u8, p, ".zig")) return false;
-    for ([_][]const u8{ "tools/", "tests/wpt_runner/" }) |dir| {
-        if (mem.startsWith(u8, p, dir)) return mem.indexOfScalar(u8, p[dir.len..], '/') == null;
-    }
-    return false;
+    if (mem.startsWith(u8, p, "tools/")) return true;
+    const runner = "tests/wpt_runner/";
+    return mem.startsWith(u8, p, runner) and mem.indexOfScalar(u8, p[runner.len..], '/') == null;
+}
+
+/// A file of the test launcher's own: exempt from the verify requirement
+/// ([ruling gatefix2-3], 2026-11-29). The launcher cannot verify itself: its
+/// own tests (build.zig `own_tests`) run outside launch.test_exes, so
+/// test-verify has no executable for them and ThreadSanitizer never
+/// instruments them; they still run in `zig build test`.
+pub fn isVerifyExempt(p: []const u8) bool {
+    return mem.startsWith(u8, p, "tools/test_launcher/");
 }
 
 /// Whether a Zig file declares a test: a top-level `test "name" {`,
@@ -316,6 +333,13 @@ pub const RemoteLog = struct {
     host: []const u8,
     os: ?Os,
     command: []const u8,
+    /// The command as written, when it has several lines (crane-remote since
+    /// lane gatefix2, 2026-11-29): the header's `crane-remote: script: N
+    /// lines` block, each of its N lines still after its `crane-remote> `
+    /// prefix (`scriptText`). Null for a one-line command, a log from before
+    /// the block, and a block that does not hold the lines it declares:
+    /// `command` is then all there is.
+    script: ?[]const u8 = null,
     /// null: no trailer (the job was killed, or the log is cut short).
     exit: ?u8,
     /// The job's own output: after the header, before the trailer.
@@ -334,6 +358,11 @@ pub fn parseRemoteLog(text: []const u8) ?RemoteLog {
     var offset: usize = 0;
     var body_start: ?usize = null;
     var body_end: usize = text.len;
+    // The script block: its declared line count, where its lines start, and
+    // how many of them have been seen.
+    var script_declared: ?usize = null;
+    var script_start: usize = 0;
+    var script_seen: usize = 0;
     var lines = mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         line_no += 1;
@@ -341,6 +370,26 @@ pub fn parseRemoteLog(text: []const u8) ?RemoteLog {
         offset += raw.len + 1;
         const line = mem.trimEnd(u8, raw, "\r");
         if (body_start == null) {
+            if (script_declared) |n| if (script_seen < n) {
+                if (isScriptLine(line)) {
+                    script_seen += 1;
+                    if (script_seen == n) log.script = text[script_start..@min(start + raw.len, text.len)];
+                    continue;
+                }
+                // Fewer lines than declared: not the block crane-remote prints.
+                script_declared = null;
+            };
+            if (have_tree and mem.startsWith(u8, line, script_header)) {
+                const rest = line[script_header.len..];
+                const sp = mem.indexOf(u8, rest, " lines") orelse continue;
+                const n = std.fmt.parseInt(usize, rest[0..sp], 10) catch continue;
+                if (n == 0) continue;
+                script_declared = n;
+                script_start = offset;
+                script_seen = 0;
+                log.script = null;
+                continue;
+            }
             if (mem.startsWith(u8, line, "crane-remote: tree ")) {
                 const rest = line["crane-remote: tree ".len..];
                 const sp = mem.indexOfScalar(u8, rest, ' ') orelse continue;
@@ -376,6 +425,29 @@ pub fn parseRemoteLog(text: []const u8) ?RemoteLog {
     return log;
 }
 
+const script_header = "crane-remote: script: ";
+const script_prefix = "crane-remote> ";
+
+/// A line of the script block: its prefix (an empty line may have lost the
+/// prefix's trailing blank).
+fn isScriptLine(line: []const u8) bool {
+    return mem.startsWith(u8, line, script_prefix) or mem.eql(u8, line, mem.trimEnd(u8, script_prefix, " "));
+}
+
+/// The command as written: the script block's lines without their prefix.
+pub fn scriptText(arena: Allocator, block: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var it = mem.splitScalar(u8, block, '\n');
+    var first = true;
+    while (it.next()) |raw| {
+        const line = mem.trimEnd(u8, raw, "\r");
+        if (!first) try out.append(arena, '\n');
+        first = false;
+        try out.appendSlice(arena, if (mem.startsWith(u8, line, script_prefix)) line[script_prefix.len..] else "");
+    }
+    return out.items;
+}
+
 pub fn isFullSha(s: []const u8) bool {
     if (s.len != 40) return false;
     for (s) |c| if (!std.ascii.isHex(c)) return false;
@@ -408,46 +480,373 @@ pub const Invocation = struct {
     }
 };
 
-/// A command's segments, split at `&&`, `||` and `;` outside quotes, each as
-/// its words (quotes removed).
+/// How a command's text is read.
+pub const CommandForm = enum {
+    /// As written: the script block (or a one-line command). A `#` that
+    /// starts a word comments to the end of its line, and a heredoc's lines
+    /// are its text.
+    script,
+    /// The `command:` line of a multi-line command, its newlines turned into
+    /// spaces (the only form before the script block): where a comment ended
+    /// is lost, so `#` is an ordinary character, as merge_gate always read it.
+    flattened,
+};
+
+/// A command's segments - its simple commands, split at `;`, `&&`, `||` and
+/// newlines outside quotes - each as its words: the shell's quote removal and
+/// expansion done (lane gatefix2). A segment of assignments alone
+/// (`FILES=a,b`, `export F=x`) sets its names for the segments after it, as
+/// the shell's variables; `$NAME` and `${NAME}` expand outside single quotes
+/// (an unquoted one splits at blanks, but in an assignment's value); a name
+/// no earlier segment sets stays as written (`$HOME`), and so do `$(...)`,
+/// backquotes and every other `$` form - one word each, never split. A
+/// `VAR=x cmd` prefix sets nothing after its command. `\` + newline joins two
+/// lines. A single `|` or `&` stays part of the words, as before
+/// (`invocationOf` reads a word starting with `|` as a pipe).
 pub fn commandSegments(arena: Allocator, cmd: []const u8) ![]const []const []const u8 {
-    var segments: std.ArrayList([]const []const u8) = .empty;
-    var words: std.ArrayList([]const u8) = .empty;
-    var word: std.ArrayList(u8) = .empty;
-    var in_word = false;
+    return commandSegmentsAs(arena, cmd, .script);
+}
+
+pub fn commandSegmentsAs(arena: Allocator, cmd: []const u8, form: CommandForm) ![]const []const []const u8 {
+    var lx: Lexer = .{ .arena = arena, .cmd = cmd, .form = form };
+    try lx.run();
+    return lx.segments.items;
+}
+
+/// `NAME=` at the start of a word: the shell's assignment (a name is a
+/// letter or `_`, then letters, digits and `_`).
+fn assignmentName(word: []const u8) ?[]const u8 {
+    const eq = mem.indexOfScalar(u8, word, '=') orelse return null;
+    return if (isShellName(word[0..eq])) word[0..eq] else null;
+}
+
+fn isShellName(s: []const u8) bool {
+    if (s.len == 0 or !(std.ascii.isAlphabetic(s[0]) or s[0] == '_')) return false;
+    for (s[1..]) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_')) return false;
+    return true;
+}
+
+/// The end of `$(...)` or `$((...))` whose `(` is at `open`: the index after
+/// its matching `)`, quotes and nesting followed.
+fn matchParen(cmd: []const u8, open: usize) usize {
+    var depth: usize = 0;
     var quote: u8 = 0;
-    var i: usize = 0;
-    while (i < cmd.len) : (i += 1) {
-        const c = cmd[i];
+    var j = open;
+    while (j < cmd.len) : (j += 1) {
+        const c = cmd[j];
         if (quote != 0) {
-            if (c == quote) quote = 0 else try word.append(arena, c);
+            if (c == '\\' and quote != '\'') {
+                j += 1;
+            } else if (c == quote) quote = 0;
             continue;
         }
-        const sep_len: usize = if (c == ';') 1 else if ((c == '&' or c == '|') and i + 1 < cmd.len and cmd[i + 1] == c) 2 else 0;
-        if (sep_len > 0 or c == ' ' or c == '\t') {
-            if (in_word) {
-                try words.append(arena, try word.toOwnedSlice(arena));
-                in_word = false;
-            }
-            if (sep_len > 0) {
-                if (words.items.len > 0) try segments.append(arena, try words.toOwnedSlice(arena));
-                i += sep_len - 1;
-            }
-            continue;
+        switch (c) {
+            '\'', '"', '`' => quote = c,
+            '\\' => j += 1,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if (depth == 0) return j + 1;
+            },
+            else => {},
         }
-        in_word = true;
-        if (c == '\'' or c == '"') quote = c else try word.append(arena, c);
     }
-    if (in_word) try words.append(arena, try word.toOwnedSlice(arena));
-    if (words.items.len > 0) try segments.append(arena, try words.toOwnedSlice(arena));
-    return segments.items;
+    return cmd.len;
+}
+
+const Lexer = struct {
+    arena: Allocator,
+    cmd: []const u8,
+    form: CommandForm,
+    i: usize = 0,
+    segments: std.ArrayList([]const []const u8) = .empty,
+    words: std.ArrayList([]const u8) = .empty,
+    word: std.ArrayList(u8) = .empty,
+    in_word: bool = false,
+    vars: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// Heredocs whose text starts after the current line.
+    heredocs: std.ArrayList(Heredoc) = .empty,
+
+    const Heredoc = struct { delimiter: []const u8, strip_tabs: bool };
+
+    fn run(lx: *Lexer) !void {
+        const cmd = lx.cmd;
+        while (lx.i < cmd.len) {
+            const c = cmd[lx.i];
+            switch (c) {
+                ' ', '\t', '\r' => {
+                    try lx.endWord();
+                    lx.i += 1;
+                },
+                '\n' => {
+                    try lx.endSegment();
+                    lx.i += 1;
+                    lx.skipHeredocs();
+                },
+                ';' => {
+                    try lx.endSegment();
+                    lx.i += 1;
+                },
+                '&', '|' => if (lx.i + 1 < cmd.len and cmd[lx.i + 1] == c) {
+                    try lx.endSegment();
+                    lx.i += 2;
+                } else {
+                    try lx.char(c);
+                    lx.i += 1;
+                },
+                '\'' => {
+                    lx.in_word = true;
+                    const end = mem.indexOfScalarPos(u8, cmd, lx.i + 1, '\'') orelse cmd.len;
+                    try lx.word.appendSlice(lx.arena, cmd[lx.i + 1 .. end]);
+                    lx.i = @min(end + 1, cmd.len);
+                },
+                '"' => try lx.doubleQuoted(),
+                '\\' => {
+                    if (lx.i + 1 >= cmd.len) {
+                        lx.i += 1;
+                        continue;
+                    }
+                    const n = cmd[lx.i + 1];
+                    lx.i += 2;
+                    // A continued line - flattened, its newline became a space.
+                    if (n == '\n') continue;
+                    if (n == ' ' and lx.form == .flattened) {
+                        try lx.endWord();
+                        continue;
+                    }
+                    try lx.char(n);
+                },
+                '$' => try lx.dollar(false),
+                '`' => try lx.backquoted(),
+                '#' => if (lx.form == .script and !lx.in_word) {
+                    lx.i = mem.indexOfScalarPos(u8, cmd, lx.i, '\n') orelse cmd.len;
+                } else {
+                    try lx.char(c);
+                    lx.i += 1;
+                },
+                '<' => if (lx.form == .script and mem.startsWith(u8, cmd[lx.i..], "<<") and !mem.startsWith(u8, cmd[lx.i..], "<<<")) {
+                    try lx.heredoc();
+                } else {
+                    try lx.char(c);
+                    lx.i += 1;
+                },
+                else => {
+                    try lx.char(c);
+                    lx.i += 1;
+                },
+            }
+        }
+        try lx.endSegment();
+    }
+
+    fn char(lx: *Lexer, c: u8) !void {
+        lx.in_word = true;
+        try lx.word.append(lx.arena, c);
+    }
+
+    fn endWord(lx: *Lexer) !void {
+        if (!lx.in_word) return;
+        try lx.words.append(lx.arena, try lx.word.toOwnedSlice(lx.arena));
+        lx.in_word = false;
+    }
+
+    /// The end of a simple command: a segment of assignments alone sets
+    /// its names for the segments after it.
+    fn endSegment(lx: *Lexer) !void {
+        try lx.endWord();
+        if (lx.words.items.len == 0) return;
+        const words = try lx.words.toOwnedSlice(lx.arena);
+        const first: usize = if (mem.eql(u8, words[0], "export")) 1 else 0;
+        const all_assign = words.len > first and for (words[first..]) |w| {
+            if (assignmentName(w) == null) break false;
+        } else true;
+        if (all_assign) for (words[first..]) |w| {
+            const name = assignmentName(w).?;
+            try lx.vars.put(lx.arena, name, w[name.len + 1 ..]);
+        };
+        try lx.segments.append(lx.arena, words);
+    }
+
+    /// Whether the word being read is an assignment's value: the words
+    /// before it in the segment are assignments (or `export`), and it starts
+    /// with `NAME=`. The shell does not split an expansion there.
+    fn inAssignment(lx: *Lexer) bool {
+        for (lx.words.items, 0..) |w, k| {
+            if (k == 0 and mem.eql(u8, w, "export")) continue;
+            if (assignmentName(w) == null) return false;
+        }
+        return lx.in_word and assignmentName(lx.word.items) != null;
+    }
+
+    /// A variable's value in the word: in double quotes or an assignment as
+    /// it is, else split at blanks into words.
+    fn expand(lx: *Lexer, value: []const u8, quoted: bool) !void {
+        if (quoted or lx.inAssignment()) {
+            lx.in_word = true;
+            try lx.word.appendSlice(lx.arena, value);
+            return;
+        }
+        var it = mem.splitAny(u8, value, " \t\n");
+        var first = true;
+        while (it.next()) |piece| {
+            if (!first) try lx.endWord();
+            first = false;
+            if (piece.len == 0) continue;
+            lx.in_word = true;
+            try lx.word.appendSlice(lx.arena, piece);
+        }
+    }
+
+    /// A `$` at `i`: `$(...)` kept whole, `$NAME` / `${NAME}` expanded when
+    /// an earlier assignment set it, anything else as written.
+    fn dollar(lx: *Lexer, quoted: bool) !void {
+        const cmd = lx.cmd;
+        const start = lx.i;
+        if (start + 1 < cmd.len and cmd[start + 1] == '(') {
+            const end = matchParen(cmd, start + 1);
+            lx.in_word = true;
+            try lx.word.appendSlice(lx.arena, cmd[start..end]);
+            lx.i = end;
+            return;
+        }
+        var name: []const u8 = "";
+        var end = start + 1;
+        if (start + 1 < cmd.len and cmd[start + 1] == '{') {
+            const close = mem.indexOfScalarPos(u8, cmd, start + 2, '}') orelse cmd.len;
+            if (close < cmd.len and isShellName(cmd[start + 2 .. close])) name = cmd[start + 2 .. close];
+            end = @min(close + 1, cmd.len);
+        } else {
+            while (end < cmd.len and (std.ascii.isAlphanumeric(cmd[end]) or cmd[end] == '_') and (end > start + 1 or !std.ascii.isDigit(cmd[end]))) end += 1;
+            name = cmd[start + 1 .. end];
+            // `$?`, `$$`, `$1`, a lone `$`: the `$` alone; what follows is
+            // read as itself.
+            if (name.len == 0) end = start + 1;
+        }
+        lx.i = end;
+        if (name.len > 0) if (lx.vars.get(name)) |value| return lx.expand(value, quoted);
+        lx.in_word = true;
+        try lx.word.appendSlice(lx.arena, cmd[start..end]);
+    }
+
+    /// A backquoted command, kept whole.
+    fn backquoted(lx: *Lexer) !void {
+        const cmd = lx.cmd;
+        var j = lx.i + 1;
+        while (j < cmd.len and cmd[j] != '`') : (j += 1) {
+            if (cmd[j] == '\\') j += 1;
+        }
+        const end = @min(j + 1, cmd.len);
+        lx.in_word = true;
+        try lx.word.appendSlice(lx.arena, cmd[lx.i..end]);
+        lx.i = end;
+    }
+
+    fn doubleQuoted(lx: *Lexer) !void {
+        const cmd = lx.cmd;
+        lx.in_word = true;
+        lx.i += 1;
+        while (lx.i < cmd.len) {
+            const c = cmd[lx.i];
+            switch (c) {
+                '"' => {
+                    lx.i += 1;
+                    return;
+                },
+                '\\' => {
+                    if (lx.i + 1 < cmd.len) switch (cmd[lx.i + 1]) {
+                        '\n' => {
+                            lx.i += 2;
+                            continue;
+                        },
+                        '"', '\\', '$', '`' => {
+                            try lx.word.append(lx.arena, cmd[lx.i + 1]);
+                            lx.i += 2;
+                            continue;
+                        },
+                        else => {},
+                    };
+                    try lx.word.append(lx.arena, c);
+                    lx.i += 1;
+                },
+                '$' => try lx.dollar(true),
+                '`' => try lx.backquoted(),
+                else => {
+                    try lx.word.append(lx.arena, c);
+                    lx.i += 1;
+                },
+            }
+        }
+    }
+
+    /// `<<DELIM` or `<<-DELIM` (the delimiter's quotes removed): its text
+    /// starts on the next line and ends at the line that is the delimiter
+    /// (`<<-`: after leading tabs).
+    fn heredoc(lx: *Lexer) !void {
+        const cmd = lx.cmd;
+        try lx.endWord();
+        lx.i += 2;
+        var strip_tabs = false;
+        if (lx.i < cmd.len and cmd[lx.i] == '-') {
+            strip_tabs = true;
+            lx.i += 1;
+        }
+        while (lx.i < cmd.len and (cmd[lx.i] == ' ' or cmd[lx.i] == '\t')) lx.i += 1;
+        var delimiter: std.ArrayList(u8) = .empty;
+        while (lx.i < cmd.len) {
+            const c = cmd[lx.i];
+            if (mem.indexOfScalar(u8, " \t\r\n;&|<>()", c) != null) break;
+            if (c == '\'' or c == '"') {
+                const end = mem.indexOfScalarPos(u8, cmd, lx.i + 1, c) orelse cmd.len;
+                try delimiter.appendSlice(lx.arena, cmd[lx.i + 1 .. end]);
+                lx.i = @min(end + 1, cmd.len);
+                continue;
+            }
+            if (c == '\\' and lx.i + 1 < cmd.len) lx.i += 1;
+            try delimiter.append(lx.arena, cmd[lx.i]);
+            lx.i += 1;
+        }
+        try lx.words.append(lx.arena, "<<");
+        if (delimiter.items.len == 0) return;
+        try lx.words.append(lx.arena, delimiter.items);
+        try lx.heredocs.append(lx.arena, .{ .delimiter = delimiter.items, .strip_tabs = strip_tabs });
+    }
+
+    /// After a newline: the text of each heredoc the line opened.
+    fn skipHeredocs(lx: *Lexer) void {
+        const cmd = lx.cmd;
+        for (lx.heredocs.items) |h| {
+            while (lx.i < cmd.len) {
+                const eol = mem.indexOfScalarPos(u8, cmd, lx.i, '\n') orelse cmd.len;
+                var line = mem.trimEnd(u8, cmd[lx.i..eol], "\r");
+                if (h.strip_tabs) line = mem.trimStart(u8, line, "\t");
+                lx.i = @min(eol + 1, cmd.len);
+                if (mem.eql(u8, line, h.delimiter)) break;
+            }
+        }
+        lx.heredocs.clearRetainingCapacity();
+    }
+};
+
+/// The words a simple command starts with that are not its command: the
+/// shell's reserved words that may come first (`if`, `then`, `!`, `{` ...)
+/// and `NAME=value` prefixes.
+fn commandStart(words: []const []const u8) usize {
+    const reserved = [_][]const u8{ "if", "then", "else", "elif", "do", "while", "until", "!", "time", "{", "(" };
+    var i: usize = 0;
+    while (i < words.len) : (i += 1) {
+        const r = for (reserved) |x| {
+            if (mem.eql(u8, words[i], x)) break true;
+        } else false;
+        if (!r) break;
+    }
+    while (i < words.len and assignmentName(words[i]) != null) i += 1;
+    return i;
 }
 
 /// The `zig build` invocation a segment is, or null.
 pub fn invocationOf(arena: Allocator, words: []const []const u8) !?Invocation {
-    var i: usize = 0;
-    // VAR=value prefixes.
-    while (i < words.len and mem.indexOfScalar(u8, words[i], '=') != null and !mem.startsWith(u8, words[i], "-")) i += 1;
+    // Reserved words and VAR=value prefixes.
+    var i = commandStart(words);
     if (i + 1 >= words.len or !mem.eql(u8, std.fs.path.basename(words[i]), "zig") or !mem.eql(u8, words[i + 1], "build")) return null;
     i += 2;
     const takes_value = [_][]const u8{ "--cache-dir", "--global-cache-dir", "--summary", "--prefix", "-p", "--zig-lib-dir", "--build-file", "--seed", "--maxrss", "--build-runner", "--prefix-lib-dir", "--prefix-exe-dir", "--prefix-include-dir", "--sysroot", "--search-prefix", "--libc", "-j" };
@@ -648,17 +1047,69 @@ fn shownLine(arena: Allocator, file: []const u8, f: Found) ![]const u8 {
 
 const smoke_url = "data:text/html,<script>console.log(\"ran\", 6*7)</script>";
 
+/// The paths a `cp` segment (its words from the command on) puts
+/// zig-out/bin/repl at, or none: `cp [-opts] <sources...> <dest>` (the
+/// destination a directory, `<dest>/repl`, or the file itself) and `cp -t
+/// <dir> <sources...>`.
+fn replCopies(arena: Allocator, words: []const []const u8) ![]const []const u8 {
+    if (words.len < 3 or !mem.eql(u8, std.fs.path.basename(words[0]), "cp")) return &.{};
+    var operands: std.ArrayList([]const u8) = .empty;
+    var target_dir: ?[]const u8 = null;
+    var k: usize = 1;
+    while (k < words.len) : (k += 1) {
+        const w = words[k];
+        if (mem.eql(u8, w, "-t") and k + 1 < words.len) {
+            k += 1;
+            target_dir = words[k];
+        } else if (mem.startsWith(u8, w, "--target-directory=")) {
+            target_dir = w["--target-directory=".len..];
+        } else if (!mem.startsWith(u8, w, "-")) try operands.append(arena, w);
+    }
+    const sources = if (target_dir != null) operands.items else operands.items[0..operands.items.len -| 1];
+    const from_build = for (sources) |s| {
+        if (mem.endsWith(u8, s, "zig-out/bin/repl")) break true;
+    } else false;
+    if (!from_build) return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    const dest = target_dir orelse operands.items[operands.items.len - 1];
+    const dir = mem.trimEnd(u8, dest, "/");
+    try out.append(arena, try std.fmt.allocPrint(arena, "{s}/repl", .{dir}));
+    // One source to a path that is no directory: the copy is that path.
+    if (target_dir == null and sources.len == 1 and !mem.endsWith(u8, dest, "/")) try out.append(arena, dest);
+    return out.items;
+}
+
 /// Every gate a crane-remote log holds.
 pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const Item {
     var items: std.ArrayList(Item) = .empty;
-    const segs = try commandSegments(arena, log.command);
+    // The command as written when crane-remote printed it (a multi-line
+    // command's script block); else the one line the log has.
+    const segs = if (log.script) |block|
+        try commandSegmentsAs(arena, try scriptText(arena, block), .script)
+    else
+        try commandSegmentsAs(arena, log.command, .flattened);
     var invs: std.ArrayList(Invocation) = .empty;
     var repl_runs: u32 = 0;
+    // The console's build, and where a `cp` after it put the repl it built:
+    // a smoke may run that copy (`cp zig-out/bin/repl "$F/"; "$F/repl" ...`),
+    // never another repl because of its name (a frozen console of another
+    // tree is one).
+    var repl_built = false;
+    var copies: std.ArrayList([]const u8) = .empty;
     for (segs) |words| {
         if (try invocationOf(arena, words)) |inv| {
             try invs.append(arena, inv);
-        } else if (words.len >= 2 and mem.endsWith(u8, words[0], "zig-out/bin/repl")) {
-            for (words[1..]) |w| if (mem.eql(u8, w, smoke_url)) {
+            if (inv.hasStep("repl-exe")) repl_built = true;
+            continue;
+        }
+        const cmd_words = words[commandStart(words)..];
+        if (cmd_words.len == 0) continue;
+        if (repl_built) try copies.appendSlice(arena, try replCopies(arena, cmd_words));
+        const runs_repl = mem.endsWith(u8, cmd_words[0], "zig-out/bin/repl") or for (copies.items) |c| {
+            if (mem.eql(u8, c, cmd_words[0])) break true;
+        } else false;
+        if (runs_repl and cmd_words.len >= 2) {
+            for (cmd_words[1..]) |w| if (mem.eql(u8, w, smoke_url)) {
                 repl_runs += 1;
             };
         }
@@ -721,6 +1172,8 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                             problem = try std.fmt.allocPrint(arena, "verify: {d} of {d} tests PASS, {d} FAIL over {d} suite(s)", .{ t.pass, t.total, t.fail, t.lines });
                         } else if (files.items.len == 0) {
                             problem = "test-verify without -Dverify-files=: the files it verified are not named";
+                        } else if (mem.indexOfScalar(u8, list, '$') != null) {
+                            problem = try std.fmt.allocPrint(arena, "-Dverify-files={s} names a variable no assignment of the command sets: the files it verified are not known", .{list});
                         } else try shown.append(arena, try shownLine(arena, file, t.first.?));
                     },
                     .smoke => {
@@ -728,7 +1181,7 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                         if (problem == null) for ([_][]const u8{ "-Dwpt-runner-release", "-Dcpu=apple_m1" }) |flag| if (!inv.hasArg(flag)) {
                             problem = try std.fmt.allocPrint(arena, "the console was not built as published: no {s}", .{flag});
                         };
-                        if (problem == null and repl_runs == 0) problem = "the command never runs ./zig-out/bin/repl on the smoke page";
+                        if (problem == null and repl_runs == 0) problem = "the command never runs ./zig-out/bin/repl on the smoke page (nor a copy a `cp` made of it after the console's build)";
                         if (problem == null) {
                             // The repl's output follows the last Build Summary.
                             if (findLine(cut.tail, cut.tail_line, isRan42)) |f| try shown.append(arena, try shownLine(arena, file, f)) else problem = "no line `ran 42` after the console's build";
@@ -1091,12 +1544,15 @@ fn bothOutcomes(field: []const u8) bool {
 
 pub fn parseTimingBound(arena: Allocator, dispositions: []const u8, differences: []const u8) !TimingBound {
     var tb: TimingBound = .{};
-    // The dispositions: per path, the entry of the highest generation.
+    // The dispositions: per path, the entry of the highest generation. A
+    // timing-bound entry resolved by a fix (`resolved_by`, lane gatefix2)
+    // is not timing-bound: the merge base holds the fix.
     const Latest = struct { gen: u32, timing_bound: bool };
     var latest: std.StringArrayHashMapUnmanaged(Latest) = .empty;
     var path: ?[]const u8 = null;
     var gen: ?u32 = null;
     var kind: []const u8 = "";
+    var resolved = false;
     var lines = mem.splitScalar(u8, dispositions, '\n');
     while (true) {
         const raw = lines.next();
@@ -1105,7 +1561,7 @@ pub fn parseTimingBound(arena: Allocator, dispositions: []const u8, differences:
         if (raw == null or header) {
             if (path) |pth| if (gen) |g| {
                 const key = testPathBody(pth);
-                const tbd = mem.eql(u8, kind, "timing-bound");
+                const tbd = mem.eql(u8, kind, "timing-bound") and !resolved;
                 const gop = try latest.getOrPut(arena, key);
                 if (!gop.found_existing or g >= gop.value_ptr.gen) gop.value_ptr.* = .{ .gen = g, .timing_bound = tbd };
             };
@@ -1113,13 +1569,14 @@ pub fn parseTimingBound(arena: Allocator, dispositions: []const u8, differences:
             path = l[1 .. l.len - 1];
             gen = null;
             kind = "";
+            resolved = false;
             continue;
         }
         if (l.len == 0 or l[0] == '#' or path == null) continue;
         const eq = mem.indexOfScalar(u8, l, '=') orelse continue;
         const k = mem.trim(u8, l[0..eq], " ");
         const v = mem.trim(u8, l[eq + 1 ..], " ");
-        if (mem.eql(u8, k, "generation")) gen = std.fmt.parseInt(u32, v, 10) catch null else if (mem.eql(u8, k, "kind")) kind = v;
+        if (mem.eql(u8, k, "generation")) gen = std.fmt.parseInt(u32, v, 10) catch null else if (mem.eql(u8, k, "kind")) kind = v else if (mem.eql(u8, k, "resolved_by")) resolved = true;
     }
     for (latest.keys(), latest.values()) |k, v| if (v.timing_bound) try tb.files.put(arena, k, v.gen);
     // The build differences: a subtest PASS|FAIL on both builds.
@@ -1647,13 +2104,17 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         if (isTestFilePath(p)) {
             try changed_tests.append(arena, p);
         } else if (isTestHostPath(p)) {
-            if (try git.show(arena, tip, p)) |text| if (hasTestBlock(text)) try changed_tests.append(arena, p);
+            if (try git.show(arena, tip, p)) |text| if (hasTestBlock(text)) {
+                if (isVerifyExempt(p)) {
+                    try report.note("verify: {s} is exempt ([ruling gatefix2-3]): the launcher cannot verify itself - its own tests (own_tests) run outside launch.test_exes and ThreadSanitizer; they still run in zig build test", .{p});
+                } else try changed_tests.append(arena, p);
+            };
         }
     }
     if (changed_tests.items.len > 0) {
         try report.note("verify needs: {s}", .{try mem.join(arena, ",", changed_tests.items)});
         for ([_]Os{ .macos, .linux }) |os| for ([_]NativeKind{ .verify_plain, .verify_tsan }) |k| try needs.append(arena, .{ .kind = k, .os = os });
-    } else try report.note("verify: the branch adds or changes no test file (tests/**/*_test.zig, or a tools/*.zig or tests/wpt_runner/*.zig with test blocks)", .{});
+    } else try report.note("verify: the branch adds or changes no test file (tests/**/*_test.zig, or a tools/**/*.zig or tests/wpt_runner/*.zig with test blocks)", .{});
     for (needs.items) |need| {
         var nearest: ?[]const u8 = null;
         var accepted = false;
@@ -2307,6 +2768,212 @@ test "the smoke: built as published on macOS, the page run, `ran 42` after the b
     try testing.expect(mem.indexOf(u8, linux[0].problem.?, "macOS") != null);
 }
 
+// A command written one command per line (lane gatefix2, queue 73): the
+// script block crane-remote prints since 2026-11-29, read as the shell reads it.
+
+/// A job log as crane-remote prints a multi-line command: the header, the
+/// script block (`crane-remote: script: N lines`, each line after
+/// `crane-remote> `), the flattened `command:` line, the body, the trailer.
+fn scriptLog(ar: Allocator, os: []const u8, script: []const u8, declared_lines: ?usize, body: []const u8, exit: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(ar, "crane-remote: tree " ++ sha_a ++ " clean\n");
+    try out.appendSlice(ar, try std.fmt.allocPrint(ar, "crane-remote: host chat2.local os {s} mirror gatefix2-c2 job 20261129T000000-1-1 at 8:00 PM ET 2026-11-29\n", .{os}));
+    const lines = mem.count(u8, script, "\n") + 1;
+    try out.appendSlice(ar, try std.fmt.allocPrint(ar, "crane-remote: script: {d} lines\n", .{declared_lines orelse lines}));
+    var it = mem.splitScalar(u8, script, '\n');
+    while (it.next()) |l| try out.appendSlice(ar, try std.fmt.allocPrint(ar, "crane-remote> {s}\n", .{l}));
+    try out.appendSlice(ar, "crane-remote: command: ");
+    for (script) |c| try out.append(ar, if (c == '\n') ' ' else c);
+    try out.appendSlice(ar, "\n");
+    try out.appendSlice(ar, body);
+    if (exit.len > 0) try out.appendSlice(ar, try std.fmt.allocPrint(ar, "crane-remote: exit {s} at 8:10 PM ET 2026-11-29\n", .{exit}));
+    return out.items;
+}
+
+test "a command written one per line: each line is a segment, a comment ends at its line, $(...) and quotes stay one word" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const segs = try commandSegments(ar, "echo \"=== test $(TZ=America/New_York date '+%-I:%M %p ET')\"\n" ++
+        "# the gate: zig build test; then the rest\n" ++
+        "zig build test -j2 --summary line\n" ++
+        "echo $(echo a; echo b) && zig build \\\n  test-browser --summary line\n");
+    try testing.expectEqual(@as(usize, 4), segs.len);
+    try testing.expectEqualStrings("=== test $(TZ=America/New_York date '+%-I:%M %p ET')", segs[0][1]);
+    try testing.expect((try invocationOf(ar, segs[1])).?.hasStep("test"));
+    try testing.expectEqualStrings("$(echo a; echo b)", segs[2][1]);
+    const joined = (try invocationOf(ar, segs[3])).?;
+    try testing.expectEqual(@as(usize, 1), joined.steps.len);
+    try testing.expect(joined.hasStep("test-browser"));
+    // A reserved word before the command: the build is still the command.
+    const guarded = try commandSegments(ar, "if ! zig build wpt-runner --summary line; then echo failed; fi");
+    try testing.expect((try invocationOf(ar, guarded[0])).?.hasStep("wpt-runner"));
+}
+
+test "a heredoc's lines are its text, not commands" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const segs = try commandSegments(ar, "cat > tmp/x.sh <<'EOF'\nzig build test --summary line\nEOF\ncat <<-END\n\tzig build test-browser\n\tEND\nzig build wpt-runner --summary line\n");
+    var invs: usize = 0;
+    for (segs) |s| if (try invocationOf(ar, s)) |inv| {
+        invs += 1;
+        try testing.expect(inv.hasStep("wpt-runner"));
+    };
+    try testing.expectEqual(@as(usize, 1), invs);
+}
+
+test "variables: an assignment of its own sets a name for the commands after it; a command's prefix does not; single quotes keep $ literal" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const segs = try commandSegments(ar, "FILES=tests/a_test.zig,tests/b_test.zig\n" ++
+        "B=bins; SIDE=tip-1\n" ++
+        "F=$HOME/crane-work/$B/${SIDE}\n" ++
+        "X=1 zig build test-verify -Dverify-files=\"$FILES\" --summary line\n" ++
+        "echo '$FILES' \"$X\" $F/repl\n" ++
+        "export E=e; echo $E\n" ++
+        "FLAGS=\"-j2 --summary line\"\n" ++
+        "zig build test $FLAGS\n");
+    const verify = (try invocationOf(ar, segs[4])).?;
+    try testing.expectEqualStrings("tests/a_test.zig,tests/b_test.zig", verify.argPrefixed("-Dverify-files=").?);
+    try testing.expectEqualStrings("$FILES", segs[5][1]);
+    try testing.expectEqualStrings("$X", segs[5][2]);
+    try testing.expectEqualStrings("$HOME/crane-work/bins/tip-1/repl", segs[5][3]);
+    try testing.expectEqualStrings("e", segs[7][1]);
+    // An unquoted variable splits at blanks: `line` is --summary's value, not a step.
+    const split = (try invocationOf(ar, segs[9])).?;
+    try testing.expectEqual(@as(usize, 1), split.steps.len);
+    try testing.expect(split.hasArg("--summary"));
+}
+
+const fixture_native = @embedFile("merge_gate_fixtures/bindfix2-gate-native-72c78158d-macos.log");
+const fixture_tsan = @embedFile("merge_gate_fixtures/bindfix2-gate-tsan-72c78158d-macos.log");
+const fixture_console = @embedFile("merge_gate_fixtures/bindfix2-console-tip-72c78158d-macos.log");
+const fixture_files = [_][]const u8{
+    "tests/codegen/bind1_callback_returns_test.zig",
+    "tests/html/bindfix2_animation_frame_this_test.zig",
+    "tests/html/bindfix2_observer_delivery_oom_test.zig",
+    "tests/html/bindfix2_resize_observer_alive_test.zig",
+    "tests/v8/bindfix2_typed_sequence_wrap_failure_test.zig",
+};
+
+test "fixture, lane bindfix2's native gate as crane-remote prints it now: one command per line, a comment holding a semicolon, -Dverify-files=\"$FILES\"" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const items = try nativeItems(ar, "gate-native.log", parseRemoteLog(fixture_native).?);
+    try testing.expectEqual(@as(usize, 4), items.len);
+    for (items, [_]NativeKind{ .test_all, .test_browser, .wpt_runner, .verify_plain }) |it, kind| {
+        try testing.expectEqual(kind, it.kind);
+        if (it.problem) |p| std.debug.print("{t}: {s}\n", .{ kind, p });
+        try testing.expect(it.problem == null);
+    }
+    try testing.expect(mem.indexOf(u8, items[0].shown[1], "global state: 219 variables, none above the baseline (214).") != null);
+    try testing.expectEqual(fixture_files.len, items[3].verify_files.len);
+    for (fixture_files, items[3].verify_files) |want, got| try testing.expectEqualStrings(want, got);
+}
+
+test "fixture, bindfix2's verify under ThreadSanitizer, one command per line" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const items = try nativeItems(ar, "gate-tsan.log", parseRemoteLog(fixture_tsan).?);
+    try testing.expectEqual(@as(usize, 1), items.len);
+    try testing.expectEqual(NativeKind.verify_tsan, items[0].kind);
+    try testing.expect(items[0].problem == null);
+    try testing.expectEqual(fixture_files.len, items[0].verify_files.len);
+}
+
+test "fixture, bindfix2's console freeze: the smoke runs the repl the job copied out of zig-out/bin into $F after building it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const items = try nativeItems(ar, "console-tip.log", parseRemoteLog(fixture_console).?);
+    try testing.expectEqual(@as(usize, 1), items.len);
+    try testing.expectEqual(NativeKind.smoke, items[0].kind);
+    if (items[0].problem) |p| std.debug.print("smoke: {s}\n", .{p});
+    try testing.expect(items[0].problem == null);
+    try testing.expect(mem.endsWith(u8, items[0].shown[1], ": ran 42"));
+}
+
+const fixture_trailing = @embedFile("merge_gate_fixtures/crane-remote-trailing-newlines.log");
+
+test "fixture, printed by the installed crane-remote for a command ending in newlines: they are no lines of the block" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const log = parseRemoteLog(fixture_trailing).?;
+    try testing.expectEqualStrings("echo \"=== wpt-runner\"\nzig build wpt-runner -j2 --summary line", try scriptText(ar, log.script.?));
+    const items = try nativeItems(ar, "trailing.log", log);
+    try testing.expectEqual(@as(usize, 1), items.len);
+    try testing.expectEqual(NativeKind.wpt_runner, items[0].kind);
+    try testing.expect(items[0].problem == null);
+}
+
+test "fixture: the same logs read from their flattened command line alone, as before the script block, find no gate" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    for ([_][]const u8{ fixture_native, fixture_tsan, fixture_console }) |fixture| {
+        var flat: std.ArrayList(u8) = .empty;
+        var it = mem.splitScalar(u8, fixture, '\n');
+        var first = true;
+        while (it.next()) |l| {
+            if (mem.startsWith(u8, l, "crane-remote> ") or mem.startsWith(u8, l, "crane-remote: script: ")) continue;
+            if (!first) try flat.append(ar, '\n');
+            first = false;
+            try flat.appendSlice(ar, l);
+        }
+        try testing.expectEqual(@as(usize, 0), (try nativeItems(ar, "flat.log", parseRemoteLog(flat.items).?)).len);
+    }
+}
+
+test "the script block: read only when it holds the lines it declares" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    // Flattened, the comment's semicolon would end the line's first segment
+    // in the middle of the comment, and the build would be no command.
+    const script = "# a; b\nzig build wpt-runner -j2 --summary line";
+    const body = "Build Summary: 128/128 steps succeeded\n";
+    const whole = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "linux", script, null, body, "0")).?);
+    try testing.expectEqual(@as(usize, 1), whole.len);
+    try testing.expectEqual(NativeKind.wpt_runner, whole[0].kind);
+    try testing.expect(whole[0].problem == null);
+    const cut = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "linux", script, 3, body, "0")).?);
+    try testing.expectEqual(@as(usize, 0), cut.len);
+}
+
+test "the smoke through a variable: only a repl a cp took out of zig-out/bin after the build counts" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const build = "zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line\n";
+    const run = "\"$F/repl\" '" ++ smoke_url ++ "'";
+    const body = "Build Summary: 3/3 steps succeeded\nran 42\n";
+    const good = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "macos", build ++ "F=$HOME/bins/tip\nmkdir -p \"$F\"\ncp -p zig-out/bin/repl zig-out/bin/repl.modes \"$F/\"\n" ++ run, null, body, "0")).?);
+    try testing.expect(good[0].problem == null);
+    const named = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "macos", build ++ "F=/x\ncp zig-out/bin/repl $F/repl\n" ++ run, null, body, "0")).?);
+    try testing.expect(named[0].problem == null);
+    // Copied before the build: a binary of another tree.
+    const early = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "macos", "F=/x\ncp zig-out/bin/repl \"$F/\"\n" ++ build ++ run, null, body, "0")).?);
+    try testing.expect(mem.indexOf(u8, early[0].problem.?, "never runs ./zig-out/bin/repl") != null);
+    // A repl that is no copy of the build's: its basename is not enough.
+    const frozen = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "macos", build ++ "F=$HOME/crane-frozen/main-1\n" ++ run, null, body, "0")).?);
+    try testing.expect(mem.indexOf(u8, frozen[0].problem.?, "never runs ./zig-out/bin/repl") != null);
+}
+
+test "verify: -Dverify-files naming a variable no assignment of the command sets is not a list of files" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const body = "test_launcher: tests-html: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\n";
+    const items = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "linux", "echo verify\nzig build test-verify -j2 -Dverify-files=\"$FILES\" --summary line", null, body, "0")).?);
+    try testing.expectEqual(@as(usize, 1), items.len);
+    try testing.expect(mem.indexOf(u8, items[0].problem.?, "$FILES") != null);
+}
+
 const ab_compare_text =
     \\==== THE A/B 3:14 PM ET: base 2894bf80f against tip 178b7dfaa
     \\  files: base 3 tip 3; OK 3 -> 3; ERROR 0 -> 0; TIMEOUT 0 -> 0; CRASH 0 -> 0
@@ -2781,7 +3448,7 @@ test "the check: an unstable WPT verify passes only with a `verify` ruling for e
     try testing.expect(reportHas(&r4, "REFUSED WPT verify not STABLE", "no tally of its unstable entries"));
 }
 
-test "verify coverage: a changed tools/*.zig or tests/wpt_runner/*.zig with test blocks must be verified; one without is not" {
+test "verify coverage: a changed tools/**/*.zig or tests/wpt_runner/*.zig with test blocks must be verified; one without is not" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const ar = arena.allocator();
@@ -2790,23 +3457,48 @@ test "verify coverage: a changed tools/*.zig or tests/wpt_runner/*.zig with test
     try testing.expect(!hasTestBlock("const s =\n    \\\\test \"not one\"\n;\n// test \"nor this\"\n"));
     try testing.expect(isTestHostPath("tools/merge_gate.zig"));
     try testing.expect(isTestHostPath("tests/wpt_runner/ab.zig"));
-    try testing.expect(!isTestHostPath("tools/sub/x.zig"));
+    // A tool's subdirectory too (main, 2026-11-29, lane gatefix2: test-verify
+    // takes tools/** since then): tools/perf_bench/cost.zig.
+    try testing.expect(isTestHostPath("tools/sub/x.zig"));
+    try testing.expect(isTestHostPath("tools/perf_bench/cost.zig"));
+    try testing.expect(!isTestHostPath("tests/wpt_runner/sub/x.zig"));
     try testing.expect(!isTestHostPath("tools/wpt_subset.py"));
     try testing.expect(!isTestHostPath("src/dom/node.zig"));
     var g: FakeGit = .{};
     try fakeRepo(ar, &g);
-    const lane = "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00tools/x.zig\x00tools/y.zig\x00tests/wpt_runner/z.zig\x00";
+    const lane = "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00tools/x.zig\x00tools/y.zig\x00tests/wpt_runner/z.zig\x00tools/perf_bench/w.zig\x00";
     try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, lane);
     try g.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ sha_b, lane);
     try g.put(ar, "show " ++ sha_b ++ ":tools/x.zig", "pub fn main() void {}\ntest \"x\" {}\n");
     try g.put(ar, "show " ++ sha_b ++ ":tools/y.zig", "pub fn main() void {}\n");
     try g.put(ar, "show " ++ sha_b ++ ":tests/wpt_runner/z.zig", "test \"z\" {}\n");
+    try g.put(ar, "show " ++ sha_b ++ ":tools/perf_bench/w.zig", "test \"w\" {}\n");
     const ev = try evidenceFor(ar, sha_b, &.{.{ .path = "rulings.txt", .text = rulings_text }});
     const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
     try testing.expect(reportHas(&r, "MISSING test-verify (plain) on macos", "does not name tools/x.zig"));
     try testing.expect(!reportHas(&r, "MISSING", "tools/y.zig"));
     try testing.expect(reportHas(&r, "NOTE verify needs", "tools/x.zig"));
     try testing.expect(reportHas(&r, "NOTE verify needs", "tests/wpt_runner/z.zig"));
+    try testing.expect(reportHas(&r, "NOTE verify needs", "tools/perf_bench/w.zig"));
+}
+
+test "verify coverage: the launcher's own files are exempt, and the report says why ([ruling gatefix2-3])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const lane = "tools/test_launcher/verify.zig\x00tools/x.zig\x00";
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, lane);
+    try g.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ sha_b, lane);
+    try g.put(ar, "show " ++ sha_b ++ ":tools/test_launcher/verify.zig", "test \"v\" {}\n");
+    try g.put(ar, "show " ++ sha_b ++ ":tools/x.zig", "test \"x\" {}\n");
+    const ev = try evidenceFor(ar, sha_b, &.{.{ .path = "rulings.txt", .text = rulings_text }});
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r, "NOTE verify needs", "tools/x.zig"));
+    try testing.expect(!reportHas(&r, "NOTE verify needs", "tools/test_launcher/verify.zig"));
+    try testing.expect(reportHas(&r, "NOTE verify: tools/test_launcher/verify.zig is exempt", "the launcher cannot verify itself"));
+    try testing.expect(reportHas(&r, "NOTE verify: tools/test_launcher/verify.zig is exempt", "zig build test"));
 }
 
 test "the check: a test file main merged after the gates is main's change, not the lane's: the native gates stand" {
@@ -2876,6 +3568,31 @@ test "known timing-bound: a file whose latest disposition is timing-bound, a sub
     try testing.expect((try tb.explain(ar, "/js/import.html", null)) == null);
     try testing.expect((try tb.explain(ar, nav, null)) != null);
     try testing.expect((try tb.explain(ar, "/dom/x.html", "sub")) == null);
+}
+
+test "known timing-bound: an entry resolved by a fix explains nothing any more ([ruling gatefix2-4])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    // merge_gate reads the dispositions at the merge base, which holds the
+    // fix: a resolved entry's file is no longer known timing-bound, and its
+    // losses need a ruling again (tools/wpt_progress.py says the same for a
+    // generation whose head holds `resolved_by`).
+    const text = dispositions_text ++
+        \\[navigation-timing/nav2-test-redirect-server.html]
+        \\generation = 237
+        \\kind = timing-bound
+        \\why = the sub-tick gap
+        \\resolved = 2026-11-27
+        \\resolved_by = 0fea7d07d
+        \\resolved_evidence = a fetch timestamp after the time origin is never 0
+        \\
+    ;
+    const tb = try parseTimingBound(ar, text, "");
+    try testing.expect(tb.fileGeneration("navigation-timing/nav2-test-redirect-server.html") == null);
+    try testing.expect((try tb.explain(ar, "/navigation-timing/nav2-test-redirect-server.html", null)) == null);
+    // An unresolved one beside it still is.
+    try testing.expectEqual(@as(?u32, 237), tb.fileGeneration("service-workers/service-worker/navigation-timing-extended.https.html"));
 }
 
 test "the check: a loss and an unstable verify entry of a known timing-bound subtest need no ruling; the policy is read at the merge base" {

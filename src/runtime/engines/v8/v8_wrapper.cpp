@@ -16134,8 +16134,8 @@ void v8_HandleScope_Dispose(void* scope_ptr) {
 //
 // Key Requirements:
 // - Proxy internals (target, handler) must NOT leak to JavaScript
-// - Must support custom traps: get, set, deleteProperty, ownKeys, getPrototypeOf
-// - ownKeys must return keys in order: indices (ascending) → "length" → strings (insertion)
+// - An observable array's eight traps (WebIDL 3.10) are made by
+//   v8_ObservableArray_New (below, after the legacy platform object proxies)
 
 /// Create a new V8 Proxy object
 ///
@@ -16391,6 +16391,251 @@ bool IsArrayIndexKey(Isolate* isolate, Local<Value> key) {
     return n < 0xFFFFFFFFull;
 }
 
+// ES 10.1.9.2 OrdinarySetWithOwnDescriptor(O, P, V, Receiver, ownDesc), its
+// steps numbered as the cached text numbers them
+// (specs/ecma/ordinary-and-exotic-objects-behaviours.md): `ownDesc` is
+// O.[[GetOwnProperty]](P) as V8 answers it (a descriptor object, or
+// undefined). Shared by the two proxies whose [[Set]] ends here: a legacy
+// platform object's (WebIDL 3.9.2 step 3, TrapSet) and an observable
+// array's (WebIDL 3.10.8 step 4, "? O.[[Set]](P, V, Receiver)", OrdinarySet
+// on its target Array: v8_ObservableArray_TargetSet). The answer is the
+// Boolean [[Set]] returns; Nothing with an exception pending. (Extracted
+// from TrapSet by lane oarray2, its steps unchanged.)
+Maybe<bool> OrdinarySetWithOwnDescriptor(Isolate* isolate, Local<Context> context, Local<Object> object, Local<Name> name, Local<Value> value, Local<Value> receiver, Local<Value> own_desc) {
+    if (own_desc->IsUndefined()) {
+        // 1. If ownDesc is undefined, then
+        //    1. Let parent be ? O.[[GetPrototypeOf]]().
+        //       (O's [[GetPrototypeOf]] is ordinary for both callers - a
+        //       legacy platform object's API object, an observable array's
+        //       target Array: no page code runs.)
+        //    2. If parent is not null, return ? parent.[[Set]](P, V,
+        //       Receiver).
+        //    3. Set ownDesc to the PropertyDescriptor { [[Value]]:
+        //       undefined, [[Writable]]: true, [[Enumerable]]: true,
+        //       [[Configurable]]: true }.
+        //
+        // 1.2 is the PARENT's own internal method, whatever the parent
+        // is. This loop is that call, one object a turn:
+        // - an ordinary parent's [[Set]] is OrdinarySet (ES 10.1.9.1):
+        //   its own property descriptor, and with none this same step 1
+        //   for ITS parent - the loop's next turn;
+        // - a Proxy's is ES 10.5.9, below: its handler's `set` trap,
+        //   called once.
+        // The loop used to treat every object as ordinary, reading its
+        // own property descriptor and its prototype through V8's API: an
+        // ordinary parent cannot tell, but a Proxy a page put on the
+        // chain had its getOwnPropertyDescriptor and getPrototypeOf traps
+        // called and its `set` trap never (lane wrap1 b3;
+        // tests/v8/wrap1_legacy_proxy_traps_test.zig). In a browser a
+        // legacy platform object is no Proxy and its [[Set]] is the
+        // engine's own, which makes this call. Probed 2026-11-14 with a
+        // Proxy as an HTMLCollection's and a NamedNodeMap's prototype
+        // (tmp/plans/wrap1-evidence/b3-set-proxy-probe.txt): Chrome 157,
+        // Firefox 159 and Safari 27 each call the Proxy's set trap once,
+        // with the collection as Receiver, and neither its
+        // getOwnPropertyDescriptor nor its getPrototypeOf trap. The spec
+        // and the three agree.
+        //
+        // WHY BY HAND. V8's API has no [[Set]] that takes a Receiver and
+        // answers: v8::Object::Set(context, key, value, receiver) is
+        // Runtime::SetObjectProperty -> Object::SetProperty on a lookup
+        // that STARTS at the object (15.7.112.43 src/api/api.cc:4693,
+        // src/runtime/runtime-object.cc:351), which
+        // - returns Just(true) whatever the store answered, so a trap's
+        //   false (a TypeError in strict code) is lost;
+        // - with nothing found, adds the property to the Receiver by
+        //   Object::AddDataProperty without asking the Receiver for its
+        //   own property - on a JSProxy Receiver, as this object's is,
+        //   that writes a JSObject's fields into a JSProxy (a fatal
+        //   "LinearSearch(...) == InternalIndex::NotFound()" in the
+        //   first build that tried it). Reflect.set's own path,
+        //   Object::SetSuperProperty, is not on the API.
+        // What is NOT reproduced: a TypedArray on the chain, whose
+        // [[Set]] with another Receiver ends the store for an invalid
+        // integer index (ES 10.4.5.5); it is walked as an ordinary
+        // object here.
+        Local<Value> holder_value = object->GetPrototype();
+        while (holder_value->IsObject()) {
+            Local<Object> holder = holder_value.As<Object>();
+            if (holder->IsProxy()) {
+                // ES 10.5.9, a Proxy exotic object's [[Set]](P, V,
+                // Receiver).
+                Local<Proxy> proxy = holder.As<Proxy>();
+                // 1. Perform ? ValidateNonRevokedProxy(O).
+                if (proxy->IsRevoked()) {
+                    isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(
+                        isolate, "Cannot perform 'set' on a proxy that has been revoked")));
+                    return Nothing<bool>();
+                }
+                // 2. Let target be O.[[ProxyTarget]].
+                Local<Value> proxy_target = proxy->GetTarget();
+                // 3. Let handler be O.[[ProxyHandler]].
+                // 4. Assert: handler is an Object.
+                Local<Value> handler = proxy->GetHandler();
+                if (!proxy_target->IsObject() || !handler->IsObject()) return Just(false);
+                // 5. Let trap be ? GetMethod(handler, "set"). (ES 7.3.10:
+                //    undefined for undefined or null, a TypeError for
+                //    anything else that is not callable.)
+                Local<Value> trap;
+                if (!handler.As<Object>()->Get(context, String::NewFromUtf8Literal(isolate, "set")).ToLocal(&trap)) return Nothing<bool>();
+                if (trap->IsNullOrUndefined()) {
+                    // 6. If trap is undefined, then return
+                    //    ? target.[[Set]](P, V, Receiver).
+                    holder_value = proxy_target;
+                    continue;
+                }
+                if (!trap->IsFunction()) {
+                    isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(
+                        isolate, "The 'set' trap of a proxy's handler is not a function")));
+                    return Nothing<bool>();
+                }
+                // 7. Let booleanTrapResult be ToBoolean(? Call(trap,
+                //    handler, << target, P, V, Receiver >>)).
+                Local<Value> trap_args[] = { proxy_target, name, value, receiver };
+                Local<Value> trap_result;
+                if (!trap.As<Function>()->Call(context, handler, 4, trap_args).ToLocal(&trap_result)) return Nothing<bool>();
+                // 8. If booleanTrapResult is false, return false.
+                if (!trap_result->BooleanValue(isolate)) return Just(false);
+                // 9. Let targetDesc be ? target.[[GetOwnProperty]](P).
+                Local<Value> target_desc_value;
+                if (!proxy_target.As<Object>()->GetOwnPropertyDescriptor(context, name).ToLocal(&target_desc_value)) return Nothing<bool>();
+                // 10. If targetDesc is not undefined and
+                //     targetDesc.[[Configurable]] is false, then
+                if (target_desc_value->IsObject()) {
+                    Local<Object> target_desc = target_desc_value.As<Object>();
+                    Local<Value> configurable;
+                    if (!target_desc->Get(context, String::NewFromUtf8Literal(isolate, "configurable")).ToLocal(&configurable)) return Nothing<bool>();
+                    if (!configurable->BooleanValue(isolate)) {
+                        const bool accessor =
+                            target_desc->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "get")).FromMaybe(false) ||
+                            target_desc->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "set")).FromMaybe(false);
+                        if (!accessor) {
+                            // 1. If IsDataDescriptor(targetDesc) is true
+                            //    and targetDesc.[[Writable]] is false,
+                            //    then if SameValue(V,
+                            //    targetDesc.[[Value]]) is false, throw a
+                            //    TypeError exception.
+                            Local<Value> target_writable;
+                            Local<Value> target_value;
+                            if (!target_desc->Get(context, String::NewFromUtf8Literal(isolate, "writable")).ToLocal(&target_writable)) return Nothing<bool>();
+                            if (!target_desc->Get(context, String::NewFromUtf8Literal(isolate, "value")).ToLocal(&target_value)) return Nothing<bool>();
+                            if (!target_writable->BooleanValue(isolate) && !value->SameValue(target_value)) {
+                                isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(
+                                    isolate, "'set' on proxy: trap returned truish for a property which exists in the proxy target as a non-configurable and non-writable data property with a different value")));
+                                return Nothing<bool>();
+                            }
+                        } else {
+                            // 2. If IsAccessorDescriptor(targetDesc) is
+                            //    true, then if targetDesc.[[Set]] is
+                            //    undefined, throw a TypeError exception.
+                            Local<Value> target_setter;
+                            if (!target_desc->Get(context, String::NewFromUtf8Literal(isolate, "set")).ToLocal(&target_setter)) return Nothing<bool>();
+                            if (target_setter->IsUndefined()) {
+                                isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(
+                                    isolate, "'set' on proxy: trap returned truish for a property which exists in the proxy target as a non-configurable and non-writable accessor property without a setter")));
+                                return Nothing<bool>();
+                            }
+                        }
+                    }
+                }
+                // 11. Return true.
+                return Just(true);
+            }
+            // OrdinarySet (ES 10.1.9.1) of this object:
+            // 1. Let ownDesc be ? O.[[GetOwnProperty]](P).
+            // 2. Return ? OrdinarySetWithOwnDescriptor(O, P, V, Receiver,
+            //    ownDesc).
+            // With a descriptor that is steps 2-7 below, which read
+            // nothing of the object it was found on; with none it is step
+            // 1 for this object's parent.
+            Local<Value> desc_value;
+            if (!holder->GetOwnPropertyDescriptor(context, name).ToLocal(&desc_value)) return Nothing<bool>();
+            if (!desc_value->IsUndefined()) {
+                own_desc = desc_value;
+                break;
+            }
+            holder_value = holder->GetPrototype();
+        }
+    }
+    if (own_desc->IsObject()) {
+        // V8's descriptor object (FromPropertyDescriptor): its OWN fields
+        // say what it is. Asked with [[HasProperty]], a `get` a page put
+        // on Object.prototype made every data property an accessor here.
+        Local<Object> desc = own_desc.As<Object>();
+        const bool has_get = desc->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "get")).FromMaybe(false);
+        const bool has_set = desc->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "set")).FromMaybe(false);
+        if (has_get || has_set) {
+            // 3. Assert: IsAccessorDescriptor(ownDesc) is true.
+            // 4. Let setter be ownDesc.[[Set]].
+            // 5. If setter is undefined, return false. (A TypeError in
+            //    strict code.)
+            // 6. Perform ? Call(setter, Receiver, << V >>).
+            // 7. Return true.
+            Local<Value> setter;
+            if (!has_set) return Just(false);
+            if (!desc->Get(context, String::NewFromUtf8Literal(isolate, "set")).ToLocal(&setter)) return Nothing<bool>();
+            if (!setter->IsFunction()) return Just(false);
+            Local<Value> args[] = { value };
+            if (setter.As<Function>()->Call(context, receiver, 1, args).IsEmpty()) return Nothing<bool>();
+            return Just(true);
+        }
+        // 2. If IsDataDescriptor(ownDesc) is true, then
+        //    1. If ownDesc.[[Writable]] is false, return false.
+        Local<Value> writable;
+        if (!desc->Get(context, String::NewFromUtf8Literal(isolate, "writable")).ToLocal(&writable)) return Nothing<bool>();
+        if (!writable->BooleanValue(isolate)) return Just(false);
+    }
+    //    2. If Receiver is not an Object, return false.
+    if (!receiver->IsObject()) return Just(false);
+    // The value becomes Receiver's own by Receiver's own internal
+    // methods, whichever object it is - another object with this proxy on
+    // its prototype chain, or this proxy, whose [[GetOwnProperty]] and
+    // [[DefineOwnProperty]] are the target's (WebIDL 3.9.1 and 3.9.3: no
+    // trap, so the proxy forwards them to the target's interceptors).
+    Local<Object> receiver_object = receiver.As<Object>();
+    //    3. Let existingDescriptor be ? Receiver.[[GetOwnProperty]](P).
+    Local<Value> existing_value;
+    if (!receiver_object->GetOwnPropertyDescriptor(context, name).ToLocal(&existing_value)) return Nothing<bool>();
+    if (existing_value->IsObject()) {
+        //    5. If IsAccessorDescriptor(existingDescriptor) is true,
+        //       return false.
+        //    6. If existingDescriptor.[[Writable]] is false, return
+        //       false.
+        //    7. Let valueDesc be the PropertyDescriptor { [[Value]]: V }.
+        //    8. Return ? Receiver.[[DefineOwnProperty]](P, valueDesc).
+        // The value alone: the property keeps its other attributes. (For
+        // Receiver this proxy the trap used to redefine the property
+        // whole - writable, enumerable and configurable - whatever it
+        // had been, and over a read-only or accessor own property too.)
+        Local<Object> existing = existing_value.As<Object>();
+        Local<Value> existing_writable;
+        if (existing->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "get")).FromMaybe(false) ||
+            existing->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "set")).FromMaybe(false) ||
+            !existing->Get(context, String::NewFromUtf8Literal(isolate, "writable")).ToLocal(&existing_writable) ||
+            !existing_writable->BooleanValue(isolate)) {
+            if (isolate->HasPendingException()) return Nothing<bool>();
+            return Just(false);
+        }
+        PropertyDescriptor value_descriptor(value);
+        return receiver_object->DefineProperty(context, name, value_descriptor);
+    }
+    //    4. If existingDescriptor is undefined, then
+    //       1. Assert: Receiver does not currently have a property P.
+    //       2. Return ? CreateDataProperty(Receiver, P, V).
+    // CreateDataProperty (ES 7.3.5) is Receiver.[[DefineOwnProperty]](P,
+    // { [[Value]]: V, [[Writable]]: true, [[Enumerable]]: true,
+    // [[Configurable]]: true }), made here with Object::DefineProperty:
+    // v8::Object::CreateDataProperty enters V8 with script disallowed
+    // for a JSObject Receiver (15.7.112.43 src/api/api.cc:4737,
+    // EnterV8NoScriptScope), and a Receiver that is a platform object
+    // runs its setter there, which converts the value and may call
+    // script.
+    PropertyDescriptor new_descriptor(value, true);
+    new_descriptor.set_enumerable(true);
+    new_descriptor.set_configurable(true);
+    return receiver_object->DefineProperty(context, name, new_descriptor);
+}
+
 // The Proxy "set" trap: WebIDL 3.9.2 legacy platform object [[Set]](P, V,
 // Receiver). The trap receives (target, P, V, Receiver); O is the target, and
 // "O and Receiver are the same object" means Receiver is this proxy.
@@ -16462,263 +16707,10 @@ void TrapSet(const FunctionCallbackInfo<Value>& info) {
             if (!target->GetOwnPropertyDescriptor(context, name).ToLocal(&own_desc)) return;  // an exception is pending
         }
         // Step 3: "Perform ? OrdinarySetWithOwnDescriptor(O, P, V, Receiver,
-        // ownDesc)" - ES 10.1.9.2, its steps numbered below as the cached
-        // text numbers them (specs/ecma/ordinary-and-exotic-objects-behaviours.md).
-        if (own_desc->IsUndefined()) {
-            // 1. If ownDesc is undefined, then
-            //    1. Let parent be ? O.[[GetPrototypeOf]]().
-            //       (O's [[GetPrototypeOf]] is ordinary: WebIDL defines none,
-            //       and the target is an API object - no page code runs.)
-            //    2. If parent is not null, return ? parent.[[Set]](P, V,
-            //       Receiver).
-            //    3. Set ownDesc to the PropertyDescriptor { [[Value]]:
-            //       undefined, [[Writable]]: true, [[Enumerable]]: true,
-            //       [[Configurable]]: true }.
-            //
-            // 1.2 is the PARENT's own internal method, whatever the parent
-            // is. This loop is that call, one object a turn:
-            // - an ordinary parent's [[Set]] is OrdinarySet (ES 10.1.9.1):
-            //   its own property descriptor, and with none this same step 1
-            //   for ITS parent - the loop's next turn;
-            // - a Proxy's is ES 10.5.9, below: its handler's `set` trap,
-            //   called once.
-            // The loop used to treat every object as ordinary, reading its
-            // own property descriptor and its prototype through V8's API: an
-            // ordinary parent cannot tell, but a Proxy a page put on the
-            // chain had its getOwnPropertyDescriptor and getPrototypeOf traps
-            // called and its `set` trap never (lane wrap1 b3;
-            // tests/v8/wrap1_legacy_proxy_traps_test.zig). In a browser a
-            // legacy platform object is no Proxy and its [[Set]] is the
-            // engine's own, which makes this call. Probed 2026-11-14 with a
-            // Proxy as an HTMLCollection's and a NamedNodeMap's prototype
-            // (tmp/plans/wrap1-evidence/b3-set-proxy-probe.txt): Chrome 157,
-            // Firefox 159 and Safari 27 each call the Proxy's set trap once,
-            // with the collection as Receiver, and neither its
-            // getOwnPropertyDescriptor nor its getPrototypeOf trap. The spec
-            // and the three agree.
-            //
-            // WHY BY HAND. V8's API has no [[Set]] that takes a Receiver and
-            // answers: v8::Object::Set(context, key, value, receiver) is
-            // Runtime::SetObjectProperty -> Object::SetProperty on a lookup
-            // that STARTS at the object (15.7.112.43 src/api/api.cc:4693,
-            // src/runtime/runtime-object.cc:351), which
-            // - returns Just(true) whatever the store answered, so a trap's
-            //   false (a TypeError in strict code) is lost;
-            // - with nothing found, adds the property to the Receiver by
-            //   Object::AddDataProperty without asking the Receiver for its
-            //   own property - on a JSProxy Receiver, as this object's is,
-            //   that writes a JSObject's fields into a JSProxy (a fatal
-            //   "LinearSearch(...) == InternalIndex::NotFound()" in the
-            //   first build that tried it). Reflect.set's own path,
-            //   Object::SetSuperProperty, is not on the API.
-            // What is NOT reproduced: a TypedArray on the chain, whose
-            // [[Set]] with another Receiver ends the store for an invalid
-            // integer index (ES 10.4.5.5); it is walked as an ordinary
-            // object here.
-            Local<Value> holder_value = target->GetPrototype();
-            while (holder_value->IsObject()) {
-                Local<Object> holder = holder_value.As<Object>();
-                if (holder->IsProxy()) {
-                    // ES 10.5.9, a Proxy exotic object's [[Set]](P, V,
-                    // Receiver).
-                    Local<Proxy> proxy = holder.As<Proxy>();
-                    // 1. Perform ? ValidateNonRevokedProxy(O).
-                    if (proxy->IsRevoked()) {
-                        isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(
-                            isolate, "Cannot perform 'set' on a proxy that has been revoked")));
-                        return;
-                    }
-                    // 2. Let target be O.[[ProxyTarget]].
-                    Local<Value> proxy_target = proxy->GetTarget();
-                    // 3. Let handler be O.[[ProxyHandler]].
-                    // 4. Assert: handler is an Object.
-                    Local<Value> handler = proxy->GetHandler();
-                    if (!proxy_target->IsObject() || !handler->IsObject()) {
-                        info.GetReturnValue().Set(false);
-                        return;
-                    }
-                    // 5. Let trap be ? GetMethod(handler, "set"). (ES 7.3.10:
-                    //    undefined for undefined or null, a TypeError for
-                    //    anything else that is not callable.)
-                    Local<Value> trap;
-                    if (!handler.As<Object>()->Get(context, String::NewFromUtf8Literal(isolate, "set")).ToLocal(&trap)) return;
-                    if (trap->IsNullOrUndefined()) {
-                        // 6. If trap is undefined, then return
-                        //    ? target.[[Set]](P, V, Receiver).
-                        holder_value = proxy_target;
-                        continue;
-                    }
-                    if (!trap->IsFunction()) {
-                        isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(
-                            isolate, "The 'set' trap of a proxy's handler is not a function")));
-                        return;
-                    }
-                    // 7. Let booleanTrapResult be ToBoolean(? Call(trap,
-                    //    handler, << target, P, V, Receiver >>)).
-                    Local<Value> trap_args[] = { proxy_target, property, value, receiver };
-                    Local<Value> trap_result;
-                    if (!trap.As<Function>()->Call(context, handler, 4, trap_args).ToLocal(&trap_result)) return;
-                    // 8. If booleanTrapResult is false, return false.
-                    if (!trap_result->BooleanValue(isolate)) {
-                        info.GetReturnValue().Set(false);
-                        return;
-                    }
-                    // 9. Let targetDesc be ? target.[[GetOwnProperty]](P).
-                    Local<Value> target_desc_value;
-                    if (!proxy_target.As<Object>()->GetOwnPropertyDescriptor(context, name).ToLocal(&target_desc_value)) return;
-                    // 10. If targetDesc is not undefined and
-                    //     targetDesc.[[Configurable]] is false, then
-                    if (target_desc_value->IsObject()) {
-                        Local<Object> target_desc = target_desc_value.As<Object>();
-                        Local<Value> configurable;
-                        if (!target_desc->Get(context, String::NewFromUtf8Literal(isolate, "configurable")).ToLocal(&configurable)) return;
-                        if (!configurable->BooleanValue(isolate)) {
-                            const bool accessor =
-                                target_desc->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "get")).FromMaybe(false) ||
-                                target_desc->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "set")).FromMaybe(false);
-                            if (!accessor) {
-                                // 1. If IsDataDescriptor(targetDesc) is true
-                                //    and targetDesc.[[Writable]] is false,
-                                //    then if SameValue(V,
-                                //    targetDesc.[[Value]]) is false, throw a
-                                //    TypeError exception.
-                                Local<Value> target_writable;
-                                Local<Value> target_value;
-                                if (!target_desc->Get(context, String::NewFromUtf8Literal(isolate, "writable")).ToLocal(&target_writable)) return;
-                                if (!target_desc->Get(context, String::NewFromUtf8Literal(isolate, "value")).ToLocal(&target_value)) return;
-                                if (!target_writable->BooleanValue(isolate) && !value->SameValue(target_value)) {
-                                    isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(
-                                        isolate, "'set' on proxy: trap returned truish for a property which exists in the proxy target as a non-configurable and non-writable data property with a different value")));
-                                    return;
-                                }
-                            } else {
-                                // 2. If IsAccessorDescriptor(targetDesc) is
-                                //    true, then if targetDesc.[[Set]] is
-                                //    undefined, throw a TypeError exception.
-                                Local<Value> target_setter;
-                                if (!target_desc->Get(context, String::NewFromUtf8Literal(isolate, "set")).ToLocal(&target_setter)) return;
-                                if (target_setter->IsUndefined()) {
-                                    isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(
-                                        isolate, "'set' on proxy: trap returned truish for a property which exists in the proxy target as a non-configurable and non-writable accessor property without a setter")));
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                    // 11. Return true.
-                    info.GetReturnValue().Set(true);
-                    return;
-                }
-                // OrdinarySet (ES 10.1.9.1) of this object:
-                // 1. Let ownDesc be ? O.[[GetOwnProperty]](P).
-                // 2. Return ? OrdinarySetWithOwnDescriptor(O, P, V, Receiver,
-                //    ownDesc).
-                // With a descriptor that is steps 2-7 below, which read
-                // nothing of the object it was found on; with none it is step
-                // 1 for this object's parent.
-                Local<Value> desc_value;
-                if (!holder->GetOwnPropertyDescriptor(context, name).ToLocal(&desc_value)) return;
-                if (!desc_value->IsUndefined()) {
-                    own_desc = desc_value;
-                    break;
-                }
-                holder_value = holder->GetPrototype();
-            }
-        }
-        if (own_desc->IsObject()) {
-            // V8's descriptor object (FromPropertyDescriptor): its OWN fields
-            // say what it is. Asked with [[HasProperty]], a `get` a page put
-            // on Object.prototype made every data property an accessor here.
-            Local<Object> desc = own_desc.As<Object>();
-            const bool has_get = desc->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "get")).FromMaybe(false);
-            const bool has_set = desc->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "set")).FromMaybe(false);
-            if (has_get || has_set) {
-                // 3. Assert: IsAccessorDescriptor(ownDesc) is true.
-                // 4. Let setter be ownDesc.[[Set]].
-                // 5. If setter is undefined, return false. (A TypeError in
-                //    strict code.)
-                // 6. Perform ? Call(setter, Receiver, << V >>).
-                // 7. Return true.
-                Local<Value> setter;
-                if (!has_set || !desc->Get(context, String::NewFromUtf8Literal(isolate, "set")).ToLocal(&setter)) {
-                    if (!has_set) info.GetReturnValue().Set(false);
-                    return;
-                }
-                if (!setter->IsFunction()) {
-                    info.GetReturnValue().Set(false);
-                    return;
-                }
-                Local<Value> args[] = { value };
-                if (setter.As<Function>()->Call(context, receiver, 1, args).IsEmpty()) return;
-                info.GetReturnValue().Set(true);
-                return;
-            }
-            // 2. If IsDataDescriptor(ownDesc) is true, then
-            //    1. If ownDesc.[[Writable]] is false, return false.
-            Local<Value> writable;
-            if (!desc->Get(context, String::NewFromUtf8Literal(isolate, "writable")).ToLocal(&writable)) return;
-            if (!writable->BooleanValue(isolate)) {
-                info.GetReturnValue().Set(false);
-                return;
-            }
-        }
-        //    2. If Receiver is not an Object, return false.
-        if (!receiver->IsObject()) {
-            info.GetReturnValue().Set(false);
-            return;
-        }
-        // The value becomes Receiver's own by Receiver's own internal
-        // methods, whichever object it is - another object with this proxy on
-        // its prototype chain, or this proxy, whose [[GetOwnProperty]] and
-        // [[DefineOwnProperty]] are the target's (WebIDL 3.9.1 and 3.9.3: no
-        // trap, so the proxy forwards them to the target's interceptors).
-        Local<Object> receiver_object = receiver.As<Object>();
-        //    3. Let existingDescriptor be ? Receiver.[[GetOwnProperty]](P).
-        Local<Value> existing_value;
-        if (!receiver_object->GetOwnPropertyDescriptor(context, name).ToLocal(&existing_value)) return;
-        if (existing_value->IsObject()) {
-            //    5. If IsAccessorDescriptor(existingDescriptor) is true,
-            //       return false.
-            //    6. If existingDescriptor.[[Writable]] is false, return
-            //       false.
-            //    7. Let valueDesc be the PropertyDescriptor { [[Value]]: V }.
-            //    8. Return ? Receiver.[[DefineOwnProperty]](P, valueDesc).
-            // The value alone: the property keeps its other attributes. (For
-            // Receiver this proxy the trap used to redefine the property
-            // whole - writable, enumerable and configurable - whatever it
-            // had been, and over a read-only or accessor own property too.)
-            Local<Object> existing = existing_value.As<Object>();
-            Local<Value> existing_writable;
-            if (existing->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "get")).FromMaybe(false) ||
-                existing->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "set")).FromMaybe(false) ||
-                !existing->Get(context, String::NewFromUtf8Literal(isolate, "writable")).ToLocal(&existing_writable) ||
-                !existing_writable->BooleanValue(isolate)) {
-                if (!isolate->HasPendingException()) info.GetReturnValue().Set(false);
-                return;
-            }
-            PropertyDescriptor value_descriptor(value);
-            Maybe<bool> defined = receiver_object->DefineProperty(context, name, value_descriptor);
-            if (defined.IsNothing()) return;  // an exception is pending
-            info.GetReturnValue().Set(defined.FromJust());
-            return;
-        }
-        //    4. If existingDescriptor is undefined, then
-        //       1. Assert: Receiver does not currently have a property P.
-        //       2. Return ? CreateDataProperty(Receiver, P, V).
-        // CreateDataProperty (ES 7.3.5) is Receiver.[[DefineOwnProperty]](P,
-        // { [[Value]]: V, [[Writable]]: true, [[Enumerable]]: true,
-        // [[Configurable]]: true }), made here with Object::DefineProperty:
-        // v8::Object::CreateDataProperty enters V8 with script disallowed
-        // for a JSObject Receiver (15.7.112.43 src/api/api.cc:4737,
-        // EnterV8NoScriptScope), and a Receiver that is a platform object
-        // runs its setter there, which converts the value and may call
-        // script.
-        PropertyDescriptor new_descriptor(value, true);
-        new_descriptor.set_enumerable(true);
-        new_descriptor.set_configurable(true);
-        Maybe<bool> created = receiver_object->DefineProperty(context, name, new_descriptor);
-        if (created.IsNothing()) return;  // an exception is pending
-        info.GetReturnValue().Set(created.FromJust());
+        // ownDesc)" - ES 10.1.9.2, OrdinarySetWithOwnDescriptor above.
+        const Maybe<bool> result = OrdinarySetWithOwnDescriptor(isolate, context, target, name, value, receiver, own_desc);
+        if (result.IsNothing()) return;  // an exception is pending
+        info.GetReturnValue().Set(result.FromJust());
         return;
     }
 
@@ -16902,6 +16894,662 @@ Global<Object>* v8_CreateLegacyPlatformObjectProxy(Global<Context>* context, Glo
     
     Local<Proxy> proxy = maybe_proxy.ToLocalChecked();
     return trackHandle(new Global<Object>(isolate, proxy.As<Object>()));
+}
+
+} // extern "C"
+
+// ============================================================================
+// Observable array exotic objects (WebIDL 3.10): the engine's part of the traps
+// ============================================================================
+//
+// observable_array.zig keeps an observable array's traps and its backing list.
+// These are the steps of those traps that are the engine's own work - making
+// the Proxy, classifying a key, the target's internal methods, descriptor
+// objects, the length conversions - each reading the trap's arguments straight
+// from its FunctionCallbackInfo and answering into its return slot: no Global
+// is made for a trap's target, key, value, receiver or data (every trap made
+// four or five before, one per argument and one for its data; lane oarray2).
+//
+// Blink's handler is the model for the shape (third_party/blink/renderer/
+// bindings/core/v8/observable_array_exotic_object_handler.h, chromium main
+// 187b82e523ae: eight traps on a handler whose prototype is null, made in
+// platform/bindings/observable_array.cc GetProxyHandlerObject); the steps are
+// WebIDL's, and where Blink departs from them (the Receiver of the target's
+// [[Get]] and [[Set]], a defineProperty with no [[Value]]) the comments say.
+
+namespace {
+
+// WebIDL 3.9.7: a property name P "is an array index", read straight from
+// the V8 string; and whether P is "length".
+enum ObservableArrayKeyKind : int { kObservableArrayKeyOther = 0, kObservableArrayKeyIndex = 1, kObservableArrayKeyLength = 2 };
+
+int ObservableArrayKeyOf(Isolate* isolate, Local<Value> key, uint32_t* index) {
+    // 1. If P is not a String, then return false.
+    if (!key->IsString()) return kObservableArrayKeyOther;
+    Local<String> str = key.As<String>();
+    const int length = str->Length();
+    // An index is at most 10 digits (2^32 - 2); "length" is 6 characters.
+    if (length == 0 || length > 10) return kObservableArrayKeyOther;
+    uint16_t chars[10];
+    str->Write(isolate, 0, static_cast<uint32_t>(length), chars);
+    if (length == 6 && chars[0] == 'l' && chars[1] == 'e' && chars[2] == 'n' && chars[3] == 'g' && chars[4] == 't' && chars[5] == 'h') {
+        return kObservableArrayKeyLength;
+    }
+    // 2. Let index be CanonicalNumericIndexString(P).
+    // 3. If index is undefined, then return false.
+    // 4. If IsInteger(index) is false, then return false.
+    // 5. If index is -0, then return false.
+    // 6. If index < 0, then return false.
+    // 7. If index >= 2^32 - 1, then return false.
+    // 8. Return true.
+    // CanonicalNumericIndexString answers ToNumber(P) only when
+    // ToString(ToNumber(P)) is P again, and ToString of a non-negative
+    // integer below 2^32 is its decimal digits with no sign, exponent or
+    // leading zero: steps 2-7 accept exactly "0" and [1-9][0-9]* below
+    // 4294967295 ("01", "+1", "1.0", "1e3", "-0" and "4294967295" are not
+    // indices).
+    if (length > 1 && chars[0] == '0') return kObservableArrayKeyOther;
+    uint64_t n = 0;
+    for (int i = 0; i < length; i++) {
+        if (chars[i] < '0' || chars[i] > '9') return kObservableArrayKeyOther;
+        n = n * 10 + static_cast<uint64_t>(chars[i] - '0');
+    }
+    if (n >= 0xFFFFFFFFull) return kObservableArrayKeyOther;
+    *index = static_cast<uint32_t>(n);
+    return kObservableArrayKeyIndex;
+}
+
+// FromPropertyDescriptor (ES 6.2.6.4) of a data descriptor with every field:
+// OrdinaryObjectCreate(%Object.prototype%) in the current realm, then each
+// field by CreateDataPropertyOrThrow in the spec's order (value, writable,
+// enumerable, configurable) - defined, never [[Set]], so a setter a page put
+// on Object.prototype sees none of them.
+MaybeLocal<Object> ObservableArrayDataDescriptor(Isolate* isolate, Local<Context> context, Local<Value> value, bool writable, bool enumerable, bool configurable) {
+    Local<Object> descriptor = Object::New(isolate);
+    const struct { const char* name; Local<Value> value; } fields[] = {
+        { "value", value },
+        { "writable", Boolean::New(isolate, writable) },
+        { "enumerable", Boolean::New(isolate, enumerable) },
+        { "configurable", Boolean::New(isolate, configurable) },
+    };
+    for (const auto& field : fields) {
+        Local<String> key = String::NewFromUtf8(isolate, field.name, NewStringType::kInternalized).ToLocalChecked();
+        if (descriptor->CreateDataProperty(context, key, field.value).IsNothing()) return {};
+    }
+    return descriptor;
+}
+
+// ES 10.1.8.1 OrdinaryGet(O, P, Receiver), walked by hand for a Receiver
+// that is not an Object: v8::Object::Get takes only an Object as its
+// receiver. A Proxy on the chain is ES 10.5.8, its steps numbered. What is
+// not reproduced, as in OrdinarySetWithOwnDescriptor: a TypedArray on the
+// chain is walked as an ordinary object.
+MaybeLocal<Value> ObservableArrayOrdinaryGet(Isolate* isolate, Local<Context> context, Local<Object> object, Local<Name> name, Local<Value> receiver) {
+    Local<Object> holder = object;
+    for (;;) {
+        if (holder->IsProxy()) {
+            Local<Proxy> proxy = holder.As<Proxy>();
+            // 1. Perform ? ValidateNonRevokedProxy(O).
+            if (proxy->IsRevoked()) {
+                isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(isolate, "Cannot perform 'get' on a proxy that has been revoked")));
+                return {};
+            }
+            // 2. Let target be O.[[ProxyTarget]].
+            // 3. Let handler be O.[[ProxyHandler]].
+            // 4. Assert: handler is an Object.
+            Local<Value> target = proxy->GetTarget();
+            Local<Value> handler = proxy->GetHandler();
+            if (!target->IsObject() || !handler->IsObject()) return Undefined(isolate);
+            // 5. Let trap be ? GetMethod(handler, "get").
+            Local<Value> trap;
+            if (!handler.As<Object>()->Get(context, String::NewFromUtf8Literal(isolate, "get")).ToLocal(&trap)) return {};
+            if (trap->IsNullOrUndefined()) {
+                // 6. If trap is undefined, then return ? target.[[Get]](P, Receiver).
+                holder = target.As<Object>();
+                continue;
+            }
+            if (!trap->IsFunction()) {
+                isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(isolate, "The 'get' trap of a proxy's handler is not a function")));
+                return {};
+            }
+            // 7. Let trapResult be ? Call(trap, handler, << target, P, Receiver >>).
+            Local<Value> args[] = { target, name, receiver };
+            Local<Value> trap_result;
+            if (!trap.As<Function>()->Call(context, handler, 3, args).ToLocal(&trap_result)) return {};
+            // 8. Let targetDesc be ? target.[[GetOwnProperty]](P).
+            Local<Value> target_desc_value;
+            if (!target.As<Object>()->GetOwnPropertyDescriptor(context, name).ToLocal(&target_desc_value)) return {};
+            // 9. If targetDesc is not undefined and targetDesc.[[Configurable]] is false, then
+            if (target_desc_value->IsObject()) {
+                Local<Object> target_desc = target_desc_value.As<Object>();
+                Local<Value> configurable;
+                if (!target_desc->Get(context, String::NewFromUtf8Literal(isolate, "configurable")).ToLocal(&configurable)) return {};
+                if (!configurable->BooleanValue(isolate)) {
+                    const bool accessor =
+                        target_desc->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "get")).FromMaybe(false) ||
+                        target_desc->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "set")).FromMaybe(false);
+                    if (!accessor) {
+                        // 1. If IsDataDescriptor(targetDesc) is true and targetDesc.[[Writable]] is false, then
+                        //    1. If SameValue(trapResult, targetDesc.[[Value]]) is false, throw a TypeError exception.
+                        Local<Value> writable;
+                        Local<Value> target_value;
+                        if (!target_desc->Get(context, String::NewFromUtf8Literal(isolate, "writable")).ToLocal(&writable)) return {};
+                        if (!target_desc->Get(context, String::NewFromUtf8Literal(isolate, "value")).ToLocal(&target_value)) return {};
+                        if (!writable->BooleanValue(isolate) && !trap_result->SameValue(target_value)) {
+                            isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(isolate, "'get' on proxy: the trap's result differs from the target's non-writable, non-configurable data property")));
+                            return {};
+                        }
+                    } else {
+                        // 2. If IsAccessorDescriptor(targetDesc) is true and targetDesc.[[Getter]] is undefined, then
+                        //    1. If trapResult is not undefined, throw a TypeError exception.
+                        Local<Value> getter;
+                        if (!target_desc->Get(context, String::NewFromUtf8Literal(isolate, "get")).ToLocal(&getter)) return {};
+                        if (getter->IsUndefined() && !trap_result->IsUndefined()) {
+                            isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(isolate, "'get' on proxy: the trap answered a value for a non-configurable accessor property with no getter")));
+                            return {};
+                        }
+                    }
+                }
+            }
+            // 10. Return trapResult.
+            return trap_result;
+        }
+        // OrdinaryGet (ES 10.1.8.1) of this object:
+        // 1. Let desc be ? O.[[GetOwnProperty]](P).
+        Local<Value> desc_value;
+        if (!holder->GetOwnPropertyDescriptor(context, name).ToLocal(&desc_value)) return {};
+        if (desc_value->IsUndefined()) {
+            // 2. If desc is undefined, then
+            //    1. Let parent be ? O.[[GetPrototypeOf]]().
+            //    2. If parent is null, return undefined.
+            //    3. Return ? parent.[[Get]](P, Receiver).
+            Local<Value> parent = holder->GetPrototype();
+            if (!parent->IsObject()) return Undefined(isolate);
+            holder = parent.As<Object>();
+            continue;
+        }
+        // V8's descriptor object: its OWN fields say what it is.
+        Local<Object> desc = desc_value.As<Object>();
+        const bool has_get = desc->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "get")).FromMaybe(false);
+        const bool has_set = desc->HasOwnProperty(context, String::NewFromUtf8Literal(isolate, "set")).FromMaybe(false);
+        if (!has_get && !has_set) {
+            // 3. If IsDataDescriptor(desc) is true, return desc.[[Value]].
+            return desc->Get(context, String::NewFromUtf8Literal(isolate, "value"));
+        }
+        // 4. Assert: IsAccessorDescriptor(desc) is true.
+        // 5. Let getter be desc.[[Get]].
+        Local<Value> getter;
+        if (!desc->Get(context, String::NewFromUtf8Literal(isolate, "get")).ToLocal(&getter)) return {};
+        // 6. If getter is undefined, return undefined.
+        if (!getter->IsFunction()) return Undefined(isolate);
+        // 7. Return ? Call(getter, Receiver).
+        return getter.As<Function>()->Call(context, receiver, 0, nullptr);
+    }
+}
+
+} // anonymous namespace
+
+extern "C" {
+
+/// WebIDL 3.10 "create an observable array exotic object" in `context`'s
+/// realm, its traps the eight native `traps` (in this order: defineProperty,
+/// deleteProperty, get, getOwnPropertyDescriptor, has, ownKeys,
+/// preventExtensions, set), each given `state` as its data (an External).
+/// The Proxy, OWNED by the caller (a new Global); null on failure.
+Global<Object>* v8_ObservableArray_New(Global<Context>* context, void* state, const ZigCallback* traps) {
+    if (!context || !traps) return nullptr;
+    Isolate* isolate = Isolate::GetCurrent();
+    HandleScope handle_scope(isolate);
+    Local<Context> ctx = context->Get(isolate);
+    Context::Scope context_scope(ctx);
+    // 1. Let innerArray be ! ArrayCreate(0).
+    Local<Array> inner_array = Array::New(isolate, 0);
+    Local<External> data = External::New(isolate, state, kCraneExternalTag);
+    // 6-21. Each trap is CreateBuiltinFunction(the trap's steps, its length,
+    // "", << >>, realm) - a function that is no constructor, named "" -
+    // CreateDataPropertyOrThrow'd onto the handler under its name.
+    // Function::New makes no template, so nothing goes into the context's
+    // template instantiation cache (the handler's FunctionTemplates did, six
+    // per array).
+    static const struct { const char* name; int length; } kTraps[8] = {
+        { "defineProperty", 3 }, { "deleteProperty", 2 }, { "get", 3 }, { "getOwnPropertyDescriptor", 2 },
+        { "has", 2 }, { "ownKeys", 1 }, { "preventExtensions", 0 }, { "set", 4 },
+    };
+    // 2-5. Let handler be OrdinaryObjectCreate(null, << [[Type]],
+    // [[SetAlgorithm]], [[DeleteAlgorithm]], [[BackingList]] >>) - its slots
+    // the state, its prototype null: a trap the handler does not have reads
+    // undefined, never a property a page put on Object.prototype.
+    //
+    // Each trap is defined on it one at a time (CreateDataProperty, through
+    // V8's own property addition), never by Object::New's names and values:
+    // that overload fills the dictionary with Dictionary::Add and never sets
+    // its may-have-interesting-properties flag (15.7.112.43 src/api/api.cc:7942
+    // AddPropertiesAndElementsToObject; the ordinary add sets it,
+    // src/objects/lookup.cc:817), and "get" is an interesting name
+    // (src/objects/name-inl.h:256 Name::IsInteresting). The builtin
+    // ProxyGetProperty finds the trap with GetInterestingMethod
+    // (src/builtins/proxy-get-property.tq:42; CSA GetInterestingProperty,
+    // src/codegen/code-stub-assembler.cc:13189), which skips a dictionary
+    // whose flag is clear: `array.length` and every
+    // Array.prototype method's length read went to the target's own length,
+    // 0, while the runtime's [[Get]] (Array.prototype.indexOf, includes) saw
+    // the trap (lane oarray2).
+    Local<Object> handler = Object::New(isolate, Null(isolate), nullptr, nullptr, 0);
+    for (int i = 0; i < 8; i++) {
+        Local<String> name = String::NewFromUtf8(isolate, kTraps[i].name, NewStringType::kInternalized).ToLocalChecked();
+        Local<Function> trap;
+        if (!Function::New(ctx, reinterpret_cast<FunctionCallback>(traps[i]), data, kTraps[i].length, ConstructorBehavior::kThrow).ToLocal(&trap)) return nullptr;
+        if (!handler->CreateDataProperty(ctx, name, trap).FromMaybe(false)) return nullptr;
+    }
+    // 22. Return ! ProxyCreate(innerArray, handler).
+    Local<Proxy> proxy;
+    if (!Proxy::New(ctx, inner_array, handler).ToLocal(&proxy)) return nullptr;
+    return trackHandle(new Global<Object>(isolate, proxy.As<Object>()));
+}
+
+/// The state a trap was made with (its data's External); null when its data
+/// is no External. No handle.
+void* v8_ObservableArray_State(const FunctionCallbackInfo<Value>* info) {
+    Local<Value> data = info->Data();
+    if (!data->IsExternal()) return nullptr;
+    return data.As<External>()->Value(kCraneExternalTag);
+}
+
+/// What argument `arg` of a trap is as a key: 2 "length", 1 an array index
+/// (WebIDL 3.9.7; the index in `index`), 0 anything else - a Symbol, any
+/// other String, no argument. No handle.
+int v8_ObservableArray_Key(const FunctionCallbackInfo<Value>* info, int arg, uint32_t* index) {
+    if (arg >= info->Length()) return kObservableArrayKeyOther;
+    return ObservableArrayKeyOf(info->GetIsolate(), (*info)[arg], index);
+}
+
+/// The get trap's step 5 (WebIDL 3.10.3): "Return ? O.[[Get]](P, Receiver)",
+/// O the target, into the trap's return slot (nothing on a throw).
+/// `forward_receiver`: the trap's Receiver (the spec; Firefox's
+/// ForwardingProxyHandler::get, Safari's JSObject get with its this) - false,
+/// the target as Blink's TrapGet passes it (v8_target->Get(context,
+/// property)). observable_array.zig's `forward_receiver` decides: true by
+/// [ruling oarray2-2] (spec + Firefox + Safari).
+void v8_ObservableArray_TargetGet(const FunctionCallbackInfo<Value>* info, bool forward_receiver) {
+    Isolate* isolate = info->GetIsolate();
+    if (info->Length() < 3 || !(*info)[0]->IsObject() || !(*info)[1]->IsName()) return;
+    HandleScope handle_scope(isolate);
+    Local<Context> context = isolate->GetCurrentContext();
+    Local<Object> target = (*info)[0].As<Object>();
+    Local<Name> name = (*info)[1].As<Name>();
+    Local<Value> receiver = (*info)[2];
+    Local<Value> result;
+    if (!forward_receiver) {
+        if (!target->Get(context, name).ToLocal(&result)) return;
+    } else if (receiver->IsObject()) {
+        // v8::Object::Get with a receiver is [[Get]](P, Receiver): a lookup
+        // that starts at the target with the Receiver as its receiver
+        // (15.7.112.43 src/api/api.cc Object::Get -> Runtime::GetObjectProperty
+        // -> LookupIterator(receiver, key, lookup_start_object)), an
+        // accessor called and a Proxy on the chain asked with the Receiver.
+        if (!target->Get(context, name, receiver.As<Object>()).ToLocal(&result)) return;
+    } else {
+        // A Receiver that is not an Object (Reflect.get(array, P, 1)): the
+        // API cannot take it, so OrdinaryGet by hand.
+        if (!ObservableArrayOrdinaryGet(isolate, context, target, name, receiver).ToLocal(&result)) return;
+    }
+    info->GetReturnValue().Set(result);
+}
+
+/// The set trap's step 4 (WebIDL 3.10.8): "Return ? O.[[Set]](P, V,
+/// Receiver)", O the target - an ordinary Array, so OrdinarySet (ES
+/// 10.1.9.1): "1. Let ownDesc be ? O.[[GetOwnProperty]](P). 2. Return ?
+/// OrdinarySetWithOwnDescriptor(O, P, V, Receiver, ownDesc)." -
+/// TrapSet's walk, shared. v8::Object::Set with a receiver is no [[Set]] (it
+/// cannot answer false, and with nothing found it adds the property to the
+/// Receiver without asking it: lesson spec-compliance-v8-object-set-with-a-
+/// receiver-is-not-the-internal-method). `forward_receiver` as for
+/// v8_ObservableArray_TargetGet: false gives the target as Receiver, as
+/// Blink's v8_target->Set(context, property, value) does.
+void v8_ObservableArray_TargetSet(const FunctionCallbackInfo<Value>* info, bool forward_receiver) {
+    Isolate* isolate = info->GetIsolate();
+    if (info->Length() < 4 || !(*info)[0]->IsObject() || !(*info)[1]->IsName()) {
+        info->GetReturnValue().Set(false);
+        return;
+    }
+    HandleScope handle_scope(isolate);
+    Local<Context> context = isolate->GetCurrentContext();
+    Local<Object> target = (*info)[0].As<Object>();
+    Local<Name> name = (*info)[1].As<Name>();
+    Local<Value> value = (*info)[2];
+    Local<Value> receiver = forward_receiver ? (*info)[3] : (*info)[0];
+    // 1. Let ownDesc be ? O.[[GetOwnProperty]](P).
+    Local<Value> own_desc;
+    if (!target->GetOwnPropertyDescriptor(context, name).ToLocal(&own_desc)) return;
+    // 2. Return ? OrdinarySetWithOwnDescriptor(O, P, V, Receiver, ownDesc).
+    const Maybe<bool> result = OrdinarySetWithOwnDescriptor(isolate, context, target, name, value, receiver, own_desc);
+    if (result.IsNothing()) return;  // an exception is pending
+    info->GetReturnValue().Set(result.FromJust());
+}
+
+/// The has trap's step 4 (WebIDL 3.10.5): "Return ? O.[[HasProperty]](P)".
+void v8_ObservableArray_TargetHas(const FunctionCallbackInfo<Value>* info) {
+    Isolate* isolate = info->GetIsolate();
+    if (info->Length() < 2 || !(*info)[0]->IsObject()) return;
+    HandleScope handle_scope(isolate);
+    // v8::Object::Has is [[HasProperty]]: the prototype chain too.
+    const Maybe<bool> has = (*info)[0].As<Object>()->Has(isolate->GetCurrentContext(), (*info)[1]);
+    if (has.IsNothing()) return;
+    info->GetReturnValue().Set(has.FromJust());
+}
+
+/// The deleteProperty trap's step 4 (WebIDL 3.10.2): "Return ?
+/// O.[[Delete]](P)".
+void v8_ObservableArray_TargetDelete(const FunctionCallbackInfo<Value>* info) {
+    Isolate* isolate = info->GetIsolate();
+    if (info->Length() < 2 || !(*info)[0]->IsObject()) return;
+    HandleScope handle_scope(isolate);
+    const Maybe<bool> deleted = (*info)[0].As<Object>()->Delete(isolate->GetCurrentContext(), (*info)[1]);
+    if (deleted.IsNothing()) return;
+    info->GetReturnValue().Set(deleted.FromJust());
+}
+
+/// The getOwnPropertyDescriptor trap's step 5 (WebIDL 3.10.4): "Return
+/// FromPropertyDescriptor(? O.[[GetOwnProperty]](P))" - V8's
+/// GetOwnPropertyDescriptor is both (undefined for no property).
+void v8_ObservableArray_TargetGetOwnPropertyDescriptor(const FunctionCallbackInfo<Value>* info) {
+    Isolate* isolate = info->GetIsolate();
+    if (info->Length() < 2 || !(*info)[0]->IsObject() || !(*info)[1]->IsName()) return;
+    HandleScope handle_scope(isolate);
+    Local<Value> descriptor;
+    if (!(*info)[0].As<Object>()->GetOwnPropertyDescriptor(isolate->GetCurrentContext(), (*info)[1].As<Name>()).ToLocal(&descriptor)) return;
+    info->GetReturnValue().Set(descriptor);
+}
+
+/// The getOwnPropertyDescriptor trap's step 3 (WebIDL 3.10.4): "If P is
+/// "length", then return ! FromPropertyDescriptor(PropertyDescriptor{
+/// [[Configurable]]: false, [[Enumerable]]: false, [[Writable]]: true,
+/// [[Value]]: length })".
+void v8_ObservableArray_ReturnLengthDescriptor(const FunctionCallbackInfo<Value>* info, uint32_t length) {
+    Isolate* isolate = info->GetIsolate();
+    HandleScope handle_scope(isolate);
+    Local<Object> descriptor;
+    if (!ObservableArrayDataDescriptor(isolate, isolate->GetCurrentContext(), Integer::NewFromUnsigned(isolate, length), true, false, false).ToLocal(&descriptor)) return;
+    info->GetReturnValue().Set(descriptor);
+}
+
+/// The getOwnPropertyDescriptor trap's step 4.3-4.5 (WebIDL 3.10.4), for
+/// the index of a value the adapter keeps in `list` (the backing list's V8
+/// Array): "Return FromPropertyDescriptor(PropertyDescriptor{
+/// [[Configurable]]: true, [[Enumerable]]: true, [[Writable]]: true,
+/// [[Value]]: jsValue })".
+void v8_ObservableArray_ReturnElementDescriptor(const FunctionCallbackInfo<Value>* info, Global<Array>* list, uint32_t index) {
+    Isolate* isolate = info->GetIsolate();
+    if (!list || list->IsEmpty()) return;
+    HandleScope handle_scope(isolate);
+    Local<Context> context = isolate->GetCurrentContext();
+    Local<Value> value;
+    if (!list->Get(isolate)->Get(context, index).ToLocal(&value)) return;
+    Local<Object> descriptor;
+    if (!ObservableArrayDataDescriptor(isolate, context, value, true, true, true).ToLocal(&descriptor)) return;
+    info->GetReturnValue().Set(descriptor);
+}
+
+/// The ownKeys trap's steps 3-7 (WebIDL 3.10.6) for a backing list of
+/// `length` values, O the trap's target: "keys" the strings of 0 to
+/// length - 1, then ! O.[[OwnPropertyKeys]]() - every own key of the
+/// target, strings and symbols, in its order (V8's own-keys collection with
+/// no filter) - then CreateArrayFromList(keys), made with its elements (a
+/// [[Set]] per element would run a setter a page put on Array.prototype).
+void v8_ObservableArray_ReturnOwnKeys(const FunctionCallbackInfo<Value>* info, uint32_t length) {
+    Isolate* isolate = info->GetIsolate();
+    if (info->Length() < 1 || !(*info)[0]->IsObject()) return;
+    HandleScope handle_scope(isolate);
+    Local<Context> context = isolate->GetCurrentContext();
+    // 6's list: O.[[OwnPropertyKeys]]().
+    Local<Array> own_keys;
+    if (!(*info)[0].As<Object>()->GetOwnPropertyNames(context, PropertyFilter::ALL_PROPERTIES, KeyConversionMode::kConvertToString).ToLocal(&own_keys)) return;
+    const uint32_t own_count = own_keys->Length();
+    std::vector<Local<Value>> keys;
+    keys.reserve(static_cast<size_t>(length) + own_count);
+    // 3. Let keys be an empty list.
+    // 4. Let i be 0.
+    // 5. While i < length:
+    //    1. Append ! ToString(i) to keys.
+    //    2. Set i to i + 1.
+    for (uint32_t i = 0; i < length; i++) {
+        keys.push_back(Integer::NewFromUnsigned(isolate, i)->ToString(context).ToLocalChecked());
+    }
+    // 6. Extend keys with ! O.[[OwnPropertyKeys]]().
+    for (uint32_t i = 0; i < own_count; i++) {
+        Local<Value> key;
+        if (!own_keys->Get(context, i).ToLocal(&key)) return;
+        keys.push_back(key);
+    }
+    // 7. Return CreateArrayFromList(keys).
+    info->GetReturnValue().Set(Array::New(isolate, keys.data(), keys.size()));
+}
+
+/// "Set the length" steps 1-3 (WebIDL 3.10.9) for `value` - argument `arg`
+/// of the trap when `value` is null: "1. Let uint32Len be ? ToUint32(newLen).
+/// 2. Let numberLen be ? ToNumber(newLen). 3. If uint32Len != numberLen,
+/// then throw a RangeError exception." The length in `out`; false with an
+/// exception pending (a conversion threw, or the RangeError). The three
+/// browsers convert twice, as the steps do (Blink DoSetTheLength, Gecko
+/// ObservableArrayProxyHandler::SetLength, WebKit JSObservableArray put).
+bool v8_ObservableArray_ToLength(const FunctionCallbackInfo<Value>* info, int arg, Global<Value>* value, uint32_t* out) {
+    Isolate* isolate = info->GetIsolate();
+    HandleScope handle_scope(isolate);
+    Local<Context> context = isolate->GetCurrentContext();
+    Local<Value> new_len = value ? value->Get(isolate) : (arg < info->Length() ? (*info)[arg] : Local<Value>(Undefined(isolate)));
+    Local<Uint32> uint32_len;
+    if (!new_len->ToUint32(context).ToLocal(&uint32_len)) return false;
+    Local<Number> number_len;
+    if (!new_len->ToNumber(context).ToLocal(&number_len)) return false;
+    if (static_cast<double>(uint32_len->Value()) != number_len->Value()) {
+        isolate->ThrowException(Exception::RangeError(String::NewFromUtf8Literal(isolate, "Invalid array length")));
+        return false;
+    }
+    *out = uint32_len->Value();
+    return true;
+}
+
+/// The attribute setter's store (WebIDL 4.5.10.10 step 5.2 for each kept
+/// value, observable_array.zig assignValues): the backing list's V8 Array
+/// `list` becomes exactly the `count` `values` (BORROWED) - each index
+/// written in place (CreateDataProperty: a define, so no setter a page put
+/// on Array.prototype runs), the length shortened only when the list
+/// shrinks - in one HandleScope, in the list's own realm, with no handle
+/// made for the caller. The setter used to empty the list (an API "length"
+/// store) and then store each value with a call of its own. False if it
+/// could not be written.
+bool v8_ObservableArray_AssignList(Global<Array>* list, Global<Value>* const* values, uint32_t count) {
+    if (!list || list->IsEmpty()) return false;
+    Isolate* isolate = Isolate::GetCurrent();
+    NativeStepScope native_step(isolate);  // not a script call: no kAuto checkpoint (NativeStepScope)
+    HandleScope handle_scope(isolate);
+    Local<Array> array = list->Get(isolate);
+    Local<Context> context;
+    if (!array->GetCreationContext(isolate).ToLocal(&context)) return false;
+    const uint32_t old_length = array->Length();
+    for (uint32_t i = 0; i < count; i++) {
+        if (!values[i]) return false;
+        if (!array->CreateDataProperty(context, i, values[i]->Get(isolate)).FromMaybe(false)) return false;
+    }
+    if (old_length > count) {
+        Local<String> length_key = String::NewFromUtf8Literal(isolate, "length", NewStringType::kInternalized);
+        if (!array->Set(context, length_key, Integer::NewFromUnsigned(isolate, count)).FromMaybe(false)) return false;
+    }
+    return true;
+}
+
+/// A property descriptor the defineProperty trap converted (WebIDL 3.10.1
+/// step 2), for a "length" or index key: the fields it has. `value` is a new
+/// Global the caller owns (null when the descriptor has no [[Value]]).
+/// observable_array.zig's ObservableArrayDescriptor has this layout.
+struct ObservableArrayDescriptor {
+    Global<Value>* value;
+    bool is_accessor;
+    bool has_value;
+    bool has_writable;
+    bool writable;
+    bool has_enumerable;
+    bool enumerable;
+    bool has_configurable;
+    bool configurable;
+};
+
+size_t v8_ObservableArrayDescriptor_Size() { return sizeof(ObservableArrayDescriptor); }
+
+/// The defineProperty trap's step 2 (WebIDL 3.10.1: "Let descriptor be !
+/// ToPropertyDescriptor(descriptorObj)", ES 6.2.6.5, its steps numbered),
+/// then for a key that is neither "length" nor an index (`key_kind` 0) its
+/// step 5: "Return ? O.[[DefineOwnProperty]](P, descriptor)", O the target,
+/// into the return slot. Answers 0 with an exception pending, 1 when
+/// `out` holds the descriptor for steps 3-4 (key_kind 1 or 2), 2 when step 5
+/// set the result.
+///
+/// `own_fields` (observable_array.zig `descriptor_from`, true by [ruling
+/// oarray2-3]; false reads with [[HasProperty]]): the "!" says the
+/// conversion cannot fail -
+/// descriptorObj is FromPropertyDescriptor of the caller's descriptor, made
+/// by V8's Proxy [[DefineOwnProperty]] (ES 10.5.6 step 7) - which holds only
+/// when its own fields are read. Asked with [[HasProperty]], a getter a page
+/// put on Object.prototype as "get" between the two conversions makes it
+/// throw: Blink does (V8ObjectToPropertyDescriptor), Firefox and Safari never
+/// see an object (a native descriptor) and do not
+/// (css/cssom/adoptedstylesheets-observablearray.html "defineProperty should
+/// reject accessors that become non-callable during descriptor conversion":
+/// Chrome 158 passes, Firefox 161 and Safari 27.2 fail, wpt.fyi 2026-11-29).
+int v8_ObservableArray_DefineProperty(const FunctionCallbackInfo<Value>* info, int key_kind, bool own_fields, ObservableArrayDescriptor* out) {
+    Isolate* isolate = info->GetIsolate();
+    *out = ObservableArrayDescriptor{};
+    if (info->Length() < 3 || !(*info)[0]->IsObject() || !(*info)[1]->IsName()) {
+        info->GetReturnValue().Set(false);
+        return 2;
+    }
+    HandleScope handle_scope(isolate);
+    Local<Context> context = isolate->GetCurrentContext();
+    Local<Value> descriptor_obj = (*info)[2];
+    // ToPropertyDescriptor (ES 6.2.6.5):
+    // 1. If Obj is not an Object, throw a TypeError exception.
+    if (!descriptor_obj->IsObject()) {
+        isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(isolate, "Property description must be an object")));
+        return 0;
+    }
+    Local<Object> obj = descriptor_obj.As<Object>();
+    // HasProperty(Obj, name) - or, reading own fields, HasOwnProperty.
+    auto has = [&](const char* field, bool* result) -> bool {
+        Local<String> key = String::NewFromUtf8(isolate, field, NewStringType::kInternalized).ToLocalChecked();
+        const Maybe<bool> found = own_fields ? obj->HasOwnProperty(context, key) : obj->Has(context, key);
+        if (found.IsNothing()) return false;
+        *result = found.FromJust();
+        return true;
+    };
+    auto get = [&](const char* field, Local<Value>* result) -> bool {
+        Local<String> key = String::NewFromUtf8(isolate, field, NewStringType::kInternalized).ToLocalChecked();
+        return obj->Get(context, key).ToLocal(result);
+    };
+    // 2. Let desc be a new Property Descriptor that initially has no fields.
+    bool has_enumerable = false, enumerable = false, has_configurable = false, configurable = false;
+    bool has_value = false, has_writable = false, writable = false, has_get = false, has_set = false;
+    Local<Value> value, getter, setter, field;
+    // 3. Let hasEnumerable be ? HasProperty(Obj, "enumerable").
+    if (!has("enumerable", &has_enumerable)) return 0;
+    // 4. If hasEnumerable is true, then set desc.[[Enumerable]] to
+    //    ToBoolean(? Get(Obj, "enumerable")).
+    if (has_enumerable) {
+        if (!get("enumerable", &field)) return 0;
+        enumerable = field->BooleanValue(isolate);
+    }
+    // 5. Let hasConfigurable be ? HasProperty(Obj, "configurable").
+    if (!has("configurable", &has_configurable)) return 0;
+    // 6. If hasConfigurable is true, then set desc.[[Configurable]] to
+    //    ToBoolean(? Get(Obj, "configurable")).
+    if (has_configurable) {
+        if (!get("configurable", &field)) return 0;
+        configurable = field->BooleanValue(isolate);
+    }
+    // 7. Let hasValue be ? HasProperty(Obj, "value").
+    if (!has("value", &has_value)) return 0;
+    // 8. If hasValue is true, then set desc.[[Value]] to ? Get(Obj, "value").
+    if (has_value && !get("value", &value)) return 0;
+    // 9. Let hasWritable be ? HasProperty(Obj, "writable").
+    if (!has("writable", &has_writable)) return 0;
+    // 10. If hasWritable is true, then set desc.[[Writable]] to
+    //     ToBoolean(? Get(Obj, "writable")).
+    if (has_writable) {
+        if (!get("writable", &field)) return 0;
+        writable = field->BooleanValue(isolate);
+    }
+    // 11. Let hasGet be ? HasProperty(Obj, "get").
+    if (!has("get", &has_get)) return 0;
+    // 12. If hasGet is true, then
+    if (has_get) {
+        // 1. Let getter be ? Get(Obj, "get").
+        if (!get("get", &getter)) return 0;
+        // 2. If IsCallable(getter) is false and getter is not undefined,
+        //    throw a TypeError exception.
+        if (!getter->IsFunction() && !getter->IsUndefined()) {
+            isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(isolate, "Getter must be a function")));
+            return 0;
+        }
+        // 3. Set desc.[[Get]] to getter.
+    }
+    // 13. Let hasSet be ? HasProperty(Obj, "set").
+    if (!has("set", &has_set)) return 0;
+    // 14. If hasSet is true, then
+    if (has_set) {
+        // 1. Let setter be ? Get(Obj, "set").
+        if (!get("set", &setter)) return 0;
+        // 2. If IsCallable(setter) is false and setter is not undefined,
+        //    throw a TypeError exception.
+        if (!setter->IsFunction() && !setter->IsUndefined()) {
+            isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(isolate, "Setter must be a function")));
+            return 0;
+        }
+        // 3. Set desc.[[Set]] to setter.
+    }
+    // 15. If desc has a [[Get]] field or desc has a [[Set]] field, then if
+    //     desc has a [[Value]] field or desc has a [[Writable]] field, throw a
+    //     TypeError exception.
+    if ((has_get || has_set) && (has_value || has_writable)) {
+        isolate->ThrowException(Exception::TypeError(String::NewFromUtf8Literal(isolate, "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute")));
+        return 0;
+    }
+    // 16. Return desc.
+    if (key_kind == kObservableArrayKeyOther) {
+        // WebIDL 3.10.1 step 5: "Return ? O.[[DefineOwnProperty]](P,
+        // descriptor)" - the descriptor as converted, each field present only
+        // when it was (an empty Local is an absent field).
+        auto define = [&](PropertyDescriptor& descriptor) -> Maybe<bool> {
+            if (has_enumerable) descriptor.set_enumerable(enumerable);
+            if (has_configurable) descriptor.set_configurable(configurable);
+            return (*info)[0].As<Object>()->DefineProperty(context, (*info)[1].As<Name>(), descriptor);
+        };
+        Maybe<bool> defined = Nothing<bool>();
+        if (has_get || has_set) {
+            PropertyDescriptor descriptor(has_get ? getter : Local<Value>(), has_set ? setter : Local<Value>());
+            defined = define(descriptor);
+        } else if (has_writable) {
+            PropertyDescriptor descriptor(has_value ? value : Local<Value>(), writable);
+            defined = define(descriptor);
+        } else if (has_value) {
+            PropertyDescriptor descriptor(value);
+            defined = define(descriptor);
+        } else {
+            PropertyDescriptor descriptor;
+            defined = define(descriptor);
+        }
+        if (defined.IsNothing()) return 0;
+        info->GetReturnValue().Set(defined.FromJust());
+        return 2;
+    }
+    out->is_accessor = has_get || has_set;
+    out->has_value = has_value;
+    out->has_writable = has_writable;
+    out->writable = writable;
+    out->has_enumerable = has_enumerable;
+    out->enumerable = enumerable;
+    out->has_configurable = has_configurable;
+    out->configurable = configurable;
+    if (has_value) out->value = trackHandle(new Global<Value>(isolate, value));
+    return 1;
 }
 
 } // extern "C"

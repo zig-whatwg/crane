@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Style: adoptedStyleSheets set, push and pop, read, and arrays made</title>
+<script src="../harness.js"></script>
+<body>
+<div id="host"></div>
+<script>
+// DocumentOrShadowRoot.adoptedStyleSheets, an ObservableArray<CSSStyleSheet> (CSSOM 6.2.3;
+// WebIDL 3.10 observable array exotic objects), through each of its paths: the attribute setter
+// (the sequence conversion, then "set the length" to 0 and the set steps per sheet), push and pop
+// through the array's set and deleteProperty traps, indexed and length reads through its get
+// trap, and arrays made (a shadow root's, at its first read). The document stays small, so the
+// array paths, not the cascade, are what is timed (lanes hleakcss1 and oarray2, 2026-11-29).
+const lane = {};
+function sheets() {
+  if (lane.sheets) return lane;
+  if (typeof CSSStyleSheet !== 'function' || !('adoptedStyleSheets' in document)) throw new perf.Unsupported('no constructed style sheets or adoptedStyleSheets');
+  lane.sheets = [];
+  for (let i = 0; i < 8; i++) {
+    const s = new CSSStyleSheet();
+    s.replaceSync('.c' + i + ' { color: rgb(' + i + ', 0, 0); }');
+    lane.sheets.push(s);
+  }
+  lane.a = lane.sheets.slice(0, 4);
+  lane.b = lane.sheets.slice(4, 8);
+  return lane;
+}
+perf.add('style.adopted-set', {
+  ops: 20000,
+  setup() { sheets(); },
+  run(n) { const a = lane.a, b = lane.b; for (let i = 0; i < n; i++) document.adoptedStyleSheets = (i & 1) ? a : b; this.sink = document.adoptedStyleSheets.length; },
+  teardown() { document.adoptedStyleSheets = []; },
+});
+perf.add('style.adopted-push-pop', {
+  ops: 20000,
+  setup() { document.adoptedStyleSheets = sheets().a; },
+  run(n) { const arr = document.adoptedStyleSheets, s = lane.b; for (let i = 0; i < n; i++) { arr.push(s[i & 3]); arr.pop(); } this.sink = arr.length; },
+  teardown() { document.adoptedStyleSheets = []; },
+});
+perf.add('style.adopted-read', {
+  ops: 200000,
+  setup() { document.adoptedStyleSheets = sheets().sheets; },
+  run(n) { const arr = document.adoptedStyleSheets; let k = 0; for (let i = 0; i < n; i++) { if (arr[i & 7] !== null) k += arr.length; } this.sink = k; },
+  teardown() { document.adoptedStyleSheets = []; },
+});
+perf.add('style.adopted-array-construct', {
+  ops: 2000,
+  setup() { sheets(); this.host = document.getElementById('host'); },
+  run(n) { const host = this.host; let k = 0; for (let i = 0; i < n; i++) { const e = document.createElement('div'); k += e.attachShadow({ mode: 'open' }).adoptedStyleSheets.length; host.appendChild(e); } this.sink = k; },
+  teardown() { this.host.textContent = ''; },
+});
+</script>

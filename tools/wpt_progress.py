@@ -695,6 +695,11 @@ LOSS_KEYS = {
     'fixed': {'commit', 'test', 'repro'},
     'timing-bound': {'tick_us', 'gap_us', 'pass_rate', 'condition', 'measured_at', 'paths'},
 }
+# A timing-bound entry's resolved state (lane gatefix2, [ruling gatefix2-4]): the three
+# together or none. A fix that takes the sub-tick gap out of the result (resolved_by, merged)
+# ends what the entry explains: like a `fixed` entry, it explains a loss only in a generation
+# whose head does not contain the fix.
+RESOLVED_KEYS = {'resolved', 'resolved_by', 'resolved_evidence'}
 
 
 # The `fixed` kind (lane flaky5, 2026-11-05): under the one-flake rule a repeat flake
@@ -793,9 +798,15 @@ def render_timing_bound(dispositions, repo=None, head='HEAD'):
         return ''
     items = []
     for (path, _), e in entries:
-        stale = timing_bound_stale(e, repo=repo, head=head)
-        mark = (f' <b>STALE</b> <span class="dim">(changed since: {html.escape(", ".join(stale))})</span>'
-                if stale else '')
+        if 'resolved_by' in e:
+            # Resolved by a fix: the gap no longer decides the result, so the code it ran
+            # through moving says nothing - RESOLVED, never STALE.
+            mark = (f' <b>RESOLVED</b> <span class="dim">({html.escape(e["resolved"])} by '
+                    f'<code>{html.escape(e["resolved_by"])}</code>: {html.escape(e["resolved_evidence"])})</span>')
+        else:
+            stale = timing_bound_stale(e, repo=repo, head=head)
+            mark = (f' <b>STALE</b> <span class="dim">(changed since: {html.escape(", ".join(stale))})</span>'
+                    if stale else '')
         items.append(
             f'<li><code>{html.escape(path)}</code> <span class="dim">since generation {e["generation"]}</span>{mark}'
             f'<div>{html.escape(e["why"])}</div><ul class="samples">'
@@ -865,7 +876,7 @@ def parse_loss_dispositions(text, worklist, repo=None):
     out, cur = {}, None
     first_flake = {}
     common = {'generation', 'kind', 'why'}
-    allowed = common.union(*LOSS_KEYS.values())
+    allowed = common.union(*LOSS_KEYS.values(), RESOLVED_KEYS)
     in_worklist = set(worklist)
 
     def finish(entry):
@@ -889,7 +900,8 @@ def parse_loss_dispositions(text, worklist, repo=None):
         required = common | LOSS_KEYS[kind]
         for key in sorted(required - values.keys()):
             error(f'missing "{key}" for {kind}')
-        for key in sorted(values.keys() - required):
+        optional = RESOLVED_KEYS if kind == 'timing-bound' else set()
+        for key in sorted(values.keys() - required - optional):
             error(f'key "{key}" is not evidence for {kind}')
         if kind == 'flake':
             for key in sorted(LOSS_KEYS[kind]):
@@ -958,6 +970,23 @@ def parse_loss_dispositions(text, worklist, repo=None):
                 if not listed or not _git_ok(repo, 'cat-file', '-e', f'{commit}:{listed}'):
                     error(f'path "{listed}" is not in the measured commit {commit}: paths name the code '
                           'the gap runs through')
+            given = RESOLVED_KEYS & values.keys()
+            if given and given != RESOLVED_KEYS:
+                error('resolved, resolved_by and resolved_evidence go together: the date, the fix and its evidence')
+            if given:
+                try:
+                    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', values['resolved']):
+                        raise ValueError()
+                    datetime.date.fromisoformat(values['resolved'])
+                except ValueError:
+                    error('resolved must be a valid YYYY-MM-DD date')
+                fix = values['resolved_by']
+                if not re.fullmatch(r'[0-9a-f]{7,40}', fix):
+                    error('resolved_by must be the fix\'s commit id (7 to 40 lowercase hex digits)')
+                if not git_is_commit(fix, repo):
+                    error(f'resolved_by {fix} is not a commit of this repository')
+                if not git_contains('HEAD', fix, repo):
+                    error(f'resolved_by {fix} is not an ancestor of HEAD: a fix resolves an entry once it is merged')
         else:
             for key in LOSS_KEYS[kind]:
                 if not re.fullmatch(r'[0-9a-f]{40}', values[key]):
@@ -1037,6 +1066,11 @@ def loss_disposition(generation, loss, dispositions, head=None, repo=None):
         # A fix explains only a generation measured without it: one whose head contains
         # the fix lost the subtest with the fix in, and one git cannot place proves nothing.
         if git_contains(head, entry['commit'], repo or REPO) is not False:
+            return None
+    if entry and entry['kind'] == 'timing-bound' and 'resolved_by' in entry:
+        # Resolved by a fix: the same rule - a generation with the fix in its head lost
+        # the subtest with the gap gone from the result, the bug again.
+        if git_contains(head, entry['resolved_by'], repo or REPO) is not False:
             return None
     return entry
 
@@ -5114,6 +5148,66 @@ def _check_timing_bound_disposition():
         assert {e['kind'] for e in both.values()} == {'flake', 'timing-bound'}
 
 
+def _check_timing_bound_resolved():
+    """A timing-bound entry's resolved state (lane gatefix2, [ruling gatefix2-4]): once a fix
+    takes the sub-tick gap out of the result, `resolved` (the date), `resolved_by` (the fix,
+    a merged commit) and `resolved_evidence` - all three or none - make the entry explain a
+    loss only in a generation whose head does not contain the fix, as a `fixed` entry does:
+    the same loss after the fix is the bug again, unexplained. The watch list shows the
+    entry RESOLVED, never STALE."""
+    import tempfile
+    wl = ['a.html']
+    with tempfile.TemporaryDirectory() as d:
+        repo, ids = _timing_bound_fixture_repo(d)
+        b, c = ids['B'], ids['C']
+        resolved = (_timing_bound_entry(b[:10]) + 'resolved = 2026-11-27\n'
+                    f'resolved_by = {c[:10]}\nresolved_evidence = the fix: a fetch timestamp after the '
+                    'time origin is never 0; the red test and its 50-run re-measurement\n')
+        parsed = parse_loss_dispositions(resolved, wl, repo=repo)
+        entry = parsed[('a.html', 205)]
+        assert entry['resolved_by'] == c[:10] and entry['resolved'] == '2026-11-27'
+
+        def invalid(text, needle):
+            try:
+                parse_loss_dispositions(text, wl, repo=repo)
+            except LossDispositionError as err:
+                assert needle in str(err), (needle, str(err))
+                return
+            raise AssertionError('accepted an invalid resolved timing-bound entry: ' + needle)
+
+        together = 'resolved, resolved_by and resolved_evidence go together'
+        invalid(_timing_bound_entry(b) + 'resolved = 2026-11-27\n', together)
+        invalid(_timing_bound_entry(b) + f'resolved = 2026-11-27\nresolved_by = {c[:10]}\n', together)
+        invalid(_timing_bound_entry(b) + 'resolved_evidence = x\n', together)
+        invalid(resolved.replace('resolved = 2026-11-27', 'resolved = 2026-13-40'), 'resolved must be a valid YYYY-MM-DD date')
+        invalid(resolved.replace(f'resolved_by = {c[:10]}', 'resolved_by = fix'), 'resolved_by must be')
+        invalid(resolved.replace(f'resolved_by = {c[:10]}', 'resolved_by = 0123456789abcdef0123456789abcdef01234567'),
+                'not a commit of this repository')
+        invalid(resolved.replace(f'resolved_by = {c[:10]}', f'resolved_by = {ids["D"][:10]}'), 'not an ancestor of HEAD')
+        # The other kinds take no resolved state.
+        invalid('[a.html]\ngeneration = 207\nkind = user-ruling\nwhy = accepted\ndate = 2026-11-06\n'
+                'decision = the user accepted it\nresolved = 2026-11-27\n', 'not evidence for user-ruling')
+
+        # Before the fix it explains as any timing-bound entry; with the fix in the
+        # generation's head (or a head git cannot place) it explains nothing.
+        loss = {'path': 'a.html', 'before': 1, 'after': 0, 'best': 1}
+        assert loss_disposition(209, loss, parsed, head=b, repo=repo) == entry
+        assert loss_disposition(209, loss, parsed, head=c, repo=repo) is None
+        assert loss_disposition(209, loss, parsed, head=ids['E'], repo=repo) is None
+        assert loss_disposition(209, loss, parsed, head=None, repo=repo) is None
+        history = {'generations': [{'n': 205, 'head': b, 'losses': [loss]},
+                                   {'n': 207, 'head': c, 'losses': [loss]}]}
+        assert [n for n, _ in unexplained_losses(history, parsed, repo=repo)] == [207]
+        # Unresolved, the same history is explained in both generations.
+        plain = parse_loss_dispositions(_timing_bound_entry(b[:10]), wl, repo=repo)
+        assert [n for n, _ in unexplained_losses(history, plain, repo=repo)] == []
+
+        # The watch list: RESOLVED with its date and fix, never STALE (E moved the gap).
+        page = render_timing_bound(parsed, repo=repo, head=ids['E'])
+        assert '<b>RESOLVED</b>' in page and '2026-11-27' in page and c[:10] in page, page
+        assert '<b>STALE</b>' not in page
+
+
 def _check_flaky_count():
     """A file is flaky in a generation when its latest record says so; nothing else counts."""
     wl = ['a.html', 'b.html', 'c.html', 'd.html']
@@ -5825,6 +5919,7 @@ if __name__ == '__main__':
         _check_one_flake_rule()
         _check_fixed_disposition()
         _check_timing_bound_disposition()
+        _check_timing_bound_resolved()
         _check_upstream_test_change()
         _check_flaky_count()
         _check_retry_counts()

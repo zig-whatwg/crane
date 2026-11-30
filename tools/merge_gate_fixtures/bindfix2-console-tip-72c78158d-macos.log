@@ -1,0 +1,49 @@
+crane-remote: no room for bindfix2-c yet - chat.local: 3/5 slots busy, 0 waiting there; chat2.local: 0/2 slots busy, 0 waiting there; server1: 4/4 slots busy, 0 waiting there; bindfix2-c is pinned to chat.local (pool/pinned); queued
+crane-remote: no room for bindfix2-c yet - chat.local: 5/5 slots busy, 0 waiting there; chat2.local: 0/2 slots busy, 0 waiting there; server1: 4/4 slots busy, 0 waiting there; bindfix2-c is pinned to chat.local (pool/pinned); queued
+crane-remote: no room for bindfix2-c yet - chat.local: 4/5 slots busy, 0 waiting there; chat2.local: 0/2 slots busy, 0 waiting there; server1: 4/4 slots busy, 0 waiting there; bindfix2-c is pinned to chat.local (pool/pinned); queued
+crane-remote: bindfix2-c placed on chat.local (build slot 3; waited 191s)
+cannot delete non-empty directory: jsengines
+crane-remote: job pid 41404 on chat.local; its output: /Users/bcardarella/crane-work/bindfix2-c/tmp/crane-remote-41317.log (printed when it ends)
+crane-remote: tree 72c78158d2ba5a93054ea40b9ea0b755496c9846 clean
+crane-remote: host chat.local os macos mirror bindfix2-c job 20261129T152317-5167-10088 at 10:26 AM ET 2026-11-29
+crane-remote: script: 24 lines
+crane-remote> SIDE=tip-72c78158d
+crane-remote> BINS=bindfix2-c-bins
+crane-remote> COMMIT=72c78158d2ba5a93054ea40b9ea0b755496c9846
+crane-remote> # bindfix2: freeze one cost-pair side as `perf_bench window` checks it
+crane-remote> # (tools/perf_bench/window.zig checkConsole) - the release console built as
+crane-remote> # published (repl, repl.modes, whatwg_snapshot.bin) and its perf_bench,
+crane-remote> # SHA256SUMS over them, BUILD_INFO naming the commit and v8=<version> - and
+crane-remote> # the release console smoke (AGENTS.md "The release console runs before every
+crane-remote> # merge"). Every line goes to the job log.
+crane-remote> echo "freeze-console: $SIDE ($COMMIT) into $BINS on $(scutil --get LocalHostName), $(TZ=America/New_York date '+%-I:%M %p ET')"
+crane-remote> zig build repl-exe perf-bench -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line || { echo "freeze-console: build failed"; exit 1; }
+crane-remote> grep -qE '^target_cpu=apple_m1([+-][a-z0-9_]+)*$' zig-out/bin/repl.modes || { echo "console: repl.modes is not apple_m1: $(cat zig-out/bin/repl.modes)"; exit 1; }
+crane-remote> V8=15.7.112.43
+crane-remote> LC_ALL=C grep -a -q -F "$V8" zig-out/bin/repl || { echo "console: repl does not hold V8 $V8"; exit 1; }
+crane-remote> echo "v8 in repl: $V8"
+crane-remote> F=$HOME/crane-work/$BINS/$SIDE
+crane-remote> rm -rf "$F"; mkdir -p "$F"
+crane-remote> cp -p zig-out/bin/repl zig-out/bin/repl.modes zig-out/bin/whatwg_snapshot.bin zig-out/bin/perf_bench "$F/"
+crane-remote> ( cd "$F" && shasum -a 256 repl repl.modes whatwg_snapshot.bin perf_bench > SHA256SUMS && cat SHA256SUMS )
+crane-remote> echo "host=$(scutil --get LocalHostName) built $(date -u '+%Y-%m-%d %H:%M:%S UTC') zig=$(zig version) v8=$V8 tree=$SIDE commit=$COMMIT" > "$F/BUILD_INFO"
+crane-remote> cat "$F/BUILD_INFO"
+crane-remote> echo "=== release console smoke $(TZ=America/New_York date '+%-I:%M %p ET')"
+crane-remote> "$F/repl" 'data:text/html,<script>console.log("ran", 6*7)</script>'
+crane-remote> echo "=== smoke RC=$?"
+crane-remote: command: SIDE=tip-72c78158d BINS=bindfix2-c-bins COMMIT=72c78158d2ba5a93054ea40b9ea0b755496c9846 # bindfix2: freeze one cost-pair side as `perf_bench window` checks it # (tools/perf_bench/window.zig checkConsole) - the release console built as # published (repl, repl.modes, whatwg_snapshot.bin) and its perf_bench, # SHA256SUMS over them, BUILD_INFO naming the commit and v8=<version> - and # the release console smoke (AGENTS.md "The release console runs before every # merge"). Every line goes to the job log. echo "freeze-console: $SIDE ($COMMIT) into $BINS on $(scutil --get LocalHostName), $(TZ=America/New_York date '+%-I:%M %p ET')" zig build repl-exe perf-bench -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line || { echo "freeze-console: build failed"; exit 1; } grep -qE '^target_cpu=apple_m1([+-][a-z0-9_]+)*$' zig-out/bin/repl.modes || { echo "console: repl.modes is not apple_m1: $(cat zig-out/bin/repl.modes)"; exit 1; } V8=15.7.112.43 LC_ALL=C grep -a -q -F "$V8" zig-out/bin/repl || { echo "console: repl does not hold V8 $V8"; exit 1; } echo "v8 in repl: $V8" F=$HOME/crane-work/$BINS/$SIDE rm -rf "$F"; mkdir -p "$F" cp -p zig-out/bin/repl zig-out/bin/repl.modes zig-out/bin/whatwg_snapshot.bin zig-out/bin/perf_bench "$F/" ( cd "$F" && shasum -a 256 repl repl.modes whatwg_snapshot.bin perf_bench > SHA256SUMS && cat SHA256SUMS ) echo "host=$(scutil --get LocalHostName) built $(date -u '+%Y-%m-%d %H:%M:%S UTC') zig=$(zig version) v8=$V8 tree=$SIDE commit=$COMMIT" > "$F/BUILD_INFO" cat "$F/BUILD_INFO" echo "=== release console smoke $(TZ=America/New_York date '+%-I:%M %p ET')" "$F/repl" 'data:text/html,<script>console.log("ran", 6*7)</script>' echo "=== smoke RC=$?"
+freeze-console: tip-72c78158d (72c78158d2ba5a93054ea40b9ea0b755496c9846) into bindfix2-c-bins on chat, 10:26 AM ET
+Build Summary: 132/132 steps succeeded
+v8 in repl: 15.7.112.43
+131616ca42064e8030de8d4fafbe70ea94ed09700b690b178c8b8a7c0f632e5b  repl
+fe789ced3c813b55f27f2c3d1fe40173ec0a4f40e5b39509b106194bd9f9e4e6  repl.modes
+7bf523bf76b5d1915c9e06d28a617879ce47836da15eadb4bb2e8b2285acca05  whatwg_snapshot.bin
+d9c8b5f700f3e48ae3580489c025aa2108378d3ac17e18af66e3aec485cb798c  perf_bench
+host=chat built 2026-11-29 15:39:47 UTC zig=0.17.1-dev+77c319a0f0 v8=15.7.112.43 tree=tip-72c78158d commit=72c78158d2ba5a93054ea40b9ea0b755496c9846
+=== release console smoke 10:39 AM ET
+Crane browser console (V8). .help lists the commands; Tab completes, Ctrl+D exits.
+Navigating to data:text/html,<script>console.log("ran", 6*7)</script>
+ran 42
+Navigated to data:text/html,<script>console.log("ran", 6*7)</script>
+> === smoke RC=0
+crane-remote: exit 0 at 10:39 AM ET 2026-11-29
