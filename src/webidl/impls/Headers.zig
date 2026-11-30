@@ -106,7 +106,9 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
                 .cache_slot = args.cache_slot,
             },
         };
-        if (internal.owner) |*link| link.edge.hold(instance, owner);
+        // Fails the construction when the edge could not be drawn (lane
+        // traceerr1): a Headers that names its owner's list must keep it.
+        if (internal.owner) |*link| try link.edge.hold(instance, owner);
     } else {
         internal.* = .{
             .allocator = allocator,

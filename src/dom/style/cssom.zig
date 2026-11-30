@@ -287,22 +287,29 @@ pub fn replace(object: *runtime.Instance, record: *SheetRecord, text: []const u8
         try engine.rejectPromise(&capability, exception.value);
         return promise.take();
     }
+    // The sheet is kept until the task runs (lane traceerr1: taken first, so a
+    // keep that fails changes nothing; the task's finish releases it).
+    engine.keepPlatformObjectAliveChecked(object) catch |err| {
+        engine.releasePromiseCapability(&capability);
+        return err;
+    };
     // 3. "Set the disallow modification flag."
     record.disallow_modification = true;
     const task = realm.allocator.create(ReplaceTask) catch {
         record.disallow_modification = false;
+        engine.releasePlatformObject(object);
         engine.releasePromiseCapability(&capability);
         return error.OutOfMemory;
     };
     const copy = realm.allocator.dupe(u8, text) catch {
         realm.allocator.destroy(task);
         record.disallow_modification = false;
+        engine.releasePlatformObject(object);
         engine.releasePromiseCapability(&capability);
         return error.OutOfMemory;
     };
     task.* = .{ .object = object, .record = record, .text = copy, .capability = capability };
     record.ref();
-    engine.keepPlatformObjectAlive(object);
     if (realm.getOptionalEventLoop()) |loop| {
         // CSSOM replace() resolves its promise from steps run in parallel and queues no task, so
         // names no task source; the task is the way back to the realm, and HTML 8.1.7.5 picks a

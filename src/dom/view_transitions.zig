@@ -163,7 +163,9 @@ pub const OwnedPromise = struct {
 
     fn keepSettled(self: *OwnedPromise, owner: *runtime.Instance) void {
         const capability = if (self.capability) |*pending| pending else return;
-        engine.traceValue(owner, capability.promise, self.slot);
+        // A promise the owner could not keep from its wrapper stays held by
+        // its capability (lane traceerr1): kept until the owner's end.
+        engine.traceValueChecked(owner, capability.promise, self.slot) catch return;
         engine.releasePromiseCapability(capability);
         self.capability = null;
     }
@@ -341,7 +343,7 @@ pub fn start(document: *runtime.Instance, transition_instance: *runtime.Instance
     // 2. "If updateCallback is provided, set transition's update callback
     // to updateCallback."
     if (options.update) |callback| {
-        engine.traceValue(transition_instance, callback, Transition.update_slot);
+        try engine.traceValueChecked(transition_instance, callback, Transition.update_slot);
         transition.has_update_callback = true;
     }
     // The document's state is made here, by the first transition: every
@@ -374,6 +376,7 @@ pub fn start(document: *runtime.Instance, transition_instance: *runtime.Instance
 
 fn setActive(document: *runtime.Instance, state: *DocumentState, transition: ?*runtime.Instance) void {
     if (transition) |instance| {
+        // traced-edges: leak-shape: state.active is a generation Link (Link.get answers null once the transition is freed), so a lost edge loses the active transition, never reads freed memory
         engine.traceChild(document, instance, active_slot);
         state.active = Link.to(instance);
     } else {
@@ -477,7 +480,12 @@ fn queueTask(transition: *Transition, kind: TaskKind) !void {
     const loop = transition.owner.ctx.getOptionalEventLoop() orelse return;
     const task = try transition.allocator.create(Task);
     task.* = .{ .allocator = transition.allocator, .transition = Link.to(transition.owner), .kind = kind, .kept = true };
-    engine.keepPlatformObjectAlive(transition.owner);
+    // A keep the engine could not record is not the task's to release
+    // (lane traceerr1): its release would end another owner's keep.
+    engine.keepPlatformObjectAliveChecked(transition.owner) catch |err| {
+        transition.allocator.destroy(task);
+        return err;
+    };
     const document = transition.documentInstance();
     loop.queueTask(.{ .callback = Task.run, .drop = Task.drop, .context = task, .document = document, .document_generation = if (document) |doc| runtime.SlabAllocator.generationOf(doc) else 0, .source = .dom_manipulation });
 }
@@ -666,7 +674,7 @@ fn captureNewState(transition: *Transition, document: *runtime.Instance) !bool {
         const id = transition.next_new_id;
         transition.next_new_id += 1;
         var buffer: [64]u8 = undefined;
-        engine.traceChild(transition.owner, element, newSlot(id, &buffer));
+        try engine.traceChildChecked(transition.owner, element, newSlot(id, &buffer));
         captured.new_element = Link.to(element);
         captured.new_id = id;
         freeClasses(allocator, captured.classes);
@@ -797,7 +805,12 @@ fn scheduleUpdateCallback(transition: *Transition) !void {
     state.next_queue_id += 1;
     try state.queue.append(transition.allocator, .{ .transition = Link.to(transition.owner), .id = id });
     var buffer: [64]u8 = undefined;
-    engine.traceChild(document, transition.owner, queueSlot(id, &buffer));
+    // A transition the document could not keep leaves the queue (lane
+    // traceerr1).
+    engine.traceChildChecked(document, transition.owner, queueSlot(id, &buffer)) catch |err| {
+        _ = state.queue.pop();
+        return err;
+    };
     // 2. "Queue a global task ... to flush the update callback queue."
     try queueTask(transition, .flush_queue);
 }
@@ -847,7 +860,12 @@ fn callUpdateCallback(transition: *Transition) !void {
     // 6-8. "React to callbackPromise with fulfillSteps and rejectSteps."
     const reaction = try transition.allocator.create(Reaction);
     reaction.* = .{ .allocator = transition.allocator, .transition = Link.to(owner) };
-    engine.keepPlatformObjectAlive(owner);
+    // A keep the engine could not record is not the reaction's to release
+    // (lane traceerr1).
+    engine.keepPlatformObjectAliveChecked(owner) catch |err| {
+        transition.allocator.destroy(reaction);
+        return err;
+    };
     engine.reactToPromise(realm, callback_promise.borrow(), &Reaction.steps, reaction) catch |err| {
         Reaction.dropped(reaction);
         return err;
@@ -885,6 +903,7 @@ const Reaction = struct {
         // rejectSteps 1. "Reject transition's update callback done promise
         // with reason."
         transition.update_callback_done.reject(instance, reason);
+        // traced-edges: leak-shape: the reason is a JavaScript value no native pointer names, so a lost edge leaves it unread (tracedValue answers null), never freed memory read
         engine.traceValue(instance, reason, Transition.reason_slot);
         // 2. "If transition's phase is "done", then return." - its finished
         // promise rejects along (§7.5 step 8).

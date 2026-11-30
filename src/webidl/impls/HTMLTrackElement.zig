@@ -383,9 +383,14 @@ fn ensureTrack(instance: *runtime.Instance) !*runtime.Instance {
     var id = (try interfaces.Element.call_getAttribute(instance, .initInterned("id"))) orelse runtime.DOMString.initEmpty();
     defer id.deinit(instance.ctx.allocator);
     const track = try hooks.createTrackElementTrack(instance.ctx, try kindOf(instance), label, language, id);
-    self.track = track;
     self.kept.made(track);
-    self.kept.handOut(instance, track, .{ .name = "track" });
+    // Kept only once the edge is drawn (lane traceerr1): a failed one frees
+    // the track, and the next read makes another.
+    self.kept.handOut(instance, track, .{ .name = "track" }) catch |err| {
+        self.kept.releaseOwned(track);
+        return err;
+    };
+    self.track = track;
     hooks.linkTrackElement(track, instance);
     return track;
 }

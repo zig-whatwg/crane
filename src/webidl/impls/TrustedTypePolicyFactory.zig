@@ -31,9 +31,11 @@ const Kept = struct {
     value: ?*runtime.Instance = null,
     edge: same_object.Traced,
 
-    fn hold(self: *Kept, owner: *runtime.Instance, child: *runtime.Instance) void {
+    /// Kept only once the edge is drawn (lane traceerr1): fails, keeping
+    /// nothing, and the caller frees the child it made.
+    fn hold(self: *Kept, owner: *runtime.Instance, child: *runtime.Instance) engine.Error!void {
+        try self.edge.hold(owner, child);
         self.value = child;
-        self.edge.hold(owner, child);
     }
 
     fn release(self: *Kept, owner: *runtime.Instance) void {
@@ -109,7 +111,10 @@ fn emptyValue(instance: *runtime.Instance, kind: Kind) anyerror!*runtime.Instanc
     };
     if (kept.value) |value| return value;
     const value = try dom.trusted_types.createValue(instance.ctx, kind, "");
-    kept.hold(instance, value);
+    kept.hold(instance, value) catch |err| {
+        runtime.gc.releaseOwned(value);
+        return err;
+    };
     return value;
 }
 
@@ -177,7 +182,10 @@ pub fn call_createPolicy(instance: *runtime.Instance, policyName: runtime.DOMStr
     const policy = try dom.trusted_types.createPolicy(instance.ctx, name, options);
     // 7. "If the policyName is default, set the factory's default policy
     // value to policy."
-    if (is_default) internal.default_policy.hold(instance, policy);
+    if (is_default) internal.default_policy.hold(instance, policy) catch |err| {
+        runtime.gc.releaseOwned(policy);
+        return err;
+    };
     // 8. "Append policyName to factory's created policy names" - a set:
     // a name already there is not appended again.
     if (!containsName(internal, name)) {

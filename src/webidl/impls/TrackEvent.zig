@@ -43,8 +43,8 @@ pub fn call_constructor(instance: *runtime.Instance, event_type: runtime.DOMStri
             inline else => |object| object,
         };
         const data = instance.getState(State).own._internal.?;
+        try data.edge.hold(instance, track);
         data.track = track;
-        data.edge.hold(instance, track);
     }
 }
 pub fn get_track(instance: *runtime.Instance) anyerror!?typedefs.VideoTrackOrAudioTrackOrTextTrack {
