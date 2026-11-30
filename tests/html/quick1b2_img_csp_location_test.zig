@@ -49,16 +49,13 @@ fn expectTrue(browser: *browser_mod.Browser, source: []const u8) !void {
 }
 
 // Line 7 sets src once; lines 9-10 set it twice in one script, so the first
-// update's microtask is superseded and only line 10's location reports. The
-// page's default /favicon.ico, which img-src 'none' blocks too, reports a
-// violation of its own after load (the user's ruling icon2-3, pinned by
-// tests/html/icon1_icon_fetch_test.zig): not an img's, so not counted here.
+// update's microtask is superseded and only line 10's location reports.
 const blocked_page =
     \\<!doctype html>
     \\<meta http-equiv="Content-Security-Policy" content="img-src 'none'">
     \\<body><script>
     \\globalThis.seen = [];
-    \\document.addEventListener('securitypolicyviolation', e => { if (!e.blockedURI.endsWith('/favicon.ico')) seen.push({ file: e.sourceFile, line: e.lineNumber, column: e.columnNumber, uri: e.blockedURI }); });
+    \\document.addEventListener('securitypolicyviolation', e => seen.push({ file: e.sourceFile, line: e.lineNumber, column: e.columnNumber, uri: e.blockedURI }));
     \\const one = document.createElement('img');
     \\one.src = '/one.png';
     \\const two = document.createElement('img');

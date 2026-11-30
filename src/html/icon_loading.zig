@@ -34,7 +34,8 @@
 //!   type "Other", initiator "other", after Page.loadEventFired (Chrome 158).
 //!
 //! The golden-rule-2 choices are constants in one block below, each with its
-//! ruling (the user's icon2-2, -3, -4 and -6).
+//! ruling (the user's icon2-2, -3, -4 and -6; for the default
+//! `/favicon.ico`, icon2-12 and icon2-13).
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -57,30 +58,46 @@ const max_parsed_sizes = 16;
 
 // ---------------------------------------------------------------------------
 // The golden-rule-2 choices, each decided here, once, with its ruling (lane
-// icon2; the user's rulings icon2-2 to icon2-6, relayed by main,
-// 2026-11-29).
+// icon2; the user's rulings icon2-2 to icon2-6, relayed by main, 2026-11-29,
+// and icon2-12 and icon2-13 for the default `/favicon.ico`, 2026-11-30).
 // tests/html/icon1_icon_fetch_test.zig states the same expectations at its top.
 // ---------------------------------------------------------------------------
 
-/// The user's ruling icon2-2: the icon fetches' resource timing - an entry
-/// for the default `/favicon.ico`, and initiatorType "other" for every icon
-/// fetch, default and explicit. All three browsers give the default `/favicon.ico` a PerformanceResourceTiming
-/// entry; the spec gives it none (its request sets no initiator type, and
-/// Fetch's "fetch response handover" marks resource timing only for a
-/// non-null one). Chrome and Firefox report "other" for it and for an
-/// explicit icon; Safari "icon" for both (WebKit IconLoader::startLoading,
-/// cachedResourceRequestInitiatorTypes().icon); the spec "link" for an
-/// explicit icon (HTML "default fetch and process the linked resource" step
-/// 5): a stated deviation from both, by the ruling. Null would be no entry.
-const default_favicon_initiator_type: ?fetch.internal.request.InitiatorType = .other;
+/// The icon fetches' resource timing. An explicit icon: initiatorType "other"
+/// (the user's ruling icon2-2) - Chrome and Firefox report "other", Safari
+/// "icon" (WebKit IconLoader::startLoading,
+/// cachedResourceRequestInitiatorTypes().icon), the spec "link" (HTML
+/// "default fetch and process the linked resource" step 5): a stated
+/// deviation from both, by the ruling.
+///
+/// The default `/favicon.ico`: NO entry - the spec's (its request sets no
+/// initiator type, and Fetch's "fetch response handover" marks resource
+/// timing only for a non-null one). The user's ruling icon2-12 (2026-11-30,
+/// lane icon2's evidence): icon2-2 gave it an "other" entry, as all three
+/// browsers do in a normal session (the probe), but none of them puts
+/// it where a page's own resource timing reads it the way Crane did -
+/// Firefox's WPT profile never requests it (testing/profiles/common/user.js
+/// `browser.chrome.guess_favicon` false, which LinkHandlerChild.addRootIcon
+/// reads) and Chrome's entry came about 52 ms after load - while Crane's,
+/// from the first idle point after load, landed among a page's first
+/// fetches: resource-timing/sizes-redirect, cors-preflight, font-timestamps
+/// and performance-timeline/droppedentriescount counted it at a moment the
+/// host decided.
+const default_favicon_initiator_type: ?fetch.internal.request.InitiatorType = null;
 const link_icon_initiator_type: fetch.internal.request.InitiatorType = .other;
 
-/// The user's ruling icon2-3: a default `/favicon.ico` that CSP blocks fires
-/// securitypolicyviolation AND sends the policy's report,
-/// as Firefox and Safari do and the spec's fetch does (its client is the
-/// Document). False: checked silently and never fetched, as Chrome
-/// (Document::DefaultFaviconAllowedByCSP, kSuppressReporting, crbug.com/820846).
-const default_favicon_csp_reports = true;
+/// A default `/favicon.ico` that CSP blocks: checked silently and never
+/// fetched, as Chrome (Document::DefaultFaviconAllowedByCSP,
+/// kSuppressReporting, crbug.com/820846). The user's ruling icon2-13
+/// (2026-11-30, lane icon2's evidence): icon2-3 had it fire
+/// securitypolicyviolation and send the policy's report, as Firefox and
+/// Safari do in a normal session and the spec's fetch does (its client is the
+/// Document); in their WPT runs neither reports it (Firefox never requests
+/// it, above), and Crane's report and event made a page that blocks images
+/// count a violation it never caused (content-security-policy/object-src,
+/// reporting/report-multiple-violations-01, script-src trusted_types eval).
+/// An explicit icon that CSP blocks still reports.
+const default_favicon_csp_reports = false;
 
 /// The user's ruling icon2-4: a top-level about:blank document loads its
 /// explicit icon (Chrome and Firefox, measured). False: never, as WebKit
