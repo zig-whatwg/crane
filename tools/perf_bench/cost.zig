@@ -1696,3 +1696,66 @@ test "rule (b) mode against mode when the sides share ONE mode: that mode's rati
     try testing.expect(high_level.levels.?.high_ratio.? <= default_bar);
     try testing.expectEqual(Verdict.cleared_by_collected, verdictOf(over, high_level, default_bar));
 }
+
+/// `r` with the counter a collected pass's runner writes ([ruling perf-2],
+/// runner.zig `annotatePressure`): 1 when the critical memory-pressure
+/// notice was answered before its collected reading, 0 when it was not.
+fn withNotice(arena: Allocator, r: journal.Record, notice: f64) !journal.Record {
+    var out = r;
+    out.counters = try arena.dupe(journal.Counter, &.{.{ .name = "pressure_notice", .value = notice }});
+    return out;
+}
+
+test "rule (b) compares collected figures only between sides read the same way: after the critical notice on both, or on neither" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    // Steady over the bar with the sides apart (no shared level), collected
+    // the same on both: rule (b) clears it - when it may read the figure.
+    const Case = struct { tip: ?f64, base: ?f64, cleared: bool };
+    const cases = [_]Case{
+        // Both read after the notice ([ruling perf-2]'s pass).
+        .{ .tip = 1, .base = 1, .cleared = true },
+        // Neither (a pass from before lane mempress1): read as it always was.
+        .{ .tip = null, .base = null, .cleared = true },
+        // The tip after the notice, the base without it (a base console from
+        // before Memory.simulatePressureNotification answered "wasn't found"):
+        // the two figures measure different things.
+        .{ .tip = 1, .base = 0, .cleared = false },
+        .{ .tip = 0, .base = 1, .cleared = false },
+        .{ .tip = 1, .base = null, .cleared = false },
+    };
+    for (cases) |case| {
+        var default_records: std.ArrayList(journal.Record) = .empty;
+        var memory_records: std.ArrayList(journal.Record) = .empty;
+        for (0..9) |i| {
+            const run: u32 = @intCast(i);
+            const jitter: u64 = @as(u64, i) * 4096;
+            try default_records.append(a, try testRecord(a, .crane, "tip1", "timers.message-channel", run, 10, 1_000_000, 20 * mib + jitter, 60 * mib, null));
+            try default_records.append(a, try testRecord(a, .crane_base, "base1", "timers.message-channel", run, 10, 1_000_000, 20 * mib + jitter, 60 * mib, null));
+            var tip = try testRecord(a, .crane, "tip1", "timers.message-channel", run, 10, 1, 21 * mib + jitter, 60 * mib, 14 * mib + jitter);
+            var base = try testRecord(a, .crane_base, "base1", "timers.message-channel", run, 10, 1, 20 * mib + jitter, 60 * mib, 14 * mib + jitter);
+            if (case.tip) |n| tip = try withNotice(a, tip, n);
+            if (case.base) |n| base = try withNotice(a, base, n);
+            try memory_records.append(a, tip);
+            try memory_records.append(a, base);
+        }
+        const default = try passOf(a, default_records.items);
+        const memory = try passOf(a, memory_records.items);
+        var out: Io.Writer.Allocating = .init(a);
+        const summary = try write(&out.writer, a, &default, &memory, .{});
+        const text = out.written();
+        try testing.expectEqual(@as(usize, 1), summary.memory_over);
+        if (case.cleared) {
+            try testing.expectEqual(@as(usize, 1), summary.memory_cleared_collected);
+            try testing.expect(std.mem.indexOf(u8, text, "NOT COMPARED") == null);
+        } else {
+            try testing.expectEqual(@as(usize, 0), summary.memory_cleared_collected);
+            try testing.expectEqual(@as(usize, 1), summary.memory_not_cleared);
+            // It says why, with each side's count.
+            try testing.expect(std.mem.indexOf(u8, text, "collected: NOT COMPARED - the two sides' collected figures were read differently") != null);
+            try testing.expect(std.mem.indexOf(u8, text, "after the critical memory-pressure notice in") != null);
+            try testing.expect(summary.failed());
+        }
+    }
+}

@@ -743,6 +743,38 @@ pub fn collectedUrl(arena: Allocator, page: suite_mod.Page, url: []const u8) ![]
     return std.fmt.allocPrint(arena, "{s}&collect=1", .{url});
 }
 
+/// What a collected pass's `pressure` mark got (tests/perf/harness.js):
+/// after a workload's collection the page posts it, and the runner sends
+/// the engine the critical memory-pressure notice over CDP before it
+/// answers ([ruling perf-2]).
+pub const Notice = enum {
+    /// Memory.simulatePressureNotification{level: "critical"} was answered
+    /// with a result.
+    answered,
+    /// The launch has no CDP link: the engine is not one the runner drives
+    /// over CDP in this pass.
+    none,
+    /// The link or the command failed (a console from before the command
+    /// answers "wasn't found"); the launch's log says why.
+    failed,
+};
+
+/// A launch's notices: per workload, and the last one (the page's own row
+/// is read after the last workload's).
+pub const Notices = struct {
+    by_workload: std.StringArrayHashMapUnmanaged(Notice) = .empty,
+    last: ?Notice = null,
+};
+
+/// The journal's record of how a collected figure was read: the counter
+/// `pressure_notice` on every record that has one - 1 when the critical
+/// notice was answered before it, 0 when it was not (`cost` compares rule
+/// (b)'s figures only between sides read the same way). TODO(mempress1
+/// D4): stub.
+pub fn annotatePressure(arena: Allocator, records: []journal.Record, notices: *const Notices) Allocator.Error!void {
+    _ = .{ arena, records, notices };
+}
+
 /// Ends `pids` by exact pid: SIGTERM to each, then SIGKILL to any still
 /// there after `grace_ms`. How many needed SIGKILL. Never by name: a name
 /// is not a process (crane_guard's rule, and Safari's WebKit processes may
@@ -1047,4 +1079,60 @@ test "a launch is refused while its engine's app is already running" {
     try testing.expect(appRunning(&.{name}) != null);
     try testing.expectEqual(@as(?i32, null), appRunning(&.{"no-such-process-perf0b"}));
     try testing.expectEqual(@as(?i32, null), appRunning(&.{}));
+}
+
+test "a collected pass's records say how each collected figure was read: after the critical notice, or not" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sha = "abababababababababababababababababababababababababababababababab";
+    const base: journal.Record = .{
+        .format = journal.format_name,
+        .round = 0,
+        .time = "2026-11-30T10:00:00Z",
+        .host = .{ .name = "h", .os = "macOS", .arch = "aarch64", .cpu = "M", .cores = 8, .memory_bytes = 1 },
+        .engine = .{ .name = .crane, .version = "tip", .build = "release", .binary = "/t/repl", .binary_sha256 = sha, .flags = &.{} },
+        .page = "workloads/timers.html",
+        .workload = "",
+        .kind = .timed,
+        .run = 0,
+        .status = .ok,
+    };
+    const mem: journal.Memory = .{ .footprint_start = 1, .footprint_end = 1, .footprint_peak = 1, .resident_end = 1, .processes = 1, .footprint_settled = 1, .footprint_collected = 1 };
+    var records = [_]journal.Record{ base, base, base, base, base, base };
+    records[0].workload = "timers.set-timeout-batch";
+    records[0].memory = mem;
+    records[1].workload = "timers.promise-chain";
+    records[1].memory = mem;
+    // A record that already has a counter keeps it.
+    records[1].counters = &.{.{ .name = "forced_gc", .value = 1 }};
+    records[2].workload = "timers.queue-microtask";
+    records[2].memory = mem;
+    // No collected figure (its collection could not be asked for): nothing to say.
+    records[3].workload = "timers.message-channel";
+    records[3].memory = mem;
+    records[3].memory.?.footprint_collected = null;
+    // A collected figure with no pressure mark before it (a page from before the mark).
+    records[4].workload = "timers.unmarked";
+    records[4].memory = mem;
+    // The page's own row: read after the last workload's.
+    records[5].workload = "page.timers";
+    records[5].kind = .idle;
+    records[5].memory = mem;
+    var notices: Notices = .{};
+    try notices.by_workload.put(a, "timers.set-timeout-batch", .answered);
+    try notices.by_workload.put(a, "timers.promise-chain", .failed);
+    try notices.by_workload.put(a, "timers.queue-microtask", .none);
+    notices.last = .answered;
+    try annotatePressure(a, &records, &notices);
+    const want = [_]?f64{ 1, 0, 0, null, 0, 1 };
+    for (records, want) |r, w| {
+        var found: ?f64 = null;
+        for (r.counters) |c| if (std.mem.eql(u8, c.name, "pressure_notice")) {
+            found = c.value;
+        };
+        try testing.expectEqual(w, found);
+    }
+    try testing.expectEqualStrings("forced_gc", records[1].counters[0].name);
+    try testing.expectEqual(@as(usize, 2), records[1].counters.len);
 }

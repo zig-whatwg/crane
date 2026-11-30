@@ -226,6 +226,29 @@ pub fn openPage(arena: Allocator, session: *Session, url: []const u8) !void {
     for ([_][]u8{ ctx, target, attached, enabled, navigated }) |t| session.gpa.free(t);
 }
 
+/// The path of a browser's CDP endpoint in its /json/version
+/// `webSocketDebuggerUrl` ("ws://127.0.0.1:9222/devtools/browser/<id>" ->
+/// "/devtools/browser/<id>"); null when it is not a ws:// URL with a path.
+/// TODO(mempress1 D4): stub.
+pub fn debuggerPath(url: []const u8) ?[]const u8 {
+    _ = url;
+    return null;
+}
+
+/// The browser target's WebSocket path of the browser serving CDP on
+/// `port`, read from GET /json/version. TODO(mempress1 D4): stub.
+pub fn browserPath(arena: Allocator, io: Io, port: u16) ![]const u8 {
+    _ = .{ arena, io, port };
+    return error.Unimplemented;
+}
+
+/// Memory.simulatePressureNotification{level} on the browser session.
+/// TODO(mempress1 D4): stub.
+pub fn simulatePressure(session: *Session, level: []const u8) !void {
+    _ = .{ session, level };
+    return error.Unimplemented;
+}
+
 const testing = std.testing;
 
 test "frame headers: the three length forms, masked" {
@@ -304,4 +327,123 @@ test "the client against std's WebSocket server: handshake, masked sends, a ping
     const b = try ws.readText(testing.allocator);
     defer testing.allocator.free(b);
     try testing.expectEqualStrings(long, b);
+}
+
+test "a browser's CDP endpoint path, from /json/version's webSocketDebuggerUrl" {
+    try testing.expectEqualStrings("/devtools/browser/c3c248d3-f0ca-456e-8b17-0dfe5caeab89", debuggerPath("ws://127.0.0.1:56047/devtools/browser/c3c248d3-f0ca-456e-8b17-0dfe5caeab89").?);
+    try testing.expectEqualStrings("/devtools/browser/abc", debuggerPath("ws://localhost:9222/devtools/browser/abc").?);
+    try testing.expectEqual(@as(?[]const u8, null), debuggerPath("http://127.0.0.1:9222/devtools/browser/abc"));
+    try testing.expectEqual(@as(?[]const u8, null), debuggerPath("ws://127.0.0.1:9222"));
+    try testing.expectEqual(@as(?[]const u8, null), debuggerPath(""));
+}
+
+/// A browser's CDP server as the runner meets it: GET /json/version on one
+/// connection, then the browser endpoint's WebSocket on the next, where it
+/// answers each command with `answer` (its id put in) and keeps the
+/// command it got.
+const FakeBrowser = struct {
+    listener: Io.net.Server,
+    thread: std.Thread = undefined,
+    /// "{}" for a result, or an error object's text.
+    answer: []const u8 = "{\"result\":{}}",
+    got_buf: [1024]u8 = undefined,
+    got_len: usize = 0,
+    path_buf: [256]u8 = undefined,
+    path_len: usize = 0,
+
+    fn port(self: *const FakeBrowser) u16 {
+        return self.listener.socket.address.getPort();
+    }
+
+    fn serve(self: *FakeBrowser) void {
+        const io = testing.io;
+        // /json/version.
+        {
+            const stream = self.listener.accept(io) catch return;
+            defer stream.close(io);
+            var in_buf: [8192]u8 = undefined;
+            var out_buf: [8192]u8 = undefined;
+            var reader = stream.reader(io, &in_buf);
+            var writer = stream.writer(io, &out_buf);
+            var http: std.http.Server = .init(&reader.interface, &writer.interface);
+            var request = http.receiveHead() catch return;
+            if (!std.mem.eql(u8, request.head.target, "/json/version")) {
+                request.respond("", .{ .status = .not_found }) catch {};
+                return;
+            }
+            var body_buf: [512]u8 = undefined;
+            const body = std.fmt.bufPrint(&body_buf, "{{\"Browser\":\"Crane/0.1\",\"Protocol-Version\":\"1.3\",\"webSocketDebuggerUrl\":\"ws://127.0.0.1:{d}/devtools/browser/0f1e2d3c\"}}", .{self.port()}) catch return;
+            request.respond(body, .{ .extra_headers = &.{.{ .name = "content-type", .value = "application/json; charset=UTF-8" }} }) catch return;
+        }
+        // The browser endpoint.
+        const stream = self.listener.accept(io) catch return;
+        defer stream.close(io);
+        var in_buf: [8192]u8 = undefined;
+        var out_buf: [8192]u8 = undefined;
+        var reader = stream.reader(io, &in_buf);
+        var writer = stream.writer(io, &out_buf);
+        var http: std.http.Server = .init(&reader.interface, &writer.interface);
+        var request = http.receiveHead() catch return;
+        const target = request.head.target;
+        @memcpy(self.path_buf[0..target.len], target);
+        self.path_len = target.len;
+        const key = switch (request.upgradeRequested()) {
+            .websocket => |k| k orelse return,
+            else => return,
+        };
+        var ws = request.respondWebSocket(.{ .key = key }) catch return;
+        ws.flush() catch return;
+        const msg = ws.readSmallMessage() catch return;
+        @memcpy(self.got_buf[0..msg.data.len], msg.data);
+        self.got_len = msg.data.len;
+        const id = responseId(msg.data) orelse return;
+        var reply_buf: [512]u8 = undefined;
+        // The answer, with the command's id first (an event before it, as a
+        // browser may send one).
+        ws.writeMessage("{\"method\":\"Target.targetInfoChanged\",\"params\":{}}", .text) catch return;
+        const reply = std.fmt.bufPrint(&reply_buf, "{{\"id\":{d},{s}", .{ id, self.answer[1..] }) catch return;
+        ws.writeMessage(reply, .text) catch return;
+        // Until the client closes.
+        _ = ws.readSmallMessage() catch {};
+    }
+};
+
+test "the critical memory-pressure notice over CDP: the browser endpoint from /json/version, then Memory.simulatePressureNotification on the browser session" {
+    const io = testing.io;
+    const address: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.loopback(0) };
+    var browser: FakeBrowser = .{ .listener = try address.listen(io, .{ .reuse_address = true }) };
+    defer browser.listener.deinit(io);
+    browser.thread = try std.Thread.spawn(.{}, FakeBrowser.serve, .{&browser});
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const path = try browserPath(arena.allocator(), io, browser.port());
+    try testing.expectEqualStrings("/devtools/browser/0f1e2d3c", path);
+    var ws: WebSocket = undefined;
+    try ws.connect(io, browser.port(), path);
+    var session: Session = .{ .ws = &ws, .gpa = testing.allocator };
+    try simulatePressure(&session, "critical");
+    ws.close();
+    browser.thread.join();
+    try testing.expectEqualStrings("/devtools/browser/0f1e2d3c", browser.path_buf[0..browser.path_len]);
+    // Telemetry's memory_backend.py sends exactly this (no session id: the
+    // browser session).
+    try testing.expectEqualStrings("{\"id\":1,\"method\":\"Memory.simulatePressureNotification\",\"params\":{\"level\":\"critical\"}}", browser.got_buf[0..browser.got_len]);
+}
+
+test "the critical memory-pressure notice over CDP: a browser that refuses it fails the call" {
+    const io = testing.io;
+    const address: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.loopback(0) };
+    // A console from before Memory.simulatePressureNotification: crdtp's -32601.
+    var browser: FakeBrowser = .{ .listener = try address.listen(io, .{ .reuse_address = true }), .answer = "{\"error\":{\"code\":-32601,\"message\":\"'Memory.simulatePressureNotification' wasn't found\"}}" };
+    defer browser.listener.deinit(io);
+    browser.thread = try std.Thread.spawn(.{}, FakeBrowser.serve, .{&browser});
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const path = try browserPath(arena.allocator(), io, browser.port());
+    var ws: WebSocket = undefined;
+    try ws.connect(io, browser.port(), path);
+    var session: Session = .{ .ws = &ws, .gpa = testing.allocator };
+    try testing.expectError(error.CdpCommandFailed, simulatePressure(&session, "critical"));
+    ws.close();
+    browser.thread.join();
 }
