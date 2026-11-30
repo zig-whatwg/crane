@@ -3462,6 +3462,25 @@ test "verify coverage: a changed tools/**/*.zig or tests/wpt_runner/*.zig with t
     try testing.expect(reportHas(&r, "NOTE verify needs", "tools/perf_bench/w.zig"));
 }
 
+test "verify coverage: the launcher's own files are exempt, and the report says why ([ruling gatefix2-3])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const lane = "tools/test_launcher/verify.zig\x00tools/x.zig\x00";
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, lane);
+    try g.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ sha_b, lane);
+    try g.put(ar, "show " ++ sha_b ++ ":tools/test_launcher/verify.zig", "test \"v\" {}\n");
+    try g.put(ar, "show " ++ sha_b ++ ":tools/x.zig", "test \"x\" {}\n");
+    const ev = try evidenceFor(ar, sha_b, &.{.{ .path = "rulings.txt", .text = rulings_text }});
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r, "NOTE verify needs", "tools/x.zig"));
+    try testing.expect(!reportHas(&r, "NOTE verify needs", "tools/test_launcher/verify.zig"));
+    try testing.expect(reportHas(&r, "NOTE verify: tools/test_launcher/verify.zig is exempt", "the launcher cannot verify itself"));
+    try testing.expect(reportHas(&r, "NOTE verify: tools/test_launcher/verify.zig is exempt", "zig build test"));
+}
+
 test "the check: a test file main merged after the gates is main's change, not the lane's: the native gates stand" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
