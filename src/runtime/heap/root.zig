@@ -825,20 +825,15 @@ pub const AgentCache = struct {
     part_size: [2]usize = .{ 0, 0 },
     poison: bool = false,
     record_sites: bool = false,
-    /// Owner-thread shadow of `held`: mutated without atomic RMW and mirrored
-    /// to `held` via plain monotonic stores for `Engine.stats()` (M4).
-    held_local: [2]usize = .{ 0, 0 },
-    /// Blocks the stacks (and window-thread cached-class quarantine, M8-1)
-    /// hold now (objects, bytes): out of their spans and counted live in
-    /// their buckets, but no one's - the stats subtract them.
-    held: [2]std.atomic.Value(usize) = .{ .init(0), .init(0) },
-    held_bytes_local: [2]usize = .{ 0, 0 },
-    held_bytes: [2]std.atomic.Value(usize) = .{ .init(0), .init(0) },
     /// Owner-thread cached partition frontiers (objects, bytes): avoids an
     /// `.acquire` load of `p.frontier` on 99.999% of `cacheFree` calls (M4).
     seen_frontier: [2]usize = .{ 0, 0 },
-    /// Per-class stack counts (48 bytes total, 1 cache line) and power-of-2
-    /// stride offset arrays (32 bytes per class, zero multiply to index: M4).
+    /// Per-class stack counts and their offsets. A count is written only by
+    /// the cache's own thread (or with no agent left), each write one
+    /// relaxed atomic store - a plain store on arm64 and x86-64 - so the
+    /// stats read it from any thread (lane hardfix3 D6: the blocks a cache
+    /// holds are summed from these when asked, `heldBlocks`, instead of four
+    /// counter updates on every allocation and free).
     counts: [2][cache_class_count]u8 = @splat(@splat(0)),
     slots: [2][cache_class_count][cache_depth]u32 = undefined,
     next: ?*AgentCache = null,
@@ -847,6 +842,41 @@ pub const AgentCache = struct {
     /// path elsewhere.
     pub fn allocator(self: *AgentCache) std.mem.Allocator {
         return general.agentAllocator(self);
+    }
+
+    inline fn setCount(self: *AgentCache, pi: usize, class: usize, count: usize) void {
+        @atomicStore(u8, &self.counts[pi][class], @intCast(count), .monotonic);
+    }
+
+    /// The blocks its stacks hold for partition `pi` (0 objects, 1 bytes):
+    /// out of their spans, counted live in their buckets, and no one's.
+    fn stackedBlocks(self: *AgentCache, pi: usize) usize {
+        var n: usize = 0;
+        for (0..cache_class_count) |class| n += @atomicLoad(u8, &self.counts[pi][class], .monotonic);
+        return n;
+    }
+
+    /// Their bytes.
+    fn stackedBytes(self: *AgentCache, pi: usize) usize {
+        var n: usize = 0;
+        for (0..cache_class_count) |class| n += @as(usize, @atomicLoad(u8, &self.counts[pi][class], .monotonic)) * general_slot_div[class].block_bytes;
+        return n;
+    }
+
+    /// The blocks this cache holds for partition `pi` now: its stacks, and -
+    /// the window agent's, objects - the quarantine's entries it owns (M8-1:
+    /// held in the quarantine, still counted live in their bucket). On the
+    /// window agent's thread, or with no task running.
+    pub fn heldBlocks(self: *AgentCache, pi: usize) usize {
+        var n = self.stackedBlocks(pi);
+        const e = self.engine;
+        if (pi == 0 and e.quarantine.window_cache.load(.monotonic) == self) {
+            const entries = e.quarantineEntries();
+            for (entries[0..e.quarantine.count]) |raw| {
+                if (raw & quarantine_tag_mask != 0) n += 1;
+            }
+        }
+        return n;
     }
 
     /// Comptime-routed aligned slice allocation through this agent's cache:
@@ -1977,7 +2007,7 @@ pub const Engine = struct {
             const owner = cache.owner.load(.monotonic);
             if (owner != 0 and owner != window_thread) {
                 summary.non_window += 1;
-                summary.non_window_held += cache.held[0].load(.monotonic) + cache.held[1].load(.monotonic);
+                summary.non_window_held += cache.stackedBlocks(0) + cache.stackedBlocks(1);
             }
         }
         return summary;
@@ -2044,11 +2074,7 @@ pub const Engine = struct {
             const b = &self.objects_buckets[generalBucket(.objects, class, 0)];
             b.live -= 1;
             e.quarantined += 1;
-            cache.held_local[0] -|= 1;
-            cache.held_bytes_local[0] -|= general_slot_div[class].block_bytes;
         }
-        cache.held[0].store(cache.held_local[0], .monotonic);
-        cache.held_bytes[0].store(cache.held_bytes_local[0], .monotonic);
         if (self.quarantine.next_slot < self.quarantine.count) {
             self.quarantine.next_entry = entries[self.quarantine.next_slot];
         }
@@ -2112,20 +2138,12 @@ pub const Engine = struct {
             const p = self.partition(pid);
             std.Io.Threaded.mutexLockUncancelable(&p.mutex);
             defer std.Io.Threaded.mutexUnlock(&p.mutex);
-            var flushed_n: usize = 0;
-            var flushed_b: usize = 0;
             for (0..cache_class_count) |class| {
                 const count = cache.counts[pi][class];
                 if (count == 0) continue;
                 self.giveBack(p, generalBucket(pid, class, 0), cache.slots[pi][class][0..count], empty_since);
-                cache.counts[pi][class] = 0;
-                flushed_n += count;
-                flushed_b += @as(usize, count) * general_slot_div[class].block_bytes;
+                cache.setCount(pi, class, 0);
             }
-            cache.held_local[pi] -|= flushed_n;
-            cache.held[pi].store(cache.held_local[pi], .monotonic);
-            cache.held_bytes_local[pi] -|= flushed_b;
-            cache.held_bytes[pi].store(cache.held_bytes_local[pi], .monotonic);
         }
     }
 
@@ -2166,13 +2184,9 @@ pub const Engine = struct {
             count = cache.counts[pi][class];
         }
         count -= 1;
-        cache.counts[pi][class] = count;
+        cache.setCount(pi, class, count);
         const offset = @as(usize, cache.slots[pi][class][count]) * 16;
         const div = general_slot_div[class];
-        cache.held_local[pi] -= 1;
-        cache.held[pi].store(cache.held_local[pi], .monotonic);
-        cache.held_bytes_local[pi] -|= div.block_bytes;
-        cache.held_bytes[pi].store(cache.held_bytes_local[pi], .monotonic);
         const index = offset / span_bytes;
         const within = offset & (span_bytes - 1);
         const slot = ((within >> 4) * div.magic) >> 20;
@@ -2277,10 +2291,6 @@ pub const Engine = struct {
             const window_cache = self.quarantine.window_cache.load(.monotonic);
             if (window_cache == null or window_cache == cache) {
                 if (window_cache == null) self.quarantine.window_cache.store(cache, .monotonic);
-                cache.held_local[0] += 1;
-                cache.held[0].store(cache.held_local[0], .monotonic);
-                cache.held_bytes_local[0] += div.block_bytes;
-                cache.held_bytes[0].store(cache.held_bytes_local[0], .monotonic);
                 self.hold(address | (class + 1), div.block_bytes, false);
                 self.noteFree(expected, address);
                 return;
@@ -2312,11 +2322,7 @@ pub const Engine = struct {
             count = cache.counts[pi][class];
         }
         cache.slots[pi][class][count] = @intCast(offset / 16);
-        cache.counts[pi][class] = count + 1;
-        cache.held_local[pi] += 1;
-        cache.held[pi].store(cache.held_local[pi], .monotonic);
-        cache.held_bytes_local[pi] += div.block_bytes;
-        cache.held_bytes[pi].store(cache.held_bytes_local[pi], .monotonic);
+        cache.setCount(pi, class, @as(usize, count) + 1);
         self.noteFree(expected, address);
     }
 
@@ -2335,11 +2341,7 @@ pub const Engine = struct {
             self.giveBack(p, want, arr[0..half], null);
         }
         std.mem.copyForwards(u32, arr[0 .. limit - half], arr[half..limit]);
-        cache.counts[pi][class] = @intCast(limit - half);
-        cache.held_local[pi] -|= half;
-        cache.held[pi].store(cache.held_local[pi], .monotonic);
-        cache.held_bytes_local[pi] -|= half * general_slot_div[class].block_bytes;
-        cache.held_bytes[pi].store(cache.held_bytes_local[pi], .monotonic);
+        cache.setCount(pi, class, limit - half);
     }
 
     /// Fill `cache`'s stack for `class` of `pid` with up to `want` blocks (a
@@ -2369,11 +2371,7 @@ pub const Engine = struct {
         }
         // Lowest address on top: the stack pops from the end.
         for (0..n) |i| arr[i] = got[n - 1 - i];
-        cache.counts[pi][class] = @intCast(n);
-        cache.held_local[pi] += n;
-        cache.held[pi].store(cache.held_local[pi], .monotonic);
-        cache.held_bytes_local[pi] += n * bb;
-        cache.held_bytes[pi].store(cache.held_bytes_local[pi], .monotonic);
+        cache.setCount(pi, class, n);
         cache.seen_frontier[pi] = p.frontier;
     }
 
@@ -3678,7 +3676,7 @@ pub const Engine = struct {
             count = cache.counts[0][class];
         }
         cache.slots[0][class][count] = @intCast(offset / 16);
-        cache.counts[0][class] = count + 1;
+        cache.setCount(0, class, @as(usize, count) + 1);
         return div.block_bytes;
     }
 
@@ -3908,18 +3906,24 @@ pub const Engine = struct {
         s.general_objects.live_bytes += s.objects.huge_bytes;
         s.bytes.live_blocks += s.bytes.huge_blocks;
         s.bytes.live_bytes += s.bytes.huge_bytes;
-        // What the agents' caches (and window-thread cached-class quarantine)
-        // hold is counted live in its bucket and is no one's (the objects lock,
-        // held, guards the cache list).
+        // What the agents' caches hold is counted live in its bucket and is
+        // no one's (the objects lock, held, guards the cache list): their
+        // stacks, summed from their counts (D6), and the window cache's
+        // quarantined entries, tagged below.
         var at = self.caches;
         while (at) |cache| : (at = cache.next) {
-            s.general_objects.live_blocks -|= cache.held[0].load(.monotonic);
-            s.general_objects.live_bytes -|= cache.held_bytes[0].load(.monotonic);
-            s.bytes.live_blocks -|= cache.held[1].load(.monotonic);
-            s.bytes.live_bytes -|= cache.held_bytes[1].load(.monotonic);
+            s.general_objects.live_blocks -|= cache.stackedBlocks(0);
+            s.general_objects.live_bytes -|= cache.stackedBytes(0);
+            s.bytes.live_blocks -|= cache.stackedBlocks(1);
+            s.bytes.live_bytes -|= cache.stackedBytes(1);
         }
         const entries = self.quarantineEntries();
         for (entries[0..self.quarantine.count]) |raw| {
+            const tag = raw & quarantine_tag_mask;
+            if (tag != 0) {
+                s.general_objects.live_blocks -|= 1;
+                s.general_objects.live_bytes -|= general_slot_div[tag - 1].block_bytes;
+            }
             const address = raw & ~quarantine_tag_mask;
             const offset = address - self.heap.window_base;
             const pid = self.partitionOfOffset(offset).?;
