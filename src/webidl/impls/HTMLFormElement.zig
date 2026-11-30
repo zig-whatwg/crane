@@ -1623,15 +1623,18 @@ fn submit(form: *runtime.Instance, submitter: *runtime.Instance, options: Submit
         // freed here as well, a failed step freed it twice.
         const form_data = try entryListFormData(form, entries.items);
         const form_data_generation = runtime.SlabAllocator.generationOf(form_data);
+        // A multipart body with file-backed Files is not read here: the
+        // navigation's fetch reads it when it sends it, and a file that
+        // cannot be read then is that fetch's network error - the
+        // navigation goes on to Crane's error document (ruling blobsrc2-7:
+        // spec + Chrome, which fails the navigation with ERR_FILE_NOT_FOUND
+        // - services/network/url_loader.cc URLLoader::OpenFilesForUpload,
+        // chromium 1fa7bf144c; lane blobsrc2's probe, chat.local 2026-11-29
+        // 2:33 PM UTC, Chrome 157). Firefox's empty body and WebKit's
+        // truncated upload are not followed. Before, a file that could not be
+        // read made the submission do nothing.
         var post = entityBody(allocator, enctype, form_data, entries.items, encoding) catch |err| {
             form_data.releaseIfUnwrapped(form_data_generation);
-            if (err == error.NotFoundError or err == error.NotReadableError) {
-                // Reading a file-backed entry during multipart encoding failed:
-                // abort the submission cleanly as a network error rather than
-                // submitting truncated/empty data or throwing into submit().
-                allocator.free(target);
-                return;
-            }
             return err;
         };
         errdefer post.deinit(allocator);
@@ -1680,10 +1683,14 @@ fn elementTarget(allocator: std.mem.Allocator, form: *runtime.Instance, override
 const PostResource = struct {
     body: []u8,
     content_type: []u8,
+    /// A multipart body with file-backed Files: the body as a composite
+    /// file.BlobData (`body` empty), a reference of our own.
+    lazy: ?*@import("file").BlobData = null,
 
     fn deinit(self: *PostResource, allocator: std.mem.Allocator) void {
         allocator.free(self.body);
         allocator.free(self.content_type);
+        if (self.lazy) |data| data.deinit();
     }
 };
 
@@ -1717,14 +1724,16 @@ fn multipartBody(allocator: std.mem.Allocator, form_data: *runtime.Instance, enc
     };
     defer extracted.deinit();
     const body_object = extracted.body orelse return error.TypeError;
-    const body = if (body_object.lazy) |lazy|
-        try lazy.read(allocator)
+    // A body with file-backed Files stays one: the navigation reads it.
+    const lazy: ?*@import("file").BlobData = if (body_object.lazy) |source|
+        (fetch_body.lazyBlobData(source) orelse return error.TypeError)
     else
-        try allocator.dupe(u8, body_object.getBytes());
+        null;
+    const body = try allocator.dupe(u8, if (lazy == null) body_object.getBytes() else "");
     errdefer allocator.free(body);
     const content_type = extracted.content_type orelse return error.TypeError;
     extracted.content_type = null;
-    return .{ .body = body, .content_type = content_type };
+    return .{ .body = body, .content_type = content_type, .lazy = if (lazy) |data| data.retain() else null };
 }
 
 /// A FormData over the entry list - a new one in the form's realm, with the
@@ -2000,7 +2009,7 @@ fn navigateSteps(data: ?*anyopaque) void {
         // requestSubmit(), or the form itself, kept by the task.
         .source_element = task.submitter.get(),
         .user_involvement = task.user_involvement,
-        .post_resource = if (task.post) |post| .{ .body = post.body, .content_type = post.content_type } else null,
+        .post_resource = if (task.post) |post| .{ .body = post.body, .content_type = post.content_type, .lazy = post.lazy } else null,
         .form_data = task.form_data,
         // "Navigate" with cspNavigationType "form-submission".
         .csp_navigation_type = .form_submission,

@@ -21,6 +21,7 @@ const encoding = @import("encoding");
 const webidl = @import("webidl");
 
 // The byte stream "get stream" returns.
+const dom = @import("dom");
 const js = @import("dom").streams_js;
 const srd = @import("dom").streams_readable;
 
@@ -179,6 +180,7 @@ pub fn serializationSteps(value: *runtime.Instance, serialized: *runtime.Seriali
 /// the bytes into a fresh in-memory `BlobData` of `value`'s realm.
 pub fn deserializationSteps(serialized: *runtime.DeserializationRecord, value: *runtime.Instance, target_realm: runtime.Context) !void {
     _ = target_realm;
+    if (serialized.version == .legacy) return deserializeLegacy(serialized, value);
     const format = try serialized.readUint32();
     switch (format) {
         serialized_format_inline => {
@@ -196,6 +198,53 @@ pub fn deserializationSteps(serialized: *runtime.DeserializationRecord, value: *
         },
         else => return error.DataCloneError,
     }
+}
+
+/// The layouts a record of `RecordVersion.legacy` (record format 1, every
+/// build before 2026-11-29) may hold for a Blob, or for the Blob part of a
+/// File (lane blobsrc2, ruling blobsrc2-4):
+/// - `before_blobsrc1`: type, bytes - and a File's name, lastModified;
+/// - `blobsrc1` (2026-11-26 on, lane blobsrc1, which changed them under the
+///   same record format): a format word (always inline in a stored record),
+///   type, bytes - and a File's name, lastModified, webkitRelativePath.
+/// Strings and byte sequences are a u64 length and their bytes, so the two
+/// differ in their first eight bytes unless the type is empty; the layout is
+/// the one that reads the record's fields EXACTLY to their end, the older
+/// first.
+const LegacyLayout = enum { before_blobsrc1, blobsrc1 };
+
+fn legacyLayout(fields: []const u8, is_file: bool) ?LegacyLayout {
+    inline for (.{ LegacyLayout.before_blobsrc1, LegacyLayout.blobsrc1 }) |layout| {
+        if (readsExactly(fields, layout, is_file)) return layout;
+    }
+    return null;
+}
+
+fn readsExactly(fields: []const u8, layout: LegacyLayout, is_file: bool) bool {
+    var record: runtime.DeserializationRecord = .{ .bytes = fields };
+    if (layout == .blobsrc1) {
+        const format = record.readUint32() catch return false;
+        if (format != serialized_format_inline) return false;
+    }
+    _ = record.readString() catch return false;
+    _ = record.readBytes() catch return false;
+    if (is_file) {
+        _ = record.readString() catch return false;
+        _ = record.readInt64() catch return false;
+        if (layout == .blobsrc1) _ = record.readString() catch return false;
+    }
+    return record.position == fields.len;
+}
+
+/// Blob's deserialization steps for a legacy record: its type and bytes,
+/// in whichever of the layouts it holds. File's steps read the rest.
+fn deserializeLegacy(serialized: *runtime.DeserializationRecord, value: *runtime.Instance) !void {
+    const is_file = std.mem.eql(u8, value.vtable.name, "File");
+    const layout = legacyLayout(serialized.remaining(), is_file) orelse return error.DataCloneError;
+    if (layout == .blobsrc1) _ = try serialized.readUint32();
+    const mime_type = try serialized.readString();
+    const bytes = try serialized.readBytes();
+    try setBytesExactType(value, bytes, mime_type);
 }
 
 /// Deinitialize instance - clean up owned resources only
@@ -439,6 +488,36 @@ fn readAllBytes(instance: *runtime.Instance, as: ReadAs) anyerror!runtime.JSValu
         .blob_data = internal.blob_data.retain(),
         .as = as,
     };
+    // A Blob with file parts is read a chunk per task (get stream step 3,
+    // dom.blob_bytes.ChunkedRead): the loop runs its other tasks between
+    // two chunks, where reading the whole file in one task held it for the
+    // length of the file (lane blobsrc2, finding 3b). In-memory bytes are
+    // all there: one task, as before.
+    if (!task.blob_data.isMemoryOnly()) chunked: {
+        const mode = dom.blob_bytes.readModeFor(.blob_read);
+        // Read with its snapshot, the blob's bytes are its size: they go
+        // straight into a buffer of that size (ChunkedRead.startInto), as
+        // FileReader's do - no chunk copied, no buffer grown. A buffer that
+        // cannot be had is the whole read's: one task, as before.
+        if (mode == .snapshot) {
+            const size = std.math.cast(usize, task.blob_data.size()) orelse break :chunked;
+            const into = task.allocator.alloc(u8, size) catch break :chunked;
+            if (dom.blob_bytes.ChunkedRead.startInto(instance.ctx, task.blob_data, dom.blob_bytes.read_all_chunk, task.chunkedClient(), into) catch null) |read| {
+                task.chunked = read;
+                task.into = into;
+                task.reading_into = true;
+                read.next();
+                return promise.take();
+            }
+            task.allocator.free(into);
+            break :chunked;
+        }
+        if (dom.blob_bytes.ChunkedRead.start(instance.ctx, task.blob_data, dom.blob_bytes.read_all_chunk, mode, task.chunkedClient()) catch null) |read| {
+            task.chunked = read;
+            read.next();
+            return promise.take();
+        }
+    }
     task.enqueue();
     return promise.take();
 }
@@ -456,6 +535,65 @@ const ReadTask = struct {
     capability: engine.PromiseCapability,
     blob_data: *file.BlobData,
     as: ReadAs,
+    /// A Blob with file parts: its chunked read, and the bytes read so far
+    /// ("read all bytes" - Streams "read-loop" appends each chunk). Owned.
+    chunked: ?*dom.blob_bytes.ChunkedRead = null,
+    bytes: std.ArrayListUnmanaged(u8) = .empty,
+    /// A read with the snapshot: the buffer of the blob's size its chunks
+    /// are read straight into (ChunkedRead.startInto), and how much of it
+    /// they filled. Owned.
+    into: []u8 = &.{},
+    reading_into: bool = false,
+    got: usize = 0,
+
+    fn chunkedClient(self: *ReadTask) dom.blob_bytes.ChunkedRead.Client {
+        return .{ .context = self, .chunk = onChunk, .end = onEnd, .failed = onFailed, .dropped = onDropped };
+    }
+
+    /// Streams "read-loop": a chunk's bytes appended, then the next read.
+    fn onChunk(context: *anyopaque, chunk: []const u8) void {
+        const self: *ReadTask = @ptrCast(@alignCast(context));
+        // Read with the snapshot, the chunk is in its place in `into`.
+        if (self.reading_into) {
+            self.got += chunk.len;
+        } else self.bytes.appendSlice(self.allocator, chunk) catch return onFailed(context, error.OutOfMemory);
+        self.chunked.?.next();
+    }
+
+    /// The stream closed: read all bytes' success steps, then each
+    /// method's transform (step 4), in the blob's relevant realm.
+    fn onEnd(context: *anyopaque) void {
+        const self: *ReadTask = @ptrCast(@alignCast(context));
+        defer self.finishChunked();
+        if (self.reading_into) {
+            // Every byte of the snapshot, or it is not the file it was.
+            if (self.got != self.into.len) return self.rejectWith(error.NotReadableError);
+            return self.settle(self.into);
+        }
+        self.settle(self.bytes.items);
+    }
+
+    /// The stream errored: the promise is rejected with the error's
+    /// DOMException (File API 7.1).
+    fn onFailed(context: *anyopaque, err: file.FileReadError) void {
+        const self: *ReadTask = @ptrCast(@alignCast(context));
+        defer self.finishChunked();
+        self.rejectWith(err);
+    }
+
+    /// The blob's realm's tasks no longer run: the read ends unheard.
+    fn onDropped(context: *anyopaque) void {
+        const self: *ReadTask = @ptrCast(@alignCast(context));
+        self.finishChunked();
+    }
+
+    fn finishChunked(self: *ReadTask) void {
+        if (self.chunked) |read| {
+            self.chunked = null;
+            read.cancel();
+        }
+        self.finish();
+    }
 
     fn enqueue(self: *ReadTask) void {
         // A realm with no event loop (an engine-less test's) reads now.
@@ -501,16 +639,16 @@ const ReadTask = struct {
     fn steps(data: ?*anyopaque) void {
         const self: *ReadTask = @ptrCast(@alignCast(data.?));
         const realm = self.blob_realm;
-        var materialized = self.blob_data.readBytes(realm.allocator) catch |err| {
-            // A read error: the promise is rejected with the error's
-            // DOMException (FileAPI "read operation" failure reasons).
-            const dom_err = engine.createDOMException(realm, readErrorName(err), readErrorMessage(err)) catch return;
-            defer dom_err.release();
-            engine.rejectPromise(&self.capability, dom_err.value) catch {};
-            return;
-        };
+        // A read error: the promise is rejected with the error's
+        // DOMException (FileAPI "read operation" failure reasons).
+        var materialized = self.blob_data.readBytes(realm.allocator) catch |err| return self.rejectWith(err);
         defer materialized.deinit();
-        const value = transform(realm, self.as, materialized.slice) catch {
+        self.settle(materialized.slice);
+    }
+
+    /// Each method's step 4 on `bytes`, and the promise resolved with it.
+    fn settle(self: *ReadTask, bytes: []const u8) void {
+        const value = transform(self.blob_realm, self.as, bytes) catch {
             engine.rejectPromise(&self.capability, runtime.JSValue.fromStringRef("The blob could not be read.")) catch {};
             return;
         };
@@ -518,8 +656,16 @@ const ReadTask = struct {
         engine.resolvePromise(&self.capability, value.value) catch {};
     }
 
+    fn rejectWith(self: *ReadTask, err: file.FileReadError) void {
+        const dom_err = engine.createDOMException(self.blob_realm, readErrorName(err), readErrorMessage(err)) catch return;
+        defer dom_err.release();
+        engine.rejectPromise(&self.capability, dom_err.value) catch {};
+    }
+
     fn finish(self: *ReadTask) void {
         engine.releasePromiseCapability(&self.capability);
+        self.bytes.deinit(self.allocator);
+        if (self.into.len > 0) self.allocator.free(self.into);
         self.blob_data.deinit();
         self.allocator.destroy(self);
     }
@@ -674,13 +820,19 @@ const BlobStream = struct {
         }
 
         // File-backed Blob: read one chunk lazily (and probe 0-byte files).
+        // A chunk that cannot be read errors the stream with "a failure
+        // reason" (get stream step 3.1.2.1) - a TypeError, as Chrome 157
+        // ("network error") and Firefox 159 ("Error in input stream") error
+        // it, where Safari 27.2 errors it with the NotFoundError /
+        // NotReadableError DOMException (lane blobsrc2's probe, chat.local
+        // 2026-11-29 2:33 PM UTC; the user's ruling blobsrc2-10). text(),
+        // bytes() and arrayBuffer() keep the DOMException (ReadTask): the
+        // Chrome + Safari majority.
         const chunk = blob_data.readRange(self.allocator, self.position, chunk_size) catch |err| {
             self.done = true;
             engine.forgetTracedChild(controller, js.slot.source);
             if (err == error.OutOfMemory) return error.OutOfMemory;
-            const dom_err = engine.createDOMException(realm.ctx, readErrorName(err), readErrorMessage(err)) catch return error.V8Failure;
-            defer dom_err.release();
-            const reason = realm.fromRuntime(dom_err.value) catch return error.V8Failure;
+            const reason = realm.typeError(readErrorMessage(err)) catch return error.V8Failure;
             defer js.dispose(reason);
             srd.byteControllerError(realm, controller, reason);
             return realm.promiseResolvedWithUndefined();

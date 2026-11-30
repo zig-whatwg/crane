@@ -851,6 +851,20 @@ pub fn httpNetworkOrCacheFetchStart(
         return .{ .response = failed };
     }
 
+    // A body made from a file-backed Blob or FormData whose bytes were never
+    // read: the network takes a body as bytes, and this one's are not here
+    // (fetch(), XMLHttpRequest, keepalive and form submission read such a
+    // body before the fetch starts - lane blobsrc2, finding 3c). Sent as it
+    // is it would go out empty under its file's Content-Length; it is a
+    // network error instead, as a body that cannot be read is (Fetch
+    // "transmit request body": the body's stream errors).
+    if (request.body) |body| if (body == .body and body.body.lazy != null) {
+        const failed = try internal_response.networkError(allocator);
+        if (transaction) |*t| t.deinit();
+        for (added.items) |header| allocator.free(header.value);
+        return .{ .response = failed };
+    };
+
     // HTTP-network fetch, step 1: Build NetworkRequest from InternalRequest
     var network_request = buildNetworkRequest(allocator, request, added.items) catch {
         return HttpFetchError.OutOfMemory;
@@ -1122,7 +1136,23 @@ fn proxyAuthenticationRequired(allocator: Allocator, params: *FetchParams, respo
 fn reextractBody(request: *InternalRequest) HttpFetchError!void {
     const body = request.body orelse return;
     if (body != .body) return;
-    const replacement = try @import("../internal/body.zig").Body.fromBytes(request.allocator, body.body.getBytes());
+    const Body = @import("../internal/body.zig").Body;
+    // A file-backed Blob's (or a FormData with file-backed Files') body has
+    // no bytes here: its source is the Blob, and extracting it again makes a
+    // body that reads the same file (Fetch "extract a body": a Blob's stream
+    // is its get stream) - the same lazy source, retained, never its empty
+    // `data` (lane blobsrc2, finding 3c).
+    if (body.body.lazy) |lazy| {
+        const retained = lazy.retain();
+        const replacement = Body.fromLazy(request.allocator, body.body.source, retained, body.body.length) catch |err| {
+            retained.release();
+            return err;
+        };
+        body.body.deinit();
+        request.body = .{ .body = replacement };
+        return;
+    }
+    const replacement = try Body.fromBytes(request.allocator, body.body.getBytes());
     replacement.source = .{ .bytes = replacement.data.items };
     body.body.deinit();
     request.body = .{ .body = replacement };
@@ -3096,4 +3126,72 @@ test "HTTP-network fetch: the connection timing info and the request and respons
     const again = timing.final_connection_timing_info.?;
     try std.testing.expectEqual(@as(f64, 200), again.domain_lookup_end_time);
     try std.testing.expectEqual(@as(f64, 200), again.connection_end_time);
+}
+
+/// A file-backed body's lazy source, for the tests below: it counts its
+/// references and answers its bytes.
+const TestLazyFile = struct {
+    refs: u32 = 1,
+    const Body = @import("../internal/body.zig").Body;
+    const ops: Body.LazySource.Ops = .{ .retain = &retain, .release = &release, .read = &read };
+
+    fn retain(ctx: *anyopaque) void {
+        const self: *TestLazyFile = @ptrCast(@alignCast(ctx));
+        self.refs += 1;
+    }
+    fn release(ctx: *anyopaque) void {
+        const self: *TestLazyFile = @ptrCast(@alignCast(ctx));
+        self.refs -= 1;
+    }
+    fn read(_: *anyopaque, allocator: Allocator) Body.LazySource.ReadError![]u8 {
+        return allocator.dupe(u8, "file-bytes");
+    }
+    fn source(self: *TestLazyFile) Body.LazySource {
+        return .{ .ctx = self, .ops = &ops };
+    }
+};
+
+test "HTTP-network-or-cache fetch step 15.2.2: re-extracting a file-backed body keeps its lazy source, not its empty bytes" {
+    const allocator = std.testing.allocator;
+    const Body = @import("../internal/body.zig").Body;
+    var file: TestLazyFile = .{};
+    const request = try InternalRequest.init(allocator, "https://a.test/upload");
+    defer request.deinit();
+    request.body = .{ .body = try Body.fromLazy(allocator, .{ .blob = &file }, file.source(), 10) };
+
+    try reextractBody(request);
+    const body = request.body.?.body;
+    try std.testing.expect(body.lazy != null);
+    try std.testing.expectEqual(@as(?u64, 10), body.length);
+    try std.testing.expect(body.source == .blob);
+    // The old body's reference went with it; the new one holds its own.
+    try std.testing.expectEqual(@as(u32, 1), file.refs);
+    const bytes = try body.lazy.?.read(allocator);
+    defer allocator.free(bytes);
+    try std.testing.expectEqualStrings("file-bytes", bytes);
+}
+
+test "HTTP-network fetch: a body whose file was never read is a network error, never an empty upload" {
+    const allocator = std.testing.allocator;
+    const Body = @import("../internal/body.zig").Body;
+    var file: TestLazyFile = .{};
+    const request = try InternalRequest.init(allocator, "https://a.test/upload");
+    defer request.deinit();
+    try request.setOrigin("https://a.test");
+    try request.setMethod("POST");
+    request.body = .{ .body = try Body.fromLazy(allocator, .{ .blob = &file }, file.source(), 10) };
+
+    const controller = try @import("../internal/fetch_controller.zig").FetchController.init(allocator);
+    defer controller.deinit();
+    var timing = @import("../internal/fetch_timing.zig").FetchTimingInfo.init(allocator);
+    defer timing.deinit();
+    const params = try FetchParams.init(allocator, request, controller, &timing);
+    defer params.deinit();
+    switch (try httpNetworkOrCacheFetchStart(allocator, params, .{})) {
+        .response => |response| {
+            defer response.deinit();
+            try std.testing.expect(isNetworkError(response));
+        },
+        else => return error.TestExpectedNetworkError,
+    }
 }
