@@ -1230,3 +1230,61 @@ test "a page the back/forward cache keeps with an XMLHttpRequest in flight has n
         }
     }.run);
 }
+
+test "a page the back/forward cache keeps with an image load in flight lets the image go when the cache evicts it" {
+    // [ruling icon2-10] for every fetch owner, not only icons: a page that
+    // history.back() leaves with an <img>'s "update the image data" in flight
+    // is kept with it - a traversal aborts nothing, and images have no store
+    // step. The update holds its element (HTMLImageElement's load_ref) until
+    // it ends. When the cache evicts the page, "destroy a document" step 2
+    // aborts it, which ends the update and lets the element go. Without that
+    // step the hold outlived the page's realm - the fetch's `gone` frees its
+    // record, not the hold - and the agent's end found the element's tree
+    // alive (refcount_teardown.agentEnded logs it: an error, which fails this
+    // test), as frames' documents did at a Browser's end before lane wr7
+    // (tests/html/wr7_browser_end_destroys_documents_test.zig).
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{ .path = "/host.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>host</p>" },
+                .{ .path = "/a.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>a</p>" },
+                .{ .path = "/img.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>img</p>" },
+                // Answered only as the server stops, after the Browser ended:
+                // the image's fetch is in flight for the whole test.
+                .{ .path = "/held.png", .content_type = "image/png", .body = png_bytes, .hold = true },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+            var url_buf: [128]u8 = undefined;
+
+            const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+            defer browser.deinit();
+            try browser.navigate(try server.url(&url_buf, "/host.html"), .window);
+            const page = browser.current_context orelse return error.NoPage;
+            try waitForJsTrue(browser, page, "document.readyState === 'complete'");
+
+            // A noopener popup at /a.html, navigated to /img.html (A is kept),
+            // whose image update starts after its load and stays in flight.
+            try page.runScript("window.open('/a.html', '_blank', 'noopener');");
+            const popup = try waitForPopupTrue(browser, "location.pathname === '/a.html' && document.readyState === 'complete'");
+            testing.allocator.free(try evaluateIn(activeRealmOf(popup).?, "location.href = '/img.html'; 'navigating'"));
+            _ = try waitForPopupTrue(browser, "location.pathname === '/img.html' && document.readyState === 'complete'");
+            const realm_img = activeRealmOf(popup).?;
+            testing.allocator.free(try evaluateIn(realm_img, "document.body.append(Object.assign(document.createElement('img'), { src: '/held.png' })); 'inserted'"));
+            try waitForServerPath(browser, server, "/held.png");
+
+            // Back to A: the image's page is kept with its update in flight.
+            testing.allocator.free(try evaluateIn(realm_img, "history.back(); 'traversing'"));
+            _ = try waitForPopupTrue(browser, "location.pathname === '/a.html'");
+            const cache = browser.scope.existing(browser_mod.back_forward_cache.BackForwardCache) orelse return error.NoBackForwardCache;
+            try testing.expectEqual(@as(usize, 1), cache.count());
+
+            // Evicted: the page is destroyed and its update aborted, so the
+            // element is let go before the page's realm ends. The Browser's
+            // end (the defer above) then finds nothing of it alive.
+            browser_mod.back_forward_cache.evictAllIn(browser.scope);
+            try pumpAfterDone(browser);
+            try testing.expectEqual(@as(usize, 0), cache.count());
+        }
+    }.run);
+}
