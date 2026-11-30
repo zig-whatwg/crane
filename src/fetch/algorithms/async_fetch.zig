@@ -620,10 +620,13 @@ pub const AsyncFetch = struct {
     fn startTransfer(self: *AsyncFetch, request: *const network.NetworkRequest) NetworkError!void {
         self.job.observeRequestSent();
         self.awaiting_head = true;
+        // A new transfer: an earlier one's end (a redirect's) is not this
+        // response's.
+        self.job.network_end_ms = null;
         self.transfer = self.fetches.scheduler.startStreaming(
             self.allocator,
             request,
-            .{ .context = self, .head = networkHead, .data = networkData, .end = networkEnd, .encoded = networkEncoded },
+            .{ .context = self, .head = networkHead, .data = networkData, .end = networkEnd, .encoded = networkEncoded, .ended_at = networkEndedAt },
         ) catch |err| {
             self.awaiting_head = false;
             return err;
@@ -949,6 +952,13 @@ pub const AsyncFetch = struct {
     fn networkEncoded(context: ?*anyopaque, total: u64) void {
         const self: *AsyncFetch = @ptrCast(@alignCast(context.?));
         self.encoded_bytes = total;
+    }
+
+    /// The network thread read the transfer's end at `at_ns`: the fetch's
+    /// end time (FetchJob.network_end_ms).
+    fn networkEndedAt(context: ?*anyopaque, at_ns: u64) void {
+        const self: *AsyncFetch = @ptrCast(@alignCast(context.?));
+        self.job.network_end_ms = @as(f64, @floatFromInt(at_ns)) / std.time.ns_per_ms;
     }
 
     fn networkEnd(context: ?*anyopaque, result: NetworkError!void) void {

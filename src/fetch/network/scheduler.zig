@@ -130,6 +130,11 @@ pub const StreamClient = struct {
     /// `data` and once more before `end` - the last bytes, a gzip trailer
     /// say, may decode to nothing.
     encoded: ?*const fn (context: ?*anyopaque, total: u64) void = null,
+    /// When the network thread saw the transfer end (the monotonic clock,
+    /// ns): called just before `end`. Fetch's end time is this read's -
+    /// every browser stamps responseEnd where its network reads the body's
+    /// end, not where the page's thread gets to it (lane netthread1).
+    ended_at: ?*const fn (context: ?*anyopaque, at_ns: u64) void = null,
 };
 
 pub const NetworkScheduler = struct {
@@ -440,6 +445,7 @@ pub const NetworkScheduler = struct {
                     unlock(&ex.mutex);
                     self.finalize(job);
                     if (client.encoded) |report| report(client.context, encoded);
+                    if (client.ended_at) |report| report(client.context, end.at_ns);
                     client.end(client.context, end.result.stream);
                     return true;
                 }
