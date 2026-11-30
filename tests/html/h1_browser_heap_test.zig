@@ -7,7 +7,9 @@
 //!
 //! No test here starts the engine: a Browser heap needs none, and the
 //! RLIMIT_AS test needs a process that does not hold V8's terabyte of
-//! reservations.
+//! reservations. The process start still makes V8's platform and its worker
+//! threads (the Crane test runner's startEngineOnce), so the RLIMIT_AS test
+//! lowers the limit only in a forked child of its own (queue 91).
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -49,6 +51,22 @@ fn faultsReading(address: usize) !bool {
         fault_exit => true,
         else => error.ChildFailed,
     };
+}
+
+/// Linux: the process's thread count (/proc/self/status "Threads:"), or
+/// null when it cannot be read.
+fn threadCount() ?usize {
+    if (comptime builtin.os.tag != .linux) return null;
+    var buf: [4096]u8 = undefined;
+    const fd = std.c.open("/proc/self/status", .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
+    if (fd < 0) return null;
+    defer _ = std.c.close(fd);
+    const n = std.c.read(fd, &buf, buf.len);
+    if (n <= 0) return null;
+    const text = buf[0..@intCast(n)];
+    const at = std.mem.indexOf(u8, text, "Threads:") orelse return null;
+    var fields = std.mem.tokenizeAny(u8, text[at + "Threads:".len ..], " \t\n");
+    return std.fmt.parseInt(usize, fields.next() orelse return null, 10) catch null;
 }
 
 fn darwinTag(address: usize) !u32 {
@@ -209,41 +227,111 @@ test "Linux RLIMIT_AS: at 96 GiB a heap still reserves; at a few GiB a smaller c
     // A process holding an engine's or a sanitizer's terabytes cannot be
     // limited below them (the many-Browsers variant's busy Browser, TSan).
     if (in_use > 16 * GiB) return error.SkipZigTest;
-    var old: std.c.rlimit = undefined;
-    try testing.expectEqual(@as(c_int, 0), std.c.getrlimit(.AS, &old));
-    defer _ = std.c.setrlimit(.AS, &old);
-    var limit = old;
+    // RLIMIT_AS is the PROCESS's, and this test is not alone in its process:
+    // the process start made V8's platform and its worker threads (Crane test
+    // runner startEngineOnce -> libplatform's DefaultPlatform, whose
+    // constructor starts the workers): 17 threads here on server1, 1 with
+    // CRANE_TEST_ENGINE_EARLY=0. Any of them that maps memory while the limit
+    // is lowered meets it, and V8's absl allocator aborts the process on that
+    // ENOMEM ("[low_level_alloc.cc : 605] RAW: mmap error: 12": smallrt1's
+    // loaded Linux gate, lane flakes4 queue 91; absl's LowLevelAlloc makes a
+    // thread's identity the first time it waits on an absl mutex, and V8's
+    // base::Mutex is absl's). So the limited steps run in a forked child,
+    // which has this thread only: the limit is that process's alone,
+    // and this one's is never lowered (tests/AGENTS.md: a test may assume
+    // only what the process start makes, and leaves the process as it found
+    // it). The child gives its verdict through its exit status - the number
+    // of the step that failed - and _exits, running no deinit and no leak
+    // check of a process that is a copy of this one.
+    var before: std.c.rlimit = undefined;
+    try testing.expectEqual(@as(c_int, 0), std.c.getrlimit(.AS, &before));
+    const pid = std.c.fork();
+    if (pid < 0) return error.ForkFailed;
+    if (pid == 0) std.c._exit(@backingInt(limitedSteps(in_use)));
+    var status: c_int = 0;
+    if (std.c.waitpid(pid, &status, 0) != pid) return error.WaitFailed;
+    const s: u32 = @bitCast(status);
+    if (std.c.W.IFSIGNALED(s)) {
+        std.debug.print("the limited child died of signal {t}\n", .{std.c.W.TERMSIG(s)});
+        return error.ChildDidNotExit;
+    }
+    if (!std.c.W.IFEXITED(s)) return error.ChildDidNotExit;
+    const step: LimitedStep = @fromBackingInt(@intCast(std.c.W.EXITSTATUS(s)));
+    if (step != .passed) {
+        std.debug.print("the limited child failed at: {s}\n", .{@tagName(step)});
+        return error.LimitedStepFailed;
+    }
+    // This process's limit was never touched.
+    var after: std.c.rlimit = undefined;
+    try testing.expectEqual(@as(c_int, 0), std.c.getrlimit(.AS, &after));
+    try testing.expectEqual(before.cur, after.cur);
+}
+
+/// The RLIMIT_AS test's steps, in the forked child: each failure is the exit
+/// status the parent names.
+const LimitedStep = enum(u8) {
+    passed = 0,
+    getrlimit = 1,
+    setrlimit_96_gib = 2,
+    reserve_at_96_gib = 3,
+    rung_at_96_gib = 4,
+    setrlimit_smaller_cage = 5,
+    reserve_smaller_cage = 6,
+    rung_not_smaller_cage = 7,
+    smaller_cage_too_low = 8,
+    setrlimit_tight = 9,
+    reserve_tight_succeeded = 10,
+    reserve_tight_wrong_error = 11,
+    heap_left_after_failure = 12,
+    child_not_alone = 13,
+    _,
+};
+
+/// In the forked child only: the limit's three steps. The child's allocator
+/// is the page allocator - nothing here is freed or checked for leaks: the
+/// child _exits with the result.
+fn limitedSteps(in_use: usize) LimitedStep {
+    const allocator = std.heap.page_allocator;
+    // The child is the test's thread alone: no other thread here can meet
+    // the limit (the parent had the V8 platform's workers: 17 threads on
+    // server1, 1 with CRANE_TEST_ENGINE_EARLY=0 - lane flakes4's diagnostic).
+    if (threadCount() != 1) return .child_not_alone;
+    var limit: std.c.rlimit = undefined;
+    if (std.c.getrlimit(.AS, &limit) != 0) return .getrlimit;
 
     limit.cur = 96 * GiB;
-    try testing.expectEqual(@as(c_int, 0), std.c.setrlimit(.AS, &limit));
+    if (std.c.setrlimit(.AS, &limit) != 0) return .setrlimit_96_gib;
     {
-        var scope = BrowserScope.init(testing.allocator);
+        var scope = BrowserScope.init(allocator);
         defer scope.deinit();
-        try scope.reserveHeap(platform, null);
+        scope.reserveHeap(platform, null) catch return .reserve_at_96_gib;
         const rung = scope.heap.?.rung;
-        try testing.expect(rung == .full or rung == .cage_alone);
+        if (!(rung == .full or rung == .cage_alone)) return .rung_at_96_gib;
     }
     Heap.releaseKeptReservations();
 
     const l = Heap.layout;
     // Room for the half-size cage and its metadata, not for the whole cage.
     limit.cur = @intCast(in_use + @as(usize, @intCast(l.cage_alone_end - l.cage.bytes / 2)) + 256 * MiB);
-    try testing.expectEqual(@as(c_int, 0), std.c.setrlimit(.AS, &limit));
+    if (std.c.setrlimit(.AS, &limit) != 0) return .setrlimit_smaller_cage;
     {
-        var scope = BrowserScope.init(testing.allocator);
+        var scope = BrowserScope.init(allocator);
         defer scope.deinit();
-        try scope.reserveHeap(platform, null);
-        try testing.expectEqual(Heap.Rung.smaller_cage, scope.heap.?.rung);
-        try testing.expect(scope.heap.?.cage_lo >= l.cage.bytes / 2);
+        scope.reserveHeap(platform, null) catch return .reserve_smaller_cage;
+        if (scope.heap.?.rung != .smaller_cage) return .rung_not_smaller_cage;
+        if (scope.heap.?.cage_lo < l.cage.bytes / 2) return .smaller_cage_too_low;
     }
     Heap.releaseKeptReservations();
 
     limit.cur = in_use + 64 * MiB;
-    try testing.expectEqual(@as(c_int, 0), std.c.setrlimit(.AS, &limit));
+    if (std.c.setrlimit(.AS, &limit) != 0) return .setrlimit_tight;
     {
-        var scope = BrowserScope.init(testing.allocator);
+        var scope = BrowserScope.init(allocator);
         defer scope.deinit();
-        try testing.expectError(error.OutOfMemory, scope.reserveHeap(platform, null));
-        try testing.expect(scope.heap == null);
+        if (scope.reserveHeap(platform, null)) |_| {
+            return .reserve_tight_succeeded;
+        } else |err| if (err != error.OutOfMemory) return .reserve_tight_wrong_error;
+        if (scope.heap != null) return .heap_left_after_failure;
     }
+    return .passed;
 }
