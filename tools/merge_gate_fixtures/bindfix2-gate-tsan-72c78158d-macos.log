@@ -1,0 +1,40 @@
+crane-remote: no room for bindfix2-t yet - chat.local: closed for a timed window (owner wq-drain); chat2.local: 2/2 slots busy, 0 waiting there; server1: 4/4 slots busy, 0 waiting there;; queued
+crane-remote: no room for bindfix2-t yet - chat.local: closed for a timed window (owner wq-drain); chat2.local: 2/2 slots busy, 0 waiting there; server1: 3/4 slots busy, 0 waiting there;; queued
+crane-remote: no room for bindfix2-t yet - chat.local: closed for a timed window (owner wq-drain); chat2.local: 2/2 slots busy, 0 waiting there; server1: closed for a timed window (owner wq-drain);; queued
+crane-remote: bindfix2-t placed on chat2.local (build slot 1; waited 611s)
+crane-remote: job pid 95405 on chat2.local; its output: /Users/bcardarella/crane-work/bindfix2-t/tmp/crane-remote-95370.log (printed when it ends)
+crane-remote: tree 72c78158d2ba5a93054ea40b9ea0b755496c9846 clean
+crane-remote: host chat2.local os macos mirror bindfix2-t job 20261129T161455-97142-30516 at 11:25 AM ET 2026-11-29
+crane-remote: script: 6 lines
+crane-remote> FILES=tests/codegen/bind1_callback_returns_test.zig,tests/html/bindfix2_animation_frame_this_test.zig,tests/html/bindfix2_observer_delivery_oom_test.zig,tests/html/bindfix2_resize_observer_alive_test.zig,tests/v8/bindfix2_typed_sequence_wrap_failure_test.zig
+crane-remote> # bindfix2 POST-A/B: verify under ThreadSanitizer for the changed test files.
+crane-remote> echo "gate-tsan: $(uname -s) $(uname -m), $(TZ=America/New_York date '+%-I:%M %p ET')"
+crane-remote> echo "=== verify tsan $(TZ=America/New_York date '+%-I:%M %p ET')"
+crane-remote> zig build test-verify -j2 -Dverify-files="$FILES" -Dsanitize-thread --summary line
+crane-remote> echo "=== verify tsan RC=$? $(TZ=America/New_York date '+%-I:%M %p ET')"
+crane-remote: command: FILES=tests/codegen/bind1_callback_returns_test.zig,tests/html/bindfix2_animation_frame_this_test.zig,tests/html/bindfix2_observer_delivery_oom_test.zig,tests/html/bindfix2_resize_observer_alive_test.zig,tests/v8/bindfix2_typed_sequence_wrap_failure_test.zig # bindfix2 POST-A/B: verify under ThreadSanitizer for the changed test files. echo "gate-tsan: $(uname -s) $(uname -m), $(TZ=America/New_York date '+%-I:%M %p ET')" echo "=== verify tsan $(TZ=America/New_York date '+%-I:%M %p ET')" zig build test-verify -j2 -Dverify-files="$FILES" -Dsanitize-thread --summary line echo "=== verify tsan RC=$? $(TZ=America/New_York date '+%-I:%M %p ET')"
+gate-tsan: Darwin arm64, 11:25 AM ET
+=== verify tsan 11:25 AM ET
+test_launcher: tests-codegen [ThreadSanitizer]: verify 4 tests from 1 files: 1 times in one process, 0 times each alone
+VERIFY PASS bind1_callback_returns_test.test.the list is exactly the generated callbacks whose return type is neither undefined nor any: batched 1/1 in one process, alone 0/0
+VERIFY PASS bind1_callback_returns_test.test.the callback returns an impl still converts only shrink: batched 1/1 in one process, alone 0/0
+VERIFY PASS bind1_callback_returns_test.test.the callback-interface list is exactly every callback interface operation with a typed return: batched 1/1 in one process, alone 0/0
+VERIFY PASS bind1_callback_returns_test.test.prose dictionary conversions list names generated dictionaries and only shrinks: batched 1/1 in one process, alone 0/0
+test_launcher: tests-codegen: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes
+  results: tmp/test-launch/tests-codegen.verify.tsan.jsonl
+test_launcher: tests-html [ThreadSanitizer]: SKIPPED, not run under ThreadSanitizer: detplat1_virtual_time_test.test.virtual clock: a timer-heavy page runs far faster than real time (measured): the subject is real time: it measures how much faster than real time a virtual clock runs a timer-heavy page, and ThreadSanitizer's slowdown is that measurement
+test_launcher: tests-html [ThreadSanitizer]: SKIPPED, not run under ThreadSanitizer: rep2_worker_async_start_test.test.a worker starts while its owner's script still runs: its script is fetched in parallel: the subject is real time: a worker must fetch and start its script inside its owner's 600 ms busy loop, at least 100 ms before it returns, and ThreadSanitizer's slowdown of a worker isolate's start is that measurement
+test_launcher: tests-html [ThreadSanitizer]: verify 4 tests from 3 files: 1 times in one process, 0 times each alone
+VERIFY PASS bindfix2_animation_frame_this_test.test.an animation frame callback's this is undefined: a strict one sees undefined, a sloppy one the global: batched 1/1 in one process, alone 0/0
+VERIFY PASS bindfix2_observer_delivery_oom_test.test.bindfix2 ResizeObserver: an out-of-memory delivery frees each entry once and drops none: batched 1/1 in one process, alone 0/0
+VERIFY PASS bindfix2_observer_delivery_oom_test.test.bindfix2 IntersectionObserver: an out-of-memory delivery frees each entry once and drops none: batched 1/1 in one process, alone 0/0
+VERIFY PASS bindfix2_resize_observer_alive_test.test.a ResizeObserver no script references stays alive while it observes a target, and goes after disconnect: batched 1/1 in one process, alone 0/0
+test_launcher: tests-html: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes
+  results: tmp/test-launch/tests-html.verify.tsan.jsonl
+test_launcher: tests-v8 [ThreadSanitizer]: verify 1 tests from 1 files: 1 times in one process, 0 times each alone
+VERIFY PASS bindfix2_typed_sequence_wrap_failure_test.test.a sequence argument whose second platform object cannot be wrapped fails the call, which never runs: batched 1/1 in one process, alone 0/0
+test_launcher: tests-v8: verify: 1 of 1 tests PASS, 0 FAIL; 1 processes
+  results: tmp/test-launch/tests-v8.verify.tsan.jsonl
+Build Summary: 98/98 steps succeeded
+=== verify tsan RC=0 11:33 AM ET
+crane-remote: exit 0 at 11:33 AM ET 2026-11-29

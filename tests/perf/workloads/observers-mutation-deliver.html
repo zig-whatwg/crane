@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Observers</title>
+<!-- Observer callbacks: each constructor converts its callback (a callback function
+     type) and keeps it; MutationObserver delivers through a microtask. Resize and
+     intersection observations are delivered by the rendering steps, so those rows time
+     what script does every time: construct, observe, disconnect. -->
+<!-- One workload per page (lane gatefix2, 2026-11-30): the four rows shared one page until
+     then, and each row's memory read one of two or three levels by how the row before it
+     ended - V8 holds a finished marking for its task when its average time-to-task, which
+     the previous row's end sets, is short, and the dead observers allocated meanwhile
+     survive the cycle. A page of its own starts every row in a fresh process, with that
+     average unset: one level (docs/performance.md, "One timed row per page where rows steer
+     one another"). -->
+<script src="../harness.js"></script>
+<body>
+<script>
+perf.add('observers.mutation-deliver', {
+  ops: 20000,
+  setup() { this.el = document.body.appendChild(document.createElement('div')); },
+  run(n) {
+    // One delivery per op: each callback makes the next mutation, delivered at
+    // the next microtask checkpoint.
+    return new Promise((resolve) => {
+      const el = this.el;
+      let left = n;
+      const observer = new MutationObserver((records) => {
+        left -= 1;
+        if (left === 0) { observer.disconnect(); resolve(); } else el.setAttribute('data-n', String(left + records.length));
+      });
+      observer.observe(el, { attributes: true });
+      el.setAttribute('data-n', '0');
+    });
+  },
+  teardown() { this.el.remove(); },
+});
+</script>

@@ -29,7 +29,11 @@
 //! or ownership violation, a handle gate that did not check every OK file -
 //! and any
 //! difference between the runs that the known list does not name, or a known
-//! difference that no longer occurs (remove it: the list only goes down).
+//! difference that no longer occurs (remove it: the list only goes down) - an
+//! intermittent one (`|`-separated statuses) once it has been clean in 20
+//! runs in a row, this one and the earlier reports `--history` gives (lane
+//! gatefix2, [ruling gatefix2-4]): each report records every intermittent
+//! line as seen or clean for the next.
 //!
 //! std-only (with the std-only `host` module), so `zig build test` runs its
 //! tests.
@@ -384,7 +388,78 @@ pub const Verdict = struct {
     new: []const Difference,
     stale: []const Known,
     known: usize,
+    /// Each intermittent known line and whether this run showed it
+    /// (`check`): printed for the next runs' `--history`.
+    intermittent: []const Intermittent = &.{},
+    /// Intermittent known lines clean in this run and in the runs before it
+    /// that `--history` gave, `--stale-after` of them in all
+    /// (`staleByHistory`): stale like any other.
+    stale_intermittent: []const StaleIntermittent = &.{},
 };
+
+/// An intermittent known line in one run: seen (the builds differed as it
+/// says) or clean (they agreed).
+pub const Intermittent = struct { known: Known, seen: bool };
+
+/// An intermittent known line no run of the history showed: `runs`, this
+/// one included.
+pub const StaleIntermittent = struct { known: Known, runs: usize };
+
+/// An earlier run's report, as `--history` reads it: its `intermittent:`
+/// lines, keyed by `<test>\t<subtest>` (unescaped), true when seen.
+pub const History = struct {
+    lines: std.StringHashMapUnmanaged(bool) = .empty,
+};
+
+/// The default of `--stale-after`: the runs in a row an intermittent line
+/// must be clean in to be stale (main, [ruling gatefix2-4]: 20 generations,
+/// about a week; a false STALE comes back as a NEW difference).
+pub const default_stale_after: usize = 20;
+
+/// A report's `intermittent: seen|clean <test>\t<subtest>` lines (the
+/// fields escaped as the known list escapes them). Every other line is not
+/// this record's, and is skipped.
+pub fn parseHistory(arena: Allocator, text: []const u8) !History {
+    var h: History = .{};
+    const prefix = "intermittent: ";
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, "\r");
+        if (!std.mem.startsWith(u8, line, prefix)) continue;
+        const rest = line[prefix.len..];
+        const sp = std.mem.indexOfScalar(u8, rest, ' ') orelse continue;
+        const seen = if (std.mem.eql(u8, rest[0..sp], "seen")) true else if (std.mem.eql(u8, rest[0..sp], "clean")) false else continue;
+        const fields = rest[sp + 1 ..];
+        const tab = std.mem.indexOfScalar(u8, fields, '\t') orelse continue;
+        const key = try std.fmt.allocPrint(arena, "{s}\t{s}", .{ try unescape(arena, fields[0..tab]), try unescape(arena, fields[tab + 1 ..]) });
+        try h.lines.put(arena, key, seen);
+    }
+    return h;
+}
+
+/// The measured exit of an intermittent known line (lane gatefix2,
+/// [ruling gatefix2-4]): one this run did not show is STALE when the
+/// newest `stale_after - 1` reports of `histories` (oldest first) each
+/// record it clean too. A report that shows it, or does not record it (from
+/// before the line or before the record existed), ends the run of clean
+/// ones; with fewer reports than that, nothing is stale.
+pub fn staleByHistory(arena: Allocator, verdict: *Verdict, histories: []const History, stale_after: usize) !void {
+    var out: std.ArrayList(StaleIntermittent) = .empty;
+    for (verdict.intermittent) |it| {
+        if (it.seen) continue;
+        const key = try std.fmt.allocPrint(arena, "{s}\t{s}", .{ it.known.test_id, it.known.subtest });
+        var runs: usize = 1;
+        var i = histories.len;
+        while (i > 0 and runs < stale_after) {
+            i -= 1;
+            const seen = histories[i].lines.get(key) orelse break;
+            if (seen) break;
+            runs += 1;
+        }
+        if (runs >= stale_after) try out.append(arena, .{ .known = it.known, .runs = runs });
+    }
+    verdict.stale_intermittent = try out.toOwnedSlice(arena);
+}
 
 pub fn check(arena: Allocator, differences: []const Difference, known: []const Known) !Verdict {
     var new: std.ArrayList(Difference) = .empty;
@@ -401,8 +476,13 @@ pub fn check(arena: Allocator, differences: []const Difference, known: []const K
         } else try new.append(arena, d);
     }
     var stale: std.ArrayList(Known) = .empty;
-    for (known, seen) |k, s| if (!s and !k.intermittent()) try stale.append(arena, k);
-    return .{ .new = try new.toOwnedSlice(arena), .stale = try stale.toOwnedSlice(arena), .known = matched };
+    var intermittent: std.ArrayList(Intermittent) = .empty;
+    for (known, seen) |k, s| {
+        if (k.intermittent()) {
+            try intermittent.append(arena, .{ .known = k, .seen = s });
+        } else if (!s) try stale.append(arena, k);
+    }
+    return .{ .new = try new.toOwnedSlice(arena), .stale = try stale.toOwnedSlice(arena), .known = matched, .intermittent = try intermittent.toOwnedSlice(arena) };
 }
 
 /// A subtest the run that timed its FILE out left unfinished - TIMEOUT or
@@ -711,7 +791,7 @@ pub const Report = struct {
     bug_finding_rungs: ?HeapRungs = null,
 
     pub fn passed(self: Report) bool {
-        return self.gatePassed() and self.verdict.new.len == 0 and self.verdict.stale.len == 0 and self.wrong_build == 0;
+        return self.gatePassed() and self.verdict.new.len == 0 and self.verdict.stale.len == 0 and self.verdict.stale_intermittent.len == 0 and self.wrong_build == 0;
     }
 
     pub fn gatePassed(self: Report) bool {
@@ -818,7 +898,7 @@ pub const Report = struct {
         } else try w.print(", unexpected rungs {d} (no log given: leaks, bad frees, panics, poison reads and handle leaks not read)\n", .{self.unexpectedRungs()});
         try self.writeHeapRungs(w);
         for (self.crashes) |path| try w.print("  CRASH {s}\n", .{path});
-        try w.print("differences: {d} ({d} known, {d} NEW, {d} STALE)\n", .{ self.differences.len, self.verdict.known, self.verdict.new.len, self.verdict.stale.len });
+        try w.print("differences: {d} ({d} known, {d} NEW, {d} STALE)\n", .{ self.differences.len, self.verdict.known, self.verdict.new.len, self.verdict.stale.len + self.verdict.stale_intermittent.len });
         if (self.verdict.new.len > 0) {
             try w.writeAll("NEW differences - each is a bug to investigate; a line for tools/wpt_build_differences.txt once it has an owner and evidence:\n");
             for (self.verdict.new) |d| {
@@ -828,7 +908,7 @@ pub const Report = struct {
                 try w.print("\t{s}\t{s}\t<owner>\t<evidence>\n", .{ d.production, d.bug_finding });
             }
         }
-        if (self.verdict.stale.len > 0) {
+        if (self.verdict.stale.len + self.verdict.stale_intermittent.len > 0) {
             try w.writeAll("STALE known differences - no longer seen; remove them (the list only goes down):\n");
             for (self.verdict.stale) |k| {
                 try w.writeAll("  ");
@@ -837,6 +917,23 @@ pub const Report = struct {
                 try writeEscaped(w, k.subtest);
                 try w.print("\t{s}\t{s}\t{s}\n", .{ k.production, k.bug_finding, k.owner });
             }
+            // An intermittent line, by measurement: clean in this run and
+            // the ones --history gave before it.
+            for (self.verdict.stale_intermittent) |x| {
+                try w.writeAll("  ");
+                try writeEscaped(w, x.known.test_id);
+                try w.writeByte('\t');
+                try writeEscaped(w, x.known.subtest);
+                try w.print("\t{s}\t{s}\t{s}\tclean in the last {d} runs\n", .{ x.known.production, x.known.bug_finding, x.known.owner, x.runs });
+            }
+        }
+        // Each intermittent line's outcome here, for the next runs' --history.
+        for (self.verdict.intermittent) |it| {
+            try w.print("intermittent: {s} ", .{if (it.seen) "seen" else "clean"});
+            try writeEscaped(w, it.known.test_id);
+            try w.writeByte('\t');
+            try writeEscaped(w, it.known.subtest);
+            try w.writeByte('\n');
         }
         try w.print("build compare: {s}\n", .{if (self.passed()) "PASS" else "FAIL"});
     }
@@ -870,6 +967,12 @@ const usage =
     \\  --log:   the bug-finding run's log (a sweep's sweep.log), read for
     \\           leaks, bad frees, panics, poison reads and the V8 handle
     \\           gate's leaks and summaries; repeatable
+    \\  --history: an earlier run's report (a generation's compare.txt), oldest
+    \\           first; repeatable. An intermittent known line clean in this
+    \\           run and in the newest reports before it, --stale-after in all
+    \\           (default 20), is STALE
+    \\  --stale-after: the runs in a row (2 or more) a clean intermittent
+    \\           line takes to be STALE
     \\Exit status: 0 when the bug-finding gate passes and every difference is
     \\known and every known one seen; 1 otherwise; 2 on a usage error.
     \\
@@ -892,6 +995,8 @@ pub fn main(init: std.process.Init) !u8 {
     var unsettled_path: []const u8 = default_unsettled_path;
     var handle_baseline_path: []const u8 = handle_gate.default_baseline_path;
     var logs: std.ArrayList([]const u8) = .empty;
+    var history_paths: std.ArrayList([]const u8) = .empty;
+    var stale_after: usize = default_stale_after;
     for (args[1..]) |arg| {
         if (valueOf(arg, "--production")) |v| {
             production_dir = v;
@@ -905,6 +1010,14 @@ pub fn main(init: std.process.Init) !u8 {
             handle_baseline_path = v;
         } else if (valueOf(arg, "--log")) |v| {
             try logs.append(arena, v);
+        } else if (valueOf(arg, "--history")) |v| {
+            try history_paths.append(arena, v);
+        } else if (valueOf(arg, "--stale-after")) |v| {
+            stale_after = std.fmt.parseInt(usize, v, 10) catch 0;
+            if (stale_after < 2) {
+                try out.print("wpt_build_compare: --stale-after={s}: a count of runs, 2 or more\n{s}", .{ v, usage });
+                return 2;
+            }
         } else {
             try out.print("wpt_build_compare: unknown argument {s}\n{s}", .{ arg, usage });
             return 2;
@@ -968,7 +1081,16 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     const handle = if (findings != null) try handleCoverageListed(arena, log_texts.items, &bug_finding, &allowed_unsettled, &baseline) else null;
-    const report = try reportOf(arena, &production, &bug_finding, known, findings, handle, handle_baseline_path);
+    var histories: std.ArrayList(History) = .empty;
+    for (history_paths.items) |path| {
+        const text = readFile(arena, path) catch |err| {
+            try out.print("wpt_build_compare: cannot read the history report {s}: {t}\n", .{ path, err });
+            return 2;
+        };
+        try histories.append(arena, try parseHistory(arena, text));
+    }
+    var report = try reportOf(arena, &production, &bug_finding, known, findings, handle, handle_baseline_path);
+    try staleByHistory(arena, &report.verdict, histories.items, stale_after);
     try report.write(out);
     return if (report.passed()) 0 else 1;
 }
@@ -1185,6 +1307,84 @@ test "a timing-bound difference lists the statuses each run takes, and is neithe
     try testing.expectEqual(@as(usize, 1), (try check(a, &crashed, known)).new.len);
     // "PASS|PASS" names one status: no difference.
     try testing.expectError(error.InvalidKnown, parseKnown(a, "/a\tx\tPASS|PASS\tPASS\to\te\n", &diag));
+}
+
+test "each intermittent known line's outcome is printed: seen or clean, for the next runs' --history" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: KnownDiagnostic = .{};
+    const known = try parseKnown(a, "/sw/a.html\tx\tPASS|FAIL\tPASS|FAIL\ttiming-bound\te\n" ++
+        "/sw/b.html\ty\\tz\tPASS|FAIL\tPASS\ttiming-bound\te\n" ++
+        "dom/c.html\t*\tOK\tCRASH\to\te\n", &diag);
+    const diffs = [_]Difference{
+        .{ .test_id = "/sw/a.html", .subtest = "x", .production = "FAIL", .bug_finding = "PASS" },
+        .{ .test_id = "dom/c.html", .subtest = file_status, .production = "OK", .bug_finding = "CRASH" },
+    };
+    const v = try check(a, &diffs, known);
+    try testing.expectEqual(@as(usize, 2), v.intermittent.len);
+    try testing.expect(v.intermittent[0].seen);
+    try testing.expect(!v.intermittent[1].seen);
+    var buf: [4096]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    const report: Report = .{ .production_files = 3, .bug_finding_files = 3, .differences = &diffs, .verdict = v, .crashes = &.{}, .ownership_violations = 0, .log = null, .wrong_build = 0 };
+    try report.write(&w);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "intermittent: seen /sw/a.html\tx\n") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "intermittent: clean /sw/b.html\ty\\tz\n") != null);
+    // What the next run reads back.
+    const h = try parseHistory(a, w.buffered());
+    try testing.expectEqual(true, h.lines.get("/sw/a.html\tx").?);
+    try testing.expectEqual(false, h.lines.get("/sw/b.html\ty\tz").?);
+}
+
+test "an intermittent line clean in this run and in the 19 runs before it is STALE; seen once, or missing from a report, it is not ([ruling gatefix2-4])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: KnownDiagnostic = .{};
+    const known = try parseKnown(a, "/sw/a.html\tx\tPASS|FAIL\tPASS|FAIL\ttiming-bound\te\n" ++
+        "/sw/b.html\ty\tPASS|FAIL\tPASS|FAIL\ttiming-bound\te\n", &diag);
+    const diffs = [_]Difference{.{ .test_id = "/sw/a.html", .subtest = "x", .production = "FAIL", .bug_finding = "PASS" }};
+    const clean_report = "differences: 1 (1 known, 0 NEW, 0 STALE)\nintermittent: clean /sw/a.html\tx\nintermittent: clean /sw/b.html\ty\n";
+    const seen_b = "intermittent: clean /sw/a.html\tx\nintermittent: seen /sw/b.html\ty\n";
+    const without_b = "intermittent: clean /sw/a.html\tx\n";
+    var histories: [19]History = undefined;
+    for (&histories) |*h| h.* = try parseHistory(a, clean_report);
+    // 19 earlier runs clean, this one too: 20 - b is stale; a was seen now.
+    var v = try check(a, &diffs, known);
+    try staleByHistory(a, &v, &histories, default_stale_after);
+    try testing.expectEqual(@as(usize, 1), v.stale_intermittent.len);
+    try testing.expectEqualStrings("/sw/b.html", v.stale_intermittent[0].known.test_id);
+    try testing.expectEqual(@as(usize, 20), v.stale_intermittent[0].runs);
+    // 18 earlier runs: 19 in all, not yet.
+    var short = try check(a, &diffs, known);
+    try staleByHistory(a, &short, histories[1..], default_stale_after);
+    try testing.expectEqual(@as(usize, 0), short.stale_intermittent.len);
+    // Seen in one of them, however old: not stale.
+    var once = histories;
+    once[0] = try parseHistory(a, seen_b);
+    var v_once = try check(a, &diffs, known);
+    try staleByHistory(a, &v_once, &once, default_stale_after);
+    try testing.expectEqual(@as(usize, 0), v_once.stale_intermittent.len);
+    // A report that does not record it (from before the line, or before the
+    // record existed) ends the run of clean ones.
+    var gap = histories;
+    gap[3] = try parseHistory(a, without_b);
+    var v_gap = try check(a, &diffs, known);
+    try staleByHistory(a, &v_gap, &gap, default_stale_after);
+    try testing.expectEqual(@as(usize, 0), v_gap.stale_intermittent.len);
+    // Stale fails the report, and says how long it was clean.
+    var buf: [4096]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    const report: Report = .{ .production_files = 2, .bug_finding_files = 2, .differences = &diffs, .verdict = v, .crashes = &.{}, .ownership_violations = 0, .log = null, .wrong_build = 0 };
+    try testing.expect(!report.passed());
+    try report.write(&w);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "differences: 1 (1 known, 0 NEW, 1 STALE)") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "/sw/b.html\ty\tPASS|FAIL\tPASS|FAIL\ttiming-bound\tclean in the last 20 runs") != null);
+    // No history: an intermittent line is never stale (as before).
+    var none = try check(a, &.{}, known);
+    try staleByHistory(a, &none, &.{}, default_stale_after);
+    try testing.expectEqual(@as(usize, 0), none.stale_intermittent.len);
 }
 
 test "a file's timeout line also covers the subtests a run left unfinished when that run timed the file out" {

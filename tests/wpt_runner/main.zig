@@ -2826,149 +2826,6 @@ fn superviseRepeat(
     return 0;
 }
 
-// The tests below never run: main.zig is only ever built as an executable, so
-// Zig neither compiles nor executes its test blocks. The argument-parsing,
-// discovery and filtering tests that used to sit here now live in options.zig
-// and discovery.zig, which `zig build test` does run. What remains covers the
-// V8-dependent execution path and is kept until it can be given a home that
-// runs too.
-test "multi-context: TestResult can hold context information" {
-    const allocator = std.testing.allocator;
-
-    // Test that TestResult can be initialized with context
-    var result = try test_harness.TestResult.initWithContext(allocator, "test.any.js", "worker");
-    defer result.deinit(allocator);
-
-    try std.testing.expectEqualStrings("worker", result.context.?);
-    try std.testing.expectEqualStrings("test.any.js", result.test_path);
-}
-
-test "multi-context: TestResult display name includes context" {
-    const allocator = std.testing.allocator;
-
-    // Test with context
-    {
-        var result = try test_harness.TestResult.initWithContext(allocator, "url/test.any.js", "worker");
-        defer result.deinit(allocator);
-
-        const display_name = try result.getDisplayName(allocator);
-        defer allocator.free(display_name);
-
-        try std.testing.expectEqualStrings("url/test.any.js [worker]", display_name);
-    }
-
-    // Test without context (single-context test)
-    {
-        var result = try test_harness.TestResult.init(allocator, "url/test.window.js");
-        defer result.deinit(allocator);
-
-        const display_name = try result.getDisplayName(allocator);
-        defer allocator.free(display_name);
-
-        try std.testing.expectEqualStrings("url/test.window.js", display_name);
-    }
-}
-
-test "multi-context: parsing and context iteration integration" {
-    const allocator = std.testing.allocator;
-
-    // Parse a multi-context test file
-    const content =
-        \\// META: global=window,worker,sharedworker
-        \\test(() => { assert_true(true); });
-    ;
-
-    var parsed = try test_parser.parseTestFile(allocator, "encoding/test.any.js", content);
-    defer parsed.deinit();
-
-    // Simulate the execution loop that would run in each context
-    var results: std.ArrayListUnmanaged(test_harness.TestResult) = .empty;
-    defer {
-        for (results.items) |*r| r.deinit(allocator);
-        results.deinit(allocator);
-    }
-
-    for (parsed.metadata.globals.items) |ctx| {
-        if (ctx.isImplemented()) {
-            // Create a result for this context
-            var result = try test_harness.TestResult.initWithContext(
-                allocator,
-                parsed.path,
-                ctx.toString(),
-            );
-            result.status = .ok;
-            try results.append(allocator, result);
-        }
-    }
-
-    // Should have 1 result (only window is implemented, worker/sharedworker are not)
-    try std.testing.expectEqual(@as(usize, 1), results.items.len);
-
-    // Verify contexts
-    try std.testing.expectEqualStrings("window", results.items[0].context.?);
-}
-
-test "multi-context: GlobalType iteration for test execution" {
-    // Test that we can iterate over parsed globals and filter by implementation status
-    const globals = [_]test_parser.GlobalType{
-        .window,
-        .worker,
-        .sharedworker,
-        .serviceworker,
-        .shadowrealm,
-    };
-
-    var implemented_count: usize = 0;
-    var skipped_count: usize = 0;
-
-    for (globals) |g| {
-        if (g.isImplemented()) {
-            implemented_count += 1;
-        } else {
-            skipped_count += 1;
-        }
-    }
-
-    // only window is implemented (worker disabled due to missing fetch_tests_from_worker)
-    try std.testing.expectEqual(@as(usize, 1), implemented_count);
-    // worker, sharedworker, serviceworker, shadowrealm are not implemented
-    try std.testing.expectEqual(@as(usize, 4), skipped_count);
-}
-
-test "multi-context: result collection per context" {
-    const allocator = std.testing.allocator;
-
-    // Simulate collecting results from multiple context executions
-    var collector = test_harness.ResultCollector.init(allocator);
-    defer collector.deinit();
-
-    // Simulate window context execution
-    try collector.startTest("test.any.js [window]");
-    try collector.addResult(test_harness.SubtestResult{
-        .name = try allocator.dupe(u8, "basic test"),
-        .status = .pass,
-        .duration_ms = 5,
-    });
-    try collector.finishTest(.ok, null, 10);
-
-    // Simulate worker context execution
-    try collector.startTest("test.any.js [worker]");
-    try collector.addResult(test_harness.SubtestResult{
-        .name = try allocator.dupe(u8, "basic test"),
-        .status = .pass,
-        .duration_ms = 8,
-    });
-    try collector.finishTest(.ok, null, 15);
-
-    // Should have 2 test results (one per context)
-    try std.testing.expectEqual(@as(usize, 2), collector.results.items.len);
-
-    // Both should pass
-    const totals = collector.getTotals();
-    try std.testing.expectEqual(@as(usize, 2), totals.passed);
-    try std.testing.expectEqual(@as(usize, 0), totals.failed);
-}
-
 // `calculateTotalTests` used to be covered by a test here that re-implemented
 // its counting inline rather than calling it. Two things were wrong with that:
 // test blocks in main.zig are not part of `harness_sources` and so never run,
@@ -2976,3 +2833,10 @@ test "multi-context: result collection per context" {
 // unimplemented long after it started running. The rule now lives in
 // `TestMetadata.runCount`, in a module the test step actually compiles, and is
 // covered there by the `runCount:` tests.
+// Five `multi-context:` test blocks sat here too, compiled by nothing (lane
+// gatefix2, 2026-11-29, [ruling gatefix2-4]; the user's 11-24 rule for dead
+// tests): two copied test_harness.zig's "TestResult with context" / "without
+// context", one its ResultCollector tests, and two asserted that only the
+// window global is implemented, which test_parser.zig's live
+// `GlobalType.isImplemented` tests contradict. They were deleted: a test of
+// this file's modules goes in the module, which its suite runs.
