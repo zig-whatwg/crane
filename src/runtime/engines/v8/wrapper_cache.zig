@@ -597,9 +597,10 @@ fn engineHoldsWrapper(instance: *runtime.Instance) bool {
     return @import("dom").document_internals.hasDefaultView(instance);
 }
 
-/// A realm's Window: its realm's end frees it (protocol_realms).
+/// A realm's Window: its realm's end frees it (protocol_realms). The realm
+/// answers it, not the type's name (protocol_realms.isRealmWindow).
 fn isRealmWindow(instance: *runtime.Instance) bool {
-    return std.mem.eql(u8, instance.vtable.name, "Window");
+    return @import("protocol_realms.zig").isRealmWindow(instance);
 }
 
 /// True for a node with a parent: its tree holds it - the parent's child list
