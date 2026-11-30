@@ -94,6 +94,9 @@ pub const Options = struct {
     max_timeouts: u32 = 3,
     check_timeout_s: u32 = 60,
     any_host: bool = false,
+    /// `--same-commit`: a base-vs-base pair, the base console against itself
+    /// or another build of its commit (`pairProblem`).
+    same_commit: bool = false,
     dry_run: bool = false,
     /// The host a cost pair is timed on.
     timing_host: []const u8 = "chat",
@@ -225,6 +228,14 @@ pub fn fileContains(gpa: Allocator, io: Io, path: []const u8, needle: []const u8
         kept = @min(needle.len - 1, have);
         std.mem.copyForwards(u8, buf[0..kept], buf[have - kept .. have]);
     }
+}
+
+/// What is wrong with `tip` and `base` as a pair, or null.
+pub fn pairProblem(arena: Allocator, tip: Console, base: Console, same_commit: bool) !?[]const u8 {
+    _ = same_commit;
+    if (std.mem.eql(u8, tip.repl_sha256, base.repl_sha256)) return try std.fmt.allocPrint(arena, "the tip and the base are one binary (sha256 {s}): the pair compares nothing", .{tip.repl_sha256});
+    if (sameCommit(tip.commit, base.commit)) return try std.fmt.allocPrint(arena, "the tip and the base are one commit ({s})", .{tip.commit});
+    return null;
 }
 
 /// A pin of a checked console, as the window writes it.
@@ -480,8 +491,7 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
             .problem => |p| return input(&w, "{s}", .{p}),
         };
         w.say("check: base {s} OK: {s}", .{ base.?.dir, base.?.build_info[0..@min(base.?.build_info.len, 200)] });
-        if (std.mem.eql(u8, tip.repl_sha256, base.?.repl_sha256)) return input(&w, "the tip and the base are one binary (sha256 {s}): the pair compares nothing", .{tip.repl_sha256});
-        if (sameCommit(tip.commit, base.?.commit)) return input(&w, "the tip and the base are one commit ({s})", .{tip.commit});
+        if (try pairProblem(arena, tip, base.?, opts.same_commit)) |p| return input(&w, "{s}", .{p});
         w.say("check: two different repl binaries", .{});
     }
     // The mirror's tree is the tip's: the pages it serves are the tip's.
@@ -725,6 +735,26 @@ test "a console dir: its sums, its modes and its BUILD_INFO are checked, and the
     // Sums that leave out the snapshot.
     try tmp.dir.writeFile(io, .{ .sub_path = "SHA256SUMS", .data = sums.written()[0 .. 2 * (64 + 2) + "repl".len + "repl.modes".len + 2] });
     try testing.expect(std.mem.indexOf(u8, (try checkConsole(a, io, dir, "635d7dfd6")).problem, "does not cover whatwg_snapshot.bin") != null);
+}
+
+test "a pair: two commits and two binaries; --same-commit is a base-vs-base pair, of one commit only (main, 2026-11-29, lane gatefix2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
+    const tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
+    try testing.expect((try pairProblem(a, tip, base, false)) == null);
+    // Without the flag, one binary or one commit compares nothing.
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, base, base, false)).?, "one binary") != null);
+    var rebuilt = base;
+    rebuilt.dir = "/b/main-1-again";
+    rebuilt.repl_sha256 = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, rebuilt, base, false)).?, "one commit") != null);
+    // With it: the base against itself, or another build of its commit.
+    try testing.expect((try pairProblem(a, base, base, true)) == null);
+    try testing.expect((try pairProblem(a, rebuilt, base, true)) == null);
+    // The flag says what the pair is: two commits are no base-vs-base pair.
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, tip, base, true)).?, "--same-commit") != null);
 }
 
 test "a file holds a string across the reader's pieces" {

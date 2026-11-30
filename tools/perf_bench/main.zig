@@ -216,6 +216,7 @@ pub fn main(init: std.process.Init) !void {
             .max_timeouts = args.int(u32, "max-timeouts", 3),
             .check_timeout_s = args.int(u32, "check-timeout-s", runner.check_page.timeout_s),
             .any_host = args.get("any-host") != null,
+            .same_commit = args.get("same-commit") != null,
             .dry_run = args.get("dry-run") != null,
         };
         const s = try loadSuite(arena, io, opts.suite_path, opts.root);
