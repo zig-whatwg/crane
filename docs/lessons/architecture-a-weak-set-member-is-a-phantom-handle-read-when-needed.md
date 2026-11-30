@@ -1,0 +1,10 @@
+# Architecture: A weak set's member is a phantom handle, read when it is needed
+
+**Date**: 2026-11-30
+**Lesson**: A host's weak set (a spec "weak set", a cache that must not keep its entries alive) needs a V8 Global made weak with NO callback (`SetWeak()`, a phantom handle), read for emptiness when the owner next looks. It never needs a weak callback.
+
+**Why**: A weak callback runs inside the collection. Its first pass may call no V8 API ([0xca10](debugging-a-fault-at-0xca10-is-a-handle-v8-zapped-in-this-collection.md)), it must Reset its handle ([Reset](architecture-whoever-ends-a-weak-arm-inherits-v8-s-reset.md)), and every arm is a record to free. A set that only needs to know "is this member gone?" has no work for the collection to start. With no callback, V8 resets the handle itself in the collection that finds the value dead (v8-persistent-handle.h, `SetWeak()`: "the handle will be reset automatically"), and `IsEmpty()` answers the owner's question later. Blink's RejectedPromises uses a callback only to set a `collected_` flag. An empty handle is that flag.
+
+**What Happened**: Lane rejprom1 (rulings rejprom1-1, rejprom1-2) made HTML's outstanding rejected promises weak set weak. engine.WeakHold is a heap cell holding a phantom Global. It is counted on its agent's record, not with the live-handle counters, because a counted Global the collector resets loses the class id its count is read back by (`forgetCountedHandle`). The set sweeps members whose promise reads empty whenever it has doubled. A promise handled later is found by engine.identityHash and confirmed by `weakHoldIs` (SameValue made in the adapter, no strong handle). It is made strong again for the rejectionhandled task only. tests/v8/rejprom1_weak_hold_test.zig pins that a held-only object reads empty after a collection, and that a promise's weakly held reason lives exactly as long as its promise.
+
+**Takeaway**: **Arm a weak callback only when the collection must START something. To merely know that a member is gone, hold it by a phantom handle and look when you need to: no first-pass rules, no Reset owed, no record.**

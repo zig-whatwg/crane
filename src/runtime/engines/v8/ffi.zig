@@ -3394,6 +3394,31 @@ pub extern fn v8_Value_ToWeakGlobal(
     callback: ?WeakCallbackFn,
 ) ?*Value;
 
+// engine.WeakHold (lane rejprom1, ruling rejprom1-1): a heap cell holding a
+// v8::Global made weak with NO callback - a phantom handle V8 resets in the
+// collection that finds its value dead - counted on its agent's record. No
+// Crane code runs inside the collection; the owner reads the cell when it
+// needs it. Every call is on the agent's thread, while the agent lives.
+
+/// A new weak hold of `value`'s value (a Global the caller keeps): the cell,
+/// null when `value` is empty.
+pub extern fn v8_WeakHold_New(isolate: *Isolate, value: *Value) ?*anyopaque;
+/// Whether the collector reset the cell's handle.
+pub extern fn v8_WeakHold_IsEmpty(cell: *anyopaque) bool;
+/// A new STRONG Global of the cell's value (OWNED, trackHandle'd), or null
+/// once the collector reset it.
+pub extern fn v8_WeakHold_Get(isolate: *Isolate, cell: *anyopaque) ?*Value;
+/// SameValue(the cell's value, `value`'s): false once reset. Makes no strong
+/// handle of the cell's value.
+pub extern fn v8_WeakHold_Is(isolate: *Isolate, cell: *anyopaque, value: *Value) bool;
+/// Reset the cell's handle (nothing for one the collector reset) and free it.
+pub extern fn v8_WeakHold_Dispose(cell: *anyopaque) void;
+/// The weak holds of `isolate`'s agent not yet disposed (tests).
+pub extern fn v8_Debug_LiveWeakHolds(isolate: *Isolate) i64;
+/// `value`'s Object::GetIdentityHash into `out`; false for a value that is
+/// not an object.
+pub extern fn v8_Object_IdentityHash(isolate: *Isolate, value: *Value, out: *u32) bool;
+
 // ============================================================================
 // Global Handle Conversion API
 // ============================================================================

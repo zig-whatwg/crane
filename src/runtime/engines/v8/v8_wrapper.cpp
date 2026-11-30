@@ -4088,6 +4088,10 @@ struct IsolateData {
     /// (WebIDL, whatwg/webidl#1421). Set by the adapter's agent setup
     /// (v8_Isolate_SetNativeErrorInstancePredicate); null: none has.
     bool (*native_error_instance)(void* instance) = nullptr;
+    /// engine.WeakHold cells of this agent not yet disposed (v8_WeakHold_New,
+    /// v8_WeakHold_Dispose; lane rejprom1): on the isolate's thread only, read
+    /// by the tests (v8_Debug_LiveWeakHolds).
+    int64_t live_weak_holds = 0;
     /// Whether the isolate counts in the process's read-only heap record
     /// (g_read_only_heap): made by v8_Isolate_NewWithOptions or
     /// v8_Isolate_NewFromSnapshotWithOptions, given back by v8_Isolate_Dispose.
@@ -14599,6 +14603,81 @@ Global<Value>* v8_Value_ToWeakGlobal(
     }
     
     return global;
+}
+
+// ============================================================================
+// engine.WeakHold (lane rejprom1, ruling rejprom1-1)
+// ============================================================================
+//
+// An owner's hold of a value that never keeps it alive: HTML's "outstanding
+// rejected promises weak set" (8.1.4.7). A heap cell holding a Global made
+// weak with NO callback - SetWeak(): a phantom handle, which V8 resets in the
+// collection that finds its value dead (v8-persistent-handle.h: "the handle
+// will be reset automatically when the garbage collector detects that the
+// object is no longer reachable"). No code of Crane's runs in V8's first pass,
+// so nothing here can meet a handle that collection zapped, and no Reset is
+// owed by a callback: the owner reads the cell when it needs it. The cell is
+// heap-allocated and never moved - V8 writes the reset into `handle` where it
+// is. Counted on its agent's record, not with the live-handle counters: a
+// counted Global the collector resets loses the class id its count is read
+// back by (forgetCountedHandle). Blink's RejectedPromises::Message makes its
+// promise and exception weak with a callback that sets `collected_`
+// (rejected_promises.cc, chromium/src 6262b2534c82; BSD-3 - reproduced, not
+// copied): an empty cell is that flag.
+struct WeakHoldCell {
+    Global<Value> handle;
+    IsolateData* record;
+};
+
+void* v8_WeakHold_New(Isolate* isolate, Global<Value>* value) {
+    if (!isolate || !value || value->IsEmpty()) return nullptr;
+    HandleScope handle_scope(isolate);
+    auto* cell = new WeakHoldCell{Global<Value>(isolate, value->Get(isolate)), isolateData(isolate)};
+    cell->handle.SetWeak();
+    if (cell->record) cell->record->live_weak_holds += 1;
+    return cell;
+}
+
+bool v8_WeakHold_IsEmpty(void* cell) {
+    return !cell || static_cast<WeakHoldCell*>(cell)->handle.IsEmpty();
+}
+
+Global<Value>* v8_WeakHold_Get(Isolate* isolate, void* cell) {
+    auto* weak = static_cast<WeakHoldCell*>(cell);
+    if (!isolate || !weak || weak->handle.IsEmpty()) return nullptr;
+    HandleScope handle_scope(isolate);
+    return trackHandle(new Global<Value>(isolate, weak->handle.Get(isolate)));
+}
+
+bool v8_WeakHold_Is(Isolate* isolate, void* cell, Global<Value>* value) {
+    auto* weak = static_cast<WeakHoldCell*>(cell);
+    if (!isolate || !weak || !value || weak->handle.IsEmpty() || value->IsEmpty()) return false;
+    HandleScope handle_scope(isolate);
+    return weak->handle.Get(isolate)->SameValue(value->Get(isolate));
+}
+
+void v8_WeakHold_Dispose(void* cell) {
+    auto* weak = static_cast<WeakHoldCell*>(cell);
+    if (!weak) return;
+    weak->handle.Reset();
+    if (weak->record) weak->record->live_weak_holds -= 1;
+    delete weak;
+}
+
+int64_t v8_Debug_LiveWeakHolds(Isolate* isolate) {
+    IsolateData* record = isolateData(isolate);
+    return record ? record->live_weak_holds : 0;
+}
+
+/// engine.identityHash: Object::GetIdentityHash, which V8 keeps with the
+/// object for its life.
+bool v8_Object_IdentityHash(Isolate* isolate, Global<Value>* value, uint32_t* out) {
+    if (!isolate || !value || value->IsEmpty() || !out) return false;
+    HandleScope handle_scope(isolate);
+    Local<Value> local = value->Get(isolate);
+    if (!local->IsObject()) return false;
+    *out = static_cast<uint32_t>(local.As<Object>()->GetIdentityHash());
+    return true;
 }
 
 // ============================================================================
