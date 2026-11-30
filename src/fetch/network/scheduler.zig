@@ -212,9 +212,12 @@ pub const NetworkScheduler = struct {
         self.wake = target;
     }
 
-    fn ensurePort(self: *NetworkScheduler) NetworkError!*Port {
+    /// The port, made on first use with `allocator` - the network thread's
+    /// (the Browser's, NetworkContext.allocator): the port's last reference
+    /// may go on that thread, with the last exchange that names it.
+    fn ensurePort(self: *NetworkScheduler, allocator: Allocator) NetworkError!*Port {
         if (self.port) |port| return port;
-        const port = Port.create(self.allocator) catch return NetworkError.OutOfMemory;
+        const port = Port.create(allocator) catch return NetworkError.OutOfMemory;
         self.port = port;
         const target = self.wake;
         self.wake = null;
@@ -265,13 +268,13 @@ pub const NetworkScheduler = struct {
         request: *const NetworkRequest,
         client: @FieldType(Job, "client"),
     ) NetworkError!*Job {
-        const port = try self.ensurePort();
         // Configured here, on the agent's thread, with the network thread's
         // allocator (the Browser's: NetworkContext.allocator; a context-less
         // request's, this scheduler's); driven from the hand-over on by the
         // network thread alone. Made first: it takes curl's global state,
         // which the thread's multi handle needs too.
         const thread_allocator = if (request.network) |context| context.allocator else self.allocator;
+        const port = try self.ensurePort(thread_allocator);
         const transfer = try Transfer.create(thread_allocator, request, .{});
         const thread = self.threadFor(request) catch |err| {
             transfer.destroy();
