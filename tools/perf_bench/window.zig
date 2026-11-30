@@ -27,7 +27,12 @@
 //!       [--steps=D,M,C] [--runs=7] [--memory-runs=9] [--round=10]
 //!       [--suite=tests/perf/suite.json] [--root=tests/perf] [--only=<text>]
 //!       [--stop-file=<f> ...] [--load-max=3] [--quiet-wait-s=3600]
-//!       [--max-timeouts=3] [--check-timeout-s=60] [--any-host] [--dry-run]
+//!       [--max-timeouts=3] [--check-timeout-s=60] [--any-host] [--same-commit]
+//!       [--dry-run]
+//!
+//! `--same-commit` makes the pair base-vs-base: the tip and the base are one
+//! commit (one console dir twice, or two builds of it), so the pair measures
+//! its own noise; without it a pair of one commit or one binary is refused.
 //!
 //! A console dir is a frozen release console: repl, repl.modes,
 //! whatwg_snapshot.bin (and gc_bench, perf_bench), SHA256SUMS over them,
@@ -230,9 +235,16 @@ pub fn fileContains(gpa: Allocator, io: Io, path: []const u8, needle: []const u8
     }
 }
 
-/// What is wrong with `tip` and `base` as a pair, or null.
+/// What is wrong with `tip` and `base` as a pair, or null. A cost pair is
+/// two commits, two binaries. With `same_commit` (`--same-commit`, main
+/// 2026-11-29, lane gatefix2) it is a base-vs-base pair: one commit against
+/// itself - the same console dir twice, or two builds of it - which measures
+/// the pair's own noise, never a change's cost; two commits are refused.
 pub fn pairProblem(arena: Allocator, tip: Console, base: Console, same_commit: bool) !?[]const u8 {
-    _ = same_commit;
+    if (same_commit) {
+        if (!sameCommit(tip.commit, base.commit)) return try std.fmt.allocPrint(arena, "--same-commit, but the tip ({s}) and the base ({s}) are two commits: a base-vs-base pair is one commit against itself", .{ tip.commit, base.commit });
+        return null;
+    }
     if (std.mem.eql(u8, tip.repl_sha256, base.repl_sha256)) return try std.fmt.allocPrint(arena, "the tip and the base are one binary (sha256 {s}): the pair compares nothing", .{tip.repl_sha256});
     if (sameCommit(tip.commit, base.commit)) return try std.fmt.allocPrint(arena, "the tip and the base are one commit ({s})", .{tip.commit});
     return null;
@@ -492,7 +504,9 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
         };
         w.say("check: base {s} OK: {s}", .{ base.?.dir, base.?.build_info[0..@min(base.?.build_info.len, 200)] });
         if (try pairProblem(arena, tip, base.?, opts.same_commit)) |p| return input(&w, "{s}", .{p});
-        w.say("check: two different repl binaries", .{});
+        if (opts.same_commit) {
+            w.say("check: --same-commit: a BASE-VS-BASE pair, {s} against itself ({s}): its rows are the pair's noise, never a change's cost", .{ tip.commit, if (std.mem.eql(u8, tip.repl_sha256, base.?.repl_sha256)) "one repl binary" else "two builds of it" });
+        } else w.say("check: two different repl binaries", .{});
     }
     // The mirror's tree is the tip's: the pages it serves are the tip's.
     if (opts.tree_head) |path| {

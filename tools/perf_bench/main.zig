@@ -29,7 +29,7 @@
 //!                  [--steps=D,M,C] [--runs=7] [--memory-runs=9] [--round=10]
 //!                  [--suite=...] [--root=...] [--only=<text>] [--stop-file=<f> ...]
 //!                  [--load-max=3] [--quiet-wait-s=3600] [--max-timeouts=3]
-//!                  [--check-timeout-s=60] [--any-host] [--dry-run]
+//!                  [--check-timeout-s=60] [--any-host] [--same-commit] [--dry-run]
 //!       a lane's cost window, whole: the consoles and the mirror checked,
 //!       perf_bench check, the default pass, the memory pass and the cost
 //!       verdict, each pass's records counted first (window.zig). Exit 0

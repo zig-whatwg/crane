@@ -518,7 +518,9 @@ over them, and BUILD_INFO naming its commit and `v8=<version>`). Before anything
 window refuses, with exit 2 and the reason: an `--out` that exists (an earlier run's records
 would be read as this window's; `--out-exists=move-aside` renames it with a stamp), a console
 that does not match its SHA256SUMS, is not the ReleaseSafe release build for `apple_m1`, or
-whose BUILD_INFO does not name the commit given, two sides that are one binary, a mirror whose
+whose BUILD_INFO does not name the commit given, two sides that are one binary or one commit
+(`--same-commit` allows that pair: a base-vs-base pair, one commit against itself, whose rows are
+the pair's own noise - lane gatefix2, 2026-11-29; two commits under the flag are refused), a mirror whose
 `tree.head` is not the tip (`--tree-differs=<reason>` measures anyway and prints the reason), a
 host other than chat.local (`--any-host`: a mechanism run, never a figure), and a `perf_bench
 check` that fails. It writes the pins itself, then runs D (the default pass, `--runs=7`), M (the
