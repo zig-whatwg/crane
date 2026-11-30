@@ -346,6 +346,14 @@ process, alone 5/5`; any other run (fail, crash, timeout, leak, logged error, a
 state check, a race) is `VERIFY FAIL` with its first bad run, and fails the step
 (`-Dverify-base=main` computes the list itself where there is a git checkout).
 
+A tool's tests and a WPT-runner module's tests live in the module, so their files are named the same way. `-Dverify-files=tools/perf_bench/cost.zig,tools/merge_gate.zig,tests/wpt_runner/journal.zig` works, and merge_gate requires it for every changed `tools/**/*.zig` or `tests/wpt_runner/*.zig` that declares a test (lane gatefix2, 2026-11-29). build.zig's `finishTestVerify` picks the executable:
+- the suite rooted at the file itself, if there is one;
+- otherwise the one suite rooted in the deepest directory above the file: `cost.zig` goes to `tools-perf_bench`.
+
+The check is strict. When a directory holds several suites' roots and none of them is the file, the step fails and says to give the file a suite of its own. That is why `tools/stdout_stream.zig` has the suite `tools-stdout_stream`.
+
+`tools/test_launcher/` is the one exception. The launcher's own tests run outside the launcher, so test-verify cannot take those files and merge_gate does not ask for them ([ruling gatefix2-3]). They still run in the whole test step.
+
 The WPT side: every Crane test the branch adds or changes, and every file whose
 result its A/B changed (newly passing, newly failing, newly blocking), repeated
 10 times on the branch's ReleaseSafe runner, in one `crane-pool.sh wpt` job:

@@ -52,7 +52,15 @@ pub const Pin = struct {
 
 pub const PinError = error{ PinMissingKey, PinUnknownEngine, PinBadSha256, PinMissingBuildIdentity, PinWrongBuild, PinMissingWebDriver };
 
-pub const PinSetError = error{ PinDuplicateEngine, PinsSameCommit, PinBaseWithoutTip, PinWrongTarget };
+pub const PinSetError = error{ PinDuplicateEngine, PinsSameCommit, PinsTwoCommits, PinBaseWithoutTip, PinWrongTarget };
+
+/// How a pin set is read (`checkPinSet`).
+pub const PinSetOptions = struct {
+    /// `--same-commit`: a base-vs-base pair - the Crane base and the tip of
+    /// one commit, which measures the pair's own noise (main, 2026-11-29,
+    /// lane gatefix2).
+    same_commit: bool = false,
+};
 
 /// What a run's pins must be together: one pin per engine; a Crane base
 /// (`crane_base`) only beside the Crane it is the base of (`crane`), and
@@ -69,15 +77,22 @@ pub const PinSetError = error{ PinDuplicateEngine, PinsSameCommit, PinBaseWithou
 /// (`crane_control`) is exempt from both rules: it is an earlier round's
 /// binary as that round built it, compared only with that round's rows, and
 /// beside a base of its own commit rebuilt for the fixed target it is what
-/// isolates the target change.
-pub fn checkPinSet(pins: []const Pin) PinSetError!void {
+/// isolates the target change. With `same_commit` (`--same-commit`) the
+/// Crane base and the Crane pins beside it are ONE commit - a base-vs-base
+/// pair, the pair's own noise - and two commits are refused; every other
+/// rule holds.
+pub fn checkPinSet(pins: []const Pin, opts: PinSetOptions) PinSetError!void {
     for (pins, 0..) |p, i| {
         for (pins[i + 1 ..]) |q| {
             if (p.name == q.name) return error.PinDuplicateEngine;
             if (p.name == .crane_control or q.name == .crane_control) continue;
             const base_pair = p.name == .crane_base or q.name == .crane_base;
             if (base_pair and p.name.isCrane() and q.name.isCrane()) {
-                if (p.commit != null and q.commit != null and std.mem.eql(u8, p.commit.?, q.commit.?)) return error.PinsSameCommit;
+                const one_commit = p.commit != null and q.commit != null and std.mem.eql(u8, p.commit.?, q.commit.?);
+                // --same-commit: the base-vs-base pair is one commit, and nothing else.
+                if (opts.same_commit) {
+                    if (!one_commit) return error.PinsTwoCommits;
+                } else if (one_commit) return error.PinsSameCommit;
             }
             if (p.name.isCrane() and q.name.isCrane()) {
                 const pt = p.target_cpu orelse return error.PinWrongTarget;
@@ -653,18 +668,26 @@ test "a pin set: one pin per engine, and no two Crane pins of one commit" {
     const tip: Pin = .{ .name = .crane, .version = "d0d8be54612", .build = "b", .binary = "/t/repl", .sha256 = sha, .commit = "d0d8be54612", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
     const base: Pin = .{ .name = .crane_base, .version = "9b0f1b1f382", .build = "b", .binary = "/b/repl", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
     const chrome: Pin = .{ .name = .chrome, .version = "157", .build = "b", .binary = "/c", .sha256 = sha };
-    try checkPinSet(&.{ tip, base, chrome });
-    try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ tip, base, tip }));
+    try checkPinSet(&.{ tip, base, chrome }, .{});
+    try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ tip, base, tip }, .{}));
     // The base and the tip built from one commit compare nothing.
     var same = base;
     same.commit = tip.commit;
-    try testing.expectError(error.PinsSameCommit, checkPinSet(&.{ tip, same }));
+    try testing.expectError(error.PinsSameCommit, checkPinSet(&.{ tip, same }, .{}));
     // ReleaseFast beside ReleaseSafe of one commit is the round-0 pair, and allowed.
     var fast = tip;
     fast.name = .crane_fast;
-    try checkPinSet(&.{ tip, fast });
+    try checkPinSet(&.{ tip, fast }, .{});
     // A base needs a tip to be the base of.
-    try testing.expectError(error.PinBaseWithoutTip, checkPinSet(&.{base}));
+    try testing.expectError(error.PinBaseWithoutTip, checkPinSet(&.{base}, .{}));
+    // --same-commit: the base-vs-base pair, the tip and the base of one
+    // commit; two commits are no such pair, and every other rule holds.
+    try checkPinSet(&.{ tip, same }, .{ .same_commit = true });
+    try testing.expectError(error.PinsTwoCommits, checkPinSet(&.{ tip, base }, .{ .same_commit = true }));
+    try testing.expectError(error.PinBaseWithoutTip, checkPinSet(&.{same}, .{ .same_commit = true }));
+    var other_cpu = same;
+    other_cpu.target_cpu = "native";
+    try testing.expectError(error.PinWrongTarget, checkPinSet(&.{ tip, other_cpu }, .{ .same_commit = true }));
 }
 
 test "a Crane pin names the CPU its build's code is for, as repl.modes records it" {
@@ -715,26 +738,26 @@ test "a pin set's Crane builds share one CPU target; the drift control keeps its
     var fast = tip;
     fast.name = .crane_fast;
     const base: Pin = .{ .name = .crane_base, .version = "9b0f1b1f382", .build = "b", .binary = "/b/repl", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
-    try checkPinSet(&.{ tip, fast, base });
+    try checkPinSet(&.{ tip, fast, base }, .{});
     // A base built for another CPU: the comparison would be the target's,
     // not the code's (lane perf2's getter-loop: a chat2-built tip against a
     // chat.local-built base).
     var native_base = base;
     native_base.target_cpu = "apple_m4 (native)";
-    try testing.expectError(error.PinWrongTarget, checkPinSet(&.{ tip, native_base }));
+    try testing.expectError(error.PinWrongTarget, checkPinSet(&.{ tip, native_base }, .{}));
     var other_fast = fast;
     other_fast.target_cpu = "apple_m1+sm4";
-    try testing.expectError(error.PinWrongTarget, checkPinSet(&.{ tip, other_fast }));
+    try testing.expectError(error.PinWrongTarget, checkPinSet(&.{ tip, other_fast }, .{}));
     // The control is the earlier round's binary: whatever it was built for,
     // and of the base's commit too (round 0's source rebuilt for the fixed
     // target, beside the round-0 binary, is what isolates the target).
     const control: Pin = .{ .name = .crane_control, .version = "9b0f1b1f382", .build = "b", .binary = "/c/repl", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8" };
-    try checkPinSet(&.{ tip, fast, base, control });
+    try checkPinSet(&.{ tip, fast, base, control }, .{});
     var native_control = control;
     native_control.target_cpu = "apple_m4 (native)";
-    try checkPinSet(&.{ tip, fast, base, native_control });
+    try checkPinSet(&.{ tip, fast, base, native_control }, .{});
     // Still one pin per engine.
-    try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ tip, control, control }));
+    try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ tip, control, control }, .{}));
 }
 
 test "Ladybird's pin needs WebDriver and launches WebDriver headless with a fresh profile" {
