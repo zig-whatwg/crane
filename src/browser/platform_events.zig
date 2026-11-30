@@ -39,13 +39,33 @@
 //!   visible Chromium renderer gets the moderate notice), the same in every
 //!   running worker's, each on its own thread (Chromium and WebKit), and
 //!   the allocator's free memory returned (WebKit and Firefox). That is
-//!   `engine.notifyMemoryPressure(.critical)` and then one release at
-//!   `.pressure` through the window loop's gate (memory_release.zig) - once,
-//!   on the window's loop: the allocator is the process's, and the gate's
-//!   hold-off is its rule for how often.
+//!   `engine.notifyMemoryPressure(.critical)` and then, in a second task,
+//!   the Browser heap's empty spans given back (allocator-hardening design
+//!   5.4) and one release at `.pressure` through the window loop's gate
+//!   (memory_release.zig) - once, on the window's loop: the allocator is the
+//!   process's, and the gate's hold-off is its rule for how often.
 //! - warning: nothing (WebKit and Firefox; Chromium alone sends V8 a
 //!   moderate notice, which starts an incremental collection).
 //! - normal: nothing in any of them but bookkeeping.
+//!
+//! The collection comes first, and what it freed is given back by the same
+//! event (lane mempress1): Chrome's critical collection is memory-reducing,
+//! and a memory-reducing collection releases the memory it frees before it
+//! ends - V8's pooled pages (V8 15.7.112.43 src/heap/heap.cc,
+//! ReleasePooledChunksImmediately when ShouldReduceMemory) and the C++
+//! heap's free pages (src/heap/cppgc-js/cpp-heap.cc, the sweep's
+//! FreeMemoryHandling::kReleaseMemory) - and PartitionAlloc's empty spans go
+//! back at the same event (content/renderer/memory_reclaimer_pressure_listener.cc
+//! OnReleaseMemory -> MemoryReclaimer::ReclaimAll, Chromium 157.0.8103.78);
+//! Firefox purges jemalloc's dirty pages in a runnable that runs after the
+//! memory-pressure observers' collections (xpcom/base/AvailableMemoryTracker.cpp,
+//! nsJemallocFreeDirtyPagesRunnable). Crane's DOM is in the Browser heap, so
+//! the heap is relieved after the collection, in a task of its own: the
+//! first task's end purges the heap's quarantine (event_loop.zig
+//! `endOfTask`), so the blocks the collection freed are back in their spans
+//! before the second task decommits every span left empty. Relieved before
+//! the collection, as it was until then, every span the collection emptied
+//! stayed committed until an idle turn found it `decommit_age_ms` old.
 //!
 //! The steps are tasks, so a critical event that arrives while a page works
 //! is answered at the loop's next turn, and one that arrives for a worker
@@ -211,7 +231,7 @@ pub const PlatformEvents = struct {
         _ = held.post(.{ .run = SystemVisibilityChange.run, .drop = SystemVisibilityChange.drop, .data = change, .source = .internal });
     }
 
-    /// Critical memory pressure: one task for the window's loop, one for
+    /// Critical memory pressure: two tasks for the window's loop, one for
     /// each running worker's. Any thread.
     fn postCritical(self: *PlatformEvents) void {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
@@ -222,26 +242,36 @@ pub const PlatformEvents = struct {
         // is starting or ending, and has nothing to give back.
         const held = sink orelse return;
         defer held.release();
-        // The task's data is the loop itself: a task runs only inside its
+        // The tasks' data is the loop itself: a task runs only inside its
         // loop's turn, and a loop that ends closes its sink, which drops
-        // the task without touching the data.
-        _ = held.post(.{ .run = collectAndRelease, .drop = dropNothing, .data = loop, .source = .internal });
+        // the task without touching the data. One sink keeps the order it
+        // was posted in: the collection, then the release of what it freed
+        // (the header).
+        _ = held.post(.{ .run = collect, .drop = dropNothing, .data = loop, .source = .internal });
+        _ = held.post(.{ .run = relieve, .drop = dropNothing, .data = loop, .source = .internal });
         // The workers, each through its own sink. (A Browser that never
         // made a worker has no registry.)
         const scope = self.scope orelse return;
         if (scope.existing(html.WorkerRegistry)) |registry| _ = registry.collectUnderPressure();
     }
 
-    /// The window loop's task for a critical event: collect everything that
-    /// can be collected, then give the allocator's free memory back - what
-    /// the collection freed with it.
-    fn collectAndRelease(data: ?*anyopaque) void {
+    /// The window loop's first task for a critical event: collect everything
+    /// that can be collected, and tear down the trees the collection let go
+    /// (engine.notifyMemoryPressure at `.critical`). What it frees is held
+    /// by the heap's quarantine until the task ends.
+    fn collect(data: ?*anyopaque) void {
         const loop: *EventLoop = @ptrCast(@alignCast(data.?));
-        // The heap first (allocator-hardening design 5.4: PartitionAlloc's
-        // 90% rule, 04875c40bc09): its quarantine purged, every empty span
-        // decommitted - on this thread, the node partition's.
-        if (loop.heap) |heap| _ = heap.relievePressure();
         engine.notifyMemoryPressure(loop.agent, .critical);
+    }
+
+    /// The second: give back what the collection freed. The heap first
+    /// (allocator-hardening design 5.4: PartitionAlloc's 90% rule,
+    /// 04875c40bc09): its quarantine purged, every empty span decommitted -
+    /// on this thread, the node partition's too. Then the allocator's free
+    /// memory, through the gate.
+    fn relieve(data: ?*anyopaque) void {
+        const loop: *EventLoop = @ptrCast(@alignCast(data.?));
+        if (loop.heap) |heap| _ = heap.relievePressure();
         // Refused while a release runs or the hold-off after the last one
         // has not passed: memory returned seconds ago is not asked for
         // again.

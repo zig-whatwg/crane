@@ -30,7 +30,15 @@
 // the page asks for a full collection, stays idle for the settle time again and posts a
 // `collected` mark, so that the runner also reads what the workload keeps once its garbage is
 // gone; no published round passes it, and without it the page does nothing it did not do
-// before).
+// before), pressure (1: the pressure pass, `perf_bench run --pressure`, with collect=1 - after
+// each collection the page posts a `pressure` mark, which the runner answers only after it has
+// sent the engine the critical memory-pressure notice over CDP (Memory.simulatePressureNotification),
+// where it drives the engine over CDP: Crane's console in that pass ([ruling perf-2] and
+// [ruling mempress1-3], 2026-11-30; tools/perf_bench/runner.zig `PressureLink`), as Chromium's
+// memory_extras benchmark reads memory after ForceGarbageCollection and
+// SimulateMemoryPressureNotification('critical') (tools/perf/contrib/memory_extras/memory_extras.py
+// `_DumpMemory`); only that pass's collected figure is read, and without pressure=1 the page posts
+// no such mark).
 //
 // A retained page (docs/performance.md, "Memory per element") holds everything it makes in
 // `this` from setup on, so nothing it keeps is garbage at either reading; what `setup` makes
@@ -49,6 +57,7 @@
   const settle = Math.max(0, +(params.get('settle') || 0));
   const count = Math.max(0, +(params.get('count') || 0));
   const collectAfterSettled = params.get('collect') === '1';
+  const pressureAfterCollect = params.get('pressure') === '1';
   const idle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const workloads = [];
   let chainName = null;
@@ -138,10 +147,13 @@
     // What the workload kept, once it is over and the page has been idle a while.
     if (settle > 0) await idle(settle);
     await post('settled', { workload: w.name });
-    // A collected pass: the same reading once more, after a full collection and the settle
-    // time again - the collector's own schedule can no longer choose what is read.
+    // A collected pass: the same reading once more, after a full collection and the settle time
+    // again - the collector's own schedule can no longer choose what is read. In the pressure
+    // pass, after the critical memory-pressure notice too (the runner sends it before it answers
+    // the `pressure` mark): the memory the collection freed has been given back.
     if (collectAfterSettled) {
       const method = await collect();
+      if (pressureAfterCollect) await post('pressure', { workload: w.name });
       if (settle > 0) await idle(settle);
       await post('collected', { workload: w.name, gc: method });
     }
