@@ -3640,7 +3640,34 @@ pub const Engine = struct {
             return;
         }
         q.next_slot = self.drawBelow(q.count + 1);
-        if (q.next_slot < q.count) q.next_entry = entries[q.next_slot];
+        if (q.next_slot < q.count) {
+            q.next_entry = entries[q.next_slot];
+            self.prefetchVictim(q.next_entry);
+        }
+    }
+
+    /// Start the reads the next eviction makes (lane hardfix3 D4): its
+    /// victim, drawn one hold ahead, is a random block of up to the cap's
+    /// worth, so its span's entry and its slot-map word are cold - the
+    /// eviction moves the slot's state with an atomic on that word. The
+    /// prefetch overlaps those misses with the caller's work between two
+    /// frees. The draw, the cap and the eviction are unchanged.
+    inline fn prefetchVictim(self: *Engine, raw: usize) void {
+        const tag = raw & quarantine_tag_mask;
+        const offset = (raw & ~quarantine_tag_mask) -% self.heap.window_base;
+        const index = offset / span_bytes;
+        const map = self.heap.window_base + @as(usize, @intCast(layout.bitmaps.offset)) + index * (map_words * 8);
+        if (tag != 0) {
+            // A window-cache block: its class is in the tag, its slot by the
+            // class's multiply.
+            const within = offset & (span_bytes - 1);
+            const slot = ((within >> 4) * general_slot_div[tag - 1].magic) >> 20;
+            @prefetch(@as(*const u8, @ptrFromInt(map + slot / 32 * 8)), .{ .rw = .write, .locality = 3, .cache = .data });
+        } else {
+            // A span-owned block: the eviction reads its span's entry first.
+            @prefetch(@as(*const u8, @ptrFromInt(self.heap.window_base + @as(usize, @intCast(layout.span_table.offset)) + index * @sizeOf(SpanEntry))), .{ .rw = .read, .locality = 3, .cache = .data });
+            @prefetch(@as(*const u8, @ptrFromInt(map)), .{ .rw = .write, .locality = 3, .cache = .data });
+        }
     }
 
     const no_slot = std.math.maxInt(usize);
