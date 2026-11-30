@@ -5,10 +5,16 @@
 //! its headers immutable - reads response bodies, and fetches for add() and
 //! addAll().
 //!
-//! The spec's "in parallel" steps that only read or change the lists run
-//! here at once, under the Browser's cache lock, and settle the promise
-//! (whose reactions run as microtasks); the ones that wait - a body to be
-//! read, a fetch - settle it from a promise reaction.
+//! Every member settles its promise from a task (`Call`), queued on the
+//! realm's loop on the DOM manipulation task source once the spec's "in
+//! parallel" steps that read or change the lists have run - and those run
+//! after what each member waits for (a body to be read, a fetch: a promise
+//! reaction). Chrome 157, Firefox 161 and Safari 27 settle every Cache and
+//! CacheStorage member in a later task (lane smallrt1's three-browser
+//! probe, tests/wpt/crane/smallrt1-cache-settles-in-a-task.https.html).
+//!
+//! Three early answers the browsers split on settle as their majority does
+//! (the user's ruling smallrt1-2, `early_answers`).
 //!
 //! matchAll()'s step 5.4 - an "opaque" response that Fetch's cross-origin
 //! resource policy check blocks rejects the promise with a TypeError, after
@@ -42,7 +48,10 @@
 //! waits in a pending call of the realm (`PendingCalls`), released on the
 //! realm's own thread - by its answer, or by the realm's end (an unloading
 //! cleanup step, which a worker's end runs too). With no profile directory
-//! the steps run at once, as above. A router's cache source (`routerMatch`)
+//! the steps run at the call, in the order called, under the Browser's cache
+//! lock, and their answer takes the same way back: a pending call settled by
+//! a task queued at once on the realm's own loop (`Call.runHere`). A
+//! router's cache source (`routerMatch`)
 //! stays synchronous - Handle Fetch needs the answer now - and waits for the
 //! sequence's earlier work first (`barrier`): the requests it waits behind
 //! are the ones Chromium's matcher would be queued behind.
@@ -131,6 +140,35 @@ fn resolved(realm: runtime.Context, value: runtime.JSValue) !runtime.JSValue {
     return (try engine.createResolvedPromise(realm, value)).take();
 }
 
+/// When the answers that need no list settle: Chrome 157, Firefox 161 and
+/// Safari 27 split on each (lane smallrt1's probe, 2026-11-30), and each
+/// follows their majority - the user's ruling smallrt1-2 (golden rule 2, no
+/// newer spec: the browsers' majority, where it differs from the spec's
+/// steps). False: the promise settles from its task like every other
+/// member's (`Call`, work `.nothing`).
+const early_answers = struct {
+    /// matchAll() and keys() of a Request object whose method is not GET,
+    /// without ignoreMethod, return "a promise resolved with" an empty
+    /// array, delete() one resolved with false (5.4.2 step 2.1.2, 5.4.7 step
+    /// 2.1.2, 5.4.6 step 2.2): settled in the call, as Chrome (cache.cc
+    /// Cache::MatchAllImpl `resolver->Resolve(...)` before returning) and
+    /// Safari (DOMCache::matchAll `promise.resolve({ })`) do; Firefox settles
+    /// it in a later task.
+    const non_get_query_in_call = true;
+    /// match() and CacheStorage's match() of such a Request: matchAll()'s
+    /// answer, waited for in parallel (5.4.1 step 2, 5.5.1): settled in a
+    /// later task, as Firefox and Safari (DOMCache::doMatch, then
+    /// queueTaskKeepingObjectAlive) do; Chrome settles it in the call
+    /// (Cache::MatchImpl `resolver->Resolve()`).
+    const non_get_match_in_call = false;
+    /// addAll([]): resolved in the call, as Chrome (Cache::AddAllImpl `if
+    /// (request_list.empty()) return ToResolvedUndefinedPromise`) and
+    /// Firefox (dom/cache/Cache.cpp Cache::AddAll "If there is no work to
+    /// do, then resolve immediately") do; Safari and the spec's steps
+    /// (5.4.4 step 7.6.3) reach a task.
+    const empty_add_all_in_call = true;
+};
+
 /// The exception a store error rejects with.
 fn storeException(realm: runtime.Context, err: store_mod.Error) !engine.Owned {
     return switch (err) {
@@ -139,16 +177,6 @@ fn storeException(realm: runtime.Context, err: store_mod.Error) !engine.Owned {
         error.QuotaExceeded => engine.createDOMException(realm, "QuotaExceededError", "The cache is over its quota"),
         error.OutOfMemory => error.OutOfMemory,
         error.StoreFailed => engine.createDOMException(realm, "UnknownError", "The cache storage failed"),
-    };
-}
-
-fn storeError(err: store_mod.Error) anyerror {
-    return switch (err) {
-        error.TypeError => error.TypeError,
-        error.InvalidStateError => error.InvalidStateError,
-        error.QuotaExceeded => error.QuotaExceededError,
-        error.OutOfMemory => error.OutOfMemory,
-        error.StoreFailed => error.UnknownError,
     };
 }
 
@@ -450,127 +478,60 @@ pub fn storageMatch(cache_storage: *runtime.Instance, request: RequestInfo, opti
     var scope = try Scope.of(realm);
     defer scope.deinit();
     const allocator = realm.allocator;
-    if (scope.storage.sequence) |sequence| {
-        const query_options = queryOptionsOf(if (options) |o| o.base else null);
-        var stored = try storedRequestFromInfo(realm, request);
-        defer stored.deinit(allocator);
-        // matchAll()'s step 2.1.2: a Request object whose method is not GET
-        // matches nothing, without ignoreMethod - no cache to ask.
-        if (request == .request and !query_options.ignore_method and !std.mem.eql(u8, stored.method, "GET")) return resolved(realm, runtime.JSValue.jsUndefined);
-        const store_allocator = scope.storage.allocator;
-        const work: Call.Work = built: {
-            var built: Call.Work = .{ .match_storage = .{ .request = try stored.clone(store_allocator), .options = query_options } };
-            errdefer built.deinit(store_allocator);
-            if (options) |o| if (o.cacheName) |name| {
-                built.match_storage.cache_name = try store_allocator.dupe(u8, name.asSlice());
-            };
-            break :built built;
-        };
-        return Call.start(&scope, sequence, work, .first_response);
-    }
-    const caches = scope.storage.caches(scope.browser, allocator, scope.storage_key) catch |err| return storeError(err);
-    defer {
-        for (caches) |c| allocator.free(c.name);
-        allocator.free(caches);
-    }
     const query_options = queryOptionsOf(if (options) |o| o.base else null);
-    // 1. options["cacheName"]: that cache's match(), or undefined.
-    if (options) |o| if (o.cacheName) |name| {
-        for (caches) |c| {
-            if (!std.mem.eql(u8, c.name, name.asSlice())) continue;
-            return matchIn(&scope, c.cache, request, query_options);
-        }
-        return resolved(realm, runtime.JSValue.jsUndefined);
-    };
-    // 2. Each cache in order, until one matches.
-    for (caches) |c| {
-        const found = try firstMatch(&scope, c.cache, request, query_options);
-        if (found) |object| return resolved(realm, runtime.JSValue.fromInstance(object));
+    var stored = try storedRequestFromInfo(realm, request);
+    defer stored.deinit(allocator);
+    // matchAll()'s step 2.1.2: a Request object whose method is not GET
+    // matches nothing, without ignoreMethod - no cache to ask
+    // (`early_answers`).
+    if (request == .request and !query_options.ignore_method and !std.mem.eql(u8, stored.method, "GET")) {
+        if (early_answers.non_get_match_in_call) return resolved(realm, runtime.JSValue.jsUndefined);
+        return Call.start(&scope, .nothing, .first_response);
     }
-    return resolved(realm, runtime.JSValue.jsUndefined);
+    const store_allocator = scope.storage.allocator;
+    const work: Call.Work = built: {
+        var built: Call.Work = .{ .match_storage = .{ .request = try stored.clone(store_allocator), .options = query_options } };
+        errdefer built.deinit(store_allocator);
+        if (options) |o| if (o.cacheName) |name| {
+            built.match_storage.cache_name = try store_allocator.dupe(u8, name.asSlice());
+        };
+        break :built built;
+    };
+    return Call.start(&scope, work, .first_response);
 }
 
 /// has(cacheName) (5.5.2).
 pub fn storageHas(cache_storage: *runtime.Instance, name: []const u8) !runtime.JSValue {
-    const realm = cache_storage.ctx;
-    var scope = try Scope.of(realm);
+    var scope = try Scope.of(cache_storage.ctx);
     defer scope.deinit();
-    if (scope.storage.sequence) |sequence| return Call.start(&scope, sequence, .{ .has = try scope.storage.allocator.dupe(u8, name) }, .boolean);
-    const found = scope.storage.hasCache(scope.browser, scope.storage_key, name) catch |err| return storeError(err);
-    return resolved(realm, runtime.JSValue.fromBoolean(found));
+    return Call.start(&scope, .{ .has = try scope.storage.allocator.dupe(u8, name) }, .boolean);
 }
 
 /// open(cacheName) (5.5.3): a new Cache object representing the cache,
 /// made when there is none.
 pub fn storageOpen(cache_storage: *runtime.Instance, name: []const u8) !runtime.JSValue {
-    const realm = cache_storage.ctx;
-    var scope = try Scope.of(realm);
+    var scope = try Scope.of(cache_storage.ctx);
     defer scope.deinit();
-    if (scope.storage.sequence) |sequence| return Call.start(&scope, sequence, .{ .open = try scope.storage.allocator.dupe(u8, name) }, .cache);
-    const id = scope.storage.openCache(scope.browser, scope.storage_key, name) catch |err| return storeError(err);
-    const object = try wrapNow(realm, try interfaces.Cache.initWith(realm.allocator, realm, .{ .cache = CacheHandle{ .storage = scope.storage, .cache = id } }));
-    return resolved(realm, runtime.JSValue.fromInstance(object));
+    return Call.start(&scope, .{ .open = try scope.storage.allocator.dupe(u8, name) }, .cache);
 }
 
 /// delete(cacheName) (5.5.4).
 pub fn storageDelete(cache_storage: *runtime.Instance, name: []const u8) !runtime.JSValue {
-    const realm = cache_storage.ctx;
-    var scope = try Scope.of(realm);
+    var scope = try Scope.of(cache_storage.ctx);
     defer scope.deinit();
-    if (scope.storage.sequence) |sequence| return Call.start(&scope, sequence, .{ .delete_cache = try scope.storage.allocator.dupe(u8, name) }, .boolean);
-    const deleted = scope.storage.deleteCache(scope.browser, scope.storage_key, name) catch |err| return storeError(err);
-    return resolved(realm, runtime.JSValue.fromBoolean(deleted));
+    return Call.start(&scope, .{ .delete_cache = try scope.storage.allocator.dupe(u8, name) }, .boolean);
 }
 
 /// keys() (5.5.5): the map's names, in the order they were added.
 pub fn storageKeys(cache_storage: *runtime.Instance) !runtime.JSValue {
-    const realm = cache_storage.ctx;
-    var scope = try Scope.of(realm);
+    var scope = try Scope.of(cache_storage.ctx);
     defer scope.deinit();
-    const allocator = realm.allocator;
-    if (scope.storage.sequence) |sequence| return Call.start(&scope, sequence, .names, .names);
-    const names = scope.storage.cacheNames(scope.browser, allocator, scope.storage_key) catch |err| return storeError(err);
-    defer {
-        for (names) |n| allocator.free(n);
-        allocator.free(names);
-    }
-    const values = try allocator.alloc(runtime.JSValue, names.len);
-    defer allocator.free(values);
-    for (names, values) |name, *value| value.* = runtime.JSValue.fromStringRef(name);
-    const array = try engine.createSequenceOfValues(realm, values);
-    defer array.release();
-    return resolved(realm, array.borrow());
+    return Call.start(&scope, .names, .names);
 }
 
 // ============================================================================
 // Cache (5.4): the queries
 // ============================================================================
-
-/// The entries matchAll() and keys() find: every entry when `request` is
-/// omitted; none for a Request object whose method is not GET without
-/// ignoreMethod; Query Cache otherwise. OWNED.
-fn findEntries(scope: *Scope, cache: u64, request: ?RequestInfo, options: store_mod.QueryOptions) ![]records.Entry {
-    const allocator = scope.realm.allocator;
-    const info = request orelse return scope.storage.query(scope.browser, allocator, cache, null, options) catch |err| return storeError(err);
-    var stored = try storedRequestFromInfo(scope.realm, info);
-    defer stored.deinit(allocator);
-    // 2.1.2. A Request object whose method is not GET: nothing, without
-    // ignoreMethod.
-    if (info == .request and !options.ignore_method and !std.mem.eql(u8, stored.method, "GET")) return allocator.alloc(records.Entry, 0);
-    return scope.storage.query(scope.browser, allocator, cache, store_mod.Query.of(&stored), options) catch |err| return storeError(err);
-}
-
-/// match(request, options) (5.4.1) step 2.1 runs matchAll()'s steps, so
-/// step 5.4's check covers every matching response, not only the first one
-/// match() resolves with: a blocked one rejects (error.TypeError).
-fn firstMatch(scope: *Scope, cache: u64, request: RequestInfo, options: store_mod.QueryOptions) !?*runtime.Instance {
-    const allocator = scope.realm.allocator;
-    const entries = try findEntries(scope, cache, request, options);
-    defer records.freeEntries(allocator, entries);
-    if (try corpBlocks(scope.realm, entries)) return error.TypeError;
-    if (entries.len == 0) return null;
-    return try responseObject(scope.realm, &entries[0].response);
-}
 
 /// Service Workers 5.4.2 matchAll() step 5.4, for `response`: "If
 /// response's type is "opaque" and cross-origin resource policy check with
@@ -652,31 +613,27 @@ fn corpBlocks(realm: runtime.Context, entries: []const records.Entry) !bool {
     return false;
 }
 
-fn matchIn(scope: *Scope, cache: u64, request: RequestInfo, options: store_mod.QueryOptions) !runtime.JSValue {
-    const found = try firstMatch(scope, cache, request, options);
-    return resolved(scope.realm, if (found) |object| runtime.JSValue.fromInstance(object) else runtime.JSValue.jsUndefined);
-}
-
 /// match(request, options) (5.4.1): matchAll()'s first response, or
 /// undefined.
 pub fn match(cache_object: *runtime.Instance, handle: CacheHandle, request: RequestInfo, options: ?dictionaries.CacheQueryOptions) !runtime.JSValue {
     var scope = try Scope.of(cache_object.ctx);
     defer scope.deinit();
-    if (scope.storage.sequence) |sequence| return startQuery(&scope, sequence, handle.cache, request, queryOptionsOf(options), .first_response);
-    return matchIn(&scope, handle.cache, request, queryOptionsOf(options));
+    return startQuery(&scope, handle.cache, request, queryOptionsOf(options), .first_response);
 }
 
-/// match(), matchAll() and keys() on the storage sequence: the query made
-/// there, its answer made of the entries here (`answer`).
-fn startQuery(scope: *Scope, sequence: *storage_mod.StorageSequence, cache: u64, request: ?RequestInfo, options: store_mod.QueryOptions, answer: Call.Answer) !runtime.JSValue {
+/// match(), matchAll() and keys(): the query made in parallel, its answer
+/// made of the entries in the task that settles the promise (`answer`).
+fn startQuery(scope: *Scope, cache: u64, request: ?RequestInfo, options: store_mod.QueryOptions, answer: Call.Answer) !runtime.JSValue {
     const realm = scope.realm;
     var work: Call.Work = .{ .query = .{ .cache = cache, .options = options } };
     if (request) |info| {
         var stored = try storedRequestFromInfo(realm, info);
         defer stored.deinit(realm.allocator);
         // 2.1.2. A Request object whose method is not GET: nothing, without
-        // ignoreMethod - no list to read.
+        // ignoreMethod - no list to read (`early_answers`).
         if (info == .request and !options.ignore_method and !std.mem.eql(u8, stored.method, "GET")) {
+            const in_call = if (answer == .first_response) early_answers.non_get_match_in_call else early_answers.non_get_query_in_call;
+            if (!in_call) return Call.start(scope, .nothing, answer);
             if (answer == .first_response) return resolved(realm, runtime.JSValue.jsUndefined);
             const array = try engine.createFrozenArray(realm, &[_]runtime.JSValue{});
             defer array.release();
@@ -684,45 +641,23 @@ fn startQuery(scope: *Scope, sequence: *storage_mod.StorageSequence, cache: u64,
         }
         work.query.request = try stored.clone(scope.storage.allocator);
     }
-    return Call.start(scope, sequence, work, answer);
+    return Call.start(scope, work, answer);
 }
 
 /// matchAll(request, options) (5.4.2): a new Response object for each
 /// matching response, in a frozen array.
 pub fn matchAll(cache_object: *runtime.Instance, handle: CacheHandle, request: ?RequestInfo, options: ?dictionaries.CacheQueryOptions) !runtime.JSValue {
-    const realm = cache_object.ctx;
-    var scope = try Scope.of(realm);
+    var scope = try Scope.of(cache_object.ctx);
     defer scope.deinit();
-    const allocator = realm.allocator;
-    if (scope.storage.sequence) |sequence| return startQuery(&scope, sequence, handle.cache, request, queryOptionsOf(options), .responses);
-    const entries = try findEntries(&scope, handle.cache, request, queryOptionsOf(options));
-    defer records.freeEntries(allocator, entries);
-    // 5.4. A blocked opaque response rejects with a TypeError.
-    if (try corpBlocks(realm, entries)) return error.TypeError;
-    const values = try allocator.alloc(runtime.JSValue, entries.len);
-    defer allocator.free(values);
-    for (entries, values) |*entry, *value| value.* = runtime.JSValue.fromInstance(try responseObject(realm, &entry.response));
-    const array = try engine.createFrozenArray(realm, values);
-    defer array.release();
-    return resolved(realm, array.borrow());
+    return startQuery(&scope, handle.cache, request, queryOptionsOf(options), .responses);
 }
 
 /// keys(request, options) (5.4.7): a new Request object for each matching
 /// request, in a frozen array.
 pub fn keys(cache_object: *runtime.Instance, handle: CacheHandle, request: ?RequestInfo, options: ?dictionaries.CacheQueryOptions) !runtime.JSValue {
-    const realm = cache_object.ctx;
-    var scope = try Scope.of(realm);
+    var scope = try Scope.of(cache_object.ctx);
     defer scope.deinit();
-    const allocator = realm.allocator;
-    if (scope.storage.sequence) |sequence| return startQuery(&scope, sequence, handle.cache, request, queryOptionsOf(options), .requests);
-    const entries = try findEntries(&scope, handle.cache, request, queryOptionsOf(options));
-    defer records.freeEntries(allocator, entries);
-    const values = try allocator.alloc(runtime.JSValue, entries.len);
-    defer allocator.free(values);
-    for (entries, values) |*entry, *value| value.* = runtime.JSValue.fromInstance(try requestObject(realm, &entry.request));
-    const array = try engine.createFrozenArray(realm, values);
-    defer array.release();
-    return resolved(realm, array.borrow());
+    return startQuery(&scope, handle.cache, request, queryOptionsOf(options), .requests);
 }
 
 /// delete(request, options) (5.4.6): true when Batch Cache Operations
@@ -735,23 +670,21 @@ pub fn delete(cache_object: *runtime.Instance, handle: CacheHandle, request: Req
     const query_options = queryOptionsOf(options);
     var stored = try storedRequestFromInfo(realm, request);
     defer stored.deinit(allocator);
-    // 2.2. A Request object whose method is not GET: false, without
-    // ignoreMethod.
-    if (request == .request and !query_options.ignore_method and !std.mem.eql(u8, stored.method, "GET")) return resolved(realm, runtime.JSValue.fromBoolean(false));
-    // 4-12. One delete operation - on the storage sequence with a profile
-    // directory.
-    if (scope.storage.sequence) |sequence| {
-        const store_allocator = scope.storage.allocator;
-        const operations = made: {
-            const made = try store_allocator.alloc(Call.OwnedOperation, 1);
-            errdefer store_allocator.free(made);
-            made[0] = .{ .kind = .delete, .request = try stored.clone(store_allocator), .options = query_options };
-            break :made made;
-        };
-        return Call.start(&scope, sequence, .{ .batch = .{ .cache = handle.cache, .operations = operations } }, .removed_any);
+    // 2.2. A Request object whose method is not GET: "a promise resolved
+    // with" false, without ignoreMethod (`early_answers`).
+    if (request == .request and !query_options.ignore_method and !std.mem.eql(u8, stored.method, "GET")) {
+        if (early_answers.non_get_query_in_call) return resolved(realm, runtime.JSValue.fromBoolean(false));
+        return Call.start(&scope, .nothing, .removed_any);
     }
-    const removed = scope.storage.batch(scope.browser, handle.cache, &.{.{ .kind = .delete, .request = &stored, .options = query_options }}) catch |err| return storeError(err);
-    return resolved(realm, runtime.JSValue.fromBoolean(removed > 0));
+    // 4-12. One delete operation, in parallel; its task settles the promise.
+    const store_allocator = scope.storage.allocator;
+    const operations = made: {
+        const made = try store_allocator.alloc(Call.OwnedOperation, 1);
+        errdefer store_allocator.free(made);
+        made[0] = .{ .kind = .delete, .request = try stored.clone(store_allocator), .options = query_options };
+        break :made made;
+    };
+    return Call.start(&scope, .{ .batch = .{ .cache = handle.cache, .operations = operations } }, .removed_any);
 }
 
 // ============================================================================
@@ -843,6 +776,8 @@ fn addRequests(cache_object: *runtime.Instance, handle: CacheHandle, requests: [
     const allocator = realm.allocator;
     var scope = try Scope.of(realm);
     defer scope.deinit();
+    // No request: nothing to fetch or put (`early_answers`).
+    if (requests.len == 0 and early_answers.empty_add_all_in_call) return resolved(realm, runtime.JSValue.jsUndefined);
     const global = globalOf(realm) orelse return error.InvalidStateError;
     // 3. A Request object whose URL is not http(s), or whose method is not
     // GET: TypeError.
@@ -996,27 +931,20 @@ const PutOp = struct {
             self.settled = false;
             return self.failWith(error.InvalidStateError);
         };
-        // With a profile directory, the batch is the storage sequence's: the
-        // promise settles from its answer (`Call`), this op held until then.
-        if (self.handle.storage.sequence) |sequence| return self.commitOnSequence(sequence, browser, operations);
-        _ = self.handle.storage.batch(browser, self.handle.cache, operations) catch |err| {
-            const exception = storeException(self.realm, err) catch return;
-            defer exception.release();
-            engine.rejectPromise(&self.capability, exception.borrow()) catch {};
-            return;
-        };
-        engine.resolvePromise(&self.capability, runtime.JSValue.jsUndefined) catch {};
+        // The batch runs in parallel and the promise settles from its task
+        // (`Call`), this op held until then.
+        self.commit(browser, operations);
     }
 
     /// Batch Cache Operations of `operations` (borrowed from the slots),
-    /// copied into a job of the storage sequence.
-    fn commitOnSequence(self: *PutOp, sequence: *storage_mod.StorageSequence, browser: *platform.BrowserPlatform, operations: []const store_mod.Operation) void {
+    /// copied into the call that runs them.
+    fn commit(self: *PutOp, browser: *platform.BrowserPlatform, operations: []const store_mod.Operation) void {
         const store_allocator = self.handle.storage.allocator;
         const owned = Call.OwnedOperation.copyAll(store_allocator, operations) catch {
             self.settled = false;
             return self.failWith(error.OutOfMemory);
         };
-        Call.startPut(self, sequence, browser, .{ .batch = .{ .cache = self.handle.cache, .operations = owned } }) catch |err| {
+        Call.startPut(self, browser, .{ .batch = .{ .cache = self.handle.cache, .operations = owned } }) catch |err| {
             self.settled = false;
             self.failWith(err);
         };
@@ -1365,12 +1293,28 @@ const PendingCall = struct {
         }
     }
 
-    /// The answer, as the member's steps settle the promise with it - the
-    /// same values the members make when they run at once.
+    /// A query that read no list (a Request object whose method is not GET,
+    /// matchAll() step 2.1.2): undefined, an empty frozen array, or false.
+    fn settleEmpty(self: *PendingCall) !void {
+        switch (self.answer) {
+            .first_response, .put => try self.resolve(runtime.JSValue.jsUndefined),
+            .responses, .requests => {
+                const array = try engine.createFrozenArray(self.realm, &[_]runtime.JSValue{});
+                defer array.release();
+                try self.resolve(array.borrow());
+            },
+            .boolean, .removed_any => try self.resolve(runtime.JSValue.fromBoolean(false)),
+            .cache, .names => return error.InvalidStateError,
+        }
+    }
+
+    /// The answer, as the member's steps settle the promise with it.
     fn settle(self: *PendingCall, outcome: *const Call.Outcome) !void {
         const realm = self.realm;
         switch (outcome.*) {
             .failure => |err| return self.reject(err),
+            // No list was read (work `.nothing`): what finds nothing.
+            .none => return self.settleEmpty(),
             else => {},
         }
         switch (self.answer) {
@@ -1432,10 +1376,11 @@ fn exceptionFor(realm: runtime.Context, err: anyerror) !engine.Owned {
     };
 }
 
-/// One Cache Storage call's store work, on the Browser's storage sequence:
-/// its inputs (copies, the storage's allocator: freed on the sequence), its
-/// outcome (made there, read on the realm's thread), and the way back - the
-/// realm's task sink and the id of its pending call.
+/// One Cache Storage call's store work - on the Browser's storage sequence
+/// with a profile directory, at the call without (`runHere`): its inputs
+/// (copies, the storage's allocator: freed where the work ran), its outcome
+/// (made there, read on the realm's thread), and the way back - the realm's
+/// task sink or its loop, and the id of its pending call.
 const Call = struct {
     job: Job = .{ .run = run, .drop = drop },
     /// The storage's: thread-safe.
@@ -1445,8 +1390,10 @@ const Call = struct {
     browser: *platform.BrowserPlatform,
     pending: *PendingCalls,
     id: u64,
-    /// A reference to the realm's task sink, for the answer. Null: the realm
-    /// has no loop, and its caller waits (`barrier`) and settles.
+    /// A reference to the realm's task sink, for the sequence's answer.
+    /// Null: the work runs at the call and its answer is queued on the
+    /// realm's loop (`runHere`), or the realm has no loop, and its caller
+    /// waits (`barrier`) and settles.
     sink: ?*runtime.TaskSink,
     /// OWNED.
     storage_key: []u8,
@@ -1490,6 +1437,10 @@ const Call = struct {
     };
 
     const Work = union(enum) {
+        /// No list to read: a Request object whose method is not GET
+        /// (matchAll() step 2.1.2), answered from its task with what finds
+        /// nothing (`early_answers`).
+        nothing,
         has: []u8,
         open: []u8,
         delete_cache: []u8,
@@ -1501,7 +1452,7 @@ const Call = struct {
         fn deinit(self: *Work, allocator: Allocator) void {
             switch (self.*) {
                 .has, .open, .delete_cache => |name| allocator.free(name),
-                .names => {},
+                .nothing, .names => {},
                 .match_storage => |*m| {
                     m.request.deinit(allocator);
                     if (m.cache_name) |name| allocator.free(name);
@@ -1527,9 +1478,10 @@ const Call = struct {
         removed: usize,
     };
 
-    /// Hand `work` (taken, whatever happens) to the sequence for `scope`'s
-    /// realm; the promise it answers. The realm's thread.
-    fn start(scope: *Scope, sequence: *storage_mod.StorageSequence, work: Work, answer: Answer) !runtime.JSValue {
+    /// Run `work` (taken, whatever happens) for `scope`'s realm - on the
+    /// storage sequence with a profile directory, now without (`hand`); the
+    /// promise its task answers. The realm's thread.
+    fn start(scope: *Scope, work: Work, answer: Answer) !runtime.JSValue {
         var owned_work = work;
         errdefer owned_work.deinit(scope.storage.allocator);
         const realm = scope.realm;
@@ -1545,26 +1497,27 @@ const Call = struct {
             // Still the record's, never listed: released here.
             record.destroy();
         }
-        try hand(scope.storage, sequence, scope.browser, scope.storage_key, &owned_work, record);
+        try hand(scope.storage, scope.browser, scope.storage_key, &owned_work, record);
         return promise.take();
     }
 
-    /// put()'s and addAll()'s batch (`work`, taken): `op` settles when the
-    /// sequence answers. The op's realm's thread.
-    fn startPut(op: *PutOp, sequence: *storage_mod.StorageSequence, browser: *platform.BrowserPlatform, work: Work) !void {
+    /// put()'s and addAll()'s batch (`work`, taken): `op` settles when its
+    /// task answers. The op's realm's thread.
+    fn startPut(op: *PutOp, browser: *platform.BrowserPlatform, work: Work) !void {
         var owned_work = work;
         errdefer owned_work.deinit(op.handle.storage.allocator);
         const realm = op.realm;
         const record = try realm.allocator.create(PendingCall);
         record.* = .{ .allocator = realm.allocator, .realm = realm, .storage = op.handle.storage, .answer = .put, .target = .{ .put = op.retain() } };
         errdefer record.destroy();
-        try hand(op.handle.storage, sequence, browser, "", &owned_work, record);
+        try hand(op.handle.storage, browser, "", &owned_work, record);
     }
 
-    /// Make the job for `record` (listed by this), taking `work.*` once
-    /// nothing can fail, and post it. A realm with no loop to answer on
-    /// waits for the sequence here and is answered at once.
-    fn hand(store: *Storage, sequence: *storage_mod.StorageSequence, browser: *platform.BrowserPlatform, storage_key: []const u8, work: *Work, record: *PendingCall) !void {
+    /// Make the call for `record` (listed by this), taking `work.*` once
+    /// nothing can fail, and run it: posted to the storage sequence with a
+    /// profile directory (`Storage.sequence`), run here without
+    /// (`runHere`). A realm with no loop to answer on is answered at once.
+    fn hand(store: *Storage, browser: *platform.BrowserPlatform, storage_key: []const u8, work: *Work, record: *PendingCall) !void {
         const realm = record.realm;
         const browser_scope = realm.browserScope() orelse return error.InvalidStateError;
         const pending = try browser_scope.of(PendingCalls);
@@ -1573,6 +1526,7 @@ const Call = struct {
         const self = try store.allocator.create(Call);
         errdefer store.allocator.destroy(self);
         try pending.add(record);
+        const sequence = store.sequence;
         // Nothing below fails: the work and the record are the call's.
         self.* = .{
             .allocator = store.allocator,
@@ -1580,18 +1534,47 @@ const Call = struct {
             .browser = browser,
             .pending = pending,
             .id = record.id,
-            .sink = if (realm.task_sink) |sink| sink.retain() else null,
+            // The sequence answers from its own thread, through the realm's
+            // sink; run here, the answer is queued on the realm's loop.
+            .sink = if (sequence != null) if (realm.task_sink) |sink| sink.retain() else null else null,
             .storage_key = key,
             .work = work.*,
         };
         work.* = .names;
+        const on_sequence = sequence orelse return self.runHere(realm);
         const answered_here = self.sink == null;
-        sequence.post(&self.job);
+        on_sequence.post(&self.job);
         if (!answered_here) return;
-        // No loop to post the answer to: waited for, and settled now - the
-        // caller is this realm's script.
-        sequence.barrier();
-        const taken = pending.take(self.id) orelse return self.destroy();
+        // No loop to post the answer to: waited for, and settled now.
+        on_sequence.barrier();
+        self.settleNow();
+    }
+
+    /// No profile directory: the store is the Browser's memory, and the
+    /// in-parallel steps that only read or change its lists run now, under
+    /// its lock, in the order called. The promise is settled from a task
+    /// queued now on the realm's own loop, on the DOM manipulation task
+    /// source (Service Workers 5.4.2 step 5.5, 5.4.5 step 19.2.3, 5.4.6 step
+    /// 12.3, 5.4.7 step 5.4: "queue a task ... to resolve"), as the
+    /// browsers settle every Cache Storage call in a later task - Blink from
+    /// its mojo reply (third_party/blink/renderer/modules/cache_storage/
+    /// cache.cc Cache::MatchImpl, chromium/src 945bde054ce0), WebKit from
+    /// queueTaskKeepingObjectAlive(*this, TaskSource::DOMManipulation, ...)
+    /// (Source/WebCore/Modules/cache/DOMCache.cpp, WebKit 011b3a1f8b78).
+    /// It took the place of a settle in the call (lane smallrt1). A realm
+    /// with no loop (a bare test realm) is answered now: the caller is its
+    /// script.
+    fn runHere(self: *Call, realm: runtime.Context) void {
+        self.outcome = self.perform() catch |err| .{ .failure = err };
+        self.work.deinit(self.allocator);
+        const loop = realm.getOptionalEventLoop() orelse return self.settleNow();
+        loop.queueTask(.{ .callback = answerRun, .context = self, .drop = answerDrop, .source = .dom_manipulation });
+    }
+
+    /// The answer, settled now on the realm's thread by its script's own
+    /// call: no loop to queue it on.
+    fn settleNow(self: *Call) void {
+        const taken = self.pending.take(self.id) orelse return self.destroy();
         defer taken.destroy();
         defer self.destroy();
         taken.settle(&self.outcome) catch |err| taken.reject(err) catch {};
@@ -1626,6 +1609,7 @@ const Call = struct {
         const allocator = self.allocator;
         const key = self.storage_key;
         switch (self.work) {
+            .nothing => return .none,
             .has => |name| return .{ .boolean = try store.hasCache(browser, key, name) },
             .open => |name| {
                 const cache = try store.openCache(browser, key, name);
