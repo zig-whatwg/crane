@@ -38,6 +38,8 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const dom = @import("dom");
 const html_core = @import("html_core");
+const loop_settle = @import("loop_settle.zig");
+const oom_round = @import("oom_round.zig");
 const BrowsingContext = html_core.window.BrowsingContext;
 const Navigables = html_core.window.Navigables;
 
@@ -177,6 +179,14 @@ fn shownDocument(browser: *browser_mod.Browser) !?*runtime.Instance {
     return @ptrCast(@alignCast(document));
 }
 
+/// Whether the frame shows a document other than `was` (by its slab
+/// generation too: a freed and reused block is another document).
+fn showsAnother(browser: *browser_mod.Browser, was: ?*runtime.Instance, was_generation: u64) !bool {
+    const now = (try shownDocument(browser)) orelse return false;
+    const before = was orelse return true;
+    return now != before or runtime.SlabAllocator.generationOf(now) != was_generation;
+}
+
 fn sweep(rounds: usize) !void {
     var failing = std.testing.FailingAllocator.init(std.heap.c_allocator, .{});
     // The failures are injected through the allocator given to Browser.init:
@@ -188,22 +198,16 @@ fn sweep(rounds: usize) !void {
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;
     try page.loadHTML(page_html, .{ .base_url = "https://example.test/page.html" });
-    _ = try browser.runEventLoopBlocking(50);
+    try loop_settle.settle(browser);
 
-    // The control: with memory to spare, the frame navigates.
+    // The control: with memory to spare, the frame navigates. Every wait here
+    // is for the loop to have nothing left to do, never a fixed time (lane
+    // flakes4, queue 92: tests/html/oom_round.zig says why).
     const first = (try shownDocument(browser)) orelse return error.NoFrameDocument;
     const first_generation = runtime.SlabAllocator.generationOf(first);
     try page.runScript("document.getElementById('n').src = 'data:text/html,<p>control</p>';");
-    var navigated = false;
-    for (0..40) |_| {
-        _ = try browser.runEventLoopBlocking(50);
-        const now = (try shownDocument(browser)) orelse continue;
-        if (now != first or runtime.SlabAllocator.generationOf(now) != first_generation) {
-            navigated = true;
-            break;
-        }
-    }
-    if (!navigated) return error.NothingNavigated;
+    try loop_settle.settle(browser);
+    if (!try showsAnother(browser, first, first_generation)) return error.NothingNavigated;
 
     var round: usize = 0;
     var script_buffer: [128]u8 = undefined;
@@ -219,12 +223,18 @@ fn sweep(rounds: usize) !void {
         const integration = dom.navigables.integrationOf(@ptrCast(navigable)) orelse return error.NoFrameIntegration;
         const failed_before = integration.realm_replacements_failed;
         const script = try std.fmt.bufPrint(&script_buffer, "document.getElementById('n').src = 'data:text/html,<p>{d}</p>';", .{round});
-        failing.has_induced_failure = false;
-        failing.fail_index = failing.alloc_index + round;
+        const was = try shownDocument(browser);
+        const was_generation: u64 = if (was) |d| runtime.SlabAllocator.generationOf(d) else 0;
+        oom_round.arm(&failing, round);
         page.runScript(script) catch {};
-        _ = browser.runEventLoopBlocking(50) catch {};
-        failing.fail_index = std.math.maxInt(usize);
-        const induced = failing.has_induced_failure;
+        oom_round.run(browser, &failing);
+        const induced = oom_round.disarm(&failing);
+        // A round that failed nothing ends the sweep only if it ran its work:
+        // the navigation committed a new document.
+        if (!induced and !try showsAnother(browser, was, was_generation)) {
+            std.debug.print("round {d} failed nothing and did not navigate either\n", .{round});
+            return error.RoundRanNothing;
+        }
         if (integration.realm_replacements_failed != failed_before) replacements_failed += 1;
 
         // What the navigable shows now; then a collection, with memory to
@@ -232,7 +242,7 @@ fn sweep(rounds: usize) !void {
         const shown = try shownDocument(browser);
         const shown_generation: u64 = if (shown) |d| runtime.SlabAllocator.generationOf(d) else 0;
         try collect(browser);
-        _ = try browser.runEventLoopBlocking(10);
+        try loop_settle.settle(browser);
         const after = try shownDocument(browser);
         if (shown) |document| if (after == document and runtime.SlabAllocator.generationOf(document) != shown_generation) {
             std.debug.print("failing allocation {d}: the frame's navigable shows a document the collection freed\n", .{round});
@@ -246,15 +256,8 @@ fn sweep(rounds: usize) !void {
             (try frameNavigable(browser)).navigation_rate_count = 0;
             const recovery = try std.fmt.bufPrint(&script_buffer, "document.getElementById('n').src = 'data:text/html,<p>recovered {d}</p>';", .{round});
             try page.runScript(recovery);
-            var recovered = false;
-            for (0..40) |_| {
-                _ = try browser.runEventLoopBlocking(50);
-                if (try shownDocument(browser) != null) {
-                    recovered = true;
-                    break;
-                }
-            }
-            if (!recovered) {
+            try loop_settle.settle(browser);
+            if (try shownDocument(browser) == null) {
                 std.debug.print("failing allocation {d}: the frame left with no document never navigated again\n", .{round});
                 return error.FrameNeverNavigatesAgain;
             }

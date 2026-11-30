@@ -62,25 +62,39 @@ test "EventLoop CPU throttling slows queued tasks proportionally and accumulates
         }
     };
 
-    // Baseline: 5 tasks x 5 ms = 25 ms work at rate 1.0.
+    // Only lower bounds on wall time, which host load cannot break; whether
+    // the throttle paused, and how much, from its own record
+    // (EventLoop.cpu_throttle_paused_ns). `throttled >= 2 x base` and
+    // `reset x 2 <= throttled + 15 ms` compared two timed runs, which a
+    // stalled host breaks (lane flakes4, queue 68; lesson
+    // testing-a-wall-clock-upper-bound-fails-under-pool-load-assert-on-the-record).
+
+    // Baseline: 5 tasks x 5 ms = 25 ms work at rate 1.0, no pause.
     var work: SpinTask = .{ .spin_ns = 5 * std.time.ns_per_ms };
     for (0..5) |_| loop.eventLoop().queueTask(.{ .callback = &SpinTask.run, .context = &work, .source = .internal });
+    var paused_before = loop.cpu_throttle_paused_ns;
     const t0 = realNs();
     _ = loop.runOnceBlocking(0);
     const base_ns = realNs() - t0;
     try testing.expectEqual(@as(usize, 5), work.ran);
     try testing.expect(base_ns >= 20 * std.time.ns_per_ms);
+    try testing.expectEqual(paused_before, loop.cpu_throttle_paused_ns);
 
-    // Throttled 4x: 25 ms work + 75 ms throttle sleep = ~100 ms.
+    // Throttled 4x: 25 ms work + 75 ms throttle pause = ~100 ms. The pause
+    // owed is 3 x 25 ms; a sleep's overshoot carries as credit (at most
+    // 4 ms), so the throttle pays at least 71 ms of it.
     loop.setCpuThrottlingRate(4.0);
     work.ran = 0;
     for (0..5) |_| loop.eventLoop().queueTask(.{ .callback = &SpinTask.run, .context = &work, .source = .internal });
+    paused_before = loop.cpu_throttle_paused_ns;
     const t1 = realNs();
     _ = loop.runOnceBlocking(0);
     const throttled_ns = realNs() - t1;
     try testing.expectEqual(@as(usize, 5), work.ran);
     try testing.expect(throttled_ns >= 85 * std.time.ns_per_ms);
-    try testing.expect(throttled_ns >= base_ns * 2);
+    const paused_4x = loop.cpu_throttle_paused_ns - paused_before;
+    if (paused_4x < 65 * std.time.ns_per_ms) std.debug.print("the throttle paused {d} ms for five 5 ms tasks at 4x, not ~75\n", .{paused_4x / std.time.ns_per_ms});
+    try testing.expect(paused_4x >= 65 * std.time.ns_per_ms);
 
     // Burst of 50 tiny 200 us tasks (10 ms total work) at 4x: ~40 ms total,
     // confirming debt accumulation avoids sleeping once per microsecond task.
@@ -92,15 +106,17 @@ test "EventLoop CPU throttling slows queued tasks proportionally and accumulates
     try testing.expectEqual(@as(usize, 50), tiny.ran);
     try testing.expect(tiny_ns >= 28 * std.time.ns_per_ms);
 
-    // Reset to 1.0: debt cleared and speed restored.
+    // Reset to 1.0: debt cleared, and the throttle pauses no more.
     loop.setCpuThrottlingRate(1.0);
     work.ran = 0;
     for (0..5) |_| loop.eventLoop().queueTask(.{ .callback = &SpinTask.run, .context = &work, .source = .internal });
+    paused_before = loop.cpu_throttle_paused_ns;
     const t3 = realNs();
     _ = loop.runOnceBlocking(0);
     const reset_ns = realNs() - t3;
     try testing.expectEqual(@as(usize, 5), work.ran);
-    try testing.expect(reset_ns * 2 <= throttled_ns + 15 * std.time.ns_per_ms);
+    try testing.expect(reset_ns >= 20 * std.time.ns_per_ms);
+    try testing.expectEqual(paused_before, loop.cpu_throttle_paused_ns);
 }
 
 test "Browser JS setTimeout chain slows under EventLoop CPU throttling and restores at rate 1.0" {

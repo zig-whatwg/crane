@@ -2625,6 +2625,31 @@ pub const WrapperCache = struct {
         return entry.handle();
     }
 
+    /// [wrap_tracking] The object a wrap bound to `instance` was severed and
+    /// disposed because this cache could not take it: `set` failed (its
+    /// record or its map slot could not be allocated) - template_registry's
+    /// failed insert, a constructor's unbound receiver. When that object was
+    /// the instance's last - no wrapper of it in this cache or another
+    /// realm's, none in a node's slot, and it is no realm's Window - the
+    /// binding is marked gone, as `finalizeEntry` marks a collected one, so
+    /// that `instance_lifecycle.provablyUnwrapped` tells the truth: nothing
+    /// in script reaches the instance, and an owner may free it
+    /// (gc.releaseOwned, gc.releaseFailedConstruction, a node's teardown).
+    /// Left marked, it read reachable for good with no engine object behind
+    /// it, and nothing could ever free it (lane flakes4, queue 85; Blink has
+    /// no such state: DOMDataStore::SetWrapper fails only for an object
+    /// already wrapped, third_party/blink/renderer/platform/bindings/
+    /// dom_data_store.h).
+    pub fn discardedBind(self: *Self, instance: *runtime.Instance) void {
+        if (isRealmWindow(instance)) return;
+        if (instance.vtable.counted != null) {
+            if (node_wrappers.slotOfInstance(instance)) |slot| if (!slot.isEmpty()) return;
+        }
+        if (self.existingWrapper(instance) != null) return;
+        if (wrappedElsewhere(instance, self)) return;
+        runtime.instance_lifecycle.markWrapperGone(instance);
+    }
+
     /// Get cached wrapper for an instance
     ///
     /// ## Parameters
