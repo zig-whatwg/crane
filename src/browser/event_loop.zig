@@ -13,7 +13,8 @@
 //! checkpoint; the engine's own tasks; the network; then a wait for the next
 //! timer, the deadline, or I/O; timer callbacks; a last checkpoint. A turn
 //! that finds no task queued starts an idle period for the windows that asked
-//! for one (HTML 8.1.7.3 step 5; requestIdleCallback).
+//! for one (HTML 8.1.7.3 step 5; requestIdleCallback) - unless a frame is
+//! coming, which runs first (`idleRequestsAllowed`, Blink's model).
 //! A loop that has had nothing to run for memory_release.idle_delay_ns asks
 //! the platform, once per idle stretch, to return the allocator's free
 //! memory to the OS (the turn's last step; memory_release.zig holds the rule
@@ -1669,11 +1670,13 @@ pub const EventLoop = struct {
         return now >= self.idle_period_end_ns;
     }
 
-    /// "Start an idle period" step 1, the user agent's delay: how many of
+    /// requestIdleCallback "start an idle period" step 1 ("Optionally, if
+    /// the user agent determines the idle period should be delayed, return
+    /// from this algorithm"), decided for the loop: how many of
     /// `idle_requests`, from the first, may start an idle period at `now`.
-    /// Blink's idle periods follow the compositor (chromium/src
+    /// Crane follows Blink, whose idle periods follow the frames (chromium/src
     /// d5f4b92e2a5f, third_party/blink/renderer/platform/scheduler/
-    /// main_thread/main_thread_scheduler_impl.cc, common/idle_helper.cc):
+    /// main_thread/main_thread_scheduler_impl.cc and common/idle_helper.cc):
     /// - a frame's start ends any idle period (WillBeginFrame ->
     ///   EndIdlePeriod), so while a frame is coming none starts: 0;
     /// - a committed frame starts a short one, until the next frame is
@@ -1684,15 +1687,17 @@ pub const EventLoop = struct {
     ///   frame ended (`idle_requests_before_frame`);
     /// - a long one starts when no frame is expected
     ///   (BeginFrameNotExpectedSoon -> EnableLongIdlePeriod): all of them.
-    /// So an idle callback asked for while a frame is coming runs after it:
-    /// a new iframe's load handler's runs after the frame that reveals the
-    /// iframe's document (headless Chrome 157, lane idleattr1: 12 of 12),
-    /// and its long frame ends with its task - the iframe's Long Animation
-    /// Frames entry (loaf-script-window-attribution.html).
-    /// PROTOTYPE (lane idleattr1, wip): the choice between this and
-    /// Firefox's order (idle first in that case, 11 of 12: return
-    /// `idle_requests.items.len` always) is the user's; this function is the
-    /// one place it is made.
+    /// So an idle callback asked for while a frame is coming runs after it.
+    /// Chrome and Firefox differ here, and Safari ships no
+    /// requestIdleCallback: in a new iframe's load handler, headless Chrome
+    /// 157 ran the frame first 12 of 12 times and Firefox 161 the idle
+    /// callback 11 of 12 (lane idleattr1's probe, 2026-11-29). The user's
+    /// ruling [ruling idleattr1-1] takes Chrome's order: Long Animation
+    /// Frames, which only Chrome ships, ends the idle callback's long frame
+    /// with its task only when no frame is coming, so its entry is the
+    /// iframe's (loaf-script-window-attribution.html, the ancestor and
+    /// sibling subtests; Blink's animation_frame_timing_monitor.cc
+    /// OnMainThreadTaskCompleted, RequestedMainFramePending).
     fn idleRequestsAllowed(self: *const Self, now: i64) usize {
         const all = self.idle_requests.items.len;
         if (!self.frameArmed()) return all;

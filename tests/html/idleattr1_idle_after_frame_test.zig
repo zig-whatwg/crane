@@ -19,6 +19,10 @@
 //! iframe's own timeline (long-animation-frame/
 //! loaf-script-window-attribution.html, the ancestor and sibling subtests).
 //!
+//! The user's ruling [ruling idleattr1-1] (2026-11-29) takes Chrome's
+//! order; Firefox 161 runs the idle callback first in the iframe case (11 of
+//! 12), and Safari ships no requestIdleCallback.
+//!
 //! Headless Chrome 157, lane idleattr1's probe (11-29): in a new iframe's
 //! load handler, requestIdleCallback then requestAnimationFrame ran the
 //! frame first in 12 of 12 runs, the idle callback with 15-16 ms left (a
