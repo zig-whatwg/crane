@@ -93,11 +93,11 @@ const retained_key = "crane:retained";
 /// A world's options, recorded by the first realm made for it
 /// (engine.WorldRealmOptions).
 const Definition = struct {
-    /// OWNED (c_allocator).
+    /// OWNED (the agent's allocator, `AgentWorlds.allocator`).
     name: []u8,
     universal_access: bool,
     /// The world's own policy (engine.WorldRealmOptions.
-    /// content_security_policy), OWNED (c_allocator); null: the page's.
+    /// content_security_policy), OWNED (the agent's allocator); null: the page's.
     content_security_policy: ?[]u8 = null,
 };
 
@@ -142,11 +142,12 @@ const HandedProxy = struct {
 /// One agent's worlds, on its record (protocol_agents.AgentRecord.worlds):
 /// read and written on the agent's own thread only - the walk reads it in a
 /// collection's atomic pause, when nothing else runs there. Freed by the
-/// agent's end (`endAgent`). Storage: std.heap.c_allocator, as the agent's
-/// other per-realm maps (protocol_realms.WindowRealms).
+/// agent's end (`endAgent`). Storage: the agent's allocator (`allocator`).
 pub const AgentWorlds = struct {
-    /// The agent's allocator (`AgentRecord.allocator`), from the Browser's heap.
-    allocator: ?std.mem.Allocator = null,
+    /// The agent's allocator (`AgentRecord.allocator`), from the Browser's
+    /// heap: given by createAgent, with no default and no fallback - an
+    /// allocation here never leaves the agent's heap (audit report-B L3).
+    allocator: std.mem.Allocator,
     /// Every world realm, by realm.
     realms: std.AutoHashMapUnmanaged(Context, *WorldRealm) = .empty,
     /// The world realms of each main realm, in the order they were made.
@@ -170,7 +171,7 @@ pub const AgentWorlds = struct {
     active: bool = false,
 
     fn alloc(self: *const AgentWorlds) std.mem.Allocator {
-        return self.allocator orelse protocol_agents.currentAllocator();
+        return self.allocator;
     }
 };
 
@@ -664,7 +665,7 @@ pub fn endAgent(isolate: *ffi.Isolate, worlds: *AgentWorlds) void {
     var states = worlds.realms.valueIterator();
     while (states.next()) |state| state.*.allocator.destroy(state.*);
     worlds.realms.deinit(alloc);
-    worlds.* = .{};
+    worlds.* = .{ .allocator = alloc };
 }
 
 /// Every world realm of the agent ends - before its realms do

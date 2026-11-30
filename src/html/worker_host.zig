@@ -43,6 +43,7 @@ const interfaces = @import("interfaces");
 const dictionaries = @import("dictionaries");
 const webidl = @import("webidl");
 const engine = @import("engine");
+const callbacks = @import("callbacks");
 
 // A worker's module scripts: its module map, and import()'s graph.
 const module_script = @import("module_script.zig");
@@ -279,12 +280,14 @@ const AnimationFrames = struct {
             // 3.1-3.2. Let callback be callbacks[handle]; remove it.
             const entry = self.animation_frame_callbacks.orderedRemove(index);
             defer entry.callback.release();
-            // 3.3. Invoke callback with « now » and "report".
-            const completion = engine.invokeCallbackFunction(realm, "FrameRequestCallback", &entry.callback, .undefined, &.{.{ .number = now }}, .{
+            // 3.3. Invoke callback with « now » and "report" (no callback
+            // this value) - its generated invoker.
+            const returned = callbacks.call.FrameRequestCallback.invoke(realm, &entry.callback, .undefined, .{ .time = now }, .{
                 .report = self.reporter(),
-            }) catch continue;
-            switch (completion) {
-                inline else => |value| value.release(),
+            }, self.allocator) catch continue;
+            switch (returned) {
+                .normal => |held| held.release(self.allocator),
+                .throw => |thrown| thrown.release(),
             }
         }
     }
@@ -655,11 +658,18 @@ const TimerCall = struct {
                 const arguments = wctx.allocator.alloc(runtime.JSValue, ctx.arguments.len) catch return;
                 defer wctx.allocator.free(arguments);
                 for (arguments, ctx.arguments) |*argument, owned| argument.* = owned.value;
-                const completion = engine.invokeCallbackFunction(realm, if (ctx.is_interval) "TimerHandler:setInterval" else "TimerHandler:setTimeout", function, .global_this, arguments, .{
+                // The handler is a Function (TimerHandler's callback arm):
+                // its generated invoker, the arguments as its `any...`. Long
+                // Animation Frames names a timer's script "TimerHandler:..."
+                // through "record timing info for timer handler", never
+                // through the Function invoke's own record (and a worker's
+                // timers make no LoAF entries).
+                const returned = callbacks.call.Function.invoke(realm, function, .global_this, .{ .arguments = arguments }, .{
                     .report = wctx.reporter(),
-                }) catch return;
-                switch (completion) {
-                    inline else => |value| value.release(),
+                }, wctx.allocator) catch return;
+                switch (returned) {
+                    .normal => |held| held.release(wctx.allocator),
+                    .throw => |thrown| thrown.release(),
                 }
             },
             .string => |source| wctx.runTimerString(realm, source),

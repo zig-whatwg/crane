@@ -133,10 +133,26 @@ fn readBlobLazy(ctx: *anyopaque, allocator: std.mem.Allocator) fetch.internal.Bo
     return data.materialize(allocator);
 }
 
+/// An upload's whole body, its files read as they now are
+/// (dom.blob_bytes.readModeFor(.upload)).
+fn readBlobLazyAsIs(ctx: *anyopaque, allocator: std.mem.Allocator) fetch.internal.Body.LazySource.ReadError![]u8 {
+    const data: *@import("file").BlobData = @ptrCast(@alignCast(ctx));
+    return data.readAll(allocator, .as_is);
+}
+
+/// The file.BlobData a lazy body source reads - every lazy body source is
+/// one (a file-backed Blob's, or a FormData's composite) - BORROWED; null for
+/// a source of another kind.
+pub fn lazyBlobData(lazy: fetch.internal.Body.LazySource) ?*@import("file").BlobData {
+    if (lazy.ops != &blob_lazy_ops) return null;
+    return @ptrCast(@alignCast(lazy.ctx));
+}
+
 const blob_lazy_ops: fetch.internal.Body.LazySource.Ops = .{
     .retain = &retainBlobLazy,
     .release = &releaseBlobLazy,
     .read = &readBlobLazy,
+    .read_as_is = &readBlobLazyAsIs,
 };
 
 fn blobLazySource(data: *@import("file").BlobData) fetch.internal.Body.LazySource {
@@ -278,10 +294,22 @@ pub const Owner = struct {
 /// a stream of them - a pipe that has already ended. Either way the stream
 /// takes the bytes over.
 pub fn bodyStream(o: Owner) !?*runtime.Instance {
+    return bodyStreamReading(o, blob_bytes.readModeFor(.blob_read));
+}
+
+/// The body's stream, for fetch() to send (Request's bodyStreamToSend): a
+/// body made from a file-backed Blob reads its file as it now is
+/// (dom.blob_bytes.readModeFor(.upload), the user's ruling blobsrc2-9). A
+/// stream script already made keeps the way it was made.
+pub fn uploadBodyStream(o: Owner) !?*runtime.Instance {
+    return bodyStreamReading(o, blob_bytes.readModeFor(.upload));
+}
+
+fn bodyStreamReading(o: Owner, mode: blob_bytes.ReadMode) !?*runtime.Instance {
     if (o.stream.*) |stream| return stream;
     const body = o.body orelse return null;
     const stream = if (body.lazy) |lazy| blk: {
-        break :blk try LazyStream.create(o.instance.ctx, lazy);
+        break :blk try LazyStream.create(o.instance.ctx, lazy, mode);
     } else blk: {
         const pipe = if (body.pipe) |p| p else pipe_blk: {
             const source = try fetch.internal.PipeSource.create(body.allocator);
@@ -1068,12 +1096,32 @@ const FullRead = struct {
     }
 };
 
-/// Underlying byte source for a lazily materialized body (file-backed Blob or
-/// FormData containing file-backed Files). Materializes on first pull; read
-/// failures error the stream with the matching DOMException.
+/// Underlying byte source for a body made from a file-backed Blob or a
+/// FormData with file-backed Files (its lazy source is a file.BlobData,
+/// `blob_lazy_ops`): FileAPI "get stream" - each pull reads one chunk in a
+/// task of its own (dom.blob_bytes.ChunkedRead), enqueues it and settles the
+/// pull; the end closes the stream; a failed read errors it with the
+/// failure's DOMException (File API 7.1). The loop runs its other tasks
+/// between two chunks, where the first pull read the whole file in one
+/// (lane blobsrc2, finding 3b). A realm with no event loop reads the whole
+/// source at the first pull, as before.
 const LazyStream = struct {
     allocator: std.mem.Allocator,
+    ctx: runtime.Context,
     lazy: ?fetch.internal.Body.LazySource,
+    /// How its file parts are read (dom.blob_bytes.readModeFor).
+    mode: blob_bytes.ReadMode,
+    /// The chunked read, from the first pull to the end.
+    chunked: ?*blob_bytes.ChunkedRead = null,
+    /// The controller, from start until deinit.
+    controller: ?*runtime.Instance = null,
+    /// The pull a chunk is being read for.
+    pending_pull: ?js.Deferred = null,
+    /// The controller, held while a chunk is being read for it: a stream
+    /// script reaches only through a pending read() must not be collected
+    /// under the read (PipeStream's `network_hold`).
+    read_hold: ?js.Hold = null,
+    /// A realm with no loop: the whole source, read at the first pull.
     bytes: ?[]u8 = null,
     position: usize = 0,
     done: bool = false,
@@ -1083,11 +1131,11 @@ const LazyStream = struct {
     const chunk_size: usize = 64 * 1024;
     const vtable = srd.Source.VTable{ .start = start, .pull = pull, .cancel = cancel, .deinit = deinitSource };
 
-    fn create(ctx: runtime.Context, lazy: fetch.internal.Body.LazySource) !*runtime.Instance {
+    fn create(ctx: runtime.Context, lazy: fetch.internal.Body.LazySource, mode: blob_bytes.ReadMode) !*runtime.Instance {
         const realm = try js.Realm.ofContext(ctx);
         const allocator = ctx.allocator;
         const self = try allocator.create(LazyStream);
-        self.* = .{ .allocator = allocator, .lazy = lazy.retain() };
+        self.* = .{ .allocator = allocator, .ctx = ctx, .lazy = lazy.retain(), .mode = mode };
         self.busy += 1;
         const stream = srd.createReadableByteStream(realm, ctx, .{ .ctx = self, .vtable = &vtable });
         self.busy -= 1;
@@ -1098,54 +1146,63 @@ const LazyStream = struct {
         }
     }
 
-    fn start(_: ?*anyopaque, realm: js.Realm, _: *runtime.Instance) js.Error!js.Completion {
+    fn start(ctx: ?*anyopaque, realm: js.Realm, controller: *runtime.Instance) js.Error!js.Completion {
+        const self: *LazyStream = @ptrCast(@alignCast(ctx.?));
+        self.controller = controller;
         return .{ .normal = try realm.undefinedValue() };
     }
 
     fn pull(ctx: ?*anyopaque, realm: js.Realm, controller: *runtime.Instance) js.Error!js.Value {
         const self: *LazyStream = @ptrCast(@alignCast(ctx.?));
+        self.controller = controller;
         self.busy += 1;
         defer {
             self.busy -= 1;
             self.freeIfDone();
         }
         if (self.done) return realm.promiseResolvedWithUndefined();
-
-        if (self.bytes == null) {
+        if (self.bytes == null and self.chunked == null) {
             const lazy = self.lazy orelse {
                 self.done = true;
                 try srd.byteControllerClose(realm, controller);
                 return realm.promiseResolvedWithUndefined();
             };
-            self.lazy = null;
-            defer lazy.release();
-            self.bytes = lazy.read(self.allocator) catch |err| {
-                self.done = true;
-                if (err == error.OutOfMemory) return error.OutOfMemory;
-                const name: []const u8 = if (err == error.NotFoundError) "NotFoundError" else "NotReadableError";
-                const msg: []const u8 = if (err == error.NotFoundError)
-                    "A requested file or directory could not be found at the time an operation was processed."
-                else
-                    "The requested file could not be read.";
-                const dom_err = engine.createDOMException(realm.ctx, name, msg) catch return error.V8Failure;
-                defer dom_err.release();
-                const reason = realm.fromRuntime(dom_err.value) catch return error.V8Failure;
-                defer js.dispose(reason);
-                srd.byteControllerError(realm, controller, reason);
-                return realm.promiseResolvedWithUndefined();
+            // Every lazy body source is a BlobData (blob_lazy_ops): read it
+            // a chunk per task.
+            if (lazy.ops == &blob_lazy_ops) {
+                const data: *@import("file").BlobData = @ptrCast(@alignCast(lazy.ctx));
+                self.chunked = blob_bytes.ChunkedRead.start(self.ctx, data, blob_bytes.read_all_chunk, self.mode, self.client()) catch return error.OutOfMemory;
+            }
+            if (self.chunked == null) {
+                self.lazy = null;
+                defer lazy.release();
+                self.bytes = lazy.readAs(self.allocator, self.mode == .as_is) catch |err| {
+                    self.done = true;
+                    if (err == error.OutOfMemory) return error.OutOfMemory;
+                    self.errorWith(realm, controller, err);
+                    return realm.promiseResolvedWithUndefined();
+                };
+            }
+        }
+        if (self.chunked) |read| {
+            // One chunk read in a task of its own; this pull waits for it.
+            var d = try js.Deferred.init(realm);
+            const promise = js.clone(d.promise) catch |err| {
+                d.deinit();
+                return err;
             };
+            d.handOver();
+            self.pending_pull = d;
+            if (self.read_hold == null) self.read_hold = js.Hold.take(controller);
+            read.next();
+            return promise;
         }
 
         const bytes = self.bytes.?;
         if (self.position < bytes.len) {
             const chunk = bytes[self.position..][0..@min(chunk_size, bytes.len - self.position)];
             self.position += chunk.len;
-            const buffer = js.allocateBufferIn(realm, chunk.len) orelse return error.V8Failure;
-            defer js.dispose(buffer);
-            if (js.bufferBytes(buffer)) |dest| @memcpy(dest[0..chunk.len], chunk);
-            const view = try js.newView(.uint8, buffer, 0, chunk.len);
-            defer js.dispose(view);
-            try srd.byteControllerEnqueue(realm, controller, view);
+            try enqueueBytes(realm, controller, chunk);
         }
         if (!self.detached and self.position >= bytes.len) {
             self.done = true;
@@ -1154,25 +1211,141 @@ const LazyStream = struct {
         return realm.promiseResolvedWithUndefined();
     }
 
-    fn cancel(ctx: ?*anyopaque, realm: js.Realm, _: *runtime.Instance, _: js.Value) js.Error!js.Value {
-        const self: *LazyStream = @ptrCast(@alignCast(ctx.?));
-        self.done = true;
+    fn enqueueBytes(realm: js.Realm, controller: *runtime.Instance, chunk: []const u8) js.Error!void {
+        const buffer = js.allocateBufferIn(realm, chunk.len) orelse return error.V8Failure;
+        defer js.dispose(buffer);
+        if (js.bufferBytes(buffer)) |dest| @memcpy(dest[0..chunk.len], chunk);
+        const view = try js.newView(.uint8, buffer, 0, chunk.len);
+        defer js.dispose(view);
+        try srd.byteControllerEnqueue(realm, controller, view);
+    }
+
+    /// Error the stream with the read failure's DOMException.
+    fn errorWith(self: *LazyStream, realm: js.Realm, controller: *runtime.Instance, err: @import("file").FileReadError) void {
+        _ = self;
+        const name: []const u8 = if (err == error.NotFoundError) "NotFoundError" else "NotReadableError";
+        const msg: []const u8 = if (err == error.NotFoundError)
+            "A requested file or directory could not be found at the time an operation was processed."
+        else
+            "The requested file could not be read.";
+        const dom_err = engine.createDOMException(realm.ctx, name, msg) catch return;
+        defer dom_err.release();
+        const reason = realm.fromRuntime(dom_err.value) catch return;
+        defer js.dispose(reason);
+        srd.byteControllerError(realm, controller, reason);
+    }
+
+    fn client(self: *LazyStream) blob_bytes.ChunkedRead.Client {
+        return .{ .context = self, .chunk = onChunk, .end = onEnd, .failed = onFailed, .dropped = onDropped };
+    }
+
+    /// The pull waiting on the read is settled; the controller is let go.
+    fn settlePull(self: *LazyStream, realm: js.Realm) void {
+        if (self.pending_pull) |d| {
+            self.pending_pull = null;
+            d.resolveUndefined(realm);
+            d.deinit();
+        }
+        if (self.read_hold) |hold| {
+            self.read_hold = null;
+            hold.give();
+        }
+    }
+
+    fn endRead(self: *LazyStream) void {
+        if (self.chunked) |read| {
+            self.chunked = null;
+            read.cancel();
+        }
         if (self.lazy) |lazy| {
             self.lazy = null;
             lazy.release();
         }
+    }
+
+    fn onChunk(context: *anyopaque, chunk: []const u8) void {
+        const self: *LazyStream = @ptrCast(@alignCast(context));
+        self.busy += 1;
+        defer {
+            self.busy -= 1;
+            self.freeIfDone();
+        }
+        const realm = js.Realm.ofContext(self.ctx) catch return;
+        if (self.controller) |controller| if (!self.detached) enqueueBytes(realm, controller, chunk) catch {};
+        self.settlePull(realm);
+    }
+
+    fn onEnd(context: *anyopaque) void {
+        const self: *LazyStream = @ptrCast(@alignCast(context));
+        self.busy += 1;
+        defer {
+            self.busy -= 1;
+            self.freeIfDone();
+        }
+        self.done = true;
+        self.endRead();
+        const realm = js.Realm.ofContext(self.ctx) catch return;
+        if (self.controller) |controller| if (!self.detached) srd.byteControllerClose(realm, controller) catch {};
+        self.settlePull(realm);
+    }
+
+    fn onFailed(context: *anyopaque, err: @import("file").FileReadError) void {
+        const self: *LazyStream = @ptrCast(@alignCast(context));
+        self.busy += 1;
+        defer {
+            self.busy -= 1;
+            self.freeIfDone();
+        }
+        self.done = true;
+        self.endRead();
+        const realm = js.Realm.ofContext(self.ctx) catch return;
+        if (self.controller) |controller| if (!self.detached) self.errorWith(realm, controller, err);
+        self.settlePull(realm);
+    }
+
+    /// The realm's tasks no longer run: the pull is never settled; what it
+    /// holds goes.
+    fn onDropped(context: *anyopaque) void {
+        const self: *LazyStream = @ptrCast(@alignCast(context));
+        self.done = true;
+        self.endRead();
+        if (self.pending_pull) |d| {
+            self.pending_pull = null;
+            d.deinit();
+        }
+        if (self.read_hold) |hold| {
+            self.read_hold = null;
+            hold.give();
+        }
+        self.freeIfDone();
+    }
+
+    fn cancel(ctx: ?*anyopaque, realm: js.Realm, _: *runtime.Instance, _: js.Value) js.Error!js.Value {
+        const self: *LazyStream = @ptrCast(@alignCast(ctx.?));
+        self.done = true;
+        self.endRead();
+        self.settlePull(realm);
         return realm.promiseResolvedWithUndefined();
     }
 
     fn deinitSource(ctx: ?*anyopaque, _: std.mem.Allocator) void {
         const self: *LazyStream = @ptrCast(@alignCast(ctx.?));
         self.detached = true;
+        self.endRead();
+        if (self.pending_pull) |d| {
+            self.pending_pull = null;
+            d.deinit();
+        }
+        if (self.read_hold) |hold| {
+            self.read_hold = null;
+            hold.give();
+        }
         self.freeIfDone();
     }
 
     fn freeIfDone(self: *LazyStream) void {
         if (!self.detached or self.busy > 0) return;
-        if (self.lazy) |lazy| lazy.release();
+        self.endRead();
         if (self.bytes) |b| self.allocator.free(b);
         self.allocator.destroy(self);
     }
@@ -1525,76 +1698,25 @@ fn formHasFileBackedEntry(form: *runtime.Instance) bool {
     return false;
 }
 
-const MultipartPart = union(enum) {
-    bytes: []u8,
-    blob: *@import("file").BlobData,
-};
-
-const LazyMultipart = struct {
-    allocator: std.mem.Allocator,
-    ref_count: std.atomic.Value(u32) = .init(1),
-    parts: []MultipartPart,
-    total_size: u64,
-
-    const ops: fetch.internal.Body.LazySource.Ops = .{
-        .retain = &retain,
-        .release = &release,
-        .read = &read,
-    };
-
-    fn retain(ctx: *anyopaque) void {
-        const self: *LazyMultipart = @ptrCast(@alignCast(ctx));
-        _ = self.ref_count.fetchAdd(1, .monotonic);
-    }
-
-    fn release(ctx: *anyopaque) void {
-        const self: *LazyMultipart = @ptrCast(@alignCast(ctx));
-        const previous = self.ref_count.fetchSub(1, .release);
-        std.debug.assert(previous > 0);
-        if (previous != 1) return;
-        _ = self.ref_count.load(.acquire);
-        for (self.parts) |part| switch (part) {
-            .bytes => |b| self.allocator.free(b),
-            .blob => |blob| blob.deinit(),
-        };
-        self.allocator.free(self.parts);
-        self.allocator.destroy(self);
-    }
-
-    fn read(ctx: *anyopaque, allocator: std.mem.Allocator) fetch.internal.Body.LazySource.ReadError![]u8 {
-        const self: *LazyMultipart = @ptrCast(@alignCast(ctx));
-        const total = std.math.cast(usize, self.total_size) orelse return error.OutOfMemory;
-        const out = try allocator.alloc(u8, total);
-        errdefer allocator.free(out);
-        var cursor: usize = 0;
-        for (self.parts) |part| switch (part) {
-            .bytes => |b| {
-                @memcpy(out[cursor..][0..b.len], b);
-                cursor += b.len;
-            },
-            .blob => |blob| {
-                var bytes = try blob.readBytes(allocator);
-                defer bytes.deinit();
-                @memcpy(out[cursor..][0..bytes.slice.len], bytes.slice);
-                cursor += bytes.slice.len;
-            },
-        };
-        return out;
-    }
-};
-
+/// The multipart/form-data encoding algorithm over `form`'s entry list when
+/// one of its Files is file-backed: the body as a composite file.BlobData -
+/// the encoded headers, boundaries and in-memory values as bytes parts, each
+/// file-backed File's parts as they are (file.algorithms.processBlobPartsToData,
+/// as `new Blob([..., file, ...])` makes one) - read only when the body is
+/// read or sent, through the same lazy source and chunked read a Blob body
+/// has (lane blobsrc2). OWNED: one reference.
 fn encodeMultipartLazy(allocator: std.mem.Allocator, form: *runtime.Instance, boundary: []const u8, enc: *const encoding.Encoding) Error!struct { source: fetch.internal.Body.LazySource, total_size: u64 } {
-    var parts: std.ArrayListUnmanaged(MultipartPart) = .empty;
-    errdefer {
-        for (parts.items) |part| switch (part) {
-            .bytes => |b| allocator.free(b),
-            .blob => |blob| blob.deinit(),
-        };
+    const BlobPart = @import("file").algorithms.BlobPart;
+    var parts: std.ArrayListUnmanaged(BlobPart) = .empty;
+    // The encoded pieces, owned here until the BlobData copies them.
+    var pieces: std.ArrayListUnmanaged([]u8) = .empty;
+    defer {
+        for (pieces.items) |piece| allocator.free(piece);
+        pieces.deinit(allocator);
         parts.deinit(allocator);
     }
     var buf: std.ArrayListUnmanaged(u8) = .empty;
     defer buf.deinit(allocator);
-    var total_size: u64 = 0;
 
     const entries = interfaces.FormData.getEntriesForIterable(form) orelse &.{};
     for (entries) |entry| {
@@ -1627,15 +1749,8 @@ fn encodeMultipartLazy(allocator: std.mem.Allocator, form: *runtime.Instance, bo
                     if (data.memoryBytes()) |mem| {
                         try buf.appendSlice(allocator, mem);
                     } else {
-                        if (buf.items.len > 0) {
-                            const flushed = try buf.toOwnedSlice(allocator);
-                            errdefer allocator.free(flushed);
-                            total_size += flushed.len;
-                            try parts.append(allocator, .{ .bytes = flushed });
-                        }
-                        try parts.ensureUnusedCapacity(allocator, 1);
-                        parts.appendAssumeCapacity(.{ .blob = data.retain() });
-                        total_size += data.size();
+                        try flushPiece(allocator, &buf, &pieces, &parts);
+                        try parts.append(allocator, .{ .blob = data });
                     }
                 }
             },
@@ -1645,24 +1760,20 @@ fn encodeMultipartLazy(allocator: std.mem.Allocator, form: *runtime.Instance, bo
     try buf.appendSlice(allocator, "--");
     try buf.appendSlice(allocator, boundary);
     try buf.appendSlice(allocator, "--\r\n");
-    if (buf.items.len > 0) {
-        const flushed = try buf.toOwnedSlice(allocator);
-        errdefer allocator.free(flushed);
-        total_size += flushed.len;
-        try parts.append(allocator, .{ .bytes = flushed });
-    }
+    try flushPiece(allocator, &buf, &pieces, &parts);
 
-    const owned_parts = try parts.toOwnedSlice(allocator);
-    errdefer {
-        for (owned_parts) |part| switch (part) {
-            .bytes => |b| allocator.free(b),
-            .blob => |blob| blob.deinit(),
-        };
-        allocator.free(owned_parts);
-    }
-    const self = try allocator.create(LazyMultipart);
-    self.* = .{ .allocator = allocator, .parts = owned_parts, .total_size = total_size };
-    return .{ .source = .{ .ctx = self, .ops = &LazyMultipart.ops }, .total_size = total_size };
+    const data = @import("file").algorithms.processBlobPartsToData(allocator, parts.items, .{ .endings = .transparent }, "") catch return error.OutOfMemory;
+    return .{ .source = .{ .ctx = data, .ops = &blob_lazy_ops }, .total_size = data.size() };
+}
+
+/// The encoded bytes so far, as a part of their own.
+fn flushPiece(allocator: std.mem.Allocator, buf: *std.ArrayListUnmanaged(u8), pieces: *std.ArrayListUnmanaged([]u8), parts: *std.ArrayListUnmanaged(@import("file").algorithms.BlobPart)) Error!void {
+    if (buf.items.len == 0) return;
+    try pieces.ensureUnusedCapacity(allocator, 1);
+    try parts.ensureUnusedCapacity(allocator, 1);
+    const piece = try buf.toOwnedSlice(allocator);
+    pieces.appendAssumeCapacity(piece);
+    parts.appendAssumeCapacity(.{ .buffer = piece });
 }
 
 /// The multipart/form-data encoding algorithm over `form`'s entry list, with

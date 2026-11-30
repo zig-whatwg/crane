@@ -1248,17 +1248,19 @@ const ErrorTask = struct {
         ) catch return;
         const gen = runtime.SlabAllocator.generationOf(err_obj);
         defer err_obj.releaseIfUnwrapped(gen);
-        // §6.7 step 3: Invoke callback with « error » and "report".
-        const completion = engine.invokeCallbackFunction(
+        // §6.7 step 3: Invoke callback with « error » and "report" - its
+        // generated invoker.
+        const returned = callbacks.call.PositionErrorCallback.invoke(
             exec_realm,
-            "PositionErrorCallback",
             &self.callback,
             .undefined,
-            &.{.{ .instance = err_obj }},
+            .{ .positionError = err_obj },
             .{ .report = .{ .report = reportCallbackException, .host = exec_realm } },
+            self.allocator,
         ) catch return;
-        switch (completion) {
-            inline else => |value| value.release(),
+        switch (returned) {
+            .normal => |held| held.release(self.allocator),
+            .throw => |thrown| thrown.release(),
         }
     }
 
@@ -1390,16 +1392,17 @@ const SuccessTask = struct {
         defer pos.releaseIfUnwrapped(pos_gen);
         // §6.6 step 5.3.1.2.3 / 5.3.3.2.1 / 5.3.8: Invoke successCallback with
         // « position » and "report".
-        const completion = engine.invokeCallbackFunction(
+        const returned = callbacks.call.PositionCallback.invoke(
             realm,
-            "PositionCallback",
             &self.callback,
             .undefined,
-            &.{.{ .instance = pos }},
+            .{ .position = pos },
             .{ .report = .{ .report = reportCallbackException, .host = realm } },
+            self.allocator,
         ) catch return;
-        switch (completion) {
-            inline else => |value| value.release(),
+        switch (returned) {
+            .normal => |held| held.release(self.allocator),
+            .throw => |thrown| thrown.release(),
         }
     }
 

@@ -1854,6 +1854,12 @@ fn dispatchOnPath(dispatch_path: *dom_module.event_dispatch.DispatchPath, target
     // can invalidate it mid-dispatch.
     const event_type_string = interfaces.Event.get_type(event) catch runtime.DOMString.initEmpty();
     const event_type = event_type_string.asSlice();
+    // Event Timing 3.1, right after step 1: compute interactionId and
+    // initialize event timing (dom.event_timing); right before the dispatch
+    // returns, whichever way, finalize event timing. An untrusted event -
+    // every script's dispatchEvent - pays one branch.
+    const timing_entry = dom_module.event_timing.beginDispatch(event, state.is_trusted, event_type);
+    defer dom_module.event_timing.endDispatch(timing_entry, event, target);
     const bubbles = interfaces.Event.get_bubbles(event) catch false;
     // The type every listener is matched against, looked up once for the
     // whole dispatch (dom.event_listener_list.Key): the event's type cannot
@@ -2235,19 +2241,20 @@ fn callListener(callback: engine.CallbackInterface, event: *runtime.Instance, cu
     // (EventTarget-this-of-listener.html). "If this throws an exception
     // exception: report exception for listener's callback's corresponding
     // JavaScript object's associated realm's global object."
+    // EventListener's generated invoker: `undefined handleEvent(Event event)`.
     var reporter = DispatchReporter{ .realm = realm, .did_throw = did_throw };
-    const completion = engine.callUserObjectOperation(realm, "EventListener", &held, "handleEvent", .{ .value = .{ .instance = current_target } }, &.{.{ .instance = event }}, .{
+    const returned = interfaces.EventListener.invoke_handleEvent(realm, &held, .{ .value = .{ .instance = current_target } }, event, .{
         .report = .{ .report = DispatchReporter.report, .host = &reporter },
-    }) catch |err| {
+    }, realm.allocator) catch |err| {
         log.debug("listener call failed: {}", .{err});
         return;
     };
-    switch (completion) {
+    switch (returned) {
         .throw => |thrown| {
             if (did_throw) |flag| flag.* = true;
             thrown.release();
         },
-        .normal => |value| value.release(),
+        .normal => |value| value.release(realm.allocator),
     }
 }
 
@@ -2306,14 +2313,11 @@ fn invokeIdlEventHandler(instance: *runtime.Instance, event: *runtime.Instance, 
             instance.stateAs(interfaces.WorkerGlobalScope.State) != null);
 
     // Step 4: invoke callback with the event - or, for special error event
-    // handling, with the event's message, filename, lineno, colno and error -
-    // with callback this value set to event's currentTarget.
-    const event_argument = [_]runtime.JSValue{.{ .instance = event }};
+    // handling, with the event's message, filename, lineno, colno and error
+    // (OnErrorEventHandlerNonNull's five arguments) - with callback this
+    // value set to event's currentTarget.
     var error_arguments: ErrorEventArguments = undefined;
-    const args: []const runtime.JSValue = if (special_error_event_handling) blk: {
-        error_arguments = ErrorEventArguments.of(event) catch return;
-        break :blk &error_arguments.values;
-    } else &event_argument;
+    if (special_error_event_handling) error_arguments = ErrorEventArguments.of(event) catch return;
     defer if (special_error_event_handling) error_arguments.deinit(event.ctx.allocator);
 
     // DOM inner invoke steps 2.9-2.10 and 2.15 for the event handler's
@@ -2391,19 +2395,26 @@ fn invokeIdlEventHandler(instance: *runtime.Instance, event: *runtime.Instance, 
         return;
     }
 
-    const completion = engine.invokeCallbackFunction(realm, "EventHandlerNonNull", &callback, .{ .value = .{ .instance = instance } }, args, behavior) catch |err| {
+    // The callback's generated invoker: OnErrorEventHandlerNonNull with the
+    // five arguments, EventHandlerNonNull with « event » - both `any`.
+    const this_arg: engine.CallbackThis = .{ .value = .{ .instance = instance } };
+    const allocator = event.ctx.allocator;
+    const returned = (if (special_error_event_handling)
+        callbacks.call.OnErrorEventHandlerNonNull.invoke(realm, &callback, this_arg, error_arguments.args(), behavior, allocator)
+    else
+        callbacks.call.EventHandlerNonNull.invoke(realm, &callback, this_arg, .{ .event = event }, behavior, allocator)) catch |err| {
         log.debug("event handler not invoked: {}", .{err});
         return;
     };
-    const return_value = switch (completion) {
-        .normal => |normal| normal,
+    const return_value = switch (returned) {
+        .normal => |held| held,
         .throw => |thrown| {
             if (did_throw) |flag| flag.* = true;
             thrown.release();
             return;
         },
     };
-    defer return_value.release();
+    defer return_value.release(allocator);
 
     // Step 5: process the return value.
     // Otherwise only an exact true (special error handling) or an exact
@@ -2417,14 +2428,18 @@ fn invokeIdlEventHandler(instance: *runtime.Instance, event: *runtime.Instance, 
 }
 
 /// The five arguments `onerror` on a global is invoked with: the ErrorEvent's
-/// message, filename, lineno, colno and error. The strings are the getters'
-/// copies and the error is the getter's hold (a getter's result is its
-/// caller's - retainValue().take()), all released by `deinit`.
+/// message, filename, lineno, colno and error - OnErrorEventHandlerNonNull's
+/// `(Event or DOMString) event, optional DOMString source, optional unsigned
+/// long lineno, optional unsigned long colno, optional any error`, which its
+/// generated invoker converts. The strings are the getters' copies and the
+/// error is the getter's hold (a getter's result is its caller's -
+/// retainValue().take()), all released by `deinit`.
 const ErrorEventArguments = struct {
     message: runtime.DOMString,
     filename: []const u8,
+    lineno: u32,
+    colno: u32,
     @"error": engine.Owned,
-    values: [5]runtime.JSValue,
 
     fn of(event: *runtime.Instance) !ErrorEventArguments {
         const ErrorEvent = interfaces.ErrorEvent;
@@ -2437,14 +2452,21 @@ const ErrorEventArguments = struct {
         return .{
             .message = message,
             .filename = filename,
+            .lineno = ErrorEvent.get_lineno(event) catch 0,
+            .colno = ErrorEvent.get_colno(event) catch 0,
             .@"error" = @"error",
-            .values = .{
-                runtime.JSValue.fromStringRef(message.asSlice()),
-                runtime.JSValue.fromStringRef(filename),
-                runtime.JSValue.fromNumber(@floatFromInt(ErrorEvent.get_lineno(event) catch 0)),
-                runtime.JSValue.fromNumber(@floatFromInt(ErrorEvent.get_colno(event) catch 0)),
-                @"error".value,
-            },
+        };
+    }
+
+    /// The arguments as the callback's typed Args, BORROWING this struct's
+    /// strings and error.
+    fn args(self: *const ErrorEventArguments) callbacks.call.OnErrorEventHandlerNonNull.Args {
+        return .{
+            .event = .{ .domstring = runtime.DOMString.initInterned(self.message.asSlice()) },
+            .source = .passed(runtime.DOMString.initInterned(self.filename)),
+            .lineno = .passed(self.lineno),
+            .colno = .passed(self.colno),
+            .@"error" = .passed(self.@"error".value),
         };
     }
 

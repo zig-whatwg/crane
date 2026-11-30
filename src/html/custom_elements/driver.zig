@@ -2,6 +2,7 @@
 const std = @import("std");
 const runtime = @import("runtime");
 const engine = @import("engine");
+const callbacks = @import("callbacks");
 const dom = @import("dom");
 const interfaces = @import("interfaces");
 const core = @import("html_core");
@@ -240,13 +241,19 @@ fn invokeReaction(_: void, element: *runtime.Instance, reaction: *Reaction) void
                     break :blk arguments[0..2];
                 },
             };
-            // Invoke reactions step 1.2.2: WebIDL invocation reports a callback
-            // exception in its own realm and continues with the next reaction.
-            const completion = engine.invokeCallbackFunction(element.ctx, "Function", callback, .{ .value = .{ .instance = element } }, args, .{
+            // Invoke reactions step 1.2.2: "Invoke callback with reaction's
+            // arguments and "report", and callback this value set to
+            // element" - a lifecycle callback is a Function, its arguments
+            // its `any...` (the generated invoker). WebIDL invocation reports
+            // a callback exception in its own realm and continues with the
+            // next reaction.
+            const allocator = element.ctx.allocator;
+            const returned = callbacks.call.Function.invoke(element.ctx, callback, .{ .value = .{ .instance = element } }, .{ .arguments = args }, .{
                 .report = .{ .report = reportException, .host = element.ctx },
-            }) catch return;
-            switch (completion) {
-                inline else => |value| value.release(),
+            }, allocator) catch return;
+            switch (returned) {
+                .normal => |held| held.release(allocator),
+                .throw => |thrown| thrown.release(),
             }
         },
     }

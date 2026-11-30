@@ -269,6 +269,10 @@ pub const Transaction = struct {
         // A null body status's body is made null by main fetch (step 20):
         // stored now without one too, or the writer would see it cancelled.
         const bodiless = redirect or isNullBodyStatus(response.status);
+        // A body made from a file-backed Blob has no bytes here to store (a
+        // network response never has one; lane blobsrc2, finding 3c): stored,
+        // it would be an empty body under the file's length.
+        if (response.body) |b| if (b.lazy != null) return;
         const pipe: ?*body_pipe.BodyPipe = if (response.body) |b| b.pipe else null;
         // A pipe that is no longer open at the head failed or was cancelled:
         // there is no whole body to store.

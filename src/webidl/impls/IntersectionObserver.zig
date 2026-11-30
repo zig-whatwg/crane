@@ -7,6 +7,7 @@
 //! document's viewport.
 
 const std = @import("std");
+const log = std.log.scoped(.intersection_observer);
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
@@ -528,7 +529,11 @@ pub fn call_takeRecords(instance: *runtime.Instance) anyerror!runtime.JSValue {
     const made = engine.createSequenceOfPlatformObjects(engine.currentRealm() orelse instance.ctx, entries);
     internal.delivering = &.{};
     const array = made catch |err| {
-        for (entries) |entry| runtime.Instance.deinit(entry);
+        // Only the entries it had not wrapped: wrapping goes entry by entry,
+        // and one wrapped before the failure is its wrapper cache's (freed
+        // here too, it was freed twice - MutationObserver's takeRecords
+        // frees its records the same way). No script ran since the wraps.
+        for (entries) |entry| if (!engine.hasWrapper(entry)) runtime.Instance.deinit(entry);
         return err;
     };
     // OWNED: the binding takes it.
@@ -702,7 +707,11 @@ fn updateIntersectionObservationsStep(document: *runtime.Instance, frame: @impor
         const internal = held.live() orelse continue;
         forgetCollectedTargets(held.observer, internal);
         computeIntersections(internal) catch |err| {
-            std.log.err("IntersectionObserver: computeIntersections failed: {}", .{err});
+            // An observer whose update ran out of memory queues nothing this
+            // time: a warning, as MutationObserver's notify logs its failed
+            // invocations (lane leaks6), never an error report - nothing in
+            // the program is wrong.
+            log.warn("updating an intersection observer's observations failed: {s}", .{@errorName(err)});
             continue;
         };
         if (internal.queued_entries.items.len > 0) queued = true;
@@ -799,7 +808,7 @@ fn notifyIntersectionObservers(data: ?*anyopaque) void {
     for (observers) |held| {
         const internal = held.live() orelse continue;
         invokeCallback(internal) catch |err| {
-            std.log.err("IntersectionObserver: invokeCallback failed: {}", .{err});
+            log.warn("invoking an intersection observer's callback failed: {s}", .{@errorName(err)});
         };
         // Its entries delivered, an observer that observes nothing leaves
         // the list (`listWhileActive`).
@@ -1038,29 +1047,33 @@ fn invokeCallback(internal: *InternalState) !void {
     }
     const callback = traced.asFunction();
 
-    // queue as a sequence<IntersectionObserverEntry>, made in the callback's
-    // realm and world (WebIDL invoke steps 5 and 10: dom.callback_sequences).
-    // Wrapping hands each entry to the wrapper cache, which owns them from
-    // here; until the sequence holds them they are traced from the observer
-    // (P6).
-    internal.delivering = queue;
-    const made = engine.createSequenceOfPlatformObjects(dom.callback_sequences.argumentRealm(realm, &callback), queue);
-    internal.delivering = &.{};
-    const entries = made catch |err| {
-        for (queue) |entry| runtime.Instance.deinit(entry);
+    // The entries are handed to the generated invoker, which makes queue a
+    // sequence<IntersectionObserverEntry> in the callback's realm and world
+    // (WebIDL invoke steps 5 and 10) - each wrap hands an entry to its
+    // wrapper cache. After the call, on every path, the entries nothing
+    // wrapped are freed (dom.callback_sequences.HandedObjects): freeing all
+    // of them when the sequence failed part-way freed the wrapped ones twice.
+    var handed: dom.callback_sequences.HandedObjects = undefined;
+    handed.init(internal.allocator, queue) catch |err| {
+        dom.callback_sequences.HandedObjects.freeAllUnhanded(queue);
         return err;
     };
-    defer entries.release();
+    defer handed.end();
+    // Traced from the observer while the invoker converts them (P6); cleared
+    // before `handed.end()` frees what is left.
+    internal.delivering = queue;
+    defer internal.delivering = &.{};
 
     // 5. Invoke callback with queue as the first argument, observer as the
     // second argument, and observer as the callback this value. If this
     // throws an exception, report the exception.
-    const this_value: runtime.JSValue = .{ .instance = observer };
-    const completion = try engine.invokeCallbackFunction(realm, "IntersectionObserverCallback", &callback, .{ .value = this_value }, &.{ entries.value, this_value }, .{
-        .report = .{ .report = reportException, .host = realm },
-    });
-    switch (completion) {
-        inline else => |value| value.release(),
+    const returned = try callbacks.call.IntersectionObserverCallback.invoke(realm, &callback, .{ .value = .{ .instance = observer } }, .{
+        .entries = queue,
+        .observer = observer,
+    }, .{ .report = .{ .report = reportException, .host = realm } }, internal.allocator);
+    switch (returned) {
+        .normal => |held| held.release(internal.allocator),
+        .throw => |thrown| thrown.release(),
     }
 }
 

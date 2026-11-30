@@ -11,7 +11,11 @@
 //!
 //! Alongside the per-type table, prints the 4-partition Browser heap summary
 //! (`node`, `satellite`, `objects` [state+inst and general], `bytes`, and
-//! task-scoped `quarantine`) from `scope.existingHeapEngine().stats()`.
+//! task-scoped `quarantine`) from `scope.existingHeapEngine().stats()`, and
+//! the free bytes inside active spans, per partition and per class
+//! (`Engine.classStats`; allocator-hardening design 5.1: "Batch A reports
+//! 'free bytes in active spans' per class. If large classes show such runs,
+//! a discard pass for classes of 4 KiB and over is a follow-up").
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -36,10 +40,14 @@ pub const Report = struct {
     total_slot_bytes: usize,
     total_satellite_bytes: usize,
     heap_stats: ?runtime.heap.Stats,
+    /// The heap's classes with free bytes inside active spans, most first.
+    classes: []runtime.heap.ClassStats = &.{},
 
     pub fn deinit(self: *Report, allocator: std.mem.Allocator) void {
         allocator.free(self.rows);
         self.rows = &.{};
+        allocator.free(self.classes);
+        self.classes = &.{};
     }
 
     pub fn totalBytes(self: *const Report) usize {
@@ -115,7 +123,10 @@ pub fn collect(scope: *runtime.BrowserScope, allocator: std.mem.Allocator) !Repo
     }.more);
 
     const heap_stats = if (scope.existingHeapEngine()) |eng| eng.stats() else null;
+    const classes: []runtime.heap.ClassStats = if (scope.existingHeapEngine()) |eng| try slackClasses(eng, allocator) else &.{};
+    errdefer allocator.free(classes);
     return .{
+        .classes = classes,
         .rows = try rows.toOwnedSlice(allocator),
         .total_instances = walk.total_instances,
         .total_state_bytes = walk.total_state_bytes,
@@ -123,6 +134,35 @@ pub fn collect(scope: *runtime.BrowserScope, allocator: std.mem.Allocator) !Repo
         .total_satellite_bytes = walk.total_satellite_bytes,
         .heap_stats = heap_stats,
     };
+}
+
+/// Every class of the heap with free bytes inside its active spans (a span
+/// with a live block and room), most first: where a discard pass for the
+/// large classes would find page-sized runs (design 5.1).
+fn slackClasses(engine: *runtime.heap.Engine, allocator: std.mem.Allocator) ![]runtime.heap.ClassStats {
+    const Gather = struct {
+        list: std.ArrayListUnmanaged(runtime.heap.ClassStats) = .empty,
+        allocator: std.mem.Allocator,
+        failed: bool = false,
+
+        fn visit(self: *@This(), cs: runtime.heap.ClassStats) void {
+            if (cs.free_bytes_in_active_spans == 0) return;
+            self.list.append(self.allocator, cs) catch {
+                self.failed = true;
+            };
+        }
+    };
+    var gather: Gather = .{ .allocator = allocator };
+    errdefer gather.list.deinit(allocator);
+    inline for (.{ .node, .satellite, .objects, .bytes }) |pid| engine.classStats(pid, &gather, Gather.visit);
+    if (gather.failed) return error.OutOfMemory;
+    std.mem.sort(runtime.heap.ClassStats, gather.list.items, {}, struct {
+        fn more(_: void, a: runtime.heap.ClassStats, b: runtime.heap.ClassStats) bool {
+            if (a.free_bytes_in_active_spans != b.free_bytes_in_active_spans) return a.free_bytes_in_active_spans > b.free_bytes_in_active_spans;
+            return a.block_bytes > b.block_bytes;
+        }
+    }.more);
+    return gather.list.toOwnedSlice(allocator);
 }
 
 fn satelliteBytesOf(instance: *runtime.Instance) usize {
@@ -186,8 +226,8 @@ pub fn writeReport(report: *const Report, out: *std.Io.Writer) !void {
 
     if (report.heap_stats) |st| {
         try out.writeAll("\nBrowser Heap Partitions:\n");
-        try out.print("{s:<22}  {s:>10}  {s:>12}  {s:>12}  {s:>10}  {s:>10}  {s:>10}\n", .{
-            "partition", "live blks", "live B", "committed B", "act spans", "emp spans", "dec spans",
+        try out.print("{s:<22}  {s:>10}  {s:>12}  {s:>12}  {s:>10}  {s:>10}  {s:>10}  {s:>12}\n", .{
+            "partition", "live blks", "live B", "committed B", "act spans", "emp spans", "dec spans", "free B act",
         });
         try writePartitionRow(out, "node", st.node);
         try writePartitionRow(out, "satellite", st.satellite);
@@ -209,13 +249,33 @@ pub fn writeReport(report: *const Report, out: *std.Io.Writer) !void {
                 st.quarantine_total_evicted,
             },
         );
+        try out.print("\nFree bytes in active spans, by class ({d}; design 5.1: page-sized runs in classes of 4 KiB and over call for a discard pass):\n", .{report.classes.len});
+        try out.print("{s:<20}{s:>8}  {s:>10}  {s:>10}  {s:>12}\n", .{ "partition", "block B", "act spans", "live blks", "free B act" });
+        for (report.classes) |cs| {
+            try out.print("{s:<20}{d:>8}  {d:>10}  {d:>10}  {d:>12}\n", .{
+                classLabel(cs),
+                cs.block_bytes,
+                cs.spans_active,
+                cs.live_blocks,
+                cs.free_bytes_in_active_spans,
+            });
+        }
     } else {
         try out.writeAll("\nBrowser Heap Partitions: (no heap engine attached)\n");
     }
 }
 
+fn classLabel(cs: runtime.heap.ClassStats) []const u8 {
+    return switch (cs.partition) {
+        .node => "node",
+        .satellite => "satellite",
+        .objects => if (cs.general) "objects general" else "objects state",
+        .bytes => "bytes",
+    };
+}
+
 fn writePartitionRow(out: *std.Io.Writer, name: []const u8, p: runtime.heap.PartitionStats) !void {
-    try out.print("{s:<22}  {d:>10}  {d:>12}  {d:>12}  {d:>10}  {d:>10}  {d:>10}\n", .{
+    try out.print("{s:<22}  {d:>10}  {d:>12}  {d:>12}  {d:>10}  {d:>10}  {d:>10}  {d:>12}\n", .{
         name,
         p.live_blocks,
         p.live_bytes,
@@ -223,5 +283,6 @@ fn writePartitionRow(out: *std.Io.Writer, name: []const u8, p: runtime.heap.Part
         p.spans_active,
         p.spans_empty,
         p.spans_decommitted,
+        p.free_bytes_in_active_spans,
     });
 }

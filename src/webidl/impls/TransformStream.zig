@@ -10,6 +10,7 @@ const interfaces = @import("interfaces");
 const dictionaries = @import("dictionaries");
 const webidl = @import("webidl");
 const engine = @import("engine");
+const callbacks = @import("callbacks");
 const js = @import("dom").streams_js;
 const sw = @import("dom").streams_writable;
 const st = @import("dom").streams_transform;
@@ -124,7 +125,7 @@ pub fn call_constructor(ctx: runtime.Context, transformer: webidl.Opt(runtime.JS
     // constructor's own values; the dictionary is the controller's now.
     // Step 13: Otherwise, resolve startPromise with undefined.
     if (start_callback) |start_fn| {
-        switch (try realm.call(start_fn, transformer_object, &.{realm.instanceValue(controller)})) {
+        switch (try realm.invokeAny(callbacks.call.TransformerStartCallback, start_fn, transformer_object, .{ .controller = controller })) {
             .normal => |v| {
                 defer js.dispose(v);
                 start_promise.resolve(realm, v);

@@ -184,6 +184,9 @@ pub const developer_console = @import("developer_console.zig");
 /// The Performance Timeline: each global's entry buffers and registered
 /// performance observers, kept by its Performance object.
 pub const performance_timeline = @import("performance_timeline.zig");
+// Event Timing's processing model: DOM dispatch's timing entries, eventCounts,
+// interactionCount and the rendering step that dispatches them (lane bindfix2).
+pub const event_timing = @import("event_timing.zig");
 pub const policy_containers = @import("policy_containers.zig");
 /// CSP 5.5 report a violation: the securitypolicyviolation event at the
 /// global's side.

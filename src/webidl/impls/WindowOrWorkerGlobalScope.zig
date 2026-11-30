@@ -463,11 +463,14 @@ const Microtask = struct {
     fn run(data: ?*anyopaque, _: runtime.JSValue) void {
         const self: *Microtask = @ptrCast(@alignCast(data.?));
         defer self.deinit();
-        const completion = engine.invokeCallbackFunction(self.realm, "VoidFunction", &self.callback, .undefined, &.{}, .{
+        // HTML queueMicrotask() step 1's microtask: "invoke callback with «
+        // » and "report"" - its generated invoker.
+        const returned = callbacks.call.VoidFunction.invoke(self.realm, &self.callback, .undefined, .{}, .{
             .report = .{ .report = reportException, .host = self.realm },
-        }) catch return;
-        switch (completion) {
-            inline else => |value| value.release(),
+        }, self.allocator) catch return;
+        switch (returned) {
+            .normal => |held| held.release(self.allocator),
+            .throw => |thrown| thrown.release(),
         }
     }
 
@@ -952,8 +955,19 @@ const FetchCall = struct {
         self.pending_request = null;
         // A body made from a ReadableStream: its source is null (Fetch
         // "extract a body"), which is what HTTP-network fetch and
-        // HTTP-redirect fetch ask of it. Its bytes are here already.
-        const body = fetch.internal.Body.fromSource(self.allocator, .none, bytes.len) catch {
+        // HTTP-redirect fetch ask of it. Its bytes are here already. A body
+        // made from a Blob (or a FormData) that was read through its stream
+        // here - a file-backed one is sent so (Request's bodyStreamToSend) -
+        // keeps its source: "extract a body" makes a Blob's source the Blob,
+        // and with a null source HTTP-network fetch step 8.3 refuses the
+        // body on an HTTP/1.x connection, as HTTP-redirect fetch step 13 and
+        // a 401's replay (HTTP-network-or-cache fetch step 15.2) refuse to
+        // send it again (lane blobsrc2, finding 3c).
+        const source: fetch.internal.BodySource = if (request.body) |old| switch (old) {
+            .body => |b| if (b.lazy != null) b.source else .none,
+            .bytes => .none,
+        } else .none;
+        const body = fetch.internal.Body.fromSource(self.allocator, source, bytes.len) catch {
             request.deinit();
             return self.startFailed();
         };

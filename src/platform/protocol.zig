@@ -1910,10 +1910,18 @@ pub const PickedFileRead = extern struct {
     bytes: Bytes = .{},
 };
 
+/// How `readPickedFile` reads: `snapshot`, only while the file is the one
+/// that was chosen - its size and modification time as they were (File API
+/// 7.1: a file whose snapshot state changed is NotReadableError) - or
+/// `unchecked`, as it now is, whatever its size and time (the uploads and
+/// IndexedDB's store: the user's ruling blobsrc2-9, the browser majority). A
+/// file that is gone is `.not_found` either way.
+pub const PickedFileReadMode = enum(u8) { snapshot, unchecked };
+
 /// A picked file's bytes; files stay where the OS keeps them.
-pub inline fn readPickedFile(browser: *BrowserPlatform, file: FileToken, offset: u64, length: u32, reply: Reply(PickedFileRead)) void {
+pub inline fn readPickedFile(browser: *BrowserPlatform, file: FileToken, offset: u64, length: u32, mode: PickedFileReadMode, reply: Reply(PickedFileRead)) void {
     comptime gate(.file_picker, "readPickedFile");
-    return impl.readPickedFile(browser, file, offset, length, reply);
+    return impl.readPickedFile(browser, file, offset, length, mode, reply);
 }
 
 pub inline fn releasePickedFile(browser: *BrowserPlatform, file: FileToken) void {

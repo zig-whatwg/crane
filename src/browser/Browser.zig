@@ -304,13 +304,27 @@ pub const Browser = struct {
     }
 
     /// The level of the line a Browser logs when its heap got a rung below
-    /// the full one (`init`, after `reserveHeap`). The bug-finding gate reads
-    /// that line (tests/wpt_runner/build_compare.zig `unexpected_rungs`,
-    /// allocator-hardening design 10.2), and a line below its reader's log
-    /// level is never written (docs/lessons/debugging-a-diagnostic-below-the-
-    /// consumer-s-log-level-does.md): the WPT runner asserts at compile time
-    /// that it logs this level (tests/wpt_runner/main.zig).
+    /// the full one (`init`, after `reserveHeap`): a diagnostic for the
+    /// person reading a run's log, and a line below its reader's log level
+    /// is never written (docs/lessons/debugging-a-diagnostic-below-the-
+    /// consumer-s-log-level-does.md), so the WPT runner asserts at compile
+    /// time that it logs this level (tests/wpt_runner/main.zig). The gate
+    /// does not read the line: it reads `heapRung` from each journal record
+    /// (audit report-B H1).
     pub const heap_rung_log_level: std.log.Level = .warn;
+
+    /// The rung of the heap's reservation ladder this Browser got
+    /// (runtime.BrowserScope.Heap.Rung; null: no heap - a platform with no
+    /// address space to reserve). Below `.full` its general memory is the
+    /// host allocator's, not its heap's pools (`init`). The WPT runner
+    /// records it with every file (journal.Record.heap_rung), and the
+    /// bug-finding gate fails a run whose Browsers fell off the full rung
+    /// (tests/wpt_runner/build_compare.zig `HeapRungs`; allocator-hardening
+    /// design 10.2).
+    pub fn heapRung(self: *const Browser) ?runtime.BrowserScope.Heap.Rung {
+        const reserved = self.scope.heap orelse return null;
+        return reserved.rung;
+    }
 
     /// Initialize a new Browser instance
     ///

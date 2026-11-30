@@ -54,6 +54,26 @@ pub const Build = enum {
     }
 };
 
+/// The rung of the heap's reservation ladder the Browser that ran a file got
+/// (runtime.BrowserScope.Heap.Rung, by name: tests/wpt_runner/main.zig
+/// `heapRungOf` asserts at compile time that every rung has its name here),
+/// or `none` for a Browser with no heap. Below `full` a Browser's general
+/// memory is the host allocator's, not its heap's pools, so the run did not
+/// exercise the hardened allocator: the bug-finding gate fails on it
+/// (build_compare.zig `HeapRungs`; allocator-hardening design 10.2; audit
+/// report-B H1).
+pub const HeapRung = enum {
+    full,
+    cage_alone,
+    smaller_cage,
+    unreserved,
+    none,
+
+    pub fn fromString(s: []const u8) ?HeapRung {
+        return std.meta.stringToEnum(HeapRung, s);
+    }
+};
+
 /// Outcome of running one test file in one global context.
 ///
 /// The first three mirror WPT's harness statuses; `crash` is ours, written by
@@ -227,6 +247,14 @@ pub const Record = struct {
     /// written before the split. `Journal.record` stamps its own build on a
     /// record that names none.
     build: ?Build = null,
+
+    /// The heap rung of the Browser that ran the file (`HeapRung`), which the
+    /// runner reads from it as it records the file. Null for a record the
+    /// supervisor wrote after its child died (no Browser to read) and in
+    /// journals written before the field: "not read", never "full" - the
+    /// bug-finding gate counts a record a runner wrote with no rung as the
+    /// gate not having run (build_compare.zig `HeapRungs`).
+    heap_rung: ?HeapRung = null,
 
     /// True when the file ran in crashtest mode (`MANIFEST.json` `items.crashtest`,
     /// `wpt_browser.zig` `runCrashtest`): it has no subtests, so `status == .ok`
@@ -403,6 +431,7 @@ pub fn writeRecord(w: *std.Io.Writer, rec: Record) !void {
         try writeJsonString(w, msg);
     }
     if (rec.build) |b| try w.print(",\"build\":\"{s}\"", .{b.toString()});
+    if (rec.heap_rung) |r| try w.print(",\"heap_rung\":\"{t}\"", .{r});
     if (rec.crashtest) try w.writeAll(",\"crashtest\":true");
     if (rec.retry_skipped) try w.print(",\"retry_skipped\":\"{s}\"", .{retry_skipped_marker});
     if (rec.retry) |r| {
@@ -679,6 +708,10 @@ pub fn parseLines(allocator: Allocator, bytes: []const u8) !Log {
             .crashtest = switch (obj.get("crashtest") orelse .null) {
                 .bool => |c| c,
                 else => false,
+            },
+            .heap_rung = switch (obj.get("heap_rung") orelse .null) {
+                .string => |r| HeapRung.fromString(r),
+                else => null,
             },
         });
     }
@@ -1022,6 +1055,28 @@ test "create truncates an existing journal" {
 
     try std.testing.expectEqual(@as(usize, 1), log.records.len);
     try std.testing.expectEqualStrings("fresh.html", log.records[0].path);
+}
+
+test "a record names the heap rung of the Browser that ran its file, and the name survives a round trip (report-B H1)" {
+    const allocator = std.testing.allocator;
+    var log = try parseLines(allocator,
+        \\{"index":0,"path":"a.html","status":"OK","passed":1,"heap_rung":"full"}
+        \\{"index":1,"path":"b.html","status":"OK","passed":1,"heap_rung":"cage_alone"}
+        \\{"index":2,"path":"c.html","status":"OK","passed":1,"heap_rung":"none"}
+        \\{"index":3,"path":"d.html","status":"CRASH"}
+    );
+    defer log.deinit();
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    for (log.records) |rec| try writeRecord(&out.writer, rec);
+    const text = out.written();
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"path\":\"a.html\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, ",\"heap_rung\":\"full\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, ",\"heap_rung\":\"cage_alone\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, ",\"heap_rung\":\"none\"") != null);
+    // A record that names none (the supervisor's, or a journal from before
+    // the field) writes none back: absence stays "not read", never "full".
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, text, "heap_rung"));
 }
 
 test "ownership counters survive a round trip" {

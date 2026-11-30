@@ -163,23 +163,21 @@ pub const Realm = struct {
     // Calls
     // ------------------------------------------------------------------
 
-    /// WebIDL "invoke a callback function" with "rethrow": call `function`
-    /// with `this` (undefined when null) and return its completion. Both arms
-    /// are owned.
-    pub fn call(self: Realm, function: Value, this: ?Value, args: []const Value) Error!Completion {
+    /// WebIDL "invoke a callback function" with "rethrow", through
+    /// `Callback`'s generated invoker (a `callbacks.call` module of a callback
+    /// whose return type is `any`: the start algorithms' callbacks): call
+    /// `function` with `this` (undefined when null) and `args`, converted by
+    /// the generated invoker in F's realm, and return its completion. Both
+    /// arms are owned.
+    pub fn invokeAny(self: Realm, comptime Callback: type, function: Value, this: ?Value, args: Callback.Args) Error!Completion {
+        if (comptime Callback.Return != runtime.JSValue) @compileError("invokeAny is for a callback returning any");
         // Borrowed for the call: the function stays its holder's.
-        const callback: engine.CallbackFunction = .{
-            .function = .{ .value = function.value },
-            .context = self.ctx,
-        };
-        var argument_values: [8]runtime.JSValue = undefined;
-        if (args.len > argument_values.len) return error.V8Failure;
-        for (args, 0..) |arg, i| argument_values[i] = arg.value;
-        const this_arg: engine.CallbackThis = if (this) |t| .{ .value = t.value } else .undefined;
-        const completion = engine.invokeCallbackFunction(self.ctx, "", &callback, this_arg, argument_values[0..args.len], .rethrow) catch |err|
+        const callback = self.callbackOf(function);
+        const returned = Callback.invoke(self.ctx, &callback, thisOf(this), args, .rethrow, self.ctx.allocator) catch |err|
             return fromEngineError(err);
-        return switch (completion) {
-            .normal => |v| .{ .normal = adopt(self.ctx, v) },
+        return switch (returned) {
+            // `any`: the held value IS its handle, which the Value takes.
+            .normal => |held| .{ .normal = adopt(self.ctx, held.js) },
             .throw => |e| .{ .thrown = adopt(self.ctx, e) },
         };
     }

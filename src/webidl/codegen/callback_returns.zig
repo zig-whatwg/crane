@@ -5,50 +5,29 @@
 //! 13-14: "Return the result of converting callResult.[[Value]] to an IDL
 //! value of the same type as callable's return type", and when that type is
 //! a promise type an abrupt completion becomes "a promise rejected with" its
-//! value. Codegen emits no invocation for a callback yet: `callbacks/X.zig`
-//! is `runtime.BorrowedCallbackFunction`, an impl calls
-//! `engine.invokeCallbackFunction` and converts what comes back itself. For a
-//! return type of `undefined` or `any` there is nothing to convert; every
-//! other callback is listed here, with where its value is converted today.
+//! value. Codegen emits that invocation: every generated callback function
+//! has `callbacks.call.<Name>.invoke` (and `construct`; a promise type
+//! `invoke` and `invokePromiseResolve`), every callback interface operation
+//! `interfaces.<Interface>.invoke_<op>`, and the engine converts the
+//! arguments and the return value from the IDL (lane bind1 batch B6; the
+//! arguments at every site since lane bindfix2, which
+//! tools/lint_callback_invocations.zig keeps).
 //!
-//! Lane bind1 batch B6 generates the invocation with the converted return
-//! value and removes each entry as its impl moves onto it. The list only
-//! shrinks, and tests/codegen/bind1_callback_returns_test.zig pins it against
-//! the generated callbacks: one a new IDL adds must be listed, or generated.
+//! The lists below name what an impl would still convert by hand. They are
+//! empty and only stay so: tests/codegen/bind1_callback_returns_test.zig pins
+//! them against the generated callbacks, so a return a new IDL adds is either
+//! generated or listed here, with where it is converted.
 
-/// How a listed callback's return value is converted today.
-pub const Conversion = enum {
-    /// An impl (or the src/dom, src/html code behind it) converts the value
-    /// with the engine's conversion operations.
-    hand,
-    /// `engine.invokeCallbackFunctionWithReturnType`: the protocol converts
-    /// for one fixed type, not from the IDL.
-    protocol_typed,
-    /// A promise type whose resolution value needs no conversion
-    /// (`Promise<undefined>`, `Promise<any>`): the impl makes the promise
-    /// from the completion by hand.
-    promise_wrap,
-    /// Nothing invokes the callback yet, so nothing converts.
-    not_invoked,
-};
+/// (callback, its IDL return type): callback functions whose return type is
+/// neither `undefined` nor `any` and whose value an impl converts by hand.
+pub const callback_returns_converted_by_impl = [_]struct { []const u8, []const u8 }{};
 
-/// (callback, its IDL return type, how the value is converted today).
-/// Batch B6 drove this list to zero: every generated callback invokes and
-/// converts its return type through `callbacks.call.<Name>.invoke`.
-pub const callback_returns_converted_by_impl = [_]struct { []const u8, []const u8, Conversion }{};
+/// (interface, operation, Zig return type): callback interface operations
+/// whose return value is not `undefined`/`any` and that an impl converts by
+/// hand (WebIDL 3.11 step 14).
+pub const callback_interface_returns_converted_by_impl = [_]struct { []const u8, []const u8, []const u8 }{};
 
-/// Callback interface operations whose return value is not `undefined`/`any`
-/// and is still converted by hand in an impl (WebIDL 3.11 step 14).
-/// (interface, operation, Zig return type, how converted today).
-/// Batch B6 drove this list to zero: NodeFilter.acceptNode and
-/// XPathNSResolver.lookupNamespaceURI invoke through their generated
-/// `invoke_<op>` helpers.
-pub const callback_interface_returns_converted_by_impl = [_]struct { []const u8, []const u8, []const u8, Conversion }{};
-
-/// WebIDL dictionary conversions called from spec prose (not a binding
-/// argument or callback return) that are still read by hand instead of
-/// `engine.convertFromJS`.
-/// (dictionary, location). Batch B6 moved BaseKeyframe and
-/// BasePropertyIndexedKeyframe onto `engine.convertFromJS` and drove this
-/// list to zero.
+/// (dictionary, location): WebIDL dictionary conversions called from spec
+/// prose (not a binding argument or callback return) that an impl reads by
+/// hand instead of `engine.convertFromJS`.
 pub const prose_dictionary_conversions_by_impl = [_]struct { []const u8, []const u8 }{};

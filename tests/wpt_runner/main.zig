@@ -188,11 +188,11 @@ pub const std_options: std.Options = .{
     .signal_stack_size = null,
 };
 
-// The bug-finding gate counts the line a Browser logs when its heap got a
-// rung below the full one (build_compare.zig `unexpected_rungs`, the
-// allocator-hardening design 10.2): a line under this runner's log level is
-// never written, and the gate then passes having read nothing (audit
-// report-B H1: the line was `log.info`, the runner logs `.warn`).
+// The line a Browser logs when its heap got a rung below the full one is a
+// diagnostic for the person reading the run's log (the gate reads each
+// journal record's `heap_rung` instead: `heapRungOf`, audit report-B H1): a
+// line under this runner's log level is never written (it was `log.info`,
+// the runner logs `.warn`).
 comptime {
     if (!std.log.logEnabled(@import("browser").Browser.heap_rung_log_level, .browser)) @compileError(std.fmt.comptimePrint(
         "src/browser/Browser.zig logs its heap rung line at .{t}, below this runner's log level (.{t}): the bug-finding gate would never see a Browser off the full rung",
@@ -982,7 +982,7 @@ pub fn executeTests(
 
             tally.status = .@"error";
             if (result_stream) |*rs| try rs.writeResults(report.resultsSince(file_first));
-            if (run_journal) |*j| try tally.record(j, test_file.path, currentAgent(browser));
+            if (run_journal) |*j| try tally.record(j, test_file.path, currentAgent(browser), heapRungOf(browser));
             continue;
         };
         defer allocator.free(content);
@@ -1002,7 +1002,7 @@ pub fn executeTests(
 
             tally.status = .@"error";
             if (result_stream) |*rs| try rs.writeResults(report.resultsSince(file_first));
-            if (run_journal) |*j| try tally.record(j, test_file.path, currentAgent(browser));
+            if (run_journal) |*j| try tally.record(j, test_file.path, currentAgent(browser), heapRungOf(browser));
             continue;
         };
         defer parsed.deinit();
@@ -1177,7 +1177,7 @@ pub fn executeTests(
         // anything after this point that kills the process must not be blamed
         // on this test.
         if (result_stream) |*rs| try rs.writeResults(report.resultsSince(file_first));
-        if (run_journal) |*j| try tally.record(j, test_file.path, currentAgent(browser));
+        if (run_journal) |*j| try tally.record(j, test_file.path, currentAgent(browser), heapRungOf(browser));
 
         // Bug-finding V8 handle-count delta check: close the file's page,
         // force GC, and compare against the clean `about:blank` baseline
@@ -1402,8 +1402,9 @@ const FileTally = struct {
         }
     }
 
-    /// Journal this file. `agent`: the page's, whose heap the record reports.
-    fn record(self: *const FileTally, j: *journal.Journal, path: []const u8, agent: ?*engine.Agent) !void {
+    /// Journal this file. `agent`: the page's, whose heap the record reports;
+    /// `heap_rung`: its Browser's heap reservation (`heapRungOf`).
+    fn record(self: *const FileTally, j: *journal.Journal, path: []const u8, agent: ?*engine.Agent, heap_rung: journal.HeapRung) !void {
         const heap = readHeap(agent);
         const ownership = readOwnership() orelse Ownership{};
         try j.record(.{
@@ -1424,6 +1425,7 @@ const FileTally = struct {
             .native_contexts = heap.native_contexts,
             .message = self.message.get(),
             .crashtest = self.crashtest,
+            .heap_rung = heap_rung,
         });
     }
 };
@@ -1489,6 +1491,23 @@ fn currentAgent(browser: *browser_adapter.BrowserAdapter) ?*engine.Agent {
     const page = browser.wpt_browser.browser.current_context orelse return null;
     const window = page.window_instance orelse return null;
     return window.ctx.agent;
+}
+
+/// The heap rung of the Browser that ran the file, as its journal record
+/// names it (journal.Record.heap_rung): the bug-finding gate fails a run
+/// whose records name a rung below full, or none (build_compare.zig
+/// `HeapRungs`; audit report-B H1) - a reading of the Browser itself, in
+/// either build, not a log line.
+fn heapRungOf(browser: *browser_adapter.BrowserAdapter) journal.HeapRung {
+    const Rung = @import("runtime").BrowserScope.Heap.Rung;
+    // Every rung the heap can have has its name in the journal.
+    comptime for (std.enums.values(Rung)) |r| {
+        if (journal.HeapRung.fromString(@tagName(r)) == null) @compileError("journal.HeapRung has no " ++ @tagName(r) ++ ": the journal could not name a Browser's rung");
+    };
+    const rung = browser.wpt_browser.browser.heapRung() orelse return .none;
+    return switch (rung) {
+        inline else => |r| @field(journal.HeapRung, @tagName(r)),
+    };
 }
 
 fn heapGcRequested() bool {
