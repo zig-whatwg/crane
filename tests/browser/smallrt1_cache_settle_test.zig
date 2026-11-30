@@ -10,12 +10,11 @@
 //! DOMCache.cpp). A Browser with no profile directory settled every one in
 //! the call.
 //!
-//! The exceptions follow the browsers' majority, PENDING USER RULING
-//! smallrt1-1: matchAll(), keys() and delete() of a non-GET Request settle in
-//! the call (the spec's "a promise resolved with"; Chrome and Safari),
-//! match() and CacheStorage's match() of one in a later task (the spec's
-//! in-parallel steps; Firefox and Safari), and addAll([]) in the call (Chrome
-//! and Firefox; the spec's steps reach a task).
+//! Three early answers the browsers split on - matchAll(), keys() and
+//! delete() of a non-GET Request; match() and CacheStorage's match() of
+//! one; addAll([]) - are held where Crane had them, in the call, PENDING
+//! USER RULING smallrt1-2 (src/service_worker/cache/api.zig
+//! `early_answers`); the last test here pins them until the ruling.
 //!
 //! "in-call": a reaction registered on the returned promise runs before a
 //! microtask queued after it; "same-task": settled within the calling task's
@@ -98,15 +97,13 @@ fn cacheStorageSettlesInATask() !void {
         \\out.push('match miss:' + await settles(() => caches.match('/zz')));
         \\out.push('match cacheName:' + await settles(() => caches.match('/r', { cacheName: 'a' })));
         \\out.push('match no such cacheName:' + await settles(() => caches.match('/r', { cacheName: 'nope' })));
-        \\out.push('match POST:' + await settles(() => caches.match(new Request('/r', { method: 'POST' }))));
-        \\out.push('match POST cacheName:' + await settles(() => caches.match(new Request('/r', { method: 'POST' }), { cacheName: 'a' })));
         \\out.push('delete:' + await settles(() => caches.delete('a')));
         \\return out.join(',');
     , "open:task,open again:task,has:task,keys:task,match:task,match miss:task,match cacheName:task," ++
-        "match no such cacheName:task,match POST:task,match POST cacheName:task,delete:task");
+        "match no such cacheName:task,delete:task");
 }
 
-test "with no profile directory, every CacheStorage member settles in a later task; a non-GET match() too" {
+test "with no profile directory, every CacheStorage member settles in a later task" {
     try onThread(cacheStorageSettlesInATask);
 }
 
@@ -124,18 +121,42 @@ fn cacheSettlesInATask() !void {
         \\out.push('keys:' + await settles(() => cache.keys()));
         \\out.push('delete miss:' + await settles(() => cache.delete('/zz')));
         \\out.push('delete:' + await settles(() => cache.delete('/n')));
-        \\out.push('match POST:' + await settles(() => cache.match(new Request('/r', { method: 'POST' }))));
-        \\out.push('matchAll POST:' + await settles(() => cache.matchAll(new Request('/r', { method: 'POST' }))));
-        \\out.push('keys POST:' + await settles(() => cache.keys(new Request('/r', { method: 'POST' }))));
-        \\out.push('delete POST:' + await settles(() => cache.delete(new Request('/r', { method: 'POST' }))));
-        \\out.push('addAll empty:' + await settles(() => cache.addAll([])));
         \\return out.join(',');
-    , "put:task,put null body:task,match:task,match miss:task,matchAll:task,keys:task,delete miss:task,delete:task," ++
-        "match POST:task,matchAll POST:in-call,keys POST:in-call,delete POST:in-call,addAll empty:in-call");
+    , "put:task,put null body:task,match:task,match miss:task,matchAll:task,keys:task,delete miss:task,delete:task");
 }
 
-test "with no profile directory, every Cache member settles in a later task, but for the browsers' in-call early answers" {
+test "with no profile directory, every Cache member settles in a later task" {
     try onThread(cacheSettlesInATask);
+}
+
+fn earlyAnswersHeld() !void {
+    const browser = try openPage();
+    defer browser.deinit();
+    try expectInPage(browser,
+        \\const cache = await caches.open('e');
+        \\await cache.put('/r', new Response('r'));
+        \\const post = () => new Request('/r', { method: 'POST' });
+        \\const out = [];
+        \\out.push('matchAll POST:' + await settles(() => cache.matchAll(post())));
+        \\out.push('keys POST:' + await settles(() => cache.keys(post())));
+        \\out.push('delete POST:' + await settles(() => cache.delete(post())));
+        \\out.push('match POST:' + await settles(() => cache.match(post())));
+        \\out.push('caches.match POST:' + await settles(() => caches.match(post())));
+        \\out.push('caches.match POST cacheName:' + await settles(() => caches.match(post(), { cacheName: 'e' })));
+        \\out.push('addAll empty:' + await settles(() => cache.addAll([])));
+        \\return out.join(',');
+    , "matchAll POST:in-call,keys POST:in-call,delete POST:in-call,match POST:in-call,caches.match POST:in-call," ++
+        "caches.match POST cacheName:in-call,addAll empty:in-call");
+}
+
+// PENDING USER RULING smallrt1-2: the browsers split on each of these
+// (lane smallrt1's probe, 2026-11-30): Chrome and Safari settle the first
+// three in the call, Firefox in a task; Chrome the next three in the call,
+// Firefox and Safari in a task; Chrome and Firefox addAll([]) in the call,
+// Safari in a task. Held where Crane had them until the user rules; a ruling
+// flips api.zig `early_answers` and its rows here.
+test "the early answers the browsers split on settle where Crane had them, in the call, pending the user's ruling" {
+    try onThread(earlyAnswersHeld);
 }
 
 fn valuesAndOrderKept() !void {
