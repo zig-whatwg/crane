@@ -17,6 +17,6 @@ So the browser majority depends on which early return you ask about, and a probe
 
 Had the lane moved the whole method to a task, it would have silently decided three browser splits, which main sends to the user (ruling smallrt1-2).
 
-**Fix**: Each early return goes behind one switch in src/service_worker/cache/api.zig (`early_answers`). The switches hold Crane's old behaviour until the user rules. A work kind that reads no list (`.nothing`) makes either answer a one-line change. A native test pins the held rows (tests/browser/smallrt1_cache_settle_test.zig).
+**Fix**: Each early return got its own switch in src/service_worker/cache/api.zig (`early_answers`). Until the user ruled, the switches held Crane's old behaviour, and a work kind that reads no list (`.nothing`) kept either answer a one-line change. The user ruled for the browser majority on every split (smallrt1-2). A native test pins each row (tests/browser/smallrt1_cache_settle_test.zig).
 
 **Takeaway**: **When you probe when a promise settles, list the method's early returns (wrong method, empty input, no such name) as cases of their own: browsers implement them as fast paths and split on them even when the main path is unanimous.**

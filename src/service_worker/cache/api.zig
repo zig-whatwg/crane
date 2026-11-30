@@ -13,9 +13,8 @@
 //! CacheStorage member in a later task (lane smallrt1's three-browser
 //! probe, tests/wpt/crane/smallrt1-cache-settles-in-a-task.https.html).
 //!
-//! Three early answers the browsers split on - PENDING USER RULING
-//! smallrt1-2 - are held where Crane had them (in the call) until the user
-//! rules, each one switch of `early_answers`.
+//! Three early answers the browsers split on settle as their majority does
+//! (the user's ruling smallrt1-2, `early_answers`).
 //!
 //! matchAll()'s step 5.4 - an "opaque" response that Fetch's cross-origin
 //! resource policy check blocks rejects the promise with a TypeError, after
@@ -141,30 +140,32 @@ fn resolved(realm: runtime.Context, value: runtime.JSValue) !runtime.JSValue {
     return (try engine.createResolvedPromise(realm, value)).take();
 }
 
-/// When the answers that need no list settle - PENDING USER RULING
-/// smallrt1-2: Chrome 157, Firefox 161 and Safari 27 split on each (lane
-/// smallrt1's probe, 2026-11-30), so each is held where Crane had it - in
-/// the call - until the user rules; a ruling flips its switch here alone.
-/// False: the promise settles from its task like every other member's
-/// (`Call`, work `.nothing`).
+/// When the answers that need no list settle: Chrome 157, Firefox 161 and
+/// Safari 27 split on each (lane smallrt1's probe, 2026-11-30), and each
+/// follows their majority - the user's ruling smallrt1-2 (golden rule 2, no
+/// newer spec: the browsers' majority, where it differs from the spec's
+/// steps). False: the promise settles from its task like every other
+/// member's (`Call`, work `.nothing`).
 const early_answers = struct {
     /// matchAll() and keys() of a Request object whose method is not GET,
     /// without ignoreMethod, return "a promise resolved with" an empty
     /// array, delete() one resolved with false (5.4.2 step 2.1.2, 5.4.7 step
-    /// 2.1.2, 5.4.6 step 2.2). Chrome (cache.cc Cache::MatchAllImpl) and
-    /// Safari settle it in the call, Firefox in a later task.
+    /// 2.1.2, 5.4.6 step 2.2): settled in the call, as Chrome (cache.cc
+    /// Cache::MatchAllImpl `resolver->Resolve(...)` before returning) and
+    /// Safari (DOMCache::matchAll `promise.resolve({ })`) do; Firefox settles
+    /// it in a later task.
     const non_get_query_in_call = true;
     /// match() and CacheStorage's match() of such a Request: matchAll()'s
-    /// answer, waited for in parallel (5.4.1 step 2, 5.5.1). Chrome settles
-    /// it in the call (Cache::MatchImpl `resolver->Resolve()`), Firefox and
-    /// Safari (DOMCache::doMatch, then queueTaskKeepingObjectAlive) in a
-    /// later task.
-    const non_get_match_in_call = true;
-    /// addAll([]): the spec's steps reach a task (5.4.4 step 7.6.3), as
-    /// Safari does; Chrome (Cache::AddAllImpl `if (request_list.empty())
-    /// return ToResolvedUndefinedPromise`) and Firefox (dom/cache/Cache.cpp
-    /// Cache::AddAll "If there is no work to do, then resolve immediately")
-    /// resolve it in the call.
+    /// answer, waited for in parallel (5.4.1 step 2, 5.5.1): settled in a
+    /// later task, as Firefox and Safari (DOMCache::doMatch, then
+    /// queueTaskKeepingObjectAlive) do; Chrome settles it in the call
+    /// (Cache::MatchImpl `resolver->Resolve()`).
+    const non_get_match_in_call = false;
+    /// addAll([]): resolved in the call, as Chrome (Cache::AddAllImpl `if
+    /// (request_list.empty()) return ToResolvedUndefinedPromise`) and
+    /// Firefox (dom/cache/Cache.cpp Cache::AddAll "If there is no work to
+    /// do, then resolve immediately") do; Safari and the spec's steps
+    /// (5.4.4 step 7.6.3) reach a task.
     const empty_add_all_in_call = true;
 };
 

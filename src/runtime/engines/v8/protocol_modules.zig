@@ -624,7 +624,8 @@ pub fn onImportMetaUrl(isolate: *ffi.Isolate, module: *ffi.Module, identity_hash
     // HTML (its record's [[HostDefined]]). Firefox 161 and Safari 27 answer
     // it after a frame's removal or navigation; Chrome 157 makes an empty
     // import.meta (v8_initializer.cc HostGetImportMetaProperties returns
-    // once its Modulator is gone) - PENDING USER RULING smallrt1-2.
+    // once its Modulator is gone). The spec and the majority: the user's
+    // ruling smallrt1-2.
     const own = record.url orelse return null;
     len.* = own.len;
     return own.ptr;

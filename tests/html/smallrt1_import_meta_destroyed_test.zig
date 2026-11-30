@@ -11,7 +11,7 @@
 //! against it; Chrome 157 makes an empty import.meta (Blink's
 //! HostGetImportMetaProperties returns early once the context has no
 //! Modulator, bindings/core/v8/v8_initializer.cc). Crane follows the spec
-//! and the majority - PENDING USER RULING smallrt1-1.
+//! and the majority - the user's ruling smallrt1-2.
 const std = @import("std");
 const browser_mod = @import("browser");
 const engine = @import("engine");

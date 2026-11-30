@@ -12,9 +12,9 @@
 //!
 //! Three early answers the browsers split on - matchAll(), keys() and
 //! delete() of a non-GET Request; match() and CacheStorage's match() of
-//! one; addAll([]) - are held where Crane had them, in the call, PENDING
-//! USER RULING smallrt1-2 (src/service_worker/cache/api.zig
-//! `early_answers`); the last test here pins them until the ruling.
+//! one; addAll([]) - settle as their majority does, the user's ruling
+//! smallrt1-2 (src/service_worker/cache/api.zig `early_answers`); the last
+//! test here pins them.
 //!
 //! "in-call": a reaction registered on the returned promise runs before a
 //! microtask queued after it; "same-task": settled within the calling task's
@@ -129,7 +129,7 @@ test "with no profile directory, every Cache member settles in a later task" {
     try onThread(cacheSettlesInATask);
 }
 
-fn earlyAnswersHeld() !void {
+fn earlyAnswersByMajority() !void {
     const browser = try openPage();
     defer browser.deinit();
     try expectInPage(browser,
@@ -145,18 +145,17 @@ fn earlyAnswersHeld() !void {
         \\out.push('caches.match POST cacheName:' + await settles(() => caches.match(post(), { cacheName: 'e' })));
         \\out.push('addAll empty:' + await settles(() => cache.addAll([])));
         \\return out.join(',');
-    , "matchAll POST:in-call,keys POST:in-call,delete POST:in-call,match POST:in-call,caches.match POST:in-call," ++
-        "caches.match POST cacheName:in-call,addAll empty:in-call");
+    , "matchAll POST:in-call,keys POST:in-call,delete POST:in-call,match POST:task,caches.match POST:task," ++
+        "caches.match POST cacheName:task,addAll empty:in-call");
 }
 
-// PENDING USER RULING smallrt1-2: the browsers split on each of these
-// (lane smallrt1's probe, 2026-11-30): Chrome and Safari settle the first
-// three in the call, Firefox in a task; Chrome the next three in the call,
-// Firefox and Safari in a task; Chrome and Firefox addAll([]) in the call,
-// Safari in a task. Held where Crane had them until the user rules; a ruling
-// flips api.zig `early_answers` and its rows here.
-test "the early answers the browsers split on settle where Crane had them, in the call, pending the user's ruling" {
-    try onThread(earlyAnswersHeld);
+// The user's ruling smallrt1-2 (golden rule 2: the browsers' majority). The
+// browsers split on each of these (lane smallrt1's probe, 2026-11-30):
+// Chrome and Safari settle the first three in the call, Firefox in a task;
+// Chrome the next three in the call, Firefox and Safari in a task; Chrome and
+// Firefox addAll([]) in the call, Safari in a task.
+test "the early answers the browsers split on settle as their majority does" {
+    try onThread(earlyAnswersByMajority);
 }
 
 fn valuesAndOrderKept() !void {
