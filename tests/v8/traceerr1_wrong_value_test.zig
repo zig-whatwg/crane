@@ -152,6 +152,46 @@ test "a supported index whose value could not be wrapped throws, never reads as 
     try testing.expectEqualStrings("rule", again);
 }
 
+test "a supported index's descriptor whose value could not be wrapped throws, never holds undefined" {
+    const page = try Page.open();
+    defer page.close();
+    const setup = try page.string(
+        \\const doc = new Document().implementation.createHTMLDocument("");
+        \\const style = doc.createElement("style");
+        \\style.textContent = "a { color: red } b { color: blue }";
+        \\doc.head.appendChild(style);
+        \\globalThis.rules = style.sheet.cssRules;
+        \\String(rules.length)
+    );
+    defer testing.allocator.free(setup);
+    try testing.expectEqualStrings("2", setup);
+
+    // WebIDL 3.9.1 [[GetOwnProperty]]: the descriptor's value is the
+    // getter's result, converted - the same conversion as [[Get]]'s.
+    var inserts: FailingInserts = undefined;
+    inserts.start(page);
+    const read = page.string(
+        \\let got;
+        \\try {
+        \\  const d = Object.getOwnPropertyDescriptor(rules, 1);
+        \\  got = d === undefined ? "absent" : d.value === undefined ? "undefined value" : "returned";
+        \\} catch (e) { got = "threw"; }
+        \\got
+    ) catch |err| {
+        inserts.restore();
+        return err;
+    };
+    inserts.restore();
+    defer testing.allocator.free(read);
+    if (!std.mem.eql(u8, read, "threw"))
+        std.debug.print("getOwnPropertyDescriptor(rules, 1), whose rule could not be wrapped, read as {s}\n", .{read});
+    try testing.expectEqualStrings("threw", read);
+
+    const again = try page.string("Object.getOwnPropertyDescriptor(rules, 1).value === rules[1] && rules[1] instanceof CSSStyleRule ? 'rule' : 'no rule'");
+    defer testing.allocator.free(again);
+    try testing.expectEqualStrings("rule", again);
+}
+
 test "sameValue of a platform object with itself is true when no wrapper can be made" {
     const page = try Page.open();
     defer page.close();
