@@ -993,6 +993,9 @@ test "the default /favicon.ico waits for the first idle point after load: none b
 
             try waitForJsTrue(browser, ctx, "globalThis.__markerDone === true");
             try waitForServerPath(browser, server, "/favicon.ico");
+            // With no resource timing entry for the default favicon (the
+            // user's ruling icon2-12) this holds trivially; the server's
+            // order below is the proof of the timing.
             const at_timeout0 = try ctx.evaluateScriptToString("String(globalThis.__entryAtTimeout0)", testing.allocator);
             defer testing.allocator.free(at_timeout0);
             try testing.expectEqualStrings("false", at_timeout0);
@@ -1004,8 +1007,11 @@ test "the default /favicon.ico waits for the first idle point after load: none b
                 std.debug.print("the server heard /favicon.ico at {d}, the chain's last request at {d}\n", .{ favicon, marker });
                 return error.FaviconBeforeTheChainEnded;
             }
-            // And its entry arrives later (the user's ruling icon2-2).
-            try waitForJsTrue(browser, ctx, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'))");
+            // Its entry, when the default favicon has one, arrives later; it
+            // has none since the user's ruling icon2-12 (the spec: its
+            // request has no initiator type).
+            if (default_favicon_initiator_type != null)
+                try waitForJsTrue(browser, ctx, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'))");
         }
     }.run);
 }
