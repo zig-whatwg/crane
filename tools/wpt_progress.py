@@ -5114,6 +5114,66 @@ def _check_timing_bound_disposition():
         assert {e['kind'] for e in both.values()} == {'flake', 'timing-bound'}
 
 
+def _check_timing_bound_resolved():
+    """A timing-bound entry's resolved state (lane gatefix2, [ruling gatefix2-4]): once a fix
+    takes the sub-tick gap out of the result, `resolved` (the date), `resolved_by` (the fix,
+    a merged commit) and `resolved_evidence` - all three or none - make the entry explain a
+    loss only in a generation whose head does not contain the fix, as a `fixed` entry does:
+    the same loss after the fix is the bug again, unexplained. The watch list shows the
+    entry RESOLVED, never STALE."""
+    import tempfile
+    wl = ['a.html']
+    with tempfile.TemporaryDirectory() as d:
+        repo, ids = _timing_bound_fixture_repo(d)
+        b, c = ids['B'], ids['C']
+        resolved = (_timing_bound_entry(b[:10]) + 'resolved = 2026-11-27\n'
+                    f'resolved_by = {c[:10]}\nresolved_evidence = the fix: a fetch timestamp after the '
+                    'time origin is never 0; the red test and its 50-run re-measurement\n')
+        parsed = parse_loss_dispositions(resolved, wl, repo=repo)
+        entry = parsed[('a.html', 205)]
+        assert entry['resolved_by'] == c[:10] and entry['resolved'] == '2026-11-27'
+
+        def invalid(text, needle):
+            try:
+                parse_loss_dispositions(text, wl, repo=repo)
+            except LossDispositionError as err:
+                assert needle in str(err), (needle, str(err))
+                return
+            raise AssertionError('accepted an invalid resolved timing-bound entry: ' + needle)
+
+        together = 'resolved, resolved_by and resolved_evidence go together'
+        invalid(_timing_bound_entry(b) + 'resolved = 2026-11-27\n', together)
+        invalid(_timing_bound_entry(b) + f'resolved = 2026-11-27\nresolved_by = {c[:10]}\n', together)
+        invalid(_timing_bound_entry(b) + 'resolved_evidence = x\n', together)
+        invalid(resolved.replace('resolved = 2026-11-27', 'resolved = 2026-13-40'), 'resolved must be a valid YYYY-MM-DD date')
+        invalid(resolved.replace(f'resolved_by = {c[:10]}', 'resolved_by = fix'), 'resolved_by must be')
+        invalid(resolved.replace(f'resolved_by = {c[:10]}', 'resolved_by = 0123456789abcdef0123456789abcdef01234567'),
+                'not a commit of this repository')
+        invalid(resolved.replace(f'resolved_by = {c[:10]}', f'resolved_by = {ids["D"][:10]}'), 'not an ancestor of HEAD')
+        # The other kinds take no resolved state.
+        invalid('[a.html]\ngeneration = 207\nkind = user-ruling\nwhy = accepted\ndate = 2026-11-06\n'
+                'decision = the user accepted it\nresolved = 2026-11-27\n', 'not evidence for user-ruling')
+
+        # Before the fix it explains as any timing-bound entry; with the fix in the
+        # generation's head (or a head git cannot place) it explains nothing.
+        loss = {'path': 'a.html', 'before': 1, 'after': 0, 'best': 1}
+        assert loss_disposition(209, loss, parsed, head=b, repo=repo) == entry
+        assert loss_disposition(209, loss, parsed, head=c, repo=repo) is None
+        assert loss_disposition(209, loss, parsed, head=ids['E'], repo=repo) is None
+        assert loss_disposition(209, loss, parsed, head=None, repo=repo) is None
+        history = {'generations': [{'n': 205, 'head': b, 'losses': [loss]},
+                                   {'n': 207, 'head': c, 'losses': [loss]}]}
+        assert [n for n, _ in unexplained_losses(history, parsed, repo=repo)] == [207]
+        # Unresolved, the same history is explained in both generations.
+        plain = parse_loss_dispositions(_timing_bound_entry(b[:10]), wl, repo=repo)
+        assert [n for n, _ in unexplained_losses(history, plain, repo=repo)] == []
+
+        # The watch list: RESOLVED with its date and fix, never STALE (E moved the gap).
+        page = render_timing_bound(parsed, repo=repo, head=ids['E'])
+        assert '<b>RESOLVED</b>' in page and '2026-11-27' in page and c[:10] in page, page
+        assert '<b>STALE</b>' not in page
+
+
 def _check_flaky_count():
     """A file is flaky in a generation when its latest record says so; nothing else counts."""
     wl = ['a.html', 'b.html', 'c.html', 'd.html']
@@ -5825,6 +5885,7 @@ if __name__ == '__main__':
         _check_one_flake_rule()
         _check_fixed_disposition()
         _check_timing_bound_disposition()
+        _check_timing_bound_resolved()
         _check_upstream_test_change()
         _check_flaky_count()
         _check_retry_counts()

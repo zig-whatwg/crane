@@ -3565,6 +3565,31 @@ test "known timing-bound: a file whose latest disposition is timing-bound, a sub
     try testing.expect((try tb.explain(ar, "/dom/x.html", "sub")) == null);
 }
 
+test "known timing-bound: an entry resolved by a fix explains nothing any more ([ruling gatefix2-4])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    // merge_gate reads the dispositions at the merge base, which holds the
+    // fix: a resolved entry's file is no longer known timing-bound, and its
+    // losses need a ruling again (tools/wpt_progress.py says the same for a
+    // generation whose head holds `resolved_by`).
+    const text = dispositions_text ++
+        \\[navigation-timing/nav2-test-redirect-server.html]
+        \\generation = 237
+        \\kind = timing-bound
+        \\why = the sub-tick gap
+        \\resolved = 2026-11-27
+        \\resolved_by = 0fea7d07d
+        \\resolved_evidence = a fetch timestamp after the time origin is never 0
+        \\
+    ;
+    const tb = try parseTimingBound(ar, text, "");
+    try testing.expect(tb.fileGeneration("navigation-timing/nav2-test-redirect-server.html") == null);
+    try testing.expect((try tb.explain(ar, "/navigation-timing/nav2-test-redirect-server.html", null)) == null);
+    // An unresolved one beside it still is.
+    try testing.expectEqual(@as(?u32, 237), tb.fileGeneration("service-workers/service-worker/navigation-timing-extended.https.html"));
+}
+
 test "the check: a loss and an unstable verify entry of a known timing-bound subtest need no ruling; the policy is read at the merge base" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
