@@ -102,10 +102,12 @@ pub fn dispatchRaw(session: *Session, method: []const u8, raw: []const u8) bool 
 }
 
 /// crdtp's refusals of params that do not deserialize (Chrome 157, the
-/// probe): -32602 "Invalid parameters" with what failed as `data`. Chrome
-/// ends the text with " at position <n>", the byte offset in its CBOR
-/// encoding of the params, which Crane does not build; the text is said
-/// without it, but for no params at all, where it is always 0.
+/// probe): -32602 "Invalid parameters" with what failed as `data`. A STATED
+/// DEVIATION ([ruling mempress1-2], main, 2026-11-30): Chrome ends the text
+/// with " at position <n>", the byte offset in its CBOR encoding of the
+/// params, which Crane does not build; the text is said without it, but for
+/// no params at all, where it is always 0. The code and message are
+/// Chrome's exactly.
 const no_params = "Failed to deserialize params - CBOR: map start expected at position 0";
 const level_missing = "Failed to deserialize params.level - BINDINGS: mandatory field missing";
 const level_not_a_string = "Failed to deserialize params.level - BINDINGS: string value expected";
