@@ -57,7 +57,7 @@ pub fn initOwn(
     const internal = try runtime.arenaOf(instance).create(InternalState);
     internal.* = .{ .data_transfer = data_transfer, .traced = instance.ctx.hasEngine() };
     instance.getState(State).own._internal = internal;
-    if (internal.traced) engine.traceChild(instance, data_transfer, data_transfer_slot);
+    if (internal.traced) try engine.traceChildChecked(instance, data_transfer, data_transfer_slot);
 }
 
 /// Let the DataTransfer go with the event.

@@ -55,8 +55,12 @@ pub const InternalState = struct {
         const instance = self.instance orelse return;
         const needed = self.connection.needsHold();
         if (needed == self.kept_alive) return;
+        // A keep the engine could not record is not taken (lane traceerr1):
+        // `kept_alive` stays false, and the next sync tries again.
+        if (needed) {
+            engine.keepPlatformObjectAliveChecked(instance) catch return;
+        } else engine.releasePlatformObject(instance);
         self.kept_alive = needed;
-        if (needed) engine.keepPlatformObjectAlive(instance) else engine.releasePlatformObject(instance);
     }
 
     /// 9.2.2 close(), and 9.2.9 forcible close. No event is fired.

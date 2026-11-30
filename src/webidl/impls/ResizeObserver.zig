@@ -157,7 +157,12 @@ pub fn call_observe(instance: *runtime.Instance, target: *runtime.Instance, opti
     const observed_box: Box = opts.box orelse ._content_box_;
     // 3-4. A new ResizeObservation(target, observedBox), added.
     try internal.observations.append(internal.allocator, .{ .target = same_object.Link.to(target), .observed_box = observed_box });
-    holdWhileObserving(instance, internal);
+    // An observer that could not be kept observes nothing (lane traceerr1).
+    keepWhileObserving(instance, internal) catch |err| {
+        _ = internal.observations.pop();
+        holdWhileObserving(instance, internal);
+        return err;
+    };
     // The observation is delivered at the next rendering opportunity of the
     // target's document.
     if (interfaces.Node.get_ownerDocument(target) catch null) |document| dom.update_the_rendering.requestFrame(document);
@@ -191,10 +196,20 @@ pub fn call_disconnect(instance: *runtime.Instance) anyerror!void {
 
 /// 3.5: alive while observing - the observer's own wrapper kept (one keep)
 /// and on its Browser's list while it observes anything.
+///
+/// `keepWhileObserving` takes the keep when observing begins (observe), and
+/// fails - taking none - when the engine could not record it (lane
+/// traceerr1); `holdWhileObserving` follows the list after any change.
+fn keepWhileObserving(instance: *runtime.Instance, internal: *InternalState) engine.Error!void {
+    if (internal.observations.items.len > 0 and !internal.kept_alive) {
+        try engine.keepPlatformObjectAliveChecked(instance);
+        internal.kept_alive = true;
+    }
+    holdWhileObserving(instance, internal);
+}
+
 fn holdWhileObserving(instance: *runtime.Instance, internal: *InternalState) void {
     if (internal.observations.items.len > 0) {
-        if (!internal.kept_alive) engine.keepPlatformObjectAlive(instance);
-        internal.kept_alive = true;
         const observing = browser_object_lists.of(instance, .resize_observers) catch return;
         observing.add(instance) catch {};
     } else {

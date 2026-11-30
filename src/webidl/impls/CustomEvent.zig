@@ -44,9 +44,10 @@ pub const InternalState = struct {};
 const detail_slot: engine.TracedSlot = .{ .name = "detail" };
 
 /// Set `event`'s detail attribute to `value` (borrowed). A platform object is
-/// kept as its wrapper in its relevant realm.
-fn setDetail(event: *runtime.Instance, value: runtime.JSValue) void {
-    engine.traceValue(event, value, detail_slot);
+/// kept as its wrapper in its relevant realm. Fails, keeping nothing, when
+/// it could not be kept (engine.traceValueChecked; lane traceerr1).
+fn setDetail(event: *runtime.Instance, value: runtime.JSValue) engine.Error!void {
+    try engine.traceValueChecked(event, value, detail_slot);
 }
 
 /// Initialize instance (creates the instance)
@@ -87,7 +88,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
         eventInitDict.value.detail.?
     else
         runtime.JSValue.jsNull;
-    setDetail(instance, detail_value);
+    try setDetail(instance, detail_value);
 
     state.base.own.type = try event_construction.ownedType(ctx.allocator, @"type");
 
@@ -136,5 +137,5 @@ pub fn call_initCustomEvent(instance: *runtime.Instance, @"type": runtime.DOMStr
     // Step 3: Set this's detail attribute to detail (`optional any detail =
     // null`).
     _ = instance.stateAs(State) orelse return;
-    setDetail(instance, if (detail.was_passed) detail.value else runtime.JSValue.jsNull);
+    try setDetail(instance, if (detail.was_passed) detail.value else runtime.JSValue.jsNull);
 }

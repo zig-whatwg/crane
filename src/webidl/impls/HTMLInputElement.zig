@@ -2045,14 +2045,19 @@ pub fn get_files(instance: *runtime.Instance) anyerror!?*runtime.Instance {
     if (liveFiles(internal)) |files| return files;
     const files = try interfaces.FileList.init(instance.ctx.allocator, instance.ctx);
     dropFiles(instance, internal);
+    // The edge before the input names it (lane traceerr1): a list named with
+    // no edge would be handed out again and freed by a collection.
+    if (instance.ctx.hasEngine()) {
+        @import("engine").traceChildChecked(instance, files, .{ .name = "files" }) catch |err| {
+            runtime.gc.releaseOwned(files);
+            return err;
+        };
+        internal.files_traced = true;
+    }
     internal.selected_files = files;
     internal.selected_files_generation = runtime.SlabAllocator.generationOf(files);
     internal.selected_files_realm = files.ctx;
     internal.files_made_here = true;
-    if (instance.ctx.hasEngine()) {
-        @import("engine").traceChild(instance, files, .{ .name = "files" });
-        internal.files_traced = true;
-    }
     return files;
 }
 
@@ -2246,7 +2251,7 @@ pub fn get_validity(instance: *runtime.Instance) anyerror!*runtime.Instance {
     errdefer runtime.Instance.deinit(validity);
     try @import("dom").custom_elements.setValidityControl(validity, instance);
     if (instance.ctx.hasEngine()) {
-        @import("engine").traceChild(instance, validity, .{ .name = "validity" });
+        try @import("engine").traceChildChecked(instance, validity, .{ .name = "validity" });
         internal.validity_traced = true;
     }
     internal.validity = validity;
@@ -2299,13 +2304,14 @@ pub fn set_files(instance: *runtime.Instance, value: ?*runtime.Instance) anyerro
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     if (liveFiles(internal) == files) return;
     dropFiles(instance, internal);
+    // The edge before the input names it (lane traceerr1).
+    if (instance.ctx.hasEngine()) {
+        try @import("engine").traceChildChecked(instance, files, .{ .name = "files" });
+        internal.files_traced = true;
+    }
     internal.selected_files = files;
     internal.selected_files_generation = runtime.SlabAllocator.generationOf(files);
     internal.selected_files_realm = files.ctx;
-    if (instance.ctx.hasEngine()) {
-        @import("engine").traceChild(instance, files, .{ .name = "files" });
-        internal.files_traced = true;
-    }
     dom.style.dynamicStateChanged(instance);
 }
 
