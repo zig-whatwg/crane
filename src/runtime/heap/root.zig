@@ -1730,7 +1730,15 @@ pub const Engine = struct {
         const address = self.spanAddress(index) + slot * b.block_bytes;
         const block: [*]u8 = @ptrFromInt(address);
         const checked = if (b.kind == .instance) instance_fill_bytes else size;
-        if (self.fills(p)) {
+        // A slot never issued since its span opened (production keeps
+        // `issued_hi` across a recommit: `reuseReleased`) was never freed:
+        // no write after free can be in it, and it reads zero. Production
+        // skips its read (lane hardfix3 D5) - hardened_malloc's
+        // write_after_free_check runs only on a slab that was used before,
+        // never on a fresh or purged one (h_malloc.c allocate_small). Every
+        // reissued block is still verified; a poisoning heap verifies all.
+        const never_issued = fresh and self.config.fill == .zero;
+        if (self.fills(p) and !never_issued) {
             if (b.general and p.id == .objects and self.config.fill == .zero) {
                 // Design 3.4 (`production, objects`): verify the zeroed prefix
                 // (up to 1 KiB) and zero any remainder of the request on reissue.

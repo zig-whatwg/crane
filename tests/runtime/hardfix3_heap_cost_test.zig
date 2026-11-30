@@ -249,6 +249,31 @@ test "P5: a general objects block past 1 KiB is issued zero over its whole reque
     engine.freeGeneral(b, size, 8);
 }
 
+test "P6: a write after free into a State block is caught at its reissue after its span was decommitted and committed again (D5 skips only never-issued slots)" {
+    // D5 skips the verify of a slot never issued since its span opened. A
+    // slot issued before a decommit is issued AGAIN after the recommit
+    // (`reuseReleased` keeps `issued_hi`: P5), so a write through a pointer
+    // kept past the free - which lands in the decommitted page and stays,
+    // as a write to any page does - is still caught.
+    var scope = BrowserScope.init(testing.allocator);
+    defer scope.deinit();
+    const engine = try productionEngine(&scope);
+    engine.checks = .report;
+    defer engine.checks = .panic;
+    engine.setNow(1_000);
+    const block_bytes: usize = 16 * 1024;
+    const a = try engine.alloc(.objects, block_bytes, 8, null, @returnAddress());
+    engine.free(a, block_bytes, 8);
+    _ = engine.decommitAged(100_000, 0, std.math.maxInt(usize));
+    try testing.expectEqual(@as(?heap.SpanState, .decommitted), engine.spanStateOf(a));
+    a[100] = 0x77;
+    const b = try engine.alloc(.objects, block_bytes, 8, null, @returnAddress());
+    try testing.expectEqual(@intFromPtr(a), @intFromPtr(b));
+    try testing.expectEqual(@as(?heap.Violation, .write_after_free), engine.takeViolation());
+    try testing.expect(allZero(b[0..block_bytes]));
+    engine.free(b, block_bytes, 8);
+}
+
 // ============================================================================
 // Costs (red on main a42968317)
 // ============================================================================
