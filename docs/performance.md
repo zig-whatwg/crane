@@ -226,7 +226,19 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
   `page.<file>`: its footprint from its load mark to its done mark (after the settle time) and the
   launch's peak. The report compares the steady footprint, and shows the peak beside it.
   The footprints at the begin and end marks are single readings of whatever the page is in the
-  middle of, and no figure is taken from them alone. On the worker rows the end mark is answered
+  middle of, and no figure is taken from them alone.
+- **The kernel's own high-water mark** is recorded beside the sampled peak on macOS
+  (`footprint_peak_hw`; [ruling tools3-2], lane tools3, queue 81): the runner starts each process's
+  phys_footprint interval again at a workload's begin mark (libproc's `proc_reset_footprint_interval`,
+  found at run time; XNU's `proc_rlimit_control(pid, RLIMIT_FOOTPRINT_INTERVAL, FOOTPRINT_INTERVAL_RESET)`,
+  allowed for a process of the caller's uid) and reads `ri_interval_max_phys_footprint` (RUSAGE_INFO_V4) at its
+  end mark: the most the footprint reached over the workload, every transient spike between two samples
+  included. A page's own row takes `ri_lifetime_max_phys_footprint`, the launch's. The figure is summed over
+  the set's processes - exact for Crane's one process, an upper bound for a multi-process browser - and absent
+  where the host keeps none (Linux; a macOS without the call). The 50 ms sampler reads a short spike at a
+  random phase: `observers.intersection-construct` alone on its page read peaks of 56.3-68.9 MB with an
+  identical V8 trace in every launch (lane gatefix2's split test). `perf_bench run --sample-ms=<n>` sets the
+  sampler's period (50 by default). On the worker rows the end mark is answered
   while the workers the sample just terminated are still ending on their own threads (measured
   2026-11-15: 1 to 4 of them alive at every end mark and gone 1 to 5 ms later, the footprint then
   the settled mark's), and the last step of a chain reads wherever the collector's sawtooth is. A
