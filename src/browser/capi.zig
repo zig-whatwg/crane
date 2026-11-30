@@ -174,9 +174,16 @@ pub const BrowserOptions = extern struct {
     /// shows one tab at a time narrows focus to it (BrowserConfig.focus).
     /// Read when struct_size covers it.
     focus_mode: u32 = 0,
+    /// A ColorScheme: the user's preferred color scheme, which
+    /// prefers-color-scheme answers (BrowserConfig.preferences) - light by
+    /// default on every OS, never the OS appearance. Read when struct_size
+    /// covers it.
+    color_scheme: u32 = 0,
 };
 
 pub const FocusMode = enum(u32) { every_tab = 0, active_tab = 1 };
+
+pub const ColorScheme = enum(u32) { light = 0, dark = 1 };
 
 pub const TabInfo = extern struct {
     id: u64,
@@ -519,6 +526,10 @@ pub export fn crane_browser_create(options: ?*const BrowserOptions, out: ?*?*CBr
         config.focus = switch (std.enums.fromInt(FocusMode, o.focus_mode) orelse break :blk .invalid_argument) {
             .every_tab => .every_tab,
             .active_tab => .active_tab,
+        };
+        config.preferences.color_scheme = switch (std.enums.fromInt(ColorScheme, o.color_scheme) orelse break :blk .invalid_argument) {
+            .light => .light,
+            .dark => .dark,
         };
         // Kept for the Browser's life, as every string the options borrow.
         config.profile_dir = self.keep(o.profile_dir) catch break :blk .out_of_memory;

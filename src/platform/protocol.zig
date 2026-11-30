@@ -269,6 +269,16 @@ pub const BrowserOptions = struct {
     proxy: ?ProxyConfig = null,
     /// Added to the platform's trust store (the WPT runner's cacert.pem).
     extra_trust_anchors_pem: Bytes = .{},
+    /// The user's preferences the Browser's media queries answer (Media
+    /// Queries 5 section 12; `userPreferences`, 6.10.4): the embedder's, never
+    /// read from the operating system (main's ruling icon2-1, 2026-11-29).
+    /// The default is light, no-preference and no forced colors on every OS:
+    /// deterministic, and what headless Chrome answers on Linux, whose
+    /// headless Ozone platform makes no LinuxUiDelegate and so reads no GTK
+    /// theme (Chromium ui/ozone/platform/headless/ozone_platform_headless.cc,
+    /// ui/linux/linux_ui_factory.cc GetLinuxUi). A host's emulation (CDP
+    /// Emulation.setEmulatedMedia) overrides it per tab.
+    preferences: UserPreferences = .{},
     platform: PlatformBrowserOptions = .{},
 };
 
@@ -1960,13 +1970,20 @@ pub const ScreenInfo = extern struct {
 pub const ColorScheme = enum(u8) { light, dark };
 pub const ReducedMotion = enum(u8) { no_preference, reduce };
 pub const Contrast = enum(u8) { no_preference, more, less, custom };
+pub const ReducedTransparency = enum(u8) { no_preference, reduce };
 
-/// Media Queries 5's user preferences.
+/// Media Queries 5's user preferences (section 12): prefers-color-scheme,
+/// -reduced-motion, -contrast, -reduced-transparency and forced-colors.
 pub const UserPreferences = extern struct {
     color_scheme: ColorScheme = .light,
     reduced_motion: ReducedMotion = .no_preference,
     contrast: Contrast = .no_preference,
     forced_colors: bool = false,
+    /// Section 12.2. Chrome ships it alone (wpt.fyi css/mediaqueries/
+    /// prefers-reduced-transparency.html Chrome 17/17, Firefox and Safari
+    /// 13/17, 2026-11-28; Gecko's pref layout.css.prefers-reduced-transparency
+    /// .enabled is false): no-preference, as headless Chrome answers.
+    reduced_transparency: ReducedTransparency = .no_preference,
 };
 
 pub const Visibility = enum(u8) { visible, hidden };
@@ -1987,6 +2004,8 @@ pub inline fn isOnline(browser: *BrowserPlatform) bool {
     return impl.isOnline(browser);
 }
 
+/// The Browser's user preferences: its BrowserOptions.preferences on the
+/// built-in platforms (kit/browser_state), never the operating system's.
 pub inline fn userPreferences(browser: *BrowserPlatform) UserPreferences {
     return impl.userPreferences(browser);
 }

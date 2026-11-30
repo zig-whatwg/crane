@@ -157,6 +157,8 @@ pub const in_scope_categories: []const TestCategory = &.{
     .{ .name = "screen-orientation", .description = "Screen Orientation API" },
     .{ .name = "resize-observer", .description = "Resize Observer" },
     .{ .name = "intersection-observer", .description = "Intersection Observer (non-geometry API)" },
+    // Lane icon2 (main's ruling icon2-1): in the worklist under the scope line (tools/wpt_subset.py).
+    .{ .name = "forced-colors-mode", .description = "CSS Color Adjustment 1 forced colors mode (computed values)" },
     .{ .name = "ecmascript", .description = "ECMA-262/402 cases WPT reports (locale-compat, regexp-lookbehind)" },
     .{ .name = "cookiestore", .description = "Cookie Store API" },
     .{ .name = "webidl", .description = "WebIDL bindings" },

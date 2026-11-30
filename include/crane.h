@@ -188,6 +188,9 @@ typedef struct {
     uint32_t focus_mode;        /* crane_focus_mode: which tabs have
                                    system focus (document.hasFocus(),
                                    :focus) */
+    uint32_t color_scheme;      /* crane_color_scheme: the user's preferred
+                                   color scheme (prefers-color-scheme);
+                                   light by default, never the OS's */
 } crane_browser_options_t;
 
 typedef enum {
@@ -195,6 +198,11 @@ typedef enum {
     CRANE_FOCUS_ACTIVE_TAB = 1  /* only the tab crane_tab_activate names:
                                    an embedder showing one tab at a time */
 } crane_focus_mode;
+
+typedef enum {
+    CRANE_COLOR_SCHEME_LIGHT = 0, /* the default */
+    CRANE_COLOR_SCHEME_DARK = 1
+} crane_color_scheme;
 
 /* A Browser on a thread of its own, sharing nothing with any other. */
 crane_status crane_browser_create(const crane_browser_options_t *options, crane_browser_t **out);

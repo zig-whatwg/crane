@@ -1,14 +1,20 @@
-//! Lane icon1: HTML §4.6.8.9 link rel="icon" selection (sizes, type, media,
-//! tree-order tie-break, fallback on failure), default /favicon.ico after load
-//! for top-level HTTP(S) documents, dynamic updates, non-applicable documents
-//! (data:, about:blank, iframes, srcdoc), CSP img-src (silent for default
-//! /favicon.ico, reported for <link rel="icon">), no link load/error events,
-//! no document load delay, no PerformanceResourceTiming pollution for default
-//! /favicon.ico, and 0 leaks on mid-fetch teardown.
+//! Lanes icon1 and icon2: HTML 4.6.8.9 link rel="icon" selection (sizes,
+//! type, media, tree-order tie-break, fallback on failure), default
+//! /favicon.ico after load for top-level HTTP(S) documents only, explicit
+//! icons in every top-level document whatever its scheme (file:, data:,
+//! blob:, about:blank), none in iframes or srcdoc, dynamic updates, CSP
+//! img-src, no link load/error events, no document load delay, the icon
+//! fetches' resource timing, and 0 leaks on mid-fetch teardown. The
+//! three-browser evidence is lane icon2's probe (tmp/plans/icon2-evidence/;
+//! Chrome 158.0.8127.37 headless, Firefox 161.0, Safari 27.2, 2026-11-29).
 
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
+const runtime = @import("runtime");
+const engine = @import("engine");
+const dom = @import("dom");
+const html = @import("html");
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 
 const Header = struct {
@@ -238,7 +244,10 @@ fn onFreshThread(comptime body: fn () anyerror!void) !void {
     var run: Run = .{};
     const thread = try std.Thread.spawn(.{}, Run.thread, .{&run});
     thread.join();
-    if (run.failure) |err| return err;
+    if (run.failure) |err| {
+        std.debug.print("failed with {s}\n", .{@errorName(err)});
+        return err;
+    }
 }
 
 fn waitForServerPath(browser: *browser_mod.Browser, server: *Server, path: []const u8) !void {
@@ -270,7 +279,28 @@ const png_bytes =
     "\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01" ++
     "\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82";
 
-test "default /favicon.ico fetched after load with credentials, image headers, ignores <base>, no ResourceTiming" {
+// ---------------------------------------------------------------------------
+// The golden-rule-2 expectations, each decided here, once, with its ruling
+// (the user's, relayed by main, 2026-11-29), as in src/html/icon_loading.zig's
+// block (the user's rulings icon2-4 and icon2-6). Those of icon fetches'
+// resource timing and CSP (the user's rulings icon2-2, icon2-3, icon2-12 and
+// icon2-13) are literals in their tests, each citing its ruling: the engine's
+// constants in src/html/icon_loading.zig are their one decision point.
+// ---------------------------------------------------------------------------
+
+/// The user's ruling icon2-4 (about:blank fetches explicit icons). Chrome and Firefox fetch an
+/// explicit icon of a top-level about:blank document; WebKit never loads
+/// icons for one (DocumentLoader::startIconLoading returns for about: URLs).
+const about_blank_fetches_icons = true;
+
+/// The user's ruling icon2-6 (which links are candidates: the head's direct
+/// link children, as Chrome and Safari). Chrome
+/// (Document::IconURLs) and WebKit (LinkIconCollector::iconsOfTypes) take only
+/// the <link> children of the document's head; Gecko any link of the
+/// document (LinkHandlerChild's DOMLinkAdded).
+const only_head_children = true;
+
+test "[ruling icon2-12] the default /favicon.ico, fetched after load with credentials and image headers and ignoring <base>, makes no resource timing entry; an explicit icon's has initiatorType other" {
     try onFreshThread(struct {
         fn run() !void {
             const routes = [_]Route{
@@ -293,6 +323,9 @@ test "default /favicon.ico fetched after load with credentials, image headers, i
                     .content_type = "image/x-icon",
                     .body = png_bytes,
                 },
+                // The explicit-icon guard: a page declaring its icon.
+                .{ .path = "/declared.html", .body = "<!doctype html><head><link rel=icon href=/explicit.png></head><p>declared</p>" },
+                .{ .path = "/explicit.png", .content_type = "image/png", .body = png_bytes },
             };
             const server = try Server.start(testing.allocator, &routes);
             defer server.stop();
@@ -307,7 +340,9 @@ test "default /favicon.ico fetched after load with credentials, image headers, i
 
             try waitForJsTrue(browser, ctx, "Boolean(globalThis.__loaded)");
             try waitForServerPath(browser, server, "/favicon.ico");
-            // Pump until the response settles so ResourceTiming would be populated if wrongly reported.
+            // Run until the fetch has ended - its icon load released - and the
+            // loop has run on, so an entry wrongly made would be there.
+            try waitForIconLoadsGone(browser, ctx);
             try pumpAfterDone(browser);
 
             var req = (try server.findRequest(testing.allocator, "/favicon.ico")) orelse return error.MissingFaviconRequest;
@@ -320,14 +355,36 @@ test "default /favicon.ico fetched after load with credentials, image headers, i
             try testing.expectEqualStrings(page_url, req.referer);
             try testing.expect(std.mem.indexOf(u8, req.accept, "image/") != null);
 
-            // HTML §4.6.8.9 + Fetch §2.2.5: default /favicon.ico has initiatorType = null
-            // and MUST NOT pollute performance.getEntriesByType("resource").
-            const rt_has_favicon = try ctx.evaluateScriptToString(
-                "String(performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico')))",
+            // The default /favicon.ico makes no resource timing entry: the
+            // user's ruling icon2-12 (2026-11-30), the spec's - its request
+            // has no initiator type, and Fetch marks resource timing only for
+            // a non-null one - which keeps it out of a page's resource timing
+            // as the browsers' WPT runs do (Firefox's test profile never
+            // requests it; Chrome's entry comes about 52 ms after load). The
+            // user's ruling icon2-2 had given it one "other" entry (Chrome and
+            // Firefox "other", Safari "icon").
+            const rt_favicon = try ctx.evaluateScriptToString(
+                "JSON.stringify(performance.getEntriesByType('resource').filter(e => e.name.endsWith('/favicon.ico')).map(e => e.initiatorType))",
                 testing.allocator,
             );
-            defer testing.allocator.free(rt_has_favicon);
-            try testing.expectEqualStrings("false", rt_has_favicon);
+            defer testing.allocator.free(rt_favicon);
+            try testing.expectEqualStrings("[]", rt_favicon);
+
+            // The guard: an explicit icon still has its entry, initiatorType
+            // "other" - the user's ruling icon2-2, which icon2-12 leaves
+            // standing for it (Chrome and Firefox "other", Safari "icon", the
+            // spec "link": HTML "default fetch and process the linked
+            // resource" step 5).
+            try browser.navigate(try server.url(&url_buf, "/declared.html"), .window);
+            const declared = browser.current_context orelse return error.NoPage;
+            try waitForServerPath(browser, server, "/explicit.png");
+            try waitForJsTrue(browser, declared, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/explicit.png'))");
+            const rt_explicit = try declared.evaluateScriptToString(
+                "JSON.stringify(performance.getEntriesByType('resource').filter(e => e.name.endsWith('/explicit.png')).map(e => e.initiatorType))",
+                testing.allocator,
+            );
+            defer testing.allocator.free(rt_explicit);
+            try testing.expectEqualStrings("[\"other\"]", rt_explicit);
         }
     }.run);
 }
@@ -386,6 +443,16 @@ test "link rel=icon selection: filters media/type, prefers sizes=any, last in tr
             try browser.navigate(try server.url(&url_buf, "/multi.html"), .window);
             try waitForServerPath(browser, server, "/iany.svg");
             try pumpAfterDone(browser);
+            // Its resource timing entry, initiatorType "other" (the user's
+            // ruling icon2-2: Chrome and Firefox "other", Safari "icon").
+            const multi = browser.current_context orelse return error.NoPage;
+            try waitForJsTrue(browser, multi, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/iany.svg'))");
+            const rt_link = try multi.evaluateScriptToString(
+                "JSON.stringify(performance.getEntriesByType('resource').filter(e => e.name.endsWith('/iany.svg')).map(e => e.initiatorType))",
+                testing.allocator,
+            );
+            defer testing.allocator.free(rt_link);
+            try testing.expectEqualStrings("[\"other\"]", rt_link);
             try testing.expect(!server.hasPath("/favicon.ico"));
             try testing.expect(!server.hasPath("/badmedia.png"));
             try testing.expect(!server.hasPath("/badtype.txt"));
@@ -494,7 +561,7 @@ test "dynamic link rel=icon insertion and href update after load; removal does n
     }.run);
 }
 
-test "no icon fetch on data:, about:blank, iframes, or srcdoc" {
+test "no default /favicon.ico for data: or about:blank, and no icon fetch in iframes or srcdoc" {
     try onFreshThread(struct {
         fn run() !void {
             const routes = [_]Route{
@@ -546,7 +613,7 @@ test "no icon fetch on data:, about:blank, iframes, or srcdoc" {
     }.run);
 }
 
-test "CSP img-src none: silent skip for default /favicon.ico, reported violation for link rel=icon" {
+test "[ruling icon2-13] CSP img-src none: a blocked default /favicon.ico is checked silently, no securitypolicyviolation; a blocked explicit link rel=icon still reports" {
     try onFreshThread(struct {
         fn run() !void {
             const routes = [_]Route{
@@ -588,17 +655,26 @@ test "CSP img-src none: silent skip for default /favicon.ico, reported violation
 
             var url_buf: [128]u8 = undefined;
 
-            // 1. Default /favicon.ico blocked silently by CSP (no HTTP request, no spv event).
+            // 1. The default /favicon.ico is blocked: no HTTP request, and no
+            // securitypolicyviolation - the user's ruling icon2-13
+            // (2026-11-30), Chrome's silent check
+            // (Document::DefaultFaviconAllowedByCSP, kSuppressReporting,
+            // crbug.com/820846). The user's ruling icon2-3 had it report, as
+            // Firefox and Safari do. Read once the check has run - the page's
+            // icon load released at its idle point - and the loop has run on.
             try browser.navigate(try server.url(&url_buf, "/csp-plain.html"), .window);
             var ctx = browser.current_context orelse return error.NoPage;
             try waitForJsTrue(browser, ctx, "Boolean(globalThis.__loaded)");
+            try waitForIconLoadsGone(browser, ctx);
             try pumpAfterDone(browser);
             try testing.expect(!server.hasPath("/favicon.ico"));
-            const plain_spv = try ctx.evaluateScriptToString("String(globalThis.__spv.length)", testing.allocator);
+            const plain_spv = try ctx.evaluateScriptToString("JSON.stringify(globalThis.__spv.map(v => v.replace(/:.*\\//, ':/')))", testing.allocator);
             defer testing.allocator.free(plain_spv);
-            try testing.expectEqualStrings("0", plain_spv);
+            try testing.expectEqualStrings("[]", plain_spv);
 
-            // 2. Explicit <link rel="icon"> blocked WITH securitypolicyviolation.
+            // 2. An explicit <link rel="icon"> blocked still reports: a
+            // securitypolicyviolation (the user's ruling icon2-3, which
+            // icon2-13 leaves standing for it).
             try browser.navigate(try server.url(&url_buf, "/csp-link.html"), .window);
             ctx = browser.current_context orelse return error.NoPage;
             try waitForJsTrue(browser, ctx, "globalThis.__spv.length >= 1");
@@ -690,6 +766,557 @@ test "post-load icon fetch runs in a queued task after tasks already queued duri
             const task_idx = server.indexOfPath("/queued-during-parse") orelse return error.MissingTaskRequest;
             const icon_idx = server.indexOfPath("/favicon.ico") orelse return error.MissingFaviconRequest;
             try testing.expect(task_idx < icon_idx);
+        }
+    }.run);
+}
+
+test "an explicit icon is fetched in a top-level file:, data:, blob: and about:blank document; the default /favicon.ico only for HTTP(S)" {
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                // The blob: and about:blank documents' creator: its own icon is a
+                // data: URL, so that it asks for no /favicon.ico.
+                .{
+                    .path = "/creator.html",
+                    .body =
+                    \\<!doctype html>
+                    \\<head><link rel="icon" href="data:,"></head>
+                    \\<body>creator</body>
+                    ,
+                },
+                .{ .path = "/file-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/data-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/blob-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/aboutblank-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/favicon.ico", .content_type = "image/x-icon", .body = png_bytes },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+
+            var url_buf: [128]u8 = undefined;
+            var icon_buf: [128]u8 = undefined;
+
+            // file: (Chrome, Firefox and Safari fetch it, the probe).
+            {
+                var tmp = testing.tmpDir(.{});
+                defer tmp.cleanup();
+                const page = try std.fmt.allocPrint(testing.allocator, "<!doctype html><head><link rel=icon href=\"{s}\"></head><p>file</p>", .{try server.url(&icon_buf, "/file-icon.png")});
+                defer testing.allocator.free(page);
+                try tmp.dir.writeFile(testing.io, .{ .sub_path = "icon.html", .data = page });
+                const base = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+                defer testing.allocator.free(base);
+                const url = try std.fmt.allocPrint(testing.allocator, "file://{s}/icon.html", .{base});
+                defer testing.allocator.free(url);
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate("about:blank", .window);
+                try browser.navigateInPlace(url);
+                try waitForServerPath(browser, server, "/file-icon.png");
+            }
+
+            // data: (Safari fetches; Chrome sends the request).
+            {
+                const url = try std.fmt.allocPrint(testing.allocator, "data:text/html,<head><link rel=icon href=\"{s}\"></head><p>data</p>", .{try server.url(&icon_buf, "/data-icon.png")});
+                defer testing.allocator.free(url);
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(url, .window);
+                try waitForServerPath(browser, server, "/data-icon.png");
+            }
+
+            // blob: a top-level navigation to a blob: URL (all three fetch).
+            {
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(try server.url(&url_buf, "/creator.html"), .window);
+                const ctx = browser.current_context orelse return error.NoPage;
+                try waitForJsTrue(browser, ctx, "document.readyState === 'complete'");
+                const script = try std.fmt.allocPrint(testing.allocator,
+                    \\location.href = URL.createObjectURL(new Blob(['<head><link rel=icon href="{s}"></head><p>blob</p>'], {{ type: 'text/html' }}));
+                , .{try server.url(&icon_buf, "/blob-icon.png")});
+                defer testing.allocator.free(script);
+                try ctx.runScript(script);
+                try waitForServerPath(browser, server, "/blob-icon.png");
+            }
+
+            // about:blank: a popup's initial about:blank document, given an
+            // icon after it loaded (the user's ruling icon2-4, above).
+            {
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(try server.url(&url_buf, "/creator.html"), .window);
+                const ctx = browser.current_context orelse return error.NoPage;
+                try waitForJsTrue(browser, ctx, "document.readyState === 'complete'");
+                const script = try std.fmt.allocPrint(testing.allocator,
+                    \\globalThis.__popup = window.open('about:blank');
+                    \\const l = __popup.document.createElement('link');
+                    \\l.rel = 'icon';
+                    \\l.href = '{s}';
+                    \\__popup.document.head.appendChild(l);
+                , .{try server.url(&icon_buf, "/aboutblank-icon.png")});
+                defer testing.allocator.free(script);
+                try ctx.runScript(script);
+                try waitForJsTrue(browser, ctx, "__popup.location.href === 'about:blank'");
+                if (about_blank_fetches_icons) {
+                    try waitForServerPath(browser, server, "/aboutblank-icon.png");
+                } else {
+                    try pumpAfterDone(browser);
+                    try testing.expect(!server.hasPath("/aboutblank-icon.png"));
+                }
+            }
+
+            // None of these documents is HTTP(S): none asked for /favicon.ico.
+            try testing.expect(!server.hasPath("/favicon.ico"));
+        }
+    }.run);
+}
+
+test "only the head's link children are icon candidates; a link elsewhere neither fetches nor suppresses /favicon.ico" {
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{
+                    .path = "/body-link.html",
+                    .body =
+                    \\<!doctype html>
+                    \\<head><title>body link</title></head>
+                    \\<body><link rel="icon" href="/body-icon.png"><p>body</p></body>
+                    ,
+                },
+                .{
+                    .path = "/nested-link.html",
+                    .body =
+                    \\<!doctype html>
+                    \\<head><title>nested</title><link rel="icon" href="/head-icon.png"></head>
+                    \\<body><div><link rel="icon" href="/nested-icon.png" sizes="any"></div></body>
+                    ,
+                },
+                .{ .path = "/body-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/head-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/nested-icon.png", .content_type = "image/png", .body = png_bytes },
+                .{ .path = "/favicon.ico", .content_type = "image/x-icon", .body = png_bytes },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+
+            const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+            defer browser.deinit();
+            var url_buf: [128]u8 = undefined;
+
+            // The user's ruling icon2-6 (above): Chrome and WebKit read the
+            // head's children only, so a body link is no icon at all and the
+            // default /favicon.ico is fetched; Gecko would fetch the body link.
+            try browser.navigate(try server.url(&url_buf, "/body-link.html"), .window);
+            if (only_head_children) {
+                try waitForServerPath(browser, server, "/favicon.ico");
+                try pumpAfterDone(browser);
+                try testing.expect(!server.hasPath("/body-icon.png"));
+            } else {
+                try waitForServerPath(browser, server, "/body-icon.png");
+                try pumpAfterDone(browser);
+                try testing.expect(!server.hasPath("/favicon.ico"));
+            }
+
+            // A nested body link (here the better candidate, sizes=any) loses
+            // to the head's.
+            try browser.navigate(try server.url(&url_buf, "/nested-link.html"), .window);
+            try waitForServerPath(browser, server, if (only_head_children) "/head-icon.png" else "/nested-icon.png");
+            try pumpAfterDone(browser);
+            try testing.expect(!server.hasPath(if (only_head_children) "/nested-icon.png" else "/head-icon.png"));
+        }
+    }.run);
+}
+
+test "the default /favicon.ico waits for the first idle point after load: none while posted messages keep the loop busy; after them it comes, and makes no resource timing entry" {
+    // The user's ruling icon2-8: Chrome's timing. Blink hands the icon URLs to
+    // the browser only once the load event has finished (LocalFrame::
+    // UpdateFaviconURL), the browser acts once the document's onload has
+    // completed (ContentFaviconDriver::DidUpdateFaviconURL) and downloads after
+    // an asynchronous favicon-database lookup (FaviconHandler) - Chrome 157
+    // headless started the fetch 11-15 ms after load, its entry visible about
+    // 52 ms after, never at load or after a setTimeout(0) (lane icon2's probe,
+    // tmp/plans/icon2-evidence/probe2/). Crane starts it at the first idle
+    // period after load. Here a chain of 300 window.postMessage tasks, each
+    // queuing the next on the posted message task source, keeps a task
+    // runnable from the load event on, so no idle period starts until the
+    // last has made its synchronous request; a fetch queued in the task right
+    // after load (the old timing) would go out in the middle of the chain.
+    // Neither due timers (they run ahead of the queued tasks) nor a
+    // MessageChannel chain (an idle period can start while a port message
+    // waits in the loop's cross-thread sink - lane idleattr1's, reported by
+    // lane icon2) tells the two timings apart. The fetch makes no resource
+    // timing entry (the user's ruling icon2-12, the spec's: its request has no
+    // initiator type), so the server's request order is the proof of the
+    // timing: the chain's last request comes first.
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{
+                    .path = "/idle-posted.html",
+                    .body =
+                    \\<!doctype html>
+                    \\<head><title>idle posted</title></head>
+                    \\<script>
+                    \\globalThis.__markerDone = false;
+                    \\window.addEventListener('load', () => {
+                    \\  let n = 0;
+                    \\  window.addEventListener('message', () => {
+                    \\    if (++n < 300) { window.postMessage(n, '*'); return; }
+                    \\    const x = new XMLHttpRequest();
+                    \\    x.open('GET', '/after-posted', false);
+                    \\    x.send();
+                    \\    globalThis.__markerDone = true;
+                    \\  });
+                    \\  window.postMessage(0, '*');
+                    \\});
+                    \\</script>
+                    \\<p>idle posted</p>
+                    ,
+                },
+                .{ .path = "/after-posted", .content_type = "text/plain", .body = "ok" },
+                .{ .path = "/favicon.ico", .content_type = "image/x-icon", .body = png_bytes },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+
+            const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+            defer browser.deinit();
+            var url_buf: [128]u8 = undefined;
+            try browser.navigate(try server.url(&url_buf, "/idle-posted.html"), .window);
+            const ctx = browser.current_context orelse return error.NoPage;
+
+            try waitForJsTrue(browser, ctx, "globalThis.__markerDone === true");
+            try waitForServerPath(browser, server, "/favicon.ico");
+            // The fetch began only after the chain: the server heard the last
+            // message's synchronous request first.
+            const marker = server.indexOfPath("/after-posted") orelse return error.MissingMarker;
+            const favicon = server.indexOfPath("/favicon.ico") orelse return error.MissingFavicon;
+            if (marker >= favicon) {
+                std.debug.print("the server heard /favicon.ico at {d}, the chain's last request at {d}\n", .{ favicon, marker });
+                return error.FaviconBeforeTheChainEnded;
+            }
+            // And it makes no resource timing entry (the user's ruling
+            // icon2-12), read once the fetch has ended - its icon load
+            // released - and the loop has run on.
+            try waitForIconLoadsGone(browser, ctx);
+            try pumpAfterDone(browser);
+            const entries = try ctx.evaluateScriptToString(
+                "JSON.stringify(performance.getEntriesByType('resource').filter(e => e.name.endsWith('/favicon.ico')).map(e => e.initiatorType))",
+                testing.allocator,
+            );
+            defer testing.allocator.free(entries);
+            try testing.expectEqualStrings("[]", entries);
+        }
+    }.run);
+}
+
+/// How many icon loads `ctx`'s realm keeps: html.icon_loading's records of a
+/// fetch in flight, a task queued, or a default /favicon.ico waiting for its
+/// idle point (the realm's `icon_loads` list).
+fn iconLoadsIn(ctx: *browser_mod.Context) usize {
+    const realm = ctx.realm orelse return 0;
+    return realm.objects(.icon_loads).items.len;
+}
+
+/// Runs the loop until `ctx`'s realm keeps no icon load: every icon fetch of
+/// its documents has ended and its load is released.
+fn waitForIconLoadsGone(browser: *browser_mod.Browser, ctx: *browser_mod.Context) !void {
+    for (0..400) |_| {
+        if (iconLoadsIn(ctx) == 0) return;
+        _ = try browser.runEventLoopBlocking(10);
+    }
+    return error.TimedOutWaitingForIconLoads;
+}
+
+/// A page that, from its load event on, keeps a window.postMessage task
+/// runnable until the test sets `__stop`: the loop starts no idle period
+/// meanwhile (the icon2-8 test above says why a posted-message chain).
+const busy_after_load_page =
+    \\<!doctype html><head><title>busy</title></head><script>
+    \\globalThis.__n = 0; globalThis.__stop = false;
+    \\addEventListener('load', () => {
+    \\  addEventListener('message', () => { ++globalThis.__n; if (!globalThis.__stop) postMessage(0, '*'); });
+    \\  postMessage(0, '*');
+    \\});
+    \\</script><p>busy</p>
+;
+
+test "only an HTTP(S) document waits for the default /favicon.ico: a data: document keeps no icon load once its icons are chosen" {
+    // HTML 4.6.8.9: "In the absence of a link with the icon keyword, for
+    // Document objects whose URL's scheme is an HTTP(S) scheme, user agents
+    // may instead run these steps in parallel" - the default /favicon.ico. A
+    // document of any other scheme has no default icon, so once its icons are
+    // chosen (the task after load) nothing of it waits: a load kept waiting
+    // for an idle point it would only find nothing to fetch at lived on
+    // until then, or past its realm's end when that came first.
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{ .path = "/busy.html", .body = busy_after_load_page },
+                .{ .path = "/favicon.ico", .content_type = "image/x-icon", .body = png_bytes },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+            var url_buf: [128]u8 = undefined;
+
+            // HTTP: the default /favicon.ico waits for the first idle point
+            // after load, which the chain holds off (the user's ruling icon2-8).
+            {
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(try server.url(&url_buf, "/busy.html"), .window);
+                const ctx = browser.current_context orelse return error.NoPage;
+                try waitForJsTrue(browser, ctx, "globalThis.__n > 20");
+                try testing.expectEqual(@as(usize, 1), iconLoadsIn(ctx));
+                try testing.expect(!server.hasPath("/favicon.ico"));
+                try ctx.runScript("globalThis.__stop = true;");
+                try waitForServerPath(browser, server, "/favicon.ico");
+            }
+
+            // data: the same page keeps no icon load: nothing waits.
+            {
+                const url = "data:text/html," ++ busy_after_load_page;
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(url, .window);
+                const ctx = browser.current_context orelse return error.NoPage;
+                try waitForJsTrue(browser, ctx, "globalThis.__n > 20");
+                try testing.expectEqual(@as(usize, 0), iconLoadsIn(ctx));
+                try ctx.runScript("globalThis.__stop = true;");
+                try pumpAfterDone(browser);
+            }
+            try testing.expectEqual(@as(usize, 1), server.countPath("/favicon.ico"));
+        }
+    }.run);
+}
+
+/// The Browser's one open top-level browsing context besides its page's: the
+/// popup a test opened.
+fn popupOf(browser: *browser_mod.Browser) ?*html.BrowsingContext {
+    const realm = browser.getRealm() orelse return null;
+    const navigables = dom.browser_state.navigablesOf(realm) orelse return null;
+    const record = realm.getRealm() orelse return null;
+    const page_window: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return null));
+    const page_bc = dom.browser_state.browsingContextOf(page_window);
+    for (navigables.contexts()) |bc| {
+        if (bc.parent != null or bc.orphaned or bc.is_closed) continue;
+        if (page_bc != null and bc == page_bc.?) continue;
+        return bc;
+    }
+    return null;
+}
+
+/// The realm of `bc`'s active Window.
+fn activeRealmOf(bc: *html.BrowsingContext) ?runtime.Context {
+    const window: *runtime.Instance = @ptrCast(@alignCast(bc.getActiveWindow() orelse return null));
+    return window.ctx;
+}
+
+fn ignoreScriptError(_: ?*anyopaque, _: *const engine.ErrorInfo) void {}
+
+/// `source` evaluated in `realm`, ToString'd: owned by testing.allocator.
+fn evaluateIn(realm: runtime.Context, source: []const u8) ![]u8 {
+    return engine.evaluateClassicScriptToString(realm, .{ .utf8 = source }, "", null, testing.allocator, .{ .report = ignoreScriptError });
+}
+
+/// Turn `browser`'s loop until `source`, evaluated in the realm the popup
+/// shows, is "true": the popup's browsing context.
+fn waitForPopupTrue(browser: *browser_mod.Browser, source: []const u8) !*html.BrowsingContext {
+    for (0..500) |_| {
+        if (popupOf(browser)) |bc| if (activeRealmOf(bc)) |realm| {
+            const answer = try evaluateIn(realm, source);
+            defer testing.allocator.free(answer);
+            if (std.mem.eql(u8, answer, "true")) return bc;
+        };
+        _ = try browser.runEventLoopBlocking(10);
+    }
+    return error.TimedOutWaitingForPopup;
+}
+
+test "a page the back/forward cache keeps while its default /favicon.ico waits for its idle point lets its icon load go when the cache evicts it" {
+    // A traversal aborts nothing (HTML "apply the history step" has no "abort
+    // a document"), so a page that history.back() leaves while its default
+    // /favicon.ico still waits for the first idle point after its load (the
+    // user's ruling icon2-8) is kept in the back/forward cache with its icon
+    // load. When the cache evicts the page, HTML "destroy a document" step 2
+    // aborts it ("cancel any instances of the fetch algorithm in the context
+    // of document") before its realm ends. Without that step the icon load
+    // stayed in the ended realm's list until the Browser's end: A/B #3's
+    // bug-finding heap leak (one 96 B block made in onDocumentLoaded), in the
+    // runner that had run fetch/fetch-later/activate-after.https.window.js,
+    // whose noopener popup is navigated and sent back "so that BFCache will
+    // work".
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{ .path = "/host.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>host</p>" },
+                .{ .path = "/a.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>a</p>" },
+                .{ .path = "/b.html", .body = busy_after_load_page },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+            var url_buf: [128]u8 = undefined;
+
+            var leaked: usize = 0;
+            {
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(try server.url(&url_buf, "/host.html"), .window);
+                const page = browser.current_context orelse return error.NoPage;
+                try waitForJsTrue(browser, page, "document.readyState === 'complete'");
+
+                // A noopener popup - alone in its browsing context group, as a
+                // kept page must be - at /a.html, navigated to /b.html: A is
+                // kept, and B loads, its default /favicon.ico waiting for an
+                // idle point that B's posted-message chain holds off.
+                try page.runScript("window.open('/a.html', '_blank', 'noopener');");
+                const popup = try waitForPopupTrue(browser, "location.pathname === '/a.html' && document.readyState === 'complete'");
+                testing.allocator.free(try evaluateIn(activeRealmOf(popup).?, "location.href = '/b.html'; 'navigating'"));
+                _ = try waitForPopupTrue(browser, "location.pathname === '/b.html' && globalThis.__n > 20");
+                const realm_b = activeRealmOf(popup).?;
+                try testing.expectEqual(@as(usize, 1), realm_b.objects(.icon_loads).items.len);
+
+                // Back to A: B is kept, and its icon load with it.
+                testing.allocator.free(try evaluateIn(realm_b, "history.back(); 'traversing'"));
+                _ = try waitForPopupTrue(browser, "location.pathname === '/a.html'");
+                const cache = browser.scope.existing(browser_mod.back_forward_cache.BackForwardCache) orelse return error.NoBackForwardCache;
+                try testing.expectEqual(@as(usize, 1), cache.count());
+                try testing.expectEqual(@as(usize, 1), realm_b.objects(.icon_loads).items.len);
+
+                // The cache lets B go, as the next navigation of the Browser's
+                // page does (Browser.navigate): its document is destroyed, its
+                // icon load ending with its fetches, before its realm ends.
+                browser_mod.back_forward_cache.evictAllIn(browser.scope);
+                try pumpAfterDone(browser);
+                try testing.expectEqual(@as(usize, 0), cache.count());
+                try testing.expectEqual(@as(usize, 0), realm_b.objects(.icon_loads).items.len);
+
+                // And nothing of it is left at the Browser's end.
+                browser.scope.heap_leak_count_out = &leaked;
+            }
+            try testing.expectEqual(@as(usize, 0), leaked);
+            // B never reached its idle point: nothing asked for /favicon.ico.
+            try testing.expect(!server.hasPath("/favicon.ico"));
+        }
+    }.run);
+}
+
+test "a page the back/forward cache keeps with an XMLHttpRequest in flight has nothing of the request left once the cache evicts it" {
+    // Lane nav4's case (tests/html/nav4_inflight_fetch_bfcache_test.zig): the
+    // navigation's "abort a document" leaves an XMLHttpRequest in flight
+    // (XMLHttpRequest.zig prepareNavigationDocumentAbort), the page is kept,
+    // and the request ends as the page is stored, its network error waiting
+    // with the page (Safari's behaviour). The page then leaves the cache for
+    // good: "destroy a document" - its fetches aborted (step 2), its tasks
+    // removed (step 5) - and nothing of the request outlives the realm.
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{ .path = "/host.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>host</p>" },
+                .{
+                    .path = "/xhr.html",
+                    .body = "<!doctype html><head><link rel=icon href='data:,'></head><script>" ++
+                        "var events = [];" ++
+                        "function go() { const x = new XMLHttpRequest(); x.open('GET', '/held.txt');" ++
+                        " for (const type of ['load', 'error', 'abort', 'loadend']) x.addEventListener(type, () => events.push(type));" ++
+                        " x.send(); }" ++
+                        "</script><p>xhr</p>",
+                },
+                .{ .path = "/b.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>b</p>" },
+                .{ .path = "/held.txt", .content_type = "text/plain", .body = "held", .hold = true },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+            var url_buf: [128]u8 = undefined;
+
+            var leaked: usize = 0;
+            {
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(try server.url(&url_buf, "/host.html"), .window);
+                const page = browser.current_context orelse return error.NoPage;
+                try waitForJsTrue(browser, page, "document.readyState === 'complete'");
+
+                try page.runScript("window.open('/xhr.html', '_blank', 'noopener');");
+                const popup = try waitForPopupTrue(browser, "location.pathname === '/xhr.html' && document.readyState === 'complete'");
+                const realm_x = activeRealmOf(popup).?;
+                testing.allocator.free(try evaluateIn(realm_x, "go(); 'sent'"));
+                try waitForServerPath(browser, server, "/held.txt");
+                try testing.expectEqual(@as(usize, 1), realm_x.objects(.xhr_fetches).items.len);
+
+                // Left for /b.html with the request in flight: kept.
+                testing.allocator.free(try evaluateIn(realm_x, "location.href = '/b.html'; 'navigating'"));
+                _ = try waitForPopupTrue(browser, "location.pathname === '/b.html' && document.readyState === 'complete'");
+                const cache = browser.scope.existing(browser_mod.back_forward_cache.BackForwardCache) orelse return error.NoBackForwardCache;
+                try testing.expectEqual(@as(usize, 1), cache.count());
+
+                // Evicted: nothing of the request is left in its realm.
+                browser_mod.back_forward_cache.evictAllIn(browser.scope);
+                try pumpAfterDone(browser);
+                try testing.expectEqual(@as(usize, 0), cache.count());
+                try testing.expectEqual(@as(usize, 0), realm_x.objects(.xhr_fetches).items.len);
+
+                browser.scope.heap_leak_count_out = &leaked;
+            }
+            try testing.expectEqual(@as(usize, 0), leaked);
+        }
+    }.run);
+}
+
+test "a page the back/forward cache keeps with an image load in flight lets the image go when the cache evicts it" {
+    // [ruling icon2-10] for every fetch owner, not only icons: a page that
+    // history.back() leaves with an <img>'s "update the image data" in flight
+    // is kept with it - a traversal aborts nothing, and images have no store
+    // step. The update holds its element (HTMLImageElement's load_ref) until
+    // it ends. When the cache evicts the page, "destroy a document" step 2
+    // aborts it, which ends the update and lets the element go. Without that
+    // step the hold outlived the page's realm - the fetch's `gone` frees its
+    // record, not the hold - and the agent's end found the element's tree
+    // alive (refcount_teardown.agentEnded logs it: an error, which fails this
+    // test), as frames' documents did at a Browser's end before lane wr7
+    // (tests/html/wr7_browser_end_destroys_documents_test.zig).
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{ .path = "/host.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>host</p>" },
+                .{ .path = "/a.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>a</p>" },
+                .{ .path = "/img.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>img</p>" },
+                // Answered only as the server stops, after the Browser ended:
+                // the image's fetch is in flight for the whole test.
+                .{ .path = "/held.png", .content_type = "image/png", .body = png_bytes, .hold = true },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+            var url_buf: [128]u8 = undefined;
+
+            const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+            defer browser.deinit();
+            try browser.navigate(try server.url(&url_buf, "/host.html"), .window);
+            const page = browser.current_context orelse return error.NoPage;
+            try waitForJsTrue(browser, page, "document.readyState === 'complete'");
+
+            // A noopener popup at /a.html, navigated to /img.html (A is kept),
+            // whose image update starts after its load and stays in flight.
+            try page.runScript("window.open('/a.html', '_blank', 'noopener');");
+            const popup = try waitForPopupTrue(browser, "location.pathname === '/a.html' && document.readyState === 'complete'");
+            testing.allocator.free(try evaluateIn(activeRealmOf(popup).?, "location.href = '/img.html'; 'navigating'"));
+            _ = try waitForPopupTrue(browser, "location.pathname === '/img.html' && document.readyState === 'complete'");
+            const realm_img = activeRealmOf(popup).?;
+            testing.allocator.free(try evaluateIn(realm_img, "document.body.append(Object.assign(document.createElement('img'), { src: '/held.png' })); 'inserted'"));
+            try waitForServerPath(browser, server, "/held.png");
+
+            // Back to A: the image's page is kept with its update in flight.
+            testing.allocator.free(try evaluateIn(realm_img, "history.back(); 'traversing'"));
+            _ = try waitForPopupTrue(browser, "location.pathname === '/a.html'");
+            const cache = browser.scope.existing(browser_mod.back_forward_cache.BackForwardCache) orelse return error.NoBackForwardCache;
+            try testing.expectEqual(@as(usize, 1), cache.count());
+
+            // Evicted: the page is destroyed and its update aborted, so the
+            // element is let go before the page's realm ends. The Browser's
+            // end (the defer above) then finds nothing of it alive.
+            browser_mod.back_forward_cache.evictAllIn(browser.scope);
+            try pumpAfterDone(browser);
+            try testing.expectEqual(@as(usize, 0), cache.count());
         }
     }.run);
 }

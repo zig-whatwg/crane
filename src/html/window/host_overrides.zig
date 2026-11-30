@@ -30,6 +30,9 @@ pub const ColorGamut = enum { srgb, p3, rec2020 };
 pub const DynamicRange = enum { standard, high };
 pub const ReducedData = enum { no_preference, reduce };
 
+/// CSS Color Adjustment 1 section 5.1's ForcedColorsModeAutomationTheme.
+pub const ForcedColorsModeAutomationTheme = enum { none, light, dark };
+
 /// The media a document's media queries are evaluated against (Media
 /// Queries 5): each null field answers as the platform does.
 pub const Media = struct {
@@ -129,6 +132,14 @@ pub const HostOverrides = struct {
     /// emulation.setGeolocationOverride). Null: no override (use platform).
     geolocation: ?GeolocationOverride = null,
     geolocation_owner: Owner = 0,
+    /// CSS Color Adjustment 1 section 5.1: "Each top-level traversable has
+    /// an associated emulated forced colors theme data ... initially none".
+    /// Set by CDP Emulation.setEmulatedMedia's forced-colors feature, as
+    /// Blink's InspectorEmulationAgent::setEmulatedMedia emulates forced
+    /// colors (Page::EmulateForcedColors); chromium-bidi's
+    /// emulation.setForcedColorsModeThemeOverride sends that call.
+    emulated_forced_colors_theme: ForcedColorsModeAutomationTheme = .none,
+    emulated_forced_colors_theme_owner: Owner = 0,
 
     /// Free what is owned (the browsing context's end).
     pub fn deinit(self: *HostOverrides, allocator: Allocator) void {
@@ -279,6 +290,26 @@ pub const HostOverrides = struct {
         if (self.network_state_owner == owner) _ = self.setNetworkStateOffline(0, false);
         if (self.network_conditions_owner == owner) self.freeNetworkConditions(allocator);
         if (self.geolocation_owner == owner) self.setGeolocation(0, null);
+        if (self.emulated_forced_colors_theme_owner == owner) self.setEmulatedForcedColorsTheme(0, .none);
+    }
+
+    /// CSS Color Adjustment 1 section 5.1 "set emulated forced colors theme
+    /// data", given this top-level traversable (steps 2-3: the caller found
+    /// it, the browsing context's top) and `theme` (step 1: the type is the
+    /// assertion). Step 3.2, "UAs must consider this a change that requires
+    /// style recalculation", is the caller's: it asks the tab's document for
+    /// a rendering opportunity, whose media queries step re-evaluates.
+    pub fn setEmulatedForcedColorsTheme(self: *HostOverrides, owner: Owner, theme: ForcedColorsModeAutomationTheme) void {
+        // Step 3.1.
+        self.emulated_forced_colors_theme = theme;
+        self.emulated_forced_colors_theme_owner = if (theme != .none) owner else 0;
+    }
+
+    /// CSS Color Adjustment 1 section 5.1 "get emulated forced colors theme
+    /// data", step 5: this top-level traversable's (steps 1-4, the document's
+    /// node navigable and its top-level traversable, are the caller's).
+    pub fn emulatedForcedColorsTheme(self: *const HostOverrides) ForcedColorsModeAutomationTheme {
+        return self.emulated_forced_colors_theme;
     }
 
     fn freeUserAgent(self: *HostOverrides, allocator: Allocator) void {
@@ -516,4 +547,21 @@ test "geolocation override respects ownership and clears cleanly" {
     overrides.clearOwnedBy(allocator, 2);
     try std.testing.expect(overrides.geolocation == null);
     try std.testing.expectEqual(@as(Owner, 0), overrides.geolocation_owner);
+}
+
+test "CSS Color Adjustment 1 section 5.1: the emulated forced colors theme data starts none, is the last setter's, and goes with its setter" {
+    const allocator = std.testing.allocator;
+    var overrides: HostOverrides = .{};
+    defer overrides.deinit(allocator);
+    // "initially none".
+    try std.testing.expectEqual(ForcedColorsModeAutomationTheme.none, overrides.emulatedForcedColorsTheme());
+    overrides.setEmulatedForcedColorsTheme(1, .dark);
+    try std.testing.expectEqual(ForcedColorsModeAutomationTheme.dark, overrides.emulatedForcedColorsTheme());
+    overrides.setEmulatedForcedColorsTheme(2, .light);
+    try std.testing.expectEqual(ForcedColorsModeAutomationTheme.light, overrides.emulatedForcedColorsTheme());
+    // Setter 1 going leaves setter 2's; setter 2 going gives none back.
+    overrides.clearOwnedBy(allocator, 1);
+    try std.testing.expectEqual(ForcedColorsModeAutomationTheme.light, overrides.emulatedForcedColorsTheme());
+    overrides.clearOwnedBy(allocator, 2);
+    try std.testing.expectEqual(ForcedColorsModeAutomationTheme.none, overrides.emulatedForcedColorsTheme());
 }

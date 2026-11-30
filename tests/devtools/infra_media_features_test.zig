@@ -1,6 +1,9 @@
 //! Lane infra-ci1: CDP Emulation.setEmulatedMedia remaining Media Queries 5
 //! features (`prefers-reduced-transparency`, `inverted-colors`, `color-gamut`,
-//! `dynamic-range`, `prefers-reduced-data`).
+//! `dynamic-range`, `prefers-reduced-data`). prefers-reduced-data is
+//! implemented and emulated per Media Queries 5 section 12.6 by the user's
+//! ruling icon2-5 (2026-11-29), although no browser ships it: Chrome 158
+//! accepts its emulation and changes no query (lane icon2's probe).
 
 const std = @import("std");
 const testing = std.testing;
