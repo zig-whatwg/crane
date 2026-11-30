@@ -21,9 +21,8 @@
 //! - 2,500 reported rejections that script keeps, all handled later:
 //!   rejectionhandled for each in Firefox and Safari (no bound), 1,000 in
 //!   Chrome (its bound, the oldest 100 dropped at a time), 1,024 in Crane.
-//!   The bound is a browser split: PENDING USER RULING (outstanding-set
-//!   bound) - built as the majority (none) until the user rules
-//!   (`expected_rejectionhandled` is the one place this test changes).
+//!   The bound was a browser split; the user ruled for Firefox's and
+//!   Safari's, no bound (ruling rejprom1-2).
 //! - the ordering and timing of both events: Chrome, Firefox and Crane
 //!   identical; the cases here assert what HTML fixes and nothing a
 //!   UA's task-source order decides.
@@ -36,11 +35,10 @@ const browser_mod = @import("browser");
 const engine = @import("engine");
 
 /// How many of `cap_count` reported rejections, all kept by script and all
-/// handled later, get a rejectionhandled event. PENDING USER RULING
-/// (outstanding-set bound): no bound - Firefox's and Safari's, the majority
-/// - so every one. Chrome's bound (1,000, the oldest 100 dropped at a time)
-/// would make it 1,000. The one place this test changes with the ruling
-/// (src/html/rejected_promises.zig `outstanding_bound` is the other side).
+/// handled later, get a rejectionhandled event: every one - the set has no
+/// bound (the user's ruling rejprom1-2: Firefox's and Safari's; Chrome's
+/// bound, 1,000 per agent with the oldest 100 dropped at a time, is not
+/// followed).
 const expected_rejectionhandled: usize = cap_count;
 const cap_count: usize = 2500;
 
@@ -229,7 +227,7 @@ test "a removed frame whose Error is the reason of a rejection the top global re
 // Every reported rejection script keeps gets its rejectionhandled
 // ============================================================================
 
-test "rejections reported and kept by script, collections, then all handled: rejectionhandled for each, with its own reason (PENDING USER RULING: outstanding-set bound)" {
+test "rejections reported and kept by script, collections, then all handled: rejectionhandled for each, with its own reason (no bound: ruling rejprom1-2)" {
     try onFreshThread(struct {
         fn body() !void {
             const browser = try openPage();
