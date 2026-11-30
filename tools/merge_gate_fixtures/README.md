@@ -18,3 +18,5 @@ Before the script block existed, merge_gate read each of these logs as "a crane-
 
 - the one-per-line commands lost their line breaks when the command was flattened;
 - a `;` inside a comment ended the first segment.
+
+`crane-remote-trailing-newlines.log` was not taken from a lane. Its header, script block and `command:` line were printed by the header code of the installed tmp/remote/crane-remote.sh (installed 7:42 PM ET 2026-11-29), run on this Mac with a two-line command that ends in two newlines. Its body and trailer were then added by hand. The block declares 2 lines and holds no empty line: crane-remote drops a command's trailing newlines before it counts the lines.
