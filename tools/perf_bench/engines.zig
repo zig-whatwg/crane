@@ -77,16 +77,22 @@ pub const PinSetOptions = struct {
 /// (`crane_control`) is exempt from both rules: it is an earlier round's
 /// binary as that round built it, compared only with that round's rows, and
 /// beside a base of its own commit rebuilt for the fixed target it is what
-/// isolates the target change.
+/// isolates the target change. With `same_commit` (`--same-commit`) the
+/// Crane base and the Crane pins beside it are ONE commit - a base-vs-base
+/// pair, the pair's own noise - and two commits are refused; every other
+/// rule holds.
 pub fn checkPinSet(pins: []const Pin, opts: PinSetOptions) PinSetError!void {
-    _ = opts;
     for (pins, 0..) |p, i| {
         for (pins[i + 1 ..]) |q| {
             if (p.name == q.name) return error.PinDuplicateEngine;
             if (p.name == .crane_control or q.name == .crane_control) continue;
             const base_pair = p.name == .crane_base or q.name == .crane_base;
             if (base_pair and p.name.isCrane() and q.name.isCrane()) {
-                if (p.commit != null and q.commit != null and std.mem.eql(u8, p.commit.?, q.commit.?)) return error.PinsSameCommit;
+                const one_commit = p.commit != null and q.commit != null and std.mem.eql(u8, p.commit.?, q.commit.?);
+                // --same-commit: the base-vs-base pair is one commit, and nothing else.
+                if (opts.same_commit) {
+                    if (!one_commit) return error.PinsTwoCommits;
+                } else if (one_commit) return error.PinsSameCommit;
             }
             if (p.name.isCrane() and q.name.isCrane()) {
                 const pt = p.target_cpu orelse return error.PinWrongTarget;

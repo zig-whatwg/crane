@@ -563,6 +563,7 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
         var args: std.ArrayList([]const u8) = .empty;
         try args.appendSlice(arena, &.{ "check", try std.fmt.allocPrint(arena, "--suite={s}", .{opts.suite_path}), try std.fmt.allocPrint(arena, "--root={s}", .{opts.root}), try std.fmt.allocPrint(arena, "--check-timeout-s={d}", .{opts.check_timeout_s}) });
         try args.appendSlice(arena, pin_args.items);
+        if (opts.same_commit) try args.append(arena, "--same-commit");
         for (opts.stop_files) |f| try args.append(arena, try std.fmt.allocPrint(arena, "--stop-file={s}", .{f}));
         const rc = try w.child(args.items, try std.fs.path.join(arena, &.{ opts.out, "check.log" }), null, true);
         if (rc == 3) {
@@ -610,6 +611,8 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
                     try std.fmt.allocPrint(arena, "--max-timeouts={d}", .{opts.max_timeouts}),
                 });
                 try args.appendSlice(arena, pin_args.items);
+                // The run's own pin check takes the pair as the window did.
+                if (opts.same_commit) try args.append(arena, "--same-commit");
                 if (opts.only) |o| try args.append(arena, try std.fmt.allocPrint(arena, "--only={s}", .{o}));
                 for (opts.stop_files) |f| try args.append(arena, try std.fmt.allocPrint(arena, "--stop-file={s}", .{f}));
                 var env: ?std.process.Environ.Map = null;

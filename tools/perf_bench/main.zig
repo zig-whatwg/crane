@@ -5,7 +5,7 @@
 //!                  --round=<n> --runs=<n> --pin=<file> [--pin=<file> ...]
 //!                  [--profiles=<dir>] [--stop-file=<f>] [--only=<text>]
 //!                  [--iterations=<n>] [--warmup=<n>] [--settle-ms=<n>] [--port=<n>]
-//!                  [--collected] [--max-timeouts=<n>]
+//!                  [--collected] [--max-timeouts=<n>] [--same-commit]
 //!       every engine pinned on every page of the suite, <runs> times, in
 //!       alternating order; the journal is <out>/journal.jsonl. --collected
 //!       (a memory-only pass of a lane's cost pair, never a round): each
@@ -13,7 +13,9 @@
 //!       collection the page asks for. The run stops when <n> launches of
 //!       one engine in a row (default 3; 0: never) ended in a timeout or a
 //!       crash. Exit 0: every launch made; 3: a STOP file ended it; 4: the
-//!       guard did (its STOPPED line says which engine and why)
+//!       guard did (its STOPPED line says which engine and why).
+//!       --same-commit (and `check`'s): a Crane base of the tip's own commit,
+//!       a base-vs-base pair (engines.zig checkPinSet)
 //!   perf_bench cost --default=<dir> [--memory=<dir>] [--bar=<ratio>]
 //!       a lane's cost pair (crane against crane_base) read against the 3%
 //!       bar: time, CPU and instructions from the default pass's journals,
@@ -304,7 +306,7 @@ fn checkInputs(arena: Allocator, io: Io, args: *const Args) !Inputs {
         std.debug.print("perf_bench: {s} {s}: {s} (sha256 OK){s}{s}\n", .{ @tagName(pin.name), pin.version, pin.binary, if (pin.target_cpu != null) ", for " else "", pin.target_cpu orelse "" });
         try pins.append(arena, pin);
     }
-    engines.checkPinSet(pins.items, .{}) catch |err| switch (err) {
+    engines.checkPinSet(pins.items, .{ .same_commit = args.get("same-commit") != null }) catch |err| switch (err) {
         error.PinDuplicateEngine => fail("two pins for one engine", .{}),
         error.PinsSameCommit => fail("a Crane base and another Crane pin of the same commit compare nothing", .{}),
         error.PinsTwoCommits => fail("--same-commit, but the Crane base and the tip are two commits: a base-vs-base pair is one commit against itself", .{}),
