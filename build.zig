@@ -5047,6 +5047,11 @@ pub fn build(b: *std.Build) void {
             const alone = makeTestExe(b, b.path("tests/cli/mcp_flags_test.zig"), alone_name, target, &cli_test_imports, true, test_selection.launch, test_selection.engine_link);
             const alone_config = suiteConfig(test_selection.launch.engine, "tests-cli");
             _ = useCraneTestRunner(b, alone, test_selection.launch.engine, alone_name, alone_config.state_checks, alone_config.standalone_runtime, &.{}, false, test_selection.launch.log_level);
+            // Linked, not only analyzed: a compile whose binary nothing asks
+            // for runs with -fno-emit-bin and never reaches the linker - the
+            // first form of this check passed with the fix removed for that
+            // reason alone.
+            _ = alone.getEmittedBin();
             const check_alone = b.step("check-test-file", "Compile and link tests/cli/mcp_flags_test.zig alone, as -Dtest-file builds it (queue 43; part of test and check-tests)");
             check_alone.dependOn(&alone.step);
             test_step.dependOn(&alone.step);
