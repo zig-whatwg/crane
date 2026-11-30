@@ -273,7 +273,9 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
   and any on-demand helper such as `ImageDecoder`) is a descendant of `WebDriver`, so `proc_pid_rusage`
   (`phys_footprint`) sums the entire tree automatically (7 processes per single instance, 28 for
   `memory.instances`), and `Delete Session` exits the browser tree cleanly; Crane: `repl <url> --proxy=direct`, its stdin held open (the
-  page stays live) and closed at the end (the console exits as on Ctrl+D), started in its build's
+  page stays live) and closed at the end (the console exits as on Ctrl+D) - in the memory pass of
+  a lane's cost pair `repl <url> --proxy=direct --remote-debugging-port=<port>` instead, ended by
+  SIGTERM ("The collected reading follows the critical memory-pressure notice") - started in its build's
   own directory: the console restores the `whatwg_snapshot.bin` beside its executable, and only
   without one searches from its working directory, so even that fallback is the build's own
   (docs/lessons/testing-a-runner-finds-its-snapshot-from-its-working-directory.md). Every row
@@ -511,7 +513,7 @@ chat.local; main built on chat2 was +0.6%
 
 **The 3% memory bar in full** (Moved here from AGENTS.md on 2026-11-27 so that file stays under the 24 KB cap some agent harnesses put on rules files; AGENTS.md keeps the one-line rule.)
 
-**The 3% memory bar reads what Crane holds** (the user, 2026-11-15): a cost pair's memory rows are judged on the steady figure and the peak - never the end mark, which can catch workers still tearing down - and on a second, memory-only pass with macOS malloc's deferred-reclamation ring off on BOTH sides (`MallocLargeCache=0`), because with the ring on the same bytes read in two levels ~20 MB apart by chance, and with ONE malloc magazine on both sides (`MallocMaxMagazines=1`, the user, 2026-11-23: "add it"), because per-CPU magazines leave freed small-zone pages in levels that differ by build layout, not by what Crane holds. Time and instructions stay on the default pass; published figures are unchanged. A memory row over 3% may be CLEARED (the user, 2026-11-17) when (a) both sides reached a common level and each level's tip/base ratio is within 3%, or (b) the collected figure (`perf_bench run --collected`: after a forced full collection and a second settle) is within 3% — or, when both sides' collected launches form two modes (the user, 2026-11-25), each shared mode's tip/base ratio is within 3% - in both cases with every launch's value printed; `perf_bench cost` applies the rule. The collected figure never replaces steady + peak.
+**The 3% memory bar reads what Crane holds** (the user, 2026-11-15): a cost pair's memory rows are judged on the steady figure and the peak - never the end mark, which can catch workers still tearing down - and on a second, memory-only pass with macOS malloc's deferred-reclamation ring off on BOTH sides (`MallocLargeCache=0`), because with the ring on the same bytes read in two levels ~20 MB apart by chance, and with ONE malloc magazine on both sides (`MallocMaxMagazines=1`, the user, 2026-11-23: "add it"), because per-CPU magazines leave freed small-zone pages in levels that differ by build layout, not by what Crane holds. Time and instructions stay on the default pass; published figures are unchanged. A memory row over 3% may be CLEARED (the user, 2026-11-17) when (a) both sides reached a common level and each level's tip/base ratio is within 3%, or (b) the collected figure (`perf_bench run --collected`: after a forced full collection, the critical memory-pressure notice sent over CDP, and a second settle - [ruling perf-2], "The collected reading follows the critical memory-pressure notice" below) is within 3% — or, when both sides' collected launches form two modes (the user, 2026-11-25), each shared mode's tip/base ratio is within 3% - in both cases with every launch's value printed; `perf_bench cost` applies the rule. The collected figure never replaces steady + peak.
 
 A lane that changes how an object is built, a hot path or what Crane holds measures its cost as a
 **pair**: its tip (`crane`) against the main it is based on (`crane_base`), both consoles built in
@@ -525,7 +527,8 @@ perf_bench run --suite=tests/perf/suite.json --root=tests/perf --out=<D> --round
   --pin=crane.pin --pin=crane_base.pin
 # the memory pass: memory only, the allocator's deferred-reclamation ring off and ONE malloc magazine
 # on BOTH sides (MallocMaxMagazines=1: the user, 2026-11-23), and ALWAYS --collected: each timed
-# workload's footprint read once more after a full collection
+# workload's footprint read once more after a full collection and the critical memory-pressure
+# notice (Crane's consoles run this pass in their remote-debugging mode: [ruling perf-2])
 MallocLargeCache=0 MallocMaxMagazines=1 perf_bench run --suite=... --root=tests/perf --out=<M> --round=<n> --runs=9 \
   --pin=crane.pin --pin=crane_base.pin --collected
 perf_bench cost --default=<D> --memory=<M> [--bar=1.03]
@@ -553,7 +556,9 @@ the pair's own noise - lane gatefix2, 2026-11-29; two commits under the flag are
 `tree.head` is not the tip (`--tree-differs=<reason>` measures anyway and prints the reason), a
 host other than chat.local (`--any-host`: a mechanism run, never a figure), and a `perf_bench
 check` that fails. It writes the pins itself, then runs D (the default pass, `--runs=7`), M (the
-memory pass: `MallocLargeCache=0 MallocMaxMagazines=1`, `--collected`, `--memory-runs=9`) and C
+memory pass: `MallocLargeCache=0 MallocMaxMagazines=1`, `--collected` - Crane's consoles in their
+remote-debugging mode, each collected reading after the critical memory-pressure notice -
+`--memory-runs=9`) and C
 (`perf_bench cost`), each pass after a quiet-host gate. After each pass it counts the journal's
 records against runs x workloads x consoles, one per engine, workload and run, and prints the
 count on the pass's END line. A pass that is not whole, or that `perf_bench run` ended early, gets
@@ -644,12 +649,14 @@ bytes on each.
   today is the row that reads 1.033 on the next pair.
 - **The collected figure** (`--collected`, `memory.footprint_collected`). After a workload's
   `settled` mark the page asks for a full collection (`TestUtils.gc()` twice, as the retained
-  pages do), stays idle for the settle time again and posts a `collected` mark. The footprint
-  there is what the workload keeps once its garbage is gone, so the collector's schedule cannot
-  choose it. A collected pass's page runs at another pace (each row starts from a collected
-  heap), so its steady and peak figures are a pair's, compared only within the pass, and its times
-  are not read. No published round is run with `--collected`: without `collect=1` in its URL the
-  harness does what it always did.
+  pages do), posts a `pressure` mark - the runner sends the engine the critical memory-pressure
+  notice over CDP before it answers (below) - stays idle for the settle time again and posts a
+  `collected` mark. The footprint there is what the workload keeps once its garbage is gone and
+  the memory the collection freed has been given back, so the collector's schedule cannot choose
+  it. A collected pass's page runs at another pace (each row starts from a collected heap), so its
+  steady and peak figures are a pair's, compared only within the pass, and its times are not read.
+  No published round is run with `--collected`: without `collect=1` in its URL the harness does
+  what it always did.
 
 **What the figures are worth, measured** (chat.local, 2026-11-17, main 4aa01442561: ONE console
 as both sides of the pair, so every row's true ratio is 1.000; the attributes and streams pages,
@@ -676,6 +683,76 @@ as both sides of the pair, so every row's true ratio is 1.000; the attributes an
 
 The user's ruling on these figures (2026-11-17) is the rule above: steady and peak stay the bar,
 and either reading may clear a row.
+
+### The collected reading follows the critical memory-pressure notice
+
+**[ruling perf-2]** (the user, 2026-11-30, lane mempress1): rule (b)'s collected figure is read
+after a forced collection AND the critical memory-pressure notice sent through CDP, not after a
+longer wait. In a `--collected` pass:
+
+1. after each timed workload's collection the page posts a `pressure` mark
+   (tests/perf/harness.js);
+2. the runner sends the engine `Memory.simulatePressureNotification {"level": "critical"}` on the
+   browser session of the CDP connection it holds for the launch, and answers the mark only after
+   the reply (tools/perf_bench/runner.zig `PressureLink`; the endpoint is read from `GET
+   /json/version`, as a CDP client finds it);
+3. the page stays idle for the settle time (500 ms) and posts `collected`.
+
+So that the console can be sent the notice, **the memory pass launches Crane's consoles - both
+sides, every page - in their remote-debugging mode**, `repl <url> --remote-debugging-port=<port>`
+(Puppeteer's launch: the page on the command line, the Browser on a thread of its own beside the
+DevTools server, no stdin read). The memory pass's steady and peak figures are read in that mode
+too; the default pass (time, CPU, instructions) stays in console mode. It runs on macOS and Linux
+alike - the user's reason for CDP over macOS's own `memory_pressure -S -l critical`, which would
+keep console mode but has no Linux counterpart.
+
+Crane answers the notice as it answers the operating system's (src/browser/platform_events.zig):
+V8's critical collection and the teardowns it lets go, then, in the next task, the Browser heap's
+empty spans decommitted in every partition and the allocator's free memory released through the
+release gate (`memory_release.zig`; on macOS since 26 the system allocator ignores the release, and
+the memory pass runs with its deferred reclamation off anyway). Before lane mempress1 the heap was
+relieved BEFORE the collection, so a real critical event left every span its collection emptied
+committed too.
+
+**Why.** Lane costfix1 (2026-11-30, wpt-results/lanes/costfix1/measure-1/): the Browser heap keeps
+an emptied span committed for `decommit_age_ms` (1 s, src/runtime/heap/root.zig) and decommits it
+on an idle turn after that, so a reading 500 ms after the forced collection counted the spans that
+collection had just emptied - how many is the collector's schedule again. The rc9 pair's
+`page.timers` read 1.068 at the default settle and 0.998 with a 2 s settle; main against rc9^
+1.100 and 1.023 (the page 19.8 -> 14.4 MB once the spans went back).
+
+**What the browsers do** (read 2026-11-30 at Chromium 157.0.8103.78, catapult a93a68f704ca,
+Firefox 7de980e71adb; lane mempress1's evidence):
+
+- Chromium's published memory benchmarks (Telemetry's system_health stories,
+  `MeasureMemory(deterministic_mode=True)`, catapult `action_runner.py`) send no pressure signal:
+  they wait 3 s, call `HeapProfiler.collectGarbage`, wait 6 s, collect twice more and take a
+  deterministic memory dump (each isolate's `LowMemoryNotification` first,
+  gin/v8_isolate_memory_dump_provider.cc). The 6 s wait spans PartitionAlloc's 4 s
+  `MemoryReclaimer`, which decommits empty slot spans.
+- Chromium's `memory_extras.py` (`memory.long_running_desktop_sites`, `_DumpMemory`) waits 3 s,
+  forces the collections, sends `SimulateMemoryPressureNotification('critical')` - this CDP
+  command - waits 3 s and dumps: the method this pass follows. In Chrome 157 the command notifies
+  the browser process (content/browser/devtools/protocol/memory_handler.cc); a desktop renderer
+  never gets it (RenderProcessHostImpl::OnMemoryPressure forwards only on Android and CastOS - a
+  raw CDP probe of headless Chrome 157 confirmed it: an object only a WeakRef reached was not
+  collected after the notice). Where it reaches a renderer, the renderer reclaims PartitionAlloc's
+  empty spans (`MemoryReclaimer::ReclaimAll`) and V8 collects critically, releasing its pooled
+  pages and the C++ heap's free pages inside that collection. Crane is browser and renderer in one
+  process, as Chrome's single-process configuration, so the notice reaches the Browser that ran the
+  page.
+- Firefox's AWSY settles 30 s and then takes its "ForceGC" checkpoint with memory minimized:
+  three `memory-pressure` / `heap-minimize` notices with the event loop turned between them (each
+  a shrinking collection and a cycle collection), then jemalloc's dirty pages purged.
+
+**Recorded and compared.** Every record of a collected pass that has a collected figure carries
+the counter `pressure_notice`: 1 when the notice was answered before the reading, 0 when it was
+not (an engine the runner does not drive over CDP, or a console from before the command, which
+answers "wasn't found"). `perf_bench cost` sets two sides' collected figures side by side only
+when both were read the same way; otherwise the row says `collected: NOT COMPARED` with each
+side's counts, and rule (b) cannot clear it. **Collected figures and rulings read before lane
+mempress1's merge (500 ms after the forced collection, no notice) cannot be set against figures
+read after it.** Published rounds never run `--collected` and are unchanged.
 
 ## perf_bench on Linux
 
