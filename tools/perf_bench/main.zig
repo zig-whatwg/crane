@@ -304,9 +304,10 @@ fn checkInputs(arena: Allocator, io: Io, args: *const Args) !Inputs {
         std.debug.print("perf_bench: {s} {s}: {s} (sha256 OK){s}{s}\n", .{ @tagName(pin.name), pin.version, pin.binary, if (pin.target_cpu != null) ", for " else "", pin.target_cpu orelse "" });
         try pins.append(arena, pin);
     }
-    engines.checkPinSet(pins.items) catch |err| switch (err) {
+    engines.checkPinSet(pins.items, .{}) catch |err| switch (err) {
         error.PinDuplicateEngine => fail("two pins for one engine", .{}),
         error.PinsSameCommit => fail("a Crane base and another Crane pin of the same commit compare nothing", .{}),
+        error.PinsTwoCommits => fail("--same-commit, but the Crane base and the tip are two commits: a base-vs-base pair is one commit against itself", .{}),
         error.PinBaseWithoutTip => fail("a crane_base pin needs the crane pin it is the base of", .{}),
         // The user, 2026-11-06: one fixed CPU target for every Crane build
         // compared (docs/performance.md, "The CPU target").
