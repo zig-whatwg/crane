@@ -2001,6 +2001,10 @@ test "a member's journal: the base's records and its own tip's, byte for byte - 
     for (0..2) |run_index| for ([_]usize{ 0, 2, 1 }) |p| {
         var r = try pressureRecord(a, pins[p].name, "workloads/tree.html", "dom.build-tree", @intCast(run_index), 30 << 20, 60 << 20);
         r.cpu_ms = 1;
+        // A Crane row's build identity (journal.validate).
+        r.engine.commit = "c0ffee0";
+        r.engine.optimize = "o";
+        r.engine.v8 = "15.7";
         r.engine.binary = pins[p].binary;
         r.engine.version = if (p == 0) "base1" else if (p == 1) "tip1" else "tip2";
         try journal.writeLine(&text.writer, r);
