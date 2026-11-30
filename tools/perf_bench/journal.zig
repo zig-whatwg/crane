@@ -220,7 +220,11 @@ pub const Record = struct {
     series: []const u64 = &.{},
     /// Figures beyond the common ones, by name: a gc_bench row's retained
     /// bytes per cycle, engine heap and live handles (Crane only); a
-    /// retained row's collection and JS heap (`Kind.retained`).
+    /// retained row's collection and JS heap (`Kind.retained`); and on
+    /// every record of a collected pass that has a collected figure,
+    /// `pressure_notice`: 1 when the critical memory-pressure notice was
+    /// answered before it was read, 0 when it was not (runner.zig
+    /// `annotatePressure`, [ruling perf-2]).
     counters: []const Counter = &.{},
     /// From launch to the page's load mark.
     launch_ms: ?f64 = null,
