@@ -344,7 +344,10 @@ test "G17: with handleAuthRequests a 401's challenge is Fetch.authRequired; Prov
     var url_buffer: [96]u8 = undefined;
     var source_buffer: [256]u8 = undefined;
     gpa.allocator().free(try page.evaluate(try std.fmt.bufPrint(&source_buffer, "window.answer = fetch('{s}').then(async r => r.status + ':' + await r.text()); 0", .{try page.url(&url_buffer, "/auth")})));
-    const paused = try page.client.waitEvent("Fetch.requestPaused");
+    // The fetch's own paused request: under the "*" pattern the page's
+    // default /favicon.ico (fetched at the first idle point after load,
+    // ruling icon2-8) can pause first.
+    const paused = try page.client.waitNetworkEventFor("Fetch.requestPaused", .{ .url_suffix = "/auth" });
     defer paused.deinit();
     const id = cdp.stringAt(paused.value, "params.requestId").?;
     var params_buffer: [256]u8 = undefined;
