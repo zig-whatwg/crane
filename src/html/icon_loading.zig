@@ -633,7 +633,8 @@ fn refreshIcons(load: *IconLoad, allow_default_fallback: bool) void {
     // A declared icon is no "absence of a link with the icon keyword": a
     // default `/favicon.ico` still waiting for its idle point is not fetched.
     if (has_declared) load.default_state = .none;
-    if (!has_declared and allow_default_fallback) {
+    // Only a document that has a default icon waits for it (`hasDefaultIcon`).
+    if (!has_declared and allow_default_fallback and hasDefaultIcon(load.document)) {
         // Only the initial post-load pass falls back to `/favicon.ico`.
         // Dynamic removal of `<link rel="icon">` after load does NOT
         // re-trigger default `/favicon.ico`. The user's ruling icon2-8: it
@@ -864,6 +865,18 @@ fn appendDefaultCandidate(allocator: std.mem.Allocator, candidates: *std.ArrayLi
         .tree_index = 0,
         .is_default_favicon = true,
     });
+}
+
+/// HTML 4.6.8.9: the default `/favicon.ico` is for "Document objects whose
+/// URL's scheme is an HTTP(S) scheme" only. A document of any other scheme -
+/// about:, data:, blob:, file: - has no default icon, so nothing of it waits
+/// for the idle point after load: such a wait found nothing to fetch there
+/// (`appendDefaultFaviconCandidate` asks the same), and until then kept the
+/// document's load alive for nothing.
+fn hasDefaultIcon(document: *runtime.Instance) bool {
+    const url = interfaces.Document.get_URL(document) catch return false;
+    defer document.ctx.allocator.free(url);
+    return isHttpScheme(url);
 }
 
 fn isHttpScheme(url: []const u8) bool {
