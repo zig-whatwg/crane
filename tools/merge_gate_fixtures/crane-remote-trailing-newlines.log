@@ -1,0 +1,9 @@
+crane-remote: tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa clean
+crane-remote: host chat2.local os macos mirror gatefix2-c2 job 20261129T000000-1-1 at 7:42 PM ET 2026-11-29
+crane-remote: script: 2 lines
+crane-remote> echo "=== wpt-runner"
+crane-remote> zig build wpt-runner -j2 --summary line
+crane-remote: command: echo "=== wpt-runner" zig build wpt-runner -j2 --summary line  
+=== wpt-runner
+Build Summary: 128/128 steps succeeded
+crane-remote: exit 0 at 7:50 PM ET 2026-11-29
