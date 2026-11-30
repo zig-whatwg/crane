@@ -40,9 +40,9 @@ const host_url = "http://netthread1.test/host.html";
 /// A loopback HTTP/1.1 server, a thread per connection (keep-alive), reached
 /// as the Browser's proxy (absolute-form request targets):
 /// - `/hold...`: counted, then held until `release`;
-/// - `/first-chunk`: the head of a 1 MiB body and its first 16 KiB, counted,
-///   then held until `release`;
-/// - `/done`: a whole small response, counted once written;
+/// - `...first-chunk`: the head of a 1 MiB body and its first 16 KiB,
+///   counted, then held until `release`;
+/// - `...done`: a whole small response, counted once written;
 /// - `/later-...` (`/later-first-chunk`, `/later-done`): counted as it
 ///   arrives (`arrivals`), held until `answer`, then as above - so a test can
 ///   stop turning its loop BEFORE the answer comes.
@@ -120,9 +120,9 @@ const Server = struct {
             const line = head[0..line_end];
             const kind: enum { hold, first_chunk, done, page, other } = if (std.mem.indexOf(u8, line, "/hold") != null)
                 .hold
-            else if (std.mem.indexOf(u8, line, "/first-chunk") != null)
+            else if (std.mem.indexOf(u8, line, "first-chunk ") != null)
                 .first_chunk
-            else if (std.mem.indexOf(u8, line, "/done") != null)
+            else if (std.mem.indexOf(u8, line, "done ") != null)
                 .done
             else if (std.mem.indexOf(u8, line, "/host.html") != null)
                 .page
@@ -273,13 +273,17 @@ test "P3 published, not taken: a Browser that ends before its loop takes the hea
         // From here the loop does not turn: what the thread receives stays
         // published, untaken.
         server.answer();
+        try waitUntil("P3 (the head and first chunk written)", &server, struct {
+            fn f(s: *Server) bool {
+                return s.first_chunks.load(.acquire) == 1;
+            }
+        }.f);
         try waitUntil("P3 (the head and first chunk published in the port)", browser, struct {
             fn f(b: *Browser) bool {
                 const port = b.agent_host.fetches.scheduler.port orelse return false;
                 return port.hasNews();
             }
         }.f);
-        try testing.expectEqual(@as(u32, 1), server.first_chunks.load(.acquire));
     }
     browser.deinit();
 }
