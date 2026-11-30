@@ -416,6 +416,8 @@ test "a cancelled transfer gives its slot to the next, and a waiting one cancell
 /// slot while the waiter, started before it, still waited.
 const SlotChain = struct {
     scheduler: *NetworkScheduler,
+    /// The Browser's network context, whose slots say who holds one.
+    context: *network.NetworkContext,
     /// What each later link asks for (answered at once).
     request: *const NetworkRequest,
     waiter: Outcome = .{},
@@ -443,7 +445,11 @@ const SlotChain = struct {
         self.links_left -= 1;
         const link = self.scheduler.start(testing.allocator, self.request, linkDone, self) catch return;
         if (self.waiter_job) |waiter| {
-            if (waiter.exchange.slot_waiting.load(.acquire) and !link.exchange.slot_waiting.load(.acquire)) self.passed_the_waiter += 1;
+            // Passed: the new link holds a slot while the waiter, started
+            // before it, holds none. (A slot handed to the waiter counts as
+            // the waiter's at once, though the network thread starts its
+            // transfer a moment later.)
+            if (!self.context.holdsConnectionSlot(waiter.exchange) and self.context.holdsConnectionSlot(link.exchange)) self.passed_the_waiter += 1;
         }
     }
 
@@ -473,7 +479,7 @@ test "a transfer waiting for a connection slot is given one before any transfer 
     var link_request = get(try server.url(&link_buf, "/ok"));
     link_request.network = &context;
     // Six chains of ten: 66 transfers in all, six at a time.
-    var chain: SlotChain = .{ .scheduler = &scheduler, .request = &link_request, .links_left = 60 };
+    var chain: SlotChain = .{ .scheduler = &scheduler, .context = &context, .request = &link_request, .links_left = 60 };
     for (0..6) |_| _ = try scheduler.start(testing.allocator, &request, SlotChain.linkDone, &chain);
     chain.waiter_job = try scheduler.start(testing.allocator, &request, SlotChain.waiterDone, &chain);
     try testing.expectEqual(@as(usize, 1), scheduler.waitingForSlot());
@@ -515,7 +521,7 @@ test "a waiting transfer of another agent's scheduler is not passed either" {
     var link_request = get(try server.url(&link_buf, "/ok"));
     link_request.network = &context;
     // The window's six chains; the waiter is the worker's.
-    var chain: SlotChain = .{ .scheduler = &window, .request = &link_request, .links_left = 60 };
+    var chain: SlotChain = .{ .scheduler = &window, .context = &context, .request = &link_request, .links_left = 60 };
     for (0..6) |_| _ = try window.start(testing.allocator, &request, SlotChain.linkDone, &chain);
     chain.waiter_job = try worker.start(testing.allocator, &request, SlotChain.waiterDone, &chain);
     try testing.expectEqual(@as(usize, 1), worker.waitingForSlot());

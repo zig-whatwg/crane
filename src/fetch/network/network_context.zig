@@ -421,6 +421,15 @@ pub const NetworkContext = struct {
         self.slots.release(self.allocator, holder);
     }
 
+    /// Whether `holder` holds one of its destination's slots: taken, or
+    /// handed to it by a release (before the transfer that waited has
+    /// started on it).
+    pub fn holdsConnectionSlot(self: *NetworkContext, holder: *const anyopaque) bool {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        return self.slots.holds(holder);
+    }
+
     /// `destination` answered over HTTP/2: its requests share one
     /// connection from now on and take no slots.
     pub fn noteMultiplexed(self: *NetworkContext, destination: []const u8) Allocator.Error!void {
