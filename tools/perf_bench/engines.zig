@@ -755,9 +755,9 @@ test "a pin set's Crane builds share one CPU target; the drift control keeps its
     try checkPinSet(&.{ tip, fast, base, control }, .{});
     var native_control = control;
     native_control.target_cpu = "apple_m4 (native)";
-    try checkPinSet(&.{ tip, fast, base, native_control });
+    try checkPinSet(&.{ tip, fast, base, native_control }, .{});
     // Still one pin per engine.
-    try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ tip, control, control }));
+    try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ tip, control, control }, .{}));
 }
 
 test "Ladybird's pin needs WebDriver and launches WebDriver headless with a fresh profile" {
