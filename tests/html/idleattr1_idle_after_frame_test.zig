@@ -155,6 +155,56 @@ test "an idle callback asked for just after a frame, while the next frame is com
     try helpers.onFreshThread(idleCallbackAskedForAfterAFrameWaitsForTheNextOne);
 }
 
+/// Runs `chain` - a page script that keeps a chain of `n` messages going
+/// and asks for an idle callback that records `idleAt = n` - and expects
+/// the callback only after the chain's last message.
+fn idleCallbackWaitsForTheMessageChain(chain: []const u8) !void {
+    const browser = try virtualPage();
+    defer browser.deinit();
+    try standBetweenFrames(browser);
+    const page = browser.current_context orelse return error.NoPage;
+    try page.runScript(chain);
+    try turnUntil(browser, "idleAt >= 0", 2000);
+    try expectString(browser, "String(idleAt)", "300");
+}
+
+fn idleCallbackWaitsForAPortMessageChain() !void {
+    // A port's message is a task on its port message queue (HTML 9.4.4),
+    // queued as it is posted: while the next one waits, the window event
+    // loop has a runnable task and starts no idle period (HTML 8.1.7.3
+    // step 5). Crane's port messages wait in the loop's task sink, which
+    // the idle period's check did not read: the idle callback ran
+    // mid-chain (lane icon2's favicon-after-load test found it, 11-29).
+    try idleCallbackWaitsForTheMessageChain(
+        \\globalThis.n = 0;
+        \\globalThis.idleAt = -1;
+        \\const { port1, port2 } = new MessageChannel();
+        \\port1.onmessage = () => { n++; if (n < 300) port2.postMessage(0); };
+        \\requestIdleCallback(() => { idleAt = n; });
+        \\port2.postMessage(0);
+    );
+}
+
+test "no idle period starts while a port's message waits: an idle callback runs after a chain of port messages" {
+    try helpers.onFreshThread(idleCallbackWaitsForAPortMessageChain);
+}
+
+fn idleCallbackWaitsForAWindowMessageChain() !void {
+    // window.postMessage queues a global task on the posted message task
+    // source: the same rule, through the loop's own queue.
+    try idleCallbackWaitsForTheMessageChain(
+        \\globalThis.n = 0;
+        \\globalThis.idleAt = -1;
+        \\window.onmessage = () => { n++; if (n < 300) postMessage(0, "*"); };
+        \\requestIdleCallback(() => { idleAt = n; });
+        \\postMessage(0, "*");
+    );
+}
+
+test "no idle period starts while a posted window message waits: an idle callback runs after a chain of window messages" {
+    try helpers.onFreshThread(idleCallbackWaitsForAWindowMessageChain);
+}
+
 fn idleCallbackWaitsForTheFrameItsTaskAskedFor() !void {
     const browser = try virtualPage();
     defer browser.deinit();
