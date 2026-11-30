@@ -32,7 +32,8 @@ pub const Options = struct {
     parallel: ?u32 = null,
     /// WPT root directory
     wpt_root: []const u8 = "tests/wpt",
-    /// Specific test files to run (overrides directory filters)
+    /// Specific test files to run; with directory filters, the run is both
+    /// (discovery.discoverTests: the union, each file once)
     specific_files: std.ArrayList([]const u8),
     /// Maximum number of test files to run (0 = no limit)
     limit: usize = 0,
@@ -268,21 +269,20 @@ pub const Options = struct {
         return try allocator.dupe(u8, name);
     }
 
-    /// Check if a test path matches the filters
+    /// Check if a test path matches the filters: a named file, or a path
+    /// under a named directory - the union, as discovery.discoverTests runs
+    /// it (WPT's include rules: tools/wptrunner/wptrunner/testloader.py
+    /// TestFilter).
     pub fn matchesFilter(self: Options, test_path: []const u8) bool {
-        // If specific files are specified, only those match
-        if (self.specific_files.items.len > 0) {
-            for (self.specific_files.items) |file| {
-                if (std.mem.eql(u8, test_path, file)) {
-                    return true;
-                }
+        for (self.specific_files.items) |file| {
+            if (std.mem.eql(u8, test_path, file)) {
+                return true;
             }
-            return false;
         }
 
-        // If no filters, everything matches
+        // If no filters, everything matches - unless files were named.
         if (self.filters.items.len == 0) {
-            return true;
+            return self.specific_files.items.len == 0;
         }
 
         // Check if path starts with any filter
