@@ -891,7 +891,7 @@ pub const NetworkThread = struct {
             while (again) {
                 again = false;
                 const now = nowNs();
-                self.attend(now);
+                if (self.attend(now)) again = true;
                 _ = self.multi.perform();
                 self.noteEnded();
                 // A slot that came free this round went to a waiter: start it
@@ -931,7 +931,10 @@ pub const NetworkThread = struct {
 
     /// Cancelled ones go; each other one is given its slot, its retry, its
     /// receiving state.
-    fn attend(self: *NetworkThread, now: u64) void {
+    /// Whether a cancelled transfer gave a connection slot back (its waiter
+    /// starts in this same turn).
+    fn attend(self: *NetworkThread, now: u64) bool {
+        var freed = false;
         var i: usize = 0;
         while (i < self.driving.items.len) {
             const ex = self.driving.items[i];
@@ -941,6 +944,7 @@ pub const NetworkThread = struct {
             unlock(&ex.mutex);
             if (cancelled) {
                 _ = self.driving.orderedRemove(i);
+                if (ex.network != null and !ex.slot_waiting.load(.acquire)) freed = true;
                 self.drop(ex);
                 continue;
             }
@@ -972,6 +976,7 @@ pub const NetworkThread = struct {
                 ex.receiving = want_receiving;
             }
         }
+        return freed;
     }
 
     /// Read what curl says ended, and give a connection that failed its
@@ -1002,14 +1007,20 @@ pub const NetworkThread = struct {
         var i: usize = 0;
         while (i < self.driving.items.len) {
             const ex = self.driving.items[i];
-            const over = self.publish(ex);
-            if (!over) {
+            const result = self.publish(ex);
+            if (!result.over) {
+                if (result.news) ex.port.post(ex);
                 i += 1;
                 continue;
             }
             _ = self.driving.orderedRemove(i);
             if (ex.network != null) freed = true;
+            // Its connection slot goes back before its agent hears the end,
+            // as a browser's socket returns to its pool before the loader
+            // completes: a transfer the agent starts on hearing it finds the
+            // slot free.
             ex.releaseSlot();
+            if (result.news) ex.port.post(ex);
             if (ex.transfer) |t| t.destroy();
             ex.transfer = null;
             ex.release();
@@ -1017,10 +1028,11 @@ pub const NetworkThread = struct {
         return freed;
     }
 
-    /// `ex`'s news, published and posted. Whether it is over.
-    fn publish(self: *NetworkThread, ex: *Exchange) bool {
+    /// `ex`'s news, published (the caller posts it): whether there is any,
+    /// and whether the transfer is over.
+    fn publish(self: *NetworkThread, ex: *Exchange) struct { news: bool, over: bool } {
         _ = self;
-        const t = ex.transfer orelse return false;
+        const t = ex.transfer orelse return .{ .news = false, .over = false };
         var news = false;
         var over = false;
         if (!ex.head_started.load(.monotonic) and t.headerBytesReceived() > 0) ex.head_started.store(true, .release);
@@ -1091,8 +1103,7 @@ pub const NetworkThread = struct {
             over = true;
             news = true;
         }
-        if (news) ex.port.post(ex);
-        return over;
+        return .{ .news = news, .over = over };
     }
 
     /// How long the next wait may last: until the next retry or emulated

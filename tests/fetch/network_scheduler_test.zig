@@ -19,6 +19,7 @@ const NetworkRequest = network.NetworkRequest;
 const NetworkResponse = network.NetworkResponse;
 const NetworkError = network.NetworkError;
 const TestServer = @import("test_server.zig").TestServer;
+const HoldServer = @import("netthread1_hold_server.zig").HoldServer;
 
 /// What a completion callback saw.
 const Outcome = struct {
@@ -301,7 +302,11 @@ fn expectAllOk(outcomes: []const Outcome) !void {
 test "a Browser opens six connections to a destination; more transfers wait their turn and all complete" {
     try network.globalInit();
     defer network.globalCleanup();
-    const server = try TestServer.start(testing.allocator);
+    // Held at the server until every transfer has started: none can end
+    // and give its slot back before the last one asks (the Browser's
+    // network thread drives them while this thread starts the rest).
+    var server: HoldServer = undefined;
+    try server.start();
     defer server.stop();
     var context = network.NetworkContext.init(testing.allocator);
     defer context.deinit();
@@ -309,7 +314,7 @@ test "a Browser opens six connections to a destination; more transfers wait thei
     defer scheduler.deinit();
 
     var url_buf: [256]u8 = undefined;
-    var request = get(try urlFor(&url_buf, server, "/get"));
+    var request = get(try server.url(&url_buf, "/hold"));
     request.network = &context;
     var outcomes: [8]Outcome = @splat(.{});
     for (&outcomes) |*outcome| _ = try scheduler.start(testing.allocator, &request, Outcome.record, outcome);
@@ -318,6 +323,7 @@ test "a Browser opens six connections to a destination; more transfers wait thei
     try testing.expectEqual(@as(usize, 8), scheduler.inFlight());
     try testing.expectEqual(@as(usize, 2), scheduler.waitingForSlot());
 
+    server.release();
     var all: []Outcome = &outcomes;
     _ = pumpUntil(&scheduler, 10_000, allDone, @ptrCast(&all));
     try expectAllOk(&outcomes);
@@ -342,7 +348,8 @@ test "a Browser opens six connections to a destination; more transfers wait thei
 test "connection slots are the Browser's: two agents' schedulers share a destination's six" {
     try network.globalInit();
     defer network.globalCleanup();
-    const server = try TestServer.start(testing.allocator);
+    var server: HoldServer = undefined;
+    try server.start();
     defer server.stop();
     var context = network.NetworkContext.init(testing.allocator);
     defer context.deinit();
@@ -352,7 +359,7 @@ test "connection slots are the Browser's: two agents' schedulers share a destina
     defer worker.deinit();
 
     var url_buf: [256]u8 = undefined;
-    var request = get(try urlFor(&url_buf, server, "/get"));
+    var request = get(try server.url(&url_buf, "/hold"));
     request.network = &context;
     var outcomes: [8]Outcome = @splat(.{});
     for (outcomes[0..4]) |*outcome| _ = try window.start(testing.allocator, &request, Outcome.record, outcome);
@@ -360,6 +367,7 @@ test "connection slots are the Browser's: two agents' schedulers share a destina
     try testing.expectEqual(@as(usize, 0), window.waitingForSlot());
     try testing.expectEqual(@as(usize, 2), worker.waitingForSlot());
     // A slot the window's transfers give back starts the worker's.
+    server.release();
     pumpBothUntil(&window, &worker, 10_000, &outcomes);
     try expectAllOk(&outcomes);
     try testing.expectEqual(@as(usize, 0), worker.inFlight());
@@ -368,7 +376,8 @@ test "connection slots are the Browser's: two agents' schedulers share a destina
 test "a cancelled transfer gives its slot to the next, and a waiting one cancelled holds none" {
     try network.globalInit();
     defer network.globalCleanup();
-    const server = try TestServer.start(testing.allocator);
+    var server: HoldServer = undefined;
+    try server.start();
     defer server.stop();
     var context = network.NetworkContext.init(testing.allocator);
     defer context.deinit();
@@ -376,7 +385,7 @@ test "a cancelled transfer gives its slot to the next, and a waiting one cancell
     defer scheduler.deinit();
 
     var url_buf: [256]u8 = undefined;
-    var request = get(try urlFor(&url_buf, server, "/get"));
+    var request = get(try server.url(&url_buf, "/hold"));
     request.network = &context;
     var outcomes: [8]Outcome = @splat(.{});
     var jobs: [8]*NetworkScheduler.Job = undefined;
@@ -385,11 +394,14 @@ test "a cancelled transfer gives its slot to the next, and a waiting one cancell
     // A waiting one cancelled: still one waiting, no slot freed.
     scheduler.cancel(jobs[7]);
     try testing.expectEqual(@as(usize, 1), scheduler.waitingForSlot());
-    // A running one cancelled: its slot goes to the one still waiting, at
-    // the next pump.
+    // A running one cancelled: its slot goes to the one still waiting - on
+    // the network thread, which drops the transfer and hands the slot on
+    // (a state awaited, bounded).
     scheduler.cancel(jobs[0]);
-    _ = scheduler.pump();
+    const deadline = clock.monotonicMillis() + 10_000;
+    while (scheduler.waitingForSlot() != 0 and clock.monotonicMillis() < deadline) clock.sleep(std.time.ns_per_ms / 2);
     try testing.expectEqual(@as(usize, 0), scheduler.waitingForSlot());
+    server.release();
     var live: []Outcome = outcomes[1..7];
     _ = pumpUntil(&scheduler, 10_000, allDone, @ptrCast(&live));
     try expectAllOk(outcomes[1..7]);
@@ -404,6 +416,7 @@ test "a cancelled transfer gives its slot to the next, and a waiting one cancell
 /// slot while the waiter, started before it, still waited.
 const SlotChain = struct {
     scheduler: *NetworkScheduler,
+    /// What each later link asks for (answered at once).
     request: *const NetworkRequest,
     waiter: Outcome = .{},
     waiter_job: ?*NetworkScheduler.Job = null,
@@ -443,7 +456,10 @@ const SlotChain = struct {
 test "a transfer waiting for a connection slot is given one before any transfer started after it" {
     try network.globalInit();
     defer network.globalCleanup();
-    const server = try TestServer.start(testing.allocator);
+    // The six first links and the waiter are held at the server until the
+    // waiter has asked for its slot; the later links are answered at once.
+    var server: HoldServer = undefined;
+    try server.start();
     defer server.stop();
     var context = network.NetworkContext.init(testing.allocator);
     defer context.deinit();
@@ -451,13 +467,17 @@ test "a transfer waiting for a connection slot is given one before any transfer 
     defer scheduler.deinit();
 
     var url_buf: [256]u8 = undefined;
-    var request = get(try urlFor(&url_buf, server, "/get"));
+    var request = get(try server.url(&url_buf, "/hold"));
     request.network = &context;
+    var link_buf: [256]u8 = undefined;
+    var link_request = get(try server.url(&link_buf, "/ok"));
+    link_request.network = &context;
     // Six chains of ten: 66 transfers in all, six at a time.
-    var chain: SlotChain = .{ .scheduler = &scheduler, .request = &request, .links_left = 60 };
+    var chain: SlotChain = .{ .scheduler = &scheduler, .request = &link_request, .links_left = 60 };
     for (0..6) |_| _ = try scheduler.start(testing.allocator, &request, SlotChain.linkDone, &chain);
     chain.waiter_job = try scheduler.start(testing.allocator, &request, SlotChain.waiterDone, &chain);
     try testing.expectEqual(@as(usize, 1), scheduler.waitingForSlot());
+    server.release();
 
     _ = pumpUntil(&scheduler, 20_000, SlotChain.done, &chain);
     try testing.expectEqual(@as(usize, 1), chain.waiter.calls);
@@ -476,7 +496,10 @@ test "a transfer waiting for a connection slot is given one before any transfer 
 test "a waiting transfer of another agent's scheduler is not passed either" {
     try network.globalInit();
     defer network.globalCleanup();
-    const server = try TestServer.start(testing.allocator);
+    // The six first links and the waiter are held at the server until the
+    // waiter has asked for its slot; the later links are answered at once.
+    var server: HoldServer = undefined;
+    try server.start();
     defer server.stop();
     var context = network.NetworkContext.init(testing.allocator);
     defer context.deinit();
@@ -486,13 +509,17 @@ test "a waiting transfer of another agent's scheduler is not passed either" {
     defer worker.deinit();
 
     var url_buf: [256]u8 = undefined;
-    var request = get(try urlFor(&url_buf, server, "/get"));
+    var request = get(try server.url(&url_buf, "/hold"));
     request.network = &context;
+    var link_buf: [256]u8 = undefined;
+    var link_request = get(try server.url(&link_buf, "/ok"));
+    link_request.network = &context;
     // The window's six chains; the waiter is the worker's.
-    var chain: SlotChain = .{ .scheduler = &window, .request = &request, .links_left = 60 };
+    var chain: SlotChain = .{ .scheduler = &window, .request = &link_request, .links_left = 60 };
     for (0..6) |_| _ = try window.start(testing.allocator, &request, SlotChain.linkDone, &chain);
     chain.waiter_job = try worker.start(testing.allocator, &request, SlotChain.waiterDone, &chain);
     try testing.expectEqual(@as(usize, 1), worker.waitingForSlot());
+    server.release();
 
     const deadline = clock.monotonicMillis() + 20_000;
     while (!(SlotChain.done(&chain) and worker.inFlight() == 0) and clock.monotonicMillis() < deadline) {
