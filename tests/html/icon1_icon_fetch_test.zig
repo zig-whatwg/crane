@@ -983,3 +983,73 @@ test "the default /favicon.ico waits for the first idle point after load: none b
         }
     }.run);
 }
+
+/// How many icon loads `ctx`'s realm keeps: html.icon_loading's records of a
+/// fetch in flight, a task queued, or a default /favicon.ico waiting for its
+/// idle point (the realm's `icon_loads` list).
+fn iconLoadsIn(ctx: *browser_mod.Context) usize {
+    const realm = ctx.realm orelse return 0;
+    return realm.objects(.icon_loads).items.len;
+}
+
+/// A page that, from its load event on, keeps a window.postMessage task
+/// runnable until the test sets `__stop`: the loop starts no idle period
+/// meanwhile (the icon2-8 test above says why a posted-message chain).
+const busy_after_load_page =
+    \\<!doctype html><head><title>busy</title></head><script>
+    \\globalThis.__n = 0; globalThis.__stop = false;
+    \\addEventListener('load', () => {
+    \\  addEventListener('message', () => { ++globalThis.__n; if (!globalThis.__stop) postMessage(0, '*'); });
+    \\  postMessage(0, '*');
+    \\});
+    \\</script><p>busy</p>
+;
+
+test "only an HTTP(S) document waits for the default /favicon.ico: a data: document keeps no icon load once its icons are chosen" {
+    // HTML 4.6.8.9: "In the absence of a link with the icon keyword, for
+    // Document objects whose URL's scheme is an HTTP(S) scheme, user agents
+    // may instead run these steps in parallel" - the default /favicon.ico. A
+    // document of any other scheme has no default icon, so once its icons are
+    // chosen (the task after load) nothing of it waits: a load kept waiting
+    // for an idle point it would only find nothing to fetch at lived on
+    // until then, or past its realm's end when that came first.
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{ .path = "/busy.html", .body = busy_after_load_page },
+                .{ .path = "/favicon.ico", .content_type = "image/x-icon", .body = png_bytes },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+            var url_buf: [128]u8 = undefined;
+
+            // HTTP: the default /favicon.ico waits for the first idle point
+            // after load, which the chain holds off (the user's ruling icon2-8).
+            {
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(try server.url(&url_buf, "/busy.html"), .window);
+                const ctx = browser.current_context orelse return error.NoPage;
+                try waitForJsTrue(browser, ctx, "globalThis.__n > 20");
+                try testing.expectEqual(@as(usize, 1), iconLoadsIn(ctx));
+                try testing.expect(!server.hasPath("/favicon.ico"));
+                try ctx.runScript("globalThis.__stop = true;");
+                try waitForServerPath(browser, server, "/favicon.ico");
+            }
+
+            // data: the same page keeps no icon load: nothing waits.
+            {
+                const url = "data:text/html," ++ busy_after_load_page;
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(url, .window);
+                const ctx = browser.current_context orelse return error.NoPage;
+                try waitForJsTrue(browser, ctx, "globalThis.__n > 20");
+                try testing.expectEqual(@as(usize, 0), iconLoadsIn(ctx));
+                try ctx.runScript("globalThis.__stop = true;");
+                try pumpAfterDone(browser);
+            }
+            try testing.expectEqual(@as(usize, 1), server.countPath("/favicon.ico"));
+        }
+    }.run);
+}
