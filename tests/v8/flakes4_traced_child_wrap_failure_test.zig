@@ -186,6 +186,8 @@ test "a wrap whose cache insert fails leaves no mark that an engine object reach
 /// inserts fail (`fail`), or with memory; then the page ends. The live slots
 /// left over from before the page opened.
 fn eagerChildLeftOver(fail: bool) !isize {
+    // The standalone scope whose slots are counted is the process start's.
+    test_process.start();
     const before = liveSlots();
     {
         const page = try Page.open();
