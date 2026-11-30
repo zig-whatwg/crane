@@ -1557,10 +1557,25 @@ pub const Engine = struct {
         try self.ensureBitmapCommitted(p, index);
         self.heap.recommit(index * span_bytes, bytes, was_retired) catch return error.OutOfMemory;
         @memset(self.slotMap(index), 0);
-        // A poisoning heap's freed slots read poison, and a span the OS
-        // took back reads zero, or (darwin, REUSABLE) its old bytes: start
-        // it over as zero.
-        if (self.config.fill == .poison) @memset(@as([*]u8, @ptrFromInt(self.spanAddress(index)))[0..bytes], 0);
+        // What the span's pages read now: zero where the OS took them back,
+        // or (darwin, MADV_FREE_REUSABLE) the bytes they held - what each
+        // freed block's free left there (platform.decommitPages: "either
+        // zero or the old bytes"; lesson architecture-a-decommitted-page-on-
+        // macos-still-reads-its-old-bytes.md).
+        // - A poisoning heap's freed slots read poison: start it over as
+        //   zero, every slot never issued (`issued_hi` below).
+        // - Production keeps `issued_hi`: a slot issued before is issued
+        //   AGAIN, verified and zeroed as a reissue is. A general objects
+        //   block past 1 KiB was zeroed on free only up to
+        //   `general_objects_zero_cap` (design 3.4), so on darwin its tail
+        //   still holds the last owner's bytes; counted as never issued, the
+        //   tail went out unzeroed (lane hardfix3, P5: red on darwin at main
+        //   a42968317). A slot at or past `issued_hi` was never issued since
+        //   the span opened: it reads zero on every OS.
+        if (self.config.fill == .poison) {
+            @memset(@as([*]u8, @ptrFromInt(self.spanAddress(index)))[0..bytes], 0);
+            e.issued_hi = 0;
+        }
         const now_ms = self.now_ms.load(.monotonic);
         // M8-4b: adaptive thrash detection — if a cached-class general span was
         // just decommitted (< general_decommit_age_ms ago) and is already needed
@@ -1575,7 +1590,6 @@ pub const Engine = struct {
                 p.empty_class_budget = @min(empty_class_thrash_cap, @max(p.empty_class_budget * 2, @as(usize, next_cap)));
             }
         }
-        e.issued_hi = 0;
         e.hint = 0;
         e.state = .active;
         e.empty_since = now_ms;
