@@ -72,6 +72,56 @@ test "crash_handler: formatCommandLine strips argv0 path, quotes shell chars, re
     try testing.expect(std.mem.endsWith(u8, trunc, " ..."));
 }
 
+test "crash_handler: formatCommandLine redacts secret values in a URL's query and fragment" {
+    var buf: [1024]u8 = undefined;
+    const out = crash_handler.formatCommandLine(&buf, &.{
+        "/opt/crane",
+        "https://example.com/cb?token=tok123&page=2&access_token=at456&api_key=ak789#id_token=idt000&state=keepme",
+        "--url=https://s3.example.com/b/o?X-Amz-Signature=sig111&X-Amz-Credential=cred222&sig=sig333&code=oauth444&key=k555&x=1",
+        "http://example.com/plain?a=1&b=2#frag",
+    });
+    inline for (.{ "tok123", "at456", "ak789", "idt000", "sig111", "cred222", "sig333", "oauth444", "k555" }) |secret| {
+        try testing.expect(std.mem.indexOf(u8, out, secret) == null);
+    }
+    // Names and the rest of the URL stay.
+    try testing.expect(std.mem.indexOf(u8, out, "token=<redacted>") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "access_token=<redacted>") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "#id_token=<redacted>&state=keepme") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "page=2") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "X-Amz-Signature=<redacted>") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "&x=1") != null);
+    // A URL with nothing sensitive is untouched.
+    try testing.expect(std.mem.indexOf(u8, out, "'http://example.com/plain?a=1&b=2#frag'") != null);
+}
+
+test "crash_handler: real SIGTRAP subprocess prints the SIGTRAP banner and GitHub issue URL" {
+    const res = try std.process.run(testing.allocator, testing.io, .{
+        .argv = &.{ cli_fixtures.crash_fixture, "trap" },
+    });
+    defer testing.allocator.free(res.stdout);
+    defer testing.allocator.free(res.stderr);
+    errdefer std.debug.print("\ntrap stderr:\n{s}\n", .{res.stderr});
+
+    try testing.expect(res.term == .signal);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "Crane crashed") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "SIGTRAP") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/zig-whatwg/crane/issues/new") != null);
+}
+
+test "crash_handler: real SIGILL subprocess prints the SIGILL banner and GitHub issue URL" {
+    const res = try std.process.run(testing.allocator, testing.io, .{
+        .argv = &.{ cli_fixtures.crash_fixture, "ill" },
+    });
+    defer testing.allocator.free(res.stdout);
+    defer testing.allocator.free(res.stderr);
+    errdefer std.debug.print("\nill stderr:\n{s}\n", .{res.stderr});
+
+    try testing.expect(res.term == .signal);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "Crane crashed") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "SIGILL") != null);
+    try testing.expect(std.mem.indexOf(u8, res.stderr, "https://github.com/zig-whatwg/crane/issues/new") != null);
+}
+
 test "crash_handler: formats signal header with address and without address" {
     var out1: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out1.deinit();
