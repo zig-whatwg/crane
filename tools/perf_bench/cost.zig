@@ -575,10 +575,15 @@ pub const Options = struct {
     memory_name: []const u8 = "",
     /// A memory pass alone (`perf_bench cost --memory=<dir>` with no
     /// --default, a window run with --steps=M,C): the memory pass is judged
-    /// by the rule, and time and instructions are not. TODO(mempress1): stub.
+    /// by the rule, and time and instructions are not - a collected pass's
+    /// page runs at another pace, so its times are never read (main,
+    /// 2026-11-30). `default` is then the memory pass itself, and nothing of
+    /// it is read as a default pass's.
     memory_only: bool = false,
     /// The pressure pass ([ruling mempress1-3]): rule (b) reads its collected
-    /// figure. TODO(mempress1): stub - not read yet.
+    /// figure (`collectedOf`), and nothing else of it is read - its launches
+    /// got the critical notice, which relieves the heap the next workload
+    /// starts from, so their steady and peak figures are not the bar's.
     pressure: ?*const Pass = null,
     pressure_name: []const u8 = "",
 };
@@ -592,18 +597,66 @@ pub const Trigger = struct {
     ratio: f64,
 };
 
-/// The memory pass's figures over the bar that (a) does not clear.
-/// TODO(mempress1): stub.
+/// The memory pass's figures over the bar that (a) does not clear - the
+/// ones rule (b) is asked about, so the ones the on-demand pressure pass is
+/// run for. Steady and peak only: the memory pass's own collected figure is
+/// never asked.
 pub fn pressureTriggers(gpa: Allocator, memory: *const Pass, bar: f64) Allocator.Error![]const Trigger {
-    _ = .{ gpa, memory, bar };
-    return &.{};
+    var out: std.ArrayList(Trigger) = .empty;
+    for (memory.rows) |*row| {
+        inline for (.{ Measure.steady, Measure.peak }) |m| {
+            if (try reading(gpa, row, m)) |r| if (verdictOf(r, null, bar) == .over) {
+                try out.append(gpa, .{ .page = row.page, .workload = row.workload, .measure = m, .ratio = r.ratio });
+            };
+        }
+    }
+    return out.items;
 }
 
 /// The pages of `triggers`, each once, in their order.
-/// TODO(mempress1): stub.
 pub fn triggerPages(gpa: Allocator, triggers: []const Trigger) Allocator.Error![]const []const u8 {
-    _ = .{ gpa, triggers };
-    return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    for (triggers) |t| {
+        for (out.items) |p| {
+            if (std.mem.eql(u8, p, t.page)) break;
+        } else try out.append(gpa, t.page);
+    }
+    return out.items;
+}
+
+/// Where a row's collected figure comes from.
+const CollectedFrom = enum {
+    /// The memory pass's own (no pressure pass was given).
+    memory_pass,
+    /// The pressure pass's ([ruling mempress1-3]).
+    pressure_pass,
+    /// The pressure pass read the two sides differently (a base from before
+    /// the notice answers "wasn't found"): the memory pass's own, read the
+    /// old way on both sides.
+    fallback,
+};
+
+const CollectedSource = struct {
+    /// The row whose collected figure rule (b) reads, or null (the pressure
+    /// pass did not run its page).
+    row: ?*const Row,
+    from: CollectedFrom,
+    /// The pressure pass's row, where it has one.
+    pressure_row: ?*const Row = null,
+};
+
+/// Where rule (b) reads memory-pass row `mrow`'s collected figure.
+fn collectedOf(options: Options, mrow: *const Row) CollectedSource {
+    const p = options.pressure orelse return .{ .row = mrow, .from = .memory_pass };
+    const prow = p.row(mrow.workload) orelse return .{ .row = null, .from = .pressure_pass };
+    if (prow.collectedDiffer()) return .{ .row = mrow, .from = .fallback, .pressure_row = prow };
+    return .{ .row = prow, .from = .pressure_pass, .pressure_row = prow };
+}
+
+/// Rule (b)'s reading of `mrow`, from where `collectedOf` says.
+fn collectedReading(gpa: Allocator, options: Options, mrow: *const Row) Allocator.Error!?Reading {
+    const row = collectedOf(options, mrow).row orelse return null;
+    return reading(gpa, row, .collected);
 }
 
 /// What the rule says of one steady or peak figure.
@@ -738,7 +791,7 @@ fn writeLevelsRow(w: W, label: []const u8, l: Joint.Levels) !void {
 /// memory pass, whose reading of the same figure is printed - with the ring
 /// off it is the nearer of the two to what Crane holds, and it is judged in
 /// its own right.
-fn writeMemoryFinding(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Reading, pass_label: []const u8, collected_row: ?*const Row, bar: ?f64, other_pass_row: ?*const Row) !void {
+fn writeMemoryFinding(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Reading, pass_label: []const u8, collected_src: ?CollectedSource, bar: ?f64, other_pass_row: ?*const Row) !void {
     try w.print("  {s}  {s}, {s}: {d:.3} (tip ", .{ row.workload, pass_label, @tagName(m), r.ratio });
     try writeUnit(w, m, r.tip_median);
     try w.writeAll(" | base ");
@@ -755,10 +808,22 @@ fn writeMemoryFinding(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Read
             try w.print("      the same figure on the memory pass (the ring off): {d:.3} (tip {d:.1} MB | base {d:.1} MB)\n", .{ o.ratio, o.tip_median / mb, o.base_median / mb });
         } else try w.writeAll("      the same figure on the memory pass: not read\n");
     }
+    const collected_row: ?*const Row = if (collected_src) |s| s.row else null;
     var collected: ?Reading = null;
     if (collected_row) |c_row| collected = try reading(gpa, c_row, .collected);
+    if (collected_src) |s| if (s.from == .fallback) {
+        const prow = s.pressure_row.?;
+        try w.print("      the pressure pass read the two sides differently (tip: after the notice in {d} of {d} launches; base: in {d} of {d}): the memory pass's own collected figure\n", .{
+            prow.tip.collected_notice, prow.tip.collected_notice + prow.tip.collected_plain, prow.base.collected_notice, prow.base.collected_notice + prow.base.collected_plain,
+        });
+    };
+    const collected_label: []const u8 = if (collected_src) |s| switch (s.from) {
+        .memory_pass => "collected (after a full collection the page asked for)",
+        .pressure_pass => "collected (the pressure pass: after a full collection and the critical memory-pressure notice)",
+        .fallback => "collected (the memory pass's own: after a full collection)",
+    } else "collected";
     if (collected) |c| {
-        try w.print("      collected (after a full collection the page asked for): {d:.3} (tip {d:.1} MB | base {d:.1} MB)", .{ c.ratio, c.tip_median / mb, c.base_median / mb });
+        try w.print("      {s}: {d:.3} (tip {d:.1} MB | base {d:.1} MB)", .{ collected_label, c.ratio, c.tip_median / mb, c.base_median / mb });
         if (c.levels) |l| {
             try w.writeAll(" - it reads two modes:\n");
             try writeLevels(w, l);
@@ -770,6 +835,8 @@ fn writeMemoryFinding(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Read
         try w.print("      collected: NOT COMPARED - the two sides' collected figures were read differently (tip: after the critical memory-pressure notice in {d} of {d} launches; base: in {d} of {d}): rule (b) cannot clear this row\n", .{
             c_row.tip.collected_notice, c_row.tip.collected_notice + c_row.tip.collected_plain, c_row.base.collected_notice, c_row.base.collected_notice + c_row.base.collected_plain,
         });
+    } else if (collected_src != null and collected_src.?.from == .pressure_pass and collected_row == null) {
+        try w.writeAll("      collected: not read - the pressure pass did not run this row's page\n");
     } else try w.writeAll("      collected: not read (run the memory pass with --collected)\n");
     const limit = bar orelse return;
     switch (verdictOf(r, collected, limit)) {
@@ -822,11 +889,54 @@ fn writeCell(w: W, r: ?Reading, bar: f64, kind: CellKind) !void {
 
 /// The cost pair's table. `memory` is the memory-only pass (null: none was
 /// run, and the memory bar is read on the default pass alone).
+/// The pressure pass's header lines: its pages, how its collected figures
+/// were read, and why it ran - every page (a full pressure pass), or the
+/// memory pass's figures over the bar that (a) does not clear (on demand,
+/// [ruling mempress1-3]).
+fn writePressureHeader(w: W, gpa: Allocator, memory: *const Pass, pressure: *const Pass, options: Options) !void {
+    var pages: std.ArrayList([]const u8) = .empty;
+    var notice: [2]u32 = .{ 0, 0 };
+    var plain: [2]u32 = .{ 0, 0 };
+    var differ: usize = 0;
+    for (pressure.rows) |*r| {
+        for (pages.items) |p| {
+            if (std.mem.eql(u8, p, r.page)) break;
+        } else try pages.append(gpa, r.page);
+        notice[0] += r.tip.collected_notice;
+        plain[0] += r.tip.collected_plain;
+        notice[1] += r.base.collected_notice;
+        plain[1] += r.base.collected_plain;
+        if (r.collectedDiffer()) differ += 1;
+    }
+    try w.print("  pressure pass{s}{s}: {d} page{s} (", .{ if (options.pressure_name.len > 0) " " else "", options.pressure_name, pages.items.len, if (pages.items.len == 1) "" else "s" });
+    for (pages.items, 0..) |p, i| try w.print("{s}{s}", .{ if (i > 0) ", " else "", p });
+    try w.print("), {d} launches of the tip and {d} of the base; its collected figure after the critical memory-pressure notice in {d} of the tip's {d} readings and {d} of the base's {d}", .{
+        pressure.tip_launches, pressure.base_launches, notice[0], notice[0] + plain[0], notice[1], notice[1] + plain[1],
+    });
+    if (differ > 0) try w.print("; {d} rows read differently on the two sides: rule (b) reads the memory pass's own collected figure there", .{differ});
+    try w.writeByte('\n');
+    var every = true;
+    for (memory.rows) |*r| {
+        for (pages.items) |p| {
+            if (std.mem.eql(u8, p, r.page)) break;
+        } else every = false;
+    }
+    const triggers = try pressureTriggers(gpa, memory, options.bar);
+    if (every) {
+        try w.writeAll("    a full pressure pass (every page); the memory pass's figures over the bar that rule (a) does not clear:");
+    } else try w.writeAll("    run on demand for the memory pass's figures over the bar that rule (a) does not clear:");
+    if (triggers.len == 0) try w.writeAll(" none");
+    for (triggers, 0..) |t, i| try w.print("{s} {s} {t} {d:.3}", .{ if (i > 0) "," else "", t.workload, t.measure, t.ratio });
+    try w.writeByte('\n');
+}
+
 pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, options: Options) !Summary {
     var summary: Summary = .{};
     const bar = options.bar;
     try w.print("perf_bench cost: tip {s} against base {s}; the bar is {d:.2} (tip / base)\n", .{ default.tip_version, default.base_version, bar });
-    try w.print("  default pass{s}{s}: {d} rows, {d} launches of the tip and {d} of the base\n", .{ if (options.default_name.len > 0) " " else "", options.default_name, default.rows.len, default.tip_launches, default.base_launches });
+    if (options.memory_only) {
+        try w.writeAll("  default pass: none - TIME AND INSTRUCTIONS ARE NOT JUDGED (a memory pass alone: its times are not read)\n");
+    } else try w.print("  default pass{s}{s}: {d} rows, {d} launches of the tip and {d} of the base\n", .{ if (options.default_name.len > 0) " " else "", options.default_name, default.rows.len, default.tip_launches, default.base_launches });
     if (memory) |p| {
         try w.print("  memory pass{s}{s}: {d} rows, {d} launches of the tip and {d} of the base; the collected figure {s}", .{ if (options.memory_name.len > 0) " " else "", options.memory_name, p.rows.len, p.tip_launches, p.base_launches, if (p.readCollected()) "was read" else "was not read (no --collected)" });
         if (p.readCollected()) {
@@ -840,10 +950,15 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
                 plain[1] += r.base.collected_plain;
                 if (r.collectedDiffer()) differ += 1;
             }
-            try w.print(" - after the critical memory-pressure notice in {d} of the tip's {d} collected readings and {d} of the base's {d}", .{ notice[0], notice[0] + plain[0], notice[1], notice[1] + plain[1] });
-            if (differ > 0) try w.print("; {d} rows read differently on the two sides: NOT COMPARED by rule (b)", .{differ});
+            // A pass from lane mempress1's first form read every collected
+            // figure after the notice; the memory pass reads none so.
+            if (notice[0] + notice[1] > 0) {
+                try w.print(" - after the critical memory-pressure notice in {d} of the tip's {d} collected readings and {d} of the base's {d}", .{ notice[0], notice[0] + plain[0], notice[1], notice[1] + plain[1] });
+                if (differ > 0) try w.print("; {d} rows read differently on the two sides: NOT COMPARED by rule (b)", .{differ});
+            }
         }
         try w.writeByte('\n');
+        if (options.pressure) |pp| try writePressureHeader(w, gpa, p, pp, options);
         if (!std.mem.eql(u8, p.tip_version, default.tip_version) or !std.mem.eql(u8, p.base_version, default.base_version)) {
             try w.print("  NOTE: the memory pass compares {s} against {s}: not the default pass's builds\n", .{ p.tip_version, p.base_version });
         }
@@ -851,7 +966,9 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     summary.memory_judged = memory != null;
 
     try w.writeAll("GEOMETRIC MEANS (tip / base, over the headline's workloads)\n  default pass:");
-    inline for (.{ Measure.time, Measure.cpu, Measure.instructions, Measure.steady, Measure.peak }) |m| {
+    if (options.memory_only) {
+        try w.writeAll(" none");
+    } else inline for (.{ Measure.time, Measure.cpu, Measure.instructions, Measure.steady, Measure.peak }) |m| {
         const g = try mean(gpa, default, m);
         if (g.ratio) |r| try w.print(" {s} {d:.4} (n={d})", .{ @tagName(m), r, g.n }) else try w.print(" {s} not measured", .{@tagName(m)});
     }
@@ -862,15 +979,22 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
             const g = try mean(gpa, p, m);
             if (g.ratio) |r| try w.print(" {s} {d:.4} (n={d})", .{ @tagName(m), r, g.n }) else try w.print(" {s} not measured", .{@tagName(m)});
         }
+        if (options.pressure) |pp| {
+            const g = try mean(gpa, pp, .collected);
+            if (g.ratio) |r| try w.print("; pressure pass collected {d:.4} (n={d})", .{ r, g.n }) else try w.writeAll("; pressure pass collected not measured");
+        }
         try w.writeByte('\n');
     }
 
     // Time and instructions: the default pass. A row is over when its ratio
     // is above the bar and the two sides' launches do not overlap (a ratio
     // inside the launches' own range is their spread).
-    try w.writeAll("TIME AND INSTRUCTIONS OVER THE BAR (default pass; over = above the bar with the two sides' launches apart)\n");
     var any = false;
+    if (options.memory_only) {
+        try w.writeAll("TIME AND INSTRUCTIONS: not judged - no default pass\n");
+    } else try w.writeAll("TIME AND INSTRUCTIONS OVER THE BAR (default pass; over = above the bar with the two sides' launches apart)\n");
     for (default.rows) |*row| {
+        if (options.memory_only) break;
         inline for (.{ Measure.time, Measure.instructions }) |m| {
             if (try reading(gpa, row, m)) |r| if (r.ratio > bar and r.apart) {
                 any = true;
@@ -885,7 +1009,7 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
             };
         }
     }
-    if (!any) try w.writeAll("  none\n");
+    if (!any and !options.memory_only) try w.writeAll("  none\n");
 
     // Memory by the rule: the memory pass's medians, steady and peak; a
     // figure above the bar with the two readings that may clear it.
@@ -897,13 +1021,13 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
                 if (try reading(gpa, row, m)) |r| if (r.ratio > bar) {
                     any = true;
                     summary.memory_over += 1;
-                    switch (verdictOf(r, try reading(gpa, row, .collected), bar)) {
+                    switch (verdictOf(r, try collectedReading(gpa, options, row), bar)) {
                         .within => unreachable,
                         .cleared_by_levels => summary.memory_cleared_levels += 1,
                         .cleared_by_collected => summary.memory_cleared_collected += 1,
                         .over => summary.memory_not_cleared += 1,
                     }
-                    try writeMemoryFinding(w, gpa, row, m, r, "memory pass", row, bar, null);
+                    try writeMemoryFinding(w, gpa, row, m, r, "memory pass", collectedOf(options, row), bar, null);
                 };
             }
         }
@@ -913,19 +1037,22 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     // The default pass's memory, for information: the ring is on, so the
     // same bytes read in two levels by chance, and the verdict never reads
     // these figures. Each says what the memory pass read for it.
-    try w.writeAll("MEMORY ABOVE THE BAR ON THE DEFAULT PASS (the ring on: FOR INFORMATION, never part of the verdict)\n");
+    if (options.memory_only) {
+        try w.writeAll("MEMORY ABOVE THE BAR ON THE DEFAULT PASS: not read - no default pass\n");
+    } else try w.writeAll("MEMORY ABOVE THE BAR ON THE DEFAULT PASS (the ring on: FOR INFORMATION, never part of the verdict)\n");
     any = false;
     for (default.rows) |*row| {
+        if (options.memory_only) break;
         const memory_row: ?*const Row = if (memory) |p| p.row(row.workload) else null;
         inline for (.{ Measure.steady, Measure.peak }) |m| {
             if (try reading(gpa, row, m)) |r| if (r.ratio > bar) {
                 any = true;
                 summary.default_pass_above += 1;
-                try writeMemoryFinding(w, gpa, row, m, r, "default pass", memory_row, null, memory_row);
+                try writeMemoryFinding(w, gpa, row, m, r, "default pass", if (memory_row) |mr| collectedOf(options, mr) else null, null, memory_row);
             };
         }
     }
-    if (!any) try w.writeAll("  none\n");
+    if (!any and !options.memory_only) try w.writeAll("  none\n");
 
     // What the medians do not show, in the pass the bar is read on: sides
     // on different levels with the tip the lower (the next pair of trees
@@ -936,13 +1063,17 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     any = false;
     for (judged.rows) |*row| {
         inline for (.{ Measure.steady, Measure.peak, Measure.collected }) |m| {
-            if (try reading(gpa, row, m)) |r| {
+            // The collected figure from where rule (b) reads it.
+            const src = collectedOf(options, row);
+            const shown: ?*const Row = if (m == .collected) src.row else row;
+            const read = if (shown) |sr| try reading(gpa, sr, m) else null;
+            if (read) |r| {
                 if (r.levels) |l| {
                     if (m != .collected and !l.shared()) summary.memory_apart_levels += 1;
                     const over_by_rule = m != .collected and r.ratio > bar;
                     if (!over_by_rule and (!l.shared() or l.tipHigherShare() or m == .collected)) {
                         any = true;
-                        try writeMemoryFinding(w, gpa, row, m, r, judged_label, if (m == .collected) null else row, null, null);
+                        try writeMemoryFinding(w, gpa, shown.?, m, r, judged_label, if (m == .collected) null else src, null, null);
                     }
                 }
             }
@@ -958,16 +1089,17 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     for (default.rows) |*row| {
         try w.print("  {s:<34}", .{row.workload});
         inline for (.{ Measure.time, Measure.instructions, Measure.steady, Measure.peak }) |m| {
-            try writeCell(w, try reading(gpa, row, m), bar, if (m.isMemory()) .information else .plain);
+            // A memory pass alone has no default pass's figures to show.
+            try writeCell(w, if (options.memory_only) null else try reading(gpa, row, m), bar, if (m.isMemory()) .information else .plain);
         }
         var row_levels: [3]?Joint.Levels = .{ null, null, null };
         if (memory) |p| {
             try w.writeAll(" |");
             var leveled = false;
             if (p.row(row.workload)) |mrow| {
-                const collected = try reading(gpa, mrow, .collected);
+                const collected = try collectedReading(gpa, options, mrow);
                 inline for (.{ Measure.steady, Measure.peak, Measure.collected }, 0..) |m, mi| {
-                    const r = try reading(gpa, mrow, m);
+                    const r = if (m == .collected) collected else try reading(gpa, mrow, m);
                     if (r) |x| if (x.levels) |l| {
                         leveled = true;
                         row_levels[mi] = l;
@@ -989,7 +1121,10 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     try w.print("SUMMARY: time {d} and instructions {d} rows over the bar; memory (the memory pass) {d} steady or peak figures above it - {d} cleared by (a) common levels within the bar, {d} cleared by (b) the collected figure, {d} NOT CLEARED; {d} memory figures whose sides share no level; {d} default-pass memory figures above the bar, for information\n", .{
         summary.time_over, summary.instructions_over, summary.memory_over, summary.memory_cleared_levels, summary.memory_cleared_collected, summary.memory_not_cleared, summary.memory_apart_levels, summary.default_pass_above,
     });
-    try w.print("VERDICT: {s}{s}\n", .{ if (summary.failed()) "OVER THE BAR" else "within the bar", if (summary.memory_judged) "" else " on time and instructions; MEMORY NOT JUDGED (no memory pass)" });
+    try w.print("VERDICT: {s}{s}\n", .{
+        if (summary.failed()) "OVER THE BAR" else "within the bar",
+        if (options.memory_only) " on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)" else if (summary.memory_judged) "" else " on time and instructions; MEMORY NOT JUDGED (no memory pass)",
+    });
     return summary;
 }
 

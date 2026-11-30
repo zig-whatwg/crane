@@ -8,9 +8,9 @@
 //!               (docs/console.md), its stdin a pipe held open so the page
 //!               stays live until the runner closes it; crane_fast is the
 //!               same console from the ReleaseFast release build. In the
-//!               memory pass of a lane's cost pair (`--collected`) it runs
+//!               pressure pass of a lane's cost pair (`--pressure`) it runs
 //!               in its remote-debugging mode instead (`LaunchOptions.
-//!               remote_debugging`: [ruling perf-2]);
+//!               remote_debugging`: [ruling perf-2], [ruling mempress1-3]);
 //!   chrome      `--headless=new <url>` with a fresh --user-data-dir;
 //!   firefox     `--headless --profile <dir> <url>`, the profile's user.js
 //!               turning off first-run pages, telemetry and updates;
@@ -358,8 +358,8 @@ pub const LaunchOptions = struct {
     /// true), and Firefox, Safari and Lightpanda have no switch that gives a
     /// page either.
     collect: bool = false,
-    /// The memory pass of a lane's cost pair (`perf_bench run --collected`;
-    /// [ruling perf-2], the user, 2026-11-30): a Crane console runs in its
+    /// The pressure pass of a lane's cost pair (`perf_bench run --pressure`;
+    /// [ruling perf-2] and [ruling mempress1-3], 2026-11-30): a Crane console runs in its
     /// remote-debugging mode, `--remote-debugging-port=<port>` beside the
     /// page's URL - the headless browser a CDP client drives - so that after
     /// each workload's collection the runner can send it the critical

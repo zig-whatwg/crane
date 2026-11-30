@@ -24,7 +24,7 @@
 //!       [--base=<console dir> --base-commit=<sha> | --alone]
 //!       --out=<dir> [--out-exists=refuse|move-aside]
 //!       [--tree-head=<file> [--tree-differs=<reason>]]
-//!       [--steps=D,M,C] [--runs=7] [--memory-runs=9] [--round=10]
+//!       [--steps=D,M,C | ...,P,...] [--runs=7] [--memory-runs=9] [--round=10]
 //!       [--suite=tests/perf/suite.json] [--root=tests/perf] [--only=<text>]
 //!       [--stop-file=<f> ...] [--load-max=3] [--quiet-wait-s=3600]
 //!       [--max-timeouts=3] [--check-timeout-s=60] [--any-host] [--same-commit]
@@ -39,7 +39,14 @@
 //! and BUILD_INFO naming the commit it was built from and `v8=<version>`.
 //! Steps: D the default pass (time, CPU, instructions), M the memory pass
 //! (MallocLargeCache=0 MallocMaxMagazines=1, --collected), C the verdict
-//! (`perf_bench cost`). Exit: 0 within the bar; 1 the cost verdict is over
+//! (`perf_bench cost`). P, the pressure pass ([ruling mempress1-3]: the
+//! memory pass's settings with --pressure - Crane in its remote-debugging
+//! mode, the critical memory-pressure notice after each collection - whose
+//! collected figure alone rule (b) reads), runs ON DEMAND before C: for just
+//! the pages whose memory figures are over the bar and not cleared by rule
+//! (a) (`onDemandPressure`), when there are any; `--steps` naming P runs a
+//! full one where it stands instead. `--steps=M,C` gives the memory verdict
+//! alone, time and instructions not judged. Exit: 0 within the bar; 1 the cost verdict is over
 //! the bar; 2 an input check failed; 3 a STOP file; 4 a pass is incomplete
 //! (no verdict); 5 the host never went quiet.
 
@@ -68,6 +75,12 @@ pub const Exit = enum(u8) {
     incomplete = 4,
     not_quiet = 5,
 };
+
+/// What a pass is ([ruling mempress1-3]: the pressure pass is a pass of its own).
+pub const PassKind = enum { default, memory, pressure };
+
+/// A pass's records, or how the window ends.
+const PassOutcome = union(enum) { ok: []const journal.Record, end: Exit };
 
 pub const Step = enum {
     /// The default pass.
@@ -429,6 +442,99 @@ const Window = struct {
         };
     }
 
+    /// One pass of `perf_bench run` - the default, memory or pressure pass -
+    /// over `workloads` (the pages `only` selects), its records counted
+    /// against runs x workloads x consoles before anything reads them; the
+    /// records, or how the window ends.
+    fn runPass(w: *Window, kind: PassKind, step: Step, only: ?[]const u8, workloads: []const []const u8, pin_args: []const []const u8, sides: []const engines.Name) !PassOutcome {
+        const arena = w.arena;
+        const io = w.io;
+        const opts = w.opts;
+        if (w.quietGate(step)) |code| return .{ .end = code };
+        const runs = if (kind == .default) opts.runs else opts.memory_runs;
+        const pass_dir = try std.fs.path.join(arena, &.{ opts.out, @tagName(kind) });
+        var args: std.ArrayList([]const u8) = .empty;
+        try args.appendSlice(arena, &.{
+            "run",
+            try std.fmt.allocPrint(arena, "--suite={s}", .{opts.suite_path}),
+            try std.fmt.allocPrint(arena, "--root={s}", .{opts.root}),
+            try std.fmt.allocPrint(arena, "--out={s}", .{pass_dir}),
+            try std.fmt.allocPrint(arena, "--round={d}", .{opts.round}),
+            try std.fmt.allocPrint(arena, "--runs={d}", .{runs}),
+            try std.fmt.allocPrint(arena, "--max-timeouts={d}", .{opts.max_timeouts}),
+        });
+        try args.appendSlice(arena, pin_args);
+        // The run's own pin check takes the pair as the window did.
+        if (opts.same_commit) try args.append(arena, "--same-commit");
+        if (only) |o| try args.append(arena, try std.fmt.allocPrint(arena, "--only={s}", .{o}));
+        for (opts.stop_files) |f| try args.append(arena, try std.fmt.allocPrint(arena, "--stop-file={s}", .{f}));
+        var env: ?std.process.Environ.Map = null;
+        if (kind != .default) {
+            // The memory pass as it always was; the pressure pass a collected
+            // pass of its own, whose consoles get the critical notice
+            // ([ruling mempress1-3]).
+            try args.append(arena, if (kind == .memory) "--collected" else "--pressure");
+            // The allocator's deferred-reclamation ring off and one malloc
+            // magazine, on every side (AGENTS.md, "The 3% memory bar reads
+            // what Crane holds").
+            var m = try w.environ.clone(arena);
+            try m.put("MallocLargeCache", "0");
+            try m.put("MallocMaxMagazines", "1");
+            env = m;
+        }
+        const label: []const u8 = switch (kind) {
+            .default => "default",
+            .memory => "memory",
+            .pressure => "pressure",
+        };
+        w.say("-- {t} {s} pass START {s}: {d} runs x {d} workloads x {d} consoles{s}, load {s}", .{ step, label, w.when(false), runs, workloads.len, sides.len, switch (kind) {
+            .default => "",
+            .memory => ", MallocLargeCache=0 MallocMaxMagazines=1 on every side, --collected",
+            .pressure => ", MallocLargeCache=0 MallocMaxMagazines=1 on every side, --pressure (Crane in its remote-debugging mode, the critical notice after each collection)",
+        }, w.loadText() });
+        const pass_log = try std.fmt.allocPrint(arena, "{s}.log", .{pass_dir});
+        const rc = try w.child(args.items, pass_log, if (env) |*m| m else null, false);
+        // Its records, counted before anything reads them.
+        const jpath = try std.fs.path.join(arena, &.{ pass_dir, "journal.jsonl" });
+        const bytes = Io.Dir.cwd().readFileAlloc(io, jpath, arena, .limited(1 << 30)) catch "";
+        var failure: journal.Failure = .{};
+        const records = journal.parseJournal(arena, bytes, &failure) catch |err| {
+            w.say("-- {t} END {s} rc={d}: {s}:{d}: {t} - the journal is unreadable", .{ step, w.when(false), rc, jpath, failure.line, err });
+            return .{ .end = .incomplete };
+        };
+        const count = try countRecords(arena, records, workloads, runs, sides);
+        var line: Io.Writer.Allocating = .init(arena);
+        try writeCount(&line.writer, count, runs, workloads.len, sides.len);
+        w.say("-- {t} END {s} rc={d}: {s}, load {s}", .{ step, w.when(false), rc, line.written(), w.loadText() });
+        if (rc != 0) {
+            // perf_bench run's own last word (its STOPPED line).
+            const log_text = Io.Dir.cwd().readFileAlloc(io, pass_log, arena, .limited(64 << 20)) catch "";
+            var last: []const u8 = "";
+            var it = std.mem.splitScalar(u8, log_text, '\n');
+            while (it.next()) |l| if (std.mem.indexOf(u8, l, "STOPPED") != null or (std.mem.startsWith(u8, l, "perf_bench: ") and std.mem.indexOf(u8, l, "error") != null)) {
+                last = l;
+            };
+            w.say("   {t} did not finish: perf_bench run exited {d}{s}{s} ({s})", .{ step, rc, if (last.len > 0) ": " else "", last, pass_log });
+            return .{ .end = if (rc == 3) .stopped else .incomplete };
+        }
+        if (!count.complete()) {
+            w.say("   {t} is not the whole pass: NO VERDICT is read from it", .{step});
+            return .{ .end = .incomplete };
+        }
+        if (kind != .default) {
+            var collected: u32 = 0;
+            var noticed: u32 = 0;
+            for (records) |r| if (r.memory) |m| if (m.footprint_collected != null) {
+                collected += 1;
+                if (cost.readAfterNotice(r)) noticed += 1;
+            };
+            if (kind == .pressure) {
+                w.say("   records with a collected figure: {d}, read after the critical notice: {d}", .{ collected, noticed });
+            } else w.say("   records with a collected figure: {d}", .{collected});
+        }
+        return .{ .ok = records };
+    }
+
     /// Waits for a quiet host before `step`.
     fn quietGate(w: *Window, step: Step) ?Exit {
         var waited: u32 = 0;
@@ -592,98 +698,72 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
     }.f;
     var have_default = false;
     var have_memory = false;
+    var have_pressure = false;
+    var memory_records: []const journal.Record = &.{};
+    // --steps naming P: a full pressure pass, where the steps put it (the
+    // base-vs-base proof, a re-measure). Otherwise P runs on demand, before
+    // the verdict, for just the pages it is needed for ([ruling mempress1-3]).
+    const forced_pressure = for (opts.steps) |st| {
+        if (st == .P) break true;
+    } else false;
     for (opts.steps) |step| {
         if (w.stopFile()) |f| {
             w.say("STOP ({s}) before {t}", .{ f, step });
             return ended(&w, opts.out, .stopped);
         }
         switch (step) {
-            // TODO(mempress1): stub - the pressure pass is not run yet.
-            .P => w.say("== P: not implemented", .{}),
-            .D, .M => {
-                if (w.quietGate(step)) |code| return ended(&w, opts.out, code);
-                const memory = step == .M;
-                const runs = if (memory) opts.memory_runs else opts.runs;
-                const pass_dir = try std.fs.path.join(arena, &.{ opts.out, if (memory) "memory" else "default" });
-                var args: std.ArrayList([]const u8) = .empty;
-                try args.appendSlice(arena, &.{
-                    "run",
-                    try std.fmt.allocPrint(arena, "--suite={s}", .{opts.suite_path}),
-                    try std.fmt.allocPrint(arena, "--root={s}", .{opts.root}),
-                    try std.fmt.allocPrint(arena, "--out={s}", .{pass_dir}),
-                    try std.fmt.allocPrint(arena, "--round={d}", .{opts.round}),
-                    try std.fmt.allocPrint(arena, "--runs={d}", .{runs}),
-                    try std.fmt.allocPrint(arena, "--max-timeouts={d}", .{opts.max_timeouts}),
-                });
-                try args.appendSlice(arena, pin_args.items);
-                // The run's own pin check takes the pair as the window did.
-                if (opts.same_commit) try args.append(arena, "--same-commit");
-                if (opts.only) |o| try args.append(arena, try std.fmt.allocPrint(arena, "--only={s}", .{o}));
-                for (opts.stop_files) |f| try args.append(arena, try std.fmt.allocPrint(arena, "--stop-file={s}", .{f}));
-                var env: ?std.process.Environ.Map = null;
-                if (memory) {
-                    try args.append(arena, "--collected");
-                    // The memory pass: the allocator's deferred-reclamation
-                    // ring off and one malloc magazine, on every side
-                    // (AGENTS.md, "The 3% memory bar reads what Crane holds").
-                    var m = try environ.clone(arena);
-                    try m.put("MallocLargeCache", "0");
-                    try m.put("MallocMaxMagazines", "1");
-                    env = m;
-                }
-                w.say("-- {t} {s} pass START {s}: {d} runs x {d} workloads x {d} consoles{s}, load {s}", .{ step, if (memory) "memory" else "default", w.when(false), runs, workloads.len, sides.items.len, if (memory) ", MallocLargeCache=0 MallocMaxMagazines=1 on every side, --collected" else "", w.loadText() });
-                const pass_log = try std.fmt.allocPrint(arena, "{s}.log", .{pass_dir});
-                const rc = try w.child(args.items, pass_log, if (env) |*m| m else null, false);
-                // Its records, counted before anything reads them.
-                const jpath = try std.fs.path.join(arena, &.{ pass_dir, "journal.jsonl" });
-                const bytes = Io.Dir.cwd().readFileAlloc(io, jpath, arena, .limited(1 << 30)) catch "";
-                var failure: journal.Failure = .{};
-                const records = journal.parseJournal(arena, bytes, &failure) catch |err| {
-                    w.say("-- {t} END {s} rc={d}: {s}:{d}: {t} - the journal is unreadable", .{ step, w.when(false), rc, jpath, failure.line, err });
-                    return ended(&w, opts.out, .incomplete);
+            .D, .M, .P => {
+                const kind: PassKind = switch (step) {
+                    .D => .default,
+                    .M => .memory,
+                    .P => .pressure,
+                    .C => unreachable,
                 };
-                const count = try countRecords(arena, records, workloads, runs, sides.items);
-                var line: Io.Writer.Allocating = .init(arena);
-                try writeCount(&line.writer, count, runs, workloads.len, sides.items.len);
-                w.say("-- {t} END {s} rc={d}: {s}, load {s}", .{ step, w.when(false), rc, line.written(), w.loadText() });
-                if (rc != 0) {
-                    // perf_bench run's own last word (its STOPPED line).
-                    const log_text = Io.Dir.cwd().readFileAlloc(io, pass_log, arena, .limited(64 << 20)) catch "";
-                    var last: []const u8 = "";
-                    var it = std.mem.splitScalar(u8, log_text, '\n');
-                    while (it.next()) |l| if (std.mem.indexOf(u8, l, "STOPPED") != null or (std.mem.startsWith(u8, l, "perf_bench: ") and std.mem.indexOf(u8, l, "error") != null)) {
-                        last = l;
-                    };
-                    w.say("   {t} did not finish: perf_bench run exited {d}{s}{s} ({s})", .{ step, rc, if (last.len > 0) ": " else "", last, pass_log });
-                    return ended(&w, opts.out, if (rc == 3) .stopped else .incomplete);
+                switch (try w.runPass(kind, step, opts.only, workloads, pin_args.items, sides.items)) {
+                    .end => |code| return ended(&w, opts.out, code),
+                    .ok => |records| switch (kind) {
+                        .default => have_default = true,
+                        .memory => {
+                            have_memory = true;
+                            memory_records = records;
+                        },
+                        .pressure => have_pressure = true,
+                    },
                 }
-                if (!count.complete()) {
-                    w.say("   {t} is not the whole pass: NO VERDICT is read from it", .{step});
-                    return ended(&w, opts.out, .incomplete);
-                }
-                if (memory) {
-                    var collected: u32 = 0;
-                    for (records) |r| if (r.memory) |m| if (m.footprint_collected != null) {
-                        collected += 1;
-                    };
-                    w.say("   records with a collected figure: {d}", .{collected});
-                    have_memory = true;
-                } else have_default = true;
             },
             .C => {
                 if (alone) {
                     w.say("== C: ALONE - one console, no pair: no verdict (the journals are in {s})", .{opts.out});
                     continue;
                 }
-                if (!have_default) {
-                    w.say("== C: no complete default pass in this window: no verdict", .{});
-                    return ended(&w, opts.out, .incomplete);
+                // The pressure pass on demand ([ruling mempress1-3]): rule (b)
+                // is only a clearing rule, so it runs only for the pages whose
+                // memory figures are over the bar and not cleared by (a).
+                if (have_memory and !have_pressure and !forced_pressure) {
+                    const plan = try onDemandPressure(arena, memory_records, cost.default_bar);
+                    if (plan.pages.len == 0) {
+                        w.say("== P: not needed - no memory figure is over the bar and left uncleared by rule (a)", .{});
+                    } else {
+                        const only = try onlyOf(arena, plan.pages);
+                        w.say("== P on demand {s}: {d} page(s), {s} - the memory pass's figures over the bar that rule (a) does not clear:", .{ w.when(false), plan.pages.len, only });
+                        for (plan.triggers) |t| w.say("   {s} {t} {d:.3} ({s})", .{ t.workload, t.measure, t.ratio, t.page });
+                        const p_workloads = try selectedWorkloads(arena, s, only);
+                        switch (try w.runPass(.pressure, .P, only, p_workloads, pin_args.items, sides.items)) {
+                            .end => |code| return ended(&w, opts.out, code),
+                            .ok => have_pressure = true,
+                        }
+                    }
                 }
-                w.say("==== THE VERDICT {s}: perf_bench cost, the tip (crane) against the base (crane_base){s}", .{ w.when(false), if (have_memory) "" else " - NO MEMORY PASS: memory not judged" });
-                var args: std.ArrayList([]const u8) = .empty;
-                try args.appendSlice(arena, &.{ "cost", try std.fmt.allocPrint(arena, "--default={s}/default", .{opts.out}) });
-                if (have_memory) try args.append(arena, try std.fmt.allocPrint(arena, "--memory={s}/memory", .{opts.out}));
-                const rc = try w.child(args.items, try std.fs.path.join(arena, &.{ opts.out, "cost-tip-vs-base.txt" }), null, true);
+                const args = (try costArgs(arena, opts.out, have_default, have_memory, have_pressure)) orelse {
+                    w.say("== C: no complete pass in this window: no verdict", .{});
+                    return ended(&w, opts.out, .incomplete);
+                };
+                w.say("==== THE VERDICT {s}: perf_bench cost, the tip (crane) against the base (crane_base){s}{s}", .{
+                    w.when(false),
+                    if (!have_default) " - NO DEFAULT PASS: memory only, time and instructions not judged" else if (have_memory) "" else " - NO MEMORY PASS: memory not judged",
+                    if (have_pressure) "; rule (b) reads the pressure pass" else "",
+                });
+                const rc = try w.child(args, try std.fs.path.join(arena, &.{ opts.out, "cost-tip-vs-base.txt" }), null, true);
                 w.say("==== cost exit status {d} (1 = a row is over the bar and not cleared; the VERDICT line above is the pair's)", .{rc});
                 switch (rc) {
                     0 => {},
@@ -698,30 +778,44 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
 
 /// The on-demand pressure pass ([ruling mempress1-3]): the pages whose
 /// memory-pass figures are over the bar and not cleared by rule (a), and
-/// those figures. TODO(mempress1): stub - never asks for one.
+/// those figures. Rule (b) is only a clearing rule, so a window whose
+/// memory figures are all within the bar or cleared by (a) runs no pressure
+/// pass, and one that needs it runs it for just those pages.
 pub fn onDemandPressure(arena: Allocator, memory_records: []const journal.Record, bar: f64) !struct { pages: []const []const u8, triggers: []const cost.Trigger } {
-    _ = .{ arena, memory_records, bar };
-    return .{ .pages = &.{}, .triggers = &.{} };
+    const pass = cost.passOf(arena, memory_records) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        // No pair to judge (the window says why elsewhere).
+        else => return .{ .pages = &.{}, .triggers = &.{} },
+    };
+    const triggers = try cost.pressureTriggers(arena, &pass, bar);
+    return .{ .pages = try cost.triggerPages(arena, triggers), .triggers = triggers };
 }
 
 /// The verdict's command, `perf_bench cost` over the window's whole passes:
-/// the default pass with the memory pass, either alone, or null when the
-/// window has none. TODO(mempress1): stub - the memory pass alone is refused.
+/// the default pass with the memory pass, either alone, and the pressure
+/// pass beside them where it ran; null when the window has neither D nor M.
+/// The memory pass alone (--steps=M,C: a base-vs-base memory pass, the
+/// 15-launch re-measure of one page) gets the memory verdict, time and
+/// instructions not judged (main, 2026-11-30: a whole memory pass with no
+/// default pass still gives the memory verdict).
 pub fn costArgs(arena: Allocator, out: []const u8, have_default: bool, have_memory: bool, have_pressure: bool) Allocator.Error!?[]const []const u8 {
-    _ = have_pressure;
-    if (!have_default) return null;
+    if (!have_default and !have_memory) return null;
     var args: std.ArrayList([]const u8) = .empty;
     try args.append(arena, "cost");
-    try args.append(arena, try std.fmt.allocPrint(arena, "--default={s}/default", .{out}));
+    if (have_default) try args.append(arena, try std.fmt.allocPrint(arena, "--default={s}/default", .{out}));
     if (have_memory) try args.append(arena, try std.fmt.allocPrint(arena, "--memory={s}/memory", .{out}));
+    if (have_pressure) try args.append(arena, try std.fmt.allocPrint(arena, "--pressure={s}/pressure", .{out}));
     return args.items;
 }
 
 /// The pressure pass's --only for `pages`: comma-separated (runner.pageSelected).
-/// TODO(mempress1): stub.
 pub fn onlyOf(arena: Allocator, pages: []const []const u8) Allocator.Error![]const u8 {
-    _ = .{ arena, pages };
-    return "";
+    var out: std.ArrayList(u8) = .empty;
+    for (pages, 0..) |p, i| {
+        if (i > 0) try out.append(arena, ',');
+        try out.appendSlice(arena, p);
+    }
+    return out.items;
 }
 
 // ---------------------------------------------------------------------------

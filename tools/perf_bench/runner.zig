@@ -11,14 +11,19 @@
 //! between launches; the window watcher creates it on a CLOSING NOTICE.
 //!
 //! A collected pass (`--collected`, the memory pass of a lane's cost pair)
-//! runs Crane's consoles in their remote-debugging mode, and answers each
-//! workload's `pressure` mark only after it has sent the console the
-//! critical memory-pressure notice over CDP (`PressureLink`; [ruling
-//! perf-2], the user, 2026-11-30): the page's collected reading follows a
-//! forced collection AND the notice, as Chromium's memory_extras benchmark
-//! reads after ForceGarbageCollection and SimulateMemoryPressureNotification
-//! ('critical'). Each collected figure's record says whether the notice was
-//! answered before it (`annotatePressure`).
+//! is what it always was: the consoles as published, and after each timed
+//! workload's settled mark a forced collection and its `collected` mark.
+//! The pressure pass (`--pressure`, a collected pass of its own: [ruling
+//! perf-2] and [ruling mempress1-3], 2026-11-30) runs Crane's consoles in
+//! their remote-debugging mode and answers each workload's `pressure` mark
+//! only after it has sent the console the critical memory-pressure notice
+//! over CDP (`PressureLink`), as Chromium's memory_extras benchmark reads
+//! after ForceGarbageCollection and SimulateMemoryPressureNotification
+//! ('critical'). Only its collected figure is read (`perf_bench cost
+//! --pressure`): a notice relieves the heap the next workload starts from,
+//! so no steady or peak figure is ever read in a launch that got one. Each
+//! of its collected figures' records says whether the notice was answered
+//! before it (`annotatePressure`).
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -70,7 +75,7 @@ pub const Config = struct {
     /// The pressure pass (`--pressure`, [ruling mempress1-3]): a collected
     /// pass whose Crane consoles run in their remote-debugging mode and get
     /// the critical memory-pressure notice at each `pressure` mark; its only
-    /// figure is the collected one. TODO(mempress1): stub.
+    /// figure is the collected one (`collected` is set with it).
     pressure: bool = false,
     /// `--max-timeouts`: the run stops when this many launches of one
     /// engine IN A ROW ended without the page finishing - the time ran out,
@@ -620,11 +625,11 @@ pub const Runner = struct {
         var series: std.ArrayList(u64) = .empty;
         var ending: collector_mod.Ending = .done;
         var drivers: [max_instances]?Driver = @splat(null);
-        // A collected pass's Crane console runs in its remote-debugging mode
+        // The pressure pass's Crane console runs in its remote-debugging mode
         // and gets the critical notice over CDP at each `pressure` mark
-        // ([ruling perf-2]); one console a launch (an instances row has no
-        // collected reading).
-        const remote_debugging = self.config.collected and pin.name.isCrane();
+        // ([ruling mempress1-3]); one console a launch (an instances row has
+        // no collected reading).
+        const remote_debugging = remoteDebugging(self.config, pin);
         var pressure_link: PressureLink = .{ .io = self.io, .gpa = self.gpa, .port = 0 };
 
         // The launch is live from here: marks and samples reach the collector.
@@ -803,7 +808,7 @@ pub const Runner = struct {
             self.live.mutex.unlock(self.io);
             return err;
         };
-        if (self.config.collected) annotatePressure(collector.arena, collector.records.items, &self.live.notices) catch |err| {
+        if (self.config.pressure) annotatePressure(collector.arena, collector.records.items, &self.live.notices) catch |err| {
             self.live.mutex.unlock(self.io);
             return err;
         };
@@ -848,6 +853,7 @@ pub const Runner = struct {
 
     fn pageUrl(self: *const Runner, arena: Allocator, page: suite_mod.Page, token: []const u8) ![]const u8 {
         const url = try pageUrlFor(arena, self.server.port(), page, token, self.config.iterations, self.config.warmup, self.config.settle_ms);
+        if (self.config.pressure) return pressureUrl(arena, page, url);
         return if (self.config.collected) collectedUrl(arena, page, url) else url;
     }
 
@@ -864,11 +870,17 @@ pub const Runner = struct {
 };
 
 /// Whether `--only=<text>` runs `page`: its name or one of its workloads'
-/// contains the text. A selected page runs all its workloads.
+/// contains the text - or one of the texts, comma-separated (the on-demand
+/// pressure pass's pages, window.zig `onlyOf`). A selected page runs all
+/// its workloads.
 pub fn pageSelected(page: suite_mod.Page, only: ?[]const u8) bool {
     const text = only orelse return true;
-    if (std.mem.indexOf(u8, page.page, text) != null) return true;
-    for (page.workloads) |w| if (std.mem.indexOf(u8, w, text) != null) return true;
+    if (text.len == 0) return true;
+    var it = std.mem.tokenizeScalar(u8, text, ',');
+    while (it.next()) |t| {
+        if (std.mem.indexOf(u8, page.page, t) != null) return true;
+        for (page.workloads) |w| if (std.mem.indexOf(u8, w, t) != null) return true;
+    }
     return false;
 }
 
@@ -888,15 +900,17 @@ pub fn pageUrlFor(arena: Allocator, port: u16, page: suite_mod.Page, token: []co
 
 /// A timed page's URL in the pressure pass (`Config.pressure`): its collected
 /// URL with `pressure=1`, which tells the harness to post the `pressure` mark
-/// after each collection. TODO(mempress1): stub.
+/// after each collection. Every other kind of page keeps its URL.
 pub fn pressureUrl(arena: Allocator, page: suite_mod.Page, url: []const u8) ![]const u8 {
-    return collectedUrl(arena, page, url);
+    if (page.kind != .timed) return url;
+    return std.fmt.allocPrint(arena, "{s}&collect=1&pressure=1", .{url});
 }
 
 /// Whether a launch of `pin` in a run of `config` is Crane in its
-/// remote-debugging mode. TODO(mempress1): stub (the collected pass).
+/// remote-debugging mode: the pressure pass's consoles, and nothing else -
+/// the memory pass launches them as published ([ruling mempress1-3]).
 pub fn remoteDebugging(config: Config, pin: engines.Pin) bool {
-    return config.collected and pin.name.isCrane();
+    return config.pressure and pin.name.isCrane();
 }
 
 /// A timed page's URL in a collected pass (`Config.collected`): the page's
