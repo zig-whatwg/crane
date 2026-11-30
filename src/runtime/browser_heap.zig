@@ -823,6 +823,27 @@ pub const BrowserHeap = extern struct {
         _ = @atomicRmw(usize, &heap.committed_bytes, .Sub, length, .monotonic);
     }
 
+    /// Make a committed part inaccessible and keep its memory
+    /// (platform.protectPages, `.none`): a freed huge bytes block until its
+    /// discard (lane hardfix3 D2) - a read through a pointer kept past the
+    /// free faults, and taking the part again costs one call, no fresh
+    /// pages. `committed_bytes` keeps counting it; `unprotect` then `retire`
+    /// gives it back (darwin discards only accessible pages: oss R3). Not
+    /// across a super page.
+    pub fn protectNone(heap: *BrowserHeap, window_offset: usize, length: usize) PageError!void {
+        if (window_offset / super_page_bytes != (window_offset + length - 1) / super_page_bytes)
+            @panic("BrowserHeap.protectNone: the range crosses a super page");
+        try heap.platform.protect(heap.reserved, heap.rangeOffset(window_offset, length), length, .none);
+    }
+
+    /// Make a part `protectNone` closed readable and writable again, its
+    /// pages and their bytes as they were. Not across a super page.
+    pub fn unprotect(heap: *BrowserHeap, window_offset: usize, length: usize) PageError!void {
+        if (window_offset / super_page_bytes != (window_offset + length - 1) / super_page_bytes)
+            @panic("BrowserHeap.unprotect: the range crosses a super page");
+        try heap.platform.protect(heap.reserved, heap.rangeOffset(window_offset, length), length, .read_write);
+    }
+
     /// The address of a window offset (no check: the layout's constants).
     pub fn at(heap: *const BrowserHeap, window_offset: u64) usize {
         return heap.window_base + @as(usize, @intCast(window_offset));

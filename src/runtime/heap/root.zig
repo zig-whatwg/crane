@@ -695,11 +695,15 @@ const Partition = struct {
     /// the order they emptied - a pool chunk run of `empty_ring_len` span
     /// indices, `no_chunk` until the partition first empties a span; the
     /// next place to write is the oldest entry. The `bytes` partition's free
-    /// committed runs (`bytes_free_committed_bytes`) count against the same
-    /// budget (`Engine.emptyBudget`).
+    /// committed runs (`bytes_free_committed_bytes`) and freed huge regions
+    /// waiting for their discard (`huge_pending_bytes`, D2) count against
+    /// the same budget (`Engine.emptyBudget`).
     empty_dirty: usize = 0,
     empty_ring: u32 = no_chunk,
     empty_ring_next: u16 = 0,
+    /// Bytes of freed huge regions made inaccessible at their free and
+    /// discarded at idle or past the budget (lane hardfix3 D2).
+    huge_pending_bytes: usize = 0,
     /// `bytes` coalescing large-run pool (M8-3): sorted by `first`, stored
     /// lazily in `Engine`'s shared metadata pool.
     bytes_runs_chunk: u32 = no_chunk,
@@ -715,10 +719,15 @@ const HugeRegion = extern struct {
     /// Its first data span.
     first: u32,
     data_spans: u32,
-    /// The spans committed now: its block's, or 0 when it is free.
+    /// The spans committed now: its block's, or 0 when it is free and
+    /// discarded.
     committed: u32,
     used: bool,
-    _pad: [3]u8 = .{ 0, 0, 0 },
+    /// Free, inaccessible, its `committed` spans' pages kept until an idle
+    /// turn or the empty-span budget discards them (lane hardfix3 D2; the
+    /// bytes partition in production only).
+    pending: bool = false,
+    _pad: [2]u8 = .{ 0, 0 },
 };
 /// The huge regions a partition keeps at most.
 const huge_regions_max: usize = 4096;
@@ -2724,14 +2733,14 @@ pub const Engine = struct {
         p.bytes_free_committed_bytes += run_bytes;
         p.stats.spans_empty += run;
         self.insertBytesFreeRun(p, first, run, true, now_ms);
-        self.boundFreeRuns(p);
+        self.boundEmpty(p);
     }
 
-    /// The bytes partition's free committed runs wait in the empty-span
-    /// cache's budget (D1): past it, what waits goes back the oldest first.
-    /// The bug-finding run keeps none (detection: a freed run is released at
-    /// once).
-    fn boundFreeRuns(self: *Engine, p: *Partition) void {
+    /// The bytes partition's free committed runs (and freed huge regions,
+    /// D2) wait in the empty-span cache's budget (D1): past it, what waits
+    /// goes back the oldest first. The bug-finding run keeps no run
+    /// (detection: a freed run is released at once).
+    fn boundEmpty(self: *Engine, p: *Partition) void {
         if (self.config.retire_freed_spans) {
             if (p.bytes_free_committed_bytes > 0) self.evictBytesFreeRuns(p, 0);
             return;
@@ -2763,7 +2772,7 @@ pub const Engine = struct {
             p.bytes_free_committed_bytes += drop_bytes;
             p.stats.spans_empty += drop;
             self.insertBytesFreeRun(p, drop_first, drop, true, now_ms);
-            self.boundFreeRuns(p);
+            self.boundEmpty(p);
             return true;
         }
         // Grow in place: check if the immediately trailing run in the same super page is free!
@@ -2830,14 +2839,33 @@ pub const Engine = struct {
         const need = runOf(bytes);
         if (need > std.math.maxInt(u16)) return error.OutOfMemory;
         const regions = try self.hugeRegions(p);
-        // A kept region it fits, lowest first.
-        var best: ?usize = null;
+        // A freed region whose pages wait, of this very span count (D2): one
+        // call opens it again, no fresh pages - a decoder's ring buffer made
+        // and freed per body (Brotli's 2,064 KiB, just past a large run).
+        var same: ?usize = null;
         for (regions[0..p.huge_count], 0..) |r, i| {
+            if (r.used or !r.pending or r.committed != need) continue;
+            if (same == null or r.first < regions[same.?].first) same = i;
+        }
+        if (same) |i| {
+            const r = &regions[i];
+            try self.hugeRange(@as(usize, r.first) * span_bytes, need * span_bytes, .unprotect);
+            r.pending = false;
+            r.used = true;
+            p.huge_pending_bytes -= need * span_bytes;
+            p.stats.committed_span_bytes -= need * span_bytes;
+        }
+        // Else a kept region it fits, lowest first.
+        var best: ?usize = null;
+        if (same == null) for (regions[0..p.huge_count], 0..) |r, i| {
             if (r.used or r.data_spans < need) continue;
             if (best == null or r.first < regions[best.?].first) best = i;
-        }
-        const index: usize = if (best) |i| index: {
+        };
+        const index: usize = if (same) |i| regions[i].first else if (best) |i| index: {
             const r = &regions[i];
+            // A region whose pages wait for their discard, of another span
+            // count: discarded first, then taken as a retired one.
+            if (r.pending) self.discardHugeRegion(p, r);
             // Its freed region was retired (inaccessible): bring the block's
             // spans back, a super page at a time.
             try self.hugeRange(@as(usize, r.first) * span_bytes, need * span_bytes, .recommit);
@@ -2893,20 +2921,87 @@ pub const Engine = struct {
         } else return self.violation(.invalid_free, address);
         self.noteFree(p.id, address);
         const committed: usize = r.committed;
-        // Released and made inaccessible: a read through a pointer kept past
-        // the free faults, where a decommitted page would read zero.
-        self.hugeRange(index * span_bytes, committed * span_bytes, .retire) catch {};
         e.state = .decommitted;
         r.used = false;
-        r.committed = 0;
         p.stats.huge_blocks -= 1;
         p.stats.huge_bytes -= committed * span_bytes;
+        // Made inaccessible at once: a read through a pointer kept past the
+        // free faults, where a decommitted page would read zero. A bytes
+        // block in production keeps its pages until an idle turn or the
+        // empty-span budget discards them (D2): taken again before then -
+        // the next body's decoder buffer - it costs one call and no fresh
+        // pages. Its bytes are the page's own (pointer-free, never zeroed in
+        // production: design 3.4). Everything else is discarded at once.
+        if (p.id == .bytes and self.config.fill == .zero and !self.config.retire_freed_spans) {
+            if (self.hugeRange(index * span_bytes, committed * span_bytes, .protect_none)) |_| {
+                r.pending = true;
+                e.empty_since = self.now_ms.load(.monotonic);
+                p.huge_pending_bytes += committed * span_bytes;
+                self.boundEmpty(p);
+                return;
+            } else |_| {}
+        }
+        self.hugeRange(index * span_bytes, committed * span_bytes, .retire) catch {};
+        r.committed = 0;
         p.stats.committed_span_bytes -= committed * span_bytes;
+    }
+
+    /// Discard a freed huge region whose pages waited (D2): opened, given
+    /// back and closed again - darwin discards only accessible pages (oss
+    /// R3, BrowserHeap.retire) - and counted as retired.
+    fn discardHugeRegion(self: *Engine, p: *Partition, r: *HugeRegion) void {
+        std.debug.assert(r.pending and !r.used);
+        const length = @as(usize, r.committed) * span_bytes;
+        const offset = @as(usize, r.first) * span_bytes;
+        self.hugeRange(offset, length, .unprotect) catch {};
+        self.hugeRange(offset, length, .retire) catch {};
+        r.pending = false;
+        r.committed = 0;
+        p.huge_pending_bytes -= length;
+        p.stats.committed_span_bytes -= length;
+    }
+
+    /// Discard waiting huge regions, the oldest freed first, until what
+    /// waits in `p` is at most `target`.
+    fn discardPendingHuge(self: *Engine, p: *Partition, target: usize) void {
+        const regions = self.hugeRegions(p) catch return;
+        while (emptyWaiting(p) > target and p.huge_pending_bytes > 0) {
+            var oldest: ?*HugeRegion = null;
+            var oldest_since: u32 = 0;
+            const now = self.now_ms.load(.monotonic);
+            for (regions[0..p.huge_count]) |*r| {
+                if (!r.pending) continue;
+                const age = now -% self.entry(r.first).empty_since;
+                if (oldest == null or age > oldest_since) {
+                    oldest = r;
+                    oldest_since = age;
+                }
+            }
+            self.discardHugeRegion(p, oldest orelse return);
+        }
+    }
+
+    /// An idle turn's part (D2): waiting huge regions freed at least
+    /// `min_age_ms` before `now_ms` are discarded; the others say when.
+    fn discardPendingHugeAged(self: *Engine, p: *Partition, now_ms: u32, min_age_ms: u32, result: *DecommitResult) void {
+        if (p.huge_pending_bytes == 0) return;
+        const regions = self.hugeRegions(p) catch return;
+        for (regions[0..p.huge_count]) |*r| {
+            if (!r.pending) continue;
+            const since = self.entry(r.first).empty_since;
+            if (now_ms -% since < min_age_ms) {
+                const due = since +% min_age_ms;
+                result.next_due_ms = if (result.next_due_ms) |d| @min(d, due) else due;
+                continue;
+            }
+            self.discardHugeRegion(p, r);
+            result.decommitted += 1;
+        }
     }
 
     /// Commit, retire or recommit `[offset, offset + length)` of a huge region, a
     /// super page at a time (BrowserHeap: never across a super page).
-    fn hugeRange(self: *Engine, offset: usize, length: usize, comptime op: enum { commit, retire, recommit }) Error!void {
+    fn hugeRange(self: *Engine, offset: usize, length: usize, comptime op: enum { commit, retire, recommit, protect_none, unprotect }) Error!void {
         var at = offset;
         const end = offset + length;
         while (at < end) {
@@ -2915,6 +3010,8 @@ pub const Engine = struct {
                 .commit => self.heap.commit(at, piece) catch return error.OutOfMemory,
                 .retire => self.heap.retire(at, piece) catch return error.OutOfMemory,
                 .recommit => self.heap.recommit(at, piece, true) catch return error.OutOfMemory,
+                .protect_none => self.heap.protectNone(at, piece) catch return error.OutOfMemory,
+                .unprotect => self.heap.unprotect(at, piece) catch return error.OutOfMemory,
             }
             at += piece;
         }
@@ -3237,10 +3334,10 @@ pub const Engine = struct {
         return @max(empty_budget_floor[@backingInt(p.id)], p.stats.committed_span_bytes >> empty_budget_shift);
     }
 
-    /// What waits now: emptied spans and the bytes partition's free
-    /// committed runs.
+    /// What waits now: emptied spans, the bytes partition's free committed
+    /// runs, and its freed huge regions not yet discarded (D2).
     inline fn emptyWaiting(p: *const Partition) usize {
-        return p.empty_dirty + p.bytes_free_committed_bytes;
+        return p.empty_dirty + p.bytes_free_committed_bytes + p.huge_pending_bytes;
     }
 
     /// The ring of `p`'s emptied spans, made at its first use (a run of pool
@@ -3310,7 +3407,7 @@ pub const Engine = struct {
 
     /// Decommit what waits, the oldest first, until it is at most `target`:
     /// the ring's spans from its oldest entry on, then (the bytes partition)
-    /// its free committed runs, oldest first.
+    /// its free committed runs and its freed huge regions, oldest first.
     fn shrinkEmpty(self: *Engine, p: *Partition, target: usize) void {
         if (self.emptyRing(p)) |ring| {
             var at: usize = p.empty_ring_next;
@@ -3325,6 +3422,7 @@ pub const Engine = struct {
             if (emptyWaiting(p) > target and p.bytes_free_committed_bytes > 0) {
                 self.evictBytesFreeRuns(p, p.bytes_free_committed_bytes -| (emptyWaiting(p) - target));
             }
+            if (emptyWaiting(p) > target and p.huge_pending_bytes > 0) self.discardPendingHuge(p, target);
         }
     }
 
@@ -3640,6 +3738,7 @@ pub const Engine = struct {
             self.drainMagazines(&self.bytes);
             self.decommitIn(&self.bytes, now_ms, min_age_ms, budget, &result);
             self.decommitBytesRunsAged(&self.bytes, now_ms, min_age_ms, budget, &result);
+            self.discardPendingHugeAged(&self.bytes, now_ms, min_age_ms, &result);
             self.decommitBitmapPages(&self.bytes);
         }
         return result;
