@@ -163,6 +163,9 @@ const Outstanding = struct {
 /// empty.
 const OutstandingSet = struct {
     buckets: std.AutoHashMapUnmanaged(u32, std.ArrayListUnmanaged(Outstanding)) = .empty,
+    /// Bounds `buckets`' tombstones: a page's rejections come and go for
+    /// the global's life (src/infra/tombstones.zig).
+    guard: @import("infra").tombstones.TombstoneGuard = .{},
     count: usize = 0,
     sweep_at: usize = min_sweep_at,
 
@@ -184,10 +187,14 @@ const OutstandingSet = struct {
             .inspector_id = rejected.inspector_id,
             .world = rejected.world,
         };
+        self.guard.beforeInsert(&self.buckets);
         const entry = self.buckets.getOrPut(alloc, hash) catch return member.release();
         if (!entry.found_existing) entry.value_ptr.* = .empty;
         entry.value_ptr.append(alloc, member) catch {
-            if (entry.value_ptr.items.len == 0) self.buckets.removeByPtr(entry.key_ptr);
+            if (entry.value_ptr.items.len == 0) {
+                self.buckets.removeByPtr(entry.key_ptr);
+                self.guard.noteRemoval(&self.buckets);
+            }
             return member.release();
         };
         self.count += 1;
@@ -209,6 +216,7 @@ const OutstandingSet = struct {
             if (bucket.items.len == 0) {
                 bucket.deinit(alloc);
                 _ = self.buckets.remove(hash);
+                self.guard.noteRemoval(&self.buckets);
             }
             self.count -= 1;
             return taken;
@@ -239,6 +247,7 @@ const OutstandingSet = struct {
             const bucket = self.buckets.getPtr(hash) orelse continue;
             bucket.deinit(alloc);
             _ = self.buckets.remove(hash);
+            self.guard.noteRemoval(&self.buckets);
         }
     }
 
@@ -453,7 +462,7 @@ fn promiseRejectionTracker(host: ?*anyopaque, realm: runtime.Context, promise: e
             // makes the Message strong again (MakePromiseStrong) before it
             // posts RevokeNow; WebKit's task holds a DOMPromise.
             var handled = rejected;
-            if (member.reason) |reason| handled.reason = engine.weakHoldValue(realm, reason) catch null;
+            if (member.reason) |weak_reason| handled.reason = engine.weakHoldValue(realm, weak_reason) catch null;
             handled.inspector_id = member.inspector_id;
             handled.world = member.world;
             queueNotification(global, .rejection_handled, &.{handled});
