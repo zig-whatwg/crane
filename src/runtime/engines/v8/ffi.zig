@@ -3900,8 +3900,8 @@ pub extern fn v8_HandleScope_Dispose(scope: ?*HandleScope) void;
 //
 // Key Requirements:
 // - Proxy internals (target, handler) must NOT leak to JavaScript
-// - Must support custom traps: get, set, deleteProperty, ownKeys, getPrototypeOf
-// - ownKeys must return keys in order: indices (ascending) → "length" → strings (insertion)
+// - An observable array's eight traps (WebIDL 3.10) are made by
+//   v8_ObservableArray_New (lane oarray2, below)
 
 /// Create a new V8 Proxy object
 ///
@@ -4548,3 +4548,57 @@ pub extern fn v8_ReplSession_Delete(session: ?*ReplSession) void;
 /// session of `group`.
 pub extern fn v8_ReplSession_Dispatch(session: *ReplSession, group: c_int, json: [*]const u8, length: usize) void;
 // ---- end lane: console1 ----
+// ---- lane: oarray2 (WebIDL 3.10 observable array exotic objects) ----
+/// WebIDL "create an observable array exotic object" in `context`'s realm: an
+/// Array target, a null-prototype handler with the eight `traps` (in order:
+/// defineProperty, deleteProperty, get, getOwnPropertyDescriptor, has,
+/// ownKeys, preventExtensions, set), each made with `state` as its data.
+/// The Proxy, OWNED (a new Global); null on failure.
+pub extern fn v8_ObservableArray_New(context: *Context, state: ?*anyopaque, traps: *const [8]FunctionCallback) ?*Object;
+/// The state a trap was made with; no handle.
+pub extern fn v8_ObservableArray_State(info: *const FunctionCallbackInfo) ?*anyopaque;
+/// Argument `arg` as a key: 2 "length", 1 an array index (WebIDL 3.9.7; in
+/// `index`), 0 anything else. No handle.
+pub extern fn v8_ObservableArray_Key(info: *const FunctionCallbackInfo, arg: c_int, index: *u32) c_int;
+/// A trap's fall-through to its target's internal method - [[Get]](P,
+/// Receiver), [[Set]](P, V, Receiver), [[HasProperty]](P), [[Delete]](P),
+/// [[GetOwnProperty]](P) - answered into the return slot (nothing set on a
+/// throw). `forward_receiver`: the trap's Receiver, else the target.
+pub extern fn v8_ObservableArray_TargetGet(info: *const FunctionCallbackInfo, forward_receiver: bool) void;
+pub extern fn v8_ObservableArray_TargetSet(info: *const FunctionCallbackInfo, forward_receiver: bool) void;
+pub extern fn v8_ObservableArray_TargetHas(info: *const FunctionCallbackInfo) void;
+pub extern fn v8_ObservableArray_TargetDelete(info: *const FunctionCallbackInfo) void;
+pub extern fn v8_ObservableArray_TargetGetOwnPropertyDescriptor(info: *const FunctionCallbackInfo) void;
+/// The getOwnPropertyDescriptor trap's descriptors for "length" (`length`)
+/// and for the value at `index` of `list` (the backing list's Array).
+pub extern fn v8_ObservableArray_ReturnLengthDescriptor(info: *const FunctionCallbackInfo, length: u32) void;
+pub extern fn v8_ObservableArray_ReturnElementDescriptor(info: *const FunctionCallbackInfo, list: *Array, index: u32) void;
+/// The ownKeys trap's list for a backing list of `length` values.
+pub extern fn v8_ObservableArray_ReturnOwnKeys(info: *const FunctionCallbackInfo, length: u32) void;
+/// "Set the length" steps 1-3 for `value` (or argument `arg` when `value` is
+/// null): the length in `out`; false with an exception pending.
+pub extern fn v8_ObservableArray_ToLength(info: *const FunctionCallbackInfo, arg: c_int, value: ?*Value, out: *u32) bool;
+/// The attribute setter's store: `list` becomes exactly the `count`
+/// `values` (BORROWED), in one engine call. False if it could not be written.
+pub extern fn v8_ObservableArray_AssignList(list: *Array, values: [*]const *Value, count: u32) bool;
+/// What the defineProperty trap's step 2 converted, for a "length" or index
+/// key. `value` is a new Global the caller owns (null: no [[Value]]). The
+/// C++ struct of the same name has this layout (a test pins its size).
+pub const ObservableArrayDescriptor = extern struct {
+    value: ?*Value = null,
+    is_accessor: bool = false,
+    has_value: bool = false,
+    has_writable: bool = false,
+    writable: bool = false,
+    has_enumerable: bool = false,
+    enumerable: bool = false,
+    has_configurable: bool = false,
+    configurable: bool = false,
+};
+pub extern fn v8_ObservableArrayDescriptor_Size() usize;
+/// The defineProperty trap's step 2 (ToPropertyDescriptor; `own_fields`
+/// reads the descriptor object's own fields), then step 5 for `key_kind` 0.
+/// 0: an exception is pending; 1: `out` holds the descriptor; 2: the result
+/// is set.
+pub extern fn v8_ObservableArray_DefineProperty(info: *const FunctionCallbackInfo, key_kind: c_int, own_fields: bool, out: *ObservableArrayDescriptor) c_int;
+// ---- end lane: oarray2 ----

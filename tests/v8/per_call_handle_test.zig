@@ -294,10 +294,18 @@ test "an observable array's traps release what they are given and make" {
     try page.expectNoHandleLeftBy(sheets ++ ".foo");
     try page.expectNoHandleLeftBy("delete " ++ sheets ++ ".foo");
     try page.expectNoHandleLeftBy("Object.getPrototypeOf(" ++ sheets ++ ")");
-    // These two throw today (the traps break the Proxy invariants for
-    // `length`, a gap of its own); the handles must go either way.
-    try page.expectNoHandleLeftBy("try { Object.keys(" ++ sheets ++ "); } catch (err) {}");
-    try page.expectNoHandleLeftBy("try { Object.getOwnPropertyDescriptor(" ++ sheets ++ ", 'length'); } catch (err) {}");
+    try page.expectNoHandleLeftBy("Object.keys(" ++ sheets ++ ")");
+    try page.expectNoHandleLeftBy("Object.getOwnPropertyDescriptor(" ++ sheets ++ ", 'length')");
+    // WebIDL 3.10's other traps (lane oarray2): has, defineProperty,
+    // preventExtensions, ownKeys, and set the length's conversions.
+    try page.expectNoHandleLeftBy("0 in " ++ sheets);
+    try page.expectNoHandleLeftBy("'push' in " ++ sheets);
+    try page.expectNoHandleLeftBy("Reflect.defineProperty(" ++ sheets ++ ", 'bar', { value: 1, configurable: true })");
+    try page.expectNoHandleLeftBy("Reflect.defineProperty(" ++ sheets ++ ", 'length', { value: 0 })");
+    try page.expectNoHandleLeftBy("Reflect.preventExtensions(" ++ sheets ++ ")");
+    try page.expectNoHandleLeftBy("Reflect.ownKeys(" ++ sheets ++ ")");
+    try page.expectNoHandleLeftBy(sheets ++ ".length = '0'");
+    try page.expectNoHandleLeftBy("try { " ++ sheets ++ ".length = 1.5; } catch (err) {}");
 }
 
 test "an operation returning a union releases the string its member made" {
