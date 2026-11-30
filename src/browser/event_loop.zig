@@ -13,7 +13,8 @@
 //! checkpoint; the engine's own tasks; the network; then a wait for the next
 //! timer, the deadline, or I/O; timer callbacks; a last checkpoint. A turn
 //! that finds no task queued starts an idle period for the windows that asked
-//! for one (HTML 8.1.7.3 step 5; requestIdleCallback).
+//! for one (HTML 8.1.7.3 step 5; requestIdleCallback) - unless a frame is
+//! coming, which runs first (`idleRequestsAllowed`, Blink's model).
 //! A loop that has had nothing to run for memory_release.idle_delay_ns asks
 //! the platform, once per idle stretch, to return the allocator's free
 //! memory to the OS (the turn's last step; memory_release.zig holds the rule
@@ -149,6 +150,17 @@ pub const EventLoop = struct {
     /// No idle period starts before this time: the loop has just run work a
     /// frame long or longer (`noteWork`).
     idle_blocked_until_ns: i64 = 0,
+
+    /// The end of the short idle period after the last rendering update
+    /// (`frameEnded`): the refresh moment after the one it ran for. While a
+    /// frame is coming, idle periods start only before this
+    /// (`idleRequestsAllowed`). 0 before the first frame.
+    short_idle_until_ns: i64 = 0,
+
+    /// How many of `idle_requests`, from the first, asked before the last
+    /// frame ended: the ones its short idle period is for (Blink's fence,
+    /// `idleRequestsAllowed`).
+    idle_requests_before_frame: usize = 0,
 
     /// The agent's deferred teardown queue (the host's AgentHost owns it;
     /// engine.AgentOptions.deferred_teardown): the nodes whose wrappers the
@@ -1414,6 +1426,23 @@ pub const EventLoop = struct {
         self.waiting_for_input_response = false;
         // Gecko's WillRunVsync: the input run ahead of it ends.
         self.input_before_render = 0;
+        // Blink's DidCommitFrameToCompositor: the short idle period, until
+        // the next frame is expected, for the windows that asked before now
+        // (`idleRequestsAllowed`).
+        self.short_idle_until_ns = self.nextFrameAfterLastRendering();
+        self.idle_requests_before_frame = self.idle_requests.items.len;
+    }
+
+    /// The refresh moment after the one the latest rendering update ran for
+    /// (Blink's estimated_next_frame_begin, frame_time + interval): the end
+    /// of the short idle period after it. Every tab's clock is on the one
+    /// grid; the clock that rendered last gives the latest.
+    fn nextFrameAfterLastRendering(self: *const Self) i64 {
+        var until: i64 = 0;
+        for (self.frame_clocks.items) |frames| {
+            until = @max(until, frames.nextRefreshAtOrAfter(frames.last_render_opportunity_ns + 1));
+        }
+        return until;
     }
 
     /// How long without a frame starves rendering: Chromium's
@@ -1560,8 +1589,11 @@ pub const EventLoop = struct {
     fn startIdlePeriod(self: *Self, now: i64) bool {
         if (!self.idleRequestsRunnable()) return false;
         // A runnable task: not idle. Tasks waiting for their documents are
-        // not runnable ("has no runnable task").
-        if (self.runnableQueued()) return false;
+        // not runnable ("has no runnable task"). A task in the loop's sink
+        // is runnable too: a port's message (a task on its port message
+        // queue, HTML 9.4.4) or another thread's waits there for step 3b or
+        // the next turn, and a chain of them never leaves the queue empty.
+        if (self.runnableQueued() or self.sink.hasPosted()) return false;
         if (!self.idlePeriodMayStart(now)) return false;
         // Step 5.2's computeDeadline, before anything starts: a period that
         // could not last min_idle_period_ns is delayed ("start an idle
@@ -1577,16 +1609,21 @@ pub const EventLoop = struct {
         self.idle_period_end_ns = end;
         const period: idle_periods.Period = .{ .id = self.idle_period_id, .end_ns = end };
 
-        // Step 5.3: the windows that asked before now. One that asks while
-        // its steps run waits for the next idle period.
+        // Step 5.3: the windows that asked before now - and, in the short
+        // idle period after a frame, before that frame ended
+        // (`idleRequestsAllowed`). One that asks while its steps run waits
+        // for the next idle period.
+        const allowed = self.idleRequestsAllowed(now);
         var requests = self.idle_requests;
         self.idle_requests = .empty;
+        self.idle_requests_before_frame = 0;
         defer requests.deinit(self.allocator);
-        for (requests.items) |request| {
+        for (requests.items, 0..) |request, index| {
             // A cached page's window keeps asking: its idle callbacks run in
             // an idle period after its restore, not into a page that cannot
             // run script (its "invoke idle callbacks" task names no document).
-            if (self.idleRequestSuspended(request)) {
+            // A window that asked after the frame waits for the next period.
+            if (index >= allowed or self.idleRequestSuspended(request)) {
                 self.idle_requests.append(self.allocator, request) catch {};
                 continue;
             }
@@ -1629,10 +1666,57 @@ pub const EventLoop = struct {
     /// any given Window"), and the loop has not just run long work.
     fn idlePeriodMayStart(self: *Self, now: i64) bool {
         if (now < self.idle_blocked_until_ns) return false;
+        if (!self.idleRequestsMayStart(now)) return false;
         if (now >= self.idle_period_end_ns) return true;
         // Still current: a timer due sooner ends it sooner.
         if (self.nextTimerDueNs(now)) |due| self.idle_period_end_ns = @min(self.idle_period_end_ns, due);
         return now >= self.idle_period_end_ns;
+    }
+
+    /// requestIdleCallback "start an idle period" step 1 ("Optionally, if
+    /// the user agent determines the idle period should be delayed, return
+    /// from this algorithm"), decided for the loop: how many of
+    /// `idle_requests`, from the first, may start an idle period at `now`.
+    /// Crane follows Blink, whose idle periods follow the frames (chromium/src
+    /// d5f4b92e2a5f, third_party/blink/renderer/platform/scheduler/
+    /// main_thread/main_thread_scheduler_impl.cc and common/idle_helper.cc):
+    /// - a frame's start ends any idle period (WillBeginFrame ->
+    ///   EndIdlePeriod), so while a frame is coming none starts: 0;
+    /// - a committed frame starts a short one, until the next frame is
+    ///   expected (DidCommitFrameToCompositor -> StartShortIdlePeriod(now,
+    ///   estimated_next_frame_begin)), behind a fence: only the idle tasks
+    ///   posted before it run in it (IdleHelper::StartIdlePeriod,
+    ///   InsertFence(kNow)) - here, the windows that asked before the last
+    ///   frame ended (`idle_requests_before_frame`);
+    /// - a long one starts when no frame is expected
+    ///   (BeginFrameNotExpectedSoon -> EnableLongIdlePeriod): all of them.
+    /// So an idle callback asked for while a frame is coming runs after it.
+    /// Chrome and Firefox differ here, and Safari ships no
+    /// requestIdleCallback: in a new iframe's load handler, headless Chrome
+    /// 157 ran the frame first 12 of 12 times and Firefox 161 the idle
+    /// callback 11 of 12 (lane idleattr1's probe, 2026-11-29). The user's
+    /// ruling [ruling idleattr1-1] takes Chrome's order: Long Animation
+    /// Frames, which only Chrome ships, ends the idle callback's long frame
+    /// with its task only when no frame is coming, so its entry is the
+    /// iframe's (loaf-script-window-attribution.html, the ancestor and
+    /// sibling subtests; Blink's animation_frame_timing_monitor.cc
+    /// OnMainThreadTaskCompleted, RequestedMainFramePending).
+    fn idleRequestsAllowed(self: *const Self, now: i64) usize {
+        const all = self.idle_requests.items.len;
+        if (!self.frameArmed()) return all;
+        if (now < self.short_idle_until_ns) return @min(self.idle_requests_before_frame, all);
+        return 0;
+    }
+
+    /// Whether a window allowed to start an idle period now
+    /// (`idleRequestsAllowed`) is one that may get one (not a page the
+    /// back/forward cache keeps).
+    fn idleRequestsMayStart(self: *const Self, now: i64) bool {
+        const allowed = self.idleRequestsAllowed(now);
+        for (self.idle_requests.items[0..allowed]) |request| {
+            if (!self.idleRequestSuspended(request)) return true;
+        }
+        return false;
     }
 
     /// How long until a waiting window's idle period can start (ms), when
@@ -1642,6 +1726,8 @@ pub const EventLoop = struct {
     /// turn's wait already ends at - no wake-up of its own.
     fn idleWaitMs(self: *Self, now: i64) ?u64 {
         if (!self.idleRequestsRunnable()) return null;
+        // Waiting for a frame: its timer ends the turn's wait.
+        if (!self.idleRequestsMayStart(now)) return null;
         const at = @max(self.idle_blocked_until_ns, self.idle_period_end_ns);
         if (at <= now) {
             if (self.nextTimerDueNs(now)) |due| if (due - now < min_idle_period_ns) return null;
@@ -1706,7 +1792,7 @@ pub const EventLoop = struct {
         if (self.timer_manager) |mgr| {
             if (mgr.nextDeadlineNs()) |deadline| wake = @intCast(deadline);
         }
-        if (self.idleRequestsRunnable()) {
+        if (self.idleRequestsRunnable() and self.idleRequestsMayStart(now)) {
             const at = @max(self.idle_blocked_until_ns, self.idle_period_end_ns);
             if (at > now) wake = if (wake) |w| @min(w, at) else at;
         }
