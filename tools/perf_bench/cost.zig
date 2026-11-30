@@ -573,6 +573,10 @@ pub const Options = struct {
     /// What the passes are, for the header (a directory each).
     default_name: []const u8 = "",
     memory_name: []const u8 = "",
+    /// A memory pass alone (`perf_bench cost --memory=<dir>` with no
+    /// --default, a window run with --steps=M,C): the memory pass is judged
+    /// by the rule, and time and instructions are not. TODO(mempress1): stub.
+    memory_only: bool = false,
 };
 
 /// What the rule says of one steady or peak figure.
@@ -1835,4 +1839,42 @@ test "rule (b) compares collected figures only between sides read the same way: 
             try testing.expect(summary.failed());
         }
     }
+}
+
+test "a memory pass alone (no default pass in the window): memory judged by the rule, time and instructions not judged" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    // A memory pass's own times are not read (its page runs at another pace):
+    // the tip's are twice the base's here, and nothing is said of them.
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (0..9) |i| {
+        const run: u32 = @intCast(i);
+        const jitter: u64 = @as(u64, i) * 4096;
+        try records.append(a, try testRecord(a, .crane, "tip1", "timers.message-channel", run, 20, 2_000_000, 20 * mib + jitter, 60 * mib, 14 * mib + jitter));
+        try records.append(a, try testRecord(a, .crane_base, "base1", "timers.message-channel", run, 10, 1_000_000, 20 * mib + jitter, 60 * mib, 14 * mib + jitter));
+        // A real 5% on steady, peak and collected alike: over the bar.
+        try records.append(a, try testRecord(a, .crane, "tip1", "timers.promise-chain", run, 10, 1, 21 * mib + jitter, 63 * mib, 15 * mib + jitter));
+        try records.append(a, try testRecord(a, .crane_base, "base1", "timers.promise-chain", run, 10, 1, 20 * mib + jitter, 60 * mib, 14 * mib + jitter));
+    }
+    const memory = try passOf(a, records.items);
+    var out: Io.Writer.Allocating = .init(a);
+    const summary = try write(&out.writer, a, &memory, &memory, .{ .memory_only = true });
+    const text = out.written();
+    try testing.expectEqual(@as(usize, 0), summary.time_over);
+    try testing.expectEqual(@as(usize, 0), summary.instructions_over);
+    try testing.expect(summary.memory_judged);
+    try testing.expectEqual(@as(usize, 2), summary.memory_not_cleared);
+    try testing.expect(summary.failed());
+    try testing.expect(std.mem.indexOf(u8, text, "default pass: none - TIME AND INSTRUCTIONS ARE NOT JUDGED") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "TIME AND INSTRUCTIONS OVER THE BAR (default pass") == null);
+    try testing.expect(std.mem.indexOf(u8, text, "VERDICT: OVER THE BAR on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)") != null);
+    // The same pass within the bar says so, with the same caveat.
+    var within: std.ArrayList(journal.Record) = .empty;
+    for (records.items) |r| if (std.mem.eql(u8, r.workload, "timers.message-channel")) try within.append(a, r);
+    const memory2 = try passOf(a, within.items);
+    var out2: Io.Writer.Allocating = .init(a);
+    const summary2 = try write(&out2.writer, a, &memory2, &memory2, .{ .memory_only = true });
+    try testing.expect(!summary2.failed());
+    try testing.expect(std.mem.indexOf(u8, out2.written(), "VERDICT: within the bar on memory; TIME AND INSTRUCTIONS NOT JUDGED (no default pass)") != null);
 }

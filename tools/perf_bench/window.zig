@@ -691,6 +691,18 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
     return ended(&w, opts.out, .within);
 }
 
+/// The verdict's command, `perf_bench cost` over the window's whole passes:
+/// the default pass with the memory pass, either alone, or null when the
+/// window has none. TODO(mempress1): stub - the memory pass alone is refused.
+pub fn costArgs(arena: Allocator, out: []const u8, have_default: bool, have_memory: bool) Allocator.Error!?[]const []const u8 {
+    if (!have_default) return null;
+    var args: std.ArrayList([]const u8) = .empty;
+    try args.append(arena, "cost");
+    try args.append(arena, try std.fmt.allocPrint(arena, "--default={s}/default", .{out}));
+    if (have_memory) try args.append(arena, try std.fmt.allocPrint(arena, "--memory={s}/memory", .{out}));
+    return args.items;
+}
+
 // ---------------------------------------------------------------------------
 
 const testing = std.testing;
@@ -893,4 +905,25 @@ test "the selected workloads: --only selects whole pages" {
     try testing.expectEqual(@as(usize, 2), only.len);
     try testing.expectEqualStrings("observers.mutation-construct", only[0]);
     try testing.expectEqual(@as(usize, 0), (try selectedWorkloads(a, s, "nothing")).len);
+}
+
+test "the verdict's command: both passes, or the memory pass alone (main, 2026-11-30: a whole memory pass with no default pass still gives the memory verdict)" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const both = (try costArgs(a, "/o", true, true)).?;
+    try testing.expectEqual(@as(usize, 3), both.len);
+    try testing.expectEqualStrings("cost", both[0]);
+    try testing.expectEqualStrings("--default=/o/default", both[1]);
+    try testing.expectEqualStrings("--memory=/o/memory", both[2]);
+    const default_only = (try costArgs(a, "/o", true, false)).?;
+    try testing.expectEqual(@as(usize, 2), default_only.len);
+    try testing.expectEqualStrings("--default=/o/default", default_only[1]);
+    // --steps=M,C: the memory verdict, no --default.
+    const memory_only = (try costArgs(a, "/o", false, true)).?;
+    try testing.expectEqual(@as(usize, 2), memory_only.len);
+    try testing.expectEqualStrings("cost", memory_only[0]);
+    try testing.expectEqualStrings("--memory=/o/memory", memory_only[1]);
+    // Neither: nothing to judge.
+    try testing.expect((try costArgs(a, "/o", false, false)) == null);
 }
