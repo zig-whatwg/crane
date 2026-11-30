@@ -5670,7 +5670,13 @@ pub fn V8Interface(comptime Interface: type) type {
                         v8_value = conv.instanceToV8(isolate, unwrapped_result);
                         value_owned = v8.v8_Value_IsUndefined(v8_value.?);
                     } else {
-                        v8_value = convertSpecialResult(ChildType, special.indexed_getter.?, isolate, v8_context, unwrapped_result) catch return .kNo;
+                        // A value the binding could not make is the [[Get]]'s
+                        // error (lane traceerr1), never a property that is
+                        // absent.
+                        v8_value = convertSpecialResult(ChildType, special.indexed_getter.?, isolate, v8_context, unwrapped_result) catch |err| {
+                            throwSpecialOperationError(isolate, err);
+                            return .kYes;
+                        };
                         value_owned = specialResultHandleIsOwned(ChildType, unwrapped_result);
                     }
                 } else {
@@ -5678,7 +5684,10 @@ pub fn V8Interface(comptime Interface: type) type {
                     v8_value = v8.v8_Undefined(isolate);
                 }
             } else {
-                v8_value = convertSpecialResult(ActualReturnType, special.indexed_getter.?, isolate, v8_context, result) catch return .kNo;
+                v8_value = convertSpecialResult(ActualReturnType, special.indexed_getter.?, isolate, v8_context, result) catch |err| {
+                    throwSpecialOperationError(isolate, err);
+                    return .kYes;
+                };
                 value_owned = specialResultHandleIsOwned(ActualReturnType, result);
             }
 
@@ -7715,7 +7724,13 @@ pub fn V8Interface(comptime Interface: type) type {
                 },
                 .interface => {
                     const instance: *runtime.Instance = @ptrCast(@alignCast(value));
-                    const wrapper = conv.instanceToV8Checked(isolate, instance) catch return null;
+                    // A wrapper the binding could not make is the call's
+                    // error (lane traceerr1): its callers return with it
+                    // pending, never an entry answered as missing.
+                    const wrapper = conv.instanceToV8Checked(isolate, instance) catch |err| {
+                        throwSpecialOperationError(isolate, err);
+                        return null;
+                    };
                     if (v8.v8_Value_IsUndefined(wrapper)) return wrapper;
                     return v8.v8_Global_Clone(wrapper);
                 },

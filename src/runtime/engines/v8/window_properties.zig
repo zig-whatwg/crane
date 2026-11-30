@@ -377,7 +377,13 @@ fn getNamed(info: *const v8.PropertyCallbackInfo, name: []const u8) v8.Intercept
         // NOT released: for an element `toV8Value` hands back the wrapper
         // cache's own handle, not a copy - ownership is the conversion's, not
         // the type's - and releasing it freed the cache's entry under it.
-        const value = conv.toV8Value(runtime.JSValue, isolate, context, js_val) catch return .kNo;
+        // A value the binding could not make - a wrapper its cache could not
+        // record - is the [[Get]]'s error (lane traceerr1), never a name
+        // answered as absent.
+        const value = conv.toV8Value(runtime.JSValue, isolate, context, js_val) catch |err| {
+            if (err != conv.ConversionError.ExceptionPending) conv.throwWebIDLError(isolate, @errorName(err));
+            return .kYes;
+        };
         info.setReturnValue(value);
         return .kYes;
     }
@@ -503,7 +509,11 @@ fn describeNamed(info: *const v8.PropertyCallbackInfo, name: []const u8) v8.Inte
         const context = getContextFromHolder(info) orelse return .kNo;
         defer v8.v8_Context_Dispose(context);
         // Not released - see namedPropertyGetter.
-        const borrowed_val = conv.toV8Value(runtime.JSValue, isolate, context, js_val) catch return .kNo;
+        // As getNamed (lane traceerr1).
+        const borrowed_val = conv.toV8Value(runtime.JSValue, isolate, context, js_val) catch |err| {
+            if (err != conv.ConversionError.ExceptionPending) conv.throwWebIDLError(isolate, @errorName(err));
+            return .kYes;
+        };
         // An element's wrapper is the wrapper cache's, held WEAKLY: hold it
         // before the descriptor and its keys allocate, which can collect it
         // (docs/lessons/architecture-a-weakly-held-wrapper-dies-at-the-next-allocation.md).
