@@ -1,0 +1,12 @@
+# Testing: A process-wide limit a test lowers also binds the threads the process start made
+
+**Date**: 2026-11-30
+**Lesson**: A test that changes a process-wide setting, such as RLIMIT_AS, a signal disposition or the umask, changes it for every thread in its process. In a Crane test process that includes the V8 platform's worker threads, which the test runner's process start creates. Run the changed part in a forked child that is the test's thread alone. Bound the wait for the child and name its step, so a hung child fails by name.
+
+**Why**: The Crane test runner's startEngineOnce creates V8's platform before any test runs. libplatform's DefaultPlatform constructor starts its worker threads, so a tests-html process has them even when no test starts V8. On server1 that was 17 threads and 730 MB of VmSize at the test's start, against 1 thread and 271 MB with CRANE_TEST_ENGINE_EARLY=0. Any of those threads that maps memory under a lowered RLIMIT_AS gets ENOMEM. V8's absl allocator (LowLevelAlloc, which builds a thread's identity on its first wait on an absl::Mutex, V8's base::Mutex) aborts the process on that ENOMEM.
+
+**What Happened**: h1_browser_heap_test's "Linux RLIMIT_AS" test set the limit to VmSize + 64 MiB in its own process. It aborted once in smallrt1's loaded Linux gate: "[low_level_alloc.cc : 605] RAW: mmap error: 12". It passed alone (queue 91). Starvation did not reproduce it: 0 failures in 60 runs with 32 busy loops on the test's CPU, with and without the early engine start, and with a diagnostic copy that would have named the aborting thread. So the exact first mmap is unproven. The cause class is not: only V8's threads use absl in that binary, and they were alive in the process while the limit was low.
+
+**Fix**: The three limited steps run in a forked child. The child checks that it is the only thread, reaches only the heap's own code and platform table (mmap, mprotect, munmap, prctl, getrandom: no lock another thread could hold at the fork), returns the failing step as its exit status, and calls _exit. The parent polls waitpid with WNOHANG for at most 60 s, then kills the child and names the step from a MAP_SHARED byte the child keeps current. The parent asserts that its own limit is unchanged.
+
+**Takeaway**: **A test is never alone in a Crane test process, because the process start made the engine's threads. Lower a process-wide setting only in a child process the test owns, and make the parent's wait for that child bounded and named.**
