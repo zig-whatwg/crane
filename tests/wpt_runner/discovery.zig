@@ -132,6 +132,16 @@ pub const DiscoveryResult = struct {
         });
     }
 
+    /// Whether `path` is one of the first `named` test files - the ones
+    /// named on the command line, which a directory given beside them must
+    /// not run a second time.
+    pub fn isNamed(self: DiscoveryResult, named: usize, path: []const u8) bool {
+        for (self.test_files.items[0..named]) |file| {
+            if (std.mem.eql(u8, file.path, path)) return true;
+        }
+        return false;
+    }
+
     /// Get total count of discovered tests
     pub fn totalCount(self: DiscoveryResult) usize {
         return self.test_files.items.len;
@@ -173,7 +183,14 @@ pub fn discoverTests(allocator: std.mem.Allocator, options: Options) !DiscoveryR
         return result;
     }
 
-    // If specific files are specified, resolve them through the manifest
+    // Explicit files, resolved through the manifest. Given with directories,
+    // the run is the UNION: the named files first, as named, then each
+    // directory's files below (each source once). WPT's own runner makes
+    // every path, file or directory, an include rule and runs each test any
+    // rule matches (tools/wptrunner/wptrunner/wptcommandline.py: test_list
+    // joins `include`; testloader.py TestFilter). Until lane flakes4 (queue
+    // 89) the files replaced the directories, and a run given both covered
+    // only the files without a word - rejprom1's leaks run, 2 files of 17.
     if (options.specific_files.items.len > 0) {
         // Load the WPT manifest for URL resolution
         var manifest = try wpt_manifest.loadManifest(allocator, options.wpt_root);
@@ -219,8 +236,11 @@ pub fn discoverTests(allocator: std.mem.Allocator, options: Options) !DiscoveryR
                 }
             }
         }
-        return result;
+        // Files alone: the run is theirs.
+        if (options.filters.items.len == 0) return result;
     }
+    // The files named above; a directory's file among them runs once.
+    const named = result.test_files.items.len;
 
     // Enumerate from MANIFEST.json rather than the filesystem.
     //
@@ -278,6 +298,7 @@ pub fn discoverTests(allocator: std.mem.Allocator, options: Options) !DiscoveryR
                 continue;
             };
 
+            if (result.isNamed(named, source_path)) continue;
             try result.addTestFile(source_path, file_type);
 
             if (options.limit > 0 and result.test_files.items.len >= options.limit) break;
@@ -327,7 +348,7 @@ pub fn discoverTests(allocator: std.mem.Allocator, options: Options) !DiscoveryR
         const full_path = try std.fs.path.join(allocator, &.{ options.wpt_root, clean_dir });
         defer allocator.free(full_path);
 
-        try scanDirectory(allocator, &result, options.wpt_root, full_path, clean_dir, options.pattern);
+        try scanDirectory(allocator, &result, options.wpt_root, full_path, clean_dir, options.pattern, named);
 
         // Check if we've hit the limit
         if (options.limit > 0 and result.test_files.items.len >= options.limit) {
@@ -355,6 +376,8 @@ fn scanDirectory(
     full_path: []const u8,
     relative_path: []const u8,
     pattern: ?[]const u8,
+    /// The first `named` test files are the ones named on the command line.
+    named: usize,
 ) !void {
     const io = host.io();
     var dir = host.cwd().openDir(io, full_path, .{ .iterate = true }) catch |err| {
@@ -385,7 +408,7 @@ fn scanDirectory(
             }
 
             // Recurse into subdirectory
-            try scanDirectory(allocator, result, wpt_root, full_entry_path, entry_path, pattern);
+            try scanDirectory(allocator, result, wpt_root, full_entry_path, entry_path, pattern, named);
         } else if (entry.kind == .file) {
             // Check if this is a test file
             const file_type = config.FileType.fromPath(entry.name);
@@ -405,7 +428,8 @@ fn scanDirectory(
                 }
             }
 
-            // Add to results
+            // Add to results, once
+            if (result.isNamed(named, entry_path)) continue;
             try result.addTestFile(entry_path, file_type);
         }
     }
@@ -791,5 +815,94 @@ test "discoverTests supports --crashtests and --include-crashtests without chang
         try testing.expectEqualStrings("dom/nodes/Node-appendChild.html", result.test_files.items[0].path);
         try testing.expectEqualStrings("dom/nodes/insert-crash.html", result.test_files.items[1].path);
         try testing.expectEqual(@as(usize, 3), result.total_manifest_urls);
+    }
+}
+
+const mixed_paths_manifest =
+    \\{"version": 9, "url_base": "/", "items": {"testharness": {
+    \\  "dom": {
+    \\    "nodes": {"Node-appendChild.html": ["h", [null, {}]], "Node-cloneNode.html": ["h", [null, {}]]},
+    \\    "events": {"Event-constructors.any.js": ["h", ["dom/events/Event-constructors.any.html", {}]],
+    \\               "EventTarget-dispatchEvent.html": ["h", [null, {}]]}
+    \\  }
+    \\}}}
+;
+
+const mixed_paths_files = [_][]const u8{
+    "dom/nodes/Node-appendChild.html",
+    "dom/nodes/Node-cloneNode.html",
+    "dom/events/Event-constructors.any.js",
+    "dom/events/EventTarget-dispatchEvent.html",
+};
+
+test "named files and directories together discover the union, each file once" {
+    // Lane flakes4 (queue 89): given a file and a directory, discovery ran the
+    // named files only and dropped every directory without a word (rejprom1's
+    // leaks run, 2026-11-30: 2 of 17 files, "Found 2 test files in 0
+    // directories"). WPT's own runner takes both kinds as include rules and
+    // runs every test either matches (tools/wptrunner/wptrunner/
+    // wptcommandline.py: test_list joins `include`; testloader.py
+    // TestFilter).
+    const allocator = testing.allocator;
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeManifestTree(tmp.dir, mixed_paths_manifest, &mixed_paths_files);
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", allocator);
+    defer allocator.free(root);
+
+    // A file outside the directory, and the directory: all three.
+    {
+        var options = testOptions(allocator);
+        defer options.deinit();
+        options.wpt_root = root;
+        try options.specific_files.append(allocator, try allocator.dupe(u8, "dom/nodes/Node-cloneNode.html"));
+        try options.filters.append(allocator, try allocator.dupe(u8, "dom/events"));
+        var result = try discoverTests(allocator, options);
+        defer result.deinit();
+        try testing.expectEqual(@as(usize, 3), result.test_files.items.len);
+        // The named files first, as named; then each directory's files in
+        // the order a directory run takes them.
+        try testing.expectEqualStrings("dom/nodes/Node-cloneNode.html", result.test_files.items[0].path);
+        try testing.expectEqualStrings("dom/events/Event-constructors.any.js", result.test_files.items[1].path);
+        try testing.expectEqualStrings("dom/events/EventTarget-dispatchEvent.html", result.test_files.items[2].path);
+    }
+
+    // A file inside the directory - named by its test URL - and the
+    // directory: each source once.
+    {
+        var options = testOptions(allocator);
+        defer options.deinit();
+        options.wpt_root = root;
+        try options.specific_files.append(allocator, try allocator.dupe(u8, "dom/events/Event-constructors.any.html"));
+        try options.filters.append(allocator, try allocator.dupe(u8, "dom/events/"));
+        try options.filters.append(allocator, try allocator.dupe(u8, "dom/nodes"));
+        var result = try discoverTests(allocator, options);
+        defer result.deinit();
+        try testing.expectEqual(@as(usize, 4), result.test_files.items.len);
+        try testing.expectEqualStrings("dom/events/Event-constructors.any.js", result.test_files.items[0].path);
+        try testing.expectEqualStrings("dom/events/EventTarget-dispatchEvent.html", result.test_files.items[1].path);
+        try testing.expectEqualStrings("dom/nodes/Node-appendChild.html", result.test_files.items[2].path);
+        try testing.expectEqualStrings("dom/nodes/Node-cloneNode.html", result.test_files.items[3].path);
+    }
+
+    // Files alone and directories alone are unchanged.
+    {
+        var options = testOptions(allocator);
+        defer options.deinit();
+        options.wpt_root = root;
+        try options.specific_files.append(allocator, try allocator.dupe(u8, "dom/nodes/Node-cloneNode.html"));
+        var result = try discoverTests(allocator, options);
+        defer result.deinit();
+        try testing.expectEqual(@as(usize, 1), result.test_files.items.len);
+    }
+    {
+        var options = testOptions(allocator);
+        defer options.deinit();
+        options.wpt_root = root;
+        try options.filters.append(allocator, try allocator.dupe(u8, "dom/events"));
+        var result = try discoverTests(allocator, options);
+        defer result.deinit();
+        try testing.expectEqual(@as(usize, 2), result.test_files.items.len);
     }
 }

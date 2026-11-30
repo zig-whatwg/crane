@@ -730,6 +730,12 @@ const feature_table = [_]struct { []const u8, FeatureId }{
     .{ "inverted-colors", .inverted_colors },
     .{ "color-gamut", .color_gamut },
     .{ "dynamic-range", .dynamic_range },
+    // Section 12.6, the user's ruling icon2-5 (2026-11-29): implemented per
+    // the spec although no browser ships it (Chrome 158 has it behind
+    // PrefersReducedData "experimental", Gecko and WebKit not at all; wpt.fyi
+    // css/mediaqueries/prefers-reduced-data.html 13/17 in all three) - the
+    // user chose the spec over the browsers. A Browser answers no-preference
+    // unless CDP Emulation.setEmulatedMedia emulates it.
     .{ "prefers-reduced-data", .prefers_reduced_data },
     .{ "scripting", .scripting },
     .{ "-webkit-device-pixel-ratio", .webkit_device_pixel_ratio },
@@ -1974,7 +1980,8 @@ test "preference features (section 12)" {
     try expectF("(dynamic-range: invalid)");
     try expectF("not (dynamic-range: invalid)");
 
-    // prefers-reduced-data (section 12.6)
+    // prefers-reduced-data (section 12.6; the user's ruling icon2-5: the
+    // spec's feature, though no browser ships it).
     try expectT("(prefers-reduced-data: no-preference)");
     try expectF("(prefers-reduced-data: reduce)");
     try expectF("(prefers-reduced-data)");

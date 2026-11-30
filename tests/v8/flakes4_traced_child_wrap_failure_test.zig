@@ -1,12 +1,19 @@
-//! A traced child whose wrapper could not be cached (lane flakes4, queue 85).
+//! A wrap whose wrapper cache insert ran out of memory, and the traced
+//! child it was made for (lanes flakes4 and traceerr1, queues 85 and 90).
+//!
+//! template_registry.wrapInstanceAsV8Object marks the instance wrapped
+//! (instance_lifecycle.markWrapped) before its cache insert can fail. When
+//! the insert failed, it severed and disposed the wrapper it had made and
+//! returned the error, but left the mark: the instance read "reachable from
+//! script" for good with no engine object behind it, so no owner that frees
+//! an unwrapped child (gc.releaseOwned, releaseFailedConstruction, a node's
+//! teardown) could ever free it. The discard now marks the binding gone
+//! when it was the instance's last engine object (WrapperCache.discardedBind;
+//! lane flakes4).
 //!
 //! engine.traceChild keeps an owner's child alive by an edge from the owner's
-//! wrapper to the child's, and makes the child's wrapper to draw it. When
-//! that wrap ran out of memory at its wrapper cache insert,
-//! template_registry.wrapInstanceAsV8Object had already marked the child
-//! wrapped (instance_lifecycle.markWrapped), discarded the wrapper it made,
-//! and returned the error - which traceChild swallowed. Two outcomes, both
-//! seen from one cause:
+//! wrapper to the child's, and makes the child's wrapper to draw it - and it
+//! swallowed that wrap's failure. Two outcomes, both seen from one cause:
 //!
 //! - an EAGER child, one no script reads before its owner ends (a Window's
 //!   CustomElementRegistry from Window.setDocument, its Performance from the
@@ -18,6 +25,9 @@
 //!   BarProps), was wrapped again by the getter's own conversion, with no
 //!   edge from its owner, so a collection freed it while the owner still
 //!   pointed at it.
+//!
+//! engine.traceChildChecked reports the failure, with nothing bound, and the
+//! owner frees the child it made and fails its step (lane traceerr1).
 //!
 //! The insert is made to fail as tests/v8/wrap_cache_insert_failure_test.zig
 //! does: the realm cache's allocator fails, and its free records are set

@@ -157,6 +157,7 @@ fn styleMediaValues(instance: *runtime.Instance) @import("css").media_queries.Me
             .custom => .custom,
         };
         values.forced_colors = preferences.forced_colors;
+        values.prefers_reduced_transparency = if (preferences.reduced_transparency == .reduce) .reduce else .no_preference;
     }
     // A host's overrides for the tab win over the platform's answers
     // (html.window.host_overrides: CDP Emulation.setEmulatedMedia, as
@@ -203,6 +204,25 @@ fn styleMediaValues(instance: *runtime.Instance) @import("css").media_queries.Me
             .no_preference => .no_preference,
             .reduce => .reduce,
         };
+    };
+    // CSS Color Adjustment 1 section 5.1 "get emulated forced colors theme
+    // data": the document's node navigable's top-level traversable's. Not
+    // "none": forced colors mode is active with that theme's section 5.2
+    // palette, and prefers-color-scheme matches the palette (Media Queries 5
+    // section 12.4: "if the forced color palette chosen by the user fits
+    // within one of the color schemes ..., the corresponding value must also
+    // match"; Chrome 158 answers both so under CDP's emulation, lane icon2's
+    // probe).
+    if (@import("dom").browser_state.browsingContextOf(window)) |bc| switch (bc.getTop().host_overrides.emulatedForcedColorsTheme()) {
+        .none => {},
+        .light => {
+            values.forced_colors = true;
+            values.prefers_color_scheme = .light;
+        },
+        .dark => {
+            values.forced_colors = true;
+            values.prefers_color_scheme = .dark;
+        },
     };
     return values;
 }

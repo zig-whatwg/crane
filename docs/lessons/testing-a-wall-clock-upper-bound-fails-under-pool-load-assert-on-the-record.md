@@ -1,6 +1,7 @@
 # Testing: A wall-clock upper bound fails under pool load - assert on what the code recorded
 
 **Date**: 2026-11-27
+**Status** (2026-11-30, lane flakes4, queue 68): the fix below went to tests/browser's copy only. tests/devtools/mcp2_cpu_throttling_test.zig, the CDP twin of the same test, kept `throttled >= 2 x base` and two `< 0.75 x throttled` bounds, and failed crashfx1's loaded macOS gate on `after_owner_detach_ms < throttled_ms * 0.75` two days later. It now reads the same record through BrowserHost.call. When you fix a test pattern, grep for its siblings (here `0.75` and `* 2.0` beside a timed run) and fix them in the same change.
 **Lesson**: Host load can only lengthen wall time. A test's lower bound on elapsed time survives a loaded pool host, but an upper bound ("the restored run is faster than 0.75 x the throttled one") or a ratio between two timed runs does not. Either run can be slowed by whatever else the host runs, so the test fails without any fault in the code. Assert on what the code under test itself did (a counter it keeps, a record of what it paused), and keep wall-clock checks to lower bounds. Retrying the timed run only hides the flake.
 
 **Why**: `mcp2_cpu_throttling_test`'s "Browser JS setTimeout chain slows under EventLoop CPU throttling and restores at rate 1.0" timed three setTimeout chains and asserted `restored < 0.75 x throttled` and `throttled >= 2 x unthrottled`. At rate 1.0 the event loop runs no throttle code, so the restored chain's time is all host scheduling.
