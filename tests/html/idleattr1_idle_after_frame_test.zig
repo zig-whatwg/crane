@@ -115,6 +115,42 @@ test "an idle callback asked for in a new iframe's load handler runs after the f
     try helpers.onFreshThread(idleCallbackFromTheLoadHandlerWaitsForTheRevealFrame);
 }
 
+fn idleCallbackAskedForAfterAFrameWaitsForTheNextOne() !void {
+    const browser = try virtualPage();
+    defer browser.deinit();
+    try standBetweenFrames(browser);
+    const page = browser.current_context orelse return error.NoPage;
+    // The sibling subtest's order: one frame's reveal has just run, and in
+    // the time after it a second frame loads, asks for an idle callback in
+    // its load handler and then for its own reveal. Blink's short idle
+    // period after a frame runs only the idle tasks posted before it (its
+    // fence), so this one waits for the second frame too.
+    try page.runScript(
+        \\globalThis.log = [];
+        \\const first = document.createElement("iframe");
+        \\first.srcdoc = "<p>one</p>";
+        \\first.addEventListener("load", () => {
+        \\  first.contentWindow.addEventListener("pagereveal", () => {
+        \\    log.push("reveal1");
+        \\    const second = document.createElement("iframe");
+        \\    second.srcdoc = "<p>two</p>";
+        \\    second.addEventListener("load", () => {
+        \\      second.contentWindow.addEventListener("pagereveal", () => log.push("reveal2"));
+        \\      first.contentWindow.requestIdleCallback(() => log.push("idle"));
+        \\    }, { once: true });
+        \\    document.body.append(second);
+        \\  }, { once: true });
+        \\}, { once: true });
+        \\document.body.append(first);
+    );
+    try turnUntil(browser, "log.length === 3", 400);
+    try expectString(browser, "log.join()", "reveal1,reveal2,idle");
+}
+
+test "an idle callback asked for just after a frame, while the next frame is coming, runs after the next frame" {
+    try helpers.onFreshThread(idleCallbackAskedForAfterAFrameWaitsForTheNextOne);
+}
+
 fn idleCallbackWaitsForTheFrameItsTaskAskedFor() !void {
     const browser = try virtualPage();
     defer browser.deinit();
