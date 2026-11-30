@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const WebCodecsErrorCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "WebCodecsErrorCallback" };
 
 pub const Args = struct {
     @"error": *runtime.Instance,

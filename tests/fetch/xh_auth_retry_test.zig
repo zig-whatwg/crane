@@ -22,7 +22,7 @@ test "authentication challenge retries once on the shared sync and async job pat
         request.use_url_credentials = true;
         request.credentials_mode = .include;
         var traversable: u8 = 0;
-        request.traversable_for_user_prompts = .{ .traversable = &traversable };
+        request.traversable_for_user_prompts = .{ .traversable = .{ .tab = 1, .window = &traversable } };
         const job = try Job.create(a, request, false, .{});
         defer job.destroy();
         const start = try job.start();
@@ -56,7 +56,7 @@ test "canceled authentication challenge returns a network error instead of retry
     request.use_url_credentials = true;
     request.credentials_mode = .include;
     var traversable: u8 = 0;
-    request.traversable_for_user_prompts = .{ .traversable = &traversable };
+    request.traversable_for_user_prompts = .{ .traversable = .{ .tab = 1, .window = &traversable } };
     const job = try Job.create(a, request, false, .{});
     defer job.destroy();
     _ = try job.start();
@@ -74,7 +74,7 @@ test "a source-less upload cannot be retried after an authentication challenge" 
     request.use_url_credentials = true;
     request.credentials_mode = .include;
     var traversable: u8 = 0;
-    request.traversable_for_user_prompts = .{ .traversable = &traversable };
+    request.traversable_for_user_prompts = .{ .traversable = .{ .tab = 1, .window = &traversable } };
     const body = try fetch.internal.Body.fromBytes(a, "body");
     body.source = .none;
     request.body = .{ .body = body };
@@ -99,7 +99,7 @@ test "a captured partition reuses challenged credentials only within its protect
     request.use_url_credentials = true;
     request.credentials_mode = .include;
     var traversable: u8 = 0;
-    request.traversable_for_user_prompts = .{ .traversable = &traversable };
+    request.traversable_for_user_prompts = .{ .traversable = .{ .tab = 1, .window = &traversable } };
     request.body = .{ .body = try fetch.internal.Body.fromBytes(a, "repeatable") };
     const job = try Job.create(a, request, false, .{});
     defer job.destroy();
@@ -140,7 +140,7 @@ test "Basic challenge lists respect quoted commas, escapes and realm requirement
         request.use_url_credentials = true;
         request.credentials_mode = .include;
         var traversable: u8 = 0;
-        request.traversable_for_user_prompts = .{ .traversable = &traversable };
+        request.traversable_for_user_prompts = .{ .traversable = .{ .tab = 1, .window = &traversable } };
         const job = try Job.create(a, request, false, .{});
         defer job.destroy();
         _ = try job.start();

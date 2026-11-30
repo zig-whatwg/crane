@@ -103,6 +103,7 @@ pub const update_the_rendering = @import("update_the_rendering.zig");
 pub const scroll_events = @import("scroll_events.zig");
 /// HTML 8.1.7.3 steps 20–21: Long Animation Frames rendering time and Paint Timing.
 pub const frame_timing = @import("frame_timing.zig");
+pub const script_timing = @import("script_timing.zig");
 /// Web Animations: the timing model, its objects' models, and update animations and send events (lane rendering2).
 pub const animations = @import("animations/root.zig");
 /// SVG animation elements' timing model (SVG Animations 2, SMIL Animation; lane dnd1).
@@ -183,6 +184,9 @@ pub const developer_console = @import("developer_console.zig");
 /// The Performance Timeline: each global's entry buffers and registered
 /// performance observers, kept by its Performance object.
 pub const performance_timeline = @import("performance_timeline.zig");
+// Event Timing's processing model: DOM dispatch's timing entries, eventCounts,
+// interactionCount and the rendering step that dispatches them (lane bindfix2).
+pub const event_timing = @import("event_timing.zig");
 pub const policy_containers = @import("policy_containers.zig");
 /// CSP 5.5 report a violation: the securitypolicyviolation event at the
 /// global's side.
@@ -290,6 +294,8 @@ pub const document_last_modified = @import("document_last_modified.zig");
 /// objects wrap.
 /// The style engine: cascade and computed style (src/dom/style/).
 pub const style = @import("style/root.zig");
+/// CSS Display's containing block chain, from computed style (lane io2).
+pub const containing_block = @import("containing_block.zig");
 pub const view_transitions = @import("view_transitions.zig");
 /// A Document's script lists, currentScript and what the script processing
 /// model asks of it - its ScriptRunner - and its module and import maps.

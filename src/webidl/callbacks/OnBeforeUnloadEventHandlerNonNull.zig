@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const OnBeforeUnloadEventHandlerNonNull = runtime.BorrowedCallbackFunction;
 
 pub const Return = ?runtime.DOMString;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "OnBeforeUnloadEventHandlerNonNull" };
 
 pub const Args = struct {
     event: *runtime.Instance,

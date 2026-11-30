@@ -260,7 +260,7 @@ pub const AgentRecord = struct {
     /// navigation kept for them, and the host's observer. Read and written on
     /// the agent's own thread only (the walk reads it in a collection's
     /// atomic pause); freed with the record (removeAgent).
-    worlds: @import("protocol_worlds.zig").AgentWorlds = .{},
+    worlds: @import("protocol_worlds.zig").AgentWorlds,
     /// [webassembly_streaming]: the compilations handed to the host's
     /// compilePotentialWebAssemblyResponse that it has not ended
     /// (protocol_webassembly.zig); the agent's end ends and frees them,
@@ -270,7 +270,7 @@ pub const AgentRecord = struct {
     /// the collected entries waiting for the last of them to end
     /// (wrapper_cache.TeardownHolds). Read and written on the agent's own
     /// thread only; its storage is freed with the record (forgetAgent).
-    teardown_holds: @import("wrapper_cache.zig").TeardownHolds = .{},
+    teardown_holds: @import("wrapper_cache.zig").TeardownHolds,
     /// The agent's realms (context_manager.Realms): the context manager's
     /// record of every context it hosts for the agent, live and retired -
     /// as Blink keeps an isolate's state on its V8PerIsolateData and WebKit
@@ -278,7 +278,7 @@ pub const AgentRecord = struct {
     /// only; ended by the agent's end (context_manager.endAgentRealms), which
     /// frees this agent's realms and no other's. It was a threadlocal, which
     /// the thread's host agent's end took down whole.
-    realms: context_manager.Realms = .{},
+    realms: context_manager.Realms,
     /// The agent's module records alive, by identity hash
     /// (protocol_modules.Records), for the callbacks V8 hands a module - a
     /// Link's referrer, import.meta. Read and written on the agent's own
@@ -573,7 +573,6 @@ pub fn realmsOf(isolate: *ffi.Isolate) ?*context_manager.Realms {
     std.Io.Threaded.mutexLockUncancelable(&agents_lock);
     defer std.Io.Threaded.mutexUnlock(&agents_lock);
     const record = agents.get(isolate) orelse return null;
-    if (record.realms.allocator == null) record.realms.allocator = record.allocator;
     return &record.realms;
 }
 
@@ -595,6 +594,30 @@ pub fn agentClusterOf(isolate: *ffi.Isolate, realm: Context) u64 {
     const record = callbackRecordOf(isolate) orelse return 0;
     const call = record.hooks.agentClusterOf orelse return 0;
     return call(record.host, realm);
+}
+
+/// HostHooks.recordTimingInfoForUserCallback of the agent whose isolate this
+/// is (Long Animation Frames 4.1): `function` is the callback about to run,
+/// BORROWED for the call, in its associated realm `relevant` (null - a realm
+/// the context manager does not host - is no settings object: nothing to
+/// record). One load and a branch for an agent without the hook.
+pub fn recordTimingInfoForUserCallback(isolate: *ffi.Isolate, relevant: ?Context, identifier: []const u8, function: *ffi.Value) void {
+    const realm = relevant orelse return;
+    const record = callbackRecordOf(isolate) orelse return;
+    const hook = record.hooks.recordTimingInfoForUserCallback orelse return;
+    hook(record.host, realm, identifier, runtime.JSValue.fromHandle(function));
+}
+
+/// HostHooks.recordTimingInfoForPromiseResolver of the agent whose isolate
+/// this is (Long Animation Frames 4.1), for a promise made in `context`: its
+/// relevant realm is the one the context manager hosts for it, looked up
+/// only for an agent with the hook (none hosted: no settings object, nothing
+/// recorded).
+pub fn recordTimingInfoForPromiseResolver(isolate: *ffi.Isolate, context: *ffi.Context, kind: engine.PromiseResolverKind) void {
+    const record = callbackRecordOf(isolate) orelse return;
+    const hook = record.hooks.recordTimingInfoForPromiseResolver orelse return;
+    const realm = context_manager.get(context) orelse return;
+    hook(record.host, realm, kind);
 }
 
 /// HTML's cross-origin isolated capability; absent hooks deny shared memory.

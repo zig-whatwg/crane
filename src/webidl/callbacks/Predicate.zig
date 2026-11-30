@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const Predicate = runtime.BorrowedCallbackFunction;
 
 pub const Return = bool;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "Predicate" };
 
 pub const Args = struct {
     value: runtime.JSValue,

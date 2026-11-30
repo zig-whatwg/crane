@@ -35,7 +35,7 @@
 //! Spec: https://w3c.github.io/performance-timeline/
 //! Spec: https://w3c.github.io/user-timing/ (the mark and measure types)
 //!
-//! lint-impls: hook for Performance, PerformanceEntry, PerformanceObserverEntryList, PerformanceMeasure
+//! lint-impls: hook for Performance, PerformanceEntry, PerformanceObserverEntryList, PerformanceMeasure, PerformanceEventTiming, EventCounts
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -46,7 +46,8 @@ const interfaces = @import("interfaces");
 const fire_event = @import("fire_event.zig");
 const document_activity = @import("document_activity.zig");
 const Hook = @import("hook.zig").Hook;
-const callback_sequences = @import("callback_sequences.zig");
+const callbacks = @import("callbacks");
+const event_timing = @import("event_timing.zig");
 
 const Instance = runtime.Instance;
 
@@ -62,6 +63,16 @@ extern "c" fn getentropy(buf: [*]u8, len: usize) c_int;
 /// frozen array of supported entry types lists them in).
 /// https://w3c.github.io/timing-entrytypes-registry/#registry
 pub const EntryType = enum {
+    /// Event Timing (the registry: availableFromTimeline true, maxBufferSize
+    /// 150, should-add-entry "should add PerformanceEventTiming"), a
+    /// Window's alone.
+    event,
+    /// Event Timing's first input (the registry: availableFromTimeline true,
+    /// maxBufferSize 1), a Window's alone.
+    @"first-input",
+    /// Long Animation Frames (the registry: availableFromTimeline true,
+    /// maxBufferSize 200), a Window's alone.
+    @"long-animation-frame",
     mark,
     measure,
     navigation,
@@ -88,24 +99,31 @@ pub const EntryType = enum {
     pub fn maxBufferSize(self: EntryType) ?usize {
         return switch (self) {
             .mark, .measure, .navigation, .resource => null,
+            .@"long-animation-frame" => 200,
+            .event => 150,
+            .@"first-input" => 1,
         };
     }
 
     /// The registry's availableFromTimeline.
     pub fn availableFromTimeline(self: EntryType) bool {
         return switch (self) {
-            .mark, .measure, .navigation, .resource => true,
+            .mark, .measure, .navigation, .resource, .@"long-animation-frame", .event, .@"first-input" => true,
         };
     }
 
     /// Whether this engine produces entries of this type for a global of
     /// this kind: what the frozen array of supported entry types lists, and
     /// what observe() accepts. "navigation" is a Window's alone (Navigation
-    /// Timing 3.1: supportedEntryTypes "for Window contexts").
+    /// Timing 3.1: supportedEntryTypes "for Window contexts"), and so is
+    /// "long-animation-frame" (Long Animation Frames §3: "for Window
+    /// contexts").
     pub fn isSupported(self: EntryType, kind: GlobalKind) bool {
         return switch (self) {
             .mark, .measure, .resource => true,
-            .navigation => kind == .window,
+            // Event Timing 2.1: "first-input" and "event" in
+            // supportedEntryTypes "for Window contexts".
+            .navigation, .@"long-animation-frame", .event, .@"first-input" => kind == .window,
         };
     }
 };
@@ -138,13 +156,18 @@ pub fn supportedEntryTypes(kind: GlobalKind) []const EntryType {
     return lists[@backingInt(kind)];
 }
 
-/// "should add entry" (registry): true for every type this engine has - the
-/// types with a condition (event, first-input's durationThreshold) are not
-/// among them.
-fn shouldAddEntry(entry_type: EntryType, options: ?*const Options) bool {
-    _ = entry_type;
-    _ = options;
-    return true;
+/// "should add entry" (registry) for `entry` of `entry_type`, given
+/// `options` or none: true for every type but "event", whose algorithm is
+/// Event Timing 3.4 "should add PerformanceEventTiming".
+fn shouldAddEntry(entry: *Instance, entry_type: EntryType, options: ?*const Options) bool {
+    if (entry_type != .event) return true;
+    // 1. first-input: true (its own type). 2. entryType "event".
+    // 3. minDuration: 104 without options or without durationThreshold,
+    //    else the larger of 16 and durationThreshold.
+    const min_duration: f64 = if (options) |o| (if (o.duration_threshold) |threshold| @max(16, threshold) else 104) else 104;
+    // 4-5.
+    const data = dataOf(entry) orelse return false;
+    return data.duration() >= min_duration;
 }
 
 /// The read only attributes of PerformanceTiming (Navigation Timing 1):
@@ -186,11 +209,16 @@ pub const EntryData = struct {
     /// `navigationId`: the associated document's most recent navigation's id
     /// when the entry was queued; 0 for none.
     navigation_id: u64 = 0,
+    /// A duration set as it is rather than as end time minus startTime: an
+    /// Event Timing entry's, rounded to 8 ms, which a subtraction of two
+    /// times would not keep exact. Null while unset.
+    fixed_duration: ?f64 = null,
 
     /// User Timing 2.1.3 step 8: a measure's duration is end time minus
     /// startTime, even when it ends at 0 (and may be negative). Other entry
     /// types retain their unset-end sentinel, including a loading navigation.
     pub fn duration(self: *const EntryData) f64 {
+        if (self.fixed_duration) |fixed| return fixed;
         if (self.entry_type != .measure and self.end_time == 0) return 0;
         return self.end_time - self.start_time;
     }
@@ -310,6 +338,9 @@ pub const Timeline = struct {
     /// still arriving (`NavigationRecord.body_arriving`), for
     /// `navigationBodyEnded` to set up again with the body's sizes.
     navigation_timing: ?ResourceTiming = null,
+    /// Event Timing 3.2's state of the global (a Window's; unused for a
+    /// worker's).
+    event_timing: event_timing.WindowState,
 
     pub fn init(allocator: std.mem.Allocator, owner: *Instance) Timeline {
         var buffers: std.EnumArray(EntryType, Buffer) = undefined;
@@ -327,6 +358,7 @@ pub const Timeline = struct {
             .owner = owner,
             .buffers = buffers,
             .last_entry_id = prng.random().intRangeAtMost(u64, 100, 10000),
+            .event_timing = event_timing.WindowState.init(prng.random()),
             .prng = prng,
         };
     }
@@ -335,6 +367,9 @@ pub const Timeline = struct {
     /// at the realm's end the collector frees them in no order, and their
     /// edges and registrations go with their wrappers.
     pub fn deinit(self: *Timeline) void {
+        // Off its Browser's `.event_timings` list, whatever was pending.
+        event_timing.timelineEnded(self);
+        self.event_timing.deinit(self.allocator);
         if (self.navigation_timing) |*timing| timing.deinit();
         self.navigation_timing = null;
         var it = self.buffers.iterator();
@@ -373,6 +408,13 @@ fn isBufferFull(buffer: *Buffer) bool {
 /// "queue a PerformanceEntry" (5.1) `entry` on `timeline`, its relevant
 /// global's.
 pub fn queueEntry(timeline: *Timeline, entry: *Instance) !void {
+    _ = try queueEntryBuffered(timeline, entry);
+}
+
+/// `queueEntry`, answering whether the timeline's buffer took the entry
+/// (steps 9-12): kept, then, by the buffer's edge from the Performance
+/// (`holdEntry`), the one edge a Performance draws per entry.
+pub fn queueEntryBuffered(timeline: *Timeline, entry: *Instance) !bool {
     const data = dataOf(entry) orelse return error.InvalidStateError;
     // 1. If newEntry's id is unset, generate one.
     if (data.id == 0) data.id = timeline.generateId();
@@ -386,7 +428,7 @@ pub fn queueEntry(timeline: *Timeline, entry: *Instance) !void {
     // options name it ("a set").
     for (timeline.observers.items) |observer| {
         const options = observer.optionsFor(entry_type) orelse continue;
-        if (!shouldAddEntry(entry_type, options)) continue;
+        if (!shouldAddEntry(entry, entry_type, options)) continue;
         try observer.buffer.append(observer.allocator, entry);
         holdEntry(observer.instance, entry);
     }
@@ -398,12 +440,15 @@ pub fn queueEntry(timeline: *Timeline, entry: *Instance) !void {
     // timing entry" step 12); queueing it does not add it again.
     const buffer = timeline.buffers.getPtr(entry_type);
     const already_buffered = entry_type == .navigation and std.mem.indexOfScalar(*Instance, buffer.entries.items, entry) != null;
-    if (entry_type != .resource and !already_buffered and !isBufferFull(buffer) and shouldAddEntry(entry_type, null)) {
+    var buffered = false;
+    if (entry_type != .resource and !already_buffered and !isBufferFull(buffer) and shouldAddEntry(entry, entry_type, null)) {
         try buffer.entries.append(timeline.allocator, entry);
         holdEntry(timeline.owner, entry);
+        buffered = true;
     }
     // 13. Queue the PerformanceObserver task.
     queueObserverTask(timeline);
+    return buffered;
 }
 
 /// "filter buffer by name and type" (5.5): the entries of `buffer` whose
@@ -509,6 +554,8 @@ pub const Options = struct {
     /// The `type` member, for a single-type registration.
     single: ?EntryType = null,
     buffered: bool = false,
+    /// Event Timing 3.3's PerformanceObserverInit.durationThreshold.
+    duration_threshold: ?f64 = null,
 };
 
 /// A PerformanceObserver's concepts (Performance Timeline 4): its observer
@@ -619,6 +666,8 @@ pub const ObserveRequest = struct {
     entry_types: ?[]const []const u8 = null,
     single_type: ?[]const u8 = null,
     buffered: bool = false,
+    /// Event Timing 3.3: PerformanceObserverInit's durationThreshold.
+    duration_threshold: ?f64 = null,
 };
 
 /// observe() steps 6 and 7, on `observer`'s relevant global's `timeline`.
@@ -645,7 +694,7 @@ pub fn observe(timeline: *Timeline, observer: *Observer, request: ObserveRequest
     if (!t.isSupported(GlobalKind.of(timeline.owner.ctx))) return;
     var single_types = std.EnumSet(EntryType).empty;
     single_types.insert(t);
-    const options: Options = .{ .types = single_types, .single = t, .buffered = request.buffered };
+    const options: Options = .{ .types = single_types, .single = t, .buffered = request.buffered, .duration_threshold = request.duration_threshold };
     if (timeline.isRegistered(observer)) {
         // 7.3.1-7.3.2. Replace the options of the same type, or append.
         for (observer.options.items) |*current| {
@@ -663,7 +712,7 @@ pub fn observe(timeline: *Timeline, observer: *Observer, request: ObserveRequest
     if (request.buffered) {
         const buffer = timeline.buffers.getPtr(t);
         for (buffer.entries.items) |entry| {
-            if (!shouldAddEntry(t, &options)) continue;
+            if (!shouldAddEntry(entry, t, &options)) continue;
             try observer.buffer.append(observer.allocator, entry);
             holdEntry(observer.instance, entry);
         }
@@ -809,27 +858,23 @@ fn notifyObserver(timeline: *Timeline, realm: runtime.Context, po: *Observer) !v
         dropped = count;
         po.requires_dropped_entries = false;
     }
-    // 3.3.8. The callback options: droppedEntriesCount when set.
-    const members: []const engine.DictionaryMember = if (dropped) |count|
-        &.{.{ .name = "droppedEntriesCount", .value = .{ .number = @floatFromInt(count) } }}
-    else
-        &.{};
     const traced = po.callback orelse return;
     // A collected callback (no trace reached its observer) is not called.
     if (traced.hold.isEmpty()) return;
     const callback = traced.asFunction();
-    // Made in the callback's realm and world, where WebIDL invoke steps 5 and
-    // 10 convert the callback's arguments (dom.callback_sequences).
-    const callback_options = try engine.createDictionaryObject(callback_sequences.argumentRealm(realm, &callback), members);
-    defer callback_options.release();
+    // 3.3.8. The callback options: droppedEntriesCount when set - a
+    // PerformanceObserverCallbackOptions the generated invoker converts in
+    // the callback's realm and world (WebIDL invoke steps 5 and 10).
     // 3.3.9. Invoke po's observer callback with « observerEntryList, po,
     // callbackOptions », "report", and po.
-    const observer_value: runtime.JSValue = .{ .instance = po.instance };
-    const completion = try engine.invokeCallbackFunction(realm, &callback, .{ .value = observer_value }, &.{ .{ .instance = observer_entry_list }, observer_value, callback_options.value }, .{
-        .report = .{ .report = reportException, .host = realm },
-    });
-    switch (completion) {
-        inline else => |value| value.release(),
+    const returned = try callbacks.call.PerformanceObserverCallback.invoke(realm, &callback, .{ .value = .{ .instance = po.instance } }, .{
+        .entries = observer_entry_list,
+        .observer = po.instance,
+        .options = .passed(.{ .droppedEntriesCount = dropped }),
+    }, .{ .report = .{ .report = reportException, .host = realm } }, timeline.allocator);
+    switch (returned) {
+        .normal => |held| held.release(timeline.allocator),
+        .throw => |thrown| thrown.release(),
     }
 }
 
@@ -1794,6 +1839,36 @@ pub const Measures = struct {
     create: *const fn (realm: runtime.Context, measure_name: []const u8, start_time: f64, end_time: f64, detail: ?runtime.JSValue) anyerror!*Instance,
 };
 
+/// What PerformanceLongAnimationFrameTiming supplies (Long Animation Frames).
+pub const LongAnimationFrames = struct {
+    /// A new PerformanceLongAnimationFrameTiming in `realm` - a document's
+    /// relevant realm - whose timing info and paint timing info are
+    /// `frame`'s (dom.frame_timing.CompletedFrame, BORROWED: what the entry
+    /// keeps it copies), its PerformanceEntry initialized. The caller's
+    /// until the engine wraps it.
+    create: *const fn (realm: runtime.Context, frame: *const anyopaque) anyerror!*Instance,
+    /// The paint timing info of `entry`, a PerformanceLongAnimationFrameTiming
+    /// (PaintTimingMixin's getters read it); null for another instance.
+    paint_timing_info: *const fn (entry: *Instance) ?PaintTimes,
+};
+
+/// A paint timing info as PaintTimingMixin reads it (Paint Timing 3.1): its
+/// relative rendering update end time and its presentation time, or null.
+pub const PaintTimes = struct {
+    paint_time: f64,
+    presentation_time: ?f64,
+};
+
+/// What PerformanceScriptTiming supplies (Long Animation Frames).
+pub const ScriptTimings = struct {
+    /// A new PerformanceScriptTiming in `realm` (a long animation frame
+    /// entry's relevant realm) whose timing info is `script`
+    /// (dom.frame_timing.ScriptTimingInfo, BORROWED: copied) and whose
+    /// window attribution is `window_attribution` (the ScriptWindowAttribution
+    /// value). The caller's until the engine wraps it.
+    create: *const fn (realm: runtime.Context, script: *const anyopaque, window_attribution: []const u8) anyerror!*Instance,
+};
+
 /// HTML "report an exception" for a global, which this module cannot reach
 /// itself (src/html): installed by the observer's owner.
 pub const ExceptionReporter = *const fn (global: *Instance, info: *const engine.ErrorInfo) void;
@@ -1807,6 +1882,10 @@ const Hooks = struct {
     entry_lists: ?EntryLists = null,
     measures: ?Measures = null,
     exception_reporter: ?ExceptionReporter = null,
+    long_animation_frames: ?LongAnimationFrames = null,
+    script_timings: ?ScriptTimings = null,
+    event_timings: ?EventTimings = null,
+    event_counts: ?EventCountsHooks = null,
 };
 
 // process-wide: function pointers the timeline's owners (Performance, PerformanceEntry, PerformanceObserver, PerformanceObserverEntryList, PerformanceMeasure) install once at process start (crane.Process), the same for every instance
@@ -1850,6 +1929,45 @@ pub fn installExceptionReporter(reporter: ExceptionReporter) void {
     hooks.installField("exception_reporter", reporter);
 }
 
+/// Called by PerformanceLongAnimationFrameTiming's installHooks, once, at
+/// process start.
+pub fn installLongAnimationFrames(impl: LongAnimationFrames) void {
+    hooks.installField("long_animation_frames", impl);
+}
+
+/// Called by PerformanceScriptTiming's installHooks, once, at process start.
+pub fn installScriptTimings(impl: ScriptTimings) void {
+    hooks.installField("script_timings", impl);
+}
+
+/// Called by PerformanceEventTiming's installHooks, once, at process start.
+pub fn installEventTimings(impl: EventTimings) void {
+    hooks.installField("event_timings", impl);
+}
+
+/// Called by EventCounts' installHooks, once, at process start.
+pub fn installEventCounts(impl: EventCountsHooks) void {
+    hooks.installField("event_counts", impl);
+}
+
+/// A new PerformanceLongAnimationFrameTiming (LongAnimationFrames.create).
+pub fn createLongAnimationFrame(realm: runtime.Context, frame: *const anyopaque) !*Instance {
+    const impl = hooks.read().long_animation_frames orelse return error.NotSupported;
+    return impl.create(realm, frame);
+}
+
+/// The paint timing info of a long animation frame entry, or null.
+pub fn paintTimesOf(entry: *Instance) ?PaintTimes {
+    const impl = hooks.read().long_animation_frames orelse return null;
+    return impl.paint_timing_info(entry);
+}
+
+/// A new PerformanceScriptTiming (ScriptTimings.create).
+pub fn createScriptTiming(realm: runtime.Context, script: *const anyopaque, window_attribution: []const u8) !*Instance {
+    const impl = hooks.read().script_timings orelse return error.NotSupported;
+    return impl.create(realm, script, window_attribution);
+}
+
 /// The timeline of `realm`'s global object, or null.
 pub fn timelineOf(realm: runtime.Context) ?*Timeline {
     const impl = hooks.read().performances orelse return null;
@@ -1860,6 +1978,104 @@ pub fn timelineOf(realm: runtime.Context) ?*Timeline {
 fn timelineOfPerformance(performance: *Instance) ?*Timeline {
     const impl = hooks.read().performances orelse return null;
     return impl.of_performance(performance);
+}
+
+/// `timelineOfPerformance` for a module that walks Performance objects
+/// (dom.event_timing's `.event_timings` list).
+pub fn timelineOfPerformanceFor(performance: *Instance) ?*Timeline {
+    return timelineOfPerformance(performance);
+}
+
+/// `entry`'s name (PerformanceEntry's), or "".
+pub fn entryName(entry: *Instance) []const u8 {
+    const data = dataOf(entry) orelse return "";
+    return data.name;
+}
+
+/// `entry`'s startTime, or 0.
+pub fn entryStartTime(entry: *Instance) f64 {
+    const data = dataOf(entry) orelse return 0;
+    return data.start_time;
+}
+
+/// `entry`'s duration becomes `duration` exactly (EntryData.fixed_duration;
+/// its end time with it).
+pub fn setEntryDuration(entry: *Instance, duration: f64) void {
+    const data = dataOf(entry) orelse return;
+    data.fixed_duration = duration;
+    data.end_time = data.start_time + duration;
+}
+
+/// What a new PerformanceEventTiming is made with (Event Timing 3.7 steps
+/// 2-8; a "first-input" copy's entryType is its own).
+pub const EventTimingInit = struct {
+    name: []const u8,
+    entry_type: EntryType,
+    start_time: f64,
+    processing_start: f64,
+    cancelable: bool,
+    interaction_id: u64,
+};
+
+/// What PerformanceEventTiming supplies (Event Timing).
+pub const EventTimings = struct {
+    /// A new PerformanceEventTiming in `realm` (the event's relevant
+    /// realm), its PerformanceEntry part initialized and its duration
+    /// unset. The caller's until the engine wraps it.
+    create: *const fn (realm: runtime.Context, init: EventTimingInit) anyerror!*Instance,
+    /// `entry`'s Event Timing fields, or null for another instance.
+    record: *const fn (entry: *Instance) ?*event_timing.Record,
+    /// Event Timing 3.8 steps 6-7: `entry`'s eventTarget (held from here)
+    /// and its targetSelector (copied).
+    set_target: *const fn (entry: *Instance, target: *Instance, selector: []const u8) anyerror!void,
+    /// A copy of `entry` whose entryType is `entry_type` (3.9 step 6.1).
+    /// The caller's until the engine wraps it.
+    copy: *const fn (entry: *Instance, entry_type: EntryType) anyerror!*Instance,
+};
+
+/// What EventCounts supplies (Event Timing 2.2).
+pub const EventCountsHooks = struct {
+    /// A new EventCounts in `realm` whose map is `names[i]` -> `counts[i]`.
+    /// The caller's until the engine wraps it.
+    create: *const fn (realm: runtime.Context, names: []const []const u8, counts: []const u64) anyerror!*Instance,
+    /// `counts`' map[name] = value.
+    set: *const fn (counts: *Instance, name: []const u8, value: u64) void,
+};
+
+/// A new PerformanceEventTiming (EventTimings.create).
+pub fn createEventTiming(realm: runtime.Context, init: EventTimingInit) !*Instance {
+    const impl = hooks.read().event_timings orelse return error.NotSupported;
+    return impl.create(realm, init);
+}
+
+/// `entry`'s Event Timing fields, or null.
+pub fn eventTimingRecord(entry: *Instance) ?*event_timing.Record {
+    const impl = hooks.read().event_timings orelse return null;
+    return impl.record(entry);
+}
+
+/// `entry`'s eventTarget and targetSelector (EventTimings.set_target).
+pub fn setEventTimingTarget(entry: *Instance, target: *Instance, selector: []const u8) !void {
+    const impl = hooks.read().event_timings orelse return error.NotSupported;
+    return impl.set_target(entry, target, selector);
+}
+
+/// A copy of `entry` of `entry_type` (EventTimings.copy).
+pub fn copyEventTiming(entry: *Instance, entry_type: EntryType) !*Instance {
+    const impl = hooks.read().event_timings orelse return error.NotSupported;
+    return impl.copy(entry, entry_type);
+}
+
+/// A new EventCounts (EventCountsHooks.create).
+pub fn createEventCounts(realm: runtime.Context, names: []const []const u8, counts: []const u64) !*Instance {
+    const impl = hooks.read().event_counts orelse return error.NotSupported;
+    return impl.create(realm, names, counts);
+}
+
+/// `counts`' map[name] = value (EventCountsHooks.set).
+pub fn setEventCount(counts: *Instance, name: []const u8, value: u64) void {
+    const impl = hooks.read().event_counts orelse return;
+    impl.set(counts, name, value);
 }
 
 /// The time origin timestamp of `realm`'s global (ms since the Unix epoch),
@@ -1993,4 +2209,31 @@ test "navigation entries are a Window's alone; the other supported types are eve
     try std.testing.expect(std.mem.indexOfScalar(EntryType, worker_types, .navigation) == null);
     try std.testing.expect(std.mem.indexOfScalar(EntryType, worker_types, .resource) != null);
     try std.testing.expectEqual(@as(usize, 0), supportedAmong(&.{"navigation"}, .worker).count());
+}
+
+test "long-animation-frame is a Window's alone, buffered up to 200 entries and available from the timeline" {
+    // The timing entry types registry: "long-animation-frame",
+    // availableFromTimeline true, maxBufferSize 200; Long Animation Frames
+    // §3: supported "for Window contexts".
+    const loaf = EntryType.fromName("long-animation-frame") orelse return error.Unknown;
+    try std.testing.expectEqualStrings("long-animation-frame", loaf.name());
+    try std.testing.expectEqual(@as(?usize, 200), loaf.maxBufferSize());
+    try std.testing.expect(loaf.availableFromTimeline());
+    try std.testing.expect(std.mem.indexOfScalar(EntryType, supportedEntryTypes(.window), loaf) != null);
+    try std.testing.expect(std.mem.indexOfScalar(EntryType, supportedEntryTypes(.worker), loaf) == null);
+}
+
+test "event and first-input are a Window's alone, buffered up to 150 and 1 entries, available from the timeline" {
+    // The timing entry types registry: "event" (maxBufferSize 150) and
+    // "first-input" (1), availableFromTimeline true; Event Timing 2.1: both
+    // in supportedEntryTypes "for Window contexts".
+    const event = EntryType.fromName("event") orelse return error.Unknown;
+    const first_input = EntryType.fromName("first-input") orelse return error.Unknown;
+    try std.testing.expectEqual(@as(?usize, 150), event.maxBufferSize());
+    try std.testing.expectEqual(@as(?usize, 1), first_input.maxBufferSize());
+    try std.testing.expect(event.availableFromTimeline() and first_input.availableFromTimeline());
+    for ([_]EntryType{ event, first_input }) |t| {
+        try std.testing.expect(std.mem.indexOfScalar(EntryType, supportedEntryTypes(.window), t) != null);
+        try std.testing.expect(std.mem.indexOfScalar(EntryType, supportedEntryTypes(.worker), t) == null);
+    }
 }

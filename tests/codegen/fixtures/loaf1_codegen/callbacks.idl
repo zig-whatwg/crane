@@ -1,0 +1,13 @@
+// Lane loaf1: callbacks whose generated helpers hand the engine their type's
+// name (Long Animation Frames' invoker name for a user callback).
+typedef double DOMHighResTimeStamp;
+
+interface Node {};
+
+callback FrameCallback = undefined (DOMHighResTimeStamp time);
+callback MakeNode = Node ();
+callback ReadyCallback = Promise<undefined> ();
+
+callback interface Filter {
+  unsigned short acceptNode(Node node);
+};

@@ -428,7 +428,7 @@ fn expectTakenOutlivesTheCall(kind: Call.Kind) !void {
     defer taken.release();
     try page.run("delete globalThis.made; 'ok'");
     try page.collect();
-    const completion = try protocol.invokeCallbackFunction(page.realm, &taken, .undefined, &.{}, .rethrow);
+    const completion = try protocol.invokeCallbackFunction(page.realm, "", &taken, .undefined, &.{}, .rethrow);
     switch (completion) {
         .normal => |v| v.release(),
         .throw => |e| {
@@ -766,7 +766,7 @@ test "a kept callback interface outlives the call and a collection, and its oper
     defer kept.release();
     try page.run("delete globalThis.listener; 'ok'");
     try page.collect();
-    const completion = try protocol.callUserObjectOperation(page.realm, &kept, "handleEvent", .undefined, &.{}, .rethrow);
+    const completion = try protocol.callUserObjectOperation(page.realm, "", &kept, "handleEvent", .undefined, &.{}, .rethrow);
     switch (completion) {
         .normal => |v| v.release(),
         .throw => |e| {
@@ -882,7 +882,7 @@ test "an overload variant's taken callback outlives the variant and a collection
     probe_taken = null;
     defer taken.release();
     try page.collect();
-    const completion = try protocol.invokeCallbackFunction(page.realm, &taken, .undefined, &.{}, .rethrow);
+    const completion = try protocol.invokeCallbackFunction(page.realm, "", &taken, .undefined, &.{}, .rethrow);
     switch (completion) {
         .normal => |v| v.release(),
         .throw => |e| {

@@ -163,23 +163,21 @@ pub const Realm = struct {
     // Calls
     // ------------------------------------------------------------------
 
-    /// WebIDL "invoke a callback function" with "rethrow": call `function`
-    /// with `this` (undefined when null) and return its completion. Both arms
-    /// are owned.
-    pub fn call(self: Realm, function: Value, this: ?Value, args: []const Value) Error!Completion {
+    /// WebIDL "invoke a callback function" with "rethrow", through
+    /// `Callback`'s generated invoker (a `callbacks.call` module of a callback
+    /// whose return type is `any`: the start algorithms' callbacks): call
+    /// `function` with `this` (undefined when null) and `args`, converted by
+    /// the generated invoker in F's realm, and return its completion. Both
+    /// arms are owned.
+    pub fn invokeAny(self: Realm, comptime Callback: type, function: Value, this: ?Value, args: Callback.Args) Error!Completion {
+        if (comptime Callback.Return != runtime.JSValue) @compileError("invokeAny is for a callback returning any");
         // Borrowed for the call: the function stays its holder's.
-        const callback: engine.CallbackFunction = .{
-            .function = .{ .value = function.value },
-            .context = self.ctx,
-        };
-        var argument_values: [8]runtime.JSValue = undefined;
-        if (args.len > argument_values.len) return error.V8Failure;
-        for (args, 0..) |arg, i| argument_values[i] = arg.value;
-        const this_arg: engine.CallbackThis = if (this) |t| .{ .value = t.value } else .undefined;
-        const completion = engine.invokeCallbackFunction(self.ctx, &callback, this_arg, argument_values[0..args.len], .rethrow) catch |err|
+        const callback = self.callbackOf(function);
+        const returned = Callback.invoke(self.ctx, &callback, thisOf(this), args, .rethrow, self.ctx.allocator) catch |err|
             return fromEngineError(err);
-        return switch (completion) {
-            .normal => |v| .{ .normal = adopt(self.ctx, v) },
+        return switch (returned) {
+            // `any`: the held value IS its handle, which the Value takes.
+            .normal => |held| .{ .normal = adopt(self.ctx, held.js) },
             .throw => |e| .{ .thrown = adopt(self.ctx, e) },
         };
     }
@@ -887,6 +885,27 @@ pub const Deferred = struct {
         dispose(self.promise);
         self.promise = .{ .value = .undefined, .realm = self.promise.realm };
         self.traced = .{ .owner = owner, .slot = at };
+    }
+
+    /// The promise has been handed out - a method's return value, a pull's
+    /// result - and from here on the Deferred only settles it: it lets go of
+    /// its own hold. While the promise is pending its capability holds it
+    /// (realm-tagged: protocol_realms weakens it at the realm's detach), and
+    /// once it is settled nothing here does - whoever it was handed to
+    /// keeps it. Never read a handed-over Deferred's promise (`promiseOf`,
+    /// `markHandled`, `returnOwned`); `deinit` stays as it was.
+    ///
+    /// A Deferred's own hold is a strong engine handle, and a read a
+    /// destroyed document never finishes keeps its Deferred: a body read's
+    /// promise (fetch_body.FullRead) and its stream's pull promise
+    /// (fetch_body.PipeStream) rooted the realm of a closed popup for the
+    /// Browser's life (lane hleakoac1). `traceFrom` would also do, at the
+    /// price of a private property set per settled promise, for a slot
+    /// nothing reads.
+    pub fn handOver(self: *Deferred) void {
+        std.debug.assert(self.traced == null);
+        dispose(self.promise);
+        self.promise = .{ .value = .undefined, .realm = self.promise.realm };
     }
 
     /// The promise, OWNED (dispose it): a second hold for an untraced

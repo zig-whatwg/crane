@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const ObservableSubscriptionCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "ObservableSubscriptionCallback" };
 
 pub const Args = struct {
     value: runtime.JSValue,

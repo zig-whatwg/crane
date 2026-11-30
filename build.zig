@@ -323,7 +323,27 @@ const TestVerify = struct {
     /// Whether the files were asked for at all (-Dverify-files or
     /// -Dverify-base); without them the step fails, saying how to ask.
     asked: bool = false,
+    /// The test executables rooted in tools/ or tests/wpt_runner/ that
+    /// `addSuiteRun` runs - a tool's or a runner module's tests live in the
+    /// module - for `finishTestVerify` to verify the files there
+    /// (`verifyHostTargets`; lane gatefix2).
+    hosts: std.ArrayList(VerifyHost) = .empty,
 };
+
+/// A test executable whose root is in tools/ or tests/wpt_runner/ (`TestVerify.hosts`).
+const VerifyHost = struct {
+    exe: *std.Build.Step.Compile,
+    /// Its suite's name (`addSuiteRun`).
+    name: []const u8,
+    /// Its root source file, repository-relative.
+    root: []const u8,
+};
+
+/// Whether test-verify finds `path`'s executable among `TestVerify.hosts`:
+/// a tool's file (tools/**) or the WPT runner's (tests/wpt_runner/).
+fn isVerifyHostPath(path: []const u8) bool {
+    return std.mem.endsWith(u8, path, ".zig") and (std.mem.startsWith(u8, path, "tools/") or std.mem.startsWith(u8, path, "tests/wpt_runner/"));
+}
 
 /// The launcher's settings per suite and the types of a row
 /// (tools/test_suites.zig, where an engine adapter's build file declares its
@@ -475,9 +495,16 @@ fn addSuiteRunWith(b: *std.Build, launch: *const TestLaunch, test_exe: *std.Buil
     launch.test_exes.append(b.allocator, test_exe) catch @panic("OOM");
     launch.test_runs.append(b.allocator, run) catch @panic("OOM");
     // test-verify of a src/ file's inline tests, from the executable rooted
-    // in its module (addSrcTestVerify).
+    // in its module (addSrcTestVerify); of a tool's or a runner module's,
+    // from the executable `finishTestVerify` picks among these.
     if (groups.len == 0) if (test_exe.root_module.root_source_file) |root| switch (root) {
-        .src_path => |p| if (p.owner == b and std.mem.startsWith(u8, p.sub_path, "src/")) addSrcTestVerify(b, launch, test_exe, name, std.fs.path.dirname(p.sub_path).?),
+        .src_path => |p| if (p.owner == b) {
+            if (std.mem.startsWith(u8, p.sub_path, "src/")) {
+                addSrcTestVerify(b, launch, test_exe, name, std.fs.path.dirname(p.sub_path).?);
+            } else if (isVerifyHostPath(p.sub_path)) {
+                launch.verify.hosts.append(b.allocator, .{ .exe = test_exe, .name = name, .root = p.sub_path }) catch @panic("OOM");
+            }
+        },
         else => {},
     };
     // -Dtest-filter: run-time selection, so the executable stays the cached
@@ -1277,15 +1304,120 @@ fn addSrcTestVerify(b: *std.Build, launch: *const TestLaunch, test_exe: *std.Bui
     v.step.dependOn(&run.step);
 }
 
-/// The verify files no directory executable took fail the step, by name.
-fn finishTestVerify(b: *std.Build, v: *TestVerify) void {
+/// Where test-verify verifies a tool's or a runner module's file
+/// (`verifyHostTargets`): one executable and the name prefix of the file's
+/// tests there.
+const VerifyTarget = struct { host: VerifyHost, prefix: []const u8 };
+
+/// The executable, among `hosts`, that verifies `file` (tools/** or
+/// tests/wpt_runner/, whose tests live in the module - lane gatefix2):
+/// 1. the executables rooted at the file itself: its tests are
+///    "<stem>.test.<name>" there (tools/merge_gate.zig: merge_gate.test.);
+/// 2. else the one executable rooted in the deepest directory above the
+///    file that holds any: the file's path from that directory, dotted
+///    (tools/perf_bench/cost.zig in tools-perf_bench: cost.test.).
+/// Either is strict: a root that does not reach the file has no test of
+/// its prefix, and the launcher fails the step. A directory with several
+/// roots, none of them the file, cannot say which of them holds its tests:
+/// the answer is null and `why` says to root a suite at the file - so no
+/// file is ever verified by a run that may find nothing of it (the
+/// `--verify-may-miss` of a src/ module root).
+fn verifyHostTargets(b: *std.Build, hosts: []const VerifyHost, file: []const u8, why: *[]const u8) ?[]const VerifyTarget {
+    var out: std.ArrayList(VerifyTarget) = .empty;
+    for (hosts) |h| if (std.mem.eql(u8, h.root, file)) {
+        out.append(b.allocator, .{ .host = h, .prefix = b.fmt("{s}.test.", .{std.fs.path.stem(file)}) }) catch @panic("OOM");
+    };
+    if (out.items.len > 0) return out.items;
+    // The launcher cannot verify itself ([ruling gatefix2-3]): its own tests
+    // run outside launch.test_exes (`own_tests`, run directly), so no host
+    // holds them and ThreadSanitizer never instruments them.
+    if (std.mem.startsWith(u8, file, "tools/test_launcher/")) {
+        why.* = b.fmt("{s}: the launcher cannot verify itself - its own tests (own_tests) run outside launch.test_exes and ThreadSanitizer; they still run in zig build test (test-launcher), and merge_gate exempts the file", .{file});
+        return null;
+    }
+    // The top of the search: tools/ for a tool, tests/wpt_runner/ for the runner's.
+    const top = if (std.mem.startsWith(u8, file, "tools/")) "tools" else "tests/wpt_runner";
+    var dir = std.fs.path.dirname(file) orelse top;
+    while (true) {
+        var in_dir: std.ArrayList(VerifyHost) = .empty;
+        for (hosts) |h| if (std.mem.eql(u8, std.fs.path.dirname(h.root) orelse "", dir)) in_dir.append(b.allocator, h) catch @panic("OOM");
+        if (in_dir.items.len == 1) {
+            const rel = file[dir.len + 1 .. file.len - ".zig".len];
+            const dotted = b.allocator.dupe(u8, rel) catch @panic("OOM");
+            std.mem.replaceScalar(u8, dotted, '/', '.');
+            out.append(b.allocator, .{ .host = in_dir.items[0], .prefix = b.fmt("{s}.test.", .{dotted}) }) catch @panic("OOM");
+            return out.items;
+        }
+        if (in_dir.items.len > 1) {
+            why.* = b.fmt("{s} is no suite's root, and {s}/ holds the roots of {d} suites, so none of them can be said to hold its tests: root a suite at it (addSuiteRun of a module rooted at {s}, as tools-stdout_stream is)", .{ file, dir, in_dir.items.len, file });
+            return null;
+        }
+        if (std.mem.eql(u8, dir, top)) break;
+        dir = std.fs.path.dirname(dir) orelse break;
+    }
+    why.* = b.fmt("{s}: no suite this build makes is rooted in its directory or above it, up to {s}/ (select every suite: no -Dspec, or -Dspec=all)", .{ file, top });
+    return null;
+}
+
+/// A verify run of `test_exe` (suite `name`) for the tests named by
+/// `prefixes`: 10 times in one process and 5 alone, or once under
+/// -Dsanitize-thread; strict - a prefix with no test fails it.
+fn addVerifyRun(b: *std.Build, launch: *const TestLaunch, test_exe: *std.Build.Step.Compile, name: []const u8, prefixes: []const []const u8) void {
+    const run = b.addRunArtifact(launch.launcher);
+    run.setName(b.fmt("test-verify {s}", .{name}));
+    run.addArtifactArg(test_exe);
+    run.addArg(b.fmt("--name={s}", .{name}));
+    for (prefixes) |prefix| run.addArg(b.fmt("--verify={s}", .{prefix}));
+    if (launch.sanitize_thread) {
+        run.addArgs(&.{ "--verify-batched=1", "--verify-alone=0", "--sanitize-thread" });
+        run.addPrefixedFileArg("--tsan-suppressions=", b.path("tools/test_launcher/tsan_suppressions.txt"));
+    }
+    if (launch.many_browsers) run.addArg("--many-browsers");
+    addGroupArgs(b, run, launch, &.{.{ .prefix = "", .config = suiteConfig(launch.engine, name), .plain = false }}, launch.many_browsers, false);
+    if (launch.jobs) |jobs| run.addArg(b.fmt("--jobs={d}", .{jobs}));
+    run.addArg(b.fmt("--timeout={d}", .{launch.timeout}));
+    run.addArg(b.fmt("--out=tmp/test-launch/{s}.verify{s}.jsonl", .{ name, if (launch.sanitize_thread) ".tsan" else "" }));
+    run.setCwd(b.path("."));
+    // A verification is a run, never a cache hit.
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    launch.verify.step.dependOn(&run.step);
+}
+
+/// The files of tools/ and tests/wpt_runner/ are verified from the
+/// executable `verifyHostTargets` names, one run per executable for all of
+/// its files; then the verify files nothing took fail the step, by name.
+fn finishTestVerify(b: *std.Build, launch: *const TestLaunch) void {
+    const v = launch.verify;
     if (!v.asked) {
         v.step.dependOn(&b.addFail("test-verify: name the test files: -Dverify-files=tests/<dir>/<file>_test.zig,... (or -Dverify-base=main where there is a git checkout)").step);
         return;
     }
     if (v.files.len == 0) return; // nothing changed: nothing to verify
+    const Plan = struct { host: VerifyHost, prefixes: std.ArrayList([]const u8) };
+    var plans: std.ArrayList(Plan) = .empty;
+    for (v.files, v.matched) |file, *matched| {
+        if (matched.* or !isVerifyHostPath(file)) continue;
+        var why: []const u8 = "";
+        const targets = verifyHostTargets(b, v.hosts.items, file, &why) orelse {
+            v.step.dependOn(&b.addFail(b.fmt("test-verify: {s}", .{why})).step);
+            matched.* = true; // said above, not again below
+            continue;
+        };
+        matched.* = true;
+        for (targets) |t| {
+            const plan = for (plans.items) |*p| {
+                if (p.host.exe == t.host.exe and std.mem.eql(u8, p.host.name, t.host.name)) break p;
+            } else blk: {
+                plans.append(b.allocator, .{ .host = t.host, .prefixes = .empty }) catch @panic("OOM");
+                break :blk &plans.items[plans.items.len - 1];
+            };
+            plan.prefixes.append(b.allocator, t.prefix) catch @panic("OOM");
+        }
+    }
+    for (plans.items) |p| addVerifyRun(b, launch, p.host.exe, p.host.name, p.prefixes.items);
     for (v.files, v.matched) |file, matched| {
-        if (!matched) v.step.dependOn(&b.addFail(b.fmt("test-verify: {s} is no test file of a suite this build makes (a tests/<dir>/**/*_test.zig file, or a src/**/*.zig file under a src/ module root's directory; select every suite: no -Dspec, or -Dspec=all)", .{file})).step);
+        if (!matched) v.step.dependOn(&b.addFail(b.fmt("test-verify: {s} is no test file of a suite this build makes (a tests/<dir>/**/*_test.zig file, a src/**/*.zig file under a src/ module root's directory, or a tools/** or tests/wpt_runner/*.zig file a suite's executable holds; select every suite: no -Dspec, or -Dspec=all)", .{file})).step);
     }
 }
 
@@ -4965,6 +5097,9 @@ pub fn build(b: *std.Build) void {
             "tests/wpt_runner/work_queue.zig",
             "tests/wpt_runner/build_compare.zig",
             "tests/wpt_runner/handle_gate.zig",
+            // Imported by several of the runner's modules: its own suite, so
+            // that test-verify can take it (finishTestVerify).
+            "tests/wpt_runner/test_harness.zig",
             // The A/B runner (lane tool1-ab) and what it shares with perf_bench
             // window: the clock, commit abbreviations, SHA256SUMS.
             "tests/wpt_runner/ab.zig",
@@ -4991,11 +5126,10 @@ pub fn build(b: *std.Build) void {
                 }),
             });
             const run_harness_tests = addSuiteRun(b, launch, harness_tests, b.fmt("wpt_runner-{s}", .{std.fs.path.stem(src)}), null);
-            // test-verify for the runner's own modules: their tests live in
-            // the module (no *_test.zig), so each module root is its own
-            // "directory executable" of one file for the verify mode -
-            // -Dverify-files=tests/wpt_runner/work_queue.zig.
-            if (std.mem.startsWith(u8, src, "tests/wpt_runner/")) addTestVerify(b, launch, harness_tests, b.fmt("wpt_runner-{s}", .{std.fs.path.stem(src)}), "tests/wpt_runner", &.{std.fs.path.basename(src)});
+            // test-verify for the runner's own modules (their tests live in
+            // the module, no *_test.zig): -Dverify-files=tests/wpt_runner/
+            // work_queue.zig verifies from this executable, the one rooted at
+            // the file (finishTestVerify).
             // manifest.zig has a regression test that reads the real
             // tests/wpt/MANIFEST.json by relative path (and skips itself when
             // the WPT checkout is absent), so it must run from the repo root.
@@ -5031,8 +5165,7 @@ pub fn build(b: *std.Build) void {
             _ = addTestRoot(b, test_step, command_lifetime_test, "ar3-command-lifetime", null, target, &command_test_imports, true, launch, tests_engine_link);
         }
         if (test_selection.file == null or std.mem.eql(u8, test_selection.file.?, crashtest_execution_test)) {
-            const crashtest_exe = addTestRoot(b, test_step, crashtest_execution_test, "crashtest-execution", null, target, &command_test_imports, true, launch, tests_engine_link);
-            addTestVerify(b, launch, crashtest_exe, "crashtest-execution", "tests/wpt_runner", &.{"crashtest_execution_test.zig"});
+            _ = addTestRoot(b, test_step, crashtest_execution_test, "crashtest-execution", null, target, &command_test_imports, true, launch, tests_engine_link);
         }
     }
 
@@ -5260,10 +5393,9 @@ pub fn build(b: *std.Build) void {
     ubsan_symbols_module.addOptions("ubsan_fixtures", ubsan_fixtures);
     const ubsan_symbols_exe = b.addExecutable(.{ .name = "ubsan_symbols", .root_module = ubsan_symbols_module });
     const ubsan_symbols_tests = b.addTest(.{ .root_module = ubsan_symbols_module });
+    // Verify mode for its tests, which live in the tool, from this
+    // executable (finishTestVerify): -Dverify-files=tools/ubsan_symbols.zig.
     test_step.dependOn(&addSuiteRun(b, launch, ubsan_symbols_tests, "tools-ubsan_symbols", null).step);
-    // Verify mode for its tests, which live in the tool:
-    // -Dverify-files=tools/ubsan_symbols.zig.
-    addTestVerify(b, launch, ubsan_symbols_tests, "tools-ubsan_symbols", "tools", &.{"ubsan_symbols.zig"});
 
     // ========================================================================
     // The thread-local block check
@@ -5311,10 +5443,17 @@ pub fn build(b: *std.Build) void {
     thread_local_size_module.addOptions("thread_local_fixtures", thread_local_fixtures);
     const thread_local_size_exe = b.addExecutable(.{ .name = "thread_local_size", .root_module = thread_local_size_module });
     const thread_local_size_tests = b.addTest(.{ .root_module = thread_local_size_module });
+    // Verify mode for its tests, which live in the tool, from this
+    // executable (finishTestVerify): -Dverify-files=tools/thread_local_size.zig.
     test_step.dependOn(&addSuiteRun(b, launch, thread_local_size_tests, "tools-thread_local_size", null).step);
-    // Verify mode for its tests, which live in the tool:
-    // -Dverify-files=tools/thread_local_size.zig.
-    addTestVerify(b, launch, thread_local_size_tests, "tools-thread_local_size", "tools", &.{"thread_local_size.zig"});
+    // tools/thread_local_size_scope.zig, which build.zig imports too, in a
+    // suite of its own: tools/ holds many suites' roots, and test-verify
+    // takes a file there from the one rooted at it.
+    test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/thread_local_size_scope.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) }), "tools-thread_local_size_scope", null).step);
     const thread_local_size_run = b.addRunArtifact(thread_local_size_exe);
     thread_local_size_run.has_side_effects = true;
     thread_local_size_run.setCwd(b.path("."));
@@ -5411,12 +5550,9 @@ pub fn build(b: *std.Build) void {
     fw_matrix_step.dependOn(&install_fw_matrix.step);
     const fw_matrix_tests = b.addTest(.{ .root_module = fw_matrix_module });
     const run_fw_matrix_tests = addSuiteRun(b, launch, fw_matrix_tests, "tools-fw_matrix", null);
+    // Its files are verified from this executable, the one rooted in
+    // tools/fw_matrix/ (finishTestVerify).
     test_step.dependOn(&run_fw_matrix_tests.step);
-    addTestVerify(b, launch, fw_matrix_tests, "tools-fw_matrix", "tools/fw_matrix", &.{
-        "main.zig",      "journal.zig", "exclusions.zig", "manifest.zig", "readers.zig",
-        "generated.zig", "server.zig",  "fetch.zig",      "run.zig",      "report.zig",
-        "external.zig",  "card.zig",
-    });
     // The manifest and the exclusion lists, read strictly: every entry with
     // its reason, each belonging to a page.
     const fw_matrix_check = b.addRunArtifact(fw_matrix_exe);
@@ -5448,8 +5584,9 @@ pub fn build(b: *std.Build) void {
     const mcp_diff_exe = b.addExecutable(.{ .name = "mcp_diff", .root_module = mcp_diff_module });
     b.step("mcp-diff", "Build the MCP differential suite's harness alone (zig-out/bin/mcp_diff)").dependOn(&b.addInstallArtifact(mcp_diff_exe, .{}).step);
     const mcp_diff_tests = b.addTest(.{ .root_module = mcp_diff_module });
+    // Its files are verified from this executable, the one rooted in
+    // tools/mcp_diff/ (finishTestVerify).
     test_step.dependOn(&addSuiteRun(b, launch, mcp_diff_tests, "tools-mcp_diff", null).step);
-    addTestVerify(b, launch, mcp_diff_tests, "tools-mcp_diff", "tools/mcp_diff", &.{ "main.zig", "client.zig", "user_agent.zig" });
 
     // tools/build_probe.zig: what the configure would ask the machine, asked
     // at make time.
@@ -5908,7 +6045,14 @@ pub fn build(b: *std.Build) void {
     const merge_gate_tests_run = addSuiteRun(b, launch, merge_gate_tests, "tools-merge_gate", null);
     test_step.dependOn(&merge_gate_tests_run.step);
     b.step("test-merge-gate", "Run tools/merge_gate.zig's own tests").dependOn(&merge_gate_tests_run.step);
-    addTestVerify(b, launch, merge_gate_tests, "tools-merge_gate", "tools", &.{"merge_gate.zig"});
+    // tools/stdout_stream.zig, which many tools import by path, in a suite
+    // of its own: tools/ holds many suites' roots, and test-verify takes a
+    // file there from the one rooted at it.
+    test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/stdout_stream.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) }), "tools-stdout_stream", null).step);
     // Unicode IDNA tables are regenerated explicitly; normal tests use inline fixtures only.
     const idna_tables_module = b.createModule(.{
         .root_source_file = b.path("tools/url/generate_idna_tables.zig"),
@@ -6122,6 +6266,36 @@ pub fn build(b: *std.Build) void {
     lint_page_allocator_step.dependOn(&lint_page_allocator.step);
     test_step.dependOn(&lint_page_allocator.step);
     test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = lint_page_allocator_module }), "tools-lint_page_allocator", null).step);
+
+    // ========================================================================
+    // LINT: a callback is invoked through its generated invoker
+    // ========================================================================
+    // WebIDL "invoke a callback function" converts each argument in F's
+    // realm and the result to the return type, and codegen writes that
+    // conversion from the IDL (callbacks.call.<Type>.invoke,
+    // interfaces.<Interface>.invoke_<op>). tools/lint_callback_invocations.zig
+    // fails on any call of the engine's callback invocation operations in
+    // src/ outside the protocol, the adapters and the generated layer, but
+    // for the one site it allows by name (lane bindfix2). Not a ratchet: any
+    // other use fails.
+    const lint_callbacks_module = b.createModule(.{
+        .root_source_file = b.path("tools/lint_callback_invocations.zig"),
+        // Build-time tool: runs on the host, as codegen does.
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    const lint_callbacks_exe = b.addExecutable(.{
+        .name = "lint_callback_invocations",
+        .root_module = lint_callbacks_module,
+    });
+    const lint_callbacks_step = b.step("lint-callbacks", "Fail on a callback invoked by hand (an engine callback invocation operation) in src/ outside the protocol, the adapters and the generated invokers");
+    const lint_callbacks = b.addRunArtifact(lint_callbacks_exe);
+    // It reads src/, which the build graph does not track.
+    lint_callbacks.has_side_effects = true;
+    lint_callbacks.setCwd(b.path("."));
+    lint_callbacks_step.dependOn(&lint_callbacks.step);
+    test_step.dependOn(&lint_callbacks.step);
+    test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = lint_callbacks_module }), "tools-lint_callback_invocations", null).step);
 
     // ========================================================================
     // LINT: every held computed style is released where it was taken
@@ -6865,7 +7039,7 @@ pub fn build(b: *std.Build) void {
         checkEveryTestDirectoryIsASuite(b, test_selection.suite_dirs.items, test_selection.inputs);
     }
     if (launch.sanitize_thread) instrumentForThreadSanitizer(b, launch);
-    finishTestVerify(b, launch.verify);
+    finishTestVerify(b, launch);
 
     // Every C library each build links is compiled in the mode and with the
     // C sanitizer that build's modes say (build_mode.zig checkCLibraries),
@@ -8651,6 +8825,9 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     browser_mod.addImport("engine", engine_mod);
     browser_mod.addImport("runtime", runtime_mod);
     browser_mod.addImport("interfaces", interfaces_mod);
+    // Timers and animation frames invoke through their generated invokers
+    // (Context.invokeTimerHandler, invokeFrameRequestCallback; lane bindfix2).
+    browser_mod.addImport("callbacks", callbacks_mod);
     // crane.Process installs the mixins' hooks (mixins.installHooks).
     browser_mod.addImport("mixins", mixins_mod);
     browser_mod.addImport("namespaces", namespaces_mod);

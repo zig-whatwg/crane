@@ -80,6 +80,27 @@ fn nodeDocument(node: *Instance) ?*Instance {
     return interfaces.Node.get_ownerDocument(node) catch null;
 }
 
+/// HTML 8.1.7.3 for an input event the embedder hands the user agent (a
+/// WebDriver action, CDP's Input domain): the user agent queues it as a task
+/// of its own on the user interaction task source, owned by the target's
+/// node document, and the task is timed as every task is - Long Animation
+/// Frames' "record task start time" before it and "record task end time"
+/// after it (dom.script_timing.beginInputTask). Null - nothing to end - for
+/// no target, or one whose document is not fully active.
+fn beginInputTask(target: ?*Instance) ?dom.script_timing.InputTask {
+    const node = target orelse return null;
+    const document = nodeDocument(node) orelse return null;
+    if (!isFullyActive(document)) return null;
+    return dom.script_timing.beginInputTask(document);
+}
+
+/// The element under `pointer`, read without `currentTarget`'s update of a
+/// document the pointer left: the input task's target, whose own steps then
+/// read it as before.
+fn underPointer(pointer: *const Pointer) ?*Instance {
+    return if (pointer.hit) |weak| weak.get() else null;
+}
+
 fn windowOf(document: *Instance) ?*Instance {
     return interfaces.Document.get_defaultView(document) catch null;
 }
@@ -759,6 +780,12 @@ fn ancestors(node: *Instance, out: []*Instance) usize {
 /// old one, over and enter at the new - then pointermove and mousemove; all
 /// at the pointer's capture target instead while it is captured.
 pub fn pointerMove(pointer: *Pointer, hit: *Instance, modifiers: Modifiers) void {
+    const task = beginInputTask(hit);
+    defer dom.script_timing.endInputTask(task);
+    pointerMoveSteps(pointer, hit, modifiers);
+}
+
+fn pointerMoveSteps(pointer: *Pointer, hit: *Instance, modifiers: Modifiers) void {
     // A pointer cannot be moved onto an element of a document that is not
     // fully active: nothing of it is shown, so no hit test finds it
     // (`Pointer.currentTarget` says what the engines do). WebDriver refuses
@@ -860,6 +887,12 @@ fn noteDiscreteInput(node: *Instance) void {
 }
 
 pub fn pointerDown(pointer: *Pointer, button: u3, modifiers: Modifiers) void {
+    const task = beginInputTask(underPointer(pointer));
+    defer dom.script_timing.endInputTask(task);
+    pointerDownSteps(pointer, button, modifiers);
+}
+
+fn pointerDownSteps(pointer: *Pointer, button: u3, modifiers: Modifiers) void {
     const hit = pointer.currentTarget() orelse return;
     noteDiscreteInput(hit);
     const bit = buttonBit(button);
@@ -1051,6 +1084,12 @@ fn commonAncestor(a: *Instance, b: *Instance) ?*Instance {
 /// common inclusive ancestor of where it went down and came up (Pointer
 /// Events 3.3.12.3).
 pub fn pointerUp(pointer: *Pointer, button: u3, modifiers: Modifiers) void {
+    const task = beginInputTask(underPointer(pointer));
+    defer dom.script_timing.endInputTask(task);
+    pointerUpSteps(pointer, button, modifiers);
+}
+
+fn pointerUpSteps(pointer: *Pointer, button: u3, modifiers: Modifiers) void {
     const bit = buttonBit(button);
     if (pointer.buttons & bit == 0) return;
     if (pointer.currentTarget()) |over| noteDiscreteInput(over);
@@ -1178,6 +1217,12 @@ pub const WheelDelta = struct {
 /// into a document that has gone (`inFullyActiveDocument`), and a wheel is
 /// no activation-triggering input event (HTML 6.4.2).
 pub fn wheel(pointer: *const Pointer, target: *Instance, delta: WheelDelta, modifiers: Modifiers) bool {
+    const task = beginInputTask(target);
+    defer dom.script_timing.endInputTask(task);
+    return wheelSteps(pointer, target, delta, modifiers);
+}
+
+fn wheelSteps(pointer: *const Pointer, target: *Instance, delta: WheelDelta, modifiers: Modifiers) bool {
     if (inFullyActiveDocument(target) == null) return true;
     const init: dictionaries.WheelEventInit = .{
         .base = mouseInit(target, .{ .bubbles = true, .cancelable = true, .composed = true }, modifiers, 0, pointer.buttons, 0, null),
@@ -1367,6 +1412,19 @@ pub fn pointerGone(pointer: *Pointer) void {
 /// lifts where it went down is a tap (Blink and Gecko make a long press a
 /// contextmenu and no click).
 pub fn touchFrame(points: []const *Pointer, modifiers: Modifiers) void {
+    // One touch frame, one platform event: the task of the first contact
+    // that is over an element.
+    var target: ?*Instance = null;
+    for (points) |point| {
+        target = underPointer(point);
+        if (target != null) break;
+    }
+    const task = beginInputTask(target);
+    defer dom.script_timing.endInputTask(task);
+    touchFrameSteps(points, modifiers);
+}
+
+fn touchFrameSteps(points: []const *Pointer, modifiers: Modifiers) void {
     // Pointer events, point by point.
     for (points) |point| switch (point.touch_change) {
         .stationary => {},
@@ -1768,6 +1826,12 @@ fn isKey(key: Key, comptime name: []const u8) bool {
 /// in: keydown, keypress for a key that produces a character (or Enter),
 /// and the default action.
 pub fn keyDown(keyboard: *Keyboard, document: *Instance, key: Key, modifiers: Modifiers) void {
+    const task = if (isFullyActive(document)) beginInputTask(keyTarget(document)) else null;
+    defer dom.script_timing.endInputTask(task);
+    keyDownSteps(keyboard, document, key, modifiers);
+}
+
+fn keyDownSteps(keyboard: *Keyboard, document: *Instance, key: Key, modifiers: Modifiers) void {
     // A document that is not fully active is in no top-level traversable
     // (HTML 7.3.1: a document's node navigable is the navigable whose active
     // document it is, or null), so no key is routed for it: nothing
@@ -1910,6 +1974,12 @@ fn treeRootOf(node: *Instance) *Instance {
 
 /// Release `key`: keyup, then Space's keyboard activation.
 pub fn keyUp(keyboard: *Keyboard, document: *Instance, key: Key, modifiers: Modifiers) void {
+    const task = if (isFullyActive(document)) beginInputTask(keyTarget(document)) else null;
+    defer dom.script_timing.endInputTask(task);
+    keyUpSteps(keyboard, document, key, modifiers);
+}
+
+fn keyUpSteps(keyboard: *Keyboard, document: *Instance, key: Key, modifiers: Modifiers) void {
     // As keyDown: no key is routed for a document that is not fully active.
     if (!isFullyActive(document)) return;
     noteDiscreteInput(document);

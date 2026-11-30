@@ -188,11 +188,11 @@ pub const std_options: std.Options = .{
     .signal_stack_size = null,
 };
 
-// The bug-finding gate counts the line a Browser logs when its heap got a
-// rung below the full one (build_compare.zig `unexpected_rungs`, the
-// allocator-hardening design 10.2): a line under this runner's log level is
-// never written, and the gate then passes having read nothing (audit
-// report-B H1: the line was `log.info`, the runner logs `.warn`).
+// The line a Browser logs when its heap got a rung below the full one is a
+// diagnostic for the person reading the run's log (the gate reads each
+// journal record's `heap_rung` instead: `heapRungOf`, audit report-B H1): a
+// line under this runner's log level is never written (it was `log.info`,
+// the runner logs `.warn`).
 comptime {
     if (!std.log.logEnabled(@import("browser").Browser.heap_rung_log_level, .browser)) @compileError(std.fmt.comptimePrint(
         "src/browser/Browser.zig logs its heap rung line at .{t}, below this runner's log level (.{t}): the bug-finding gate would never see a Browser off the full rung",
@@ -982,7 +982,7 @@ pub fn executeTests(
 
             tally.status = .@"error";
             if (result_stream) |*rs| try rs.writeResults(report.resultsSince(file_first));
-            if (run_journal) |*j| try tally.record(j, test_file.path, currentAgent(browser));
+            if (run_journal) |*j| try tally.record(j, test_file.path, currentAgent(browser), heapRungOf(browser));
             continue;
         };
         defer allocator.free(content);
@@ -1002,7 +1002,7 @@ pub fn executeTests(
 
             tally.status = .@"error";
             if (result_stream) |*rs| try rs.writeResults(report.resultsSince(file_first));
-            if (run_journal) |*j| try tally.record(j, test_file.path, currentAgent(browser));
+            if (run_journal) |*j| try tally.record(j, test_file.path, currentAgent(browser), heapRungOf(browser));
             continue;
         };
         defer parsed.deinit();
@@ -1177,7 +1177,7 @@ pub fn executeTests(
         // anything after this point that kills the process must not be blamed
         // on this test.
         if (result_stream) |*rs| try rs.writeResults(report.resultsSince(file_first));
-        if (run_journal) |*j| try tally.record(j, test_file.path, currentAgent(browser));
+        if (run_journal) |*j| try tally.record(j, test_file.path, currentAgent(browser), heapRungOf(browser));
 
         // Bug-finding V8 handle-count delta check: close the file's page,
         // force GC, and compare against the clean `about:blank` baseline
@@ -1402,8 +1402,9 @@ const FileTally = struct {
         }
     }
 
-    /// Journal this file. `agent`: the page's, whose heap the record reports.
-    fn record(self: *const FileTally, j: *journal.Journal, path: []const u8, agent: ?*engine.Agent) !void {
+    /// Journal this file. `agent`: the page's, whose heap the record reports;
+    /// `heap_rung`: its Browser's heap reservation (`heapRungOf`).
+    fn record(self: *const FileTally, j: *journal.Journal, path: []const u8, agent: ?*engine.Agent, heap_rung: journal.HeapRung) !void {
         const heap = readHeap(agent);
         const ownership = readOwnership() orelse Ownership{};
         try j.record(.{
@@ -1424,6 +1425,7 @@ const FileTally = struct {
             .native_contexts = heap.native_contexts,
             .message = self.message.get(),
             .crashtest = self.crashtest,
+            .heap_rung = heap_rung,
         });
     }
 };
@@ -1489,6 +1491,23 @@ fn currentAgent(browser: *browser_adapter.BrowserAdapter) ?*engine.Agent {
     const page = browser.wpt_browser.browser.current_context orelse return null;
     const window = page.window_instance orelse return null;
     return window.ctx.agent;
+}
+
+/// The heap rung of the Browser that ran the file, as its journal record
+/// names it (journal.Record.heap_rung): the bug-finding gate fails a run
+/// whose records name a rung below full, or none (build_compare.zig
+/// `HeapRungs`; audit report-B H1) - a reading of the Browser itself, in
+/// either build, not a log line.
+fn heapRungOf(browser: *browser_adapter.BrowserAdapter) journal.HeapRung {
+    const Rung = @import("runtime").BrowserScope.Heap.Rung;
+    // Every rung the heap can have has its name in the journal.
+    comptime for (std.enums.values(Rung)) |r| {
+        if (journal.HeapRung.fromString(@tagName(r)) == null) @compileError("journal.HeapRung has no " ++ @tagName(r) ++ ": the journal could not name a Browser's rung");
+    };
+    const rung = browser.wpt_browser.browser.heapRung() orelse return .none;
+    return switch (rung) {
+        inline else => |r| @field(journal.HeapRung, @tagName(r)),
+    };
 }
 
 fn heapGcRequested() bool {
@@ -2807,149 +2826,6 @@ fn superviseRepeat(
     return 0;
 }
 
-// The tests below never run: main.zig is only ever built as an executable, so
-// Zig neither compiles nor executes its test blocks. The argument-parsing,
-// discovery and filtering tests that used to sit here now live in options.zig
-// and discovery.zig, which `zig build test` does run. What remains covers the
-// V8-dependent execution path and is kept until it can be given a home that
-// runs too.
-test "multi-context: TestResult can hold context information" {
-    const allocator = std.testing.allocator;
-
-    // Test that TestResult can be initialized with context
-    var result = try test_harness.TestResult.initWithContext(allocator, "test.any.js", "worker");
-    defer result.deinit(allocator);
-
-    try std.testing.expectEqualStrings("worker", result.context.?);
-    try std.testing.expectEqualStrings("test.any.js", result.test_path);
-}
-
-test "multi-context: TestResult display name includes context" {
-    const allocator = std.testing.allocator;
-
-    // Test with context
-    {
-        var result = try test_harness.TestResult.initWithContext(allocator, "url/test.any.js", "worker");
-        defer result.deinit(allocator);
-
-        const display_name = try result.getDisplayName(allocator);
-        defer allocator.free(display_name);
-
-        try std.testing.expectEqualStrings("url/test.any.js [worker]", display_name);
-    }
-
-    // Test without context (single-context test)
-    {
-        var result = try test_harness.TestResult.init(allocator, "url/test.window.js");
-        defer result.deinit(allocator);
-
-        const display_name = try result.getDisplayName(allocator);
-        defer allocator.free(display_name);
-
-        try std.testing.expectEqualStrings("url/test.window.js", display_name);
-    }
-}
-
-test "multi-context: parsing and context iteration integration" {
-    const allocator = std.testing.allocator;
-
-    // Parse a multi-context test file
-    const content =
-        \\// META: global=window,worker,sharedworker
-        \\test(() => { assert_true(true); });
-    ;
-
-    var parsed = try test_parser.parseTestFile(allocator, "encoding/test.any.js", content);
-    defer parsed.deinit();
-
-    // Simulate the execution loop that would run in each context
-    var results: std.ArrayListUnmanaged(test_harness.TestResult) = .empty;
-    defer {
-        for (results.items) |*r| r.deinit(allocator);
-        results.deinit(allocator);
-    }
-
-    for (parsed.metadata.globals.items) |ctx| {
-        if (ctx.isImplemented()) {
-            // Create a result for this context
-            var result = try test_harness.TestResult.initWithContext(
-                allocator,
-                parsed.path,
-                ctx.toString(),
-            );
-            result.status = .ok;
-            try results.append(allocator, result);
-        }
-    }
-
-    // Should have 1 result (only window is implemented, worker/sharedworker are not)
-    try std.testing.expectEqual(@as(usize, 1), results.items.len);
-
-    // Verify contexts
-    try std.testing.expectEqualStrings("window", results.items[0].context.?);
-}
-
-test "multi-context: GlobalType iteration for test execution" {
-    // Test that we can iterate over parsed globals and filter by implementation status
-    const globals = [_]test_parser.GlobalType{
-        .window,
-        .worker,
-        .sharedworker,
-        .serviceworker,
-        .shadowrealm,
-    };
-
-    var implemented_count: usize = 0;
-    var skipped_count: usize = 0;
-
-    for (globals) |g| {
-        if (g.isImplemented()) {
-            implemented_count += 1;
-        } else {
-            skipped_count += 1;
-        }
-    }
-
-    // only window is implemented (worker disabled due to missing fetch_tests_from_worker)
-    try std.testing.expectEqual(@as(usize, 1), implemented_count);
-    // worker, sharedworker, serviceworker, shadowrealm are not implemented
-    try std.testing.expectEqual(@as(usize, 4), skipped_count);
-}
-
-test "multi-context: result collection per context" {
-    const allocator = std.testing.allocator;
-
-    // Simulate collecting results from multiple context executions
-    var collector = test_harness.ResultCollector.init(allocator);
-    defer collector.deinit();
-
-    // Simulate window context execution
-    try collector.startTest("test.any.js [window]");
-    try collector.addResult(test_harness.SubtestResult{
-        .name = try allocator.dupe(u8, "basic test"),
-        .status = .pass,
-        .duration_ms = 5,
-    });
-    try collector.finishTest(.ok, null, 10);
-
-    // Simulate worker context execution
-    try collector.startTest("test.any.js [worker]");
-    try collector.addResult(test_harness.SubtestResult{
-        .name = try allocator.dupe(u8, "basic test"),
-        .status = .pass,
-        .duration_ms = 8,
-    });
-    try collector.finishTest(.ok, null, 15);
-
-    // Should have 2 test results (one per context)
-    try std.testing.expectEqual(@as(usize, 2), collector.results.items.len);
-
-    // Both should pass
-    const totals = collector.getTotals();
-    try std.testing.expectEqual(@as(usize, 2), totals.passed);
-    try std.testing.expectEqual(@as(usize, 0), totals.failed);
-}
-
 // `calculateTotalTests` used to be covered by a test here that re-implemented
 // its counting inline rather than calling it. Two things were wrong with that:
 // test blocks in main.zig are not part of `harness_sources` and so never run,
@@ -2957,3 +2833,10 @@ test "multi-context: result collection per context" {
 // unimplemented long after it started running. The rule now lives in
 // `TestMetadata.runCount`, in a module the test step actually compiles, and is
 // covered there by the `runCount:` tests.
+// Five `multi-context:` test blocks sat here too, compiled by nothing (lane
+// gatefix2, 2026-11-29, [ruling gatefix2-4]; the user's 11-24 rule for dead
+// tests): two copied test_harness.zig's "TestResult with context" / "without
+// context", one its ResultCollector tests, and two asserted that only the
+// window global is implemented, which test_parser.zig's live
+// `GlobalType.isImplemented` tests contradict. They were deleted: a test of
+// this file's modules goes in the module, which its suite runs.

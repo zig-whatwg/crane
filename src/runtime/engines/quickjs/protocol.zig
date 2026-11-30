@@ -325,6 +325,11 @@ pub fn extractErrorInformation(_: Context, _: JSValue, _: Allocator) Error!engin
 pub fn runningScriptLocation(_: *Agent, _: Allocator) Error!?engine.ScriptLocation {
     return null;
 }
+/// Long Animation Frames "apply source location" needs where a function was
+/// defined; this adapter cannot say.
+pub fn functionDefinitionLocation(_: Context, _: JSValue, _: Allocator) Error!?engine.FunctionDefinitionLocation {
+    return null;
+}
 pub fn parseModule(_: Context, _: []const u8, _: engine.SourcePosition, _: []const u8, _: ?*anyopaque) Error!engine.ParseResult {
     return error.NotSupported;
 }
@@ -359,7 +364,7 @@ pub fn releaseModuleRecord(_: *engine.ModuleRecord) void {}
 // a binding's return, leaveAlgorithmToNative at a callback's), and
 // requestGarbageCollection drains only at depth zero
 // (oweDrainIfInAlgorithm) - as the V8 adapter's dom_algorithm.zig does.
-pub fn invokeCallbackFunction(_: Context, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
+pub fn invokeCallbackFunction(_: Context, _: []const u8, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
     return error.NotSupported;
 }
 
@@ -367,16 +372,16 @@ pub fn invokeCallbackFunction(_: Context, _: *const engine.CallbackFunction, _: 
 /// is a TypeError of the realm, the throw completion), then
 /// JS_CallConstructor(ctx, F, argc, argv) in the function's realm - an
 /// exception result is the throw completion, its value from JS_GetException.
-pub fn constructCallbackFunction(_: Context, _: *const engine.CallbackFunction, _: []const JSValue) Error!engine.Completion {
+pub fn constructCallbackFunction(_: Context, _: []const u8, _: *const engine.CallbackFunction, _: []const JSValue) Error!engine.Completion {
     return error.NotSupported;
 }
-pub fn callUserObjectOperation(_: Context, _: *const engine.CallbackInterface, _: []const u8, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
+pub fn callUserObjectOperation(_: Context, _: []const u8, _: *const engine.CallbackInterface, _: []const u8, _: engine.CallbackThis, _: []const JSValue, _: engine.ExceptionBehavior) Error!engine.Completion {
     return error.NotSupported;
 }
 pub fn invokeCallbackFunctionAs(comptime R: type, comptime _: engine.ReturnOptions, _: Context, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: anytype, _: engine.ExceptionBehavior, _: std.mem.Allocator) Error!engine.Returned(R) {
     return error.NotSupported;
 }
-pub fn invokeCallbackFunctionToPromise(comptime _: engine.PromiseResolution, _: Context, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: anytype) Error!Owned {
+pub fn invokeCallbackFunctionToPromise(comptime _: engine.PromiseResolution, comptime _: []const u8, _: Context, _: *const engine.CallbackFunction, _: engine.CallbackThis, _: anytype) Error!Owned {
     return error.NotSupported;
 }
 pub fn constructCallbackFunctionAs(comptime R: type, comptime _: engine.ReturnOptions, _: Context, _: *const engine.CallbackFunction, _: anytype, _: std.mem.Allocator) Error!engine.Returned(R) {
@@ -448,6 +453,10 @@ pub fn sameValue(_: Context, a: JSValue, b: JSValue) bool {
         .handle => |x| b == .handle and x.ptr == b.handle.ptr,
         .instance => |x| b == .instance and x == b.instance,
     };
+}
+/// engine.identityHash (lane rejprom1): NotSupported, as engine.WeakHold.
+pub fn identityHash(_: Context, _: JSValue) Error!u32 {
+    return error.NotSupported;
 }
 /// ECMAScript ToBoolean over the IDL arms. Only an engine makes a handle,
 /// and this adapter has none: a handle is an object.
@@ -778,6 +787,23 @@ pub fn tracedHoldIsEmpty(_: engine.TracedHold) bool {
 pub fn releaseTracedHold(_: engine.TracedHold) void {}
 /// No collector tracing (the holds are strong): nothing to trace.
 pub fn traceHeld(_: *Tracer, _: engine.TracedHold) void {}
+
+/// engine.WeakHold (lane rejprom1): NotSupported. QuickJS holds no value
+/// weakly here; the one host that does (html.rejected_promises) runs only on
+/// an engine with `promise_rejection_tracking`, which this one does not have.
+pub fn keepValueWeak(_: Context, _: JSValue) Error!engine.WeakHold {
+    return error.NotSupported;
+}
+pub fn weakHoldValue(_: Context, _: engine.WeakHold) Error!?Owned {
+    return error.NotSupported;
+}
+pub fn weakHoldIs(_: Context, _: engine.WeakHold, _: JSValue) bool {
+    return false;
+}
+pub fn weakHoldIsEmpty(_: engine.WeakHold) bool {
+    return true;
+}
+pub fn releaseWeakHold(_: engine.WeakHold) void {}
 pub fn traceWrapperOf(_: *Tracer, _: *Instance) void {}
 pub fn traceVisitOnce(_: *Tracer, _: *const anyopaque) bool {
     return true;

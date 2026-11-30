@@ -14,47 +14,65 @@
 //! unhandledrejection event, and a test waiting on one waited out the harness
 //! timeout.
 //!
-//! Deviation, stated: a LIVE global's "outstanding rejected promises weak set"
-//! holds its promises STRONGLY here, bounded (`max_outstanding`, oldest first),
-//! and released when the global is discarded or goes away. HTML's set is weak,
-//! and so is Blink's: RejectedPromises::ProcessQueueNow makes each reported
-//! Message's promise and exception weak (MakePromiseWeak) before it keeps it
-//! in reported_as_errors_ (third_party/blink/renderer/bindings/core/v8/
-//! rejected_promises.cc, chromium/src 1fc0d8a84960; BSD-3 - reproduced, not
-//! copied). A weak set needs a weak value handle the engine protocol does not
-//! have yet (queued with the integrator, 2026-11-28). What it changes while
-//! the global lives: a promise nobody will ever handle stays alive until its
-//! global is discarded.
+//! The "outstanding rejected promises weak set" holds nothing (lane
+//! rejprom1, ruling rejprom1-1): HTML says it "must not create strong
+//! references to any of its members", and none of the three browsers' does.
+//! Blink makes each reported Message's promise and exception weak
+//! (RejectedPromises::ProcessQueueNow -> MakePromiseWeak, third_party/blink/
+//! renderer/bindings/core/v8/rejected_promises.cc, chromium/src 6262b2534c82;
+//! BSD-3 - reproduced, not copied); WebKit keeps a JSC::WeakGCMap
+//! (Source/WebCore/dom/RejectedPromiseTracker.h, WebKit 3975f44b9b66; BSD-2 -
+//! reproduced, not copied); Gecko keeps no set at all - SpiderMonkey reports
+//! "handle" once per rejected promise with no handler, and every one not
+//! pending is taken as outstanding (xpcom/base/CycleCollectedJSContext.cpp
+//! PromiseRejectionTrackerCallback, mozilla-firefox/firefox 7de980e71adb;
+//! MPL - read, not copied). A member here is a weak hold of its promise and
+//! one of its reason (engine.WeakHold: Blink's two weak handles; the promise's
+//! [[PromiseResult]] keeps the reason while the promise lives), strong again
+//! only for the rejectionhandled task that takes it out (Blink's
+//! MakePromiseStrong, WebKit's DOMPromise). A promise nobody holds is
+//! collected and its member reads empty: swept as the set grows. The probe
+//! (tmp/rejprom1/probe/probe.html, 2026-11-30: Chrome 157, Firefox 161,
+//! Safari 27.0.1) read what this changes: 200 reported promises nothing
+//! held were collected 200/200 in each browser (0/200 here before), and a
+//! removed frame whose Error was the reason of a rejection reported at the
+//! top global was collected in each (kept by the top global's set here
+//! before). It was a strong set bounded at 1,024 until then.
+//!
+//! The set has NO bound (the user's ruling rejprom1-2, 2026-11-30): HTML lets
+//! an implementation limit its size, and the browsers split - Firefox and
+//! Safari keep no bound (2,500 reported, kept and handled rejections: 2,500
+//! rejectionhandled events), Chrome bounds it at 1,000 per agent and drops
+//! the oldest 100 at a time (kMaxReportedHandlersPendingResolution, as above:
+//! 1,000 events); the user ruled for Firefox's and Safari's. With no bound,
+//! the set is keyed by its promises' identity hashes (engine.identityHash),
+//! so "handle" finds its member in one probe - as WebKit's map and Gecko's
+//! promise-ID table do - not by a walk of the whole set.
 //!
 //! A DISCARDED global keeps nothing (`globalDiscarded`, a global teardown step
 //! of dom.unloading_cleanup, lane hleakoac1): its document destroyed with no
 //! successor in it, or its realm detached - a closed popup's, a removed
-//! frame's, a document a navigation replaced - its whole record is released.
-//! Before, the record went only when the global went away, and the global of
-//! a detached realm goes away only when the collector takes the realm - which
-//! the strong promise and reason kept from it: a cycle through a root. A
-//! closed popup with one unhandled rejection kept its Window, its realm and
-//! its record (dom.auxiliary_navigables.Popups) for its Browser's life: a heap
+//! frame's, a document a navigation replaced - its whole record is released:
+//! the strong about-to-be-notified list, and the outstanding set's weak holds,
+//! which must be released while the agent lives. The record once went only
+//! when the global went away, and the global of a detached realm goes away
+//! only when the collector takes the realm - which the strong promise and
+//! reason the set then held kept from it: a cycle through a root (a heap
 //! snapshot of html/cross-origin-opener-policy/reporting/access-reporting/
-//! property-opener-set.https.html named, for each leaked popup, one
-//! (Global handles) -> Promise root and one -> DOMException root, the promise
-//! rejected with that DOMException (tests/html/hleakoac1_closed_popup_window_
-//! test.zig). The note that stood here - "Lane rc9 evaluation (integrator
-//! ruling, 2026-11-26)", calling the hold bounded-strong with "no owner cycle"
-//! - was made during the 2026-11-25..27 Antigravity period and was no user
-//! ruling; the snapshot disproves it. Releasing the record changes nothing a
-//! page can see: no task of a discarded global runs again (HTML "destroy a
-//! document" step 7; engine.runTaskInRealm refuses a detached realm), so
-//! "notify about rejected promises" can fire neither unhandledrejection nor
-//! rejectionhandled at it. A rejection in a detached realm is queued and
-//! dropped (its notification's task fails runTaskInRealm and releases it),
-//! so nothing reaches a detached realm's outstanding set - `notifyOne` runs
-//! only inside a task that runs - and one between a document's destroy and
-//! its realm's detach is released at the detach, which runs this step again.
-//! A page the back/forward cache keeps is not discarded, and keeps its
-//! record. Blink comes to the same: a Message reads IsCollected()
-//! once its context is disposed (`!script_state_->ContextIsValid()`), and is
-//! then neither reported nor kept (rejected_promises.cc, as above).
+//! property-opener-set.https.html; tests/html/hleakoac1_closed_popup_window_
+//! test.zig). Releasing the record changes nothing a page can see: no task of
+//! a discarded global runs again (HTML "destroy a document" step 7;
+//! engine.runTaskInRealm refuses a detached realm), so "notify about rejected
+//! promises" can fire neither unhandledrejection nor rejectionhandled at it.
+//! A rejection in a detached realm is queued and dropped (its notification's
+//! task fails runTaskInRealm and releases it), so nothing reaches a detached
+//! realm's outstanding set - `notifyOne` runs only inside a task that runs -
+//! and one between a document's destroy and its realm's detach is released at
+//! the detach, which runs this step again. A page the back/forward cache keeps
+//! is not discarded, and keeps its record. Blink comes to the same: a Message
+//! reads IsCollected() once its context is disposed
+//! (`!script_state_->ContextIsValid()`), and is then neither reported nor kept
+//! (rejected_promises.cc, as above).
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -63,10 +81,6 @@ const dictionaries = @import("dictionaries");
 const engine = @import("engine");
 
 const log = std.log.scoped(.rejected_promises);
-
-/// How many outstanding rejected promises a global keeps before dropping the
-/// oldest (see the module doc).
-const max_outstanding = 1024;
 
 /// The engine's host hooks for promise rejection tracking. The host that
 /// creates an agent installs them (AgentOptions.hooks).
@@ -117,6 +131,137 @@ const Rejected = struct {
     }
 };
 
+/// A member of a global's outstanding rejected promises weak set: its
+/// promise and the promise's [[PromiseResult]], both held WEAKLY (OWNED
+/// holds).
+const Outstanding = struct {
+    promise: engine.WeakHold,
+    /// Null when the engine gave none.
+    reason: ?engine.WeakHold,
+    /// As `Rejected.inspector_id`.
+    inspector_id: u32,
+    /// As `Rejected.world`.
+    world: u32,
+
+    fn release(self: Outstanding) void {
+        self.promise.release();
+        if (self.reason) |reason| reason.release();
+    }
+
+    /// Whether the collector took its promise: it can never be handled.
+    fn collected(self: Outstanding) bool {
+        return self.promise.isEmpty();
+    }
+};
+
+/// "Outstanding rejected promises weak set": its members by their promise's
+/// identity hash (engine.identityHash), a bucket for each hash - "handle"
+/// finds its promise's member in one probe, confirmed by identity
+/// (engine.weakHoldIs). Members whose promise was collected are swept when
+/// the set has doubled since the last sweep (protocol_worlds' mirrored list
+/// does the same): what is left of a collected member is a handle that reads
+/// empty.
+const OutstandingSet = struct {
+    buckets: std.AutoHashMapUnmanaged(u32, std.ArrayListUnmanaged(Outstanding)) = .empty,
+    /// Bounds `buckets`' tombstones: a page's rejections come and go for
+    /// the global's life (src/infra/tombstones.zig).
+    guard: @import("infra").tombstones.TombstoneGuard = .{},
+    count: usize = 0,
+    sweep_at: usize = min_sweep_at,
+
+    const min_sweep_at = 64;
+
+    /// Append `rejected` - its promise and reason, held strongly - as a
+    /// member, held weakly; what `rejected` held is released either way.
+    fn append(self: *OutstandingSet, alloc: std.mem.Allocator, realm: runtime.Context, rejected: Rejected) void {
+        defer rejected.release();
+        const hash = engine.identityHash(realm, rejected.promise.value) catch return;
+        const promise = engine.keepValueWeak(realm, rejected.promise.value) catch return;
+        const reason: ?engine.WeakHold = if (rejected.reason) |owned| engine.keepValueWeak(realm, owned.value) catch {
+            promise.release();
+            return;
+        } else null;
+        const member: Outstanding = .{
+            .promise = promise,
+            .reason = reason,
+            .inspector_id = rejected.inspector_id,
+            .world = rejected.world,
+        };
+        self.guard.beforeInsert(&self.buckets);
+        const entry = self.buckets.getOrPut(alloc, hash) catch return member.release();
+        if (!entry.found_existing) entry.value_ptr.* = .empty;
+        entry.value_ptr.append(alloc, member) catch {
+            if (entry.value_ptr.items.len == 0) {
+                self.buckets.removeByPtr(entry.key_ptr);
+                self.guard.noteRemoval(&self.buckets);
+            }
+            return member.release();
+        };
+        self.count += 1;
+        if (self.count >= self.sweep_at) {
+            self.sweepCollected(alloc);
+            self.sweep_at = @max(min_sweep_at, self.count * 2);
+        }
+    }
+
+    /// Remove `promise`'s member and return it (OWNED), or null when the set
+    /// does not contain `promise`.
+    fn take(self: *OutstandingSet, alloc: std.mem.Allocator, realm: runtime.Context, promise: runtime.JSValue) ?Outstanding {
+        if (self.count == 0) return null;
+        const hash = engine.identityHash(realm, promise) catch return null;
+        const bucket = self.buckets.getPtr(hash) orelse return null;
+        for (bucket.items, 0..) |member, i| {
+            if (!engine.weakHoldIs(realm, member.promise, promise)) continue;
+            const taken = bucket.swapRemove(i);
+            if (bucket.items.len == 0) {
+                bucket.deinit(alloc);
+                _ = self.buckets.remove(hash);
+                self.guard.noteRemoval(&self.buckets);
+            }
+            self.count -= 1;
+            return taken;
+        }
+        return null;
+    }
+
+    /// Release every member whose promise the collector took.
+    fn sweepCollected(self: *OutstandingSet, alloc: std.mem.Allocator) void {
+        // Buckets left empty go after the walk: a hash map is not changed
+        // under its own iterator. One that cannot be recorded stays, empty,
+        // which `append` and `take` both read as no member.
+        var emptied: std.ArrayListUnmanaged(u32) = .empty;
+        defer emptied.deinit(alloc);
+        var it = self.buckets.iterator();
+        while (it.next()) |entry| {
+            const bucket = entry.value_ptr;
+            var i: usize = 0;
+            while (i < bucket.items.len) {
+                if (bucket.items[i].collected()) {
+                    bucket.swapRemove(i).release();
+                    self.count -= 1;
+                } else i += 1;
+            }
+            if (bucket.items.len == 0) emptied.append(alloc, entry.key_ptr.*) catch {};
+        }
+        for (emptied.items) |hash| {
+            const bucket = self.buckets.getPtr(hash) orelse continue;
+            bucket.deinit(alloc);
+            _ = self.buckets.remove(hash);
+            self.guard.noteRemoval(&self.buckets);
+        }
+    }
+
+    fn deinit(self: *OutstandingSet, alloc: std.mem.Allocator) void {
+        var it = self.buckets.valueIterator();
+        while (it.next()) |bucket| {
+            for (bucket.items) |member| member.release();
+            bucket.deinit(alloc);
+        }
+        self.buckets.deinit(alloc);
+        self.* = .{};
+    }
+};
+
 /// One global's rejection bookkeeping.
 const Tracked = struct {
     /// The agent's allocator (`AgentHost`'s, from the Browser's heap).
@@ -125,10 +270,10 @@ const Tracked = struct {
     /// Window's slot, and a stale entry must not be mistaken for the new one.
     global: *runtime.Instance,
     generation: u64,
-    /// "about-to-be-notified rejected promises list".
+    /// "about-to-be-notified rejected promises list": strong, as HTML's list.
     about_to_be_notified: std.ArrayListUnmanaged(Rejected) = .empty,
     /// "outstanding rejected promises weak set".
-    outstanding: std.ArrayListUnmanaged(Rejected) = .empty,
+    outstanding: OutstandingSet = .{},
 
     fn isAlive(self: *const Tracked) bool {
         return runtime.SlabAllocator.generationOf(self.global) == self.generation;
@@ -137,7 +282,6 @@ const Tracked = struct {
     fn destroy(self: *Tracked) void {
         const alloc = self.allocator;
         releaseAll(self.about_to_be_notified.items);
-        releaseAll(self.outstanding.items);
         self.about_to_be_notified.deinit(alloc);
         self.outstanding.deinit(alloc);
         alloc.destroy(self);
@@ -301,15 +445,27 @@ fn promiseRejectionTracker(host: ?*anyopaque, realm: runtime.Context, promise: e
         },
         // Step 7: operation "handle".
         .handle => {
-            defer rejected.release();
-            const t = trackedFor(global, false) orelse return;
+            const t = trackedFor(global, false) orelse return rejected.release();
             // 7.1: still waiting to be notified - remove it and return.
-            if (takeMatching(realm, &t.about_to_be_notified, promise.value)) |pending| return pending.release();
+            if (takeMatching(realm, &t.about_to_be_notified, promise.value)) |pending| {
+                pending.release();
+                return rejected.release();
+            }
             // 7.2: not outstanding - nothing was ever reported.
             // 7.3: remove promise from the outstanding rejected promises weak set.
-            const outstanding = takeMatching(realm, &t.outstanding, promise.value) orelse return;
-            // 7.4: queue a global task to fire rejectionhandled.
-            queueNotification(global, .rejection_handled, &.{outstanding});
+            const member = t.outstanding.take(t.allocator, realm, promise.value) orelse return rejected.release();
+            defer member.release();
+            // 7.4: queue a global task to fire rejectionhandled - holding the
+            // promise and its [[PromiseResult]] STRONGLY until it runs: the
+            // promise as this operation was given it, the reason read from
+            // its weak hold (alive: its promise is). Blink's HandlerAdded
+            // makes the Message strong again (MakePromiseStrong) before it
+            // posts RevokeNow; WebKit's task holds a DOMPromise.
+            var handled = rejected;
+            if (member.reason) |weak_reason| handled.reason = engine.weakHoldValue(realm, weak_reason) catch null;
+            handled.inspector_id = member.inspector_id;
+            handled.world = member.world;
+            queueNotification(global, .rejection_handled, &.{handled});
         },
     }
 }
@@ -471,11 +627,11 @@ fn notifyOne(global: *runtime.Instance, rejected: Rejected) void {
     outstanding.site = null;
 
     // 4.1.4: If p.[[PromiseIsHandled]] is false, append p to the global's
-    // outstanding rejected promises weak set.
+    // outstanding rejected promises weak set - weakly: from here nothing of
+    // Crane's keeps p or its reason alive.
     if (isHandled(realm, outstanding.promise.value)) return outstanding.release();
     const t = trackedFor(global, true) orelse return outstanding.release();
-    if (t.outstanding.items.len >= max_outstanding) t.outstanding.orderedRemove(0).release();
-    t.outstanding.append(t.allocator, outstanding) catch outstanding.release();
+    t.outstanding.append(t.allocator, realm, outstanding);
 }
 
 /// The realm the inspector is told a rejection happened in: its world's

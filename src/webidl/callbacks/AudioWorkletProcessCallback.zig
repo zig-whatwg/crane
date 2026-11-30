@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const AudioWorkletProcessCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = bool;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "AudioWorkletProcessCallback" };
 
 pub const Args = struct {
     inputs: []const []const runtime.JSValue,

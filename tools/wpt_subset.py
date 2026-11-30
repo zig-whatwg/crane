@@ -686,6 +686,27 @@ INCLUDE = [
     ('resource-timing/',           'Resource Timing'),
     ('navigation-timing/',         'Navigation Timing'),
     ('performance-timeline/',      'Performance Timeline'),
+    # Lane loaf1 (the integrator's approval, 11:12 AM ET 2026-11-28): Long
+    # Animation Frames, which Chrome ships (wpt.fyi stable 2026-11-28 at WPT
+    # 67903cd58b: Chrome 158 129/158; Firefox 161 and Safari 27.2 ship none -
+    # mozilla/standards-positions#929 positive, bug 1348405 in progress). The
+    # 13 tentative files stay out by the blanket rule: the conditional-*
+    # (Edge's Conditional Tracing explainer), congested-moment-worker,
+    # script-count, performance-bind, stream-source-location and
+    # promise-import (spec PR #46 open) - none in the Editor's Draft.
+    ('long-animation-frame/',      'Long Animation Frames'),
+    # Lane bindfix2 batch 2 ([ruling bindfix2-3], the integrator's approval,
+    # 2026-11-29): Event Timing's counts and interactions, which all three
+    # ship (wpt.fyi stable 2026-11-28 at WPT 67903cd58b: event-counts-zero,
+    # event-click-counts, event-counts-maplike-validate-iterators and
+    # interaction-count-click/-press-key/-tap 1/1 in Chrome 158, Firefox 161
+    # and Safari 27.2; idlharness.window 33/34 in each). Only these files: the
+    # rest of event-timing/ asserts durations measured to the next paint and
+    # pointer geometry, which wait for a renderer.
+    ('event-timing/event-counts-', 'Event Timing: performance.eventCounts'),
+    ('event-timing/event-click-counts.html', 'Event Timing: eventCounts after clicks'),
+    ('event-timing/interaction-count-', 'Event Timing: performance.interactionCount'),
+    ('event-timing/idlharness', 'Event Timing: interface shape conformance'),
     ('hr-time/',                   'High Resolution Time'),
     ('beacon/',                    'Beacon'),
     ('eventsource/',               'Server-Sent Events'),
@@ -709,6 +730,13 @@ INCLUDE = [
     ('intersection-observer/callback-cross-realm-report-exception.html', 'IntersectionObserver cross-realm exception reporting (no geometry)'),
     ('intersection-observer/thresholds-frozen-array.html', 'IntersectionObserver.thresholds FrozenArray (no geometry)'),
     ('intersection-observer/root-margin-scroll-margin-units.html', 'IntersectionObserver rootMargin/scrollMargin unit serialization (no geometry)'),
+    # Lane smalls2 io2 (2026-11-28, main's approval 12:10 AM ET 11-29): run the
+    # update intersection observations steps 5-6 (another document; outside the
+    # root's containing block chain, read from computed style) are geometry-free
+    # since smalls2; all three browsers ship IntersectionObserver. Tip 10/10
+    # STABLE, base 0/10 (server1, repeat series, pair smalls2-io).
+    ('intersection-observer/explicit-root-different-document.html', 'IntersectionObserver step 5: a target in another document is not intersecting (no geometry since smalls2)'),
+    ('intersection-observer/not-in-containing-block-chain.html', 'IntersectionObserver step 6: a target outside the root\'s containing block chain is not intersecting (no geometry since smalls2)'),
     # Codex row 131's candidates (2026-11-01): files its CSS property-family work
     # changed outside the parsing directories, screened against the scope line
     # (merged or ratified spec, shipped by at least one browser, not tentative, no

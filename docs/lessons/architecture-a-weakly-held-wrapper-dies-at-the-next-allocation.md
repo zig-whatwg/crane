@@ -1,6 +1,7 @@
 # Architecture: A wrapper the cache holds weakly can die at your next allocation
 
 **Date**: 2026-10-03
+**Status** (2026-11-29, lane crashfx1): since the wrapper redesign the borrowed handle is a droppable TracedReference - a node's wrapper slot or a wrapper cache record - not a weak Global, and a node's slot is borrowed exactly the same way: the Image factory crashed on it. The rule stands; the audit method and the inventory of every producer are in [architecture-a-borrowed-wrapper-is-droppable-read-it-before-the-next-allocation.md](architecture-a-borrowed-wrapper-is-droppable-read-it-before-the-next-allocation.md).
 **Lesson**: The wrapper cache hands out its own `Global<Object>*`, and holds it weakly. Until the caller reads it into a Local or clones it, anything that allocates on the V8 heap can run a collection that takes the wrapper, and the first-pass callback empties that very handle.
 
 **Why**: A V8 weak handle keeps nothing alive. Between two hand-backs of one platform object, script may hold nothing of it: the dispatch algorithm holds the event's instance, not its wrapper. Once the handle has been looked up, any of these can allocate: making a string (`String::NewFromUtf8`), a Private, a Set or an Array, or reading a global property that materializes an interface object. Each can start a scavenge. The collection takes the unreachable wrapper, and `unlinkCollected` Resets the handle the caller is still holding. The next `handle->Get()` returns an empty Local.

@@ -11,7 +11,7 @@ const webidl = @import("webidl");
 pub const AnimatorInstanceConstructor = runtime.BorrowedCallbackFunction;
 
 pub const Return = runtime.JSValue;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "AnimatorInstanceConstructor" };
 
 pub const Args = struct {
     options: runtime.JSValue,

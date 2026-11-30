@@ -241,10 +241,11 @@ pub fn v8StructuredSerializeForStorage(realm: runtime.Context, value: runtime.JS
     // forStorage: a WebAssembly.Module throws DataCloneError, so no record
     // here names an agent cluster.
     const options: ffi.StructuredSerializeOptions = .{ .for_storage = true, .agent_cluster = 0 };
-    const bytes = ffi.v8_Value_StructuredSerializeWithTransfer(object, &no_transfer, 0, &size, &no_buffers, &code, host.hostObjectSteps(), &options) orelse {
-        if (host.io_failed) return EngineError.OperationFailed;
+    // A step that fails - a file-backed Blob whose file cannot be read
+    // included - has thrown its DataCloneError (serializable_objects.zig
+    // throwStepFailure): pending, like any other throw here.
+    const bytes = ffi.v8_Value_StructuredSerializeWithTransfer(object, &no_transfer, 0, &size, &no_buffers, &code, host.hostObjectSteps(), &options) orelse
         return if (code == 3) EngineError.ExceptionPending else EngineError.DataCloneError;
-    };
     defer ffi.v8_Free_SerializedBuffer(bytes);
     return allocator.dupe(u8, bytes[0..size]) catch EngineError.OutOfMemory;
 }
@@ -274,10 +275,11 @@ pub fn v8StructuredSerializeForStorageWithAttachments(realm: runtime.Context, va
         .attachments_allocator = allocator,
     };
     const options: ffi.StructuredSerializeOptions = .{ .for_storage = true, .agent_cluster = 0 };
-    const bytes = ffi.v8_Value_StructuredSerializeWithTransfer(object, &no_transfer, 0, &size, &no_buffers, &code, host.hostObjectSteps(), &options) orelse {
-        if (host.io_failed) return EngineError.OperationFailed;
+    // A step that fails - a file-backed Blob whose file cannot be read
+    // included - has thrown its DataCloneError (serializable_objects.zig
+    // throwStepFailure): pending, like any other throw here.
+    const bytes = ffi.v8_Value_StructuredSerializeWithTransfer(object, &no_transfer, 0, &size, &no_buffers, &code, host.hostObjectSteps(), &options) orelse
         return if (code == 3) EngineError.ExceptionPending else EngineError.DataCloneError;
-    };
     defer ffi.v8_Free_SerializedBuffer(bytes);
     const duped = allocator.dupe(u8, bytes[0..size]) catch return EngineError.OutOfMemory;
     return .{ .bytes = duped, .attachments = attachments };

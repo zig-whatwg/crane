@@ -1139,14 +1139,16 @@ pub const TeardownHolds = struct {
     /// in Debug builds, the adapter refuses to run script
     /// (protocol.forbidScriptInHold).
     count: u32 = 0,
-    /// The agent's allocator (`AgentRecord.allocator`), from the Browser's heap.
-    allocator: ?std.mem.Allocator = null,
+    /// The agent's allocator (`AgentRecord.allocator`), from the Browser's
+    /// heap: given by createAgent, with no default and no fallback - an
+    /// allocation here never leaves the agent's heap (audit report-B L3).
+    allocator: std.mem.Allocator,
     /// The entries waiting, each still on its cache's pending list and
     /// flagged `teardown_deferred`. OWNED storage; the entries are their caches'.
     deferred: std.ArrayListUnmanaged(*Cell) = .empty,
 
     fn alloc(self: *const TeardownHolds) std.mem.Allocator {
-        return self.allocator orelse @import("protocol_agents.zig").currentAllocator();
+        return self.allocator;
     }
 
     /// List `entry` to wait, and flag it; false - tear it down now - when

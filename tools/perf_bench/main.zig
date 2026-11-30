@@ -5,7 +5,7 @@
 //!                  --round=<n> --runs=<n> --pin=<file> [--pin=<file> ...]
 //!                  [--profiles=<dir>] [--stop-file=<f>] [--only=<text>]
 //!                  [--iterations=<n>] [--warmup=<n>] [--settle-ms=<n>] [--port=<n>]
-//!                  [--collected] [--max-timeouts=<n>]
+//!                  [--collected] [--max-timeouts=<n>] [--same-commit]
 //!       every engine pinned on every page of the suite, <runs> times, in
 //!       alternating order; the journal is <out>/journal.jsonl. --collected
 //!       (a memory-only pass of a lane's cost pair, never a round): each
@@ -13,7 +13,9 @@
 //!       collection the page asks for. The run stops when <n> launches of
 //!       one engine in a row (default 3; 0: never) ended in a timeout or a
 //!       crash. Exit 0: every launch made; 3: a STOP file ended it; 4: the
-//!       guard did (its STOPPED line says which engine and why)
+//!       guard did (its STOPPED line says which engine and why).
+//!       --same-commit (and `check`'s): a Crane base of the tip's own commit,
+//!       a base-vs-base pair (engines.zig checkPinSet)
 //!   perf_bench cost --default=<dir> [--memory=<dir>] [--bar=<ratio>]
 //!       a lane's cost pair (crane against crane_base) read against the 3%
 //!       bar: time, CPU and instructions from the default pass's journals,
@@ -29,7 +31,7 @@
 //!                  [--steps=D,M,C] [--runs=7] [--memory-runs=9] [--round=10]
 //!                  [--suite=...] [--root=...] [--only=<text>] [--stop-file=<f> ...]
 //!                  [--load-max=3] [--quiet-wait-s=3600] [--max-timeouts=3]
-//!                  [--check-timeout-s=60] [--any-host] [--dry-run]
+//!                  [--check-timeout-s=60] [--any-host] [--same-commit] [--dry-run]
 //!       a lane's cost window, whole: the consoles and the mirror checked,
 //!       perf_bench check, the default pass, the memory pass and the cost
 //!       verdict, each pass's records counted first (window.zig). Exit 0
@@ -216,6 +218,7 @@ pub fn main(init: std.process.Init) !void {
             .max_timeouts = args.int(u32, "max-timeouts", 3),
             .check_timeout_s = args.int(u32, "check-timeout-s", runner.check_page.timeout_s),
             .any_host = args.get("any-host") != null,
+            .same_commit = args.get("same-commit") != null,
             .dry_run = args.get("dry-run") != null,
         };
         const s = try loadSuite(arena, io, opts.suite_path, opts.root);
@@ -303,9 +306,10 @@ fn checkInputs(arena: Allocator, io: Io, args: *const Args) !Inputs {
         std.debug.print("perf_bench: {s} {s}: {s} (sha256 OK){s}{s}\n", .{ @tagName(pin.name), pin.version, pin.binary, if (pin.target_cpu != null) ", for " else "", pin.target_cpu orelse "" });
         try pins.append(arena, pin);
     }
-    engines.checkPinSet(pins.items) catch |err| switch (err) {
+    engines.checkPinSet(pins.items, .{ .same_commit = args.get("same-commit") != null }) catch |err| switch (err) {
         error.PinDuplicateEngine => fail("two pins for one engine", .{}),
         error.PinsSameCommit => fail("a Crane base and another Crane pin of the same commit compare nothing", .{}),
+        error.PinsTwoCommits => fail("--same-commit, but the Crane base and the tip are two commits: a base-vs-base pair is one commit against itself", .{}),
         error.PinBaseWithoutTip => fail("a crane_base pin needs the crane pin it is the base of", .{}),
         // The user, 2026-11-06: one fixed CPU target for every Crane build
         // compared (docs/performance.md, "The CPU target").

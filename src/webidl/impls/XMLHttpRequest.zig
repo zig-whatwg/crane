@@ -1139,6 +1139,14 @@ pub fn call_send(instance: *runtime.Instance, body: webidl.Opt(?typedefs.Documen
             }
         };
         var owner: SyncOwner = .{ .context = instance.ctx, .instance = instance, .generation = runtime.SlabAllocator.generationOf(instance) };
+        // The XHR's "pause until": HTML "pause" steps 2 and 5 - Long
+        // Animation Frames records the pause's duration for the running
+        // script (Blink: probe::DidFinishSyncXHR, xml_http_request.cc).
+        const time_before_pause_ns: i64 = @intCast(@import("platform").monotonicNow().ns);
+        defer {
+            const paused_ns: i64 = @as(i64, @intCast(@import("platform").monotonicNow().ns)) - time_before_pause_ns;
+            dom_mod.script_timing.recordPauseDuration(owner.context, @as(f64, @floatFromInt(@max(paused_ns, 0))) / std.time.ns_per_ms);
+        }
         send_algo.sendSync(xhr_state, effective_body, .{ .context = &owner, .is_live = SyncOwner.alive }) catch |err| {
             return switch (err) {
                 error.TimeoutError => error.TimeoutError,
@@ -1876,11 +1884,14 @@ const SendBody = struct {
         if (self.lazy) |lazy| lazy.release();
     }
 
+    /// The request body's bytes: an upload, so its files are read as they
+    /// now are (dom.blob_bytes.readModeFor(.upload), the user's ruling
+    /// blobsrc2-9).
     fn materializeLazy(self: *SendBody) fetch_mod.internal.Body.LazySource.ReadError!void {
         const lazy = self.lazy orelse return;
         self.lazy = null;
         defer lazy.release();
-        self.bytes = try lazy.read(self.allocator);
+        self.bytes = try lazy.readAs(self.allocator, @import("dom").blob_bytes.readModeFor(.upload) == .as_is);
     }
 
     /// The request body, which is the caller's from here.

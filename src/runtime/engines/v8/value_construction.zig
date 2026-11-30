@@ -39,14 +39,22 @@ fn settledPromise(realm: runtime.Context, value: JSValue, fulfilled: bool) Engin
     defer entered.leave();
     const context = entered.context();
 
-    const settle_with = try EngineValue.of(entered.isolate, context, value);
-    defer settle_with.release();
-
+    // The promise first, then the value. A platform object converts to its
+    // wrapper BORROWED from a droppable reference (a node's slot, a wrapper
+    // cache record) that may be all that reaches it; made after it, the
+    // promise's allocation could start the young-generation collection that
+    // reclaims the wrapper and empties that handle before Resolve reads it
+    // (lane crashfx1's audit; docs/lessons/architecture-a-borrowed-wrapper-is-
+    // droppable-read-it-before-the-next-allocation.md). Nothing between the
+    // conversion and Resolve/Reject allocates on the V8 heap.
     const resolver = ffi.v8_PromiseResolver_New(context) orelse return EngineError.PromiseError;
     // Nothing settles the promise again once this call returns.
     defer ffi.v8_PromiseResolver_Dispose(resolver);
     const promise = ffi.v8_PromiseResolver_GetPromise(resolver) orelse return EngineError.PromiseError;
     errdefer ffi.v8_Promise_Dispose(promise);
+
+    const settle_with = try EngineValue.of(entered.isolate, context, value);
+    defer settle_with.release();
 
     const settled = if (fulfilled)
         ffi.v8_PromiseResolver_Resolve(resolver, context, settle_with.ptr)

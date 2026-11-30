@@ -11,7 +11,7 @@ const typedefs = @import("typedefs");
 pub const FrameRequestCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "FrameRequestCallback" };
 
 pub const Args = struct {
     time: typedefs.DOMHighResTimeStamp,

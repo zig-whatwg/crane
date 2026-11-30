@@ -271,7 +271,7 @@ test "an event handler content attribute compiles at its position in the documen
     defer function.release();
     try std.testing.expectEqual(@as(usize, 0), reports.count);
     const callback: protocol.CallbackFunction = .{ .function = function, .context = page.realm };
-    const completion = try protocol.invokeCallbackFunction(page.realm, &callback, .undefined, &.{}, .{ .report = reports.reporter() });
+    const completion = try protocol.invokeCallbackFunction(page.realm, "", &callback, .undefined, &.{}, .{ .report = reports.reporter() });
     switch (completion) {
         .normal => |value| value.release(),
         .throw => |value| value.release(),

@@ -15,6 +15,7 @@ const platform = @import("platform");
 const csp = @import("csp");
 const global_settings = @import("global_settings.zig");
 const callback_sequences = @import("callback_sequences.zig");
+const callbacks = @import("callbacks");
 const keepalive_fetch = @import("keepalive_fetch.zig");
 
 /// Reporting §2.1: native immutable report data shared by the delivery
@@ -373,13 +374,23 @@ const ObserverTask = struct {
         const callback = traced.asFunction();
         // The reports are made in the callback's realm and world (WebIDL
         // invoke steps 5 and 10: dom.callback_sequences), not the observer's.
+        // The one sequence a host still makes ([ruling bindfix2-2]): each
+        // Report's body converts with its own dictionary, which the generated
+        // Args cannot say - Report.body is typed as the memberless base
+        // dictionary ReportBody (`reportsToScript`; lesson spec-compliance-a-
+        // dictionary-member-typed-as-its-base-converts-with-the-values-own-
+        // dictionary.md). The rest is the generated invocation: its Return,
+        // its return options, the observer converted by the binding
+        // (tools/lint_callback_invocations.zig allows this one call by name).
         const records = try observer.takeRecords(callback_sequences.argumentRealm(realm, &callback));
         defer records.release();
-        const completion = try engine.invokeCallbackFunction(realm, &callback, .{ .value = active.value }, &.{ records.value, active.value }, .{
+        const Callback = callbacks.call.ReportingObserverCallback;
+        const returned = try engine.invokeCallbackFunctionAs(Callback.Return, Callback.return_options, realm, &callback, .{ .value = active.value }, .{ records.value, self.link.instance }, .{
             .report = .{ .report = observer.exception_reporter, .host = realm },
-        });
-        switch (completion) {
-            inline else => |value| value.release(),
+        }, self.allocator);
+        switch (returned) {
+            .normal => |held| held.release(self.allocator),
+            .throw => |thrown| thrown.release(),
         }
     }
 };

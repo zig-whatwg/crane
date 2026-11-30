@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Blob</title>
+<!-- The File API's objects: made, sliced, read, cloned (lane blobsrc2's cost rows for blobsrc1's
+     BlobData storage and its record format: construction, slices, reads and structured clone). -->
+<script src="../harness.js"></script>
+<script>
+function need(name) { if (typeof globalThis[name] !== 'function') throw new perf.Unsupported(name); }
+const bytes = new Uint8Array(256).map((_, i) => i);
+perf.add('blob.construct', {
+  ops: 20000,
+  setup() { need('Blob'); need('File'); },
+  run(n) {
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      k += new Blob(['head ', bytes, ' tail'], { type: 'text/plain' }).size;
+      k += new File([bytes], 'f.bin', { lastModified: i }).size;
+    }
+    this.sink = k;
+  },
+});
+perf.add('blob.slice', {
+  ops: 20000,
+  setup() { need('Blob'); this.blob = new Blob([bytes, bytes, bytes]); },
+  run(n) { let k = 0; for (let i = 0; i < n; i++) k += this.blob.slice(i % 256, 512, 'a/b').size; this.sink = k; },
+  teardown() { this.blob = null; },
+});
+perf.add('blob.text-memory', {
+  ops: 2000,
+  setup() { need('Blob'); },
+  async run(n) { let k = 0; for (let i = 0; i < n; i++) k += (await new Blob(['hello ', 'world']).text()).length; this.sink = k; },
+});
+perf.add('blob.structured-clone', {
+  ops: 5000,
+  setup() { need('Blob'); need('File'); need('structuredClone'); this.value = { b: new Blob([bytes], { type: 'a/b' }), f: new File(['x'], 'n.txt') }; },
+  run(n) { let k = 0; for (let i = 0; i < n; i++) k += structuredClone(this.value).b.size; this.sink = k; },
+  teardown() { this.value = null; },
+});
+perf.add('blob.filereader-memory', {
+  ops: 2000,
+  setup() { need('FileReader'); },
+  async run(n) {
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      k += await new Promise((resolve) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result.byteLength);
+        r.readAsArrayBuffer(new Blob([bytes]));
+      });
+    }
+    this.sink = k;
+  },
+});
+</script>

@@ -381,16 +381,17 @@ const BlobTask = struct {
         // Wrapped, the Blob is its wrapper's; never wrapped, it is ours.
         const generation = if (blob) |b| runtime.SlabAllocator.generationOf(b) else 0;
         defer if (blob) |b| runtime.Instance.releaseIfUnwrapped(b, generation);
-        // 4.2.2. "Invoke callback with « result » and "report"."
-        const argument: runtime.JSValue = if (blob) |b| .{ .instance = b } else .null;
-        const completion = engine.invokeCallbackFunction(realm, &self.callback, .undefined, &.{argument}, .{
+        // 4.2.2. "Invoke callback with « result » and "report"" - its
+        // generated invoker converts the Blob? (null, or its wrapper).
+        const returned = callbacks.call.BlobCallback.invoke(realm, &self.callback, .undefined, .{ .blob = blob }, .{
             .report = .{ .report = reportCallbackException, .host = realm },
-        }) catch |err| {
+        }, self.allocator) catch |err| {
             log.debug("toBlob: the callback was not invoked: {s}", .{@errorName(err)});
             return;
         };
-        switch (completion) {
-            inline else => |value| value.release(),
+        switch (returned) {
+            .normal => |held| held.release(self.allocator),
+            .throw => |thrown| thrown.release(),
         }
     }
 };

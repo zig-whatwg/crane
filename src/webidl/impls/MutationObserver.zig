@@ -674,30 +674,34 @@ fn invokeCallback(instance: *runtime.Instance, records: []const *runtime.Instanc
     // pending, and the call retains what it invokes).
     const callback = traced.asFunction();
 
-    // The records as a sequence<MutationRecord>, made in the callback's realm
-    // and world (WebIDL invoke steps 5 and 10: dom.callback_sequences).
-    // Wrapping hands each to the wrapper cache, which owns them from here.
-    // Traced from the observer until the sequence holds them (P6): a
-    // collection the wrapping starts finds them nowhere else.
-    internal.delivering = records;
-    const made = engine.createSequenceOfPlatformObjects(dom_module.callback_sequences.argumentRealm(realm, &callback), records);
-    internal.delivering = &.{};
-    const sequence = made catch |err| {
-        freeUnwrapped(records);
+    // The records are handed to the generated invoker, which makes them a
+    // sequence<MutationRecord> in the callback's realm and world (WebIDL
+    // invoke steps 5 and 10) - each wrap hands a record to its wrapper cache.
+    // After the call, on every path, the records nothing wrapped are freed
+    // (dom.callback_sequences.HandedObjects); a failed wrap fails the call.
+    var handed: dom_module.callback_sequences.HandedObjects = undefined;
+    handed.init(internal.allocator, records) catch |err| {
+        dom_module.callback_sequences.HandedObjects.freeAllUnhanded(records);
         return err;
     };
-    defer sequence.release();
+    defer handed.end();
+    // Traced from the observer while the invoker converts them (P6): a
+    // collection a wrap starts finds them nowhere else. Cleared before
+    // `handed.end()` frees what is left.
+    internal.delivering = records;
+    defer internal.delivering = &.{};
 
     // Step 6.4: "invoke mo's callback with « records, mo », "report", and
     // mo" - the observer is the callback this value as well as its second
     // argument. What the callback throws is reported for the global of its
     // associated realm, and does not stop the other observers.
-    const observer: runtime.JSValue = .{ .instance = instance };
-    const completion = try engine.invokeCallbackFunction(realm, &callback, .{ .value = observer }, &.{ sequence.value, observer }, .{
-        .report = .{ .report = reportException, .host = realm },
-    });
-    switch (completion) {
-        inline else => |value| value.release(),
+    const returned = try callbacks.call.MutationCallback.invoke(realm, &callback, .{ .value = .{ .instance = instance } }, .{
+        .mutations = records,
+        .observer = instance,
+    }, .{ .report = .{ .report = reportException, .host = realm } }, internal.allocator);
+    switch (returned) {
+        .normal => |held| held.release(internal.allocator),
+        .throw => |thrown| thrown.release(),
     }
 }
 

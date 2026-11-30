@@ -223,6 +223,15 @@ pub const BrowserScope = struct {
         /// probe reaches in one load while any agent is enabled (lane
         /// cdpd1; Blink's per-local-root CoreProbeSink).
         inspector_probes,
+        /// dom.frame_timing's State: Long Animation Frames' per-Browser
+        /// frame timing (each nearest same-origin root's current frame
+        /// timing info), read at every task's start and end and every
+        /// script entry point (lane loaf1).
+        frame_timing,
+        /// dom.browser_object_lists: the Browser's Performance objects whose
+        /// Window has Event Timing work pending, which "update the
+        /// rendering" dispatches (dom.event_timing; lane bindfix2).
+        event_timings,
     };
     const table_count = @typeInfo(Table).@"enum".field_names.len;
 

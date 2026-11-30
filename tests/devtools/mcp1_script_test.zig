@@ -69,9 +69,15 @@ test "a dialog left open: shown with the pages, refused by evaluate_script, hand
     try testing.expect(r.is_error);
     try testing.expectEqualStrings("Error: No open dialog found", r.text);
 
-    // An alert after the script's wait has ended stays open.
-    r = try h.tool("evaluate_script", "{\"pageId\":1,\"function\":\"() => { setTimeout(() => alert('later'), 400); }\"}");
+    // An alert after the script's wait has ended stays open. The page's own
+    // task opens it after evaluate_script has returned - ordered, not timed:
+    // a timer of 400 ms bet that the call's waits (100 ms for a navigation,
+    // then 100 ms of a quiet DOM) were over, and on a loaded host the alert
+    // came inside them, where evaluate_script's dialogAction accepted it
+    // (lane flakes3).
+    r = try h.tool("evaluate_script", "{\"pageId\":1,\"function\":\"() => { window.later = () => alert('later'); }\"}");
     try testing.expect(!r.is_error);
+    try h.evaluateBetweenCalls("setTimeout(later)");
     var tries: u32 = 0;
     while (tries < 100) : (tries += 1) {
         try h.settle(50);

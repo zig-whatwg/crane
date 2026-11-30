@@ -12,7 +12,7 @@ const dictionaries = @import("dictionaries");
 pub const PerformanceObserverCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "PerformanceObserverCallback" };
 
 pub const Args = struct {
     entries: *runtime.Instance,

@@ -135,7 +135,7 @@ const Bracket = struct {
             last_outcome = .ran;
             const r = engine.currentRealm() orelse return;
             // Each reaction reports its own exception.
-            const completion = engine.invokeCallbackFunction(r, self.reaction, .undefined, &.{}, .{ .report = .{ .report = report } }) catch null;
+            const completion = engine.invokeCallbackFunction(r, "", self.reaction, .undefined, &.{}, .{ .report = .{ .report = report } }) catch null;
             if (completion) |c| switch (c) {
                 .normal, .throw => |v| v.release(),
             };

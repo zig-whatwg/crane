@@ -169,6 +169,6 @@ pub const EventListener = struct {
         behavior: engine.ExceptionBehavior,
         allocator: std.mem.Allocator,
     ) engine.Error!engine.Returned(void) {
-        return engine.callUserObjectOperationAs(void, .{}, realm, callback, "handleEvent", this_arg, .{event}, behavior, allocator);
+        return engine.callUserObjectOperationAs(void, .{ .identifier = "EventListener" }, realm, callback, "handleEvent", this_arg, .{event}, behavior, allocator);
     }
 };

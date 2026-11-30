@@ -307,18 +307,21 @@ fn signPrefix(v: i64) []const u8 {
     return if (v > 0) "+" else "";
 }
 
-/// The most entries tools/wpt_handle_leaks_baseline.txt may hold: 28 since
-/// 2026-11-28 - lane gate2's 77 settled holders (the integrator's ruling
+/// The most entries tools/wpt_handle_leaks_baseline.txt may hold: 0 since
+/// 2026-11-29 - lane gate2's 77 settled holders (the integrator's ruling
 /// 2026-11-27 10:31 PM ET, each with its owner queue item) less the 43 that
 /// read 0 / 0 on main and on lane hsettle1's tip in six runs and in lane
 /// hleakoac1's three, less the 10 lane hleakoac1's fix cleared (a discarded
 /// global's rejected promises), plus the 3 COOP iframe-popup holders lane
-/// webauthn1 measured on main (11:04 AM ET) and the base-side intermittent
-/// coop-popup-opener-navigates (3:00 PM ET); the 5 cross-realm holders the
-/// gate was seeded with (522584dbe) were fixed by lane rc10 (9bc5efd97). The
-/// baseline is a ratchet (tools/AGENTS.md "Known debt only goes down"): lower
-/// this as entries go, never raise it without the integrator.
-pub const max_baseline_entries = 28;
+/// webauthn1 measured on main and the base-side intermittent
+/// coop-popup-opener-navigates, less the COOP family lane hleakoac1's batch
+/// 2 cleared (pending body reads), less the last 20 lane hleakcss1's fix
+/// cleared (an observable array's backing list held its values strongly);
+/// the 5 cross-realm holders the gate was seeded with (522584dbe) were fixed
+/// by lane rc10 (9bc5efd97). Every file is held to 0 / 0. The baseline is a
+/// ratchet (tools/AGENTS.md "Known debt only goes down"): never raise this
+/// without the integrator.
+pub const max_baseline_entries = 0;
 
 /// What marks a leak line (`writeDiagnostic`) in the bug-finding log.
 pub const leak_line_marker = "handle leak: ";
@@ -652,9 +655,9 @@ test "a leak line is one handle leak: the diagnostic's own text, never a heap le
     try testing.expect(!isLeakLine("handle gate: checked 2 file(s), 1 handle leak(s) over the baseline, 0 OK file(s) unread (no counters); baseline none (every file held to 0 / 0)"));
 }
 
-test "the checked-in handle baseline only goes down: at most its 82 entries (2026-11-27)" {
+test "the checked-in handle baseline only goes down: at most max_baseline_entries entries (none since 2026-11-29)" {
     // tools/wpt_handle_leaks_baseline.txt is a ratchet (tools/AGENTS.md "Known
-    // debt only goes down"): lane rc10 removes the entries it fixes, and this
+    // debt only goes down"): a lane removes the entries it fixes, and this
     // cap follows them down. Raising it needs the integrator's OK.
     const text = try host.cwd().readFileAlloc(host.io(), default_baseline_path, testing.allocator, .limited(4 << 20));
     defer testing.allocator.free(text);

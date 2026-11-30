@@ -32,6 +32,7 @@ const context_manager = @import("context_manager.zig");
 const support = @import("protocol_support.zig");
 const protocol_realms = @import("protocol_realms.zig");
 const protocol_worlds = @import("protocol_worlds.zig");
+const protocol_agents = @import("protocol_agents.zig");
 const conv = @import("conversions.zig");
 const interface = @import("interface.zig");
 
@@ -122,6 +123,14 @@ const CallbackRealm = struct {
     fn acrossWorlds(self: CallbackRealm) bool {
         const realm = self.realm orelse return false;
         return protocol_worlds.realmMayHaveWorlds(realm);
+    }
+
+    /// Long Animation Frames 4.1 - "record timing info for user callback"
+    /// given `function` (BORROWED: about to run) and relevant settings, the
+    /// realm's (HostHooks.recordTimingInfoForUserCallback). After
+    /// `runnable`: a callback that does not run records nothing.
+    fn recordUserCallback(self: CallbackRealm, isolate: *ffi.Isolate, identifier: []const u8, function: *ffi.Value) void {
+        protocol_agents.recordTimingInfoForUserCallback(isolate, self.realm, identifier, function);
     }
 
     /// "Clean up after running script".
@@ -257,6 +266,13 @@ const Arguments = struct {
             self.count += 1;
             return;
         }
+        if (comptime T == []const *runtime.Instance) {
+            const array = try sequenceOfPlatformObjects(isolate, context, val);
+            self.values[self.count] = .{ .ptr = array, .made = true };
+            self.pointers[self.count] = array;
+            self.count += 1;
+            return;
+        }
 
         // Normalize string literals (`*const [N:0]u8` / `*const [N]u8`) and
         // comptime numeric literals for ergonomic typed calls.
@@ -278,6 +294,33 @@ const Arguments = struct {
         self.count += 1;
     }
 };
+
+/// WebIDL 3.2.27 for a typed `sequence<T>` argument whose T is an interface
+/// type (step 10 of "invoke a callback function"): a new Array of `context` -
+/// F's associated realm, entered - with each platform object as its wrapper
+/// in its own relevant realm, seen from the converting world
+/// (`support.relevantWrapper`, as the single-object argument converts). OWNED.
+///
+/// A wrap that fails - out of memory (its wrapper cache could not take the
+/// object: Codex row 15 Q22), a realm whose wrapper cache is ending, another
+/// agent's object - fails the conversion and so the call, which never runs:
+/// the objects wrapped before it are their wrapper caches', the rest still
+/// the caller's. The generic sequence conversion (conversions.toV8Sequence,
+/// instanceToV8) turned that failure into an `undefined` element and ran the
+/// callback (lane bindfix2; lesson architecture-a-conversion-that-fails-part-
+/// way-converted-the-rest.md).
+fn sequenceOfPlatformObjects(isolate: *ffi.Isolate, context: *ffi.Context, instances: []const *runtime.Instance) Error!*ffi.Value {
+    const array = ffi.v8_Array_NewInContext(context, @intCast(instances.len)) orelse return error.OperationFailed;
+    errdefer ffi.v8_Array_Dispose(array);
+    for (instances, 0..) |instance, i| {
+        // OWNED: a clone of the cache's handle, or an undefined made for an
+        // object with no interface to wrap it with.
+        const wrapper = try support.relevantWrapper(isolate, instance);
+        defer ffi.v8_Global_Dispose(wrapper);
+        if (!ffi.v8_Array_Set(array, context, @intCast(i), wrapper)) return error.OperationFailed;
+    }
+    return @ptrCast(array);
+}
 
 fn isWebIdlOpt(comptime T: type) bool {
     return @typeInfo(T) == .@"struct" and @hasField(T, "was_passed") and @hasField(T, "value");
@@ -438,7 +481,7 @@ fn incumbentRealm(isolate: *ffi.Isolate) ?Context {
 
 /// WebIDL "invoke a callback function" (3.12), `realm` being where the
 /// callback is read: a realm of its agent (untyped / `any` / `undefined` return).
-pub fn invokeCallbackFunction(realm: Context, callback: *const engine.CallbackFunction, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior) Error!Completion {
+pub fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: *const engine.CallbackFunction, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior) Error!Completion {
     const entered = try support.enter(realm);
     defer entered.leave();
 
@@ -464,6 +507,9 @@ pub fn invokeCallbackFunction(realm: Context, callback: *const engine.CallbackFu
     // A Window realm whose Document is not fully active runs nothing:
     // nothing is called, thrown or reported (`CallbackRealm.runnable`).
     if (!callback_realm.runnable()) return error.OperationFailed;
+    // LoAF 4.1: record timing info for user callback given F and relevant
+    // settings.
+    callback_realm.recordUserCallback(entered.isolate, identifier, function);
 
     // The callback this value, from where it was read.
     const receiver = try Receiver.of(entered, this_arg);
@@ -506,7 +552,7 @@ pub fn invokeCallbackFunction(realm: Context, callback: *const engine.CallbackFu
 /// WebIDL "construct a callback function" (3.12), `realm` as for
 /// invokeCallbackFunction: the constructed object, or what was thrown -
 /// always handed back (the algorithm's step 13.3 throws it; the caller does).
-pub fn constructCallbackFunction(realm: Context, callback: *const engine.CallbackFunction, args: []const JSValue) Error!Completion {
+pub fn constructCallbackFunction(realm: Context, identifier: []const u8, callback: *const engine.CallbackFunction, args: []const JSValue) Error!Completion {
     const entered = try support.enter(realm);
     defer entered.leave();
 
@@ -527,6 +573,8 @@ pub fn constructCallbackFunction(realm: Context, callback: *const engine.Callbac
     defer if (in_callback_realm) callback_realm.leave();
     // As for invokeCallbackFunction (`CallbackRealm.runnable`).
     if (!callback_realm.runnable()) return error.OperationFailed;
+    // LoAF 4.1, as for invokeCallbackFunction.
+    callback_realm.recordUserCallback(entered.isolate, identifier, function);
 
     var js_args: Arguments = .{ .across_worlds = callback_realm.acrossWorlds() };
     defer js_args.release();
@@ -586,7 +634,7 @@ fn constructRaw(context: *ffi.Context, function: *ffi.Value, args: []const *ffi.
 
 /// WebIDL "call a user object's operation" (3.11), `realm` as for
 /// invokeCallbackFunction.
-pub fn callUserObjectOperation(realm: Context, callback: *const engine.CallbackInterface, operation: []const u8, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior) Error!Completion {
+pub fn callUserObjectOperation(realm: Context, identifier: []const u8, callback: *const engine.CallbackInterface, operation: []const u8, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior) Error!Completion {
     const entered = try support.enter(realm);
     defer entered.leave();
 
@@ -622,6 +670,8 @@ pub fn callUserObjectOperation(realm: Context, callback: *const engine.CallbackI
         receiver: ?*ffi.Value,
         args: []const JSValue,
         js_args: *Arguments,
+        callback_realm: *const CallbackRealm,
+        identifier: []const u8,
         got: ?*ffi.Value = null,
         result: Error!Raw = error.OperationFailed,
         pub fn run(self: *@This()) void {
@@ -657,6 +707,9 @@ pub fn callUserObjectOperation(realm: Context, callback: *const engine.CallbackI
                 // 5. Set thisArg to O (overriding the provided value).
                 this_value = self.object;
             }
+            // LoAF 4.1 for a callback interface (the integrator's ruling R2:
+            // Blink's CallbackInvokeHelper times X, once resolved).
+            self.callback_realm.recordUserCallback(self.isolate, self.identifier, function);
             // 11. Let jsArgs be the result of converting args to a JavaScript
             //     arguments list.
             try self.js_args.convert(self.isolate, self.context, self.args);
@@ -667,7 +720,7 @@ pub fn callUserObjectOperation(realm: Context, callback: *const engine.CallbackI
             //     the caller's).
             return callRaw(self.context, function, this_value, self.js_args.slice());
         }
-    } = .{ .isolate = entered.isolate, .context = callback_realm.context, .object = object, .operation = operation, .receiver = receiver.value, .args = args, .js_args = &js_args };
+    } = .{ .isolate = entered.isolate, .context = callback_realm.context, .object = object, .operation = operation, .receiver = receiver.value, .args = args, .js_args = &js_args, .callback_realm = &callback_realm, .identifier = identifier };
     defer if (body.got) |got| ffi.v8_Global_Dispose(got);
     // 8. Prepare to run a callback with stored settings; 15.1. clean up after
     //    running a callback with stored settings.
@@ -925,6 +978,9 @@ pub fn invokeCallbackFunctionAs(
     var in_callback_realm = true;
     defer if (in_callback_realm) callback_realm.leave();
     if (!callback_realm.runnable()) return error.OperationFailed;
+    // LoAF 4.1: record timing info for user callback given F and relevant
+    // settings.
+    callback_realm.recordUserCallback(entered.isolate, return_options.identifier, function.?);
 
     const receiver = try Receiver.of(entered, this_arg);
     defer receiver.release();
@@ -986,6 +1042,7 @@ pub fn invokeCallbackFunctionAs(
 /// in a rejected `%Promise%` in F's associated realm.
 pub fn invokeCallbackFunctionToPromise(
     comptime resolution: engine.PromiseResolution,
+    comptime identifier: []const u8,
     realm: Context,
     callback: *const engine.CallbackFunction,
     this_arg: engine.CallbackThis,
@@ -1008,6 +1065,9 @@ pub fn invokeCallbackFunctionToPromise(
     defer if (scope_active) callback_realm.scope.deinit();
     defer ffi.v8_Context_Dispose(callback_realm.context);
     if (!callback_realm.runnable()) return error.OperationFailed;
+    // LoAF 4.1: record timing info for user callback given F and relevant
+    // settings, with the callback type's identifier.
+    callback_realm.recordUserCallback(entered.isolate, identifier, function.?);
 
     const receiver = try Receiver.of(entered, this_arg);
     defer receiver.release();
@@ -1136,6 +1196,8 @@ pub fn constructCallbackFunctionAs(
     var in_callback_realm = true;
     defer if (in_callback_realm) callback_realm.leave();
     if (!callback_realm.runnable()) return error.OperationFailed;
+    // LoAF 4.1, as for invokeCallbackFunctionAs.
+    callback_realm.recordUserCallback(entered.isolate, return_options.identifier, function);
 
     var js_args: Arguments = .{ .across_worlds = callback_realm.acrossWorlds() };
     defer js_args.release();
@@ -1228,6 +1290,7 @@ pub fn callUserObjectOperationAs(
         args: Args,
         js_args: *Arguments,
         allocator: std.mem.Allocator,
+        callback_realm: *const CallbackRealm,
         got: ?*ffi.Value = null,
         result: Error!Converted(R) = error.OperationFailed,
 
@@ -1258,6 +1321,8 @@ pub fn callUserObjectOperationAs(
                 }
                 this_value = self.object;
             }
+            // LoAF 4.1 for a callback interface (ruling R2), once X is known.
+            self.callback_realm.recordUserCallback(self.isolate, return_options.identifier, function);
             // 11. Convert args to a JavaScript arguments list.
             try self.js_args.convertTuple(self.isolate, self.context, self.args);
             // 12-13. Call(X, thisArg, jsArgs).
@@ -1277,6 +1342,7 @@ pub fn callUserObjectOperationAs(
         .args = args,
         .js_args = &js_args,
         .allocator = allocator,
+        .callback_realm = &callback_realm,
     };
     defer if (body.got) |got| ffi.v8_Global_Dispose(got);
 

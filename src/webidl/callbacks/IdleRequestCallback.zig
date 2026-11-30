@@ -10,7 +10,7 @@ const engine = @import("engine");
 pub const IdleRequestCallback = runtime.BorrowedCallbackFunction;
 
 pub const Return = void;
-pub const return_options: engine.ReturnOptions = .{};
+pub const return_options: engine.ReturnOptions = .{ .identifier = "IdleRequestCallback" };
 
 pub const Args = struct {
     deadline: *runtime.Instance,

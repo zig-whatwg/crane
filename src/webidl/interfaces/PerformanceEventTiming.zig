@@ -94,7 +94,6 @@ pub const PerformanceEventTiming = struct {
         processingStart: DOMHighResTimeStamp,
         processingEnd: DOMHighResTimeStamp,
         cancelable: bool,
-        target: ?*runtime.Instance,
         targetSelector: runtime.DOMString,
         interactionId: u64,
 

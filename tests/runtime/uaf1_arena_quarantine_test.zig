@@ -111,7 +111,10 @@ test "the quarantine ends with the task: every held block is free again, lowest 
     try testing.expect(engine.isQuarantined(first) and engine.isQuarantined(second));
     engine.endTask();
     try testing.expectEqual(@as(usize, 0), engine.stats().quarantine_bytes);
-    // Lowest address first, never last in, first out.
+    // Not the last block freed: the purge releases the held blocks in the
+    // order they were held (second, then first) into their bucket's
+    // magazine, as production's does (audit report-B M3), and the magazine
+    // reissues the purge's last - here the lower address.
     const lower = @min(@intFromPtr(first), @intFromPtr(second));
     const again = try scope.arena.createRaw(112, 8);
     try testing.expectEqual(lower, @intFromPtr(again));

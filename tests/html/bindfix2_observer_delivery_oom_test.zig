@@ -1,0 +1,145 @@
+//! ResizeObserver and IntersectionObserver free each entry exactly once on
+//! every path out of out of memory in their delivery (lane bindfix2,
+//! [ruling bindfix2-1]; lane leaks6 fixed the same for MutationObserver).
+//!
+//! Both made their entries into a sequence first
+//! (engine.createSequenceOfPlatformObjects) and, when that failed, freed EVERY
+//! entry - but wrapping goes entry by entry, and an entry wrapped before the
+//! failure is the wrapper cache's, which frees it again when its wrapper goes:
+//! a double free. MutationObserver's records had the same fault until leaks6
+//! (freeUnwrapped). The observers now hand their entries to their generated
+//! callback invokers, which convert the sequence in F's realm (WebIDL invoke
+//! steps 5 and 10) and fail the call when a wrap fails; after the call, on
+//! every path, only the entries still unwrapped are freed.
+//!
+//! The sweep, as leaks6's: forty observed targets, so their entries' wraps
+//! need more than one of the wrapper cache's record chunks and some round's
+//! failure lands between two wraps. Each round makes a fresh observer of all
+//! forty, then fails the i-th allocation of the Browser's general memory from
+//! there on - the rendering update, the gathering, the entries, the wraps, the
+//! callback - and every one after it, until the round ends. The Browser
+//! allocates from a FailingAllocator over a DebugAllocator: a double free is
+//! the DebugAllocator's error report (or a crash), a dropped entry its leak
+//! report at the end. Before the sweep, a control: forty entries delivered in
+//! one call. After it, a fresh observer still delivers.
+const std = @import("std");
+const testing = std.testing;
+const runtime = @import("runtime");
+const engine = @import("engine");
+const Browser = @import("browser").Browser;
+const loop_settle = @import("loop_settle.zig");
+
+const page_url = "https://bindfix2.test/page.html";
+const targets = 40;
+
+fn ignoreReport(_: ?*anyopaque, _: *const engine.ErrorInfo) void {}
+
+fn evaluate(realm: runtime.Context, allocator: std.mem.Allocator, source: []const u8) ![]u8 {
+    return engine.evaluateClassicScriptToString(realm, .{ .utf8 = source }, "", null, allocator, .{ .report = ignoreReport });
+}
+
+fn expectAnswer(realm: runtime.Context, allocator: std.mem.Allocator, source: []const u8, want: []const u8) !void {
+    const got = try evaluate(realm, allocator, source);
+    defer allocator.free(got);
+    if (!std.mem.eql(u8, want, got)) std.debug.print("{s}\n  answered {s}\n", .{ source, got });
+    try testing.expectEqualStrings(want, got);
+}
+
+const Kind = enum {
+    resize,
+    intersection,
+
+    /// A fresh observer of every target, as `globalThis.o`.
+    fn observeAll(kind: Kind) []const u8 {
+        return switch (kind) {
+            .resize => "globalThis.o = new ResizeObserver(entries => { calls++; seen += entries.length; }); targets.forEach(t => o.observe(t)); 'ok'",
+            .intersection => "globalThis.o = new IntersectionObserver(entries => { calls++; seen += entries.length; }); targets.forEach(t => o.observe(t)); 'ok'",
+        };
+    }
+};
+
+fn page() []const u8 {
+    comptime var html: []const u8 = "<!doctype html><body>";
+    inline for (0..targets) |i| html = html ++ std.fmt.comptimePrint("<div style='width: {d}px; height: 10px'></div>", .{i + 1});
+    return html;
+}
+
+fn sweep(kind: Kind, rounds: usize) !void {
+    var debug: @import("root").poisoning.DebugAllocator(.{ .stack_trace_frames = 0 }) = .init;
+    var leaked = false;
+    defer if (leaked) std.debug.print("the sweep's Browser leaked\n", .{});
+    {
+        var failing = std.testing.FailingAllocator.init(debug.allocator(), .{});
+        // The failures are injected through the allocator given to
+        // Browser.init: the Browser's general memory is that allocator's
+        // (.host) - the wrapper cache's records among it.
+        const browser = try Browser.init(failing.allocator(), .{ .snapshot_path = "", .general_memory = .host });
+        defer browser.deinit();
+        try browser.navigateWithOptions(page_url, .window, .{ .skip_load = true });
+        const context = browser.current_context orelse return error.NoPage;
+        try context.loadHTML(comptime page(), .{ .base_url = page_url });
+        try loop_settle.settle(browser);
+        const realm = browser.getRealm() orelse return error.NoRealm;
+        const allocator = std.heap.c_allocator;
+
+        try expectAnswer(realm, allocator, "globalThis.targets = [...document.querySelectorAll('div')]; globalThis.calls = 0; globalThis.seen = 0; String(targets.length)", std.fmt.comptimePrint("{d}", .{targets}));
+
+        // The control: every target's entry, in one call.
+        try expectAnswer(realm, allocator, kind.observeAll(), "ok");
+        try loop_settle.settle(browser);
+        try expectAnswer(realm, allocator, "calls + ',' + seen", std.fmt.comptimePrint("1,{d}", .{targets}));
+        try expectAnswer(realm, allocator, "o.disconnect(); o = null; 'ok'", "ok");
+
+        // Each round fails the i-th allocation from the observer's first
+        // rendering update on, and every one after it.
+        var round: usize = 0;
+        while (round < rounds) : (round += 1) {
+            try expectAnswer(realm, allocator, kind.observeAll(), "ok");
+            failing.has_induced_failure = false;
+            failing.fail_index = failing.alloc_index + round;
+            _ = browser.runEventLoopBlocking(50) catch {};
+            failing.fail_index = std.math.maxInt(usize);
+            // Whatever the round left pending is delivered now.
+            try loop_settle.settle(browser);
+            try expectAnswer(realm, allocator, "o.disconnect(); o = null; 'ok'", "ok");
+            // A sweep past the last allocation fails nothing.
+            if (!failing.has_induced_failure) break;
+        } else return error.SweepDidNotEnd;
+        if (round < 3) {
+            std.debug.print("the sweep ended after {d} rounds\n", .{round});
+            return error.SweepFailedNothing;
+        }
+
+        // After the sweep, a fresh observer still delivers every entry.
+        try expectAnswer(realm, allocator, "calls = 0; seen = 0; 'ok'", "ok");
+        try expectAnswer(realm, allocator, kind.observeAll(), "ok");
+        try loop_settle.settle(browser);
+        try expectAnswer(realm, allocator, "calls + ',' + seen", std.fmt.comptimePrint("1,{d}", .{targets}));
+        try expectAnswer(realm, allocator, "o.disconnect(); o = null; 'ok'", "ok");
+    }
+    leaked = debug.deinit() == .leak;
+    if (leaked) return error.Leaked;
+}
+
+fn onThread(kind: Kind) !void {
+    const Run = struct {
+        fn run(k: Kind, failure: *?anyerror) void {
+            sweep(k, 2000) catch |err| {
+                std.debug.print("the sweep failed: {s}\n", .{@errorName(err)});
+                failure.* = err;
+            };
+        }
+    };
+    var failure: ?anyerror = null;
+    const thread = try std.Thread.spawn(.{}, Run.run, .{ kind, &failure });
+    thread.join();
+    if (failure) |err| return err;
+}
+
+test "bindfix2 ResizeObserver: an out-of-memory delivery frees each entry once and drops none" {
+    try onThread(.resize);
+}
+
+test "bindfix2 IntersectionObserver: an out-of-memory delivery frees each entry once and drops none" {
+    try onThread(.intersection);
+}

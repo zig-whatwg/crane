@@ -235,34 +235,35 @@ pub fn call_now(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTimeSta
 }
 
 /// Operation: toJSON - WebIDL's default toJSON steps. Of Performance's
-/// attributes, timeOrigin, timing and navigation are JSON types (the last two
-/// by their own toJSON, which JSON.stringify then calls); eventCounts and the
-/// event handler are not, and are left out of a full implementation - the
-/// generated record has fields for them, filled with an EventCounts of this
-/// realm and null.
+/// attributes, timeOrigin, interactionCount, timing and navigation are JSON
+/// types (the last two by their own toJSON, which JSON.stringify then
+/// calls); eventCounts (an interface with no toJSON) and the event handler
+/// (a callback type) are not, so the generated record has no field for them
+/// (3.7.7.1.1 "collect attribute values" step 1.3).
 pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.Performance.PerformanceToJSON {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     return .{
         .timeOrigin = internal.time_origin.getTimeOriginTimestampMs(),
-        .eventCounts = try interfaces.EventCounts.init(internal.allocator, instance.ctx),
-        .interactionCount = 0,
+        .interactionCount = dom.event_timing.interactionCountOf(&internal.timeline),
         // The [SameObject] objects the attributes hand out.
         .timing = try interfaces.Performance.get_timing(instance),
         .navigation = try interfaces.Performance.get_navigation(instance),
-        .onresourcetimingbufferfull = null,
     };
 }
 
-/// Getter for eventCounts
+/// Getter for eventCounts (Event Timing 2.3): this's relevant global's
+/// eventCounts - the [SameObject] EventCounts dom.event_timing makes at the
+/// first read and keeps from this.
 pub fn get_eventCounts(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    const internal = getInternal(instance) orelse return error.InvalidStateError;
+    return dom.event_timing.eventCountsOf(&internal.timeline);
 }
 
-/// Getter for interactionCount
+/// Getter for interactionCount (Event Timing 2.3): this's relevant global's
+/// interactionCount.
 pub fn get_interactionCount(instance: *runtime.Instance) anyerror!u64 {
-    _ = instance;
-    return error.NotImplemented;
+    const internal = getInternal(instance) orelse return error.InvalidStateError;
+    return dom.event_timing.interactionCountOf(&internal.timeline);
 }
 
 /// Getter for timing (Navigation Timing 8.3): a PerformanceTiming of this

@@ -786,7 +786,41 @@ pub const HostHooks = struct {
     ///
     /// Not installed: the engine does not define the two functions.
     compilePotentialWebAssemblyResponse: ?*const fn (host: ?*anyopaque, realm: Context, source: JSValue, compilation: *WebAssemblyResponseCompilation) void = null,
+    /// Long Animation Frames 4.1: "record timing info for user callback"
+    /// given F and relevant settings, inserted into WebIDL "invoke a callback
+    /// function" once it has both - and, the integrator's ruling R2 (11:12 AM
+    /// ET 2026-11-28), into "call a user object's operation" too, as Blink's
+    /// CallbackInvokeHelper::CallInternal fires probe::InvokeCallback for
+    /// callback functions and callback interfaces alike
+    /// (third_party/blink/renderer/bindings/core/v8/callback_invoke_helper.cc).
+    /// Every invoke*/construct*/callUserObjectOperation* operation calls it
+    /// for a callback it is about to run, after the callback's realm is
+    /// known to be runnable and before the call: `relevant_realm` is F's (or
+    /// O's) associated realm - relevant settings' realm; `identifier` the
+    /// callback type's identifier as the caller gave it ("" for none);
+    /// `callback` BORROWED for the call - the function that is about to run
+    /// (for a callback interface, X: O, or the operation O's property gave).
+    /// Runs no script; called on the agent's thread with no microtask
+    /// checkpoint possible. Not called for a callback that is not run (not
+    /// callable, a realm whose Document is not fully active). Not installed:
+    /// nothing is called.
+    recordTimingInfoForUserCallback: ?*const fn (host: ?*anyopaque, relevant_realm: Context, identifier: []const u8, callback: JSValue) void = null,
+    /// Long Animation Frames 4.1: "record timing info for promise resolver"
+    /// given p and "resolve-promise" or "reject-promise", prepended to WebIDL
+    /// "resolve a promise" and "reject a promise" - `resolvePromise` and
+    /// `rejectPromise` call it first, for a promise not yet collected.
+    /// `realm` is p's relevant realm. Runs no script. Not installed: nothing
+    /// is called. WebIDL "a promise resolved with" / "a promise rejected
+    /// with" (`createResolvedPromise`, `createRejectedPromise`) is not
+    /// "resolve a promise" and calls no hook, as Blink's ScriptPromise::
+    /// CastUndefined and RejectWith* never reach WillHandlePromise.
+    recordTimingInfoForPromiseResolver: ?*const fn (host: ?*anyopaque, realm: Context, kind: PromiseResolverKind) void = null,
 };
+
+/// Which WebIDL algorithm settles a promise (HostHooks.
+/// recordTimingInfoForPromiseResolver): Long Animation Frames'
+/// ScriptInvokerType "resolve-promise" and "reject-promise".
+pub const PromiseResolverKind = enum { resolve, reject };
 
 /// One "compile a potential WebAssembly response" (WebAssembly Web API 2) in
 /// progress, from HostHooks.compilePotentialWebAssemblyResponse to the
@@ -2072,6 +2106,23 @@ pub inline fn runClassicScript(realm: Context, source: ScriptSource, url: []cons
 pub const ClassicScriptOptions = struct {
     host_defined: ?*anyopaque = null,
     muted_errors: bool = false,
+    /// HTML "run a classic script" step 3 - Long Animation Frames "record
+    /// classic script execution start time" - which comes after "create a
+    /// classic script" (ParseScript) and before "prepare to run script" and
+    /// ScriptEvaluation: the operation creates and runs the script in one
+    /// call, so it calls these steps between the two, once, with `data` -
+    /// whether the script parsed or not (step 6 rethrows a parse error after
+    /// step 3). Run on the agent's thread; they run no script. Blink records
+    /// the same moment in V8ScriptRunner::RunCompiledScript (probe::
+    /// ExecuteScript, after compilation). Null: none.
+    evaluation_starting: ?EvaluationStarting = null,
+};
+
+/// `ClassicScriptOptions.evaluation_starting`: the host's steps and their
+/// data, BORROWED for the operation's call.
+pub const EvaluationStarting = struct {
+    steps: RealmSteps,
+    data: ?*anyopaque = null,
 };
 
 /// HTML "run a classic script", preserving the script's muted-errors flag
@@ -2229,6 +2280,49 @@ pub inline fn runningScriptLocation(agent: *Agent, allocator: std.mem.Allocator)
     return impl.runningScriptLocation(agent, allocator);
 }
 
+/// Where a function was defined (`functionDefinitionLocation`).
+pub const FunctionDefinitionLocation = struct {
+    /// The URL the script the function was defined in was compiled with
+    /// (its resource name: for an external classic script the URL it was
+    /// requested from, before any redirect - LoAF's "exposed source URL" -
+    /// for an inline one its document's URL); "" for none. OWNED by the
+    /// allocator the operation was given.
+    url: []u8,
+    /// The script's muted errors: a classic script whose response was
+    /// CORS-cross-origin. When true, nothing below is given (LoAF "apply
+    /// source location" step 5).
+    muted_errors: bool,
+    /// The function's name - its own "name", as defined, not one a caller
+    /// inferred (V8 Function::GetName, as Blink); "" for an anonymous one
+    /// and when muted. OWNED like `url`.
+    name: []u8,
+    /// The 0-based position in the script's source where the function is
+    /// defined; -1 when muted.
+    char_position: i64,
+    /// The 1-based line and column of that position; -1 when muted or
+    /// unknown.
+    line: i64,
+    column: i64,
+
+    pub fn deinit(self: FunctionDefinitionLocation, allocator: std.mem.Allocator) void {
+        allocator.free(self.url);
+        allocator.free(self.name);
+    }
+};
+
+/// Long Animation Frames 3.2.2 "apply source location" steps 1-2 and 5-9:
+/// "the script where `callback` was defined", and its name and position
+/// there. `function` (BORROWED; read in `realm`) is followed through a bound
+/// function to its [[BoundTargetFunction]], as Blink's
+/// CaptureScriptSourceLocation follows v8::Function::GetBoundFunction
+/// (third_party/blink/renderer/core/frame/animation_frame_timing_monitor.cc).
+/// Null when it is not a function, or when it was defined in no script (a
+/// built-in function, a host's) - and where the engine cannot say
+/// (JavaScriptCore and QuickJS: always). Runs no script.
+pub inline fn functionDefinitionLocation(realm: Context, function: JSValue, allocator: std.mem.Allocator) Error!?FunctionDefinitionLocation {
+    return impl.functionDefinitionLocation(realm, function, allocator);
+}
+
 /// ECMAScript ParseModule. `start` is where `source` starts in its resource
 /// (an inline module script's text in its document; `.{}` for a module of
 /// its own), as `SourcePosition` says. `host_defined` is the host's, handed
@@ -2303,9 +2397,15 @@ pub inline fn releaseModuleRecord(record: *ModuleRecord) void {
 /// run: OperationFailed, with nothing called, thrown or reported. DOM inner
 /// invoke step 8 skips such a listener; Blink (IsCallbackFunctionRunnable) and
 /// Gecko (CallbackObject::CallSetup) refuse every such callback.
-pub inline fn invokeCallbackFunction(realm: Context, callback: *const CallbackFunction, this_arg: CallbackThis, args: []const JSValue, behavior: ExceptionBehavior) Error!Completion {
+///
+/// `identifier` is the callback type's identifier ("FrameRequestCallback",
+/// "TimerHandler:setTimeout", ...) - what Long Animation Frames reports as
+/// the invoker (HostHooks.recordTimingInfoForUserCallback), static for the
+/// call; "" for none. The typed operations take theirs from
+/// `ReturnOptions.identifier`.
+pub inline fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: *const CallbackFunction, this_arg: CallbackThis, args: []const JSValue, behavior: ExceptionBehavior) Error!Completion {
     runtime.native_holds.assertNone(realm.agent, "invokeCallbackFunction");
-    return impl.invokeCallbackFunction(realm, callback, this_arg, args, behavior);
+    return impl.invokeCallbackFunction(realm, identifier, callback, this_arg, args, behavior);
 }
 
 /// WebIDL "construct a callback function" (3.12): Construct(F, args) for a
@@ -2334,20 +2434,23 @@ pub inline fn invokeCallbackFunction(realm: Context, callback: *const CallbackFu
 /// second, independent keep is safe: each owner releases only its own.
 ///
 /// A callback of a Window whose associated Document is not fully active is
-/// not run, as for invokeCallbackFunction: OperationFailed.
-pub inline fn constructCallbackFunction(realm: Context, callback: *const CallbackFunction, args: []const JSValue) Error!Completion {
+/// not run, as for invokeCallbackFunction: OperationFailed. `identifier` as
+/// for invokeCallbackFunction.
+pub inline fn constructCallbackFunction(realm: Context, identifier: []const u8, callback: *const CallbackFunction, args: []const JSValue) Error!Completion {
     runtime.native_holds.assertNone(realm.agent, "constructCallbackFunction");
-    return impl.constructCallbackFunction(realm, callback, args);
+    return impl.constructCallbackFunction(realm, identifier, callback, args);
 }
 
 /// WebIDL "call a user object's operation": a callback interface value
 /// called as a function, or through its `operation`. `realm` and the
 /// incumbent as for invokeCallbackFunction; `callback` is BORROWED. A
 /// callback of a Window whose associated Document is not fully active is not
-/// run, as for invokeCallbackFunction: OperationFailed.
-pub inline fn callUserObjectOperation(realm: Context, callback: *const CallbackInterface, operation: []const u8, this_arg: CallbackThis, args: []const JSValue, behavior: ExceptionBehavior) Error!Completion {
+/// run, as for invokeCallbackFunction: OperationFailed. `identifier` is the
+/// callback interface's identifier ("NodeFilter", ...), as for
+/// invokeCallbackFunction.
+pub inline fn callUserObjectOperation(realm: Context, identifier: []const u8, callback: *const CallbackInterface, operation: []const u8, this_arg: CallbackThis, args: []const JSValue, behavior: ExceptionBehavior) Error!Completion {
     runtime.native_holds.assertNone(realm.agent, "callUserObjectOperation");
-    return impl.callUserObjectOperation(realm, callback, operation, this_arg, args, behavior);
+    return impl.callUserObjectOperation(realm, identifier, callback, operation, this_arg, args, behavior);
 }
 
 /// Extra WebIDL return/conversion metadata that a Zig type `R` cannot carry on
@@ -2359,6 +2462,10 @@ pub const ReturnOptions = struct {
     interface: ?type = null,
     restricted_float: bool = false,
     byte_string: bool = false,
+    /// The callback type's identifier, for HostHooks.
+    /// recordTimingInfoForUserCallback (Long Animation Frames' invoker name;
+    /// Blink's class_like_name_, generated per callback type); "" for none.
+    identifier: []const u8 = "",
 };
 
 /// A converted IDL value from a callback invocation or prose conversion, kept
@@ -2427,15 +2534,19 @@ pub const PromiseResolution = enum { webidl, promise_resolve };
 /// completion (from the call or from `Get(V, "constructor")` under
 /// `.promise_resolve`) into a promise rejected with the thrown value in F's
 /// associated realm. Never returns a JS throw; the returned `Owned` is OWNED.
+/// `identifier` is the callback type's, for HostHooks.
+/// recordTimingInfoForUserCallback (as `ReturnOptions.identifier` is for the
+/// typed invocations); "" for none.
 pub inline fn invokeCallbackFunctionToPromise(
     comptime resolution: PromiseResolution,
+    comptime identifier: []const u8,
     realm: Context,
     callback: *const CallbackFunction,
     this_arg: CallbackThis,
     args: anytype,
 ) Error!Owned {
     runtime.native_holds.assertNone(realm.agent, "invokeCallbackFunctionToPromise");
-    return impl.invokeCallbackFunctionToPromise(resolution, realm, callback, this_arg, args);
+    return impl.invokeCallbackFunctionToPromise(resolution, identifier, realm, callback, this_arg, args);
 }
 
 /// WebIDL "construct a callback function" (3.12) with typed arguments (step 9)
@@ -2706,6 +2817,75 @@ pub inline fn forgetUnwrappedTracedOwner(owner: *Instance) void {
     impl.forgetUnwrappedTracedOwner(owner);
 }
 
+/// An owner's WEAK hold of a JavaScript value (lane rejprom1, ruling
+/// rejprom1-1): it never keeps the value alive - HTML's "outstanding
+/// rejected promises weak set" (8.1.4.7), which "must not create strong
+/// references to any of its members". The collector takes the value when
+/// nothing else reaches it, and the hold reads empty from then on; nothing
+/// runs when it does - the owner reads emptiness when it needs it. A value
+/// the collector never takes (.undefined, .null, a boolean, a number) is kept
+/// by value and never reads empty. Blink: RejectedPromises::Message's promise
+/// and exception handles made weak (MakePromiseWeak, rejected_promises.cc);
+/// WebKit: JSC::Weak, in a JSC::WeakGCMap (RejectedPromiseTracker.h).
+///
+/// OWNED: `release` exactly once, on the agent's thread while the agent
+/// lives, never inside a collection. Read with `weakHoldValue` (a STRONG
+/// Owned of the value, or null once it was collected) and `weakHoldIs`
+/// (identity, made without a strong handle). V8: a heap cell holding a
+/// v8::Global made weak with no callback - a phantom handle, which V8 resets
+/// in the collection that finds its value dead - counted on its agent's
+/// record. JavaScriptCore: a JSManagedValue with no owner (the public
+/// Objective-C API: weak, nil once collected). The JavaScriptCore, QuickJS
+/// and test adapters answer NotSupported today: the one host that holds
+/// values weakly (html.rejected_promises) runs only on an engine with
+/// `promise_rejection_tracking`, which none of them has.
+pub const WeakHold = union(enum) {
+    /// A value the collector never takes, kept by value.
+    inline_value: JSValue,
+    /// The engine's weak handle.
+    weak: *anyopaque,
+
+    /// Whether the collector took the value.
+    pub fn isEmpty(self: WeakHold) bool {
+        return weakHoldIsEmpty(self);
+    }
+
+    /// End the hold.
+    pub fn release(self: WeakHold) void {
+        releaseWeakHold(self);
+    }
+};
+
+/// Keep `value` as a `WeakHold`. A platform object is held as its wrapper in
+/// its relevant realm, and reads empty once that wrapper is collected.
+/// error.TypeError for a host string (`.string`): it has no engine identity
+/// to hold weakly. OWNED.
+pub inline fn keepValueWeak(realm: Context, value: JSValue) Error!WeakHold {
+    return impl.keepValueWeak(realm, value);
+}
+
+/// The value `hold` keeps, as a STRONG hold the caller releases - null once
+/// the collector took it. OWNED.
+pub inline fn weakHoldValue(realm: Context, hold: WeakHold) Error!?Owned {
+    return impl.weakHoldValue(realm, hold);
+}
+
+/// SameValue(the value `hold` keeps, `value`): false once the collector took
+/// it. Makes no strong hold of the held value.
+pub inline fn weakHoldIs(realm: Context, hold: WeakHold, value: JSValue) bool {
+    return impl.weakHoldIs(realm, hold, value);
+}
+
+/// Whether the collector took the value `hold` kept.
+pub inline fn weakHoldIsEmpty(hold: WeakHold) bool {
+    return impl.weakHoldIsEmpty(hold);
+}
+
+/// End `hold` (OWNED: exactly once; see `WeakHold`).
+pub inline fn releaseWeakHold(hold: WeakHold) void {
+    impl.releaseWeakHold(hold);
+}
+
 // ============================================================================
 // 4.5 ECMAScript values
 // ============================================================================
@@ -2780,6 +2960,19 @@ pub inline fn createDate(realm: Context, time_value: f64) Error!Owned {
 /// SameValue(x, y).
 pub inline fn sameValue(realm: Context, a: JSValue, b: JSValue) bool {
     return impl.sameValue(realm, a, b);
+}
+
+/// An object's identity hash: the same for the object's whole life, whether
+/// or not a collection moves it, so that a host table keyed by an object's
+/// identity finds it in one probe - what the engines key their own Map and
+/// WeakMap by (V8: Object::GetIdentityHash; JavaScriptCore and QuickJS: their
+/// non-moving cell's address). Two objects may share a hash: a table confirms
+/// with `sameValue` or `weakHoldIs`. error.TypeError for a value that is not
+/// an object. Lane rejprom1 (ruling rejprom1-2): the outstanding rejected
+/// promises weak set, keyed by promise as WebKit's JSC::WeakGCMap and Gecko's
+/// promise-ID table are.
+pub inline fn identityHash(realm: Context, value: JSValue) Error!u32 {
+    return impl.identityHash(realm, value);
 }
 
 /// ECMAScript ToBoolean(`value`) (7.1.2): false for undefined, null, false,
@@ -3131,7 +3324,10 @@ pub const ObservableArrayOptions = struct {
 
 /// WebIDL "create an observable array exotic object" with an empty backing
 /// list, its values converted per `options.element` and given to the
-/// owner's hooks. ENGINE-OWNED: never released by the caller.
+/// owner's hooks. The backing list is the array's own, as WebIDL's
+/// [[ProxyHandler]].[[BackingList]] is: an edge from the array the collector
+/// traces, never a root, so its values live exactly as long as the array.
+/// ENGINE-OWNED: never released by the caller.
 pub inline fn createObservableArray(realm: Context, options: ObservableArrayOptions) Error!JSValue {
     return impl.createObservableArray(realm, options);
 }
@@ -3339,10 +3535,18 @@ pub inline fn getViewedArrayBuffer(realm: Context, view: JSValue) Error!Owned {
 // the same memory as the rest of the value; it is read back as a new
 // instance of that interface in the target realm, set up by its
 // deserialization steps. Any other platform object throws a
-// "DataCloneError" DOMException. Platform-object records are inline, without
-// pointers into realms, agents or threads. Shared memory travels separately
-// in the owning sidecar and is disallowed for storage; receiving it requires
-// cross-origin isolation and a matching agent cluster.
+// "DataCloneError" DOMException. Platform-object records are bytes, without
+// pointers into realms, agents or threads, except where a serialization
+// carries a SerializedAttachments sidecar (structuredSerializeWithTransfer,
+// structuredSerializeForStorageWithAttachments): there a record may name one
+// of the sidecar's engine-neutral handles by index - a file-backed Blob's
+// retained file.BlobData, so its file is not read to clone it - and reading
+// it back needs that sidecar (StructuredDeserializeOptions.attachments).
+// The plain structuredSerializeForStorage has no sidecar, so its records are
+// inline: a file-backed Blob's bytes are read into the record, and a read
+// that fails is its serialization steps' DataCloneError. Shared memory
+// travels separately in the owning sidecar and is disallowed for storage;
+// receiving it requires cross-origin isolation and a matching agent cluster.
 
 /// StructuredSerializeForStorage of any value: an inline primitive is
 /// serialized as it is (HTML StructuredSerializeInternal step 4), and so is
@@ -3352,9 +3556,24 @@ pub inline fn structuredSerializeForStorage(realm: Context, value: JSValue, allo
     return impl.structuredSerializeForStorage(realm, value, allocator);
 }
 
-/// StructuredSerializeForStorage carrying file-backed Blob handles lazily in
-/// `SerializedForStorage.attachments` (still enforcing `forStorage = true` so
-/// SharedArrayBuffer and WebAssembly.Module throw DataCloneError synchronously).
+/// StructuredSerializeForStorage (forStorage true: SharedArrayBuffer, a
+/// shared view and a WebAssembly.Module throw DataCloneError here and now)
+/// whose [Serializable] platform objects may put a handle in the result's
+/// sidecar instead of their bytes: a file-backed Blob or File puts its
+/// retained file.BlobData there, and its file is not read. For IndexedDB's
+/// "clone a value" (IDB 5.11 step 3), run synchronously by add(), put() and
+/// IDBCursor.update(); the record's storage (IDB 6.1 step 4) reads the
+/// handles' bytes later. Values as the binding hands them over: inline
+/// primitives, a bare platform object, handles.
+///
+/// OWNED result: `bytes` in `allocator`, and `attachments` - one reference,
+/// null when nothing was attached (the sidecar is made on the first handle) -
+/// both let go by `SerializedForStorage.deinit`, or moved by the caller.
+/// The records name the sidecar's handles by index, so its bytes deserialize
+/// only with it (`structuredDeserializeWithOptions`, `.attachments`). An
+/// adapter whose engine has no serializer builds this from Crane's walker
+/// calling the same [Serializable] steps with the same sidecar; until then
+/// NotSupported (JavaScriptCore, QuickJS).
 pub inline fn structuredSerializeForStorageWithAttachments(realm: Context, value: JSValue, allocator: std.mem.Allocator) Error!SerializedForStorage {
     return impl.structuredSerializeForStorageWithAttachments(realm, value, allocator);
 }
@@ -3388,6 +3607,10 @@ pub inline fn structuredDeserializeWithTransfer(realm: Context, serialized: []co
 
 /// StructuredDeserializeWithTransfer's receiving data holders, all BORROWED
 /// for the call. Shared memory is never copied into the serialized byte stream.
+/// `attachments`: the sidecar the serialization made, BORROWED - a
+/// deserialization step that keeps one of its handles takes a reference of
+/// its own; a record that names a handle the sidecar lacks (or with no
+/// sidecar) is a DataCloneError.
 pub const StructuredDeserializeOptions = struct {
     array_buffers: []const []const u8 = &.{},
     transferred: []const *Instance = &.{},

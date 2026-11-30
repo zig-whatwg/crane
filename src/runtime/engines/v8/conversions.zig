@@ -3632,13 +3632,25 @@ fn isInheritedDictionaryField(comptime field: Zig017Field) bool {
     return comptime std.mem.eql(u8, field.name, "base") and isDictionaryValue(field.type);
 }
 
-/// Defines `key` on `obj` (CreateDataPropertyOrThrow: defined, never
-/// assigned, so no setter on Object.prototype runs) as `value`, which the
-/// caller keeps.
-fn defineMember(isolate: *v8.Isolate, context: *v8.Context, obj: *v8.Object, comptime key: []const u8, value: *v8.Value) ConversionError!void {
-    const key_v8 = v8.v8_String_NewFromUtf8(isolate, key.ptr, @intCast(key.len)) orelse return ConversionError.OutOfMemory;
-    defer v8.v8_String_Dispose(key_v8);
-    _ = v8.v8_Object_CreateDataProperty(obj, context, key_v8, value);
+/// The String for member `key`, OWNED (v8_String_Dispose) - made BEFORE the
+/// member's value is converted. A member that is a platform object converts
+/// to its wrapper BORROWED from a droppable reference (a node's slot, a
+/// wrapper cache record) that may be all that reaches it, and a key made
+/// after it could start the young-generation collection that reclaims the
+/// wrapper and empties that handle before CreateDataProperty reads it (lane
+/// crashfx1's audit; docs/lessons/architecture-a-borrowed-wrapper-is-
+/// droppable-read-it-before-the-next-allocation.md). toV8Record and the map
+/// branch make their keys first for the same reason.
+fn memberKey(isolate: *v8.Isolate, comptime key: []const u8) ConversionError!*v8.String {
+    return v8.v8_String_NewFromUtf8(isolate, key.ptr, @intCast(key.len)) orelse ConversionError.OutOfMemory;
+}
+
+/// Defines `key` (`memberKey`'s) on `obj` (CreateDataPropertyOrThrow:
+/// defined, never assigned, so no setter on Object.prototype runs) as
+/// `value`, which the caller keeps. It allocates nothing before reading
+/// `value`.
+fn defineMember(context: *v8.Context, obj: *v8.Object, key: *v8.String, value: *v8.Value) void {
+    _ = v8.v8_Object_CreateDataProperty(obj, context, key, value);
 }
 
 /// The index of member `name` in dictionary `T`'s `member_defaults` (codegen
@@ -3804,6 +3816,12 @@ fn writeDictionaryMembers(comptime T: type, isolate: *v8.Isolate, context: *v8.C
                 true;
             const default_index = comptime memberDefaultIndex(T, field.name);
             if (present) {
+                // The key before the value (`memberKey`): nothing between the
+                // conversion and CreateDataProperty allocates on the V8 heap
+                // (`memberAcrossWorlds` makes a value only for a held handle,
+                // which is strong).
+                const key_v8 = try memberKey(isolate, field.name);
+                defer v8.v8_String_Dispose(key_v8);
                 const field_v8 = try toV8Value(field.type, isolate, context, field_value);
                 // Released once defined when it was made here
                 // (`memberValueIsOwned`: a union member by its active member,
@@ -3812,12 +3830,14 @@ fn writeDictionaryMembers(comptime T: type, isolate: *v8.Isolate, context: *v8.C
                 // Another world's object as this world's (`memberAcrossWorlds`).
                 const across = memberAcrossWorlds(field.type, field_value, isolate, context, field_v8);
                 defer if (across) |made| v8.v8_Value_Dispose(made);
-                try defineMember(isolate, context, obj, field.name, across orelse field_v8);
+                defineMember(context, obj, key_v8, across orelse field_v8);
             } else if (comptime default_index != null) {
                 // Every default is made for this member: released once defined.
+                const key_v8 = try memberKey(isolate, field.name);
+                defer v8.v8_String_Dispose(key_v8);
                 const default_v8 = try memberDefaultToV8(field.type, T.member_defaults[default_index.?][1], isolate, context);
                 defer v8.v8_Value_Dispose(default_v8);
-                try defineMember(isolate, context, obj, field.name, default_v8);
+                defineMember(context, obj, key_v8, default_v8);
             }
         }
     }
@@ -3831,12 +3851,17 @@ fn writeDictionaryMembers(comptime T: type, isolate: *v8.Isolate, context: *v8.C
 fn writeDefaultToJsonMembers(comptime T: type, isolate: *v8.Isolate, context: *v8.Context, obj: *v8.Object, value: T) ConversionError!void {
     inline for (comptime std.meta.fieldNames(T), comptime std.meta.fieldTypes(T)) |field_name, field_type| {
         const field_value = @field(value, field_name);
+        // The key before the value, as for a dictionary's member (`memberKey`):
+        // an interface-typed attribute (PerformanceEventTiming's `target`)
+        // converts to a borrowed wrapper.
+        const key_v8 = try memberKey(isolate, field_name);
+        defer v8.v8_String_Dispose(key_v8);
         const field_v8 = try toV8Value(field_type, isolate, context, field_value);
         // A null is the Null toV8Null made (`memberValueIsOwned`).
         defer if (memberValueIsOwned(field_type, field_value)) v8.v8_Value_Dispose(field_v8);
         const across = memberAcrossWorlds(field_type, field_value, isolate, context, field_v8);
         defer if (across) |made| v8.v8_Value_Dispose(made);
-        try defineMember(isolate, context, obj, field_name, across orelse field_v8);
+        defineMember(context, obj, key_v8, across orelse field_v8);
     }
 }
 

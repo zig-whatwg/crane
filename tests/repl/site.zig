@@ -157,6 +157,7 @@ fn route(method: []const u8, path: []const u8) Page {
         .{ .path = "/fetch.html", .page = .{ .body = "<!doctype html><title>fetch</title><ul id=out></ul><script>fetch('/data.json').then(r => r.json()).then(d => { for (const item of d.items) document.getElementById('out').append(Object.assign(document.createElement('li'), {textContent: item})); console.log('fetched', d.items.length); });</script>" } },
         .{ .path = "/cookie.html", .page = .{ .set_cookie = "server=1; Path=/", .make = &cookieEcho } },
         .{ .path = "/metadata.html", .page = .{ .make = &fetchMetadataEcho } },
+        .{ .path = "/user-activation.html", .page = .{ .make = &userActivationEcho } },
         // A page that opens a same-origin popup and listens for its load on
         // the Window open() returned.
         .{ .path = "/opener.html", .page = .{ .body = "<!doctype html><title>opener</title><script>const p = window.open('/popup.html'); p.onload = () => { document.title = 'popup: ' + p.document.title; };</script>" } },
@@ -237,6 +238,14 @@ fn fetchMetadataEcho(out: *std.Io.Writer, request: Request) std.Io.Writer.Error!
     const mode = Site.headerValue(request.head, "sec-fetch-mode") orelse "-";
     const dest = Site.headerValue(request.head, "sec-fetch-dest") orelse "-";
     try out.print("<!doctype html><title>metadata</title><pre id=metadata>{s}|{s}</pre>", .{ mode, dest });
+}
+
+/// The Sec-Fetch-User the request carried ("-" for none) beside the
+/// document's load count in this tab: the title is
+/// "loads <n> user <Sec-Fetch-User>" (lane secfetchuser1).
+fn userActivationEcho(out: *std.Io.Writer, request: Request) std.Io.Writer.Error!void {
+    const user = Site.headerValue(request.head, "sec-fetch-user") orelse "-";
+    try out.print("<!doctype html><script>sessionStorage.loads = (+sessionStorage.loads || 0) + 1; document.title = 'loads ' + sessionStorage.loads + ' user {s}';</script>", .{user});
 }
 
 /// The cookies the request carried, as the page's text.

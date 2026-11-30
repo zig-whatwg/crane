@@ -11,5 +11,10 @@ pub fn afterMicrotaskCheckpoint(host: ?*anyopaque, agent: *engine.Agent) void {
     rejected_promises.afterMicrotaskCheckpoint(host, agent);
     // Step 5: cleanup Indexed Database transactions, even for an empty queue.
     state.indexeddb_cleanup.cleanup();
-    // Step 6 (ClearKeptObjects) follows in the engine's checkpoint.
+    // Step 6 (ClearKeptObjects) follows in the engine's checkpoint, and step
+    // 7 (the performing flag) is the engine's.
+    // Step 8: record timing info for microtask checkpoint (Long Animation
+    // Frames). Its place after ClearKeptObjects is unobservable: it runs no
+    // script and keeps no object.
+    @import("dom").script_timing.recordTimingInfoForMicrotaskCheckpoint(&state.script_timing);
 }

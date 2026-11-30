@@ -48,6 +48,7 @@ const NodeBase = @import("../node_base.zig").NodeBase;
 const instance_bridge = @import("../instance_bridge.zig");
 const element_data = @import("../element_data.zig");
 const refcount = @import("../refcount.zig");
+const script_timing = @import("../script_timing.zig");
 const document_internals = @import("../document_internals.zig");
 const focused_area = @import("../focused_area.zig");
 const pointer_states = @import("../pointer_states.zig");
@@ -1411,6 +1412,15 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
     if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return null;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return null;
     const engine = hooks.engineOf(document) orelse return null;
+    // Long Animation Frames §3.2.3: a read that recalculates a style is a
+    // style recalculation of its document - "begin style recalculation" and
+    // "end style recalculation" - counted, while a script is pending, as
+    // that script's forced style duration. Begun at the first element the
+    // read resolves (below), not for a read every cache answers: Blink
+    // probes only a style update that runs (Document::UpdateStyleAndLayoutTree
+    // with style dirty). Ended when the read returns.
+    var forced: ?script_timing.StyleWork = null;
+    defer script_timing.endStyleOrLayoutWork(forced);
     engine.enterResolution();
     defer engine.resolving = false;
     const active = try engine.ensureActive(document);
@@ -1492,6 +1502,7 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
             break :blk cached.@"volatile" or !cached.validFor(res.key, is_focused_now) or cached.animations != animated or cached.parent_serial != parent_serial;
         };
         if (must_resolve) {
+            if (forced == null) forced = script_timing.beginForcedStyleRecalculation(document);
             var reads: selector_matching.StateReads = .{};
             const event = styleChangeEvent(state.cached, res.key, is_focused_now, parent_base_serial, parent_volatile);
             const resolved = try resolveOne(&res, e, entry.node, state, null, parent_style, i == lineage.items.len - 1, &reads, .{
@@ -3565,6 +3576,14 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
     };
     if (rare.animations.updated) |updated| if (updated.eql(inputs) and !rare.animations.updated_volatile) return;
     const root = instance_bridge.getNodeBase(document) orelse return;
+    // Long Animation Frames §3.2.3: begin and end style recalculation of
+    // document around the recalculation itself - the rendering update's
+    // (step 16.2.1, a style period "record rendering time" counts) or a read
+    // a script forced (updateStyleForRead: the pending script's forced style
+    // duration). Nothing else of step 16 is inside it: its pending
+    // animations can settle a promise, an entry point of its own.
+    const style_work = script_timing.beginStyleOrLayoutWork(document, .style);
+    defer script_timing.endStyleOrLayoutWork(style_work);
     rare.animations.updated_volatile = updateSubtree(engine.allocator, root) catch return;
     // The update itself may move nothing it is keyed on; record what it saw.
     rare.animations.updated = inputs;
@@ -3773,6 +3792,29 @@ pub fn isBeingRenderedOrDelegating(element: *runtime.Instance) Error!bool {
 /// CSS inertness, without changing the general rendering predicates.
 pub fn isRenderedForFocus(element: *runtime.Instance) Error!bool {
     return renderedInFlatTree(element, true, true);
+}
+
+/// Whether `element` generates a principal box, as far as computed style
+/// says: connected, in the flat tree of a document with a browsing
+/// context, not display: none (nor any flat-tree ancestor), not display:
+/// contents itself, and not in skipped contents - Blink's "has a
+/// LayoutObject" (dom.containing_block reads it; lane io2). An element
+/// whose style cannot be resolved has none.
+pub fn generatesPrincipalBox(element: *runtime.Instance) bool {
+    return renderedInFlatTree(element, false, false) catch false;
+}
+
+/// `element`'s parent in the flat tree, when it is an element: its assigned
+/// slot, its parent element, or the host of the shadow root it is a child
+/// of. Null at the document, for an unassigned light child of a shadow
+/// host, and outside a tree (dom.containing_block; lane io2).
+pub fn flatTreeParentElement(element: *runtime.Instance) ?*runtime.Instance {
+    const node = instance_bridge.getNodeBase(element) orelse return null;
+    var slotted = false;
+    return switch (flatParent(node, &slotted)) {
+        .element => |parent| instanceOf(parent),
+        .root, .none => null,
+    };
 }
 
 fn renderedInFlatTree(element: *runtime.Instance, comptime accepts_contents: bool, comptime check_interactivity: bool) Error!bool {

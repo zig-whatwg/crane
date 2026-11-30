@@ -412,7 +412,7 @@ const LogSubscription = struct {
             // nothing more is emitted.
             if (driver.log_subscription != self) return;
             if (self.window) |window| if (window.get() == null) return;
-            const completion = engine.invokeCallbackFunction(self.realm, &self.emit, .undefined, &.{JSValue.fromStringRef(json)}, .rethrow) catch continue;
+            const completion = engine.invokeCallbackFunction(self.realm, "", &self.emit, .undefined, &.{JSValue.fromStringRef(json)}, .rethrow) catch continue;
             switch (completion) {
                 inline else => |value| value.release(),
             }

@@ -428,24 +428,29 @@ fn invokeCallback(observer: *runtime.Instance, internal: *InternalState, entries
     }
     const callback = traced.asFunction();
     const realm = observer.ctx;
-    // The sequence is made in the callback's realm and world (WebIDL invoke
-    // steps 5 and 10: dom.callback_sequences). Wrapping hands each entry to
-    // the wrapper cache, which owns them from here; until the sequence holds
-    // them they are traced from the observer.
-    internal.delivering = entries;
-    const made = engine.createSequenceOfPlatformObjects(dom.callback_sequences.argumentRealm(realm, &callback), entries);
-    internal.delivering = &.{};
-    const sequence = made catch |err| {
-        for (entries) |entry| runtime.Instance.deinit(entry);
+    // The entries are handed to the generated invoker, which makes them a
+    // sequence<ResizeObserverEntry> in the callback's realm and world (WebIDL
+    // invoke steps 5 and 10) - each wrap hands an entry to its wrapper cache.
+    // After the call, on every path, the entries nothing wrapped are freed
+    // (dom.callback_sequences.HandedObjects): freeing all of them when the
+    // sequence failed part-way freed the wrapped ones twice.
+    var handed: dom.callback_sequences.HandedObjects = undefined;
+    handed.init(internal.allocator, entries) catch |err| {
+        dom.callback_sequences.HandedObjects.freeAllUnhanded(entries);
         return err;
     };
-    defer sequence.release();
-    const this_value: runtime.JSValue = .{ .instance = observer };
-    const completion = try engine.invokeCallbackFunction(realm, &callback, .{ .value = this_value }, &.{ sequence.value, this_value }, .{
-        .report = .{ .report = reportException, .host = realm },
-    });
-    switch (completion) {
-        inline else => |value| value.release(),
+    defer handed.end();
+    // Traced from the observer while the invoker converts them; cleared
+    // before `handed.end()` frees what is left.
+    internal.delivering = entries;
+    defer internal.delivering = &.{};
+    const returned = try callbacks.call.ResizeObserverCallback.invoke(realm, &callback, .{ .value = .{ .instance = observer } }, .{
+        .entries = entries,
+        .observer = observer,
+    }, .{ .report = .{ .report = reportException, .host = realm } }, internal.allocator);
+    switch (returned) {
+        .normal => |held| held.release(internal.allocator),
+        .throw => |thrown| thrown.release(),
     }
 }
 

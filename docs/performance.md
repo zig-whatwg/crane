@@ -84,6 +84,10 @@ statement, the workload says so: that is its browser equivalent.
 | `style.computed-read-form` | the same over the same tree inside a `<form>` with controls: in Crane every style there is volatile, resolved again on each read (the UA sheet's `:autofill`) | |
 | `style.inner-text` | `form.innerText` of that form: a computed style read per element | |
 | `style.focus-loop` | `focus()` on its 16 inputs in turn: each focusability check reads style | |
+| `style.adopted-set` | `document.adoptedStyleSheets =` one of two 4-sheet arrays, in turn: the observable array attribute's setter (the sequence conversion, then set the length to 0 and the set steps per sheet; lanes hleakcss1 and oarray2, 2026-11-29) | |
+| `style.adopted-push-pop` | `push` then `pop` of a sheet on a 4-sheet adoptedStyleSheets: the array's set, deleteProperty and get traps | |
+| `style.adopted-read` | `adoptedStyleSheets[i & 7]` and `.length` of an 8-sheet array: its get trap | |
+| `style.adopted-array-construct` | a shadow root attached to a new div, and its adoptedStyleSheets read: an observable array made per root | |
 | `dom.inner-html-set` | `innerHTML =` a 100-item list (the fragment parser) | |
 | `dom.inner-html-get` | reading `innerHTML` of 1,000 items (the serializer), two elements in turn | |
 | `dom.insert-adjacent-html` | `insertAdjacentHTML('beforeend', ...)` | |
@@ -124,6 +128,31 @@ statement, the workload says so: that is its browser equivalent.
 
 Rendering and layout are not Crane's (it draws nothing), so no workload times them; the
 browsers' footprints include their rendering processes, as running them headless does.
+
+### One timed row per page where rows steer one another
+
+**What changed.** The four `observers.*` rows were one page until lane gatefix2 (queue 75, [ruling gatefix2-5], 2026-11-30). Now each has a page of its own, `workloads/observers-<row>.html`, with the workload's code byte for byte. Each row therefore runs in a fresh process, the rule the retained pages already follow ("Memory per element"). The single `page.observers` row became four `page.observers-<row>` rows.
+
+**Why.** On the shared page, a row's memory read one of two or three levels, decided by how the row before it ended.
+
+V8 15.7 holds a finished incremental marking for its task, up to 50 ms, when its recorded average time-to-task is short (`incremental-marking.cc` `TryInitializeTaskTimeout`). The end of the previous row sets that average. While the marking is held, the 20,000-observer loop's dead observers are allocated black and survive the cycle, and V8's next limits rise (lesson debugging-v8-delays-a-finished-marking-for-its-task-and-a-burst-of-task-reruns-arms-the-delay.md).
+
+The census, on one console of main 24fd5c257 (wpt-results/lanes/gatefix2/census/census-3, 15 launches):
+- resize-construct's steady figure read 41.8, 56.0-57.3 or 64.1-64.4 MB;
+- intersection-construct's steady figure read 39-41, 70-71 or 79-82 MB, and its peak 49-127 MB;
+- the traced console tied every launch's level to "Delaying GC via stack guard" against "Not delaying";
+- with V8's marking task off (`--no-incremental-marking-task`), every row read one level.
+
+A page of its own starts each row with the average unset, so V8 never delays. In the split test (census/split-1: 15 launches on each of two consoles), every row's steady and collected figures read one level. The V8 trace was identical in every launch: no delay, and the same scavenge and mark-compact counts.
+
+**The one-time step.** From the first round after the split, the published series shows a step on these rows:
+- resize-construct steady about 42 MB (was mostly 56);
+- intersection-construct steady about 44 MB (was 39-82), collected about 17 MB;
+- mutation-deliver steady about 30 MB, up from 25, because it no longer follows mutation-construct in the same process.
+
+It is the instrument's change, not Crane's. Compare the rows across it only as such.
+
+**Left open.** intersection-construct's peak still spreads 56.3-68.9 MB across launches whose V8 traces are identical. This is suspected to be the phase of the 50 ms peak sampler over a short spike in a fast-allocating row, and it is not measured yet (queue 81: a finer sampler or a high-water counter).
 
 ### Crane-only rows
 
@@ -518,7 +547,9 @@ over them, and BUILD_INFO naming its commit and `v8=<version>`). Before anything
 window refuses, with exit 2 and the reason: an `--out` that exists (an earlier run's records
 would be read as this window's; `--out-exists=move-aside` renames it with a stamp), a console
 that does not match its SHA256SUMS, is not the ReleaseSafe release build for `apple_m1`, or
-whose BUILD_INFO does not name the commit given, two sides that are one binary, a mirror whose
+whose BUILD_INFO does not name the commit given, two sides that are one binary or one commit
+(`--same-commit` allows that pair: a base-vs-base pair, one commit against itself, whose rows are
+the pair's own noise - lane gatefix2, 2026-11-29; two commits under the flag are refused), a mirror whose
 `tree.head` is not the tip (`--tree-differs=<reason>` measures anyway and prints the reason), a
 host other than chat.local (`--any-host`: a mechanism run, never a figure), and a `perf_bench
 check` that fails. It writes the pins itself, then runs D (the default pass, `--runs=7`), M (the
@@ -583,7 +614,9 @@ uncollected; they are a pair's figures, compared only within the pass.
 and its verdict (`CLEARED (a)`, `CLEARED (b)` or `OVER THE BAR`, with why), and a table of all
 rows (`!` above the bar and not cleared, `c` a memory-pass figure the rule clears, `i` a
 default-pass memory figure above the bar, for information, `*` the sides' launches apart, `L` two
-levels). Its last line is the pair's verdict, and it exits 1 when a row is over the bar and not
+levels); under a row marked `L`, one line per leveled figure gives each level's footprint, each
+side's launches on it and the tip / base ratio on it (`-` where one side never reached it), so a
+bimodal row's two levels are reported separately (lane cost1, 2026-11-29). Its last line is the pair's verdict, and it exits 1 when a row is over the bar and not
 cleared. Without a memory pass it says that memory was not judged.
 
 **The two readings that clear a row, and why a median needs them** (lane tl2, 2026-11-17). The
