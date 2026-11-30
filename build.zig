@@ -1328,6 +1328,13 @@ fn verifyHostTargets(b: *std.Build, hosts: []const VerifyHost, file: []const u8,
         out.append(b.allocator, .{ .host = h, .prefix = b.fmt("{s}.test.", .{std.fs.path.stem(file)}) }) catch @panic("OOM");
     };
     if (out.items.len > 0) return out.items;
+    // The launcher cannot verify itself ([ruling gatefix2-3]): its own tests
+    // run outside launch.test_exes (`own_tests`, run directly), so no host
+    // holds them and ThreadSanitizer never instruments them.
+    if (std.mem.startsWith(u8, file, "tools/test_launcher/")) {
+        why.* = b.fmt("{s}: the launcher cannot verify itself - its own tests (own_tests) run outside launch.test_exes and ThreadSanitizer; they still run in zig build test (test-launcher), and merge_gate exempts the file", .{file});
+        return null;
+    }
     // The top of the search: tools/ for a tool, tests/wpt_runner/ for the runner's.
     const top = if (std.mem.startsWith(u8, file, "tools/")) "tools" else "tests/wpt_runner";
     var dir = std.fs.path.dirname(file) orelse top;

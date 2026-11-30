@@ -73,7 +73,9 @@
 //! base.
 //!
 //! Verify is required for every changed tests/**/*_test.zig, and for every
-//! changed tools/**/*.zig or tests/wpt_runner/*.zig that declares a test.
+//! changed tools/**/*.zig or tests/wpt_runner/*.zig that declares a test,
+//! but the test launcher's own files (tools/test_launcher/**: the launcher
+//! cannot verify itself; [ruling gatefix2-3]).
 //!
 //! Policy is read at merge-base(T, main), never from the lane's tree: the
 //! hot-path list (tools/merge_gate_hot_paths.txt) a cost pair is required
@@ -109,6 +111,15 @@ pub fn isTestHostPath(p: []const u8) bool {
     if (mem.startsWith(u8, p, "tools/")) return true;
     const runner = "tests/wpt_runner/";
     return mem.startsWith(u8, p, runner) and mem.indexOfScalar(u8, p[runner.len..], '/') == null;
+}
+
+/// A file of the test launcher's own: exempt from the verify requirement
+/// ([ruling gatefix2-3], 2026-11-29). The launcher cannot verify itself: its
+/// own tests (build.zig `own_tests`) run outside launch.test_exes, so
+/// test-verify has no executable for them and ThreadSanitizer never
+/// instruments them; they still run in `zig build test`.
+pub fn isVerifyExempt(p: []const u8) bool {
+    return mem.startsWith(u8, p, "tools/test_launcher/");
 }
 
 /// Whether a Zig file declares a test: a top-level `test "name" {`,
@@ -2088,7 +2099,11 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         if (isTestFilePath(p)) {
             try changed_tests.append(arena, p);
         } else if (isTestHostPath(p)) {
-            if (try git.show(arena, tip, p)) |text| if (hasTestBlock(text)) try changed_tests.append(arena, p);
+            if (try git.show(arena, tip, p)) |text| if (hasTestBlock(text)) {
+                if (isVerifyExempt(p)) {
+                    try report.note("verify: {s} is exempt ([ruling gatefix2-3]): the launcher cannot verify itself - its own tests (own_tests) run outside launch.test_exes and ThreadSanitizer; they still run in zig build test", .{p});
+                } else try changed_tests.append(arena, p);
+            };
         }
     }
     if (changed_tests.items.len > 0) {

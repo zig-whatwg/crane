@@ -352,7 +352,7 @@ A tool's tests and a WPT-runner module's tests live in the module, so their file
 
 The check is strict. When a directory holds several suites' roots and none of them is the file, the step fails and says to give the file a suite of its own. That is why `tools/stdout_stream.zig` has the suite `tools-stdout_stream`.
 
-`tools/test_launcher/` is the one exception. The launcher's own tests run outside the launcher, so test-verify cannot take those files.
+`tools/test_launcher/` is the one exception. The launcher's own tests run outside the launcher, so test-verify cannot take those files and merge_gate does not ask for them ([ruling gatefix2-3]). They still run in the whole test step.
 
 The WPT side: every Crane test the branch adds or changes, and every file whose
 result its A/B changed (newly passing, newly failing, newly blocking), repeated
