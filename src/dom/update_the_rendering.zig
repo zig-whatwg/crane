@@ -133,6 +133,13 @@ pub const Loop = struct {
     /// event loop. Borrowed: the loop keeps its identity checked by slab
     /// generation, never a reference.
     request_frame: *const fn (document: *runtime.Instance) void,
+    /// `document`'s Window has Event Timing entries to dispatch: a rendering
+    /// opportunity that runs only "dispatch pending Event Timing entries"
+    /// for the loop's documents, unless other work for a frame joins it
+    /// (`request_frame`, an animation frame callback). It is not a rendering
+    /// update `rendering_expected` counts ([ruling bindfix2-7]). Borrowed,
+    /// as `request_frame`. Null: `request_frame` serves.
+    request_event_timing_dispatch: ?*const fn (document: *runtime.Instance) void = null,
     /// The animations of `realm`'s event loop (dom.animations: the global
     /// animation list, the documents' timelines and event queues), owned by
     /// that loop; null for a realm no Browser loop runs.
@@ -147,7 +154,8 @@ pub const Loop = struct {
     /// rendering of document's node navigable would have" a visible effect -
     /// for a task a script entry point or an event firing started
     /// (dom.frame_timing.recordPseudoTaskEndTime), where the window event
-    /// loop's own task end asks it directly.
+    /// loop's own task end asks it directly. An opportunity only Event
+    /// Timing asked for (`request_event_timing_dispatch`) is not one.
     rendering_expected: ?*const fn (document: *runtime.Instance) bool = null,
 };
 
@@ -201,6 +209,30 @@ pub fn installStep(step: Step, document_step: DocumentStep) void {
 pub fn requestFrame(document: *runtime.Instance) void {
     const impl = loop.get() orelse return;
     impl.request_frame(document);
+}
+
+/// Ask `document`'s event loop for a rendering opportunity that dispatches
+/// its Window's pending Event Timing entries (Event Timing 3.2, "dispatch
+/// pending Event Timing entries", run right after mark paint timing) and
+/// does nothing else (Loop.request_event_timing_dispatch; [ruling
+/// bindfix2-7]). A browser needs no such request: its compositor makes
+/// frames whether or not script changed anything, and Chrome, for one, asks
+/// for presentation feedback for an event's frame (WindowPerformance, core/
+/// timing/window_performance.cc, calls ChromeClient::NotifyPresentationTime
+/// -> WebFrameWidgetImpl::NotifySwapAndPresentationTime -> cc::LayerTreeHost
+/// ::QueueSwapPromise, third_party/blink/renderer/core/frame/
+/// web_frame_widget_impl.cc, read 2026-11-29) - a frame with no update
+/// breaks that promise (ReportTimeSwapPromise::DidNotSwap, COMMIT_NO_UPDATE)
+/// and the entries are reported from a main-thread task. Crane renders only
+/// when a document asks, so pending entries ask for this opportunity, which
+/// no Long Animation Frames "rendering update coming" counts (Chrome reports
+/// none for an input with no visible effect; tests/html/loaf1_input_task_
+/// test.zig). Queue 52 (frame over-request) is the related work. Without an
+/// installed loop - a document no Browser runs - nothing happens.
+pub fn requestEventTimingDispatch(document: *runtime.Instance) void {
+    const impl = loop.get() orelse return;
+    const request = impl.request_event_timing_dispatch orelse return impl.request_frame(document);
+    request(document);
 }
 
 // ============================================================================
@@ -370,6 +402,7 @@ test "without an installed loop a frame request does nothing, and an uninstalled
     // Never dereferenced: with nothing installed nothing reads the document.
     var document: runtime.Instance = undefined;
     requestFrame(&document);
+    requestEventTimingDispatch(&document);
     run(.reveal, &document, .{ .timestamp_ns = 0 });
     try std.testing.expect(!isInstalled(.reveal));
 }

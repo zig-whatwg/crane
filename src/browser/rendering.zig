@@ -148,6 +148,12 @@ const FrameRequest = struct {
     /// requests made before it began, so one made during a frame - after its
     /// document's step may have run - gets the next frame.
     asked_in: u64 = 0,
+    /// Asked only for "dispatch pending Event Timing entries"
+    /// (`requestEventTimingDispatch`, [ruling bindfix2-7]): until a request
+    /// with other work for a frame joins it, the opportunity it gets runs
+    /// that one step (`dispatchEventTimingOnly`) and is no rendering update
+    /// coming (`wantsRenderingUpdate`).
+    event_timing_only: bool = false,
 };
 
 /// One document's animation frame callback identifier.
@@ -322,9 +328,24 @@ pub const Frames = struct {
 /// computeDeadline's "nextRenderDeadline" (HTML 8.1.7.3 step 5.2.4): the
 /// refresh moment the clock is armed for, when a frame is wanted - exact,
 /// where the frame timer's own deadline is rounded up to the millisecond.
+/// An opportunity armed only for Event Timing's dispatch is none: no
+/// rendering update is coming for it ([ruling bindfix2-7]; the loop's
+/// timers still wake it, `frameTimerFired`).
 pub fn nextRenderDeadline(frames: *const Frames) ?i64 {
     if (frames.timer_id == null) return null;
+    if (!wantsRenderingUpdate(frames)) return null;
     return frames.timer_due_ns;
+}
+
+/// Whether the next opportunity is a rendering update: a document has
+/// animation frame callbacks, or asked for a frame for more than Event
+/// Timing's dispatch (`FrameRequest.event_timing_only`).
+fn wantsRenderingUpdate(frames: *const Frames) bool {
+    if (frames.pending.items.len != 0) return true;
+    for (frames.requests.items) |request| {
+        if (!request.event_timing_only) return true;
+    }
+    return false;
 }
 
 /// The loop's next rendering opportunity: the earliest its tabs' clocks are
@@ -492,6 +513,7 @@ fn sameWindow(a: runtime.Context, b: runtime.Context) bool {
 /// (Context.installHooks).
 pub const loop_hooks: update_the_rendering.Loop = .{
     .request_frame = requestFrame,
+    .request_event_timing_dispatch = requestEventTimingDispatch,
     .animation_registry = animationRegistryOf,
     .latest_refresh = latestRefreshOf,
     .rendering_expected = renderingExpectedOf,
@@ -500,7 +522,9 @@ pub const loop_hooks: update_the_rendering.Loop = .{
 /// Whether `document`'s event loop has a frame armed or its rendering task
 /// queued (update_the_rendering's Loop.rendering_expected): what the window
 /// event loop's own task end tells Long Animation Frames (event_loop.zig
-/// runTask, frameArmed).
+/// runTask, frameArmed). An opportunity armed only for Event Timing is not
+/// counted (`nextRenderDeadline`), and queues no rendering task
+/// (`frameTimerFired`).
 fn renderingExpectedOf(document: *runtime.Instance) bool {
     const loop = EventLoop.of(document.ctx) orelse return false;
     return loop.renderingArmed();
@@ -522,6 +546,20 @@ fn latestRefreshOf(realm: runtime.Context) ?i64 {
 /// The Document owns that work; this records only a borrowed identity, and
 /// only for the active document of a live navigable.
 pub fn requestFrame(document: *runtime.Instance) void {
+    askForFrame(document, false);
+}
+
+/// `document`'s Window has Event Timing entries to dispatch
+/// (update_the_rendering.requestEventTimingDispatch, [ruling bindfix2-7]):
+/// a request that, while nothing else asks for a frame, gets an opportunity
+/// running only that step (`dispatchEventTimingOnly`). A request the
+/// document already has keeps its kind: a whole update dispatches the
+/// entries too (its step after mark paint timing).
+pub fn requestEventTimingDispatch(document: *runtime.Instance) void {
+    askForFrame(document, true);
+}
+
+fn askForFrame(document: *runtime.Instance, event_timing_only: bool) void {
     // A document being torn down, or whose realm ended, has no next frame.
     if (instance_lifecycle.isCleanupStarted(document)) return;
     const realm = document.ctx;
@@ -535,11 +573,13 @@ pub fn requestFrame(document: *runtime.Instance) void {
         if (request.document.document == document) {
             request.fresh = true;
             request.asked_in = frames.frame_number;
+            // Work for a whole update makes the request one.
+            if (!event_timing_only) request.event_timing_only = false;
             schedule(frames);
             return;
         }
     }
-    frames.requests.append(frames.allocator, .{ .asked_in = frames.frame_number, .document = .{
+    frames.requests.append(frames.allocator, .{ .asked_in = frames.frame_number, .event_timing_only = event_timing_only, .document = .{
         .navigable_id = navigable.id,
         .window = window,
         .window_generation = runtime.SlabAllocator.generationOf(window),
@@ -562,7 +602,9 @@ fn retireRequests(frames: *Frames) void {
     var index: usize = 0;
     while (index < frames.requests.items.len) {
         const request = frames.requests.items[index];
-        if (!request.document.current() or (!request.fresh and !ownersPending(request.document.document))) {
+        // A spent Event Timing request has nothing an owner keeps waiting:
+        // its entries were dispatched (`dispatchEventTimingOnly`).
+        if (!request.document.current() or (!request.fresh and (request.event_timing_only or !ownersPending(request.document.document)))) {
             _ = frames.requests.orderedRemove(index);
         } else index += 1;
     }
@@ -677,8 +719,52 @@ fn frameTimerFired(data: ?*anyopaque) void {
     // latest refresh moment - the one the timer was armed for, or a later
     // one when the loop was busy past it.
     frames.last_render_opportunity_ns = frames.latestRefreshAtOrBefore(now);
+    // Only Event Timing asked ([ruling bindfix2-7]): its one step runs here,
+    // in the frame clock's own task, as Chrome reports such entries from the
+    // main-thread task its broken swap promise posts
+    // (update_the_rendering.requestEventTimingDispatch). No rendering task
+    // is queued, so no rendering update is ever coming for it.
+    retireRequests(frames);
+    if (!wantsRenderingUpdate(frames)) {
+        dispatchEventTimingOnly(frames);
+        return;
+    }
     // Step 3: "queue a global task on the rendering task source".
     queueRenderingTask(frames, frames.timer_due_ns);
+}
+
+/// The opportunity of a tab whose documents asked only for Event Timing's
+/// dispatch ([ruling bindfix2-7]): for each of the tab's documents, in
+/// update the rendering's order and with its eligibility (steps 2-3),
+/// "dispatch pending Event Timing entries" (Event Timing 3.2) - and no other
+/// step: no animation frame callbacks, no style update, no Resize Observer,
+/// no Long Animation Frames record (none of its frames ends here). It runs
+/// no script: the entries' observers hear of them in a task of their own.
+fn dispatchEventTimingOnly(frames: *Frames) void {
+    // Inside a rendering turn (nested loop pumping): the turn's end asks
+    // again (`schedule`), the requests still fresh.
+    if (frames.dispatch_token != null) return;
+    if (frames.requests.items.len == 0) return;
+    var documents = collectDocuments(frames.allocator, frames.tab, frames.requests.items[0].document.realm) catch {
+        schedule(frames);
+        return;
+    };
+    defer documents.deinit(frames.allocator);
+    // The requests are answered: what the dispatch leaves pending - a down
+    // waiting for its up - asks again when its up queues it.
+    for (frames.requests.items) |*request| {
+        if (request.event_timing_only) request.fresh = false;
+    }
+    var token: u8 = 0;
+    frames.dispatch_token = &token;
+    defer if (dispatchState(frames, &token)) |current| {
+        current.dispatch_token = null;
+        schedule(current);
+    };
+    for (documents.items) |document| {
+        if (dispatchState(frames, &token) == null) break;
+        if (document.current()) dom_mod.event_timing.dispatchPendingEntries(document.document);
+    }
 }
 
 /// HTML 8.1.7.3, the in-parallel steps, step 3: the rendering task, queued
@@ -927,6 +1013,14 @@ fn updateTheRendering(frames: *Frames) void {
     for (documents.items) |document| {
         if (dispatchState(frames, &token) == null) break;
         if (document.current()) dom_mod.frame_timing.markPaintTiming(document.document, frame);
+    }
+    // Event Timing 3.2, right after the step that calls mark paint timing:
+    // for each fully active document, "dispatch pending Event Timing
+    // entries" (dom.event_timing; a document whose Window has none pending
+    // reads one list and makes no Performance).
+    for (documents.items) |document| {
+        if (dispatchState(frames, &token) == null) break;
+        if (document.current()) dom_mod.event_timing.dispatchPendingEntries(document.document);
     }
     // 22. Update the rendering or user interface (the host's: Crane draws nothing).
     // 23. CSS Position 4 "process top layer removals".
@@ -1318,6 +1412,27 @@ test "terminal frame requests advance handles without retaining owners" {
     try frames.pending.append(allocator, .{ .handle = 3, .callback = .undefined, .realm = &realm });
     retireAnimationFrameCallbacks(&frames);
     try std.testing.expectEqual(@as(usize, 0), frames.pending.items.len);
+}
+
+test "an opportunity armed only for Event Timing is no rendering deadline; work for a whole update makes it one" {
+    const allocator = std.testing.allocator;
+    var frames = Frames.init(allocator, 0);
+    defer frames.requests.deinit(allocator);
+    // Identities only: nothing here dereferences them.
+    var window: runtime.Instance = undefined;
+    var document: runtime.Instance = undefined;
+    var realm: runtime.ContextData = undefined;
+    const identity: FrameDocument = .{ .navigable_id = 1, .window = &window, .window_generation = 1, .document = &document, .document_generation = 1, .realm = &realm };
+    // As if armed (no timer exists: the frames have no loop).
+    frames.timer_id = 7;
+    frames.timer_due_ns = 100;
+    defer frames.timer_id = null;
+    try frames.requests.append(allocator, .{ .document = identity, .event_timing_only = true });
+    try std.testing.expect(nextRenderDeadline(&frames) == null);
+    try std.testing.expect(!wantsRenderingUpdate(&frames));
+    try frames.requests.append(allocator, .{ .document = identity });
+    try std.testing.expectEqual(@as(?i64, 100), nextRenderDeadline(&frames));
+    try std.testing.expect(wantsRenderingUpdate(&frames));
 }
 
 test "animation frame callback owner is released exactly once after transfer" {
