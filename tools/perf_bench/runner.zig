@@ -9,6 +9,21 @@
 //!
 //! A STOP file (`--stop-file`), checked before every launch, ends the run
 //! between launches; the window watcher creates it on a CLOSING NOTICE.
+//!
+//! A collected pass (`--collected`, the memory pass of a lane's cost pair)
+//! is what it always was: the consoles as published, and after each timed
+//! workload's settled mark a forced collection and its `collected` mark.
+//! The pressure pass (`--pressure`, a collected pass of its own: [ruling
+//! perf-2] and [ruling mempress1-3], 2026-11-30) runs Crane's consoles in
+//! their remote-debugging mode and answers each workload's `pressure` mark
+//! only after it has sent the console the critical memory-pressure notice
+//! over CDP (`PressureLink`), as Chromium's memory_extras benchmark reads
+//! after ForceGarbageCollection and SimulateMemoryPressureNotification
+//! ('critical'). Only its collected figure is read (`perf_bench cost
+//! --pressure`): a notice relieves the heap the next workload starts from,
+//! so no steady or peak figure is ever read in a launch that got one. Each
+//! of its collected figures' records says whether the notice was answered
+//! before it (`annotatePressure`).
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -57,6 +72,11 @@ pub const Config = struct {
     /// (collector.zig). The page then runs at another pace, so such a
     /// pass's times are not a round's, and no published round is run so.
     collected: bool = false,
+    /// The pressure pass (`--pressure`, [ruling mempress1-3]): a collected
+    /// pass whose Crane consoles run in their remote-debugging mode and get
+    /// the critical memory-pressure notice at each `pressure` mark; its only
+    /// figure is the collected one (`collected` is set with it).
+    pressure: bool = false,
     /// `--max-timeouts`: the run stops when this many launches of one
     /// engine IN A ROW ended without the page finishing - the time ran out,
     /// or the engine exited first (`FailureGuard`). 0: never.
@@ -188,6 +208,16 @@ const Live = struct {
     io: Io,
     /// Set when the sampler should stop.
     sampling: std.atomic.Value(bool) = .init(false),
+    /// The launch's CDP link for its `pressure` marks (a collected pass's
+    /// Crane console), or null; the launch it belongs to (`launch_seq`), and
+    /// how many marks are using it now (the launch's end waits for none).
+    pressure: ?*PressureLink = null,
+    pressure_users: u32 = 0,
+    /// Each launch's number: a mark that left the lock during its notice
+    /// finds whether its launch is still the live one.
+    launch_seq: u64 = 0,
+    /// What the launch's `pressure` marks got (in its collector's arena).
+    notices: Notices = .{},
 
     fn reading(self: *Live) proc.Reading {
         return self.readingOf(true);
@@ -234,8 +264,35 @@ const Live = struct {
         // Each instance's token is "<launch token>.<k>".
         const t = mark.token;
         if (t.len <= self.token.len or !std.mem.startsWith(u8, t, self.token) or t[self.token.len] != '.') return;
+        if (std.mem.eql(u8, mark.type, "pressure")) return self.onPressure(c, mark.workload);
         const r = self.reading();
         c.onMark(mark, self.sinceStart(), &r) catch {};
+    }
+
+    /// A `pressure` mark (tests/perf/harness.js: a collected pass, after a
+    /// workload's collection): the critical memory-pressure notice, sent to
+    /// the engine over the launch's CDP link before the mark is answered -
+    /// the server answers it when this returns. The round trip is made
+    /// outside the lock (the sampler and the page's next marks wait for
+    /// nothing); what it got is recorded under it, for the launch it was
+    /// made in. Called and returns with the lock held.
+    fn onPressure(self: *Live, c: *Collector, workload_text: []const u8) void {
+        const workload = c.arena.dupe(u8, workload_text) catch "";
+        const seq = self.launch_seq;
+        const link = self.pressure;
+        if (link != null) self.pressure_users += 1;
+        self.mutex.unlock(self.io);
+        var failure: ?anyerror = null;
+        const notice: Notice = if (link) |l| (if (l.notify()) .answered else |err| blk: {
+            failure = err;
+            break :blk .failed;
+        }) else .none;
+        self.mutex.lockUncancelable(self.io);
+        if (link != null) self.pressure_users -= 1;
+        if (self.launch_seq != seq or self.collector != c) return;
+        self.notices.by_workload.put(c.arena, workload, notice) catch {};
+        self.notices.last = notice;
+        if (failure) |err| c.log.print(c.arena, "pressure: Memory.simulatePressureNotification after {s}'s collection failed: {t}\n", .{ workload, err }) catch {};
     }
 
     fn sampler(self: *Live, every_ms: u32) void {
@@ -251,6 +308,73 @@ const Live = struct {
 };
 
 pub const max_instances = 8;
+
+/// A collected pass's CDP link to a Crane console's browser target ([ruling
+/// perf-2]): opened at the page's first `pressure` mark, on the server's
+/// thread that answers it, and used by each one after. The launch's end
+/// shuts it down first - a notice waiting on the console's reply returns -
+/// and closes it once no mark uses it.
+pub const PressureLink = struct {
+    io: Io,
+    gpa: Allocator,
+    port: u16,
+    /// Held by a notice and by the close, never both at once: a mark's
+    /// notices come one after another, as the page posts them.
+    mutex: Io.Mutex = .init,
+    ws: cdp.WebSocket = undefined,
+    /// Set (release) once `ws` is connected; read by `beginStop` from the
+    /// launch's thread.
+    open: std.atomic.Value(bool) = .init(false),
+    /// The launch is ending: no notice starts after it.
+    ending: std.atomic.Value(bool) = .init(false),
+    next_id: u32 = 1,
+
+    /// Connect (the first time) and send the critical notice; the error
+    /// that ended it.
+    pub fn notify(self: *PressureLink) !void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.ending.load(.acquire)) return error.LaunchEnding;
+        if (!self.open.load(.acquire)) try self.connect();
+        var session: cdp.Session = .{ .ws = &self.ws, .gpa = self.gpa, .next_id = self.next_id };
+        defer self.next_id = session.next_id;
+        try cdp.simulatePressure(&session, "critical");
+    }
+
+    /// The console serves CDP once its first window has opened
+    /// (tools/repl.zig serveDevtools), long before the page's first workload
+    /// ends; a few seconds of retries cover a loaded host.
+    fn connect(self: *PressureLink) !void {
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        var tries: u32 = 0;
+        const path = while (true) : (tries += 1) {
+            break cdp.browserPath(arena.allocator(), self.io, self.port) catch |err| {
+                if (tries >= 50 or self.ending.load(.acquire)) return err;
+                Io.sleep(self.io, .fromMilliseconds(100), .awake) catch {};
+                continue;
+            };
+        };
+        try self.ws.connect(self.io, self.port, path);
+        self.open.store(true, .release);
+    }
+
+    /// The launch's end, before its processes end: no notice starts, and
+    /// one in progress returns (shutdown, not close: closing a socket
+    /// another thread reads is a race on its descriptor; `Driver.beginStop`).
+    pub fn beginStop(self: *PressureLink) void {
+        self.ending.store(true, .release);
+        if (self.open.load(.acquire)) self.ws.stream.shutdown(self.io, .both) catch {};
+    }
+
+    /// After the processes ended and no mark uses the link.
+    pub fn close(self: *PressureLink) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.open.load(.acquire)) self.ws.close();
+        self.open.store(false, .release);
+    }
+};
 
 /// One engine process the runner started.
 const Process = struct {
@@ -501,6 +625,12 @@ pub const Runner = struct {
         var series: std.ArrayList(u64) = .empty;
         var ending: collector_mod.Ending = .done;
         var drivers: [max_instances]?Driver = @splat(null);
+        // The pressure pass's Crane console runs in its remote-debugging mode
+        // and gets the critical notice over CDP at each `pressure` mark
+        // ([ruling mempress1-3]); one console a launch (an instances row has
+        // no collected reading).
+        const remote_debugging = remoteDebugging(self.config, pin);
+        var pressure_link: PressureLink = .{ .io = self.io, .gpa = self.gpa, .port = 0 };
 
         // The launch is live from here: marks and samples reach the collector.
         {
@@ -510,6 +640,9 @@ pub const Runner = struct {
             self.live.token = token;
             self.live.selector_count = 0;
             self.live.started = Io.Timestamp.now(self.io, .awake);
+            self.live.launch_seq += 1;
+            self.live.notices = .{};
+            self.live.pressure = null;
         }
         self.live.sampling.store(true, .release);
         const sampler = try std.Thread.spawn(.{}, Live.sampler, .{ &self.live, self.config.sample_ms });
@@ -523,13 +656,25 @@ pub const Runner = struct {
             const before_end = self.live.treeReading();
             self.live.collector = null;
             self.live.selector_count = 0;
+            self.live.pressure = null;
             self.live.mutex.unlock(self.io);
             // The protocol sessions first (Safari closes its window), then
             // the processes, then the driver threads (whose reads the ended
             // processes have closed).
             for (&drivers) |*d| if (d.*) |*dr| dr.beginStop();
+            pressure_link.beginStop();
             for (processes[0..started]) |*p| p.end();
             for (&drivers) |*d| if (d.*) |*dr| dr.join();
+            // A mark still using the link has returned (the shutdown above);
+            // then it is closed, before this frame - the link's - ends.
+            while (true) {
+                self.live.mutex.lockUncancelable(self.io);
+                const users = self.live.pressure_users;
+                self.live.mutex.unlock(self.io);
+                if (users == 0) break;
+                Io.sleep(self.io, .fromMilliseconds(5), .awake) catch {};
+            }
+            pressure_link.close();
             // The app the launch started (Safari stays after Delete Session),
             // by exact pid: started at or after the launch.
             var app_pids: [8]i32 = undefined;
@@ -573,10 +718,19 @@ pub const Runner = struct {
             }
             const url = try self.pageUrl(arena, page, inst_token);
             const protocol_port: u16 = switch (engines.driveOf(pin.name)) {
-                .argv => 0,
+                .argv => if (remote_debugging) try freePort(self.io) else 0,
                 else => try freePort(self.io),
             };
-            const l = try engines.launchWith(arena, pin, url, profile, protocol_port, .{ .collect = page.kind == .retained or (self.config.collected and page.kind == .timed) });
+            const l = try engines.launchWith(arena, pin, url, profile, protocol_port, .{
+                .collect = page.kind == .retained or (self.config.collected and page.kind == .timed),
+                .remote_debugging = remote_debugging,
+            });
+            if (remote_debugging and k == 0) {
+                pressure_link.port = protocol_port;
+                self.live.mutex.lockUncancelable(self.io);
+                defer self.live.mutex.unlock(self.io);
+                self.live.pressure = &pressure_link;
+            }
             if (k == 0) collector.base.engine.flags = l.flags;
 
             var env = try self.config.environ.clone(arena);
@@ -654,6 +808,10 @@ pub const Runner = struct {
             self.live.mutex.unlock(self.io);
             return err;
         };
+        if (self.config.pressure) annotatePressure(collector.arena, collector.records.items, &self.live.notices) catch |err| {
+            self.live.mutex.unlock(self.io);
+            return err;
+        };
         if (collector.log.items.len > 0) log_file.writeStreamingAll(self.io, collector.log.items) catch {};
         self.live.mutex.unlock(self.io);
         try self.writeRecords(records);
@@ -695,6 +853,7 @@ pub const Runner = struct {
 
     fn pageUrl(self: *const Runner, arena: Allocator, page: suite_mod.Page, token: []const u8) ![]const u8 {
         const url = try pageUrlFor(arena, self.server.port(), page, token, self.config.iterations, self.config.warmup, self.config.settle_ms);
+        if (self.config.pressure) return pressureUrl(arena, page, url);
         return if (self.config.collected) collectedUrl(arena, page, url) else url;
     }
 
@@ -711,11 +870,17 @@ pub const Runner = struct {
 };
 
 /// Whether `--only=<text>` runs `page`: its name or one of its workloads'
-/// contains the text. A selected page runs all its workloads.
+/// contains the text - or one of the texts, comma-separated (the on-demand
+/// pressure pass's pages, window.zig `onlyOf`). A selected page runs all
+/// its workloads.
 pub fn pageSelected(page: suite_mod.Page, only: ?[]const u8) bool {
     const text = only orelse return true;
-    if (std.mem.indexOf(u8, page.page, text) != null) return true;
-    for (page.workloads) |w| if (std.mem.indexOf(u8, w, text) != null) return true;
+    if (text.len == 0) return true;
+    var it = std.mem.tokenizeScalar(u8, text, ',');
+    while (it.next()) |t| {
+        if (std.mem.indexOf(u8, page.page, t) != null) return true;
+        for (page.workloads) |w| if (std.mem.indexOf(u8, w, t) != null) return true;
+    }
     return false;
 }
 
@@ -733,6 +898,21 @@ pub fn pageUrlFor(arena: Allocator, port: u16, page: suite_mod.Page, token: []co
     });
 }
 
+/// A timed page's URL in the pressure pass (`Config.pressure`): its collected
+/// URL with `pressure=1`, which tells the harness to post the `pressure` mark
+/// after each collection. Every other kind of page keeps its URL.
+pub fn pressureUrl(arena: Allocator, page: suite_mod.Page, url: []const u8) ![]const u8 {
+    if (page.kind != .timed) return url;
+    return std.fmt.allocPrint(arena, "{s}&collect=1&pressure=1", .{url});
+}
+
+/// Whether a launch of `pin` in a run of `config` is Crane in its
+/// remote-debugging mode: the pressure pass's consoles, and nothing else -
+/// the memory pass launches them as published ([ruling mempress1-3]).
+pub fn remoteDebugging(config: Config, pin: engines.Pin) bool {
+    return config.pressure and pin.name.isCrane();
+}
+
 /// A timed page's URL in a collected pass (`Config.collected`): the page's
 /// own URL with `collect=1`, which tells the harness to ask for a
 /// collection after each workload's settled mark. Every other kind of page
@@ -741,6 +921,50 @@ pub fn pageUrlFor(arena: Allocator, port: u16, page: suite_mod.Page, token: []co
 pub fn collectedUrl(arena: Allocator, page: suite_mod.Page, url: []const u8) ![]const u8 {
     if (page.kind != .timed) return url;
     return std.fmt.allocPrint(arena, "{s}&collect=1", .{url});
+}
+
+/// What a collected pass's `pressure` mark got (tests/perf/harness.js):
+/// after a workload's collection the page posts it, and the runner sends
+/// the engine the critical memory-pressure notice over CDP before it
+/// answers ([ruling perf-2]).
+pub const Notice = enum {
+    /// Memory.simulatePressureNotification{level: "critical"} was answered
+    /// with a result.
+    answered,
+    /// The launch has no CDP link: the engine is not one the runner drives
+    /// over CDP in this pass.
+    none,
+    /// The link or the command failed (a console from before the command
+    /// answers "wasn't found"); the launch's log says why.
+    failed,
+};
+
+/// A launch's notices: per workload, and the last one (the page's own row
+/// is read after the last workload's).
+pub const Notices = struct {
+    by_workload: std.StringArrayHashMapUnmanaged(Notice) = .empty,
+    last: ?Notice = null,
+};
+
+/// The journal's record of how a collected figure was read: the counter
+/// `pressure_notice` on every record that has one - 1 when the critical
+/// notice was answered before it, 0 when it was not (`cost` compares rule
+/// (b)'s figures only between sides read the same way). A workload's figure
+/// follows its own mark; the page's own row (`page.<file>`, read at the done
+/// mark after the last workload's collection) follows the last.
+pub fn annotatePressure(arena: Allocator, records: []journal.Record, notices: *const Notices) Allocator.Error!void {
+    for (records) |*r| {
+        const mem = r.memory orelse continue;
+        if (mem.footprint_collected == null) continue;
+        const notice: Notice = if (std.mem.startsWith(u8, r.workload, "page."))
+            notices.last orelse .none
+        else
+            notices.by_workload.get(r.workload) orelse .none;
+        const counters = try arena.alloc(journal.Counter, r.counters.len + 1);
+        @memcpy(counters[0..r.counters.len], r.counters);
+        counters[r.counters.len] = .{ .name = "pressure_notice", .value = if (notice == .answered) 1 else 0 };
+        r.counters = counters;
+    }
 }
 
 /// Ends `pids` by exact pid: SIGTERM to each, then SIGKILL to any still
@@ -1047,4 +1271,106 @@ test "a launch is refused while its engine's app is already running" {
     try testing.expect(appRunning(&.{name}) != null);
     try testing.expectEqual(@as(?i32, null), appRunning(&.{"no-such-process-perf0b"}));
     try testing.expectEqual(@as(?i32, null), appRunning(&.{}));
+}
+
+test "a collected pass's records say how each collected figure was read: after the critical notice, or not" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sha = "abababababababababababababababababababababababababababababababab";
+    const base: journal.Record = .{
+        .format = journal.format_name,
+        .round = 0,
+        .time = "2026-11-30T10:00:00Z",
+        .host = .{ .name = "h", .os = "macOS", .arch = "aarch64", .cpu = "M", .cores = 8, .memory_bytes = 1 },
+        .engine = .{ .name = .crane, .version = "tip", .build = "release", .binary = "/t/repl", .binary_sha256 = sha, .flags = &.{} },
+        .page = "workloads/timers.html",
+        .workload = "",
+        .kind = .timed,
+        .run = 0,
+        .status = .ok,
+    };
+    const mem: journal.Memory = .{ .footprint_start = 1, .footprint_end = 1, .footprint_peak = 1, .resident_end = 1, .processes = 1, .footprint_settled = 1, .footprint_collected = 1 };
+    var records = [_]journal.Record{ base, base, base, base, base, base };
+    records[0].workload = "timers.set-timeout-batch";
+    records[0].memory = mem;
+    records[1].workload = "timers.promise-chain";
+    records[1].memory = mem;
+    // A record that already has a counter keeps it.
+    records[1].counters = &.{.{ .name = "forced_gc", .value = 1 }};
+    records[2].workload = "timers.queue-microtask";
+    records[2].memory = mem;
+    // No collected figure (its collection could not be asked for): nothing to say.
+    records[3].workload = "timers.message-channel";
+    records[3].memory = mem;
+    records[3].memory.?.footprint_collected = null;
+    // A collected figure with no pressure mark before it (a page from before the mark).
+    records[4].workload = "timers.unmarked";
+    records[4].memory = mem;
+    // The page's own row: read after the last workload's.
+    records[5].workload = "page.timers";
+    records[5].kind = .idle;
+    records[5].memory = mem;
+    var notices: Notices = .{};
+    try notices.by_workload.put(a, "timers.set-timeout-batch", .answered);
+    try notices.by_workload.put(a, "timers.promise-chain", .failed);
+    try notices.by_workload.put(a, "timers.queue-microtask", .none);
+    notices.last = .answered;
+    try annotatePressure(a, &records, &notices);
+    const want = [_]?f64{ 1, 0, 0, null, 0, 1 };
+    for (records, want) |r, w| {
+        var found: ?f64 = null;
+        for (r.counters) |c| if (std.mem.eql(u8, c.name, "pressure_notice")) {
+            found = c.value;
+        };
+        try testing.expectEqual(w, found);
+    }
+    try testing.expectEqualStrings("forced_gc", records[1].counters[0].name);
+    try testing.expectEqual(@as(usize, 2), records[1].counters.len);
+}
+
+test "the pressure pass alone runs Crane in its remote-debugging mode and asks the page for the pressure mark; the memory pass is exactly as before" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const timed: suite_mod.Page = .{ .page = "workloads/timers.html", .kind = .timed, .workloads = &.{"timers.message-channel"} };
+    const plain = try pageUrlFor(a, 8123, timed, "crane.3.0.0", 10, 3, 500);
+    const collected = try collectedUrl(a, timed, plain);
+    // The memory pass's URL: collect=1 and nothing else, as before lane mempress1.
+    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/timers.html?perf=crane.3.0.0&iterations=10&warmup=3&steps=0&settle=500&collect=1", collected);
+    // The pressure pass's: the same, and pressure=1.
+    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/timers.html?perf=crane.3.0.0&iterations=10&warmup=3&steps=0&settle=500&collect=1&pressure=1", try pressureUrl(a, timed, plain));
+    // No other kind of page is asked for it.
+    const chain: suite_mod.Page = .{ .page = "load/news.html", .kind = .chain, .steps = 10, .workloads = &.{"load.news"} };
+    const chain_url = try pageUrlFor(a, 8123, chain, "t.0", 10, 3, 500);
+    try testing.expectEqualStrings(chain_url, try pressureUrl(a, chain, chain_url));
+    const sha = "abababababababababababababababababababababababababababababababab";
+    const crane: engines.Pin = .{ .name = .crane, .version = "v", .build = "b", .binary = "/b/repl", .sha256 = sha };
+    const base: engines.Pin = .{ .name = .crane_base, .version = "v", .build = "b", .binary = "/m/repl", .sha256 = sha };
+    const chrome: engines.Pin = .{ .name = .chrome, .version = "157", .build = "b", .binary = "/c/chrome", .sha256 = sha };
+    const cfg = struct {
+        fn of(collected_pass: bool, pressure_pass: bool) Config {
+            return .{ .suite = .{ .format = "crane-perf-suite/1", .pages = &.{} }, .root = "", .out_dir = "", .profile_root = "", .round = 0, .runs = 1, .pins = &.{}, .host = undefined, .environ = undefined, .collected = collected_pass, .pressure = pressure_pass };
+        }
+    }.of;
+    // The memory pass (--collected): the console, as before.
+    try testing.expect(!remoteDebugging(cfg(true, false), crane));
+    try testing.expect(!remoteDebugging(cfg(true, false), base));
+    try testing.expect(!remoteDebugging(cfg(false, false), crane));
+    // The pressure pass: both Crane sides, no browser.
+    try testing.expect(remoteDebugging(cfg(true, true), crane));
+    try testing.expect(remoteDebugging(cfg(true, true), base));
+    try testing.expect(!remoteDebugging(cfg(true, true), chrome));
+}
+
+test "--only takes several pages, comma-separated: the on-demand pressure pass's pages" {
+    const blob: suite_mod.Page = .{ .page = "workloads/blob.html", .kind = .timed, .workloads = &.{"blob.slice"} };
+    const events: suite_mod.Page = .{ .page = "workloads/events.html", .kind = .timed, .workloads = &.{"events.custom-event"} };
+    const timers: suite_mod.Page = .{ .page = "workloads/timers.html", .kind = .timed, .workloads = &.{"timers.message-channel"} };
+    try testing.expect(pageSelected(blob, "workloads/blob.html,workloads/events.html"));
+    try testing.expect(pageSelected(events, "workloads/blob.html,workloads/events.html"));
+    try testing.expect(!pageSelected(timers, "workloads/blob.html,workloads/events.html"));
+    // One text, as before.
+    try testing.expect(pageSelected(timers, "timers"));
+    try testing.expect(!pageSelected(timers, "blob"));
 }

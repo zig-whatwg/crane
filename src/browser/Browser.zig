@@ -2145,6 +2145,26 @@ pub const Browser = struct {
         developer_console.detach(self.scope);
     }
 
+    /// The host's memory-pressure notification: the system is short of
+    /// memory (an embedder forwarding the OS's signal, as Android WebView
+    /// forwards onTrimMemory), or a remote end simulates it
+    /// (Memory.simulatePressureNotification, src/devtools/domains/memory.zig).
+    /// It is the platform's own event - the `memory_pressure` PlatformEvent,
+    /// handed to the EventSink the platform's observers post through
+    /// (platform_events.zig) - so it is answered exactly as the OS's is: at
+    /// `.critical` by tasks of the window's loop and of every running
+    /// worker's, at `.warning` and `.normal` by nothing. Chrome's embedders
+    /// call base::MemoryPressureListener::NotifyMemoryPressure, which is the
+    /// path its own monitor takes (base/memory/memory_pressure_listener.cc,
+    /// Chromium 157.0.8103.78). Any thread, while the Browser lives; nothing
+    /// runs inside the call.
+    pub fn notifyMemoryPressure(self: *Browser, level: platform.MemoryPressureLevel) void {
+        const events = @import("platform_events.zig").of(self.scope) orelse return;
+        const sink = events.eventSink();
+        const event: platform.PlatformEvent = .{ .kind = .memory_pressure, .memory_pressure = level };
+        sink.post(sink.context, &event);
+    }
+
     /// Get the current URL
     pub fn getCurrentUrl(self: *Browser) ?[]const u8 {
         const ctx = self.current_context orelse return null;
