@@ -420,8 +420,8 @@ test "settleForHandleGate: a shared worker in its extended lifetime is closed be
     const settle = wb.settleForHandleGate(null);
     try testing.expect(!settle.pending_work);
     try testing.expect(settle.settled);
-    // The orphan's timer was cleared and its record freed with it (the
+    // The orphan's timers were cleared and their records freed with them (the
     // test's allocator reports a record left behind as a leak).
-    try testing.expectEqual(@as(usize, 0), shared.orphan_timers.items.len);
+    try testing.expectEqual(@as(usize, 0), shared.extended_timers.items.len);
     try testing.expectEqual(@as(usize, 0), shared.entries.items.len);
 }
