@@ -1999,7 +1999,8 @@ test "a member's journal: the base's records and its own tip's, byte for byte - 
     const pins = [_]engines.Pin{ testPin(.crane_base, "/b/repl"), testPin(.crane, "/t1/repl"), testPin(.crane, "/t2/repl") };
     var text: Io.Writer.Allocating = .init(a);
     for (0..2) |run_index| for ([_]usize{ 0, 2, 1 }) |p| {
-        var r = countRecord(pins[p].name, "dom.build-tree", @intCast(run_index), .ok);
+        var r = try pressureRecord(a, pins[p].name, "workloads/tree.html", "dom.build-tree", @intCast(run_index), 30 << 20, 60 << 20);
+        r.cpu_ms = 1;
         r.engine.binary = pins[p].binary;
         r.engine.version = if (p == 0) "base1" else if (p == 1) "tip1" else "tip2";
         try journal.writeLine(&text.writer, r);
