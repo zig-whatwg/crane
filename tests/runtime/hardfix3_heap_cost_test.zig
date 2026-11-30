@@ -11,7 +11,9 @@
 //!   faults. Each is proven to have teeth by a mutation run in a scratch
 //!   mirror (the protection taken out turns it red: lesson testing-a-safety-
 //!   test-proves-what-protects-only-when-removing-the-protection-turns-it-
-//!   red.md); the runs are in the lane's handoff.
+//!   red.md); the runs are in the lane's handoff. P7 holds them when a
+//!   thread that is not the window cache's owner allocates and frees through
+//!   the window agent's allocator (lane netthread1's network thread).
 //! - COSTS (C*): the behaviours the profile measured as cost (lane hardfix3
 //!   step 1, wpt-results/lanes/hardfix3/profile/), each red on main a42968317:
 //!   - C1-C3 (D1): an emptied span waits in a cache bounded by its dirty
@@ -272,6 +274,151 @@ test "P6: a write after free into a State block is caught at its reissue after i
     try testing.expectEqual(@as(?heap.Violation, .write_after_free), engine.takeViolation());
     try testing.expect(allZero(b[0..block_bytes]));
     engine.free(b, block_bytes, 8);
+}
+
+/// P7's sizes: general objects classes up to and past the 1 KiB zero cap.
+const p7_sizes = [_]usize{ 16, 48, 128, 640, 1500 };
+/// The size of the blocks one side makes and the other frees.
+const p7_handed: usize = 128;
+
+/// One side of P7: rounds of a block of each `p7_sizes` size taken through
+/// the window agent's allocator (objects: 8-byte aligned), each checked zero
+/// over its request when issued - zero on free and the reissue verify, from
+/// either side - then written to its end and freed; and a bytes block. Every
+/// 8th round's `p7_handed` block is kept for the other side (`give`), and
+/// one of the other side's (`take`) is freed here each round.
+const P7Side = struct {
+    allocator: std.mem.Allocator,
+    mark: u8,
+    rounds: usize,
+    give: [][*]u8,
+    given: usize = 0,
+    take: []const [*]u8,
+    not_zero: usize = 0,
+    no_memory: bool = false,
+
+    fn run(self: *P7Side) void {
+        var taken: usize = 0;
+        for (0..self.rounds) |round| {
+            for (p7_sizes) |size| {
+                const block = self.allocator.rawAlloc(size, .@"8", @returnAddress()) orelse {
+                    self.no_memory = true;
+                    return;
+                };
+                if (!allZero(block[0..size])) self.not_zero += 1;
+                @memset(block[0..size], self.mark);
+                if (size == p7_handed and round % 8 == 0 and self.given < self.give.len) {
+                    self.give[self.given] = block;
+                    self.given += 1;
+                    continue;
+                }
+                self.allocator.rawFree(block[0..size], .@"8", @returnAddress());
+            }
+            const bytes = self.allocator.rawAlloc(200, .@"1", @returnAddress()) orelse {
+                self.no_memory = true;
+                return;
+            };
+            @memset(bytes[0..200], self.mark);
+            self.allocator.rawFree(bytes[0..200], .@"1", @returnAddress());
+            if (taken < self.take.len) {
+                self.allocator.rawFree(self.take[taken][0..p7_handed], .@"8", @returnAddress());
+                taken += 1;
+            }
+        }
+        for (self.take[taken..]) |block| self.allocator.rawFree(block[0..p7_handed], .@"8", @returnAddress());
+    }
+};
+
+test "P7: a thread that is not the window cache's owner allocates and frees through the window agent's allocator while the owner does, blocks freed both ways - every block is issued zero, nothing is reported, and every block is counted back (D6's held count is the owner's stacks alone)" {
+    // Lane netthread1's network thread allocates and frees through the
+    // window agent's allocator (Browser.useGeneralAllocator) on its own
+    // thread: agentAlloc/agentFree's non-owner branch, the shared path under
+    // the partition's lock. The cache's stacks and their counts (D6) are
+    // the owner's alone; the quarantine holds only the owner's frees in a
+    // task; a block either side frees is zeroed and checked again at reissue.
+    var scope = BrowserScope.init(testing.allocator);
+    defer scope.deinit();
+    const engine = try productionEngine(&scope);
+    engine.checks = .report;
+    defer engine.checks = .panic;
+    const cache = try engine.attachAgent();
+    defer engine.detachAgent(cache);
+    const allocator = cache.allocator();
+    const before = engine.stats();
+
+    // The owner's blocks the other thread frees while both run.
+    var owner_made: [32][*]u8 = undefined;
+    for (&owner_made) |*slot| {
+        slot.* = allocator.rawAlloc(p7_handed, .@"8", @returnAddress()) orelse return error.OutOfMemory;
+        @memset(slot.*[0..p7_handed], 0x11);
+    }
+    var other_made: [32][*]u8 = undefined;
+    var owner: P7Side = .{ .allocator = allocator, .mark = 0x11, .rounds = 600, .give = &.{}, .take = &.{} };
+    var other: P7Side = .{ .allocator = allocator, .mark = 0x22, .rounds = 600, .give = &other_made, .take = &owner_made };
+
+    // The owner runs a task: its objects frees take the quarantine.
+    engine.beginTask();
+    const thread = try std.Thread.spawn(.{}, P7Side.run, .{&other});
+    owner.run();
+    thread.join();
+    // The other thread's blocks, freed by the owner in its task.
+    for (other_made[0..other.given]) |block| allocator.rawFree(block[0..p7_handed], .@"8", @returnAddress());
+    engine.endTask();
+
+    try testing.expect(!owner.no_memory and !other.no_memory);
+    try testing.expect(other.given > 0);
+    try testing.expectEqual(@as(usize, 0), owner.not_zero);
+    try testing.expectEqual(@as(usize, 0), other.not_zero);
+    try testing.expectEqual(@as(?heap.Violation, null), engine.takeViolation());
+    // Every block is back: the quarantine purged, and what the buckets count
+    // live past the cache's stacks is what it was.
+    const after = engine.stats();
+    try testing.expectEqual(@as(usize, 0), after.quarantine_blocks);
+    try testing.expectEqual(before.general_objects.live_blocks, after.general_objects.live_blocks);
+    try testing.expectEqual(before.general_objects.live_bytes, after.general_objects.live_bytes);
+    try testing.expectEqual(before.bytes.live_blocks, after.bytes.live_blocks);
+    var stacked: usize = 0;
+    for (cache.counts[0]) |n| stacked += n;
+    try testing.expectEqual(stacked, cache.heldBlocks(0));
+}
+
+/// P7's other thread: one free of `block` through `allocator`.
+fn p7FreeOnce(allocator: std.mem.Allocator, block: [*]u8, size: usize) void {
+    allocator.rawFree(block[0..size], .@"8", @returnAddress());
+}
+
+test "P7: a free by another thread of a block waiting in the window cache's stack or in the quarantine is caught as a double free, and the owner's held count is unchanged" {
+    var scope = BrowserScope.init(testing.allocator);
+    defer scope.deinit();
+    const engine = try productionEngine(&scope);
+    engine.checks = .report;
+    defer engine.checks = .panic;
+    const cache = try engine.attachAgent();
+    defer engine.detachAgent(cache);
+    const allocator = cache.allocator();
+    const size: usize = 48;
+
+    // In the owner's stack (outside a task: no quarantine).
+    const cached = allocator.rawAlloc(size, .@"8", @returnAddress()) orelse return error.OutOfMemory;
+    allocator.rawFree(cached[0..size], .@"8", @returnAddress());
+    const held_cached = cache.heldBlocks(0);
+    var thread = try std.Thread.spawn(.{}, p7FreeOnce, .{ allocator, cached, size });
+    thread.join();
+    try testing.expectEqual(@as(?heap.Violation, .double_free), engine.takeViolation());
+    try testing.expectEqual(held_cached, cache.heldBlocks(0));
+
+    // In the quarantine (the owner's free in a task).
+    engine.beginTask();
+    defer engine.endTask();
+    const quarantined = allocator.rawAlloc(size, .@"8", @returnAddress()) orelse return error.OutOfMemory;
+    allocator.rawFree(quarantined[0..size], .@"8", @returnAddress());
+    try testing.expect(engine.isQuarantined(quarantined));
+    const held_quarantined = cache.heldBlocks(0);
+    thread = try std.Thread.spawn(.{}, p7FreeOnce, .{ allocator, quarantined, size });
+    thread.join();
+    try testing.expectEqual(@as(?heap.Violation, .double_free), engine.takeViolation());
+    try testing.expectEqual(held_quarantined, cache.heldBlocks(0));
+    try testing.expect(engine.isQuarantined(quarantined));
 }
 
 // ============================================================================
