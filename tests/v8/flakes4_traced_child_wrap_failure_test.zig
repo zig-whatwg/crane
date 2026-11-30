@@ -182,9 +182,12 @@ test "a wrap whose cache insert fails leaves no mark that an engine object reach
     try testing.expect(protocol.hasWrapper(headers));
 }
 
-/// The owner keeps `child` through traceChild while the realm cache's
-/// inserts fail (`fail`), or with memory; then the page ends. The live slots
-/// left over from before the page opened.
+/// The owner keeps `child` through traceChildChecked while the realm cache's
+/// inserts fail (`fail`), or with memory; then the page ends. An owner whose
+/// edge failed frees the child it made, as every converted owner does (lane
+/// traceerr1: engine.traceChildChecked's contract - on error nothing changed,
+/// and the child is still unwrapped and unmarked). The live slots left over
+/// from before the page opened.
 fn eagerChildLeftOver(fail: bool) !isize {
     // The standalone scope whose slots are counted is the process start's.
     test_process.start();
@@ -198,8 +201,17 @@ fn eagerChildLeftOver(fail: bool) !isize {
         const child = try interfaces.Headers.init(testing.allocator, page.realm);
         var inserts: FailingInserts = undefined;
         if (fail) inserts.start(page);
-        protocol.traceChild(owner, child, .{ .name = "flakes4-child" });
+        const traced = protocol.traceChildChecked(owner, child, .{ .name = "flakes4-child" });
         if (fail) inserts.restore();
+        if (traced) |_| {
+            try testing.expect(!fail);
+        } else |err| {
+            // Reported, and nothing bound: the owner frees what it made.
+            try testing.expectEqual(error.OutOfMemory, err);
+            try testing.expect(fail);
+            try testing.expect(!protocol.hasWrapper(child));
+            runtime.gc.releaseOwned(child);
+        }
         try page.eval("delete globalThis.owner; 'ok'");
         try page.collect();
     }

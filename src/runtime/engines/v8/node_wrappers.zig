@@ -586,15 +586,23 @@ pub fn keepInYoungCollections(instance: *runtime.Instance) void {
     if (registry.worlds) |worlds| @import("protocol_worlds.zig").keepNodeWrappersInYoungCollections(worlds, isolate, instance);
 }
 
-/// engine.keepPlatformObjectAlive for a node: one more counted keep. The
-/// first holds the wrapper, if the node has one, and a wrap made while a
-/// keep remains (`arm`).
-pub fn keep(instance: *runtime.Instance) void {
+/// engine.keepPlatformObjectAliveChecked for a node: one more counted keep.
+/// The first holds the wrapper, if the node has one, and a wrap made while a
+/// keep remains (`arm`). `error.OutOfMemory` when the agent's keep table (or
+/// the registry it lives in) could not take the node: no keep was taken
+/// then, and the caller releases none (lane traceerr1 - it was dropped, and
+/// the owner's release ended another's keep or none). A node of an agent
+/// that ended, or of an isolate with no record, is kept by nothing and
+/// needs nothing, as before.
+pub fn keepChecked(instance: *runtime.Instance) error{OutOfMemory}!void {
     const isolate = isolateOfInstance(instance) orelse return;
-    const registry = ensureRegistry(isolate) catch return;
+    const registry = ensureRegistry(isolate) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.NoIsolateRecord => return,
+    };
     const generation = runtime.SlabAllocator.generationOf(instance);
     registry.keeps_guard.beforeInsert(&registry.keeps);
-    const gop = registry.keeps.getOrPut(registry.allocator, instance) catch return;
+    const gop = try registry.keeps.getOrPut(registry.allocator, instance);
     if (!gop.found_existing or gop.value_ptr.generation != generation) {
         // A keep a freed node left at a reissued address: its root goes.
         if (gop.found_existing) if (gop.value_ptr.root) |root| ffi.v8_NodeWrapper_Unroot(root);
@@ -605,6 +613,12 @@ pub fn keep(instance: *runtime.Instance) void {
     const slot = slotOfInstance(instance) orelse return;
     if (slot.isEmpty()) return;
     holdKept(isolate, instance, slot, gop.value_ptr);
+}
+
+/// `keepChecked` with its failure dropped, for the wrapper cache's
+/// `holdForPendingActivity` until it reports failure itself (lane traceerr1).
+pub fn keep(instance: *runtime.Instance) void {
+    keepChecked(instance) catch {};
 }
 
 /// engine.releasePlatformObject for a node: one keep ends; at the last its

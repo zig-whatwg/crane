@@ -1282,7 +1282,12 @@ fn hasOwnRealmWrapper(instance: *Instance) bool {
     return v8_engine.v8GetWrapperForInstance(cache, cache, instance) != null;
 }
 
-pub fn keepPlatformObjectAlive(instance: *Instance) void {
+/// engine.keepPlatformObjectAliveChecked: a node's keep in its agent's keep
+/// table (node_wrappers.keepChecked); any other instance's on its realm's
+/// wrapper cache record, or in the table its wrapper takes it from
+/// (wrapper_cache.holdForPendingActivity).
+pub fn keepPlatformObjectAliveChecked(instance: *Instance) Error!void {
+    if (instance.vtable.counted != null) return @import("node_wrappers.zig").keepChecked(instance);
     worker_realm.keepPlatformObjectAlive(instance);
 }
 
@@ -1306,9 +1311,9 @@ pub fn resumeTeardowns(realm: Context) void {
 }
 
 const protocol_tracing = @import("protocol_tracing.zig");
-pub const traceChild = protocol_tracing.traceChild;
+pub const traceChildChecked = protocol_tracing.traceChildChecked;
 pub const forgetTracedChild = protocol_tracing.forgetTracedChild;
-pub const traceValue = protocol_tracing.traceValue;
+pub const traceValueChecked = protocol_tracing.traceValueChecked;
 pub const tracedValue = protocol_tracing.tracedValue;
 pub const joinOpaqueRoot = @import("wrapper_cache.zig").joinOpaqueRoot;
 pub const leaveOpaqueRoot = @import("wrapper_cache.zig").leaveOpaqueRoot;
