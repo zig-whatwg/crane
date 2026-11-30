@@ -54,6 +54,13 @@
 //!    whether a full collection landed inside the page (the attributes
 //!    page). After a collection the page asks for, the footprint is what
 //!    the workload keeps, and the collector's schedule cannot choose it.
+//!    Since [ruling perf-2] (the user, 2026-11-30) the collection is
+//!    followed by the critical memory-pressure notice over CDP, which gives
+//!    the heap's emptied spans back at once (runner.zig `PressureLink`);
+//!    each record says whether it was answered (`pressure_notice`), and the
+//!    figure is compared only between sides read the same way
+//!    (`collectedComparable`): a side read after the notice and one read
+//!    without it measure different things.
 //! A row whose sides share no level ("apart") is the one the steady figure
 //! cannot settle: the tip may hold more, or the two builds may each prefer
 //! a level. The collected figure is printed for it; where there is none,
@@ -334,6 +341,11 @@ pub const SideRuns = struct {
     version: []const u8 = "",
     launches: u32 = 0,
     values: [measure_count]std.ArrayList(f64) = @splat(.empty),
+    /// Of its collected figures, how many were read after the critical
+    /// memory-pressure notice was answered (`pressure_notice` 1), and how
+    /// many without it (0, or a record from before the counter).
+    collected_notice: u32 = 0,
+    collected_plain: u32 = 0,
 
     pub fn of(s: *const SideRuns, m: Measure) []const f64 {
         return s.values[@backingInt(m)].items;
@@ -377,12 +389,51 @@ pub fn figureOf(gpa: Allocator, r: journal.Record, m: Measure) Allocator.Error!?
     }
 }
 
+/// Whether `r`'s collected figure was read after the critical
+/// memory-pressure notice was answered (runner.zig `annotatePressure`).
+pub fn readAfterNotice(r: journal.Record) bool {
+    for (r.counters) |c| if (std.mem.eql(u8, c.name, "pressure_notice")) return c.value == 1;
+    return false;
+}
+
+/// How one side's collected figures of a row were read.
+pub const CollectedMethod = enum {
+    /// It has none.
+    none,
+    /// Every one after the critical notice ([ruling perf-2]).
+    notice,
+    /// Every one without it (a pass from before the notice, or a console
+    /// that refused it).
+    plain,
+    /// Some each way.
+    mixed,
+
+    pub fn of(s: *const SideRuns) CollectedMethod {
+        if (s.collected_notice == 0 and s.collected_plain == 0) return .none;
+        if (s.collected_plain == 0) return .notice;
+        if (s.collected_notice == 0) return .plain;
+        return .mixed;
+    }
+};
+
 /// One row of one pass: both sides' launches.
 pub const Row = struct {
     workload: []const u8,
     page: []const u8,
     tip: SideRuns = .{},
     base: SideRuns = .{},
+
+    /// Whether rule (b) may set the two sides' collected figures side by
+    /// side: both read the same way, every launch of each.
+    pub fn collectedComparable(row: *const Row) bool {
+        const t = CollectedMethod.of(&row.tip);
+        return t != .mixed and t == CollectedMethod.of(&row.base);
+    }
+
+    /// Both sides have collected figures, read differently.
+    pub fn collectedDiffer(row: *const Row) bool {
+        return row.tip.of(.collected).len > 0 and row.base.of(.collected).len > 0 and !row.collectedComparable();
+    }
 };
 
 /// One pass of the pair: every workload both sides ran, in the journal's
@@ -449,6 +500,9 @@ pub fn passOf(arena: Allocator, records: []const journal.Record) PassError!Pass 
             const m: Measure = @fromBackingInt(@intCast(fv));
             if (try figureOf(arena, r, m)) |v| try side.values[@backingInt(m)].append(arena, v);
         }
+        if (try figureOf(arena, r, .collected) != null) {
+            if (readAfterNotice(r)) side.collected_notice += 1 else side.collected_plain += 1;
+        }
     }
     if (pass.tip_version.len == 0) return error.NoTip;
     if (pass.base_version.len == 0) return error.NoBase;
@@ -472,8 +526,11 @@ pub const Reading = struct {
     levels: ?Joint.Levels = null,
 };
 
-/// `row`'s reading of `m`; null when either side has no figure for it.
+/// `row`'s reading of `m`; null when either side has no figure for it -
+/// or, for the collected figure, when the two sides' figures were read
+/// differently (`Row.collectedComparable`).
 pub fn reading(gpa: Allocator, row: *const Row, m: Measure) Allocator.Error!?Reading {
+    if (m == .collected and !row.collectedComparable()) return null;
     const tip = row.tip.of(m);
     const base = row.base.of(m);
     const tip_median = (try stats.median(gpa, tip)) orelse return null;
@@ -677,6 +734,11 @@ fn writeMemoryFinding(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Read
         } else try w.writeAll(", one level\n");
         try writeLaunches(w, gpa, .collected, "collected, MB  tip: ", collected_row.?.tip.of(.collected));
         try writeLaunches(w, gpa, .collected, "               base:", collected_row.?.base.of(.collected));
+    } else if (collected_row != null and collected_row.?.collectedDiffer()) {
+        const c_row = collected_row.?;
+        try w.print("      collected: NOT COMPARED - the two sides' collected figures were read differently (tip: after the critical memory-pressure notice in {d} of {d} launches; base: in {d} of {d}): rule (b) cannot clear this row\n", .{
+            c_row.tip.collected_notice, c_row.tip.collected_notice + c_row.tip.collected_plain, c_row.base.collected_notice, c_row.base.collected_notice + c_row.base.collected_plain,
+        });
     } else try w.writeAll("      collected: not read (run the memory pass with --collected)\n");
     const limit = bar orelse return;
     switch (verdictOf(r, collected, limit)) {
@@ -735,7 +797,22 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     try w.print("perf_bench cost: tip {s} against base {s}; the bar is {d:.2} (tip / base)\n", .{ default.tip_version, default.base_version, bar });
     try w.print("  default pass{s}{s}: {d} rows, {d} launches of the tip and {d} of the base\n", .{ if (options.default_name.len > 0) " " else "", options.default_name, default.rows.len, default.tip_launches, default.base_launches });
     if (memory) |p| {
-        try w.print("  memory pass{s}{s}: {d} rows, {d} launches of the tip and {d} of the base; the collected figure {s}\n", .{ if (options.memory_name.len > 0) " " else "", options.memory_name, p.rows.len, p.tip_launches, p.base_launches, if (p.readCollected()) "was read" else "was not read (no --collected)" });
+        try w.print("  memory pass{s}{s}: {d} rows, {d} launches of the tip and {d} of the base; the collected figure {s}", .{ if (options.memory_name.len > 0) " " else "", options.memory_name, p.rows.len, p.tip_launches, p.base_launches, if (p.readCollected()) "was read" else "was not read (no --collected)" });
+        if (p.readCollected()) {
+            var notice: [2]u32 = .{ 0, 0 };
+            var plain: [2]u32 = .{ 0, 0 };
+            var differ: usize = 0;
+            for (p.rows) |*r| {
+                notice[0] += r.tip.collected_notice;
+                plain[0] += r.tip.collected_plain;
+                notice[1] += r.base.collected_notice;
+                plain[1] += r.base.collected_plain;
+                if (r.collectedDiffer()) differ += 1;
+            }
+            try w.print(" - after the critical memory-pressure notice in {d} of the tip's {d} collected readings and {d} of the base's {d}", .{ notice[0], notice[0] + plain[0], notice[1], notice[1] + plain[1] });
+            if (differ > 0) try w.print("; {d} rows read differently on the two sides: NOT COMPARED by rule (b)", .{differ});
+        }
+        try w.writeByte('\n');
         if (!std.mem.eql(u8, p.tip_version, default.tip_version) or !std.mem.eql(u8, p.base_version, default.base_version)) {
             try w.print("  NOTE: the memory pass compares {s} against {s}: not the default pass's builds\n", .{ p.tip_version, p.base_version });
         }

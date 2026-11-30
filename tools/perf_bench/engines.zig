@@ -7,7 +7,10 @@
 //!   crane       the console, `repl <url>`: Crane's headless browser
 //!               (docs/console.md), its stdin a pipe held open so the page
 //!               stays live until the runner closes it; crane_fast is the
-//!               same console from the ReleaseFast release build;
+//!               same console from the ReleaseFast release build. In the
+//!               memory pass of a lane's cost pair (`--collected`) it runs
+//!               in its remote-debugging mode instead (`LaunchOptions.
+//!               remote_debugging`: [ruling perf-2]);
 //!   chrome      `--headless=new <url>` with a fresh --user-data-dir;
 //!   firefox     `--headless --profile <dir> <url>`, the profile's user.js
 //!               turning off first-run pages, telemetry and updates;
@@ -361,7 +364,11 @@ pub const LaunchOptions = struct {
     /// page's URL - the headless browser a CDP client drives - so that after
     /// each workload's collection the runner can send it the critical
     /// memory-pressure notice over CDP (Memory.simulatePressureNotification,
-    /// runner.zig `PressureLink`). TODO(mempress1 D4): not honoured yet.
+    /// runner.zig `PressureLink`). The page is still the one on the command
+    /// line (the console opens its first window on it: tools/browser_cli.zig
+    /// openFirstWindow), and the mode reads no input, so there is no stdin to
+    /// hold: the runner ends it as it ends a browser, SIGTERM to its group.
+    /// Crane's engines only; no other engine's launch changes.
     remote_debugging: bool = false,
 };
 
@@ -387,7 +394,11 @@ pub fn launchWith(arena: Allocator, pin: Pin, url: []const u8, profile: []const 
                 try argv.append(arena, f);
                 try flags.append(arena, f);
             }
-            return .{ .argv = argv.items, .flags = flags.items, .drive = .argv, .stdin_pipe = true, .cwd = std.fs.path.dirname(pin.binary) };
+            if (options.remote_debugging) {
+                try argv.append(arena, try std.fmt.allocPrint(arena, "--remote-debugging-port={d}", .{port}));
+                try flags.append(arena, "--remote-debugging-port=<port>");
+            }
+            return .{ .argv = argv.items, .flags = flags.items, .drive = .argv, .stdin_pipe = !options.remote_debugging, .cwd = std.fs.path.dirname(pin.binary) };
         },
         .chrome => {
             try argv.append(arena, pin.binary);

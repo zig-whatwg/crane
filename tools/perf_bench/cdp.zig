@@ -5,6 +5,14 @@
 //! target in it, a flat session attached to the target, and Page.navigate.
 //! The page then reports through the runner's mark endpoint like every
 //! other engine's; the connection only has to stay open until it is done.
+//!
+//! And Crane's console in the memory pass of a lane's cost pair ([ruling
+//! perf-2]): the browser endpoint found as a CDP client finds it (GET
+//! /json/version, `webSocketDebuggerUrl`), and the critical memory-pressure
+//! notice sent on the browser session, as Chromium's Telemetry sends it
+//! (catapult telemetry/internal/backends/chrome_inspector/memory_backend.py
+//! SimulateMemoryPressureNotification, used by tools/perf/contrib/
+//! memory_extras/memory_extras.py `_DumpMemory` after its forced collection).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -229,24 +237,69 @@ pub fn openPage(arena: Allocator, session: *Session, url: []const u8) !void {
 /// The path of a browser's CDP endpoint in its /json/version
 /// `webSocketDebuggerUrl` ("ws://127.0.0.1:9222/devtools/browser/<id>" ->
 /// "/devtools/browser/<id>"); null when it is not a ws:// URL with a path.
-/// TODO(mempress1 D4): stub.
 pub fn debuggerPath(url: []const u8) ?[]const u8 {
-    _ = url;
-    return null;
+    const scheme = "ws://";
+    if (!std.mem.startsWith(u8, url, scheme)) return null;
+    const rest = url[scheme.len..];
+    const slash = std.mem.indexOfScalar(u8, rest, '/') orelse return null;
+    if (slash == 0) return null;
+    return rest[slash..];
 }
+
+pub const VersionError = error{BadVersionResponse};
 
 /// The browser target's WebSocket path of the browser serving CDP on
-/// `port`, read from GET /json/version. TODO(mempress1 D4): stub.
+/// `port`, from GET /json/version's `webSocketDebuggerUrl` - where Puppeteer
+/// and Telemetry read it (Crane's server answers /devtools/browser/<id> only
+/// for its own id: src/devtools/server.zig handleUpgrade). In `arena`.
 pub fn browserPath(arena: Allocator, io: Io, port: u16) ![]const u8 {
-    _ = .{ arena, io, port };
-    return error.Unimplemented;
+    const address: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.loopback(port) };
+    const stream = try address.connect(io, .{ .mode = .stream });
+    defer stream.close(io);
+    var in_buf: [16 * 1024]u8 = undefined;
+    var out_buf: [512]u8 = undefined;
+    var reader = stream.reader(io, &in_buf);
+    var writer = stream.writer(io, &out_buf);
+    try writer.interface.print("GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nConnection: close\r\n\r\n", .{port});
+    try writer.interface.flush();
+    const r = &reader.interface;
+    while (std.mem.indexOf(u8, r.buffered(), "\r\n\r\n") == null) {
+        r.fillMore() catch return error.BadVersionResponse;
+    }
+    const head_end = std.mem.indexOf(u8, r.buffered(), "\r\n\r\n").? + 4;
+    const head = r.buffered()[0..head_end];
+    if (!std.mem.startsWith(u8, head, "HTTP/1.1 200")) return error.BadVersionResponse;
+    // The body: Content-Length bytes, or to the end of the connection.
+    const length: ?usize = blk: {
+        const at = std.ascii.indexOfIgnoreCase(head, "\r\ncontent-length:") orelse break :blk null;
+        const value_start = at + "\r\ncontent-length:".len;
+        const value_end = std.mem.indexOfPos(u8, head, value_start, "\r\n") orelse break :blk null;
+        break :blk std.fmt.parseInt(usize, std.mem.trim(u8, head[value_start..value_end], " \t"), 10) catch null;
+    };
+    while (true) {
+        const have = r.buffered().len - head_end;
+        if (length) |n| if (have >= n) break;
+        r.fillMore() catch |err| switch (err) {
+            error.EndOfStream => if (length == null) break else return error.BadVersionResponse,
+            else => return error.BadVersionResponse,
+        };
+    }
+    const body = r.buffered()[head_end..][0 .. length orelse r.buffered().len - head_end];
+    const parsed = std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{}) catch return error.BadVersionResponse;
+    if (parsed != .object) return error.BadVersionResponse;
+    const url = parsed.object.get("webSocketDebuggerUrl") orelse return error.BadVersionResponse;
+    if (url != .string) return error.BadVersionResponse;
+    const path = debuggerPath(url.string) orelse return error.BadVersionResponse;
+    return arena.dupe(u8, path);
 }
 
-/// Memory.simulatePressureNotification{level} on the browser session.
-/// TODO(mempress1 D4): stub.
+/// Memory.simulatePressureNotification{level} on the browser session; an
+/// answer that is an error fails it (`error.CdpCommandFailed`).
 pub fn simulatePressure(session: *Session, level: []const u8) !void {
-    _ = .{ session, level };
-    return error.Unimplemented;
+    var params_buf: [64]u8 = undefined;
+    const params = try std.fmt.bufPrint(&params_buf, "{{\"level\":\"{s}\"}}", .{level});
+    const reply = try session.call("Memory.simulatePressureNotification", params, null);
+    session.gpa.free(reply);
 }
 
 const testing = std.testing;

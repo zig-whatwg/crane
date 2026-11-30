@@ -9,6 +9,16 @@
 //!
 //! A STOP file (`--stop-file`), checked before every launch, ends the run
 //! between launches; the window watcher creates it on a CLOSING NOTICE.
+//!
+//! A collected pass (`--collected`, the memory pass of a lane's cost pair)
+//! runs Crane's consoles in their remote-debugging mode, and answers each
+//! workload's `pressure` mark only after it has sent the console the
+//! critical memory-pressure notice over CDP (`PressureLink`; [ruling
+//! perf-2], the user, 2026-11-30): the page's collected reading follows a
+//! forced collection AND the notice, as Chromium's memory_extras benchmark
+//! reads after ForceGarbageCollection and SimulateMemoryPressureNotification
+//! ('critical'). Each collected figure's record says whether the notice was
+//! answered before it (`annotatePressure`).
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -188,6 +198,16 @@ const Live = struct {
     io: Io,
     /// Set when the sampler should stop.
     sampling: std.atomic.Value(bool) = .init(false),
+    /// The launch's CDP link for its `pressure` marks (a collected pass's
+    /// Crane console), or null; the launch it belongs to (`launch_seq`), and
+    /// how many marks are using it now (the launch's end waits for none).
+    pressure: ?*PressureLink = null,
+    pressure_users: u32 = 0,
+    /// Each launch's number: a mark that left the lock during its notice
+    /// finds whether its launch is still the live one.
+    launch_seq: u64 = 0,
+    /// What the launch's `pressure` marks got (in its collector's arena).
+    notices: Notices = .{},
 
     fn reading(self: *Live) proc.Reading {
         return self.readingOf(true);
@@ -234,8 +254,35 @@ const Live = struct {
         // Each instance's token is "<launch token>.<k>".
         const t = mark.token;
         if (t.len <= self.token.len or !std.mem.startsWith(u8, t, self.token) or t[self.token.len] != '.') return;
+        if (std.mem.eql(u8, mark.type, "pressure")) return self.onPressure(c, mark.workload);
         const r = self.reading();
         c.onMark(mark, self.sinceStart(), &r) catch {};
+    }
+
+    /// A `pressure` mark (tests/perf/harness.js: a collected pass, after a
+    /// workload's collection): the critical memory-pressure notice, sent to
+    /// the engine over the launch's CDP link before the mark is answered -
+    /// the server answers it when this returns. The round trip is made
+    /// outside the lock (the sampler and the page's next marks wait for
+    /// nothing); what it got is recorded under it, for the launch it was
+    /// made in. Called and returns with the lock held.
+    fn onPressure(self: *Live, c: *Collector, workload_text: []const u8) void {
+        const workload = c.arena.dupe(u8, workload_text) catch "";
+        const seq = self.launch_seq;
+        const link = self.pressure;
+        if (link != null) self.pressure_users += 1;
+        self.mutex.unlock(self.io);
+        var failure: ?anyerror = null;
+        const notice: Notice = if (link) |l| (if (l.notify()) .answered else |err| blk: {
+            failure = err;
+            break :blk .failed;
+        }) else .none;
+        self.mutex.lockUncancelable(self.io);
+        if (link != null) self.pressure_users -= 1;
+        if (self.launch_seq != seq or self.collector != c) return;
+        self.notices.by_workload.put(c.arena, workload, notice) catch {};
+        self.notices.last = notice;
+        if (failure) |err| c.log.print(c.arena, "pressure: Memory.simulatePressureNotification after {s}'s collection failed: {t}\n", .{ workload, err }) catch {};
     }
 
     fn sampler(self: *Live, every_ms: u32) void {
@@ -251,6 +298,73 @@ const Live = struct {
 };
 
 pub const max_instances = 8;
+
+/// A collected pass's CDP link to a Crane console's browser target ([ruling
+/// perf-2]): opened at the page's first `pressure` mark, on the server's
+/// thread that answers it, and used by each one after. The launch's end
+/// shuts it down first - a notice waiting on the console's reply returns -
+/// and closes it once no mark uses it.
+pub const PressureLink = struct {
+    io: Io,
+    gpa: Allocator,
+    port: u16,
+    /// Held by a notice and by the close, never both at once: a mark's
+    /// notices come one after another, as the page posts them.
+    mutex: Io.Mutex = .init,
+    ws: cdp.WebSocket = undefined,
+    /// Set (release) once `ws` is connected; read by `beginStop` from the
+    /// launch's thread.
+    open: std.atomic.Value(bool) = .init(false),
+    /// The launch is ending: no notice starts after it.
+    ending: std.atomic.Value(bool) = .init(false),
+    next_id: u32 = 1,
+
+    /// Connect (the first time) and send the critical notice; the error
+    /// that ended it.
+    pub fn notify(self: *PressureLink) !void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.ending.load(.acquire)) return error.LaunchEnding;
+        if (!self.open.load(.acquire)) try self.connect();
+        var session: cdp.Session = .{ .ws = &self.ws, .gpa = self.gpa, .next_id = self.next_id };
+        defer self.next_id = session.next_id;
+        try cdp.simulatePressure(&session, "critical");
+    }
+
+    /// The console serves CDP once its first window has opened
+    /// (tools/repl.zig serveDevtools), long before the page's first workload
+    /// ends; a few seconds of retries cover a loaded host.
+    fn connect(self: *PressureLink) !void {
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        var tries: u32 = 0;
+        const path = while (true) : (tries += 1) {
+            break cdp.browserPath(arena.allocator(), self.io, self.port) catch |err| {
+                if (tries >= 50 or self.ending.load(.acquire)) return err;
+                Io.sleep(self.io, .fromMilliseconds(100), .awake) catch {};
+                continue;
+            };
+        };
+        try self.ws.connect(self.io, self.port, path);
+        self.open.store(true, .release);
+    }
+
+    /// The launch's end, before its processes end: no notice starts, and
+    /// one in progress returns (shutdown, not close: closing a socket
+    /// another thread reads is a race on its descriptor; `Driver.beginStop`).
+    pub fn beginStop(self: *PressureLink) void {
+        self.ending.store(true, .release);
+        if (self.open.load(.acquire)) self.ws.stream.shutdown(self.io, .both) catch {};
+    }
+
+    /// After the processes ended and no mark uses the link.
+    pub fn close(self: *PressureLink) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.open.load(.acquire)) self.ws.close();
+        self.open.store(false, .release);
+    }
+};
 
 /// One engine process the runner started.
 const Process = struct {
@@ -501,6 +615,12 @@ pub const Runner = struct {
         var series: std.ArrayList(u64) = .empty;
         var ending: collector_mod.Ending = .done;
         var drivers: [max_instances]?Driver = @splat(null);
+        // A collected pass's Crane console runs in its remote-debugging mode
+        // and gets the critical notice over CDP at each `pressure` mark
+        // ([ruling perf-2]); one console a launch (an instances row has no
+        // collected reading).
+        const remote_debugging = self.config.collected and pin.name.isCrane();
+        var pressure_link: PressureLink = .{ .io = self.io, .gpa = self.gpa, .port = 0 };
 
         // The launch is live from here: marks and samples reach the collector.
         {
@@ -510,6 +630,9 @@ pub const Runner = struct {
             self.live.token = token;
             self.live.selector_count = 0;
             self.live.started = Io.Timestamp.now(self.io, .awake);
+            self.live.launch_seq += 1;
+            self.live.notices = .{};
+            self.live.pressure = null;
         }
         self.live.sampling.store(true, .release);
         const sampler = try std.Thread.spawn(.{}, Live.sampler, .{ &self.live, self.config.sample_ms });
@@ -523,13 +646,25 @@ pub const Runner = struct {
             const before_end = self.live.treeReading();
             self.live.collector = null;
             self.live.selector_count = 0;
+            self.live.pressure = null;
             self.live.mutex.unlock(self.io);
             // The protocol sessions first (Safari closes its window), then
             // the processes, then the driver threads (whose reads the ended
             // processes have closed).
             for (&drivers) |*d| if (d.*) |*dr| dr.beginStop();
+            pressure_link.beginStop();
             for (processes[0..started]) |*p| p.end();
             for (&drivers) |*d| if (d.*) |*dr| dr.join();
+            // A mark still using the link has returned (the shutdown above);
+            // then it is closed, before this frame - the link's - ends.
+            while (true) {
+                self.live.mutex.lockUncancelable(self.io);
+                const users = self.live.pressure_users;
+                self.live.mutex.unlock(self.io);
+                if (users == 0) break;
+                Io.sleep(self.io, .fromMilliseconds(5), .awake) catch {};
+            }
+            pressure_link.close();
             // The app the launch started (Safari stays after Delete Session),
             // by exact pid: started at or after the launch.
             var app_pids: [8]i32 = undefined;
@@ -573,10 +708,19 @@ pub const Runner = struct {
             }
             const url = try self.pageUrl(arena, page, inst_token);
             const protocol_port: u16 = switch (engines.driveOf(pin.name)) {
-                .argv => 0,
+                .argv => if (remote_debugging) try freePort(self.io) else 0,
                 else => try freePort(self.io),
             };
-            const l = try engines.launchWith(arena, pin, url, profile, protocol_port, .{ .collect = page.kind == .retained or (self.config.collected and page.kind == .timed) });
+            const l = try engines.launchWith(arena, pin, url, profile, protocol_port, .{
+                .collect = page.kind == .retained or (self.config.collected and page.kind == .timed),
+                .remote_debugging = remote_debugging,
+            });
+            if (remote_debugging and k == 0) {
+                pressure_link.port = protocol_port;
+                self.live.mutex.lockUncancelable(self.io);
+                defer self.live.mutex.unlock(self.io);
+                self.live.pressure = &pressure_link;
+            }
             if (k == 0) collector.base.engine.flags = l.flags;
 
             var env = try self.config.environ.clone(arena);
@@ -651,6 +795,10 @@ pub const Runner = struct {
         // shared), then the engine is ended by the defer above.
         self.live.mutex.lockUncancelable(self.io);
         const records = collector.finish(ending) catch |err| {
+            self.live.mutex.unlock(self.io);
+            return err;
+        };
+        if (self.config.collected) annotatePressure(collector.arena, collector.records.items, &self.live.notices) catch |err| {
             self.live.mutex.unlock(self.io);
             return err;
         };
@@ -769,10 +917,22 @@ pub const Notices = struct {
 /// The journal's record of how a collected figure was read: the counter
 /// `pressure_notice` on every record that has one - 1 when the critical
 /// notice was answered before it, 0 when it was not (`cost` compares rule
-/// (b)'s figures only between sides read the same way). TODO(mempress1
-/// D4): stub.
+/// (b)'s figures only between sides read the same way). A workload's figure
+/// follows its own mark; the page's own row (`page.<file>`, read at the done
+/// mark after the last workload's collection) follows the last.
 pub fn annotatePressure(arena: Allocator, records: []journal.Record, notices: *const Notices) Allocator.Error!void {
-    _ = .{ arena, records, notices };
+    for (records) |*r| {
+        const mem = r.memory orelse continue;
+        if (mem.footprint_collected == null) continue;
+        const notice: Notice = if (std.mem.startsWith(u8, r.workload, "page."))
+            notices.last orelse .none
+        else
+            notices.by_workload.get(r.workload) orelse .none;
+        const counters = try arena.alloc(journal.Counter, r.counters.len + 1);
+        @memcpy(counters[0..r.counters.len], r.counters);
+        counters[r.counters.len] = .{ .name = "pressure_notice", .value = if (notice == .answered) 1 else 0 };
+        r.counters = counters;
+    }
 }
 
 /// Ends `pids` by exact pid: SIGTERM to each, then SIGKILL to any still
