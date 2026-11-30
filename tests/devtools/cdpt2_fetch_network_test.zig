@@ -247,7 +247,12 @@ test "gap 2: Network.getResponseBody reads the kept body - text for JSON, base64
     const Case = struct { path: []const u8, base64: bool };
     for ([_]Case{ .{ .path = "/data.json", .base64 = false }, .{ .path = "/image.png", .base64 = true } }) |case| {
         gpa.allocator().free(try page.evaluate(try std.fmt.bufPrint(&source_buffer, "fetch('{s}').then(r => r.arrayBuffer()).then(b => b.byteLength)", .{try page.url(&url_buffer, case.path)})));
-        const finished = try page.client.waitEvent("Network.loadingFinished");
+        // The fetch's own request: the page's default /favicon.ico, fetched
+        // at the first idle point after load (ruling icon2-8), can come
+        // between.
+        var id_buffer: [64]u8 = undefined;
+        const request_id = try page.client.requestIdFor(case.path, &id_buffer);
+        const finished = try page.client.waitNetworkEventFor("Network.loadingFinished", .{ .request_id = request_id });
         defer finished.deinit();
         var params_buffer: [128]u8 = undefined;
         const body = try page.call("Network.getResponseBody", try std.fmt.bufPrint(&params_buffer, "{{\"requestId\":\"{s}\"}}", .{cdp.stringAt(finished.value, "params.requestId").?}));
@@ -284,7 +289,11 @@ test "gap 2: past maxResourceBufferSize a body is evicted from the session's cac
     var url_buffer: [96]u8 = undefined;
     var source_buffer: [256]u8 = undefined;
     gpa.allocator().free(try page.evaluate(try std.fmt.bufPrint(&source_buffer, "fetch('{s}').then(r => r.text())", .{try page.url(&url_buffer, "/data.json")})));
-    const finished = try page.client.waitEvent("Network.loadingFinished");
+    // The fetch's own request, not the default /favicon.ico's (ruling
+    // icon2-8: fetched at the first idle point after load).
+    var id_buffer: [64]u8 = undefined;
+    const request_id = try page.client.requestIdFor("/data.json", &id_buffer);
+    const finished = try page.client.waitNetworkEventFor("Network.loadingFinished", .{ .request_id = request_id });
     defer finished.deinit();
     var params_buffer: [128]u8 = undefined;
     const body = try page.call("Network.getResponseBody", try std.fmt.bufPrint(&params_buffer, "{{\"requestId\":\"{s}\"}}", .{cdp.stringAt(finished.value, "params.requestId").?}));
@@ -301,7 +310,11 @@ test "G16: requestWillBeSentExtraInfo carries the headers that went over the net
     var url_buffer: [96]u8 = undefined;
     var source_buffer: [256]u8 = undefined;
     gpa.allocator().free(try page.evaluate(try std.fmt.bufPrint(&source_buffer, "fetch('{s}').then(r => r.text())", .{try page.url(&url_buffer, "/data.json")})));
-    const extra = try page.client.waitEvent("Network.requestWillBeSentExtraInfo");
+    // The fetch's own events, not the default /favicon.ico's (ruling
+    // icon2-8: fetched at the first idle point after load).
+    var id_buffer: [64]u8 = undefined;
+    const request_id = try page.client.requestIdFor("/data.json", &id_buffer);
+    const extra = try page.client.waitNetworkEventFor("Network.requestWillBeSentExtraInfo", .{ .request_id = request_id });
     defer extra.deinit();
     const headers = cdp.at(extra.value, "params.headers").?.object;
     var saw_user_agent = false;
@@ -312,11 +325,11 @@ test "G16: requestWillBeSentExtraInfo carries the headers that went over the net
         if (std.ascii.eqlIgnoreCase(e.key_ptr.*, "host")) saw_host = true;
     }
     try testing.expect(saw_user_agent and saw_host);
-    const response_extra = try page.client.waitEvent("Network.responseReceivedExtraInfo");
+    const response_extra = try page.client.waitNetworkEventFor("Network.responseReceivedExtraInfo", .{ .request_id = request_id });
     defer response_extra.deinit();
     try testing.expectEqual(@as(i64, 200), cdp.at(response_extra.value, "params.statusCode").?.integer);
     try testing.expectEqualStrings("Loopback", cdp.stringAt(response_extra.value, "params.resourceIPAddressSpace").?);
-    const received = try page.client.waitEvent("Network.responseReceived");
+    const received = try page.client.waitNetworkEventFor("Network.responseReceived", .{ .request_id = request_id });
     defer received.deinit();
     try testing.expect(cdp.at(received.value, "params.hasExtraInfo").?.bool);
 }
