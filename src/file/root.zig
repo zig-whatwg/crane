@@ -63,6 +63,7 @@ const std = @import("std");
 pub const BlobData = @import("blob_internals.zig").BlobData;
 pub const FileBacking = @import("blob_internals.zig").FileBacking;
 pub const FileSourceOps = @import("blob_internals.zig").FileSourceOps;
+pub const ReadMode = @import("blob_internals.zig").ReadMode;
 pub const FileReadError = @import("blob_internals.zig").FileReadError;
 pub const FileSlice = @import("blob_internals.zig").FileSlice;
 pub const Part = @import("blob_internals.zig").Part;

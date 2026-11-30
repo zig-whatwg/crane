@@ -244,23 +244,26 @@ pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.Performance.
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     return .{
         .timeOrigin = internal.time_origin.getTimeOriginTimestampMs(),
-        .interactionCount = 0,
+        .interactionCount = dom.event_timing.interactionCountOf(&internal.timeline),
         // The [SameObject] objects the attributes hand out.
         .timing = try interfaces.Performance.get_timing(instance),
         .navigation = try interfaces.Performance.get_navigation(instance),
     };
 }
 
-/// Getter for eventCounts
+/// Getter for eventCounts (Event Timing 2.3): this's relevant global's
+/// eventCounts - the [SameObject] EventCounts dom.event_timing makes at the
+/// first read and keeps from this.
 pub fn get_eventCounts(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    const internal = getInternal(instance) orelse return error.InvalidStateError;
+    return dom.event_timing.eventCountsOf(&internal.timeline);
 }
 
-/// Getter for interactionCount
+/// Getter for interactionCount (Event Timing 2.3): this's relevant global's
+/// interactionCount.
 pub fn get_interactionCount(instance: *runtime.Instance) anyerror!u64 {
-    _ = instance;
-    return error.NotImplemented;
+    const internal = getInternal(instance) orelse return error.InvalidStateError;
+    return dom.event_timing.interactionCountOf(&internal.timeline);
 }
 
 /// Getter for timing (Navigation Timing 8.3): a PerformanceTiming of this

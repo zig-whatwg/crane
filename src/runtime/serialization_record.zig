@@ -180,10 +180,12 @@ pub const SerializationRecord = struct {
     }
 
     /// Attach an owned handle (`ptr`, released by `release_fn`) to the
-    /// serialization's sidecar and return its index. On OOM the caller still
-    /// owns `ptr`.
-    pub fn addAttachment(self: *SerializationRecord, tag: u32, ptr: *anyopaque, release_fn: *const fn (*anyopaque) void) Error!u32 {
-        const writer = self.attachments orelse unreachable;
+    /// serialization's sidecar and return its index. On failure the caller
+    /// still owns `ptr`: OOM, or DataCloneError for a serialization that
+    /// carries no sidecar (`supportsAttachments` false) - a step asked to
+    /// attach where nothing can hold it (lane blobsrc2, ruling blobsrc2-1).
+    pub fn addAttachment(self: *SerializationRecord, tag: u32, ptr: *anyopaque, release_fn: *const fn (*anyopaque) void) (Error || error{DataCloneError})!u32 {
+        const writer = self.attachments orelse return error.DataCloneError;
         const list = writer.slot.* orelse blk: {
             const created = try SerializedAttachments.create(writer.allocator);
             writer.slot.* = created;
@@ -193,12 +195,36 @@ pub const SerializationRecord = struct {
     }
 };
 
+/// Which layout a platform object's record holds. A record outlives the
+/// build that wrote it - IndexedDB stores it, and history state - so it says
+/// which layout its interface's fields use, and the deserialization steps
+/// read the one they are given. Blink's model: one wire format version for
+/// the whole serialization, each type's reader branching on it
+/// (V8ScriptValueDeserializer::ReadFile reads a File's name and relative path
+/// only from version 4: third_party/blink/renderer/bindings/core/v8/
+/// serialization/v8_script_value_deserializer.cc, Chromium main 2026-11-29;
+/// reproduced, not copied). The adapter writes it as the record's format
+/// word (engines/v8/serializable_objects.zig), and a walker over the same
+/// steps would too.
+pub const RecordVersion = enum(u32) {
+    /// Record format 1: every build before lane blobsrc2 (2026-11-29). Its
+    /// Blob and File fields are in one of two layouts - before lane blobsrc1
+    /// (2026-11-26) and blobsrc1's - which only Blob's and File's steps tell
+    /// apart (webidl/impls/Blob.zig, `legacyLayout`).
+    legacy = 1,
+    /// Record format 3, written since (2 is the adapter's reference to a
+    /// transferred object, never a record).
+    current = 3,
+};
+
 /// The deserialization steps' `serialized`, being read in the order it was
 /// written. A record shorter than its steps expect is a DataCloneError: it
 /// was not written by them (or not by this build's).
 pub const DeserializationRecord = struct {
     bytes: []const u8,
     position: usize = 0,
+    /// The layout the record was written in (`RecordVersion`).
+    version: RecordVersion = .current,
     /// The sub-deserializations, in order: each StructuredDeserialize(sub,
     /// targetRealm, memory), already made in the target realm. BORROWED until
     /// the deserialization steps return; a step that keeps one retains it.
@@ -208,6 +234,12 @@ pub const DeserializationRecord = struct {
     attachments: ?*const SerializedAttachments = null,
 
     pub const Error = error{DataCloneError};
+
+    /// The record's bytes not read yet, BORROWED: for steps that tell an
+    /// older layout apart by what is left (`RecordVersion.legacy`).
+    pub fn remaining(self: *const DeserializationRecord) []const u8 {
+        return self.bytes[self.position..];
+    }
 
     fn take(self: *DeserializationRecord, n: usize) Error![]const u8 {
         if (self.bytes.len - self.position < n) return error.DataCloneError;

@@ -1884,11 +1884,14 @@ const SendBody = struct {
         if (self.lazy) |lazy| lazy.release();
     }
 
+    /// The request body's bytes: an upload, so its files are read as they
+    /// now are (dom.blob_bytes.readModeFor(.upload), the user's ruling
+    /// blobsrc2-9).
     fn materializeLazy(self: *SendBody) fetch_mod.internal.Body.LazySource.ReadError!void {
         const lazy = self.lazy orelse return;
         self.lazy = null;
         defer lazy.release();
-        self.bytes = try lazy.read(self.allocator);
+        self.bytes = try lazy.readAs(self.allocator, @import("dom").blob_bytes.readModeFor(.upload) == .as_is);
     }
 
     /// The request body, which is the caller's from here.

@@ -154,6 +154,7 @@ pub fn call_observe(instance: *runtime.Instance, options: webidl.Opt(dictionarie
         .entry_types = entry_types,
         .single_type = if (init_options.type) |t| t.asSlice() else null,
         .buffered = init_options.buffered orelse false,
+        .duration_threshold = init_options.durationThreshold,
     });
 }
 

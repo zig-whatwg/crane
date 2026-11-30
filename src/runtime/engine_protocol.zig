@@ -3453,10 +3453,18 @@ pub inline fn getViewedArrayBuffer(realm: Context, view: JSValue) Error!Owned {
 // the same memory as the rest of the value; it is read back as a new
 // instance of that interface in the target realm, set up by its
 // deserialization steps. Any other platform object throws a
-// "DataCloneError" DOMException. Platform-object records are inline, without
-// pointers into realms, agents or threads. Shared memory travels separately
-// in the owning sidecar and is disallowed for storage; receiving it requires
-// cross-origin isolation and a matching agent cluster.
+// "DataCloneError" DOMException. Platform-object records are bytes, without
+// pointers into realms, agents or threads, except where a serialization
+// carries a SerializedAttachments sidecar (structuredSerializeWithTransfer,
+// structuredSerializeForStorageWithAttachments): there a record may name one
+// of the sidecar's engine-neutral handles by index - a file-backed Blob's
+// retained file.BlobData, so its file is not read to clone it - and reading
+// it back needs that sidecar (StructuredDeserializeOptions.attachments).
+// The plain structuredSerializeForStorage has no sidecar, so its records are
+// inline: a file-backed Blob's bytes are read into the record, and a read
+// that fails is its serialization steps' DataCloneError. Shared memory
+// travels separately in the owning sidecar and is disallowed for storage;
+// receiving it requires cross-origin isolation and a matching agent cluster.
 
 /// StructuredSerializeForStorage of any value: an inline primitive is
 /// serialized as it is (HTML StructuredSerializeInternal step 4), and so is
@@ -3466,9 +3474,24 @@ pub inline fn structuredSerializeForStorage(realm: Context, value: JSValue, allo
     return impl.structuredSerializeForStorage(realm, value, allocator);
 }
 
-/// StructuredSerializeForStorage carrying file-backed Blob handles lazily in
-/// `SerializedForStorage.attachments` (still enforcing `forStorage = true` so
-/// SharedArrayBuffer and WebAssembly.Module throw DataCloneError synchronously).
+/// StructuredSerializeForStorage (forStorage true: SharedArrayBuffer, a
+/// shared view and a WebAssembly.Module throw DataCloneError here and now)
+/// whose [Serializable] platform objects may put a handle in the result's
+/// sidecar instead of their bytes: a file-backed Blob or File puts its
+/// retained file.BlobData there, and its file is not read. For IndexedDB's
+/// "clone a value" (IDB 5.11 step 3), run synchronously by add(), put() and
+/// IDBCursor.update(); the record's storage (IDB 6.1 step 4) reads the
+/// handles' bytes later. Values as the binding hands them over: inline
+/// primitives, a bare platform object, handles.
+///
+/// OWNED result: `bytes` in `allocator`, and `attachments` - one reference,
+/// null when nothing was attached (the sidecar is made on the first handle) -
+/// both let go by `SerializedForStorage.deinit`, or moved by the caller.
+/// The records name the sidecar's handles by index, so its bytes deserialize
+/// only with it (`structuredDeserializeWithOptions`, `.attachments`). An
+/// adapter whose engine has no serializer builds this from Crane's walker
+/// calling the same [Serializable] steps with the same sidecar; until then
+/// NotSupported (JavaScriptCore, QuickJS).
 pub inline fn structuredSerializeForStorageWithAttachments(realm: Context, value: JSValue, allocator: std.mem.Allocator) Error!SerializedForStorage {
     return impl.structuredSerializeForStorageWithAttachments(realm, value, allocator);
 }
@@ -3502,6 +3525,10 @@ pub inline fn structuredDeserializeWithTransfer(realm: Context, serialized: []co
 
 /// StructuredDeserializeWithTransfer's receiving data holders, all BORROWED
 /// for the call. Shared memory is never copied into the serialized byte stream.
+/// `attachments`: the sidecar the serialization made, BORROWED - a
+/// deserialization step that keeps one of its handles takes a reference of
+/// its own; a record that names a handle the sidecar lacks (or with no
+/// sidecar) is a DataCloneError.
 pub const StructuredDeserializeOptions = struct {
     array_buffers: []const []const u8 = &.{},
     transferred: []const *Instance = &.{},
