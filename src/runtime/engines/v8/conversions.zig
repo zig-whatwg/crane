@@ -3983,7 +3983,10 @@ pub fn toV8Value(
                 // pointer is valid and handles conversion appropriately.
                 break :blk @ptrCast(h.ptr);
             },
-            .instance => |i| instanceToV8(isolate, @ptrCast(@alignCast(i))),
+            // A wrap its cache could not record is the conversion's
+            // OutOfMemory, never undefined (lane traceerr1, ruling
+            // traceerr1-4).
+            .instance => |i| try instanceToV8Checked(isolate, @ptrCast(@alignCast(i))),
         };
     }
     if (T == runtime.OptionalJSValue) {
@@ -4166,7 +4169,7 @@ pub fn toV8Value(
                 if (field.type == *const anyopaque or field.type == *anyopaque) {
                     // The anyopaque pointer is actually a *runtime.Instance
                     const instance: *runtime.Instance = @ptrCast(@alignCast(@constCast(field_value)));
-                    return instanceToV8(isolate, instance);
+                    return instanceToV8Checked(isolate, instance);
                 }
 
                 // For other types, recursively convert
@@ -4186,11 +4189,15 @@ pub fn toV8Value(
     // Handle *runtime.Instance pointers - these need to be wrapped as V8 objects
     // This enables toV8Sequence to work with []const *runtime.Instance
     // Use comptime type check to handle both direct type and type aliases (like WindowProxy)
+    //
+    // A wrap its cache could not record is the conversion's OutOfMemory - the
+    // operation's or attribute's exception - never undefined handed to
+    // script (lane traceerr1, ruling traceerr1-4).
     if (T == *runtime.Instance) {
-        return instanceToV8(isolate, value);
+        return instanceToV8Checked(isolate, value);
     }
     if (T == *const runtime.Instance) {
-        return instanceToV8(isolate, @constCast(value));
+        return instanceToV8Checked(isolate, @constCast(value));
     }
 
     // Handle pointers - Check if pointer child is runtime.Instance to handle type aliases
@@ -4199,7 +4206,7 @@ pub fn toV8Value(
         // Check if this is a pointer to runtime.Instance (handles type aliases like WindowProxy)
         if (child_type == runtime.Instance) {
             const instance: *runtime.Instance = @ptrCast(@alignCast(@constCast(value)));
-            return instanceToV8(isolate, instance);
+            return instanceToV8Checked(isolate, instance);
         }
         // Return undefined for unknown pointer types to prevent crashes
         return toV8Undefined(isolate);
@@ -4614,7 +4621,13 @@ fn newQuotaExceededError(isolate: *v8.Isolate, context: *v8.Context, message: []
     const instance = QuotaExceededError.call_constructor(realm, Message.passed(runtime.DOMString.initInterned(message)), Options.notPassed()) catch return null;
     v8.v8_Context_Enter(context);
     defer v8.v8_Context_Exit(context);
-    const wrapper = instanceToV8(isolate, instance);
+    // A wrap its cache could not record left the exception unwrapped: it is
+    // ours to free, as a failed construction is (lane traceerr1) - left, it
+    // was owned by nothing.
+    const wrapper = instanceToV8Checked(isolate, instance) catch {
+        runtime.gc.releaseFailedConstruction(instance);
+        return null;
+    };
     if (v8.v8_Value_IsUndefined(wrapper)) return null;
     return v8.v8_Global_Clone(wrapper);
 }
