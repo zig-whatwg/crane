@@ -1,0 +1,135 @@
+//! curl's multi interface for a Browser's network thread
+//! (fetch.network.NetworkThread): one multi handle per Browser, driven by
+//! that one thread - curl's rule ("It is not supported to share connections
+//! between multiple concurrent threads", docs/libcurl/opts/
+//! CURLSHOPT_SHARE.md, CURL_LOCK_DATA_CONNECT; and HTTP/2 multiplexing only
+//! adds transfers to a connection "held by the same multi or easy handle").
+//! The shape is WebKit's curl port, whose CurlRequestScheduler runs every
+//! transfer on one "curlThread": poll, perform, read the finished
+//! (Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp,
+//! workerThread), woken from other threads through the multi handle's
+//! wakeup (wakeUpThreadIfPossible). Reproduced, not copied.
+//!
+//! Every call but `wakeup` is the network thread's. Easy handles stay
+//! opaque here: fetch configures them (its transfers) and hands them over.
+//!
+//! The kit links no curl headers in this module: curl's multi API is
+//! declared here with curl.h's values (libcurl 8), as share.zig declares the
+//! share API, and libcurl - linked into `fetch` - provides it at link time.
+
+const std = @import("std");
+
+/// curl.h's CURLM and CURL (`typedef void`).
+const CURLM = anyopaque;
+const CURL = anyopaque;
+
+/// struct curl_waitfd (unused: no extra descriptors are passed).
+const WaitFd = extern struct {
+    fd: c_int = 0,
+    events: c_short = 0,
+    revents: c_short = 0,
+};
+
+/// struct CURLMsg.
+const Msg = extern struct {
+    msg: c_uint,
+    easy_handle: ?*CURL,
+    data: extern union {
+        whatever: ?*anyopaque,
+        result: c_uint,
+    },
+};
+
+extern fn curl_multi_init() ?*CURLM;
+extern fn curl_multi_cleanup(multi_handle: ?*CURLM) c_int;
+extern fn curl_multi_add_handle(multi_handle: ?*CURLM, curl_handle: ?*CURL) c_int;
+extern fn curl_multi_remove_handle(multi_handle: ?*CURLM, curl_handle: ?*CURL) c_int;
+extern fn curl_multi_perform(multi_handle: ?*CURLM, running_handles: [*c]c_int) c_int;
+extern fn curl_multi_poll(multi_handle: ?*CURLM, extra_fds: [*c]WaitFd, extra_nfds: c_uint, timeout_ms: c_int, ret: [*c]c_int) c_int;
+extern fn curl_multi_wakeup(multi_handle: ?*CURLM) c_int;
+extern fn curl_multi_info_read(multi_handle: ?*CURLM, msgs_in_queue: [*c]c_int) [*c]Msg;
+extern fn curl_easy_pause(handle: ?*CURL, bitmask: c_int) c_uint;
+
+const CURLM_OK: c_int = 0;
+
+/// CURLcode values a driver of transfers names: the clean end, and the
+/// failure a transfer the multi handle refused ends with.
+pub const code_ok: c_uint = 0;
+pub const code_out_of_memory: c_uint = 27;
+const CURLMSG_DONE: c_uint = 1;
+const CURLPAUSE_RECV: c_int = 1 << 0;
+const CURLPAUSE_CONT: c_int = 0;
+
+/// A multi handle. Made, driven and ended on the network thread; `wakeup`
+/// from any thread.
+pub const Multi = struct {
+    handle: *CURLM,
+
+    /// A multi handle, or null when curl cannot make one (out of memory).
+    /// curl's global state must be initialized first.
+    pub fn create() ?Multi {
+        const handle = curl_multi_init() orelse return null;
+        return .{ .handle = handle };
+    }
+
+    /// The end: every easy handle was removed first.
+    pub fn destroy(self: Multi) void {
+        _ = curl_multi_cleanup(self.handle);
+    }
+
+    /// Drive `easy` from now on. False: curl refused it (out of memory).
+    pub fn add(self: Multi, easy: *anyopaque) bool {
+        return curl_multi_add_handle(self.handle, easy) == CURLM_OK;
+    }
+
+    /// Drive `easy` no more: nothing more is read or sent for it, and no
+    /// callback of its runs after this returns.
+    pub fn remove(self: Multi, easy: *anyopaque) void {
+        _ = curl_multi_remove_handle(self.handle, easy);
+    }
+
+    /// Move every transfer as far as its sockets allow, without waiting.
+    /// How many are still running.
+    pub fn perform(self: Multi) usize {
+        var running: c_int = 0;
+        _ = curl_multi_perform(self.handle, &running);
+        return @intCast(@max(running, 0));
+    }
+
+    /// Wait until a socket of a transfer is ready, curl's own timers say
+    /// to act, `timeout_ms` passes, or `wakeup` is called - whichever comes
+    /// first.
+    pub fn poll(self: Multi, timeout_ms: c_int) void {
+        var ready: c_int = 0;
+        _ = curl_multi_poll(self.handle, null, 0, timeout_ms, &ready);
+    }
+
+    /// End a `poll` now, or the next one at once. Any thread.
+    pub fn wakeup(self: Multi) void {
+        _ = curl_multi_wakeup(self.handle);
+    }
+
+    /// A transfer that ended, and its CURLcode.
+    pub const Done = struct { easy: *anyopaque, result: c_uint };
+
+    /// The next transfer that ended since the last call, if any. Read each
+    /// out before removing its handle: a message does not outlive it.
+    pub fn nextDone(self: Multi) ?Done {
+        while (true) {
+            var queued: c_int = 0;
+            const msg = curl_multi_info_read(self.handle, &queued);
+            if (msg == null) return null;
+            if (msg.*.msg != CURLMSG_DONE) continue;
+            const easy = msg.*.easy_handle orelse continue;
+            return .{ .easy = easy, .result = msg.*.data.result };
+        }
+    }
+};
+
+/// Stop reading `easy`'s response (`receiving` false): curl reads nothing
+/// more from its socket, so TCP flow control holds the peer back; or go on
+/// (`receiving` true). On the thread that drives it; curl may run the
+/// transfer's callbacks inside a resume.
+pub fn setReceiving(easy: *anyopaque, receiving: bool) void {
+    _ = curl_easy_pause(easy, if (receiving) CURLPAUSE_CONT else CURLPAUSE_RECV);
+}

@@ -892,6 +892,12 @@ pub const Transfer = struct {
         return self.ctx.response_body.items;
     }
 
+    /// How many bytes of header blocks have arrived (interim responses'
+    /// included): whether the response has started arriving.
+    pub fn headerBytesReceived(self: *const Transfer) usize {
+        return self.ctx.raw_headers.items.len;
+    }
+
     /// How many times the response's header blocks were scanned for the
     /// final one (`CallbackContext.finalHeaderBlock`): one per attempt.
     pub fn headerBlockScans(self: *const Transfer) u32 {
