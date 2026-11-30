@@ -328,6 +328,40 @@ pub const Client = struct {
         }
     }
 
+    /// What picks one request's Network event: its requestId (a Network
+    /// id: Fetch.requestPaused's networkId names one), or the end of its URL
+    /// - params.request.url (requestWillBeSent) or params.response.url
+    /// (responseReceived).
+    pub const RequestMatch = union(enum) {
+        request_id: []const u8,
+        url_suffix: []const u8,
+    };
+
+    /// The next `method` event of the request `match` picks, among those
+    /// queued, then on the wire, OWNED by the caller; every other message
+    /// stays queued, other requests' events included. A page on HTTP(S)
+    /// fetches its default /favicon.ico after load (the user's ruling
+    /// icon2-8, as Chrome does), so the first Network event after a fetch
+    /// need not be the fetch's: a test reads a request's events through
+    /// this, never through the first `waitEvent` of a Network method.
+    pub fn waitNetworkEventFor(self: *Client, method: []const u8, match: RequestMatch) !std.json.Parsed(std.json.Value) {
+        // TODO(lane icon2): the red stub - the first event, as the tests read it.
+        _ = match;
+        return self.waitEvent(method);
+    }
+
+    /// The requestId of the next Network.requestWillBeSent whose URL ends
+    /// in `url_suffix`, copied into `buffer`; other requests' events stay
+    /// queued (waitNetworkEventFor).
+    pub fn requestIdFor(self: *Client, url_suffix: []const u8, buffer: []u8) ![]const u8 {
+        const sent = try self.waitNetworkEventFor("Network.requestWillBeSent", .{ .url_suffix = url_suffix });
+        defer sent.deinit();
+        const id = stringAt(sent.value, "params.requestId") orelse return error.MissingRequestId;
+        if (id.len > buffer.len) return error.RequestIdTooLong;
+        @memcpy(buffer[0..id.len], id);
+        return buffer[0..id.len];
+    }
+
     /// Forget every queued event named `method` - what arrived before the
     /// last call's answer (an auto-attach's attachments of the targets that
     /// already exist, which Chrome sends before setAutoAttach's answer).
