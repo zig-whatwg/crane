@@ -2307,6 +2307,198 @@ test "the smoke: built as published on macOS, the page run, `ran 42` after the b
     try testing.expect(mem.indexOf(u8, linux[0].problem.?, "macOS") != null);
 }
 
+// A command written one command per line (lane gatefix2, queue 73): the
+// script block crane-remote prints since 2026-11-29, read as the shell reads it.
+
+/// A job log as crane-remote prints a multi-line command: the header, the
+/// script block (`crane-remote: script: N lines`, each line after
+/// `crane-remote> `), the flattened `command:` line, the body, the trailer.
+fn scriptLog(ar: Allocator, os: []const u8, script: []const u8, declared_lines: ?usize, body: []const u8, exit: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(ar, "crane-remote: tree " ++ sha_a ++ " clean\n");
+    try out.appendSlice(ar, try std.fmt.allocPrint(ar, "crane-remote: host chat2.local os {s} mirror gatefix2-c2 job 20261129T000000-1-1 at 8:00 PM ET 2026-11-29\n", .{os}));
+    const lines = mem.count(u8, script, "\n") + 1;
+    try out.appendSlice(ar, try std.fmt.allocPrint(ar, "crane-remote: script: {d} lines\n", .{declared_lines orelse lines}));
+    var it = mem.splitScalar(u8, script, '\n');
+    while (it.next()) |l| try out.appendSlice(ar, try std.fmt.allocPrint(ar, "crane-remote> {s}\n", .{l}));
+    try out.appendSlice(ar, "crane-remote: command: ");
+    for (script) |c| try out.append(ar, if (c == '\n') ' ' else c);
+    try out.appendSlice(ar, "\n");
+    try out.appendSlice(ar, body);
+    if (exit.len > 0) try out.appendSlice(ar, try std.fmt.allocPrint(ar, "crane-remote: exit {s} at 8:10 PM ET 2026-11-29\n", .{exit}));
+    return out.items;
+}
+
+test "a command written one per line: each line is a segment, a comment ends at its line, $(...) and quotes stay one word" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const segs = try commandSegments(ar, "echo \"=== test $(TZ=America/New_York date '+%-I:%M %p ET')\"\n" ++
+        "# the gate: zig build test; then the rest\n" ++
+        "zig build test -j2 --summary line\n" ++
+        "echo $(echo a; echo b) && zig build \\\n  test-browser --summary line\n");
+    try testing.expectEqual(@as(usize, 4), segs.len);
+    try testing.expectEqualStrings("=== test $(TZ=America/New_York date '+%-I:%M %p ET')", segs[0][1]);
+    try testing.expect((try invocationOf(ar, segs[1])).?.hasStep("test"));
+    try testing.expectEqualStrings("$(echo a; echo b)", segs[2][1]);
+    const joined = (try invocationOf(ar, segs[3])).?;
+    try testing.expectEqual(@as(usize, 1), joined.steps.len);
+    try testing.expect(joined.hasStep("test-browser"));
+    // A reserved word before the command: the build is still the command.
+    const guarded = try commandSegments(ar, "if ! zig build wpt-runner --summary line; then echo failed; fi");
+    try testing.expect((try invocationOf(ar, guarded[0])).?.hasStep("wpt-runner"));
+}
+
+test "a heredoc's lines are its text, not commands" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const segs = try commandSegments(ar, "cat > tmp/x.sh <<'EOF'\nzig build test --summary line\nEOF\ncat <<-END\n\tzig build test-browser\n\tEND\nzig build wpt-runner --summary line\n");
+    var invs: usize = 0;
+    for (segs) |s| if (try invocationOf(ar, s)) |inv| {
+        invs += 1;
+        try testing.expect(inv.hasStep("wpt-runner"));
+    };
+    try testing.expectEqual(@as(usize, 1), invs);
+}
+
+test "variables: an assignment of its own sets a name for the commands after it; a command's prefix does not; single quotes keep $ literal" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const segs = try commandSegments(ar, "FILES=tests/a_test.zig,tests/b_test.zig\n" ++
+        "B=bins; SIDE=tip-1\n" ++
+        "F=$HOME/crane-work/$B/${SIDE}\n" ++
+        "X=1 zig build test-verify -Dverify-files=\"$FILES\" --summary line\n" ++
+        "echo '$FILES' \"$X\" $F/repl\n" ++
+        "export E=e; echo $E\n" ++
+        "FLAGS=\"-j2 --summary line\"\n" ++
+        "zig build test $FLAGS\n");
+    const verify = (try invocationOf(ar, segs[4])).?;
+    try testing.expectEqualStrings("tests/a_test.zig,tests/b_test.zig", verify.argPrefixed("-Dverify-files=").?);
+    try testing.expectEqualStrings("$FILES", segs[5][1]);
+    try testing.expectEqualStrings("$X", segs[5][2]);
+    try testing.expectEqualStrings("$HOME/crane-work/bins/tip-1/repl", segs[5][3]);
+    try testing.expectEqualStrings("e", segs[7][1]);
+    // An unquoted variable splits at blanks: `line` is --summary's value, not a step.
+    const split = (try invocationOf(ar, segs[9])).?;
+    try testing.expectEqual(@as(usize, 1), split.steps.len);
+    try testing.expect(split.hasArg("--summary"));
+}
+
+const fixture_native = @embedFile("merge_gate_fixtures/bindfix2-gate-native-72c78158d-macos.log");
+const fixture_tsan = @embedFile("merge_gate_fixtures/bindfix2-gate-tsan-72c78158d-macos.log");
+const fixture_console = @embedFile("merge_gate_fixtures/bindfix2-console-tip-72c78158d-macos.log");
+const fixture_files = [_][]const u8{
+    "tests/codegen/bind1_callback_returns_test.zig",
+    "tests/html/bindfix2_animation_frame_this_test.zig",
+    "tests/html/bindfix2_observer_delivery_oom_test.zig",
+    "tests/html/bindfix2_resize_observer_alive_test.zig",
+    "tests/v8/bindfix2_typed_sequence_wrap_failure_test.zig",
+};
+
+test "fixture, lane bindfix2's native gate as crane-remote prints it now: one command per line, a comment holding a semicolon, -Dverify-files=\"$FILES\"" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const items = try nativeItems(ar, "gate-native.log", parseRemoteLog(fixture_native).?);
+    try testing.expectEqual(@as(usize, 4), items.len);
+    for (items, [_]NativeKind{ .test_all, .test_browser, .wpt_runner, .verify_plain }) |it, kind| {
+        try testing.expectEqual(kind, it.kind);
+        if (it.problem) |p| std.debug.print("{t}: {s}\n", .{ kind, p });
+        try testing.expect(it.problem == null);
+    }
+    try testing.expect(mem.indexOf(u8, items[0].shown[1], "global state: 219 variables, none above the baseline (214).") != null);
+    try testing.expectEqual(fixture_files.len, items[3].verify_files.len);
+    for (fixture_files, items[3].verify_files) |want, got| try testing.expectEqualStrings(want, got);
+}
+
+test "fixture, bindfix2's verify under ThreadSanitizer, one command per line" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const items = try nativeItems(ar, "gate-tsan.log", parseRemoteLog(fixture_tsan).?);
+    try testing.expectEqual(@as(usize, 1), items.len);
+    try testing.expectEqual(NativeKind.verify_tsan, items[0].kind);
+    try testing.expect(items[0].problem == null);
+    try testing.expectEqual(fixture_files.len, items[0].verify_files.len);
+}
+
+test "fixture, bindfix2's console freeze: the smoke runs the repl the job copied out of zig-out/bin into $F after building it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const items = try nativeItems(ar, "console-tip.log", parseRemoteLog(fixture_console).?);
+    try testing.expectEqual(@as(usize, 1), items.len);
+    try testing.expectEqual(NativeKind.smoke, items[0].kind);
+    if (items[0].problem) |p| std.debug.print("smoke: {s}\n", .{p});
+    try testing.expect(items[0].problem == null);
+    try testing.expect(mem.endsWith(u8, items[0].shown[1], ": ran 42"));
+}
+
+test "fixture: the same logs read from their flattened command line alone, as before the script block, find no gate" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    for ([_][]const u8{ fixture_native, fixture_tsan, fixture_console }) |fixture| {
+        var flat: std.ArrayList(u8) = .empty;
+        var it = mem.splitScalar(u8, fixture, '\n');
+        var first = true;
+        while (it.next()) |l| {
+            if (mem.startsWith(u8, l, "crane-remote> ") or mem.startsWith(u8, l, "crane-remote: script: ")) continue;
+            if (!first) try flat.append(ar, '\n');
+            first = false;
+            try flat.appendSlice(ar, l);
+        }
+        try testing.expectEqual(@as(usize, 0), (try nativeItems(ar, "flat.log", parseRemoteLog(flat.items).?)).len);
+    }
+}
+
+test "the script block: read only when it holds the lines it declares" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    // Flattened, the comment's semicolon would end the line's first segment
+    // in the middle of the comment, and the build would be no command.
+    const script = "# a; b\nzig build wpt-runner -j2 --summary line";
+    const body = "Build Summary: 128/128 steps succeeded\n";
+    const whole = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "linux", script, null, body, "0")).?);
+    try testing.expectEqual(@as(usize, 1), whole.len);
+    try testing.expectEqual(NativeKind.wpt_runner, whole[0].kind);
+    try testing.expect(whole[0].problem == null);
+    const cut = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "linux", script, 3, body, "0")).?);
+    try testing.expectEqual(@as(usize, 0), cut.len);
+}
+
+test "the smoke through a variable: only a repl a cp took out of zig-out/bin after the build counts" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const build = "zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line\n";
+    const run = "\"$F/repl\" '" ++ smoke_url ++ "'";
+    const body = "Build Summary: 3/3 steps succeeded\nran 42\n";
+    const good = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "macos", build ++ "F=$HOME/bins/tip\nmkdir -p \"$F\"\ncp -p zig-out/bin/repl zig-out/bin/repl.modes \"$F/\"\n" ++ run, null, body, "0")).?);
+    try testing.expect(good[0].problem == null);
+    const named = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "macos", build ++ "F=/x\ncp zig-out/bin/repl $F/repl\n" ++ run, null, body, "0")).?);
+    try testing.expect(named[0].problem == null);
+    // Copied before the build: a binary of another tree.
+    const early = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "macos", "F=/x\ncp zig-out/bin/repl \"$F/\"\n" ++ build ++ run, null, body, "0")).?);
+    try testing.expect(mem.indexOf(u8, early[0].problem.?, "never runs ./zig-out/bin/repl") != null);
+    // A repl that is no copy of the build's: its basename is not enough.
+    const frozen = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "macos", build ++ "F=$HOME/crane-frozen/main-1\n" ++ run, null, body, "0")).?);
+    try testing.expect(mem.indexOf(u8, frozen[0].problem.?, "never runs ./zig-out/bin/repl") != null);
+}
+
+test "verify: -Dverify-files naming a variable no assignment of the command sets is not a list of files" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const body = "test_launcher: tests-html: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\n";
+    const items = try nativeItems(ar, "log", parseRemoteLog(try scriptLog(ar, "linux", "echo verify\nzig build test-verify -j2 -Dverify-files=\"$FILES\" --summary line", null, body, "0")).?);
+    try testing.expectEqual(@as(usize, 1), items.len);
+    try testing.expect(mem.indexOf(u8, items[0].problem.?, "$FILES") != null);
+}
+
 const ab_compare_text =
     \\==== THE A/B 3:14 PM ET: base 2894bf80f against tip 178b7dfaa
     \\  files: base 3 tip 3; OK 3 -> 3; ERROR 0 -> 0; TIMEOUT 0 -> 0; CRASH 0 -> 0
