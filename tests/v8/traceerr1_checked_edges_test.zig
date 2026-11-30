@@ -116,9 +116,15 @@ const FailingInserts = struct {
     spare: bool,
 
     fn start(self: *FailingInserts, page: Page) void {
+        self.startAt(page, 0);
+    }
+
+    /// The cache's allocations before the `index`th succeed; that one and
+    /// every later one fail.
+    fn startAt(self: *FailingInserts, page: Page, index: usize) void {
         self.cache = page.cache();
         self.saved = self.cache.allocator;
-        self.failing = std.testing.FailingAllocator.init(self.saved, .{ .fail_index = 0 });
+        self.failing = std.testing.FailingAllocator.init(self.saved, .{ .fail_index = index });
         self.cache.allocator = self.failing.allocator();
         self.spare = self.cache.takeFreeRecordsForTest();
     }
@@ -156,6 +162,42 @@ test "traceChildChecked reports a child whose wrap ran out of memory, and draws 
     const generation = runtime.SlabAllocator.generationOf(child);
     try page.collect();
     try testing.expectEqual(generation, runtime.SlabAllocator.generationOf(child));
+}
+
+test "traceChildChecked for an owner script has not seen: whichever allocation fails, no child is wrapped for an edge that was not kept" {
+    const page = try Page.open();
+    defer page.close();
+    const slot: protocol.TracedSlot = .{ .name = "traceerr1-deferred" };
+    // Each allocation of the realm cache in turn fails, until the call has
+    // made every allocation it needs: the child's wrap (its cache record)
+    // and the edge that waits for the owner's wrapper (the cache's deferred
+    // edges). One that fails after the wrap had made a wrapper for a child
+    // whose edge was never kept - its owner, told the edge failed, frees a
+    // child that is not its own to free any more.
+    var index: usize = 0;
+    while (index < 32) : (index += 1) {
+        const owner = try interfaces.Headers.init(testing.allocator, page.realm);
+        const child = try interfaces.Headers.init(testing.allocator, page.realm);
+        var inserts: FailingInserts = undefined;
+        inserts.startAt(page, index);
+        const traced = protocol.traceChildChecked(owner, child, slot);
+        inserts.restore();
+        if (traced) |_| {
+            // Kept: the child's wrapper waits for its owner's.
+            try testing.expect(protocol.hasWrapper(child));
+            protocol.forgetTracedChild(owner, slot);
+            runtime.gc.releaseOwned(owner);
+            return;
+        } else |err| {
+            try testing.expectEqual(error.OutOfMemory, err);
+            if (protocol.hasWrapper(child))
+                std.debug.print("allocation {d} failed after the child was wrapped: its edge was not kept, and it has a wrapper\n", .{index});
+            try testing.expect(!protocol.hasWrapper(child));
+            runtime.gc.releaseOwned(child);
+            runtime.gc.releaseOwned(owner);
+        }
+    }
+    return error.TestUnexpectedResult;
 }
 
 test "traceValueChecked reports a platform object value whose wrap ran out of memory, and the slot keeps what it kept" {
