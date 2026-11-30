@@ -46,6 +46,8 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
 const dom = @import("dom");
+const loop_settle = @import("loop_settle.zig");
+const oom_round = @import("oom_round.zig");
 
 const page_html =
     \\<!doctype html>
@@ -117,7 +119,10 @@ fn resetRateLimit(page: anytype, realm: runtime.Context, navigation: Navigation)
     bc.navigation_rate_count = 0;
 }
 
-/// Navigate the frame to `text` with memory to spare and wait for it.
+/// Navigate the frame to `text` with memory to spare and wait for it: until
+/// the event loop has nothing left to do, never for a fixed time (lane
+/// flakes4, queue 92: tests/html/oom_round.zig says why). Whether the frame
+/// then shows a new document with `text`.
 fn navigateAndWait(browser: anytype, page: anytype, realm: runtime.Context, navigation: Navigation, text: []const u8) !bool {
     try resetRateLimit(page, realm, navigation);
     const before = try frameDocument(page, realm, navigation);
@@ -125,13 +130,10 @@ fn navigateAndWait(browser: anytype, page: anytype, realm: runtime.Context, navi
     const script = try navigation.recovery(testing.allocator, text);
     defer testing.allocator.free(script);
     try page.runScript(script);
-    for (0..40) |_| {
-        _ = try browser.runEventLoopBlocking(50);
-        const now = (try frameDocument(page, realm, navigation)) orelse continue;
-        if (now == before and runtime.SlabAllocator.generationOf(now) == before_generation) continue;
-        if (try frameShows(page, realm, navigation, text)) return true;
-    }
-    return false;
+    try loop_settle.settle(browser);
+    const now = (try frameDocument(page, realm, navigation)) orelse return false;
+    if (now == before and runtime.SlabAllocator.generationOf(now) == before_generation) return false;
+    return frameShows(page, realm, navigation, text);
 }
 
 fn sweep(navigation: Navigation, rounds: usize) !void {
@@ -143,7 +145,7 @@ fn sweep(navigation: Navigation, rounds: usize) !void {
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;
     try page.loadHTML(page_html, .{ .base_url = "https://example.test/page.html" });
-    _ = try browser.runEventLoopBlocking(50);
+    try loop_settle.settle(browser);
     const realm = browser.getRealm() orelse return error.NoRealm;
     // The control: with memory to spare, the navigation shows its document.
     if (!try navigateAndWait(browser, page, realm, navigation, "control")) {
@@ -155,16 +157,20 @@ fn sweep(navigation: Navigation, rounds: usize) !void {
     var text_buffer: [32]u8 = undefined;
     while (round < rounds) : (round += 1) {
         // The failing round: allocation i of the navigation fails, and every
-        // one after it in this turn of the loop.
+        // one after it until the navigation's work has run (oom_round).
         const failing_script = try navigation.script(testing.allocator, "failing");
         defer testing.allocator.free(failing_script);
         try resetRateLimit(page, realm, navigation);
-        failing.has_induced_failure = false;
-        failing.fail_index = failing.alloc_index + round;
+        oom_round.arm(&failing, round);
         page.runScript(failing_script) catch {};
-        _ = browser.runEventLoopBlocking(50) catch {};
-        failing.fail_index = std.math.maxInt(usize);
-        const induced = failing.has_induced_failure;
+        oom_round.run(browser, &failing);
+        const induced = oom_round.disarm(&failing);
+        // A round that failed nothing ends the sweep only if it ran its
+        // work: the navigation committed the round's document.
+        if (!induced and !try frameShows(page, realm, navigation, "failing")) {
+            std.debug.print("{s}: round {d} failed nothing and did not navigate either\n", .{ @tagName(navigation), round });
+            return error.RoundRanNothing;
+        }
         // The navigable is still usable: the next navigation shows its
         // document.
         const text = try std.fmt.bufPrint(&text_buffer, "round {d}", .{round});
