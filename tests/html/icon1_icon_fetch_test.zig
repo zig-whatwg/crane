@@ -906,7 +906,7 @@ test "only the head's link children are icon candidates; a link elsewhere neithe
     }.run);
 }
 
-test "the default /favicon.ico waits for the first idle point after load: none by a setTimeout(0) after load, nor while due timers keep the loop busy; after them it comes" {
+test "the default /favicon.ico waits for the first idle point after load: none by a setTimeout(0) after load, nor while posted messages keep the loop busy; after them it comes" {
     // The user's ruling icon2-8: Chrome's timing. Blink hands the icon URLs to
     // the browser only once the load event has finished (LocalFrame::
     // UpdateFaviconURL), the browser acts once the document's onload has
@@ -915,39 +915,45 @@ test "the default /favicon.ico waits for the first idle point after load: none b
     // headless started the fetch 11-15 ms after load, its entry visible about
     // 52 ms after, never at load or after a setTimeout(0) (lane icon2's probe,
     // tmp/plans/icon2-evidence/probe2/). Crane starts it at the first idle
-    // period after load: 300 setTimeout(..., 0) calls made in the load handler
-    // are due at once, so none starts (computeDeadline: the next timer is due
-    // now) until the last has run its synchronous request. Explicit icons keep
-    // their task right after load. (A chain of message tasks would not do: an
-    // idle period can start while a posted message waits for its turn - lane
-    // idleattr1's, reported by lane icon2.)
+    // period after load. Here a chain of 300 window.postMessage tasks, each
+    // queuing the next on the posted message task source, keeps a task
+    // runnable from the load event on, so no idle period starts until the
+    // last has made its synchronous request; a fetch queued in the task right
+    // after load (the old timing) would go out in the middle of the chain.
+    // Neither due timers (they run ahead of the queued tasks) nor a
+    // MessageChannel chain (an idle period can start while a port message
+    // waits in the loop's cross-thread sink - lane idleattr1's, reported by
+    // lane icon2) tells the two timings apart.
     try onFreshThread(struct {
         fn run() !void {
             const routes = [_]Route{
                 .{
-                    .path = "/idle-timers.html",
+                    .path = "/idle-posted.html",
                     .body =
                     \\<!doctype html>
-                    \\<head><title>idle timers</title></head>
+                    \\<head><title>idle posted</title></head>
                     \\<script>
                     \\globalThis.__markerDone = false;
                     \\globalThis.__entryAtTimeout0 = null;
                     \\window.addEventListener('load', () => {
+                    \\  setTimeout(() => {
+                    \\    globalThis.__entryAtTimeout0 = performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'));
+                    \\  }, 0);
                     \\  let n = 0;
-                    \\  for (let i = 0; i < 300; ++i) setTimeout(() => {
-                    \\    if (++n === 1) globalThis.__entryAtTimeout0 = performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'));
-                    \\    if (n < 300) return;
+                    \\  window.addEventListener('message', () => {
+                    \\    if (++n < 300) { window.postMessage(n, '*'); return; }
                     \\    const x = new XMLHttpRequest();
-                    \\    x.open('GET', '/after-timers', false);
+                    \\    x.open('GET', '/after-posted', false);
                     \\    x.send();
                     \\    globalThis.__markerDone = true;
-                    \\  }, 0);
+                    \\  });
+                    \\  window.postMessage(0, '*');
                     \\});
                     \\</script>
-                    \\<p>idle timers</p>
+                    \\<p>idle posted</p>
                     ,
                 },
-                .{ .path = "/after-timers", .content_type = "text/plain", .body = "ok" },
+                .{ .path = "/after-posted", .content_type = "text/plain", .body = "ok" },
                 .{ .path = "/favicon.ico", .content_type = "image/x-icon", .body = png_bytes },
             };
             const server = try Server.start(testing.allocator, &routes);
@@ -956,7 +962,7 @@ test "the default /favicon.ico waits for the first idle point after load: none b
             const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
             defer browser.deinit();
             var url_buf: [128]u8 = undefined;
-            try browser.navigate(try server.url(&url_buf, "/idle-timers.html"), .window);
+            try browser.navigate(try server.url(&url_buf, "/idle-posted.html"), .window);
             const ctx = browser.current_context orelse return error.NoPage;
 
             try waitForJsTrue(browser, ctx, "globalThis.__markerDone === true");
@@ -964,13 +970,13 @@ test "the default /favicon.ico waits for the first idle point after load: none b
             const at_timeout0 = try ctx.evaluateScriptToString("String(globalThis.__entryAtTimeout0)", testing.allocator);
             defer testing.allocator.free(at_timeout0);
             try testing.expectEqualStrings("false", at_timeout0);
-            // The fetch began only after the timers: the server heard the last
-            // one's synchronous request first.
-            const marker = server.indexOfPath("/after-timers") orelse return error.MissingMarker;
+            // The fetch began only after the chain: the server heard the last
+            // message's synchronous request first.
+            const marker = server.indexOfPath("/after-posted") orelse return error.MissingMarker;
             const favicon = server.indexOfPath("/favicon.ico") orelse return error.MissingFavicon;
             if (marker >= favicon) {
-                std.debug.print("the server heard /favicon.ico at {d}, the last timer's request at {d}\n", .{ favicon, marker });
-                return error.FaviconBeforeTheTimersEnded;
+                std.debug.print("the server heard /favicon.ico at {d}, the chain's last request at {d}\n", .{ favicon, marker });
+                return error.FaviconBeforeTheChainEnded;
             }
             // And its entry arrives later (the user's ruling icon2-2).
             try waitForJsTrue(browser, ctx, "performance.getEntriesByType('resource').some(e => e.name.endsWith('/favicon.ico'))");
