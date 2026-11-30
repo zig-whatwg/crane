@@ -781,7 +781,7 @@ const suite_browser_line = "pub const browser: ?type = @import(\"browser\");";
 /// that links the engine (`useCraneTestRunner`, queue 43), and the import it
 /// names.
 const suite_adapter_import = "engine_adapter";
-const suite_adapter_line = "/// The engine adapter's root, whose comptime block names its exports.\ncomptime {\n    _ = @import(\"" ++ suite_adapter_import ++ "\");\n}\n";
+const suite_adapter_line = "// The engine adapter's root, whose comptime block names its exports.\ncomptime {\n    _ = @import(\"" ++ suite_adapter_import ++ "\");\n}\n";
 
 /// The module among `root`'s imports, and theirs, whose root file is
 /// `sub_path` (relative to the build root); null when none is.

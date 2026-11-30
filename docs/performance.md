@@ -572,6 +572,50 @@ within the bar, 1 over it, 2 an input check, 3 a STOP file, 4 a pass incomplete,
 went quiet; `crane-pool.sh queue-wait` returns it. `--dry-run` makes every check, including the
 check launches, and keeps nothing.
 
+**Lanes waiting with one base share one window** ([ruling tools3-1], lane tools3, 2026-11-30; queue
+102). chat.local runs one cost window at a time, and every pair window measures main's console again: on
+2026-11-30 flakes4, icon2 and netthread1 each measured main 0d3ce3b39 in a window of its own. A cost window
+queued with `--share` is grouped with the other `--share` cost windows waiting on the host that its tip's
+perf_bench joins, at most four tips, and ONE window measures the base console once beside every member's tip:
+
+```bash
+crane-pool.sh queue chat.local <mirror> cost --share --est <min> \
+  '<bins>/tip-<sha>/perf_bench window --tip=<bins>/tip-<sha> --tip-commit=<sha> \
+     --base=<bins>/main-<sha> --base-commit=<sha> --out=<bins>/costpair-<sha> \
+     --tree-head=.<lane>/tree.head --stop-file=<bins>/STOP-chat.local'
+```
+
+- **Who joins.** When the head's drain is quiet, the keeper (tmp/remote/crane-wq.sh) asks the head's
+  perf_bench, `perf_bench window --group-plan=<file>`, about each waiting `--share` cost window in queue order
+  (its `--after` satisfied). A member joins with the head's base commit, steps, runs, round, suite and
+  `--only`; a tip console that passes the window's checks and is no other member's; a mirror whose
+  `tree.head` is its tip; and the head's **instrument** - the SHA-256 of its mirror's `tests/perf/**` and
+  `tools/perf_bench/*.zig`, because the head's pages and the head's perf_bench measure every tip. A member that
+  does not join stays queued in its place, and the event line says why. A `--share` command is one plain
+  `<absolute path>/perf_bench window ...` (no quotes, variables, `~`, globs or chained commands): perf_bench
+  reads its words, never a shell. The base console is the head's own build of the base commit.
+- **The order.** One `perf_bench run` per pass holds the base (`crane_base`) and every tip (each a `crane` pin
+  of its own binary: `--shared`) in the balanced order (`--order=balanced`, runner.zig `Order`): run r of page
+  p takes row (r + p) mod R of a Williams design, so over R runs every console is in every position equally
+  often and runs right after every other console equally often. A rotation keeps its cycle - with three
+  consoles the third always runs right after the second unless it is first - and one lane's heavy tip would
+  then precede the same other lane's tip in nearly every launch. For two consoles the balanced order is the
+  rotation itself. Each member keeps a pair window's launch counts (7 + 9).
+- **The pressure pass** runs on demand once for the group: over the pages any member's memory figures need,
+  by the base and the members that need it.
+- **What each member gets.** Its own `--out` holds exactly a pair window's files: `WINDOW` (`tip=`, `base=`,
+  `only=` and the rest, plus `shared=`, `members=` and `member=`), `window.log` ending with ITS `WINDOW END ...
+  exit N` line, `cost-tip-vs-base.txt` (plain `perf_bench cost` over its own journals), and
+  `default/ memory/ [pressure/] journal.jsonl`: the base's records and its tip's, byte for byte, the journal a
+  pair window of its tip writes. merge_gate reads it as it reads a pair's. Its `EXIT` holds its own exit code,
+  which the keeper gives its `done` record and `crane-pool.sh queue-wait` returns. The group's own out
+  (`<head>-bins/costgroup-<jid>`) holds the whole journals.
+- **The verdicts are a pair's.** The base's launches are common to every member, so one base launch far off
+  its level can put several members over the bar at once: the group log says so ("is over the bar for k of N
+  members") for a row over in two members or more. Each verdict is still exactly the pair rule.
+- **Time.** A shared window of N tips takes about (N + 1) / 2 times a pair window, against N pair windows and
+  N drains.
+
 **Bimodal collected launches are judged mode against mode** (the user, 2026-11-25, lane tool1): when
 the collected launches of both sides form two modes — split at the widest gap, the gap at least 3%
 of the lower mode's median, 2+ launches in each mode, and the gap wider than the lower mode's span
