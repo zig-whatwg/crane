@@ -777,6 +777,27 @@ fn addGroupArgs(b: *std.Build, run: *std.Build.Step.Run, launch: *const TestLaun
 /// build's configurations).
 const suite_engine_line = "pub const engine: ?type = @import(\"engine\");";
 const suite_browser_line = "pub const browser: ?type = @import(\"browser\");";
+/// suite.zig's reference to the engine adapter's module, in an executable
+/// that links the engine (`useCraneTestRunner`, queue 43), and the import it
+/// names.
+const suite_adapter_import = "engine_adapter";
+const suite_adapter_line = "/// The engine adapter's root, whose comptime block names its exports.\ncomptime {\n    _ = @import(\"" ++ suite_adapter_import ++ "\");\n}\n";
+
+/// The module among `root`'s imports, and theirs, whose root file is
+/// `sub_path` (relative to the build root); null when none is.
+fn findModuleByRoot(gpa: std.mem.Allocator, root: *std.Build.Module, sub_path: []const u8) ?*std.Build.Module {
+    var seen: std.AutoHashMapUnmanaged(*std.Build.Module, void) = .empty;
+    defer seen.deinit(gpa);
+    var stack: std.ArrayList(*std.Build.Module) = .empty;
+    defer stack.deinit(gpa);
+    stack.appendSlice(gpa, root.import_table.values()) catch @panic("OOM");
+    while (stack.pop()) |m| {
+        if ((seen.getOrPut(gpa, m) catch @panic("OOM")).found_existing) continue;
+        if (m.root_source_file) |source| if (source == .src_path and std.mem.eql(u8, source.src_path.sub_path, sub_path)) return m;
+        stack.appendSlice(gpa, m.import_table.values()) catch @panic("OOM");
+    }
+    return null;
+}
 
 /// One configure of this build root with `flags` and this build's engine -
 /// nothing is built: the file the path of its binary configuration is printed
@@ -915,6 +936,20 @@ fn useCraneTestRunner(b: *std.Build, test_exe: *std.Build.Step.Compile, engine: 
     w.print("/// The engine, where the executable links it.\n{s}\n", .{if (has_engine) suite_engine_line else "pub const engine: ?type = null;"}) catch @panic("OOM");
     const has_browser = many_browsers and root.import_table.get("browser") != null and engine.isLinkedInto(root);
     w.print("/// The browser module, for the many-Browsers variant's busy Browser\n/// (-Dmany-browsers, where the executable links the engine).\n{s}\n", .{if (has_browser) suite_browser_line else "pub const browser: ?type = null;"}) catch @panic("OOM");
+    // The engine adapter's own `export fn`s (queue 43, lane tools3): an
+    // executable that links the engine links the adapter's C++ side, which
+    // calls them, and Zig compiles them only when something reaches the
+    // adapter's root (its comptime block names them). A directory's
+    // executable reached it through one of its files - tests/cli through
+    // crane_cli_test.zig - and a file built alone (-Dtest-file) need not:
+    // `-Dtest-file=tests/cli/mcp_flags_test.zig` failed to link. The runner
+    // reaches it in every executable that links the engine, through the
+    // module the executable's graph already holds (never a second copy).
+    // After the roots above, so the runner's state checks read nothing new.
+    if (engine.isLinkedInto(root)) if (findModuleByRoot(b.allocator, root, engine.facts.module_root)) |adapter| {
+        root.addImport(suite_adapter_import, adapter);
+        w.writeAll(suite_adapter_line) catch @panic("OOM");
+    };
     _ = wf.add("suite.zig", suite.written());
 
     const runner = wf.getDirectory().path(b, "runner.zig");
@@ -1776,8 +1811,9 @@ fn addTestRootWith(
 /// file alone: the least any test file of the directory can reference. A
 /// directory whose executable links only because one of its files happens
 /// to reach a part of the link (tests/cli: crane_cli_test.zig reached the
-/// engine adapter's root and with it the exports v8_wrapper.cpp needs, and
-/// `-Dtest-file=tests/cli/mcp_flags_test.zig` did not link) fails here.
+/// engine adapter's root, and with it the exports the adapter's C++ side
+/// calls, and `-Dtest-file=tests/cli/mcp_flags_test.zig` did not link) fails
+/// here.
 /// Nothing runs: the step depends on the compiles alone.
 fn addAloneCheck(
     builder: *std.Build,
