@@ -1260,18 +1260,26 @@ pub const SameObjectEdge = struct {
 /// with no isolated world - one branch, two loads, no lookup. A handle the
 /// impl returned is the binding's, as every result's: converted, the
 /// impl's goes now, the converted one is released as the result is.
-fn jsValueGetterResult(comptime frozen_array: bool, isolate: *v8.Isolate, value: runtime.JSValue, gate_realm: ?runtime.Context) *v8.Value {
+///
+/// A value the binding could not make - a platform object whose wrapper its
+/// cache could not record, here or in this world - is the getter's error
+/// (OutOfMemory), never undefined or null in its place (lane traceerr1,
+/// ruling traceerr1-4); the handle the impl returned goes with it.
+fn jsValueGetterResult(comptime frozen_array: bool, isolate: *v8.Isolate, value: runtime.JSValue, gate_realm: ?runtime.Context) conv.ConversionError!*v8.Value {
     const current_context = v8.v8_Isolate_GetCurrentContext(isolate) orelse return v8.v8_Undefined(isolate) orelse unreachable;
     // Owned: v8_Isolate_GetCurrentContext allocates a Global per call.
     defer v8.v8_Context_Dispose(current_context);
-    const v8_converted = conv.toV8Value(runtime.JSValue, isolate, current_context, value) catch
-        return v8.v8_Undefined(isolate) orelse unreachable;
+    const v8_converted = try conv.toV8Value(runtime.JSValue, isolate, current_context, value);
     if (value == .handle) {
         if (gate_realm) |realm| if (protocol_worlds.realmMayHaveWorlds(realm)) {
-            const converted = if (comptime frozen_array)
+            const across = if (comptime frozen_array)
                 protocol_worlds.frozenArrayAcrossWorlds(isolate, v8_converted, current_context)
             else
                 protocol_worlds.acrossWorlds(isolate, v8_converted, current_context);
+            const converted = across catch |err| {
+                v8.v8_Global_Dispose(v8_converted);
+                return err;
+            };
             if (converted) |made| {
                 v8.v8_Global_Dispose(v8_converted);
                 return made;
@@ -1451,11 +1459,21 @@ pub fn finishGetter(
         } else if (PayloadType == *runtime.Instance or comptime isRuntimeInstancePtr(PayloadType)) {
             // Instance pointer - wrap with correct V8 prototype
             // This handles both *runtime.Instance directly and typedefs like WindowProxy
-            break :comptime_convert @ptrCast(conv.instanceToV8(isolate_inner, result));
+            // A wrap its cache could not record is the getter's exception,
+            // never undefined handed to script (lane traceerr1, ruling
+            // traceerr1-4).
+            break :comptime_convert @ptrCast(conv.instanceToV8Checked(isolate_inner, result) catch |err| {
+                conv.throwWebIDLError(isolate_inner, @errorName(err));
+                return;
+            });
         } else if (PayloadType == ?*runtime.Instance or comptime isOptionalRuntimeInstancePtr(PayloadType)) {
             // Optional Instance pointer - null or wrap
             if (result) |inst| {
-                break :comptime_convert @ptrCast(conv.instanceToV8(isolate_inner, inst));
+                // As the non-optional case (lane traceerr1).
+                break :comptime_convert @ptrCast(conv.instanceToV8Checked(isolate_inner, inst) catch |err| {
+                    conv.throwWebIDLError(isolate_inner, @errorName(err));
+                    return;
+                });
             } else {
                 break :comptime_convert v8.v8_Null(isolate_inner) orelse unreachable;
             }
@@ -1467,12 +1485,18 @@ pub fn finishGetter(
             // TODO: Implement proper Promise creation for [NewObject] methods
             break :comptime_convert v8.v8_Undefined(isolate_inner) orelse unreachable;
         } else if (PayloadType == runtime.JSValue) {
-            break :comptime_convert jsValueGetterResult(frozen_array, isolate_inner, result, gate_realm);
+            break :comptime_convert jsValueGetterResult(frozen_array, isolate_inner, result, gate_realm) catch |err| {
+                if (err != conv.ConversionError.ExceptionPending) conv.throwWebIDLError(isolate_inner, @errorName(err));
+                return;
+            };
         } else if (PayloadType == ?runtime.JSValue) {
             // A nullable any, object or FrozenArray: null, or the value as
             // a JSValue result is (`jsValueGetterResult`).
             const value = result orelse break :comptime_convert (v8.v8_Null(isolate_inner) orelse unreachable);
-            break :comptime_convert jsValueGetterResult(frozen_array, isolate_inner, value, gate_realm);
+            break :comptime_convert jsValueGetterResult(frozen_array, isolate_inner, value, gate_realm) catch |err| {
+                if (err != conv.ConversionError.ExceptionPending) conv.throwWebIDLError(isolate_inner, @errorName(err));
+                return;
+            };
         } else if (comptime isOptionalCallbackType(PayloadType)) {
             // An optional callback function type (EventHandler is
             // ?EventHandlerNonNull): the value is BORROWED - the
@@ -2271,9 +2295,11 @@ pub fn convertReturnValue(
     // second wrapper there, with that realm's prototype
     // (tests/v8/cross_realm_wrapper_test.zig). The wrapper is the
     // wrapper cache's; only the undefined of an object that cannot be
-    // wrapped is this call's.
+    // wrapped is this call's. A wrap its cache could not record is the
+    // operation's OutOfMemory, never undefined (lane traceerr1, ruling
+    // traceerr1-4).
     if (ReturnType == *runtime.Instance) {
-        const wrapper = conv.instanceToV8(isolate, result);
+        const wrapper = try conv.instanceToV8Checked(isolate, result);
         owned.* = v8.v8_Value_IsUndefined(wrapper);
         return wrapper;
     }
@@ -2342,7 +2368,15 @@ pub fn convertReturnValue(
             .handle => |h| blk: {
                 if (gate_realm) |realm| if (protocol_worlds.realmMayHaveWorlds(realm)) {
                     if (frame.currentContext()) |current| {
-                        if (protocol_worlds.acrossWorlds(isolate, @ptrCast(@alignCast(h.ptr)), current)) |converted| {
+                        // A platform object whose wrapper in this world
+                        // could not be recorded fails the operation, the
+                        // impl's handle released with it (lane traceerr1,
+                        // ruling traceerr1-4).
+                        const across = protocol_worlds.acrossWorlds(isolate, @ptrCast(@alignCast(h.ptr)), current) catch |err| {
+                            v8.v8_Global_Dispose(@ptrCast(@alignCast(h.ptr)));
+                            return err;
+                        };
+                        if (across) |converted| {
                             v8.v8_Global_Dispose(@ptrCast(@alignCast(h.ptr)));
                             break :blk converted;
                         }
@@ -2352,7 +2386,7 @@ pub fn convertReturnValue(
             },
             // Its wrapper in its relevant realm, as above.
             .instance => |i| blk: {
-                const wrapper = conv.instanceToV8(isolate, @ptrCast(@alignCast(i)));
+                const wrapper = try conv.instanceToV8Checked(isolate, @ptrCast(@alignCast(i)));
                 owned.* = v8.v8_Value_IsUndefined(wrapper);
                 break :blk wrapper;
             },
@@ -2412,7 +2446,9 @@ pub fn convertReturnValue(
             // releases. THE FAST PATH as for a JSValue result: two loads.
             if (gate_realm) |realm| if (protocol_worlds.realmMayHaveWorlds(realm)) {
                 if (frame.currentContext()) |current| {
-                    if (protocol_worlds.acrossWorlds(isolate, @ptrCast(@alignCast(result.handle)), current)) |converted| {
+                    // A promise is mirrored, never wrapped: acrossWorlds'
+                    // OutOfMemory (a platform object's) cannot come here.
+                    if (try protocol_worlds.acrossWorlds(isolate, @ptrCast(@alignCast(result.handle)), current)) |converted| {
                         owned.* = true;
                         return converted;
                     }
