@@ -93,6 +93,12 @@ pub const Request = struct {
 pub const PostResource = struct {
     body: []const u8,
     content_type: []const u8,
+    /// A multipart body with file-backed Files (HTML 4.10.22.8's encoding of
+    /// an entry list whose Files a host chose): the whole body as a
+    /// composite file.BlobData, read when the navigation's fetch sends it -
+    /// `body` is empty then. BORROWED for the call; a navigation that keeps
+    /// it takes a reference of its own (lane blobsrc2, ruling blobsrc2-7).
+    lazy: ?*@import("file").BlobData = null,
 };
 
 /// What the navigable container supplies.

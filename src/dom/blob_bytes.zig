@@ -27,6 +27,7 @@ const Hook = @import("hook.zig").Hook;
 
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
+const engine = @import("engine");
 const file = @import("file");
 
 pub const BlobData = file.BlobData;
@@ -34,6 +35,58 @@ pub const FileBacking = file.FileBacking;
 pub const FileSourceOps = file.FileSourceOps;
 pub const FileReadError = file.FileReadError;
 pub const MaterializedBytes = file.MaterializedBytes;
+pub const ReadMode = file.ReadMode;
+
+/// The readers of a file-backed Blob, by how the user's rulings have them
+/// read a file changed since its selection (`readModeFor`).
+pub const Reader = enum {
+    /// FileReader and FileReaderSync.
+    file_reader,
+    /// text(), bytes(), arrayBuffer(), stream(), and a Request's or
+    /// Response's body read by script.
+    blob_read,
+    /// Structured serialization outside IndexedDB (history state, a
+    /// Notification's data, ...), a blob: URL's fetch, WebSocket send(),
+    /// createImageBitmap.
+    other,
+    /// A form submission's, fetch()'s, XMLHttpRequest's and sendBeacon's or
+    /// a keepalive fetch's request body.
+    upload,
+    /// IndexedDB's record storage (IDB 6.1 "store a record" step 4).
+    indexeddb_store,
+};
+
+/// THE ONE SWITCH for a file changed since its selection: how `reader`
+/// reads it. The user's ruling blobsrc2-9 (2026-11-29): uploads and
+/// IndexedDB's store read the file as it now is - its new bytes, no error -
+/// and every other reader keeps the snapshot check (File API 7.1,
+/// SnapshotState: NotReadableError). It deviates from the File API's
+/// snapshot text, which every read follows; the browsers' majority does not
+/// for those two:
+/// - uploads, Chrome + Firefox: lane blobsrc2's probe (chat.local, 2026-11-29
+///   2:33 PM UTC, Chrome 157.0.8103.78, Firefox 159.0.1) - a form submission
+///   of a rewritten file sent its new bytes in both, XHR its new bytes in
+///   Chrome (Firefox's fetch/XHR the snapshot's length of them); Chrome's
+///   upload checks a modification time only once a snapshot was captured
+///   (File::LastModifiedTime -> CaptureSnapshotIfNeeded,
+///   third_party/blink/renderer/core/fileapi/file.cc; chromium 1fa7bf144c),
+///   and Gecko's FSMultipartFormData::AddNameBlobPair checks none
+///   (dom/html/HTMLFormSubmission.cpp, firefox 46b47ff24a). WebKit checks
+///   the time and cuts the body short (FormDataStreamCFNet.mm
+///   advanceCurrentStream, 7b383b2a63).
+/// - IndexedDB, Firefox + Safari: Firefox 159 stored a rewritten file's new
+///   bytes (the probe); Gecko's ObjectStoreAddOrPutRequestOp copies the
+///   file as it is (dom/indexedDB/ActorsParent.cpp), WebKit's
+///   populateBlobsForFileWriting passes only its path
+///   (Source/WebCore/Modules/indexeddb, BlobRegistryImpl.cpp); Chrome checks
+///   the size and aborts the transaction with DataError (content/browser/
+///   indexed_db/instance/leveldb/backing_store.cc WriteNewBlobs).
+pub fn readModeFor(reader: Reader) ReadMode {
+    return switch (reader) {
+        .upload, .indexeddb_store => .as_is,
+        .file_reader, .blob_read, .other => .snapshot,
+    };
+}
 
 pub const Steps = struct {
     /// Give `blob` - new, from `interfaces.Blob.init`, with no data yet - a
@@ -166,4 +219,246 @@ pub fn createWithType(ctx: runtime.Context, bytes: []const u8, mime_type: []cons
 pub fn setExactType(blob: *runtime.Instance, serialized_type: []const u8) !void {
     const s = steps.get() orelse return error.NotSupported;
     try s.set_exact_type(blob, serialized_type);
+}
+
+// ============================================================================
+// Reading a Blob a chunk at a time, each chunk in a task of its own
+// ============================================================================
+
+/// The most a chunked read reads at once for a reader of every byte - a
+/// FileReader, text()/bytes()/arrayBuffer(), an upload: the 1 MiB
+/// file.BlobData reads a file part in.
+pub const read_all_chunk: u32 = 1 << 20;
+/// A stream's: the 64 KiB Blob.stream() enqueues of an in-memory Blob.
+pub const stream_chunk: u32 = 64 * 1024;
+
+/// FileAPI "get stream" step 3 for data with file parts: read `data` one
+/// chunk at a time, each read and its step - the client's chunk, end or
+/// failure step - in a task on the file reading task source of `realm`'s
+/// event loop, the task of its global's associated Document for a window
+/// ("queue a global task on the file reading task source given blob's
+/// relevant global object", step 3.1.2; HTML 8.1.7.1). The loop runs its
+/// other tasks between two chunks, where a read of the whole file in one
+/// task held it for the length of the file (lane blobsrc2, finding 3b). A
+/// 0-byte file part is read too, for its snapshot check (File API 7.1), and
+/// is no chunk.
+///
+/// The read itself - the platform's pread of up to one chunk - still runs
+/// on the loop's thread: answered from another thread, it could reach a
+/// loop that has ended while its realm's objects still wait on it, and
+/// Crane has no teardown for in-flight reads yet. Reading off the loop's
+/// thread, with that teardown, is queue row 72 (ruling blobsrc2-8). A chunk
+/// bounds what the loop waits for.
+///
+/// One chunk at a time: the client asks for the next (`next`) - a stream's
+/// pull does, and a reader of every chunk asks from its chunk step, which is
+/// the spec's "while not all bytes of blob have been read" loop. Blink's
+/// FileReaderLoader reads the blob registry's data pipe as it becomes
+/// readable and hands each piece to its client before it reads on
+/// (third_party/blink/renderer/core/fileapi/file_reader_loader.cc,
+/// OnDataPipeReadable: BeginReadData, client_->DidReceiveData, EndReadData;
+/// Chromium main 2026-11-29, BSD-3; reproduced, not copied).
+///
+/// Lifetime: the owner's reference and the queued task's, on the loop's
+/// thread. `cancel` ends the owner's: no client step runs after it.
+pub const ChunkedRead = struct {
+    allocator: std.mem.Allocator,
+    realm: runtime.Context,
+    /// A reference of our own.
+    data: *file.BlobData,
+    cursor: file.BlobData.Cursor = .{},
+    chunk_size: u32,
+    /// How its file parts are read (`readModeFor`).
+    mode: ReadMode,
+    client: Client,
+    refs: u32 = 1,
+    cancelled: bool = false,
+    queued: bool = false,
+    done: bool = false,
+    /// `startInto`'s buffer, the client's, sized to the data: each chunk is
+    /// read straight into its place, and the client is given that place.
+    into: ?[]u8 = null,
+    filled: usize = 0,
+
+    pub const Client = struct {
+        context: *anyopaque,
+        /// A chunk, BORROWED for the call, in a task in the realm. The
+        /// client asks for the next one (`next`) when it wants it.
+        chunk: *const fn (context: *anyopaque, bytes: []const u8) void,
+        /// Every byte was read, in a task in the realm.
+        end: *const fn (context: *anyopaque) void,
+        /// A chunk could not be read (File API 7.1: NotFoundError,
+        /// NotReadableError), in a task in the realm. The read is done.
+        failed: *const fn (context: *anyopaque, err: file.FileReadError) void,
+        /// The realm's tasks will not run: its document was destroyed (HTML
+        /// "destroy a document"), or its loop is ending. The read ends
+        /// unheard; the client lets go of what it holds - on the loop's
+        /// thread, as a dropped task does.
+        dropped: *const fn (context: *anyopaque) void,
+    };
+
+    /// A chunked read of `data` (retained) for `realm`'s event loop. Null
+    /// when the realm has no loop to queue its tasks on (an engine-less
+    /// test's): the caller reads as before. Nothing is read until `next`.
+    pub fn start(realm: runtime.Context, data: *file.BlobData, chunk_size: u32, mode: ReadMode, client: Client) error{OutOfMemory}!?*ChunkedRead {
+        if (realm.getOptionalEventLoop() == null) return null;
+        const self = try realm.allocator.create(ChunkedRead);
+        self.* = .{
+            .allocator = realm.allocator,
+            .realm = realm,
+            .data = data.retain(),
+            .chunk_size = chunk_size,
+            .mode = mode,
+            .client = client,
+        };
+        return self;
+    }
+
+    /// A chunked read of `data` read with its snapshot (`ReadMode.snapshot`,
+    /// so `data.size()` bytes) straight into `into`, the caller's buffer of
+    /// exactly that size: no chunk is copied, and no buffer grows - the bytes
+    /// are read once, into their place (lane blobsrc2, finding 3b; Blink's
+    /// FileReaderLoader reads into an ArrayBufferBuilder it sizes from the
+    /// blob's length up front, FileReaderLoader::OnStartLoading). Each
+    /// `Client.chunk` is the slice of `into` the chunk filled.
+    pub fn startInto(realm: runtime.Context, data: *file.BlobData, chunk_size: u32, client: Client, into: []u8) error{OutOfMemory}!?*ChunkedRead {
+        std.debug.assert(into.len == data.size());
+        const self = (try start(realm, data, chunk_size, .snapshot, client)) orelse return null;
+        self.into = into;
+        return self;
+    }
+
+    /// The owner lets go: no client step runs again.
+    pub fn cancel(self: *ChunkedRead) void {
+        self.cancelled = true;
+        self.release();
+    }
+
+    fn release(self: *ChunkedRead) void {
+        self.refs -= 1;
+        if (self.refs != 0) return;
+        self.data.deinit();
+        self.allocator.destroy(self);
+    }
+
+    /// Queue the task that reads the next chunk (step 3.1), unless one is
+    /// queued or the read is over. The chunk's step runs in that task, never
+    /// inside this call.
+    pub fn next(self: *ChunkedRead) void {
+        if (self.cancelled or self.done or self.queued) return;
+        const loop = self.realm.getOptionalEventLoop() orelse return;
+        self.queued = true;
+        self.refs += 1;
+        // A global task's document is its global's associated Document
+        // (HTML 8.1.7.1): dropped with it, and timed as its task.
+        const document = documentOf(self.realm);
+        loop.queueTask(.{
+            .callback = run,
+            .context = self,
+            .drop = drop,
+            .document = if (document) |d| @ptrCast(d) else null,
+            .document_generation = if (document) |d| runtime.SlabAllocator.generationOf(d) else 0,
+            .source = .file_reading,
+        });
+    }
+
+    fn run(data: ?*anyopaque) void {
+        const self: *ChunkedRead = @ptrCast(@alignCast(data.?));
+        defer self.release();
+        self.queued = false;
+        if (self.cancelled) return;
+        if (!self.realm.hasEngine()) return self.client.dropped(self.client.context);
+        engine.runTaskInRealm(self.realm, readStep, self) catch {};
+    }
+
+    fn drop(data: ?*anyopaque) void {
+        const self: *ChunkedRead = @ptrCast(@alignCast(data.?));
+        defer self.release();
+        self.queued = false;
+        if (!self.cancelled) self.client.dropped(self.client.context);
+    }
+
+    /// Step 3.1.1 - "the byte sequence that results from reading a chunk
+    /// from blob, or failure" - and 3.1.2's steps, for the client.
+    fn readStep(data: ?*anyopaque) void {
+        const self: *ChunkedRead = @ptrCast(@alignCast(data.?));
+        const client = self.client;
+        while (true) {
+            const piece = self.data.pieceAt(self.cursor, self.chunk_size, self.mode);
+            self.cursor = piece.at;
+            switch (piece.what) {
+                .end => {
+                    self.done = true;
+                    return client.end(client.context);
+                },
+                .bytes => |bytes| {
+                    self.cursor.offset += bytes.len;
+                    const into = self.into orelse return client.chunk(client.context, bytes);
+                    // startInto: the bytes in their place.
+                    if (bytes.len > into.len - self.filled) return self.fail(error.NotReadableError);
+                    const dest = into[self.filled..][0..bytes.len];
+                    @memcpy(dest, bytes);
+                    self.filled += bytes.len;
+                    return client.chunk(client.context, dest);
+                },
+                .file => |range| {
+                    if (self.into) |into| {
+                        // startInto: the range read straight into its place,
+                        // with the snapshot. A data that gives more than its
+                        // size is not the data it was (File API 7.1).
+                        if (range.length > into.len - self.filled) return self.fail(error.NotReadableError);
+                        const dest = into[self.filled..][0..range.length];
+                        const got = range.backing.readInto(range.offset, dest, .snapshot, self.allocator) catch |err| return self.fail(err);
+                        if (range.length == 0) {
+                            // A 0-byte part that is still there: on to the next.
+                            self.cursor = .{ .part = self.cursor.part + 1 };
+                            continue;
+                        }
+                        // A file that gave nothing where its snapshot said
+                        // it had bytes is not the file it was.
+                        if (got == 0) return self.fail(error.NotReadableError);
+                        self.filled += got;
+                        self.cursor.offset += got;
+                        return client.chunk(client.context, dest[0..got]);
+                    }
+                    const bytes = range.backing.read(range.offset, range.length, self.mode, self.allocator) catch |err| return self.fail(err);
+                    defer self.allocator.free(bytes);
+                    if (range.length == 0) {
+                        // A 0-byte part that is still there: on to the next.
+                        self.cursor = .{ .part = self.cursor.part + 1 };
+                        continue;
+                    }
+                    if (bytes.len == 0) {
+                        // Read as it now is, the part's file ends here.
+                        if (self.mode == .as_is) {
+                            self.cursor = .{ .part = self.cursor.part + 1 };
+                            continue;
+                        }
+                        // A file that gave nothing where its snapshot said
+                        // it had bytes is not the file it was.
+                        return self.fail(error.NotReadableError);
+                    }
+                    if (self.mode == .as_is and bytes.len < range.length) {
+                        self.cursor = .{ .part = self.cursor.part + 1 };
+                    } else self.cursor.offset += bytes.len;
+                    return client.chunk(client.context, bytes);
+                },
+            }
+        }
+    }
+
+    /// The read is over with `err`: the client's failure step.
+    fn fail(self: *ChunkedRead, err: file.FileReadError) void {
+        self.done = true;
+        self.client.failed(self.client.context, err);
+    }
+};
+
+/// The associated Document of `realm`'s global when it is a Window, else
+/// null (a worker's realm).
+fn documentOf(realm: runtime.Context) ?*runtime.Instance {
+    const record = realm.getRealm() orelse return null;
+    const global: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return null));
+    if (global.stateAs(interfaces.Window.State) == null) return null;
+    return interfaces.Window.get_document(global) catch null;
 }

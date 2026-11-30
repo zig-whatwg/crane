@@ -290,6 +290,79 @@ fn freeReadAnswer(allocator: std.mem.Allocator, kept: *ReadAnswer) void {
     if (kept.bytes.len > 0) allocator.free(kept.bytes);
 }
 
+/// One synchronous `readPickedFile` whose bytes go straight into the
+/// caller's `dest` as they are delivered (borrowed for the reply: copied
+/// once, here) - `Request`'s two references and futex word, with no answer
+/// of its own to allocate. `dest` is written only before `take` returns: the
+/// reply is delivered or dropped once, and `take` waits for it.
+const ReadIntoRequest = struct {
+    allocator: std.mem.Allocator,
+    dest: []u8,
+    refs: std.atomic.Value(u32) = .init(2),
+    state: std.atomic.Value(u32) = .init(pending),
+    status: platform.PickedFileReadStatus = .not_readable,
+    len: usize = 0,
+
+    const pending: u32 = 0;
+    const delivered: u32 = 1;
+    const dropped: u32 = 2;
+
+    const Answer = struct { status: platform.PickedFileReadStatus, len: usize };
+
+    fn create(allocator: std.mem.Allocator, dest: []u8) error{OutOfMemory}!*ReadIntoRequest {
+        const self = try allocator.create(ReadIntoRequest);
+        self.* = .{ .allocator = allocator, .dest = dest };
+        return self;
+    }
+
+    fn reply(self: *ReadIntoRequest) platform.Reply(platform.PickedFileRead) {
+        return .{ .context = self, .deliver = &deliver, .drop = &drop };
+    }
+
+    fn deliver(context: *anyopaque, value: *const platform.PickedFileRead) callconv(.c) void {
+        const self: *ReadIntoRequest = @ptrCast(@alignCast(context));
+        self.status = value.status;
+        if (value.status == .ok) {
+            const bytes = value.bytes.slice();
+            // More than was asked for is not an answer to this read.
+            if (bytes.len > self.dest.len) {
+                self.status = .not_readable;
+            } else {
+                @memcpy(self.dest[0..bytes.len], bytes);
+                self.len = bytes.len;
+            }
+        }
+        self.finish(delivered);
+    }
+
+    fn drop(context: *anyopaque) callconv(.c) void {
+        const self: *ReadIntoRequest = @ptrCast(@alignCast(context));
+        self.finish(dropped);
+    }
+
+    fn finish(self: *ReadIntoRequest, state: u32) void {
+        self.state.store(state, .release);
+        futexWake(&self.state);
+        self.release();
+    }
+
+    /// The answer (null: dropped). Waits for it.
+    fn take(self: *ReadIntoRequest) ?Answer {
+        while (true) {
+            const state = self.state.load(.acquire);
+            if (state != pending) break;
+            futexWait(&self.state, pending);
+        }
+        if (self.state.load(.acquire) == dropped) return null;
+        return .{ .status = self.status, .len = self.len };
+    }
+
+    fn release(self: *ReadIntoRequest) void {
+        if (self.refs.fetchSub(1, .acq_rel) != 1) return;
+        self.allocator.destroy(self);
+    }
+};
+
 const FileRequest = Request(platform.PickedFile, Picked, copyPicked, freePicked);
 const DirectoryRequest = Request(platform.PickedFiles, []Picked, copyPickedList, freePickedList);
 const ReadRequest = Request(platform.PickedFileRead, ReadAnswer, copyReadAnswer, freeReadAnswer);
@@ -321,17 +394,49 @@ const PlatformFileBacking = struct {
 
     const ops: blob_bytes.FileSourceOps = .{
         .read = &read,
+        .read_as_is = &readAsIs,
+        .read_into = &readInto,
         .release = &release,
     };
 
     fn read(ctx: *anyopaque, offset: u64, length: u32, allocator: std.mem.Allocator) blob_bytes.FileReadError![]u8 {
+        return readPicked(ctx, offset, length, .snapshot, allocator);
+    }
+
+    /// The file as it now is, for an upload or IndexedDB's store
+    /// (dom.blob_bytes.readModeFor; the user's ruling blobsrc2-9).
+    fn readAsIs(ctx: *anyopaque, offset: u64, length: u32, allocator: std.mem.Allocator) blob_bytes.FileReadError![]u8 {
+        return readPicked(ctx, offset, length, .unchecked, allocator);
+    }
+
+    fn readPicked(ctx: *anyopaque, offset: u64, length: u32, mode: platform.PickedFileReadMode, allocator: std.mem.Allocator) blob_bytes.FileReadError![]u8 {
         const self: *PlatformFileBacking = @ptrCast(@alignCast(ctx));
         const request = try ReadRequest.create(allocator);
         defer request.release();
-        platform.readPickedFile(self.browser, self.token, offset, length, request.reply());
+        platform.readPickedFile(self.browser, self.token, offset, length, mode, request.reply());
         const answer = request.take() orelse return error.NotReadableError;
         return switch (answer.status) {
             .ok => if (answer.bytes.len == 0) try allocator.alloc(u8, 0) else answer.bytes,
+            .not_found => error.NotFoundError,
+            .not_readable => error.NotReadableError,
+        };
+    }
+
+    /// A read straight into `dest`: the platform's bytes, borrowed for its
+    /// reply, are copied once, into their place (lane blobsrc2, finding 3b:
+    /// a chunked read of a large file no longer copies each chunk twice).
+    fn readInto(ctx: *anyopaque, offset: u64, dest: []u8, mode: blob_bytes.ReadMode) blob_bytes.FileReadError!usize {
+        const self: *PlatformFileBacking = @ptrCast(@alignCast(ctx));
+        const request = try ReadIntoRequest.create(self.allocator, dest);
+        defer request.release();
+        const length: u32 = @intCast(@min(dest.len, std.math.maxInt(u32)));
+        platform.readPickedFile(self.browser, self.token, offset, length, switch (mode) {
+            .snapshot => .snapshot,
+            .as_is => .unchecked,
+        }, request.reply());
+        const answer = request.take() orelse return error.NotReadableError;
+        return switch (answer.status) {
+            .ok => answer.len,
             .not_found => error.NotFoundError,
             .not_readable => error.NotReadableError,
         };

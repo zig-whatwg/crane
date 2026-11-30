@@ -15,11 +15,18 @@
 //! this file copies it into V8's stream and back. In the stream a platform
 //! object is: V8's host-object tag (V8 writes it), then
 //!
-//!   uint32  record format (1)
+//!   uint32  record format (3; 1 in records stored by builds before
+//!           2026-11-29, read too - runtime.serialization_record.RecordVersion)
 //!   uint32  length, bytes   the primary interface's identifier ([[Type]])
 //!   uint64  length, bytes   the steps' own fields
 //!   uint32  count           the sub-serializations, then each as V8 writes
 //!                           any value - on the same serializer
+//!
+//! The format says which layout the steps' fields are in, and the
+//! deserialization steps are given it (DeserializationRecord.version): an
+//! IndexedDB record outlives the build that wrote it, and blobsrc1 changed
+//! Blob's and File's fields under format 1 (lane blobsrc2, ruling
+//! blobsrc2-4).
 //!
 //! A transferred platform object - one of the transfer list's, which
 //! StructuredSerializeWithTransfer put in `memory` before serializing (step
@@ -33,10 +40,14 @@
 //! transfer-receiving steps made in the target realm
 //! (StructuredDeserializeWithTransfer steps 3.5 and 4).
 //!
-//! Everything is inline: the result is plain bytes, independent of any
-//! realm, agent and thread, which is what a worker's message (read on the
-//! worker's thread) and an IndexedDB record (read after the agent is gone)
-//! need.
+//! The result is plain bytes, independent of any realm, agent and thread,
+//! which is what a worker's message (read on the worker's thread) and an
+//! IndexedDB record (read after the agent is gone) need - except that a
+//! serialization with a SerializedAttachments sidecar (`Host.write_attachments`)
+//! lets the steps put an engine-neutral handle there and write its index (a
+//! file-backed Blob's retained file.BlobData); such a record is read back
+//! only with that sidecar (`Host.read_attachments`). The sidecar is
+//! atomically refcounted Zig, so it crosses threads with the message.
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -48,10 +59,11 @@ const value_operations = @import("value_operations.zig");
 
 const log = std.log.scoped(.serializable_objects);
 
-/// The version of the record layout above. A record of another version is
-/// not read (DataCloneError): an IndexedDB record outlives the build that
-/// wrote it.
-const record_format: u32 = 1;
+/// The version of the record layout above, written now; a record of
+/// `RecordVersion.legacy` is read too, and one of any other version is not
+/// (DataCloneError): an IndexedDB record outlives the build that wrote it.
+const RecordVersion = runtime.serialization_record.RecordVersion;
+const record_format: u32 = @backingInt(RecordVersion.current);
 
 /// The record of a transferred platform object: a reference to its data
 /// holder, by index. Only in a serialization with a transfer list - never
@@ -119,10 +131,6 @@ pub const Host = struct {
     attachments_allocator: ?std.mem.Allocator = null,
     /// Optional sidecar read by deserialization steps (BORROWED for the call).
     read_attachments: ?*const runtime.SerializedAttachments = null,
-    /// Set when a serialization step failed reading a file-backed Blob from
-    /// disk (`NotFoundError` / `NotReadableError`) so `structuredSerializeForStorage`
-    /// can report an I/O failure (`OperationFailed`) distinct from `DataCloneError`.
-    io_failed: bool = false,
     steps: ffi.HostObjectSteps = undefined,
 
     /// The delegates' view of this host. BORROWED: valid while `self` is.
@@ -205,7 +213,6 @@ fn write(data: ?*anyopaque, object: *ffi.Value, serializer: *ffi.ValueSerializer
     }
     defer serialized.deinit();
     steps.serialize(instance, &serialized) catch |err| {
-        if (err == error.NotFoundError or err == error.NotReadableError) host.io_failed = true;
         throwStepFailure(err, "cloned", type_string);
         return false;
     };
@@ -258,10 +265,14 @@ fn read(data: ?*anyopaque, deserializer: *ffi.ValueDeserializer) callconv(.c) ?*
     const malformed = "DataCloneError: a platform object's serialized record is malformed.";
     const format = readUint32(deserializer) orelse 0;
     if (format == transferred_format) return readTransferred(host, deserializer);
-    if (format != record_format) {
-        throwDeserializationError(malformed, .{});
-        return null;
-    }
+    const version: RecordVersion = switch (format) {
+        @backingInt(RecordVersion.current) => .current,
+        @backingInt(RecordVersion.legacy) => .legacy,
+        else => {
+            throwDeserializationError(malformed, .{});
+            return null;
+        },
+    };
     // Step 22.1: interfaceName = serialized.[[Type]].
     const name_length = readUint32(deserializer) orelse {
         throwDeserializationError(malformed, .{});
@@ -306,7 +317,7 @@ fn read(data: ?*anyopaque, deserializer: *ffi.ValueDeserializer) callconv(.c) ?*
 
     // Steps 22.3 and 24.4: a new instance of the interface, created in
     // targetRealm, set up by its deserialization steps.
-    var serialized: runtime.DeserializationRecord = .{ .bytes = fields, .sub_values = sub_values, .attachments = host.read_attachments };
+    var serialized: runtime.DeserializationRecord = .{ .bytes = fields, .version = version, .sub_values = sub_values, .attachments = host.read_attachments };
     const instance = steps.deserialize(&serialized, host.realm) catch |err| {
         throwStepFailure(err, "deserialized", interface_name);
         return null;

@@ -191,11 +191,13 @@ test "Blob.text/arrayBuffer/bytes/stream fail with NotFoundError when deleted an
     defer files.deinit();
     const f = try nodeOf(&h, "f");
 
-    // 1. Deleted after selection -> NotFoundError on text/arrayBuffer/bytes/stream.
+    // 1. Deleted after selection -> NotFoundError on text/arrayBuffer/bytes;
+    //    the stream errors with a TypeError ([ruling blobsrc2-10]: Chrome and
+    //    Firefox).
     try setFiles(&h, f, &.{try files.path(&h, "a.txt")});
     try files.remove("a.txt");
     try testing.expectEqualStrings(
-        "NotFoundError|NotFoundError|NotFoundError|NotFoundError",
+        "NotFoundError|NotFoundError|NotFoundError|TypeError",
         try evaluate(&h,
             \\(async () => {
             \\  const file = document.getElementById('f').files[0];
@@ -211,11 +213,12 @@ test "Blob.text/arrayBuffer/bytes/stream fail with NotFoundError when deleted an
         ),
     );
 
-    // 2. Modified (size changed) after selection -> NotReadableError.
+    // 2. Modified (size changed) after selection -> NotReadableError; the
+    //    stream errors with a TypeError ([ruling blobsrc2-10]).
     try setFiles(&h, f, &.{try files.path(&h, "b.txt")});
     try files.overwrite("b.txt", "changed-to-longer-content");
     try testing.expectEqualStrings(
-        "NotReadableError|NotReadableError|NotReadableError|NotReadableError",
+        "NotReadableError|NotReadableError|NotReadableError|TypeError",
         try evaluate(&h,
             \\(async () => {
             \\  const file = document.getElementById('f').files[0];

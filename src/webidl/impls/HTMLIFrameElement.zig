@@ -1035,6 +1035,13 @@ const Navigation = struct {
     /// Owned; the fetch borrows the body until it ends.
     post_body: ?[]u8 = null,
     post_content_type: ?[]u8 = null,
+    /// A form's multipart body with file-backed Files
+    /// (dom.navigables.PostResource.lazy), a counted reference of our own:
+    /// read a chunk per task as the fetch starts (`readPostBody`), its bytes
+    /// then `post_body`.
+    post_lazy: ?*@import("file").BlobData = null,
+    /// That read, while it runs. OWNED: `destroy` cancels it.
+    post_read: ?*PostBodyRead = null,
     /// A javascript: URL's String result and the URL its document takes,
     /// between evaluating it and committing it. Owned.
     javascript_result: ?[]u8 = null,
@@ -1186,6 +1193,8 @@ const Navigation = struct {
         if (self.javascript_result) |r| self.allocator.free(r);
         if (self.javascript_url) |u| self.allocator.free(u);
         if (self.initiator_base_url) |u| self.allocator.free(u);
+        if (self.post_read) |read| read.cancel();
+        if (self.post_lazy) |data| data.deinit();
         if (self.post_body) |b| self.allocator.free(b);
         if (self.post_content_type) |t| self.allocator.free(t);
         if (self.target_origin) |o| self.allocator.free(o);
@@ -1847,6 +1856,7 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
             record.destroy();
             return;
         };
+        if (post.lazy) |data| record.post_lazy = data.retain();
         record.post_content_type = allocator.dupe(u8, post.content_type) catch {
             record.destroy();
             return;
@@ -2546,6 +2556,164 @@ fn documentOrigin(document: *runtime.Instance) ?DocumentOrigin {
     return .{ .window = window, .serialized = serialized, .record = dom_module.global_settings.originRecordOf(window) };
 }
 
+/// "Create navigation params by fetching" from its reserved client on: the
+/// fetch of `request` (OWNED here) to the network, its body set.
+fn startNetworkFetch(record: *Navigation, request: *fetch_mod.internal.InternalRequest) void {
+    const allocator = record.allocator;
+    const url = record.url;
+    // "Create navigation params by fetching": the request's reserved
+    // client, a new environment - which Handle Fetch may make controlled
+    // (Service Workers 2.5.1) and the new document's realm adopts. None
+    // for a frame whose sandboxing flags have the sandboxed origin
+    // browsing context flag (`reservesClient`).
+    if (reservesClient(record)) if (navigationRealmOf(record.integration)) |creator| {
+        record.reserved_client = dom_module.service_worker_clients.reserve(creator, .window, url);
+        if (record.reserved_client != null) record.reserved_url = allocator.dupe(u8, url) catch null;
+    };
+    request.reserved_client = record.reserved_client;
+    request.service_worker = dom_module.service_worker_clients.routeOfReserved(record.reserved_client);
+    // The client's ticket is the fetch's from here: its `gone` or
+    // `finished` frees it, or whoever terminates the fetch or gives it
+    // another client (terminateFetch, releaseFetchClient).
+    const ticket = Ticket.create(record.navigables, record.id) orelse {
+        request.deinit();
+        record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
+        return queueNavigationTask(record.integration, record.id, &runCommit);
+    };
+    const client: fetch_mod.algorithms.AsyncFetch.Client = .{
+        .context = ticket,
+        .done = &fetchDone,
+        .alive = &fetchAlive,
+        .gone = &fetchGone,
+        .finished = &fetchFinished,
+    };
+    // The request's final referrer comes back with the result, for the
+    // new document's referrer (fetchDone frees it with the result).
+    // The navigation follows its redirects itself (`followManualRedirect`).
+    // The response comes at its headers, its body still arriving (HTML
+    // 7.5.1: the document is parsed as the bytes come - fetchDone).
+    record.fetch = fetch_mod.algorithms.AsyncFetch.startStreaming(allocator, request, .{ .report_referrer = true, .follows_manual_redirects = true }, agentFetchesOf(record.integration), client) catch {
+        // The fetch owned the request, and freed it; never started, it
+        // owns no ticket.
+        ticket.destroy();
+        record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
+        return queueNavigationTask(record.integration, record.id, &runCommit);
+    };
+    // Never paused for a reader behind: a response committed whole is
+    // read only once all of it has arrived (as `start` collected it),
+    // and a document's parser takes every chunk as it comes.
+    if (record.fetch) |f| f.pause_body = false;
+}
+
+/// The navigation's fetch fails before it is sent: a network error, which
+/// commits Crane's error document. `request` (OWNED) goes.
+fn failBeforeSend(record: *Navigation, request: *fetch_mod.internal.InternalRequest) void {
+    request.deinit();
+    record.response = navigation_fetch.networkErrorResult(record.allocator, record.url) catch return endNavigation(record.navigables, record.id);
+    queueNavigationTask(record.integration, record.id, &runCommit);
+}
+
+/// "Create navigation params by fetching" step 3's request body when it is a
+/// form's multipart body with file-backed Files (ruling blobsrc2-7): read a
+/// chunk per task (dom.blob_bytes.ChunkedRead, in the navigation's realm),
+/// then the fetch starts with its bytes - a file changed since its
+/// selection as it now is (dom.blob_bytes.readModeFor(.upload), the user's
+/// ruling blobsrc2-9); a file that is gone is the fetch's network error,
+/// and the navigation commits Crane's error document. The body is read whole before anything is sent, where Fetch
+/// would read it as the request's body stream sends it: so a missing file
+/// fails the navigation before the request goes out, as Chrome's does -
+/// URLLoader::OpenFilesForUpload opens a request's files before it starts
+/// it and fails the request with the file's error (services/network/
+/// url_loader.cc, chromium 1fa7bf144c; ERR_FILE_NOT_FOUND's error page in
+/// lane blobsrc2's probe, chat.local 2026-11-29 2:33 PM UTC, Chrome 157).
+fn readPostBody(record: *Navigation, request: *fetch_mod.internal.InternalRequest, data: *@import("file").BlobData) void {
+    const realm = navigationRealmOf(record.integration) orelse return failBeforeSend(record, request);
+    const read = record.allocator.create(PostBodyRead) catch return failBeforeSend(record, request);
+    read.* = .{ .record = record, .request = request };
+    const chunked = (dom_module.blob_bytes.ChunkedRead.start(realm, data, dom_module.blob_bytes.read_all_chunk, dom_module.blob_bytes.readModeFor(.upload), read.client()) catch null) orelse {
+        record.allocator.destroy(read);
+        return failBeforeSend(record, request);
+    };
+    read.chunked = chunked;
+    record.post_read = read;
+    chunked.next();
+}
+
+/// A navigation's POST body being read: the request it will send, and the
+/// bytes so far. Its record owns it (`Navigation.post_read`) and cancels it
+/// when the navigation ends first (a second navigation, its navigable gone):
+/// the read's steps then never run.
+const PostBodyRead = struct {
+    record: *Navigation,
+    request: *fetch_mod.internal.InternalRequest,
+    chunked: ?*dom_module.blob_bytes.ChunkedRead = null,
+    bytes: std.ArrayListUnmanaged(u8) = .empty,
+
+    fn client(self: *PostBodyRead) dom_module.blob_bytes.ChunkedRead.Client {
+        return .{ .context = self, .chunk = onChunk, .end = onEnd, .failed = onFailed, .dropped = onDropped };
+    }
+
+    /// The navigation ended while its body was read.
+    fn cancel(self: *PostBodyRead) void {
+        self.record.post_read = null;
+        if (self.chunked) |chunked| chunked.cancel();
+        self.request.deinit();
+        self.free();
+    }
+
+    fn free(self: *PostBodyRead) void {
+        const allocator = self.record.allocator;
+        self.bytes.deinit(allocator);
+        allocator.destroy(self);
+    }
+
+    fn onChunk(context: *anyopaque, chunk: []const u8) void {
+        const self: *PostBodyRead = @ptrCast(@alignCast(context));
+        self.bytes.appendSlice(self.record.allocator, chunk) catch return onFailed(context, error.OutOfMemory);
+        self.chunked.?.next();
+    }
+
+    /// Every byte read: they are the request's body, and the fetch starts.
+    fn onEnd(context: *anyopaque) void {
+        const self: *PostBodyRead = @ptrCast(@alignCast(context));
+        const record = self.record;
+        const request = self.request;
+        record.post_read = null;
+        if (self.chunked) |chunked| chunked.cancel();
+        const bytes = self.bytes.toOwnedSlice(record.allocator) catch {
+            self.free();
+            return failBeforeSend(record, request);
+        };
+        self.free();
+        if (record.post_body) |old| record.allocator.free(old);
+        record.post_body = bytes;
+        request.body = .{ .bytes = bytes };
+        startNetworkFetch(record, request);
+    }
+
+    /// A file could not be read: the fetch's network error.
+    fn onFailed(context: *anyopaque, _: @import("file").FileReadError) void {
+        const self: *PostBodyRead = @ptrCast(@alignCast(context));
+        const record = self.record;
+        const request = self.request;
+        record.post_read = null;
+        if (self.chunked) |chunked| chunked.cancel();
+        self.free();
+        failBeforeSend(record, request);
+    }
+
+    /// The realm's tasks no longer run: the navigation ends.
+    fn onDropped(context: *anyopaque) void {
+        const self: *PostBodyRead = @ptrCast(@alignCast(context));
+        const record = self.record;
+        record.post_read = null;
+        if (self.chunked) |chunked| chunked.cancel();
+        self.request.deinit();
+        self.free();
+        endNavigation(record.navigables, record.id);
+    }
+};
+
 /// Step 23.9: "attempt to populate the history entry's document" - its fetch.
 /// about:blank, srcdoc, data: and file: are answered without the network and
 /// committed by a task; http(s) goes to the network through the event loop.
@@ -2760,48 +2928,10 @@ fn startFetch(record: *Navigation) void {
                 };
             }
         }
-        // "Create navigation params by fetching": the request's reserved
-        // client, a new environment - which Handle Fetch may make controlled
-        // (Service Workers 2.5.1) and the new document's realm adopts. None
-        // for a frame whose sandboxing flags have the sandboxed origin
-        // browsing context flag (`reservesClient`).
-        if (reservesClient(record)) if (navigationRealmOf(record.integration)) |creator| {
-            record.reserved_client = dom_module.service_worker_clients.reserve(creator, .window, url);
-            if (record.reserved_client != null) record.reserved_url = allocator.dupe(u8, url) catch null;
-        };
-        request.reserved_client = record.reserved_client;
-        request.service_worker = dom_module.service_worker_clients.routeOfReserved(record.reserved_client);
-        // The client's ticket is the fetch's from here: its `gone` or
-        // `finished` frees it, or whoever terminates the fetch or gives it
-        // another client (terminateFetch, releaseFetchClient).
-        const ticket = Ticket.create(record.navigables, record.id) orelse {
-            request.deinit();
-            record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-            return queueNavigationTask(record.integration, record.id, &runCommit);
-        };
-        const client: fetch_mod.algorithms.AsyncFetch.Client = .{
-            .context = ticket,
-            .done = &fetchDone,
-            .alive = &fetchAlive,
-            .gone = &fetchGone,
-            .finished = &fetchFinished,
-        };
-        // The request's final referrer comes back with the result, for the
-        // new document's referrer (fetchDone frees it with the result).
-        // The navigation follows its redirects itself (`followManualRedirect`).
-        // The response comes at its headers, its body still arriving (HTML
-        // 7.5.1: the document is parsed as the bytes come - fetchDone).
-        record.fetch = fetch_mod.algorithms.AsyncFetch.startStreaming(allocator, request, .{ .report_referrer = true, .follows_manual_redirects = true }, agentFetchesOf(record.integration), client) catch {
-            // The fetch owned the request, and freed it; never started, it
-            // owns no ticket.
-            ticket.destroy();
-            record.response = navigation_fetch.networkErrorResult(allocator, url) catch return endNavigation(record.navigables, record.id);
-            return queueNavigationTask(record.integration, record.id, &runCommit);
-        };
-        // Never paused for a reader behind: a response committed whole is
-        // read only once all of it has arrived (as `start` collected it),
-        // and a document's parser takes every chunk as it comes.
-        if (record.fetch) |f| f.pause_body = false;
+        // A form's multipart body with file-backed Files: read first, a
+        // chunk per task, then the fetch starts with its bytes.
+        if (record.post_lazy) |data| return readPostBody(record, request, data);
+        startNetworkFetch(record, request);
         return;
     }
 
