@@ -73,7 +73,7 @@
 //! base.
 //!
 //! Verify is required for every changed tests/**/*_test.zig, and for every
-//! changed tools/*.zig or tests/wpt_runner/*.zig that declares a test.
+//! changed tools/**/*.zig or tests/wpt_runner/*.zig that declares a test.
 //!
 //! Policy is read at merge-base(T, main), never from the lane's tree: the
 //! hot-path list (tools/merge_gate_hot_paths.txt) a cost pair is required
@@ -100,15 +100,15 @@ pub const Exit = enum(u8) { pass = 0, refuse = 1, input = 2 };
 // ---------------------------------------------------------------------------
 // Paths: what a difference between two trees can be.
 
-/// A tool or a WPT-runner module, whose tests live in the file itself
-/// (tools/*.zig, tests/wpt_runner/*.zig): test-verify takes it by name
-/// (-Dverify-files=tools/merge_gate.zig).
+/// A tool's file or a WPT-runner module, whose tests live in the file
+/// itself (tools/**/*.zig, tests/wpt_runner/*.zig): test-verify takes it by
+/// name from the executable that holds it (-Dverify-files=tools/merge_gate.zig,
+/// tools/perf_bench/cost.zig; build.zig finishTestVerify, lane gatefix2).
 pub fn isTestHostPath(p: []const u8) bool {
     if (!mem.endsWith(u8, p, ".zig")) return false;
-    for ([_][]const u8{ "tools/", "tests/wpt_runner/" }) |dir| {
-        if (mem.startsWith(u8, p, dir)) return mem.indexOfScalar(u8, p[dir.len..], '/') == null;
-    }
-    return false;
+    if (mem.startsWith(u8, p, "tools/")) return true;
+    const runner = "tests/wpt_runner/";
+    return mem.startsWith(u8, p, runner) and mem.indexOfScalar(u8, p[runner.len..], '/') == null;
 }
 
 /// Whether a Zig file declares a test: a top-level `test "name" {`,
@@ -2094,7 +2094,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
     if (changed_tests.items.len > 0) {
         try report.note("verify needs: {s}", .{try mem.join(arena, ",", changed_tests.items)});
         for ([_]Os{ .macos, .linux }) |os| for ([_]NativeKind{ .verify_plain, .verify_tsan }) |k| try needs.append(arena, .{ .kind = k, .os = os });
-    } else try report.note("verify: the branch adds or changes no test file (tests/**/*_test.zig, or a tools/*.zig or tests/wpt_runner/*.zig with test blocks)", .{});
+    } else try report.note("verify: the branch adds or changes no test file (tests/**/*_test.zig, or a tools/**/*.zig or tests/wpt_runner/*.zig with test blocks)", .{});
     for (needs.items) |need| {
         var nearest: ?[]const u8 = null;
         var accepted = false;
