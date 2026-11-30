@@ -1168,3 +1168,65 @@ test "a page the back/forward cache keeps while its default /favicon.ico waits f
         }
     }.run);
 }
+
+test "a page the back/forward cache keeps with an XMLHttpRequest in flight has nothing of the request left once the cache evicts it" {
+    // Lane nav4's case (tests/html/nav4_inflight_fetch_bfcache_test.zig): the
+    // navigation's "abort a document" leaves an XMLHttpRequest in flight
+    // (XMLHttpRequest.zig prepareNavigationDocumentAbort), the page is kept,
+    // and the request ends as the page is stored, its network error waiting
+    // with the page (Safari's behaviour). The page then leaves the cache for
+    // good: "destroy a document" - its fetches aborted (step 2), its tasks
+    // removed (step 5) - and nothing of the request outlives the realm.
+    try onFreshThread(struct {
+        fn run() !void {
+            const routes = [_]Route{
+                .{ .path = "/host.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>host</p>" },
+                .{
+                    .path = "/xhr.html",
+                    .body = "<!doctype html><head><link rel=icon href='data:,'></head><script>" ++
+                        "var events = [];" ++
+                        "function go() { const x = new XMLHttpRequest(); x.open('GET', '/held.txt');" ++
+                        " for (const type of ['load', 'error', 'abort', 'loadend']) x.addEventListener(type, () => events.push(type));" ++
+                        " x.send(); }" ++
+                        "</script><p>xhr</p>",
+                },
+                .{ .path = "/b.html", .body = "<!doctype html><head><link rel=icon href='data:,'></head><p>b</p>" },
+                .{ .path = "/held.txt", .content_type = "text/plain", .body = "held", .hold = true },
+            };
+            const server = try Server.start(testing.allocator, &routes);
+            defer server.stop();
+            var url_buf: [128]u8 = undefined;
+
+            var leaked: usize = 0;
+            {
+                const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+                defer browser.deinit();
+                try browser.navigate(try server.url(&url_buf, "/host.html"), .window);
+                const page = browser.current_context orelse return error.NoPage;
+                try waitForJsTrue(browser, page, "document.readyState === 'complete'");
+
+                try page.runScript("window.open('/xhr.html', '_blank', 'noopener');");
+                const popup = try waitForPopupTrue(browser, "location.pathname === '/xhr.html' && document.readyState === 'complete'");
+                const realm_x = activeRealmOf(popup).?;
+                testing.allocator.free(try evaluateIn(realm_x, "go(); 'sent'"));
+                try waitForServerPath(browser, server, "/held.txt");
+                try testing.expectEqual(@as(usize, 1), realm_x.objects(.xhr_fetches).items.len);
+
+                // Left for /b.html with the request in flight: kept.
+                testing.allocator.free(try evaluateIn(realm_x, "location.href = '/b.html'; 'navigating'"));
+                _ = try waitForPopupTrue(browser, "location.pathname === '/b.html' && document.readyState === 'complete'");
+                const cache = browser.scope.existing(browser_mod.back_forward_cache.BackForwardCache) orelse return error.NoBackForwardCache;
+                try testing.expectEqual(@as(usize, 1), cache.count());
+
+                // Evicted: nothing of the request is left in its realm.
+                browser_mod.back_forward_cache.evictAllIn(browser.scope);
+                try pumpAfterDone(browser);
+                try testing.expectEqual(@as(usize, 0), cache.count());
+                try testing.expectEqual(@as(usize, 0), realm_x.objects(.xhr_fetches).items.len);
+
+                browser.scope.heap_leak_count_out = &leaked;
+            }
+            try testing.expectEqual(@as(usize, 0), leaked);
+        }
+    }.run);
+}
