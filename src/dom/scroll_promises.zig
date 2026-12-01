@@ -65,14 +65,17 @@ const SettlePayload = struct {
     pub const task_source: runtime.EventLoopTask.Source = .dom_manipulation;
     pub const queued_given_relevant_global = true;
 
-    capability: engine.PromiseCapability,
+    /// Null once let go (`unloadingCleanup`).
+    capability: ?engine.PromiseCapability,
 
     pub fn deinit(self: *SettlePayload) void {
-        engine.releasePromiseCapability(&self.capability);
+        if (self.capability) |*capability| engine.releasePromiseCapability(capability);
+        self.capability = null;
     }
 
     pub fn steps(self: *SettlePayload, held: []const node_holds.TaskHold) void {
         const this = held[0].get() orelse return;
+        const capability = if (self.capability) |*c| c else return;
         // A non-interrupted scroll result: a ScrollResult whose interrupted
         // member is false, converted to an ordinary object of the promise's
         // realm (WebIDL 3.2.18).
@@ -83,9 +86,26 @@ const SettlePayload = struct {
             return;
         };
         defer value.release();
-        engine.resolvePromise(&self.capability, value.borrow()) catch |err| {
+        engine.resolvePromise(capability, value.borrow()) catch |err| {
             log.warn("a scroll promise was not resolved: {}", .{err});
         };
     }
 };
 const SettleTask = node_holds.ElementTask(SettlePayload);
+
+/// HTML's unloading document cleanup step (dom.unloading_cleanup, installed
+/// by Window for documents): a scroll promise whose resolution task is still
+/// queued in `environment` never settles - Chrome's resolver resolves nothing
+/// once its execution context is gone (ResolvePromiseIfIdle) - so the task is
+/// removed and what it holds goes now: the element (or Window) it was queued
+/// given, and the promise. Left queued, a document unloaded right after
+/// test_driver.click's scrollIntoView kept both until its event loop next
+/// looked at the task (10 handle leaks in lane codegen1's item 2 A/B:
+/// fetch/metadata/generated/element-a.https.sub.html and nine others).
+pub fn unloadingCleanup(environment: runtime.Context) void {
+    SettleTask.cancelEachIn(environment, {}, leavePending);
+}
+
+fn leavePending(_: void, payload: *SettlePayload, _: []const node_holds.TaskHold) void {
+    payload.deinit();
+}

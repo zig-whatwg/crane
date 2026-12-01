@@ -392,6 +392,9 @@ pub fn installHooks() void {
     // "Destroy a document" and "unload a document" end the window's idle
     // callbacks and their timeouts (an unloading document cleanup step).
     @import("dom").unloading_cleanup.install(&endIdleCallbacks);
+    // A scroll promise still waiting for its resolution task when its
+    // document goes never settles (dom.scroll_promises, [ruling codegen1-5]).
+    @import("dom").unloading_cleanup.installDocumentOnly(&@import("dom").scroll_promises.unloadingCleanup);
     // Fetch "when a fetch group is terminated" step 2, "process deferred
     // fetches", as the window's document goes - and as the back/forward
     // cache stores it (dom.deferred_fetches).
