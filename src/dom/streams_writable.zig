@@ -82,6 +82,24 @@ pub const Stream = struct {
         self.write_requests.deinit(self.allocator);
         self.allocator.destroy(self);
     }
+
+    /// VTable.trace_held_nodes (runtime.lifetime.heldNodesOf): the pending
+    /// promises of the stream's requests - [[writeRequests]],
+    /// [[inFlightWriteRequest]], [[closeRequest]], [[inFlightCloseRequest]],
+    /// [[pendingAbortRequest]]'s - traced from the stream, never roots
+    /// (Blink: WritableStream::Trace visits each, PendingAbortRequest::Trace
+    /// its resolver_; lane leak2). A request settles in its slot and leaves
+    /// it after, so no settle finds its promise collected; one that leaves
+    /// unsettled (an abort request handed to its reaction) is made strong
+    /// first.
+    pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
+        const self = streamOf(instance) orelse return;
+        for (self.write_requests.items) |*request| request.traceCapability(tracer);
+        if (self.in_flight_write_request) |*request| request.traceCapability(tracer);
+        if (self.close_request) |*request| request.traceCapability(tracer);
+        if (self.in_flight_close_request) |*request| request.traceCapability(tracer);
+        if (self.pending_abort_request) |*request| request.promise.traceCapability(tracer);
+    }
 };
 
 /// stream.[[storedError]], OWNED (dispose it): undefined when none is kept -
@@ -125,22 +143,40 @@ pub const Writer = struct {
         if (self.ready_promise) |d| d.deinit();
         self.allocator.destroy(self);
     }
+
+    /// VTable.trace_held_nodes (runtime.lifetime.heldNodesOf): a pending
+    /// [[closedPromise]]'s and [[readyPromise]]'s capabilities, traced from
+    /// the writer (Blink: WritableStreamDefaultWriter::Trace visits
+    /// closed_resolver_ and ready_resolver_; lane leak2).
+    pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
+        const self = writerOf(instance) orelse return;
+        if (self.closed_promise) |*closed| closed.traceCapability(tracer);
+        if (self.ready_promise) |*ready| ready.traceCapability(tracer);
+    }
 };
 
-/// writer.[[closedPromise]] becomes `promise`, traced from the writer; the
-/// promise it replaces, if any, is let go first.
+/// writer.[[closedPromise]] becomes `promise`, traced from the writer - its
+/// capability too while it is pending; the promise it replaces, if any,
+/// leaves the slot before it is let go, since the writer's trace reads the
+/// slot and tracing the new one can collect.
 fn setClosedPromise(writer: *Writer, promise: Deferred) void {
-    if (writer.closed_promise) |old| old.deinit();
+    const old = writer.closed_promise;
+    writer.closed_promise = null;
+    if (old) |o| o.deinit();
     var traced = promise;
     traced.traceFrom(writer.instance, js.slot.closed_promise);
+    traced.keepCapabilityTraced(writer.instance);
     writer.closed_promise = traced;
 }
 
 /// writer.[[readyPromise]] becomes `promise`, as `setClosedPromise`.
 fn setReadyPromise(writer: *Writer, promise: Deferred) void {
-    if (writer.ready_promise) |old| old.deinit();
+    const old = writer.ready_promise;
+    writer.ready_promise = null;
+    if (old) |o| o.deinit();
     var traced = promise;
     traced.traceFrom(writer.instance, js.slot.ready_promise);
+    traced.keepCapabilityTraced(writer.instance);
     writer.ready_promise = traced;
 }
 
@@ -673,6 +709,7 @@ pub fn abort(realm: Realm, stream_instance: *runtime.Instance, reason_in: Value)
     // the stream (an undefined one is no value to keep).
     if (!was_already_erroring) try js.keepTracedChecked(stream_instance, js.slot.pending_abort_reason, reason_in);
     const result = promise.takePromise();
+    promise.keepCapabilityTraced(stream_instance);
     stream.pending_abort_request = .{ .promise = promise, .has_reason = !was_already_erroring, .was_already_erroring = was_already_erroring };
     // Step 11: If wasAlreadyErroring is false, perform ! WritableStreamStartErroring(stream, reason).
     if (!was_already_erroring) startErroring(realm, stream_instance, reason_in);
@@ -705,7 +742,9 @@ pub fn close(realm: Realm, stream_instance: *runtime.Instance) js.Error!Value {
     // Step 5: Let promise be a new promise - handed out at step 10.
     var promise = try Deferred.init(realm);
     const result = promise.takePromise();
-    // Step 6: Set stream.[[closeRequest]] to promise.
+    // Step 6: Set stream.[[closeRequest]] to promise - its pending
+    // capability traced from the stream (lane leak2).
+    promise.keepCapabilityTraced(stream_instance);
     stream.close_request = promise;
     // Steps 7-8: a close releases backpressure on the writer.
     if (stream.writer) |writer_instance| {
@@ -731,8 +770,10 @@ fn addWriteRequest(realm: Realm, stream: *Stream) js.Error!Value {
     errdefer promise.deinit();
     const result = promise.takePromise();
     errdefer js.dispose(result);
-    // Step 4: Append promise to stream.[[writeRequests]].
+    // Step 4: Append promise to stream.[[writeRequests]] - its pending
+    // capability traced from the stream from here on (lane leak2).
     try stream.write_requests.append(stream.allocator, promise);
+    stream.write_requests.items[stream.write_requests.items.len - 1].keepCapabilityTraced(stream.instance);
     // Step 5: Return promise.
     return result;
 }
@@ -781,20 +822,27 @@ fn finishErroring(realm: Realm, stream_instance: *runtime.Instance) void {
     // Step 5: Let storedError be stream.[[storedError]].
     const stored_error = storedError(stream);
     defer js.dispose(stored_error);
-    // Step 6: Reject every write request with storedError.
-    for (stream.write_requests.items) |request| {
-        request.reject(realm, stored_error);
-        request.deinit();
-    }
+    // Step 6: Reject every write request with storedError - each in the
+    // list, which the stream's trace reads, and each ended only once the list
+    // is empty (lane leak2).
+    for (stream.write_requests.items) |request| request.reject(realm, stored_error);
     // Step 7: Set stream.[[writeRequests]] to an empty list.
-    stream.write_requests.clearRetainingCapacity();
+    var rejected = stream.write_requests;
+    stream.write_requests = .empty;
+    for (rejected.items) |request| request.deinit();
+    rejected.clearRetainingCapacity();
+    stream.write_requests = rejected;
     // Step 8: If there is no pending abort request, reject the close and
     // closed promises and return.
     const abort_request = stream.pending_abort_request orelse {
         rejectCloseAndClosedPromiseIfNeeded(realm, stream);
         return;
     };
-    // Steps 9-10: take the abort request.
+    // Steps 9-10: take the abort request - its promise held strongly first:
+    // out of the stream nothing traces it, and it waits for the abort
+    // algorithm's promise (lane leak2).
+    var abort_promise = abort_request.promise;
+    abort_promise.holdCapabilityStrongly();
     stream.pending_abort_request = null;
     // Step 11: an abort of a stream that was already erroring rejects with
     // the stored error.
@@ -873,9 +921,10 @@ const AbortReaction = struct {
 fn finishInFlightClose(realm: Realm, stream_instance: *runtime.Instance) void {
     const stream = streamSlots(stream_instance);
     // Steps 1-3: resolve and clear the in-flight close request.
+    // (Settled in its slot, which the stream's trace reads, then cleared.)
     const request = stream.in_flight_close_request.?;
-    stream.in_flight_close_request = null;
     request.resolveUndefined(realm);
+    stream.in_flight_close_request = null;
     request.deinit();
     // Step 4-5: Assert: writable or erroring.
     // Step 6: An erroring stream that closes anyway drops its error and
@@ -883,8 +932,8 @@ fn finishInFlightClose(realm: Realm, stream_instance: *runtime.Instance) void {
     if (stream.state == .erroring) {
         clearStoredError(stream);
         if (stream.pending_abort_request) |abort_request| {
-            stream.pending_abort_request = null;
             abort_request.promise.resolveUndefined(realm);
+            stream.pending_abort_request = null;
             abort_request.promise.deinit();
             forgetPendingAbortReason(stream, abort_request);
         }
@@ -901,14 +950,16 @@ fn finishInFlightClose(realm: Realm, stream_instance: *runtime.Instance) void {
 fn finishInFlightCloseWithError(realm: Realm, stream_instance: *runtime.Instance, err: Value) void {
     const stream = streamSlots(stream_instance);
     // Steps 1-3: reject and clear the in-flight close request.
+    // (Each settled in its slot, which the stream's trace reads, then
+    // cleared.)
     const request = stream.in_flight_close_request.?;
-    stream.in_flight_close_request = null;
     request.reject(realm, err);
+    stream.in_flight_close_request = null;
     request.deinit();
     // Step 5: reject a pending abort with the same error.
     if (stream.pending_abort_request) |abort_request| {
-        stream.pending_abort_request = null;
         abort_request.promise.reject(realm, err);
+        stream.pending_abort_request = null;
         abort_request.promise.deinit();
         forgetPendingAbortReason(stream, abort_request);
     }
@@ -919,9 +970,10 @@ fn finishInFlightCloseWithError(realm: Realm, stream_instance: *runtime.Instance
 /// WritableStreamFinishInFlightWrite(stream)
 fn finishInFlightWrite(realm: Realm, stream: *Stream) void {
     // Steps 1-3: resolve and clear the in-flight write request.
+    // (Settled in its slot, which the stream's trace reads, then cleared.)
     const request = stream.in_flight_write_request.?;
-    stream.in_flight_write_request = null;
     request.resolveUndefined(realm);
+    stream.in_flight_write_request = null;
     request.deinit();
 }
 
@@ -929,9 +981,10 @@ fn finishInFlightWrite(realm: Realm, stream: *Stream) void {
 fn finishInFlightWriteWithError(realm: Realm, stream_instance: *runtime.Instance, err: Value) void {
     const stream = streamSlots(stream_instance);
     // Steps 1-3: reject and clear the in-flight write request.
+    // (Settled in its slot, which the stream's trace reads, then cleared.)
     const request = stream.in_flight_write_request.?;
-    stream.in_flight_write_request = null;
     request.reject(realm, err);
+    stream.in_flight_write_request = null;
     request.deinit();
     // Step 5: Perform ! WritableStreamDealWithRejection(stream, error).
     dealWithRejection(realm, stream_instance, err);
@@ -961,8 +1014,8 @@ fn rejectCloseAndClosedPromiseIfNeeded(realm: Realm, stream: *Stream) void {
     defer js.dispose(stored_error);
     // Step 2: reject and clear a queued close request.
     if (stream.close_request) |request| {
-        stream.close_request = null;
         request.reject(realm, stored_error);
+        stream.close_request = null;
         request.deinit();
     }
     // Steps 3-4: reject the writer's closed promise, marked handled.

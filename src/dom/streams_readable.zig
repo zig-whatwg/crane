@@ -73,6 +73,23 @@ pub fn storedError(stream: *const Stream) Value {
     return .{ .value = .undefined, .realm = stream.instance.ctx };
 }
 
+/// A read request's hooks for the promise it settles, if it has one (a
+/// read() promise; an async iterator's next()): kept traced from the reader
+/// while the request is in its [[readRequests]] - Blink's
+/// DefaultReaderReadRequest is a Member of read_requests_ and traces its
+/// resolver_ (readable_stream_default_reader.cc) - and made strong again the
+/// moment it leaves the list unsettled (js.Deferred.holdCapabilityStrongly;
+/// lane leak2, ruling leak2-2). Null for a request that settles no promise
+/// (a pipe's, a tee's).
+pub const RequestPromiseHooks = struct {
+    /// Appended to `reader`'s list: its capability is kept traced by it.
+    keep: *const fn (ctx: *anyopaque, reader: *runtime.Instance) void,
+    /// The reader's traceHeldNodes, in the collection's atomic pause.
+    trace: *const fn (ctx: *anyopaque, tracer: *engine.Tracer) void,
+    /// Out of the list, before any of its steps runs.
+    hold_strongly: *const fn (ctx: *anyopaque) void,
+};
+
 /// § 4.4.2 read request: exactly one of the steps runs, once, and it owns
 /// `ctx` from then on. `drop` releases `ctx` when none will (teardown).
 pub const ReadRequest = struct {
@@ -84,7 +101,12 @@ pub const ReadRequest = struct {
         close: *const fn (ctx: *anyopaque, realm: Realm) void,
         err: *const fn (ctx: *anyopaque, realm: Realm, e: Value) void,
         drop: *const fn (ctx: *anyopaque) void,
+        promise: ?*const RequestPromiseHooks = null,
     };
+
+    fn holdStrongly(self: ReadRequest) void {
+        if (self.vtable.promise) |hooks| hooks.hold_strongly(self.ctx);
+    }
 };
 
 /// § 4.5.2 read-into request. `close` receives a view or undefined.
@@ -97,8 +119,21 @@ pub const ReadIntoRequest = struct {
         close: *const fn (ctx: *anyopaque, realm: Realm, chunk: ?Value) void,
         err: *const fn (ctx: *anyopaque, realm: Realm, e: Value) void,
         drop: *const fn (ctx: *anyopaque) void,
+        promise: ?*const RequestPromiseHooks = null,
     };
+
+    fn holdStrongly(self: ReadIntoRequest) void {
+        if (self.vtable.promise) |hooks| hooks.hold_strongly(self.ctx);
+    }
 };
+
+/// Every request of `requests` - just taken out of a reader's list -
+/// holds its promise strongly before any of their steps runs: one request's
+/// steps run script (resolving with a result object reads `then`), which can
+/// collect, and the others are traced by nothing any more.
+fn holdRequestsStrongly(comptime Request: type, requests: []const Request) void {
+    for (requests) |r| r.holdStrongly();
+}
 
 pub const ReaderKind = enum { default, byob };
 
@@ -120,6 +155,19 @@ pub const Reader = struct {
         self.read_into_requests.deinit(self.allocator);
         if (self.closed_promise) |d| d.deinit();
         self.allocator.destroy(self);
+    }
+
+    /// VTable.trace_held_nodes (runtime.lifetime.heldNodesOf): the pending
+    /// promises the reader keeps - [[closedPromise]] and its read requests'
+    /// - traced, never roots (Blink: ReadableStreamGenericReader::Trace
+    /// visits closed_resolver_, ReadableStreamDefaultReader::Trace and
+    /// ReadableStreamBYOBReader::Trace their read requests, each tracing its
+    /// resolver; lane leak2).
+    pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
+        const self = readerOf(instance) orelse return;
+        if (self.closed_promise) |*closed| closed.traceCapability(tracer);
+        for (self.read_requests.items) |r| if (r.vtable.promise) |hooks| hooks.trace(r.ctx, tracer);
+        for (self.read_into_requests.items) |r| if (r.vtable.promise) |hooks| hooks.trace(r.ctx, tracer);
     }
 };
 
@@ -144,6 +192,12 @@ pub const Source = struct {
         /// Fails when the controller could not keep what the source's
         /// algorithms run on (lane traceerr1): the setup fails.
         attach: ?*const fn (ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void = null,
+        /// The controller's traceHeldNodes, while it has the algorithms:
+        /// what they close over that the engine keeps traced from the
+        /// controller (ReadableStream.from's iterator record,
+        /// engine.keepIteratorRecordTraced). In the collection's atomic
+        /// pause. Null for algorithms that keep nothing so.
+        trace: ?*const fn (ctx: ?*anyopaque, tracer: *engine.Tracer) void = null,
     };
 };
 
@@ -195,6 +249,7 @@ pub const DefaultController = struct {
     pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
         const self = defaultControllerOf(instance) orelse return;
         for (self.queue.items) |item| item.value.trace(tracer);
+        if (self.source) |source| if (source.vtable.trace) |trace| trace(source.ctx, tracer);
     }
 };
 
@@ -778,6 +833,7 @@ pub fn cancel(realm: Realm, stream_instance: *runtime.Instance, reason: Value) j
             var requests = reader.read_into_requests;
             reader.read_into_requests = .empty;
             defer requests.deinit(reader.allocator);
+            holdRequestsStrongly(ReadIntoRequest, requests.items);
             for (requests.items) |r| r.vtable.close(r.ctx, realm, null);
         }
     }
@@ -848,6 +904,7 @@ pub fn close(realm: Realm, stream_instance: *runtime.Instance) void {
         var requests = reader.read_requests;
         reader.read_requests = .empty;
         defer requests.deinit(reader.allocator);
+        holdRequestsStrongly(ReadRequest, requests.items);
         for (requests.items) |r| r.vtable.close(r.ctx, realm);
     }
 }
@@ -883,13 +940,17 @@ pub fn errorStream(realm: Realm, stream_instance: *runtime.Instance, e: Value) v
 /// ReadableStreamAddReadIntoRequest(stream, readRequest)
 fn addReadIntoRequest(stream: *Stream, request: ReadIntoRequest) void {
     const reader = readerSlots(stream.reader.?);
-    reader.read_into_requests.append(reader.allocator, request) catch request.vtable.drop(request.ctx);
+    reader.read_into_requests.append(reader.allocator, request) catch return request.vtable.drop(request.ctx);
+    // In the list: its promise is the reader's to trace.
+    if (request.vtable.promise) |hooks| hooks.keep(request.ctx, stream.reader.?);
 }
 
 /// ReadableStreamAddReadRequest(stream, readRequest)
 fn addReadRequest(stream: *Stream, request: ReadRequest) void {
     const reader = readerSlots(stream.reader.?);
-    reader.read_requests.append(reader.allocator, request) catch request.vtable.drop(request.ctx);
+    reader.read_requests.append(reader.allocator, request) catch return request.vtable.drop(request.ctx);
+    // In the list: its promise is the reader's to trace.
+    if (request.vtable.promise) |hooks| hooks.keep(request.ctx, stream.reader.?);
 }
 
 /// ReadableStreamFulfillReadIntoRequest(stream, chunk, done)
@@ -898,6 +959,7 @@ fn fulfillReadIntoRequest(realm: Realm, stream: *Stream, chunk: Value, done: boo
     // Steps 4-5: take the first request.
     if (reader.read_into_requests.items.len == 0) return;
     const request = reader.read_into_requests.orderedRemove(0);
+    request.holdStrongly();
     // Steps 6-7
     if (done) request.vtable.close(request.ctx, realm, chunk) else request.vtable.chunk(request.ctx, realm, chunk);
 }
@@ -907,6 +969,7 @@ fn fulfillReadRequest(realm: Realm, stream: *Stream, chunk: Value, done: bool) v
     const reader = readerSlots(stream.reader.?);
     if (reader.read_requests.items.len == 0) return;
     const request = reader.read_requests.orderedRemove(0);
+    request.holdStrongly();
     if (done) request.vtable.close(request.ctx, realm) else request.vtable.chunk(request.ctx, realm, chunk);
 }
 
@@ -967,8 +1030,9 @@ fn readerGenericInitialize(realm: Realm, reader_instance: *runtime.Instance, str
         },
     };
     // Kept traced from the reader (js.slot.closed_promise), which its stream's
-    // edge wrapped above.
+    // edge wrapped above - pending, its capability too (lane leak2).
     closed.traceFrom(reader_instance, js.slot.closed_promise);
+    closed.keepCapabilityTraced(reader_instance);
     reader.closed_promise = closed;
 }
 
@@ -988,7 +1052,11 @@ fn readerGenericRelease(realm: Realm, reader_instance: *runtime.Instance) void {
             // Step 5: otherwise a new promise rejected with a TypeError, in
             // the old one's slot.
             var fresh = fresh_promise;
-            if (reader.closed_promise) |old| old.deinit();
+            // Out of the slot before it ends: the reader's trace reads the
+            // slot, and traceFrom below can collect.
+            const old = reader.closed_promise;
+            reader.closed_promise = null;
+            if (old) |o| o.deinit();
             fresh.traceFrom(reader_instance, js.slot.closed_promise);
             reader.closed_promise = fresh;
         } else |_| {}
@@ -1008,6 +1076,7 @@ fn byobReaderErrorReadIntoRequests(realm: Realm, reader: *Reader, e: Value) void
     var requests = reader.read_into_requests;
     reader.read_into_requests = .empty;
     defer requests.deinit(reader.allocator);
+    holdRequestsStrongly(ReadIntoRequest, requests.items);
     for (requests.items) |r| r.vtable.err(r.ctx, realm, e);
 }
 
@@ -1044,6 +1113,7 @@ fn defaultReaderErrorReadRequests(realm: Realm, reader: *Reader, e: Value) void 
     var requests = reader.read_requests;
     reader.read_requests = .empty;
     defer requests.deinit(reader.allocator);
+    holdRequestsStrongly(ReadRequest, requests.items);
     for (requests.items) |r| r.vtable.err(r.ctx, realm, e);
 }
 
@@ -1896,6 +1966,7 @@ fn byteProcessReadRequestsUsingQueue(realm: Realm, c: *ByteController) void {
     while (reader.read_requests.items.len > 0) {
         if (c.queue_total_size == 0) return;
         const request = reader.read_requests.orderedRemove(0);
+        request.holdStrongly();
         byteFillReadRequestFromQueue(realm, c, request);
     }
 }
@@ -2229,8 +2300,24 @@ pub const PromiseReadRequest = struct {
         self.finish();
     }
 
-    const read_vtable = ReadRequest.VTable{ .chunk = chunk, .close = closeDefault, .err = err, .drop = drop };
-    const read_into_vtable = ReadIntoRequest.VTable{ .chunk = chunk, .close = closeByob, .err = err, .drop = drop };
+    fn keepTraced(ctx: *anyopaque, reader: *runtime.Instance) void {
+        const self: *PromiseReadRequest = @ptrCast(@alignCast(ctx));
+        self.deferred.keepCapabilityTraced(reader);
+    }
+
+    fn trace(ctx: *anyopaque, tracer: *engine.Tracer) void {
+        const self: *PromiseReadRequest = @ptrCast(@alignCast(ctx));
+        self.deferred.traceCapability(tracer);
+    }
+
+    fn holdStrongly(ctx: *anyopaque) void {
+        const self: *PromiseReadRequest = @ptrCast(@alignCast(ctx));
+        self.deferred.holdCapabilityStrongly();
+    }
+
+    const promise_hooks = RequestPromiseHooks{ .keep = keepTraced, .trace = trace, .hold_strongly = holdStrongly };
+    const read_vtable = ReadRequest.VTable{ .chunk = chunk, .close = closeDefault, .err = err, .drop = drop, .promise = &promise_hooks };
+    const read_into_vtable = ReadIntoRequest.VTable{ .chunk = chunk, .close = closeByob, .err = err, .drop = drop, .promise = &promise_hooks };
 
     pub fn asReadRequest(self: *PromiseReadRequest) ReadRequest {
         return .{ .ctx = self, .vtable = &read_vtable };
@@ -3827,6 +3914,25 @@ const IterStep = struct {
         const self: *IterStep = @ptrCast(@alignCast(ctx));
         self.finish();
     }
+
+    /// Its promise is next()'s result: the reader traces it while the
+    /// request waits in [[readRequests]] (RequestPromiseHooks).
+    fn keepTraced(ctx: *anyopaque, reader: *runtime.Instance) void {
+        const self: *IterStep = @ptrCast(@alignCast(ctx));
+        self.deferred.keepCapabilityTraced(reader);
+    }
+
+    fn trace(ctx: *anyopaque, tracer: *engine.Tracer) void {
+        const self: *IterStep = @ptrCast(@alignCast(ctx));
+        self.deferred.traceCapability(tracer);
+    }
+
+    fn holdStrongly(ctx: *anyopaque) void {
+        const self: *IterStep = @ptrCast(@alignCast(ctx));
+        self.deferred.holdCapabilityStrongly();
+    }
+
+    const promise_hooks = RequestPromiseHooks{ .keep = keepTraced, .trace = trace, .hold_strongly = holdStrongly };
 };
 
 const iter_read_vtable = ReadRequest.VTable{
@@ -3834,6 +3940,7 @@ const iter_read_vtable = ReadRequest.VTable{
     .close = IterStep.readClose,
     .err = IterStep.readError,
     .drop = IterStep.readDrop,
+    .promise = &IterStep.promise_hooks,
 };
 
 // ============================================================================

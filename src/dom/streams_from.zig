@@ -205,7 +205,30 @@ const FromSource = struct {
         self.release();
     }
 
-    const vtable = srd.Source.VTable{ .start = start, .pull = pull, .cancel = cancelSource, .deinit = deinitSource };
+    /// The controller takes the algorithms over: from here it keeps
+    /// iteratorRecord - [[Iterator]] and [[NextMethod]], which the
+    /// algorithms close over - traced (engine.keepIteratorRecordTraced),
+    /// never by the engine's strong handles: an iterator whose next() reaches
+    /// back to its stream (a closure over it) kept the stream, and its realm
+    /// once detached, for good (lane leak2, ruling leak2-2; Gecko traces
+    /// ReadableStreamFromAlgorithms' mIteratorRecord). Out of memory the
+    /// record stays strong, as before. Each call into the iterator reads the
+    /// record into locals at its start, and ClearAlgorithms - which ends the
+    /// controller's trace - runs only after cancelAlgorithm returns
+    /// ([[CancelSteps]] step 3), so no call reads a record a collection
+    /// emptied.
+    fn attach(ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void {
+        const self: *FromSource = @ptrCast(@alignCast(ctx.?));
+        engine.keepIteratorRecordTraced(controller, self.record) catch {};
+    }
+
+    /// The controller's trace of the record (Source.VTable.trace).
+    fn trace(ctx: ?*anyopaque, tracer: *engine.Tracer) void {
+        const self: *FromSource = @ptrCast(@alignCast(ctx.?));
+        engine.traceIteratorRecord(tracer, self.record);
+    }
+
+    const vtable = srd.Source.VTable{ .start = start, .pull = pull, .cancel = cancelSource, .deinit = deinitSource, .attach = attach, .trace = trace };
 };
 
 /// IteratorComplete(iterResult) and IteratorValue(iterResult), as steps for

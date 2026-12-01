@@ -32,6 +32,9 @@ const Deferred = js.Deferred;
 /// pulls through.
 pub const Stream = struct {
     allocator: std.mem.Allocator,
+    /// The TransformStream these are the slots of: the owner of
+    /// [[backpressureChangePromise]]'s capability.
+    instance: *runtime.Instance,
     /// [[backpressure]]; null is the spec's initial undefined.
     backpressure: ?bool = null,
     /// [[backpressureChangePromise]]: handed over (Deferred.takePromise) as
@@ -64,6 +67,15 @@ pub const Stream = struct {
     pub fn deinit(self: *Stream) void {
         if (self.backpressure_change_promise) |d| d.deinit();
         self.allocator.destroy(self);
+    }
+
+    /// VTable.trace_held_nodes (runtime.lifetime.heldNodesOf): a pending
+    /// [[backpressureChangePromise]]'s capability, traced from the stream -
+    /// Blink: TransformStream::Trace visits backpressure_change_promise_
+    /// (lane leak2).
+    pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
+        const self = streamOf(instance) orelse return;
+        if (self.backpressure_change_promise) |*change| change.traceCapability(tracer);
     }
 };
 
@@ -106,6 +118,14 @@ pub const Controller = struct {
         clearAlgorithms(self);
         if (self.finish_promise) |d| d.deinit();
         self.allocator.destroy(self);
+    }
+
+    /// VTable.trace_held_nodes (runtime.lifetime.heldNodesOf): a pending
+    /// [[finishPromise]]'s capability, traced from the controller (lane
+    /// leak2).
+    pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
+        const self = controllerOf(instance) orelse return;
+        if (self.finish_promise) |*finish| finish.traceCapability(tracer);
     }
 };
 
@@ -352,7 +372,7 @@ pub fn newStream(ctx: runtime.Context) !*runtime.Instance {
     const instance = try interfaces.TransformStream.init(ctx.allocator, ctx);
     errdefer runtime.Instance.deinit(instance);
     const slots = try ctx.allocator.create(Stream);
-    slots.* = .{ .allocator = ctx.allocator };
+    slots.* = .{ .allocator = ctx.allocator, .instance = instance };
     instance.getState(interfaces.TransformStream.State).own._internal = slots;
     return instance;
 }
@@ -419,15 +439,22 @@ fn errorWritableAndUnblockWrite(realm: Realm, stream_instance: *runtime.Instance
 
 /// TransformStreamSetBackpressure(stream, backpressure)
 fn setBackpressure(realm: Realm, stream: *Stream, backpressure: bool) void {
-    // Step 2: resolve the current change promise.
+    // Step 2: resolve the current change promise - in its slot, which the
+    // stream's trace reads: it leaves the slot before it ends, and before the
+    // new one, whose making can collect, is made.
     if (stream.backpressure_change_promise) |d| {
         d.resolveUndefined(realm);
+        stream.backpressure_change_promise = null;
         d.deinit();
     }
     // Step 3: Set stream.[[backpressureChangePromise]] to a new promise -
-    // handed over: its capability holds it while pending.
+    // handed over: while it is pending its capability holds it, traced from
+    // the stream (lane leak2).
     stream.backpressure_change_promise = Deferred.init(realm) catch null;
-    if (stream.backpressure_change_promise) |*d| d.handOver();
+    if (stream.backpressure_change_promise) |*d| {
+        d.handOver();
+        d.keepCapabilityTraced(stream.instance);
+    }
     // Step 4
     stream.backpressure = backpressure;
 }
@@ -729,6 +756,7 @@ fn finishWith(realm: Realm, stream_instance: *runtime.Instance, kind: FinishKind
     // the controller (step 2 reads it again, settled or not).
     c.finish_promise = try Deferred.init(realm);
     c.finish_promise.?.traceFrom(c.instance, js.slot.finish_promise);
+    c.finish_promise.?.keepCapabilityTraced(c.instance);
     // Step 5: Let the algorithm's promise be the result of cancel or flush.
     const p = blk: {
         const t = c.transformer orelse break :blk try realm.promiseResolvedWithUndefined();

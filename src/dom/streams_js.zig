@@ -899,9 +899,10 @@ pub const Deferred = struct {
     /// Owned: the Deferred's own hold on the promise, which outlives the
     /// capability (`deinitResolverOnly` keeps it for the caller).
     promise: Value,
-    /// Whether resolve or reject has run - and so released the capability.
-    /// Allocated with `allocator`.
-    settled: *bool,
+    /// Whether resolve or reject has run, and whether the capability has
+    /// been released (at the end of that settle). Allocated with
+    /// `allocator`; shared by every copy.
+    settled: *Cell,
     allocator: std.mem.Allocator,
     /// The streams object that keeps the promise, and where (`traceFrom`):
     /// `promise` holds no handle then - only its realm - and every read of
@@ -913,14 +914,29 @@ pub const Deferred = struct {
         slot: engine.TracedSlot,
     };
 
+    /// The state every copy of a Deferred reads. Two bytes, in the
+    /// allocator's smallest class, as the one-byte flag it replaces.
+    pub const Cell = struct {
+        /// resolve or reject has run (or is running: set first, as the
+        /// resolving functions set alreadyResolved).
+        settled: bool = false,
+        /// The capability has been released - by the settle's end, or by
+        /// deinit. A capability kept traced (`keepCapabilityTraced`) is
+        /// traced until then, the settle's own run included: resolving can
+        /// allocate (reaction jobs, a thenable's `then`), and a collection
+        /// there must not empty the hold before the settle has read it back
+        /// for its object's slot (lane leak2).
+        released: bool = false,
+    };
+
     pub fn init(realm: Realm) Error!Deferred {
         var capability = engine.createPromise(realm.ctx) catch |err| return fromEngineError(err);
         errdefer engine.releasePromiseCapability(&capability);
         const promise = engine.retainValue(realm.ctx, capability.promiseValue().?) catch |err| return fromEngineError(err);
         errdefer promise.release();
         const allocator = realm.ctx.allocator;
-        const settled = try allocator.create(bool);
-        settled.* = false;
+        const settled = try allocator.create(Cell);
+        settled.* = .{};
         return .{
             .capability = capability,
             .promise = adopt(realm.ctx, promise),
@@ -967,15 +983,15 @@ pub const Deferred = struct {
     /// thenable, nor a second release of the capability. An engine failure
     /// (a terminating agent) leaves the promise pending and settleable.
     fn settle(self: Deferred, how: enum { resolve, reject }, value: Value) void {
-        if (self.settled.*) return;
-        self.settled.* = true;
+        if (self.settled.settled) return;
+        self.settled.settled = true;
         var capability = self.capability;
         const done = switch (how) {
             .resolve => engine.resolvePromise(&capability, value.value),
             .reject => engine.rejectPromise(&capability, value.value),
         };
         done catch {
-            self.settled.* = false;
+            self.settled.settled = false;
             return;
         };
         // A traced promise goes into its object's slot now, while the
@@ -987,11 +1003,12 @@ pub const Deferred = struct {
             if (capability.promiseValue()) |promise| keepTracedOrForget(t.owner, t.slot, .{ .value = promise, .realm = self.promise.realm }) else forgetTraced(t.owner, t.slot);
         }
         engine.releasePromiseCapability(&capability);
+        self.settled.released = true;
     }
 
     /// [[PromiseState]] is "pending".
     pub fn isPending(self: Deferred) bool {
-        return !self.settled.*;
+        return !self.settled.settled;
     }
 
     /// From now on `owner` keeps the promise, and the Deferred lets go of its
@@ -1015,7 +1032,7 @@ pub const Deferred = struct {
     /// from its capability costs nothing extra.
     pub fn traceFrom(self: *Deferred, owner: *runtime.Instance, at: engine.TracedSlot) void {
         if (self.traced != null) return;
-        if (self.settled.*) keepTracedOrForget(owner, at, self.promise);
+        if (self.settled.settled) keepTracedOrForget(owner, at, self.promise);
         dispose(self.promise);
         self.promise = .{ .value = .undefined, .realm = self.promise.realm };
         self.traced = .{ .owner = owner, .slot = at };
@@ -1069,9 +1086,48 @@ pub const Deferred = struct {
     /// TransformStream's [[backpressureChangePromise]] (resolved and
     /// replaced in one step, TransformStreamSetBackpressure).
     pub fn pendingPromise(self: Deferred) ?Value {
-        if (self.settled.*) return null;
+        if (self.settled.settled) return null;
         const promise = self.capability.promiseValue() orelse return null;
         return clone(.{ .value = promise, .realm = self.promise.realm }) catch null;
+    }
+
+    /// From now on `owner` keeps the pending promise's capability as its
+    /// member, traced from it (engine.keepPromiseCapabilityTraced), and no
+    /// longer as a root: `owner`'s InternalState traces it in its
+    /// `traceHeldNodes` (`traceCapability`) for as long as it keeps this
+    /// Deferred, settles it there, or makes it strong
+    /// (`holdCapabilityStrongly`) before it lets it go unsettled - a read
+    /// request taken out of [[readRequests]], an abort request handed to its
+    /// reaction. Blink: ScriptPromiseResolverBase::Trace visits resolver_,
+    /// and the resolver is a Member of the reader, the writer, the stream
+    /// (lane leak2, ruling leak2-2). Out of memory, or an engine without it,
+    /// the capability stays strong - a root while its realm is attached, as
+    /// before. Every copy of the Deferred shares the capability's state.
+    pub fn keepCapabilityTraced(self: *Deferred, owner: *runtime.Instance) void {
+        if (self.settled.settled) return;
+        engine.keepPromiseCapabilityTraced(owner, &self.capability) catch {};
+    }
+
+    /// The owner's `traceHeldNodes` step for this Deferred, in the
+    /// collection's atomic pause: a pending capability kept traced is
+    /// marked - until the capability is released (`Cell.released`), so
+    /// through the settle that ends it too.
+    pub fn traceCapability(self: *const Deferred, tracer: *engine.Tracer) void {
+        if (self.settled.released) return;
+        engine.tracePromiseCapability(tracer, &self.capability);
+    }
+
+    /// The Deferred leaves its owner's traced set before it settles: its
+    /// capability holds its promise strongly again
+    /// (engine.keepPromiseCapabilityStrong), before anything that could
+    /// collect runs - a traced hold no trace reached is emptied by the next
+    /// full collection, even while script holds the promise, and its settle
+    /// would then do nothing. Out of memory, it stays traced: if a
+    /// collection then comes before its settle, the promise never settles -
+    /// an OUT-OF-MEMORY-ONLY outcome (ruling traceerr1-2's policy).
+    pub fn holdCapabilityStrongly(self: *Deferred) void {
+        if (self.settled.settled) return;
+        engine.keepPromiseCapabilityStrong(&self.capability) catch {};
     }
 
     /// The promise, OWNED (dispose it): a second hold for an untraced
@@ -1082,7 +1138,7 @@ pub const Deferred = struct {
     /// settled).
     pub fn promiseOf(self: Deferred) ?Value {
         if (self.traced) |t| {
-            if (!self.settled.*) return self.pendingPromise();
+            if (!self.settled.settled) return self.pendingPromise();
             return readTraced(.{ .ctx = self.promise.realm }, t.owner, t.slot);
         }
         if (self.handedOver()) return self.pendingPromise();
@@ -1093,7 +1149,7 @@ pub const Deferred = struct {
     /// settled is out of reach: whoever it was handed to marks it.
     pub fn markHandled(self: Deferred) void {
         if (self.traced != null or self.handedOver()) {
-            if (!self.settled.*) {
+            if (!self.settled.settled) {
                 const promise = self.capability.promiseValue() orelse return;
                 return engine.markPromiseAsHandled(self.promise.realm, promise);
             }
@@ -1126,9 +1182,10 @@ pub const Deferred = struct {
     /// Release the capability, if the promise is still pending, and the
     /// cell, keeping `promise` for the caller.
     pub fn deinitResolverOnly(self: Deferred) void {
-        if (!self.settled.*) {
+        if (!self.settled.settled) {
             var capability = self.capability;
             engine.releasePromiseCapability(&capability);
+            self.settled.released = true;
         }
         self.allocator.destroy(self.settled);
     }
