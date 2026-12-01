@@ -971,9 +971,12 @@ fn cleanUserAgentMatches(arena: Allocator, maybe_arr: ?std.json.Value) Allocator
         }
 
         // getMatchingSelectors (CssFormatter.ts): of a list of more than
-        // one selector, the texts of those matchingSelectors names.
+        // one selector, the texts of those matchingSelectors names. A
+        // user-agent rule has none: cleanUserAgentPayload (devtools-frontend
+        // CSSMatchedStyles.ts) keeps only its matching selectors, so its list
+        // is one.
         var matching: std.ArrayList([]const u8) = .empty;
-        if (rule_obj.get("selectorList")) |sl| if (sl == .object) if (sl.object.get("selectors")) |sels| if (sels == .array and sels.array.items.len > 1) {
+        if (!is_ua) if (rule_obj.get("selectorList")) |sl| if (sl == .object) if (sl.object.get("selectors")) |sels| if (sels == .array and sels.array.items.len > 1) {
             if (rm_val.object.get("matchingSelectors")) |ms| if (ms == .array) for (sels.array.items, 0..) |sel, si| {
                 for (ms.array.items) |idx_v| if (idx_v == .integer and idx_v.integer == @as(i64, @intCast(si))) {
                     if (sel == .object) try matching.append(arena, str(sel.object.get("text")));
