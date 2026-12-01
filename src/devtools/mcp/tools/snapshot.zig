@@ -225,8 +225,12 @@ pub fn capture(ctx: *Context, page: *Page, verbose: bool) ![]const u8 {
     var targets: std.StringArrayHashMapUnmanaged(snapshot.Target) = .empty;
     try snapshot.assignIds(ctx.arena, session.allocator, root, snapshot_id, &page.uids, &targets);
     const text = try snapshot.format(ctx.arena, root, verbose);
-    // The tree structuredContent's `snapshot` is (SnapshotFormatter.toJSON).
-    ctx.snapshot_root = root;
+    // structuredContent's `snapshot` (SnapshotFormatter.toJSON), built while
+    // the tree's strings - in the CDP answers freed on return - live, and
+    // copied into the call's arena.
+    if (session.experimental_structured_content) {
+        ctx.snapshot_json = try @import("../response.zig").ownJson(ctx.arena, try snapshot.toJson(ctx.arena, root));
+    }
     // The page's snapshot now: its uids' nodes, copied out of this call.
     const kept = try session.allocator.create(session_mod.TextSnapshot);
     kept.* = .{ .arena = .init(session.allocator) };

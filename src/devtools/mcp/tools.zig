@@ -19,7 +19,6 @@ const Response = @import("response.zig").Response;
 const url_check = @import("url_check.zig");
 const validate = @import("validate.zig");
 const collectors = @import("collectors.zig");
-const snapshot_mod = @import("snapshot.zig");
 
 /// A tool's run: `page` is the one `pageId` named (null for a browser-wide
 /// tool). It writes its answer into `response`, or fails with `ctx.fail`.
@@ -228,9 +227,10 @@ pub const Context = struct {
     url_options: url_check.Options = .{},
     /// The message `fail` set.
     failure: ?[]const u8 = null,
-    /// The tree of the call's last snapshot (tools/snapshot.zig capture):
-    /// structuredContent's `snapshot` (SnapshotFormatter.toJSON).
-    snapshot_root: ?*const snapshot_mod.Node = null,
+    /// The call's last snapshot as structuredContent's `snapshot`
+    /// (SnapshotFormatter.toJSON; tools/snapshot.zig capture), when the
+    /// flag is on.
+    snapshot_json: ?std.json.Value = null,
     /// `failPlain`: the failure is McpResponse.handle's own (a lookup it
     /// makes, as of an attached message or request), which ToolHandler
     /// answers as the message alone; a tool's own error is the response with
@@ -535,9 +535,7 @@ pub fn call(context: *anyopaque, arena: Allocator, name: []const u8, arguments: 
         }
     };
     // structuredContent's snapshot: the tree of the call's last capture.
-    if (response.snapshot != null) if (ctx.snapshot_root) |root| {
-        response.snapshot_json = try snapshot_mod.toJson(arena, root);
-    };
+    if (response.snapshot != null) response.snapshot_json = ctx.snapshot_json;
     try session.initPages();
     return try response.finish(session);
 }
