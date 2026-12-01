@@ -98,9 +98,10 @@ test "pages, message, emulation, console messages with their pagination, a detai
     try testing.expectEqualStrings("T", str(snapshot, "name"));
     try testing.expect(snapshot.get("id") != null and snapshot.get("children") != null);
 
-    // A tool's own error (closing the last page): the response's
+    // An error the response carries (a page id that names no page; the
+    // differential's "structured: pages: new, select, close" call 6): its
     // errorMessage, with isError.
-    const failed = try call(&h, "close_page", "{\"pageId\":1}");
+    const failed = try call(&h, "close_page", "{\"pageId\":9}");
     try testing.expect(failed.get("isError").?.bool);
     try testing.expect(str(failed.get("structuredContent").?.object, "errorMessage").len != 0);
     // A failure of McpResponse.handle's own lookup is ToolHandler's
