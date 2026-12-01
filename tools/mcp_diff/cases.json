@@ -3471,6 +3471,16 @@
           "tool": "configure_webauthn",
           "args": {
             "pageId": 1,
+            "enabled": true,
+            "protocol": "ctap2",
+            "transport": "usb",
+            "hasUserVerification": false
+          }
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
             "enabled": false
           }
         },
@@ -3517,6 +3527,363 @@
             "configure_webauthn",
             "take_screenshot"
           ]
+        }
+      ]
+    },
+    {
+      "name": "parameters: input snapshots, media features, navigation and page options",
+      "about": "The documented parameters no other case gives (lane mcp4; design section 8, one case per parameter): hover, drag and fill with includeSnapshot; emulate's forcedColors and prefersContrast; evaluate_script's waitForStableDom; navigate_page's ignoreCache, timeout and handleBeforeUnload; new_page's background, isolatedContext and timeout; select_page's bringToFront; list_network_requests' pageIdx; list_console_messages' serviceWorkerId.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/input_elements.html"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "hover",
+          "args": {
+            "pageId": 1,
+            "uid": "1_4",
+            "includeSnapshot": true
+          }
+        },
+        {
+          "tool": "drag",
+          "args": {
+            "pageId": 1,
+            "from_uid": "1_3",
+            "to_uid": "1_4",
+            "includeSnapshot": true
+          }
+        },
+        {
+          "tool": "fill",
+          "args": {
+            "pageId": 1,
+            "uid": "1_6",
+            "value": "Ada",
+            "includeSnapshot": true
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "forcedColors": "active",
+            "prefersContrast": "more"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [matchMedia('(forced-colors: active)').matches, matchMedia('(prefers-contrast: more)').matches]"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "forcedColors": "auto",
+            "prefersContrast": "no-preference"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [matchMedia('(forced-colors: active)').matches, matchMedia('(prefers-contrast: no-preference)').matches]"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => document.title",
+            "waitForStableDom": false
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "reload",
+            "ignoreCache": true
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html",
+            "timeout": 10000
+          }
+        },
+        {
+          "tool": "list_network_requests",
+          "args": {
+            "pageId": 1,
+            "pageSize": 1,
+            "pageIdx": 1
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html",
+            "handleBeforeUnload": "dismiss"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1,
+            "serviceWorkerId": "sw-1"
+          }
+        },
+        {
+          "tool": "new_page",
+          "args": {
+            "url": "{fixture}/second.html",
+            "background": true
+          }
+        },
+        {
+          "tool": "new_page",
+          "args": {
+            "url": "{fixture}/title.html",
+            "isolatedContext": "ctx1",
+            "timeout": 10000
+          }
+        },
+        {
+          "tool": "select_page",
+          "args": {
+            "pageId": 1,
+            "bringToFront": true
+          }
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "name": "network mocks: by resource type",
+      "about": "mock_network and remove_network_mock's resourceType (lane mcp4; design section 8): a mock for fetch requests only, inspected and removed by type.",
+      "category_network_mocks": true,
+      "files": true,
+      "copy_fixtures": [
+        "mock-body.json"
+      ],
+      "calls": [
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1,
+            "route": "{fixture}/data.json",
+            "body": "{files}/mock-body.json",
+            "resourceType": "fetch"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => [(await (await fetch('data.json')).json()).from, await new Promise(r => { const x = new XMLHttpRequest(); x.open('GET', 'data.json'); x.onload = () => r(JSON.parse(x.responseText).from); x.send(); })]"
+          }
+        },
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1,
+            "resourceType": "xhr"
+          }
+        },
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1,
+            "resourceType": "fetch"
+          }
+        },
+        {
+          "tool": "remove_network_mock",
+          "args": {
+            "pageId": 1,
+            "route": "{fixture}/data.json",
+            "resourceType": "xhr"
+          }
+        },
+        {
+          "tool": "remove_network_mock",
+          "args": {
+            "pageId": 1,
+            "route": "{fixture}/data.json",
+            "resourceType": "fetch"
+          }
+        },
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "memory: paging, name lengths, filters and path limits",
+      "about": "The heap analysis tools' pageIdx, maxNameLength, get_heapsnapshot_class_nodes' filterName and objectId, and get_heapsnapshot_retaining_paths' maxNodes and maxSiblings (lane mcp4; design section 8).",
+      "files": true,
+      "memory_debugging": true,
+      "copy_fixtures": [
+        "sample.heapsnapshot",
+        "sample_v2.heapsnapshot"
+      ],
+      "calls": [
+        {
+          "tool": "get_heapsnapshot_summary",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "maxNameLength": 8
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_details",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "pageSize": 3,
+            "pageIdx": 1,
+            "maxNameLength": 10
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_class_nodes",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "id": 3,
+            "pageSize": 2,
+            "pageIdx": 1,
+            "maxNameLength": 6
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_class_nodes",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "id": 3,
+            "filterName": "attributedToSpecificNativeContext",
+            "objectId": 9
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_class_nodes",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "id": 3,
+            "filterName": "objectsRetainedByDetachedDomNodes"
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_edges",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 13,
+            "pageSize": 2,
+            "pageIdx": 1,
+            "maxNameLength": 5
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_retainers",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 25,
+            "pageSize": 1,
+            "pageIdx": 1,
+            "maxNameLength": 5
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_dominators",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 39,
+            "maxNameLength": 4
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_object_details",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 25,
+            "maxNameLength": 4
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_retaining_paths",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 81,
+            "maxNodes": 2,
+            "maxSiblings": 1,
+            "maxNameLength": 6
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_duplicate_strings",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "pageSize": 1,
+            "pageIdx": 1,
+            "maxNameLength": 6
+          }
+        },
+        {
+          "tool": "query_heapsnapshot_objects",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeType": "object",
+            "pageSize": 2,
+            "pageIdx": 1,
+            "maxNameLength": 6
+          }
+        },
+        {
+          "tool": "compare_heapsnapshots",
+          "args": {
+            "baseFilePath": "{files}/sample.heapsnapshot",
+            "currentFilePath": "{files}/sample_v2.heapsnapshot",
+            "pageSize": 2,
+            "pageIdx": 1,
+            "maxNameLength": 6
+          }
+        },
+        {
+          "tool": "analyze_heapsnapshot_contexts",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "pageSize": 1,
+            "pageIdx": 1,
+            "maxNameLength": 6
+          }
         }
       ]
     }
