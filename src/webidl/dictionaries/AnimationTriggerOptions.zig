@@ -10,7 +10,7 @@ const enums = @import("enums");
 pub const AnimationTriggerOptions = struct {
     /// A WebIDL dictionary (the binding's dictionary rules read this marker).
     pub const webidl_dictionary = true;
-    timeline: ?*runtime.Instance = null,
+    timeline: webidl.Opt(?*runtime.Instance) = .notPassed(),
     behavior: webidl.Opt(?enums.AnimationTriggerBehavior) = .notPassed(),
     activationRangeStart: ?typedefs.TimelineRangeOffsetOrCSSNumericValueOrCSSKeywordValueOrDOMString = null,
     activationRangeEnd: ?typedefs.TimelineRangeOffsetOrCSSNumericValueOrCSSKeywordValueOrDOMString = null,

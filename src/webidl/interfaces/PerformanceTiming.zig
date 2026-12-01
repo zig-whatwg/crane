@@ -103,36 +103,30 @@ pub const PerformanceTiming = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for PerformanceTiming
-    /// Generated from [Default] toJSON extended attribute
-    pub const PerformanceTimingToJSON = struct {
-        navigationStart: u64,
-        unloadEventStart: u64,
-        unloadEventEnd: u64,
-        redirectStart: u64,
-        redirectEnd: u64,
-        fetchStart: u64,
-        domainLookupStart: u64,
-        domainLookupEnd: u64,
-        connectStart: u64,
-        connectEnd: u64,
-        secureConnectionStart: u64,
-        requestStart: u64,
-        responseStart: u64,
-        responseEnd: u64,
-        domLoading: u64,
-        domInteractive: u64,
-        domContentLoadedEventStart: u64,
-        domContentLoadedEventEnd: u64,
-        domComplete: u64,
-        loadEventStart: u64,
-        loadEventEnd: u64,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "navigationStart", @import("interfaces").PerformanceTiming, "get_navigationStart" },
+        .{ "unloadEventStart", @import("interfaces").PerformanceTiming, "get_unloadEventStart" },
+        .{ "unloadEventEnd", @import("interfaces").PerformanceTiming, "get_unloadEventEnd" },
+        .{ "redirectStart", @import("interfaces").PerformanceTiming, "get_redirectStart" },
+        .{ "redirectEnd", @import("interfaces").PerformanceTiming, "get_redirectEnd" },
+        .{ "fetchStart", @import("interfaces").PerformanceTiming, "get_fetchStart" },
+        .{ "domainLookupStart", @import("interfaces").PerformanceTiming, "get_domainLookupStart" },
+        .{ "domainLookupEnd", @import("interfaces").PerformanceTiming, "get_domainLookupEnd" },
+        .{ "connectStart", @import("interfaces").PerformanceTiming, "get_connectStart" },
+        .{ "connectEnd", @import("interfaces").PerformanceTiming, "get_connectEnd" },
+        .{ "secureConnectionStart", @import("interfaces").PerformanceTiming, "get_secureConnectionStart" },
+        .{ "requestStart", @import("interfaces").PerformanceTiming, "get_requestStart" },
+        .{ "responseStart", @import("interfaces").PerformanceTiming, "get_responseStart" },
+        .{ "responseEnd", @import("interfaces").PerformanceTiming, "get_responseEnd" },
+        .{ "domLoading", @import("interfaces").PerformanceTiming, "get_domLoading" },
+        .{ "domInteractive", @import("interfaces").PerformanceTiming, "get_domInteractive" },
+        .{ "domContentLoadedEventStart", @import("interfaces").PerformanceTiming, "get_domContentLoadedEventStart" },
+        .{ "domContentLoadedEventEnd", @import("interfaces").PerformanceTiming, "get_domContentLoadedEventEnd" },
+        .{ "domComplete", @import("interfaces").PerformanceTiming, "get_domComplete" },
+        .{ "loadEventStart", @import("interfaces").PerformanceTiming, "get_loadEventStart" },
+        .{ "loadEventEnd", @import("interfaces").PerformanceTiming, "get_loadEventEnd" },
     };
 
     const delegates = .{
@@ -157,8 +151,6 @@ pub const PerformanceTiming = struct {
         .get_secureConnectionStart = &get_secureConnectionStart,
         .get_unloadEventEnd = &get_unloadEventEnd,
         .get_unloadEventStart = &get_unloadEventStart,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -330,10 +322,5 @@ pub const PerformanceTiming = struct {
 
     pub fn get_loadEventEnd(instance: *runtime.Instance) anyerror!u64 {
         return try PerformanceTimingImpl.get_loadEventEnd(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PerformanceTimingToJSON {
-        return try PerformanceTimingImpl.call_toJSON(instance);
     }
 };

@@ -78,26 +78,20 @@ pub const PerformanceEventTiming = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for PerformanceEventTiming
-    /// Generated from [Default] toJSON extended attribute
-    pub const PerformanceEventTimingToJSON = struct {
-        id: u64,
-        name: runtime.DOMString,
-        entryType: runtime.DOMString,
-        startTime: DOMHighResTimeStamp,
-        duration: DOMHighResTimeStamp,
-        navigationId: u64,
-        processingStart: DOMHighResTimeStamp,
-        processingEnd: DOMHighResTimeStamp,
-        cancelable: bool,
-        targetSelector: runtime.DOMString,
-        interactionId: u64,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
+        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
+        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
+        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
+        .{ "processingStart", @import("interfaces").PerformanceEventTiming, "get_processingStart" },
+        .{ "processingEnd", @import("interfaces").PerformanceEventTiming, "get_processingEnd" },
+        .{ "cancelable", @import("interfaces").PerformanceEventTiming, "get_cancelable" },
+        .{ "targetSelector", @import("interfaces").PerformanceEventTiming, "get_targetSelector" },
+        .{ "interactionId", @import("interfaces").PerformanceEventTiming, "get_interactionId" },
     };
 
     const delegates = .{
@@ -107,8 +101,6 @@ pub const PerformanceEventTiming = struct {
         .get_processingStart = &get_processingStart,
         .get_target = &get_target,
         .get_targetSelector = &get_targetSelector,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -222,10 +214,5 @@ pub const PerformanceEventTiming = struct {
 
     pub fn get_interactionId(instance: *runtime.Instance) anyerror!u64 {
         return try PerformanceEventTimingImpl.get_interactionId(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PerformanceEventTimingToJSON {
-        return try PerformanceEventTimingImpl.call_toJSON(instance);
     }
 };

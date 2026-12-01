@@ -3336,12 +3336,7 @@ pub fn callbackConversionAdoptsInput(comptime T: type) bool {
 /// ArrayBufferView) - its conversion is an object made for the call.
 fn isDictionaryValue(comptime T: type) bool {
     @setEvalBranchQuota(100_000);
-    if (interface_mod.isDictionaryType(T)) return true;
-    // A [Default] toJSON result (codegen's `XToJSON`, marked
-    // `default_to_json`) is made into an object the same way.
-    // hasdecl: codegen writes `pub const default_to_json` into every ToJSON
-    // struct (writer.zig, the [Default] toJSON result).
-    return @typeInfo(T) == .@"struct" and @hasDecl(T, "default_to_json");
+    return interface_mod.isDictionaryType(T);
 }
 
 /// Whether toV8Value(T, ...) of EVERY value of type `T` is a Global made for
@@ -3493,22 +3488,18 @@ pub fn dictionaryValueIsOwned(comptime T: type) bool {
 /// through an optional (`releaseReturnedMember`): its object is made inside
 /// the outer one, and what the impl handed over in it is the binding's too.
 ///
-/// The same holds for a [Default] toJSON record (codegen's `default_to_json`
-/// struct), which an operation returns the same way. Audited 2026-10-18,
-/// again 2026-11-28 (lane webauthn1): NavigationResult hands a `.handle`
+/// Audited 2026-10-18, again 2026-11-28 (lane webauthn1): NavigationResult
+/// hands a `.handle`
 /// over, and PublicKeyCredential.getClientExtensionResults()'s
 /// AuthenticationExtensionsClientOutputs does, nested: largeBlob's `blob`
 /// and getCredBlob are handed over (engine.Owned.take()); its prf results are
 /// BufferSources made in Zig, new ArrayBuffers the member conversion
 /// releases (`bufferSourceConversionIsFresh`), not handles. The other
 /// returned dictionaries with a runtime.JSValue member (EffectTiming,
-/// ComputedEffectTiming, MediaTrackCapabilities, MediaTrackSettings) and
-/// toJSON records with one (NotRestoredReasons, PaymentResponse,
-/// DigitalCredential, PerformanceNavigationTiming, PerformanceLongTaskTiming,
-/// ContactAddress, LayoutShift, PerformanceLongAnimationFrameTiming) are
-/// NotImplemented; PerformanceResourceTiming's sets serverTiming to
-/// undefined, waiting for this member ownership (its call_toJSON says so).
-/// An impl must never put a handle it keeps into one: hand over a hold
+/// ComputedEffectTiming, MediaTrackCapabilities, MediaTrackSettings) are
+/// NotImplemented. (A [Default] toJSON returns no record since lane
+/// codegen1: the binding reads each attribute through its getter path,
+/// interface.zig `defaultToJson`.) An impl must never put a handle it keeps into one: hand over a hold
 /// (engine.retainValue(...).take()).
 /// tests/v8/returned_dictionary_handles_test.zig pins it.
 pub fn releaseReturnedDictionaryHandles(comptime T: type, value: T) void {
@@ -3642,7 +3633,7 @@ fn isInheritedDictionaryField(comptime field: Zig017Field) bool {
 /// crashfx1's audit; docs/lessons/architecture-a-borrowed-wrapper-is-
 /// droppable-read-it-before-the-next-allocation.md). toV8Record and the map
 /// branch make their keys first for the same reason.
-fn memberKey(isolate: *v8.Isolate, comptime key: []const u8) ConversionError!*v8.String {
+pub fn memberKey(isolate: *v8.Isolate, comptime key: []const u8) ConversionError!*v8.String {
     return v8.v8_String_NewFromUtf8(isolate, key.ptr, @intCast(key.len)) orelse ConversionError.OutOfMemory;
 }
 
@@ -3650,7 +3641,7 @@ fn memberKey(isolate: *v8.Isolate, comptime key: []const u8) ConversionError!*v8
 /// defined, never assigned, so no setter on Object.prototype runs) as
 /// `value`, which the caller keeps. It allocates nothing before reading
 /// `value`.
-fn defineMember(context: *v8.Context, obj: *v8.Object, key: *v8.String, value: *v8.Value) void {
+pub fn defineMember(context: *v8.Context, obj: *v8.Object, key: *v8.String, value: *v8.Value) void {
     _ = v8.v8_Object_CreateDataProperty(obj, context, key, value);
 }
 
@@ -3736,8 +3727,7 @@ fn memberDefaultToV8(comptime M: type, comptime default: anytype, isolate: *v8.I
 }
 
 /// A held value - an `any` or `object` member of a dictionary, an element
-/// of a sequence, a record's value, an attribute of a [Default] toJSON
-/// result - about to be put into an object of `context`'s realm: another
+/// of a sequence, a record's value - about to be put into an object of `context`'s realm: another
 /// isolated world's object as this world's (protocol_worlds.acrossWorlds;
 /// engine section 4.2a), as a `.handle` result is at the binding
 /// (binding_plumbing). Only a member typed a runtime.JSValue - through an
@@ -3842,28 +3832,6 @@ fn writeDictionaryMembers(comptime T: type, isolate: *v8.Isolate, context: *v8.C
                 defineMember(context, obj, key_v8, default_v8);
             }
         }
-    }
-}
-
-/// A [Default] toJSON result (codegen marks its struct `default_to_json`) is
-/// not a dictionary: WebIDL 3.7.4.1 sets map[id] to every JSON-typed
-/// attribute's value, in the interface's attribute order, and creates a data
-/// property for each - so a nullable attribute that is null is a property
-/// whose value is null (toV8Value's null for an optional that is null).
-fn writeDefaultToJsonMembers(comptime T: type, isolate: *v8.Isolate, context: *v8.Context, obj: *v8.Object, value: T) ConversionError!void {
-    inline for (comptime std.meta.fieldNames(T), comptime std.meta.fieldTypes(T)) |field_name, field_type| {
-        const field_value = @field(value, field_name);
-        // The key before the value, as for a dictionary's member (`memberKey`):
-        // an interface-typed attribute (PerformanceEventTiming's `target`)
-        // converts to a borrowed wrapper.
-        const key_v8 = try memberKey(isolate, field_name);
-        defer v8.v8_String_Dispose(key_v8);
-        const field_v8 = try toV8Value(field_type, isolate, context, field_value);
-        // A null is the Null toV8Null made (`memberValueIsOwned`).
-        defer if (memberValueIsOwned(field_type, field_value)) v8.v8_Value_Dispose(field_v8);
-        const across = try memberAcrossWorlds(field_type, field_value, isolate, context, field_v8);
-        defer if (across) |made| v8.v8_Value_Dispose(made);
-        defineMember(context, obj, key_v8, across orelse field_v8);
     }
 }
 
@@ -4136,10 +4104,10 @@ pub fn toV8Value(
         return enumToV8String(T, isolate, value);
     }
 
-    // Structs: a dictionary (WebIDL 3.2.18), or a [Default] toJSON result -
-    // each a struct that says so (`isDictionaryValue`).
+    // Structs: a dictionary (WebIDL 3.2.18), a struct that says so
+    // (`isDictionaryValue`).
     if (type_info == .@"struct") {
-        if (comptime !isDictionaryValue(T)) @compileError("not a WebIDL dictionary or a [Default] toJSON result, and no other conversion takes it: " ++ @typeName(T));
+        if (comptime !isDictionaryValue(T)) @compileError("not a WebIDL dictionary, and no other conversion takes it: " ++ @typeName(T));
         // "Let O be OrdinaryObjectCreate(%Object.prototype%)" - of `context`'s
         // realm (default-toJSON-cross-realm.html). The object is the caller's
         // (`dictionaryValueIsOwned`); every key and member value made for it
@@ -4148,11 +4116,7 @@ pub fn toV8Value(
         // result, URLPattern.exec's).
         const obj = v8.v8_Object_NewInContext(context) orelse return ConversionError.OutOfMemory;
         errdefer v8.v8_Object_Dispose(obj);
-        if (comptime @hasDecl(T, "default_to_json")) {
-            try writeDefaultToJsonMembers(T, isolate, context, obj, value);
-        } else {
-            try writeDictionaryMembers(T, isolate, context, obj, value);
-        }
+        try writeDictionaryMembers(T, isolate, context, obj, value);
         return @ptrCast(obj);
     }
 

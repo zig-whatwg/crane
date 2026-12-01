@@ -67,10 +67,3 @@ pub fn get_rootElement(instance: *runtime.Instance) anyerror!?*runtime.Instance 
     _ = instance;
     return null;
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceContainerTiming.PerformanceContainerTimingToJSON {
-    _ = instance;
-    // TODO: Populate ToJSON struct from instance state
-    return error.NotImplemented;
-}

@@ -43,10 +43,3 @@ pub fn get_interactionId(instance: *runtime.Instance) anyerror!u64 {
     _ = instance;
     return error.NotImplemented;
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.InteractionContentfulPaint.InteractionContentfulPaintToJSON {
-    _ = instance;
-    // TODO: Populate ToJSON struct from instance state
-    return error.NotImplemented;
-}

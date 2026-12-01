@@ -7,7 +7,6 @@ dictionary PresenceRule {
 };
 
 dictionary NoPresence {
-  DOMString? withoutDefault;
   DOMString? nullDefault = null;
   boolean nonnullableDefault = true;
 };

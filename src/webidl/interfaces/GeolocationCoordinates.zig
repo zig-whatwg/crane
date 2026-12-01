@@ -76,22 +76,16 @@ pub const GeolocationCoordinates = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for GeolocationCoordinates
-    /// Generated from [Default] toJSON extended attribute
-    pub const GeolocationCoordinatesToJSON = struct {
-        accuracy: f64,
-        latitude: f64,
-        longitude: f64,
-        altitude: ?f64,
-        altitudeAccuracy: ?f64,
-        heading: ?f64,
-        speed: ?f64,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "accuracy", @import("interfaces").GeolocationCoordinates, "get_accuracy" },
+        .{ "latitude", @import("interfaces").GeolocationCoordinates, "get_latitude" },
+        .{ "longitude", @import("interfaces").GeolocationCoordinates, "get_longitude" },
+        .{ "altitude", @import("interfaces").GeolocationCoordinates, "get_altitude" },
+        .{ "altitudeAccuracy", @import("interfaces").GeolocationCoordinates, "get_altitudeAccuracy" },
+        .{ "heading", @import("interfaces").GeolocationCoordinates, "get_heading" },
+        .{ "speed", @import("interfaces").GeolocationCoordinates, "get_speed" },
     };
 
     const delegates = .{
@@ -102,8 +96,6 @@ pub const GeolocationCoordinates = struct {
         .get_latitude = &get_latitude,
         .get_longitude = &get_longitude,
         .get_speed = &get_speed,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -219,10 +211,5 @@ pub const GeolocationCoordinates = struct {
 
     pub fn get_speed(instance: *runtime.Instance) anyerror!?f64 {
         return try GeolocationCoordinatesImpl.get_speed(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!GeolocationCoordinatesToJSON {
-        return try GeolocationCoordinatesImpl.call_toJSON(instance);
     }
 };

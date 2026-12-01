@@ -82,22 +82,20 @@ pub const PerformanceLongTaskTiming = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for PerformanceLongTaskTiming
-    /// Generated from [Default] toJSON extended attribute
-    pub const PerformanceLongTaskTimingToJSON = struct {
-        id: u64,
-        name: runtime.DOMString,
-        entryType: runtime.DOMString,
-        startTime: DOMHighResTimeStamp,
-        duration: DOMHighResTimeStamp,
-        navigationId: u64,
-        attribution: runtime.JSValue,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
+        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
+        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
+        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
+        .{ "startTime", @import("interfaces").PerformanceLongTaskTiming, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceLongTaskTiming, "get_duration" },
+        .{ "name", @import("interfaces").PerformanceLongTaskTiming, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceLongTaskTiming, "get_entryType" },
+        .{ "attribution", @import("interfaces").PerformanceLongTaskTiming, "get_attribution" },
     };
 
     const delegates = .{
@@ -106,8 +104,6 @@ pub const PerformanceLongTaskTiming = struct {
         .get_entryType = &get_entryType,
         .get_name = &get_name,
         .get_startTime = &get_startTime,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -217,10 +213,5 @@ pub const PerformanceLongTaskTiming = struct {
 
     pub fn get_attribution(instance: *runtime.Instance) anyerror!runtime.JSValue {
         return try PerformanceLongTaskTimingImpl.get_attribution(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PerformanceLongTaskTimingToJSON {
-        return try PerformanceLongTaskTimingImpl.call_toJSON(instance);
     }
 };

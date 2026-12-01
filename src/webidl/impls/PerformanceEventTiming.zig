@@ -170,24 +170,3 @@ pub fn get_targetSelector(instance: *runtime.Instance) anyerror!runtime.DOMStrin
 pub fn get_interactionId(instance: *runtime.Instance) anyerror!u64 {
     return (try internalOf(instance)).record.interaction_id;
 }
-
-/// Operation: toJSON - WebIDL's default toJSON steps: PerformanceEntry's
-/// attributes, then this interface's JSON-typed ones (target, a Node with
-/// no toJSON, is not one: WebIDL 3.7.7.1.1 step 1.3).
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceEventTiming.PerformanceEventTimingToJSON {
-    const internal = try internalOf(instance);
-    const data = performance_timeline.dataOf(instance) orelse return error.InvalidStateError;
-    return .{
-        .id = data.id,
-        .name = runtime.DOMString.initInterned(data.name),
-        .entryType = runtime.DOMString.initInterned(data.entry_type.name()),
-        .startTime = data.start_time,
-        .duration = data.duration(),
-        .navigationId = data.navigation_id,
-        .processingStart = internal.record.processing_start,
-        .processingEnd = internal.record.processing_end,
-        .cancelable = internal.record.cancelable,
-        .targetSelector = runtime.DOMString.initInterned(internal.target_selector),
-        .interactionId = internal.record.interaction_id,
-    };
-}

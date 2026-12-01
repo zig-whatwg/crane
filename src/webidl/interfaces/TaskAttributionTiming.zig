@@ -81,25 +81,23 @@ pub const TaskAttributionTiming = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for TaskAttributionTiming
-    /// Generated from [Default] toJSON extended attribute
-    pub const TaskAttributionTimingToJSON = struct {
-        id: u64,
-        name: runtime.DOMString,
-        entryType: runtime.DOMString,
-        startTime: DOMHighResTimeStamp,
-        duration: DOMHighResTimeStamp,
-        navigationId: u64,
-        containerType: runtime.DOMString,
-        containerSrc: runtime.DOMString,
-        containerId: runtime.DOMString,
-        containerName: runtime.DOMString,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
+        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
+        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
+        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
+        .{ "startTime", @import("interfaces").TaskAttributionTiming, "get_startTime" },
+        .{ "duration", @import("interfaces").TaskAttributionTiming, "get_duration" },
+        .{ "name", @import("interfaces").TaskAttributionTiming, "get_name" },
+        .{ "entryType", @import("interfaces").TaskAttributionTiming, "get_entryType" },
+        .{ "containerType", @import("interfaces").TaskAttributionTiming, "get_containerType" },
+        .{ "containerSrc", @import("interfaces").TaskAttributionTiming, "get_containerSrc" },
+        .{ "containerId", @import("interfaces").TaskAttributionTiming, "get_containerId" },
+        .{ "containerName", @import("interfaces").TaskAttributionTiming, "get_containerName" },
     };
 
     const delegates = .{
@@ -111,8 +109,6 @@ pub const TaskAttributionTiming = struct {
         .get_entryType = &get_entryType,
         .get_name = &get_name,
         .get_startTime = &get_startTime,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -234,10 +230,5 @@ pub const TaskAttributionTiming = struct {
 
     pub fn get_containerName(instance: *runtime.Instance) anyerror!runtime.DOMString {
         return try TaskAttributionTimingImpl.get_containerName(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!TaskAttributionTimingToJSON {
-        return try TaskAttributionTimingImpl.call_toJSON(instance);
     }
 };

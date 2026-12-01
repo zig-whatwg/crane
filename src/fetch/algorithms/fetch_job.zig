@@ -204,6 +204,17 @@ pub const FetchJob = struct {
     deferred_timing: ?DeferredTiming = null,
     /// The body's sizes, when it ended before the handover that reports it.
     body_sizes: ?BodySizes = null,
+    /// When the network read the end of the response now arriving (ms on
+    /// the monotonic clock, getCurrentTimeMs's): fetch response handover
+    /// step 4.1's unsafeEndTime. Set by the network side (AsyncFetch, from
+    /// the Browser's network thread's stamp) and cleared at each transfer's
+    /// start; null for a response no transfer brought (the HTTP cache, a
+    /// service worker), which is stamped when its end is processed, as
+    /// before. Every browser stamps responseEnd where its network reads the
+    /// body's end: Chrome 158, Firefox 126 and Safari 27.0.1 all put it 1-3
+    /// ms after startTime while a 300 ms busy loop ran (lane netthread1's
+    /// probe, 2026-11-30; [ruling netthread1-1] (3)).
+    network_end_ms: ?f64 = null,
     /// The fetch controller's next manual redirect steps (HTTP fetch step 6
     /// "manual", a navigation): HTTP-redirect fetch given fetchParams and
     /// the redirect response handed over - `processNextManualRedirect`.
@@ -1551,8 +1562,10 @@ pub const FetchJob = struct {
             self.response = response;
             return .done;
         }
-        // Record end time
-        self.timing_info.end_time = http_fetch.getCurrentTimeMs();
+        // Record end time: the network's reading of the body's end, when a
+        // transfer brought this response (`network_end_ms`) - not one the
+        // HTTP cache served on its own, after a redirect a transfer brought.
+        self.timing_info.end_time = if (response.cache_state == .local) http_fetch.getCurrentTimeMs() else self.endTimeMs();
 
         // Fetch response handover step 2, before either resource reporting
         // or handing full timing info to navigation. The internal response
@@ -1630,9 +1643,15 @@ pub const FetchJob = struct {
         };
         self.deferred_timing = null;
         defer deferred.deinit(self.allocator);
-        deferred.timing_info.end_time = http_fetch.getCurrentTimeMs();
+        deferred.timing_info.end_time = self.endTimeMs();
         deferred.facts.setSizes(sizes);
         self.reportFacts(&deferred.facts, &deferred.timing_info);
+    }
+
+    /// Fetch response handover step 4.1's unsafeEndTime: the network's
+    /// reading of the body's end when a transfer brought it, else now.
+    fn endTimeMs(self: *const FetchJob) f64 {
+        return self.network_end_ms orelse http_fetch.getCurrentTimeMs();
     }
 
     /// Whether the job waits for its body's end: a report deferred to it, or

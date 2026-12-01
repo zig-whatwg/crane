@@ -70,26 +70,18 @@ pub const MediaStreamTrackVideoStats = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for MediaStreamTrackVideoStats
-    /// Generated from [Default] toJSON extended attribute
-    pub const MediaStreamTrackVideoStatsToJSON = struct {
-        deliveredFrames: u64,
-        discardedFrames: u64,
-        totalFrames: u64,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "deliveredFrames", @import("interfaces").MediaStreamTrackVideoStats, "get_deliveredFrames" },
+        .{ "discardedFrames", @import("interfaces").MediaStreamTrackVideoStats, "get_discardedFrames" },
+        .{ "totalFrames", @import("interfaces").MediaStreamTrackVideoStats, "get_totalFrames" },
     };
 
     const delegates = .{
         .get_deliveredFrames = &get_deliveredFrames,
         .get_discardedFrames = &get_discardedFrames,
         .get_totalFrames = &get_totalFrames,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -189,10 +181,5 @@ pub const MediaStreamTrackVideoStats = struct {
 
     pub fn get_totalFrames(instance: *runtime.Instance) anyerror!u64 {
         return try MediaStreamTrackVideoStatsImpl.get_totalFrames(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!MediaStreamTrackVideoStatsToJSON {
-        return try MediaStreamTrackVideoStatsImpl.call_toJSON(instance);
     }
 };

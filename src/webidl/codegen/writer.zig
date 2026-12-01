@@ -2339,95 +2339,40 @@ pub fn writeConstants(
     }
 }
 
-/// Write ToJSON struct for an interface with [Default] toJSON
-///
-/// Per WebIDL spec, [Default] toJSON() returns an object with all exposed
-/// regular (non-static) attributes from the interface and its inherited interfaces.
-///
-/// For interface-typed attributes (like DOMQuad.p1 which is DOMPoint), the ToJSON
-/// struct uses `*runtime.Instance` pointers. These get converted to proper V8 objects
-/// with correct prototype chains by the toV8Value conversion layer.
+/// Write `default_to_json` for an interface that declares a [Default]
+/// toJSON: the attributes WebIDL 3.7.7.1.1's default toJSON steps read, in
+/// their order (`ir.collectToJSONAttributes`), each as its identifier, the
+/// generated interface whose getter runs its getter steps, and that getter.
+/// The binding runs the steps over it - each value read through the
+/// attribute's own getter path, as `obj.attr` reads it, when the attribute
+/// is exposed in the object's realm - so the operation has no delegate and
+/// no impl function (lane codegen1, ruling codegen1-1; WebKit's
+/// GenerateDefaultToJSONOperationDefinition and Gecko's
+/// CGCollectJSONAttributesMethod read each through the getter too).
 ///
 /// Example output for DOMRectReadOnly:
 /// ```zig
-/// /// ToJSON result struct for DOMRectReadOnly
-/// /// Generated from [Default] toJSON extended attribute
-/// pub const DOMRectReadOnlyToJSON = struct {
-///     x: f64,
-///     y: f64,
-///     width: f64,
-///     height: f64,
-///     top: f64,
-///     right: f64,
-///     bottom: f64,
-///     left: f64,
+/// pub const default_to_json = .{
+///     .{ "x", @import("interfaces").DOMRectReadOnly, "get_x" },
+///     ...
 /// };
 /// ```
-///
-/// Example output for DOMQuad (with interface-typed attributes):
-/// ```zig
-/// pub const DOMQuadToJSON = struct {
-///     p1: *runtime.Instance,  // DOMPoint
-///     p2: *runtime.Instance,  // DOMPoint
-///     p3: *runtime.Instance,  // DOMPoint
-///     p4: *runtime.Instance,  // DOMPoint
-/// };
-/// ```
-pub fn writeToJSONStruct(
-    writer: anytype,
-    interface_name: []const u8,
-    attrs: []const ir.ToJSONAttribute,
-    ir_data: *const ir.IR,
-) !void {
-    // An interface with no attribute gets an empty struct too: its toJSON
-    // delegate returns it, and WebIDL's default toJSON steps then give an
-    // object with no member (`interface X { [Default] object toJSON(); };`;
-    // Crane's ReportBody interface was one until lane rep2 made it the
-    // Reporting spec's dictionary).
-    try writer.writeAll("    // ========================================\n");
-    try writer.writeAll("    // ToJSON Struct ([Default] toJSON result)\n");
-    try writer.writeAll("    // ========================================\n\n");
-
-    try writer.print("    /// ToJSON result struct for {s}\n", .{interface_name});
-    try writer.writeAll("    /// Generated from [Default] toJSON extended attribute\n");
-    try writer.print("    pub const {s}ToJSON = struct {{\n", .{interface_name});
-
+pub fn writeDefaultToJSON(writer: anytype, attrs: []const ir.ToJSONAttribute) !void {
+    try writer.writeAll("    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -\n");
+    try writer.writeAll("    /// identifier, the interface whose getter runs, its getter. The binding runs them.\n");
+    if (attrs.len == 0) {
+        // An interface with no JSON-typed attribute: the steps return an
+        // object with no member.
+        try writer.writeAll("    pub const default_to_json = .{};\n\n");
+        return;
+    }
+    try writer.writeAll("    pub const default_to_json = .{\n");
     for (attrs) |attr| {
-        const zig_type = idlTypeToZigForToJSON(attr.idl_type.type, ir_data);
-        // A nullable attribute's value may be null, and null is a value the
-        // default toJSON steps keep (WebIDL 3.7.4.1: map[id] = value, then
-        // CreateDataProperty for every entry).
-        const optional = attr.idl_type.nullable and zig_type.len > 0 and zig_type[0] != '?';
-        try writer.print("        {s}: {s}{s},\n", .{ attr.name, if (optional) "?" else "", zig_type });
+        const getter = try sanitizeFunctionName(std.heap.page_allocator, attr.name);
+        defer if (getter.ptr != attr.name.ptr) std.heap.page_allocator.free(getter);
+        try writer.print("        .{{ \"{s}\", @import(\"interfaces\").{s}, \"get_{s}\" }},\n", .{ attr.name, attr.owner, getter });
     }
-    // Read by the binding's struct conversion: unlike a dictionary's absent
-    // member, a null attribute value is a property whose value is null.
-    try writer.writeAll("\n        pub const default_to_json = true;\n");
-
     try writer.writeAll("    };\n\n");
-}
-
-/// Convert IDL type to Zig type for ToJSON struct fields
-///
-/// This is similar to idlTypeToZig but handles interface types specially:
-/// interface-typed attributes become `*runtime.Instance` pointers, which
-/// allows the V8 conversion layer to wrap them with proper prototypes.
-fn idlTypeToZigForToJSON(idl_type_name: []const u8, ir_data: *const ir.IR) []const u8 {
-    // First check if it's a known primitive/built-in type
-    const primitive_result = idlTypeToZig(idl_type_name);
-
-    // If idlTypeToZig returned the type name unchanged, it's likely an interface type
-    // Check if it exists in our IR's interface map
-    if (std.mem.eql(u8, primitive_result, idl_type_name)) {
-        // It's not a known primitive - check if it's an interface
-        if (ir_data.interfaces.contains(idl_type_name)) {
-            // Interface-typed attributes in toJSON become runtime Instance pointers
-            // The V8 toV8Value function will convert these to proper JS objects
-            return "*runtime.Instance";
-        }
-    }
-
-    return primitive_result;
 }
 
 /// Write VTable constant
@@ -2566,6 +2511,8 @@ pub fn writeVTable(
         if (set.operations.len > 0) {
             // Skip static operations - they are bound to the constructor, not vtable
             if (set.operations[0].static) continue;
+            // A [Default] toJSON has no delegate (writeDefaultToJSON).
+            if (std.mem.eql(u8, set.name, "toJSON") and types.hasDefaultExtAttr(set.operations[0])) continue;
 
             if (set.operations[0].name) |name| {
                 const sanitized_name = try sanitizeFunctionName(allocator, name);
@@ -3446,33 +3393,20 @@ fn writeOperationDelegate(
     gated: bool,
     ce_functions: *CEReactionsFunctions,
 ) !void {
-    const allocator = std.heap.page_allocator;
     const name = op.name orelse if (op.special) |special| @tagName(special) else return; // Skip unnamed operations without special type
 
     // Static methods always use call_static_<name> convention
     // Instance methods use call_<name> convention
     const is_static = op.static;
 
-    // Check for [Default] toJSON - returns {InterfaceName}ToJSON struct
-    const is_default_to_json = std.mem.eql(u8, name, "toJSON") and types.hasDefaultExtAttr(op);
-
-    // Derive interface name from impl_name (strip "Impl" suffix)
-    const interface_name = if (std.mem.endsWith(u8, impl_name, "Impl"))
-        impl_name[0 .. impl_name.len - 4]
-    else
-        impl_name;
-
-    // For [Default] toJSON, allocate the struct type name
-    var to_json_type_buf: ?[]u8 = null;
-    defer if (to_json_type_buf) |buf| allocator.free(buf);
+    // A [Default] toJSON has no delegate: the binding runs WebIDL 3.7.7.1.1's
+    // default toJSON steps over the interface's `default_to_json`
+    // (writeDefaultToJSON), and no impl writes one.
+    if (std.mem.eql(u8, name, "toJSON") and types.hasDefaultExtAttr(op)) return;
 
     var return_type: []const u8 = undefined;
 
-    if (is_default_to_json) {
-        // Return the ToJSON struct type for [Default] toJSON operations
-        to_json_type_buf = try std.fmt.allocPrint(allocator, "{s}ToJSON", .{interface_name});
-        return_type = to_json_type_buf.?;
-    } else {
+    {
         // Check if return type is an interface - if so, use *runtime.Instance
         // A callback interface value an operation returns is the object
         // (WebIDL 3.2.16: "a reference to the same object"), a value the

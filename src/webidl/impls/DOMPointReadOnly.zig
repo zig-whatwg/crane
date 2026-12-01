@@ -103,12 +103,6 @@ pub fn get_w(instance: *runtime.Instance) anyerror!f64 {
     return instance.getState(State).own.w;
 }
 
-/// Per WebIDL spec, [Default] toJSON returns an object with all exposed attributes.
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.DOMPointReadOnly.DOMPointReadOnlyToJSON {
-    const point = pointOf(instance);
-    return .{ .x = point.x, .y = point.y, .z = point.z, .w = point.w };
-}
-
 /// Geometry 2, matrixTransform(matrix):
 /// 1. Let matrixObject be the result of invoking create a DOMMatrix from the
 ///    dictionary matrix.

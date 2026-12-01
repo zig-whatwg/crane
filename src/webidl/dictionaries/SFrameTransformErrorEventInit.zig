@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const EventInit = @import("EventInit.zig").EventInit;
@@ -15,7 +16,7 @@ pub const SFrameTransformErrorEventInit = struct {
 
     errorType: enums.SFrameTransformErrorEventType,
     frame: typedefs.RTCEncodedVideoFrameOrRTCEncodedAudioFrame,
-    keyID: ?typedefs.CryptoKeyID = null,
+    keyID: webidl.Opt(?typedefs.CryptoKeyID) = .notPassed(),
 
     /// Optional members whose IDL type is nullable: a present null is the
     /// value null. Any other member's present null converts by its type.

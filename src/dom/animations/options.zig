@@ -272,7 +272,7 @@ fn rangeOption(value: typedefs.TimelineRangeOffsetOrCSSNumericValueOrCSSKeywordV
         // (CSSNumericValue) - any other object, a platform object of
         // another interface included (WebIDL 3.2.25 step 11).
         .timeline_range_offset => |offset| {
-            if (offset.rangeName) |name| {
+            if (offset.rangeName.getOrDefault(null)) |name| {
                 if (!isTimelineRangeName(name.asSlice())) return error.TypeError;
                 try text.appendSlice(allocator, name.asSlice());
             }

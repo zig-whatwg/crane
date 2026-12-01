@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 
@@ -12,7 +13,7 @@ pub const XRLayerInit = struct {
     space: *runtime.Instance,
     textureType: ?enums.XRTextureType = null,
     colorFormat: ?typedefs.GLenum = null,
-    depthFormat: ?typedefs.GLenum = null,
+    depthFormat: webidl.Opt(?typedefs.GLenum) = .notPassed(),
     mipLevels: ?u32 = null,
     viewPixelWidth: u32,
     viewPixelHeight: u32,

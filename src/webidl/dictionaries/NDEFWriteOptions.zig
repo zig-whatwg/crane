@@ -3,12 +3,13 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 
 pub const NDEFWriteOptions = struct {
     /// A WebIDL dictionary (the binding's dictionary rules read this marker).
     pub const webidl_dictionary = true;
     overwrite: ?bool = null,
-    signal: ?*runtime.Instance = null,
+    signal: webidl.Opt(?*runtime.Instance) = .notPassed(),
 
     /// Optional members' IDL default values: a member the value leaves
     /// unset is written with its default when converted to script.

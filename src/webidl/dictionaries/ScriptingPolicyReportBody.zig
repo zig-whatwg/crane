@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const ReportBody = @import("ReportBody.zig").ReportBody;
 
 pub const ScriptingPolicyReportBody = struct {
@@ -12,8 +13,8 @@ pub const ScriptingPolicyReportBody = struct {
     base: ReportBody,
 
     violationType: ?runtime.DOMString = null,
-    violationURL: ?runtime.USVString = null,
-    violationSample: ?runtime.USVString = null,
+    violationURL: webidl.Opt(?runtime.USVString) = .notPassed(),
+    violationSample: webidl.Opt(?runtime.USVString) = .notPassed(),
     lineno: ?u32 = null,
     colno: ?u32 = null,
 

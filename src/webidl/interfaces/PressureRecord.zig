@@ -75,26 +75,18 @@ pub const PressureRecord = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for PressureRecord
-    /// Generated from [Default] toJSON extended attribute
-    pub const PressureRecordToJSON = struct {
-        source: PressureSource,
-        state: PressureState,
-        time: DOMHighResTimeStamp,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "source", @import("interfaces").PressureRecord, "get_source" },
+        .{ "state", @import("interfaces").PressureRecord, "get_state" },
+        .{ "time", @import("interfaces").PressureRecord, "get_time" },
     };
 
     const delegates = .{
         .get_source = &get_source,
         .get_state = &get_state,
         .get_time = &get_time,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -194,10 +186,5 @@ pub const PressureRecord = struct {
 
     pub fn get_time(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
         return try PressureRecordImpl.get_time(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PressureRecordToJSON {
-        return try PressureRecordImpl.call_toJSON(instance);
     }
 };

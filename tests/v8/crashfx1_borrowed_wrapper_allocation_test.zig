@@ -8,7 +8,8 @@
 //! NodeWrapperRootsHandler::ResetRoot empties that very handle
 //! (docs/lessons/architecture-a-borrowed-wrapper-is-droppable-read-it-before-the-next-allocation.md).
 //!
-//! A dictionary's (and a [Default] toJSON result's) members did that: each member converted, THEN its key
+//! A dictionary's members did that (and a [Default] toJSON result's, until lane codegen1 made the binding read
+//! each through its attribute's getter path, key first: interface.zig defaultToJsonMember): each member converted, THEN its key
 //! string made (conversions.defineMember), THEN CreateDataProperty read the member. (The audit also reordered
 //! value_construction.settledPromise, but its only callers, protocol.createResolvedPromise and
 //! createRejectedPromise, hold the value through support.Relevant.of before it runs: a red form of this test
@@ -166,16 +167,8 @@ const Holder = struct {
     a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_: ?*runtime.Instance = null,
 };
 
-/// A [Default] toJSON result with one interface-typed attribute (PerformanceEventTiming's `target`), under
-/// `long_name`.
-const HolderToJSON = struct {
-    a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_a_member_with_a_long_name_: ?*runtime.Instance,
-    pub const default_to_json = true;
-};
-
 comptime {
     std.debug.assert(@hasField(Holder, long_name));
-    std.debug.assert(@hasField(HolderToJSON, long_name));
 }
 
 /// `T` with its one member the span.
@@ -224,12 +217,4 @@ test "a dictionary member whose wrapper nothing reaches is read before its key i
     const page = try Page.open(&queue);
     defer page.close();
     try convertUntilScavenged(Holder, page, &queue);
-}
-
-test "a [Default] toJSON member whose wrapper nothing reaches is read before its key is made" {
-    var queue = DeferredTeardown.init(testing.allocator);
-    defer queue.deinit();
-    const page = try Page.open(&queue);
-    defer page.close();
-    try convertUntilScavenged(HolderToJSON, page, &queue);
 }

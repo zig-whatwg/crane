@@ -1,6 +1,7 @@
 # Architecture: A curl multi handle is its agent's; the connections are its Browser's
 
 **Date**: 2026-10-12
+**Status** (2026-11-30, lane netthread1): the multi handle moved to the Browser too. libcurl does not support sharing connections between concurrent threads (docs/libcurl/opts/CURLSHOPT_SHARE.md, CURL_LOCK_DATA_CONNECT), and HTTP/2 multiplexes only on a connection "held by the same multi": one network thread per Browser now drives one multi handle (NetworkContext.networkThread), and each agent keeps only its side - its scheduler, its port, its fetches. The owner rule stands: the multi handle's owner is the thread that drives it.
 **Lesson**: Split network state by who may touch it: what one thread drives (a curl multi handle, the fetches its loop delivers) belongs to the agent whose event loop pumps it; what every thread of a Browser shares and no other Browser may (connections, DNS, TLS options, proxy, WebSocket's CONNECTING gate) belongs to the Browser, behind locks.
 
 **Why**: A curl multi handle may be driven by one thread at a time, and Crane runs every worker's agent on its own thread with its own loop. The instances design (4.2) put "the scheduler and its multi handle, fetches in flight" on the Browser when workers still shared the Browser's thread; one Browser-wide scheduler would have needed one thread to pump every agent's transfers, or a lock around curl's own iteration. The connection cache is the opposite: a share every Browser joined let one profile reuse - and observe - another's connections.

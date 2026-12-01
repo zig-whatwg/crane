@@ -5,8 +5,8 @@
 //! present null was "absent": `fetch(request, {signal: null})` kept an aborted
 //! request's signal and rejected (fetch/api/abort/general.any.js "Signal
 //! removed by setting to null"). So the member keeps its presence
-//! (`webidl.Opt(?T)`), as ShadowRootInit.customElementRegistry does; another
-//! dictionary's nullable member stays a plain optional.
+//! (`webidl.Opt(?T)`), as ShadowRootInit.customElementRegistry does - and,
+//! since lane codegen1 (queue 44 N2), every nullable member with no default.
 const std = @import("std");
 const codegen = @import("codegen");
 const testing = std.testing;
@@ -33,8 +33,8 @@ test "net1 codegen: RequestInit's signal keeps its presence" {
     try testing.expect(std.mem.indexOf(u8, output, "const webidl = @import(\"webidl\");") != null);
 }
 
-test "net1 codegen: another dictionary's nullable signal stays a plain optional" {
+test "net1 codegen: another dictionary's nullable signal keeps its presence too (lane codegen1 N2)" {
     const output = try generated(testing.allocator, "OtherInit");
     defer testing.allocator.free(output);
-    try testing.expect(std.mem.indexOf(u8, output, "signal: ?*runtime.Instance = null") != null);
+    try testing.expect(std.mem.indexOf(u8, output, "signal: webidl.Opt(?*runtime.Instance) = .notPassed()") != null);
 }

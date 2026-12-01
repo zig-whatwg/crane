@@ -107,17 +107,3 @@ pub fn get_heading(instance: *runtime.Instance) anyerror!?f64 {
 pub fn get_speed(instance: *runtime.Instance) anyerror!?f64 {
     return (try getInternal(instance)).speed;
 }
-
-/// Operation: toJSON (§9.5, [Default] object toJSON())
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!GeolocationCoordinates.GeolocationCoordinatesToJSON {
-    const internal = try getInternal(instance);
-    return .{
-        .accuracy = internal.accuracy,
-        .latitude = internal.latitude,
-        .longitude = internal.longitude,
-        .altitude = internal.altitude,
-        .altitudeAccuracy = internal.altitude_accuracy,
-        .heading = internal.heading,
-        .speed = internal.speed,
-    };
-}
