@@ -110,7 +110,7 @@ fn make(data_transfer: *runtime.Instance, store: *drag_data_store.Store, id: u32
     instance.getState(State).own._internal = internal;
     // The DataTransfer already has its wrapper: script reached this item
     // through its `items`.
-    engine.traceChild(instance, data_transfer, data_transfer_slot);
+    try engine.traceChildChecked(instance, data_transfer, data_transfer_slot);
     return instance;
 }
 

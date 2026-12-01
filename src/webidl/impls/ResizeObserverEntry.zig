@@ -122,7 +122,7 @@ pub fn get_target(instance: *runtime.Instance) anyerror!*runtime.Instance {
 pub fn get_contentRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     const rect = internal.rect orelse return error.InvalidStateError;
-    if (!internal.rect_edge.drawn) internal.rect_edge.hold(instance, rect);
+    if (!internal.rect_edge.drawn) try internal.rect_edge.hold(instance, rect);
     return rect;
 }
 
@@ -144,7 +144,8 @@ fn sizeArray(instance: *runtime.Instance, which: Box) anyerror!runtime.JSValue {
         object.releaseIfUnwrapped(generation);
         return err;
     };
-    engine.traceValue(instance, array.value, array_slots[index]);
+    errdefer array.release();
+    try engine.traceValueChecked(instance, array.value, array_slots[index]);
     internal.arrays_made[index] = true;
     return array.take();
 }

@@ -93,14 +93,18 @@ const source_slot: engine.TracedSlot = .{ .name = "source" };
 /// long as the event. A source of the event's own realm needs none: the
 /// event goes with that realm, and the realm keeps its Window while it
 /// lives.
-fn holdSource(instance: *runtime.Instance, internal: *InternalState, source: typedefs.MessageEventSource) void {
+///
+/// Fails, holding nothing, when the source could not be kept (lane
+/// traceerr1): the hold of a port or a worker was dropped, and the event
+/// named a source nothing kept.
+fn holdSource(instance: *runtime.Instance, internal: *InternalState, source: typedefs.MessageEventSource) engine.Error!void {
     switch (source) {
         .window_proxy => |window| {
             if (window.ctx == instance.ctx) return;
+            try engine.traceValueChecked(instance, .{ .instance = window }, source_slot);
             internal.source_window = runtime.window_holders.Link.of(window);
-            engine.traceValue(instance, .{ .instance = window }, source_slot);
         },
-        inline else => |object| internal.source_hold = engine.keepValueTracedFor(instance, instance.ctx, .{ .instance = object }) catch null,
+        inline else => |object| internal.source_hold = try engine.keepValueTracedFor(instance, instance.ctx, .{ .instance = object }),
     }
 }
 
@@ -264,7 +268,7 @@ fn initialize(instance: *runtime.Instance, event_type: runtime.DOMString, init_d
     if (init_dict.source) |source| {
         // With no engine to wrap in (a unit test's realm) there is no
         // collector either, and nothing to hold.
-        if (state.own._internal) |internal| holdSource(instance, internal, source);
+        if (state.own._internal) |internal| try holdSource(instance, internal, source);
     }
 
     // The frozen array is what keeps the ports before script first reads
@@ -485,10 +489,12 @@ pub fn call_initMessageEvent(instance: *runtime.Instance, @"type": runtime.DOMSt
     state.own.lastEventId = next_last_event_id;
 
     // "source": the event holds its wrapper, as the constructor's does.
-    state.own.source = if (source.was_passed) source.value else null;
-    if (state.own.source) |source_value| {
-        if (state.own._internal) |internal| holdSource(instance, internal, source_value);
+    // Held before it is named (lane traceerr1).
+    const new_source = if (source.was_passed) source.value else null;
+    if (new_source) |source_value| {
+        if (state.own._internal) |internal| try holdSource(instance, internal, source_value);
     }
+    state.own.source = new_source;
 
     // "ports": a new frozen array of the given ports - a new object even for
     // the same ports ("initMessageEvent() changes ev.ports"), made at once

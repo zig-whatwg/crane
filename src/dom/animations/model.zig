@@ -139,6 +139,7 @@ pub const Effect = struct {
     /// 5.3 "set the target element": the traced edge follows it.
     pub fn setTarget(self: *Effect, element: ?*runtime.Instance) void {
         if (element) |e| {
+            // traced-edges: leak-shape: the target is a generation Link (Link.get answers null once it is freed), so a lost edge never reads a freed element
             engine.traceChild(self.instance, e, target_slot);
             self.target = Link.to(e);
         } else {
@@ -335,6 +336,7 @@ pub const Animation = struct {
         const old_document = self.documentForTiming();
         // 3. The traced edge follows the member script reads.
         if (new_timeline) |timeline| {
+            // traced-edges: leak-shape: the timeline is a generation Link (Link.get answers null once it is freed), so a lost edge never reads a freed timeline
             engine.traceChild(self.instance, timeline, timeline_slot);
             self.timeline = Link.to(timeline);
         } else {
@@ -368,6 +370,7 @@ pub const Animation = struct {
         if (self.effectModel()) |effect| effect.animation = null;
         // 6.
         if (new_effect) |instance| {
+            // traced-edges: leak-shape: the effect is a generation Link (Link.get answers null once it is freed), so a lost edge never reads a freed effect
             engine.traceChild(self.instance, instance, effect_slot);
             self.effect = Link.to(instance);
             if (hooks.effectOf(instance)) |effect| effect.animation = Link.to(self.instance);
@@ -842,7 +845,13 @@ pub const Animation = struct {
             @import("css_animations.zig").isListedMember(self);
         if (keep == self.kept) return;
         if (!self.instance.ctx.hasEngine()) return;
-        if (keep) engine.keepPlatformObjectAlive(self.instance) else engine.releasePlatformObject(self.instance);
+        // A keep the engine could not record is not taken (lane traceerr1):
+        // `kept` stays false, so no release ends another owner's keep, and
+        // the next settle tries again. The animation's links are generation
+        // Links: one collected meanwhile is read as gone.
+        if (keep) {
+            engine.keepPlatformObjectAliveChecked(self.instance) catch return;
+        } else engine.releasePlatformObject(self.instance);
         self.kept = keep;
     }
 

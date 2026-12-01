@@ -25,7 +25,7 @@ pub fn get_fonts(instance: *runtime.Instance) anyerror!*runtime.Instance {
             internal.fonts_kept.made(made);
             break :blk made;
         };
-        internal.fonts_kept.handOut(instance, fonts, .{ .name = "fonts" });
+        try internal.fonts_kept.handOut(instance, fonts, .{ .name = "fonts" });
         return fonts;
     }
     if (try dom.document_internals.workerFontsOf(instance)) |fonts| {

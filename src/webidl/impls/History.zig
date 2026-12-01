@@ -252,7 +252,8 @@ fn stateValue(history: *runtime.Instance, internal: *InternalState, entry: *join
     }
     // Restored in the History's relevant realm - its window's.
     const owned = try navigation_entries.deserialize(internal.window.?.ctx, entry.state);
-    engine.traceValue(history, owned.value, state_slot);
+    errdefer owned.release();
+    try engine.traceValueChecked(history, owned.value, state_slot);
     internal.state_entry = entry.id;
     internal.has_state = true;
     return owned;

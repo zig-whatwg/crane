@@ -7,8 +7,9 @@
 //! on each test realm - the test document's and every frame's or popup's
 //! that loads the vendor file:
 //!
-//!   click(element)                WebDriver 12.5.1 Element Click
-//!   send_keys(element, keys)      WebDriver 12.5.3 Element Send Keys
+//!   click(selectors, context)     WebDriver 12.5.1 Element Click
+//!   send_keys(selectors, keys, context)
+//!                                 WebDriver 12.5.3 Element Send Keys
 //!   action_sequence(actions, ctx) WebDriver 15.7 Perform Actions (15.5-15.6)
 //!   minimize_window(ctx)          WebDriver 11.8.4 Minimize Window
 //!   set_window_rect(rect, ctx)    WebDriver 11.8.2 Set Window Rect (restores)
@@ -29,8 +30,9 @@
 //!                                 parameters are stringified by the vendor
 //!                                 file
 //!
-//! Each returns a promise and runs as tasks: the command's first step is a
-//! task queued on the page's event loop - a command reaches the page from
+//! Each returns a promise and runs as tasks, one command at a time in the
+//! order the test made them (`TestDriver.running`): the command's first step
+//! is a task queued on the page's event loop - a command reaches the page from
 //! outside it, after the tasks the page queued before it asked - and its
 //! later steps run from a timer, a tick of actions per timer, each tick
 //! waiting its duration before the next; the promise settles after the
@@ -38,6 +40,15 @@
 //! default action they have - are the engine's (src/html/user_input.zig,
 //! focus.zig, user_activation.zig): the remote end decides which input a
 //! command is, the user agent what that input does.
+//!
+//! Element arguments reach click, send_keys and a pointerMove's origin as
+//! wptrunner's client sends them (`ElementPath`): the vendor file turns the
+//! element into its selector array and context when the test calls
+//! test_driver (testdriver-extra.js's get_selector_array and get_context,
+//! copied there), and the command finds the element by them when it starts,
+//! as wptrunner's executor does with WebDriver's Find Elements
+//! (`Command.findElement`). A command reaches whatever element is at that
+//! path then (lane loaf2, queue 53, [ruling loaf2-1]).
 //!
 //! Pointer input sources (WebDriver 15.2.3): every mouse source moves the one
 //! mouse; each pen or touch source is a pointer of its own (`PointerSource`,
@@ -51,8 +62,9 @@
 //! existing target/image-map handling; pointer-origin moves require zero
 //! offsets.
 //!
-//! Lifetimes. Input commands hold elements weakly (their generation): a
-//! listener can remove or collect them. Computed-name and computed-role
+//! Lifetimes. Input commands hold their element paths, and the elements
+//! found by them weakly (their generation): a listener can remove or
+//! collect them. Computed-name and computed-role
 //! commands own their pending argument and keep the weak teardown guard.
 //! Every armed timer belongs to a command in `commands`; `endTest` - run when a
 //! test ends, before its page goes, and at shutdown - cancels them and gives
@@ -162,6 +174,20 @@ pub const TestDriver = struct {
     allocator: std.mem.Allocator,
     builtins: [std.enums.values(Native).len]runtime.BuiltinFunction,
     commands: std.ArrayListUnmanaged(*Command) = .empty,
+    /// The command running now, and those waiting their turn, in the order
+    /// the test made them ([ruling loaf2-2]). wptrunner's executor takes one
+    /// testdriver message, performs it and answers it before it takes the
+    /// next (web-platform-tests at 2358bd48357992d5f3f9d6aaa2040aa018aaa093,
+    /// tools/wptrunner/wptrunner/executors/executorwebdriver.py
+    /// WebDriverTestDriverProtocolPart.run, executors/base.py
+    /// CallbackHandler.process_action), so a command a test makes while
+    /// another runs starts when that one has finished: in Chrome's run of
+    /// long-animation-frame/loaf-first-ui-event.html, subtest 3's click began
+    /// only after subtest 2's action sequence answered. WebDriver BiDi
+    /// commands run beside them (`Command.concurrent`), as base.py's
+    /// AsyncCallbackHandler runs executors/asyncactions.py's async actions.
+    running: ?*Command = null,
+    waiting: std.ArrayListUnmanaged(*Command) = .empty,
     /// WebDriver's input state for the test's session: every mouse source
     /// moves the one mouse (a page has one), each pen and touch source drives
     /// a pointer of its own, each key source keeps its keys.
@@ -185,6 +211,7 @@ pub const TestDriver = struct {
     pub fn destroy(self: *TestDriver) void {
         self.endTest();
         self.commands.deinit(self.allocator);
+        self.waiting.deinit(self.allocator);
         self.key_sources.deinit(self.allocator);
         self.pointer_sources.deinit(self.allocator);
         self.allocator.destroy(self);
@@ -210,6 +237,8 @@ pub const TestDriver = struct {
         for (self.commands.items) |command| command.releasePermissionBatch();
         for (self.commands.items) |command| command.free();
         self.commands.clearRetainingCapacity();
+        self.running = null;
+        self.waiting.clearRetainingCapacity();
         for (self.key_sources.items) |*source| source.deinit(self.allocator);
         self.key_sources.clearRetainingCapacity();
         for (self.pointer_sources.items) |source| source.destroy(self.allocator);
@@ -304,10 +333,36 @@ pub const TestDriver = struct {
     }
 
     fn removeCommand(self: *TestDriver, command: *Command) void {
+        for (self.waiting.items, 0..) |c, i| {
+            if (c != command) continue;
+            _ = self.waiting.orderedRemove(i);
+            break;
+        }
         for (self.commands.items, 0..) |c, i| {
             if (c != command) continue;
             _ = self.commands.swapRemove(i);
             return;
+        }
+    }
+
+    /// A new command's turn: at once for a WebDriver BiDi command, or when
+    /// nothing runs; else behind the commands waiting already.
+    fn admit(self: *TestDriver, command: *Command) void {
+        if (!command.concurrent and self.running != null) {
+            self.waiting.append(self.allocator, command) catch command.reject(outOfMemory());
+            return;
+        }
+        if (!command.concurrent) self.running = command;
+        if (!command.queueStart()) command.reject(.{ .code = "unknown error", .message = "the realm has no timers" });
+    }
+
+    /// The running command finished: the next waiting one starts (one that
+    /// cannot is rejected, and the one after it starts).
+    fn startNext(self: *TestDriver) void {
+        while (self.running == null and self.waiting.items.len != 0) {
+            const next = self.waiting.orderedRemove(0);
+            self.running = next;
+            if (!next.queueStart()) next.reject(.{ .code = "unknown error", .message = "the realm has no timers" });
         }
     }
 };
@@ -627,7 +682,35 @@ const PointerProperties = struct {
 const Origin = union(enum) {
     viewport,
     pointer,
+    /// An element origin as wptrunner's client sends it (`ElementPath`):
+    /// found when the sequence starts (`Command.findOrigins`), and an
+    /// `.element` from then on.
+    path: ElementPath,
     element: Weak,
+};
+
+/// An element argument as wptrunner's client sends it: the selector array
+/// testdriver-extra.js's `get_selector_array` took when the test called
+/// test_driver, and the window its `get_context` gave (copied into the
+/// vendor file, resources/testdriver-vendor.js). wptrunner's executor finds
+/// the element by them only when it runs the command
+/// (tools/wptrunner/wptrunner/executors/actions.py ClickAction,
+/// SendKeysAction, ActionSequenceAction.get_element), so a command reaches
+/// whatever element is at that path then - not the one the test passed, if
+/// that one moved or was replaced (lane loaf2, queue 53, [ruling loaf2-1]:
+/// every browser's wpt.fyi run scores it so).
+const ElementPath = struct {
+    /// OWNED: each string and the slice.
+    selectors: [][]u8,
+    /// The element's window, or null for the caller's (a pointerMove
+    /// origin's: the sequence's context, `Command.context`).
+    context: ?Weak = null,
+
+    fn deinit(self: *ElementPath, allocator: std.mem.Allocator) void {
+        for (self.selectors) |selector| allocator.free(selector);
+        allocator.free(self.selectors);
+        self.selectors = &.{};
+    }
 };
 
 const Action = struct {
@@ -649,6 +732,7 @@ const Action = struct {
     fn deinit(self: *Action, allocator: std.mem.Allocator) void {
         allocator.free(self.source_id);
         allocator.free(self.value);
+        if (self.origin == .path) self.origin.path.deinit(allocator);
     }
 };
 
@@ -723,8 +807,16 @@ const Command = struct {
     capability: engine.PromiseCapability,
     /// The caller's window, weakly: a command whose window closed is dropped.
     window: ?Weak,
-    /// The element an input or computed-accessibility command acts on.
+    /// The element an input or computed-accessibility command acts on: for
+    /// click and send_keys, the one `path` names when the command starts.
     element: ?Weak = null,
+    /// click's and send_keys's element argument, as wptrunner's client sends
+    /// it: found when the command starts (`start`).
+    path: ?ElementPath = null,
+    /// An action sequence's context: the window of its pointerMove origins
+    /// (testdriver-extra.js action_sequence), in which `findOrigins` finds
+    /// them; null for the caller's.
+    context: ?Weak = null,
     /// Only computed commands retain their argument until completion.
     pending_element: ?engine.Owned = null,
     /// send_keys's text, or get_named_cookie's name. OWNED.
@@ -750,6 +842,12 @@ const Command = struct {
     /// OWNED.
     webauthn_op: Native = .add_virtual_authenticator,
     webauthn_args: [3][]u8 = .{ &.{}, &.{}, &.{} },
+    /// A WebDriver BiDi command: it runs beside the others rather than in
+    /// their order (TestDriver.running).
+    concurrent: bool = false,
+    /// The words of a failure made for this command (`selectorFailure`).
+    /// OWNED.
+    failure_text: []u8 = &.{},
     /// The queued task of the command's first step, or of its next tick,
     /// until it runs.
     start_task: ?*StartTask = null,
@@ -824,6 +922,7 @@ const Command = struct {
         self.releasePermissionBatch();
         engine.releasePromiseCapability(&self.capability);
         if (self.pending_element) |element| element.release();
+        if (self.path) |*path| path.deinit(allocator);
         if (self.own_key_source) |id| {
             self.driver.removeKeySource(id);
             allocator.free(id);
@@ -833,6 +932,7 @@ const Command = struct {
         if (self.permission_origin) |origin| allocator.free(origin);
         for (self.webauthn_args) |arg| allocator.free(arg);
         allocator.free(self.text);
+        allocator.free(self.failure_text);
         allocator.destroy(self);
     }
 
@@ -858,14 +958,24 @@ const Command = struct {
 
     fn reject(self: *Command, failure: Failure) void {
         var buffer: [256]u8 = undefined;
-        const message = std.fmt.bufPrint(&buffer, "{s}: {s}", .{ failure.code, failure.message }) catch failure.code;
+        // The command is freed below: its allocator is taken first.
+        const allocator = self.driver.allocator;
+        const long = if (failure.code.len + failure.message.len + 2 > buffer.len) std.fmt.allocPrint(allocator, "{s}: {s}", .{ failure.code, failure.message }) catch null else null;
+        defer if (long) |text| allocator.free(text);
+        const message = long orelse (std.fmt.bufPrint(&buffer, "{s}: {s}", .{ failure.code, failure.message }) catch failure.code);
         engine.rejectPromise(&self.capability, JSValue.fromStringRef(message)) catch |err| log.debug("reject: {}", .{err});
         self.finish();
     }
 
     fn finish(self: *Command) void {
-        self.driver.removeCommand(self);
+        const driver = self.driver;
+        driver.removeCommand(self);
+        const was_running = driver.running == self;
         self.free();
+        if (was_running) {
+            driver.running = null;
+            driver.startNext();
+        }
     }
 
     /// The timer's callback (and the first step's task): the command's next
@@ -916,16 +1026,124 @@ const Command = struct {
 
     /// The command's own steps before its actions; a failure, or null.
     fn start(self: *Command) ?Failure {
+        // wptrunner's executor finds the element argument as it runs the
+        // command (executors/actions.py ClickAction, SendKeysAction): the
+        // element at the path now.
+        if (self.path) |*path| switch (self.findElement(path.selectors, path.context)) {
+            .element => |element| self.element = Weak.of(element),
+            .failure => |failure| return failure,
+        };
         return switch (self.kind) {
             .click => self.startElementClick(),
             .send_keys => self.startElementSendKeys(),
-            .actions => null,
+            .actions => self.findOrigins(),
             .minimize => self.setSystemVisibility(.hidden),
             .restore => self.setSystemVisibility(.visible),
             .get_rect, .get_cookies, .get_named_cookie, .delete_cookies, .computed_role, .computed_label, .webauthn => null,
             .set_permission => self.startSetPermission(),
             .set_geolocation_override => self.startSetGeolocationOverride(),
         };
+    }
+
+    const Found = union(enum) { element: *Instance, failure: Failure };
+
+    /// wptrunner's executor, for an element argument sent as a selector
+    /// array: SelectorProtocolPart.element_by_selector_array (web-platform-
+    /// tests at 2358bd48357992d5f3f9d6aaa2040aa018aaa093,
+    /// tools/wptrunner/wptrunner/executors/protocol.py), the one element
+    /// the array selects now - none, or more than one, is an error.
+    /// The first selector is found as WebDriver's Find Elements finds it, in
+    /// the context's document. Each later one is found in the shadow roots
+    /// of the elements the one before it found
+    /// (MarionetteSelectorProtocolPart.elements_by_selector_array,
+    /// executors/executormarionette.py, which also searches the document
+    /// again when those elements have no shadow root). [ruling loaf2-1] (a):
+    /// Chrome's and Safari's WebDriver classic path,
+    /// WebDriverSelectorProtocolPart, raises NotImplementedError for a chain
+    /// longer than one; they lack it, Firefox walks it.
+    fn findElement(self: *Command, selectors: []const []u8, context: ?Weak) Found {
+        const allocator = self.driver.allocator;
+        const document = self.contextDocument(context) orelse return .{ .failure = noSuchWindow() };
+        var scopes: std.ArrayList(*Instance) = .empty;
+        defer scopes.deinit(allocator);
+        var found: std.ArrayList(*dom.NodeBase) = .empty;
+        defer found.deinit(allocator);
+        for (selectors, 0..) |selector, i| {
+            found.clearRetainingCapacity();
+            // Find Elements' CSS selector strategy, from the document: the
+            // drivers' start node (a lone ":scope", testdriver-extra.js's
+            // path for an id-less detached element, finds the document's
+            // root element in every browser: docs/lessons/
+            // testing-wpt-testdriver-selectors-can-test-the-wrong-node.md).
+            if (scopes.items.len == 0) scopes.append(allocator, document) catch return .{ .failure = outOfMemory() };
+            for (scopes.items) |scope| {
+                dom.selector_matching.querySelectorAll(allocator, scope, selector, &found) catch |err| return .{ .failure = switch (err) {
+                    error.SyntaxError => .{ .code = "invalid selector", .message = "the element's selector does not parse" },
+                    error.OutOfMemory => outOfMemory(),
+                } };
+            }
+            if (i + 1 == selectors.len) break;
+            scopes.clearRetainingCapacity();
+            for (found.items) |node| {
+                const host = node.registeredInstance() orelse continue;
+                const root = dom.custom_elements.shadowRootOf(host) orelse continue;
+                scopes.append(allocator, root) catch return .{ .failure = outOfMemory() };
+            }
+        }
+        const element = if (found.items.len == 1) found.items[0].registeredInstance() else null;
+        return if (element) |e| .{ .element = e } else .{ .failure = self.selectorFailure(selectors, found.items.len > 1) };
+    }
+
+    /// SelectorProtocolPart.element_by_selector_array's ValueError, in its
+    /// own words ("Selector array '[...]' matches no elements" / "matches
+    /// multiple elements", the array as Python prints a list), and a log
+    /// line for each ([ruling loaf2-2] (2): the command is rejected; the
+    /// harness ERROR wptrunner also ends the file with is the integrator's
+    /// decision, from the files the FULL A/B finds this in).
+    fn selectorFailure(self: *Command, selectors: []const []u8, many: bool) Failure {
+        const allocator = self.driver.allocator;
+        var text: std.Io.Writer.Allocating = .init(allocator);
+        defer text.deinit();
+        const w = &text.writer;
+        w.writeAll("Selector array '[") catch return outOfMemory();
+        for (selectors, 0..) |selector, i| w.print("{s}'{s}'", .{ if (i == 0) "" else ", ", selector }) catch return outOfMemory();
+        w.print("]' matches {s} elements", .{if (many) "multiple" else "no"}) catch return outOfMemory();
+        allocator.free(self.failure_text);
+        self.failure_text = text.toOwnedSlice() catch return outOfMemory();
+        log.warn("test_driver: {s}", .{self.failure_text});
+        return .{ .code = "error", .message = self.failure_text };
+    }
+
+    /// The document a context names when a command runs: the active
+    /// document of the window's browsing context - WebDriver's context is the
+    /// navigable, whatever document it shows now - or the caller's for null.
+    fn contextDocument(self: *Command, context: ?Weak) ?*Instance {
+        const weak = context orelse self.window orelse return null;
+        const window = weak.get() orelse return null;
+        const browsing_context = browser_state.browsingContextOf(window) orelse return null;
+        if (browsing_context.is_closed) return null;
+        const active_ptr = browsing_context.getActiveWindow() orelse return null;
+        const active: *Instance = @ptrCast(@alignCast(active_ptr));
+        return interfaces.Window.get_document(active) catch null;
+    }
+
+    /// wptrunner's ActionSequenceAction (executors/actions.py): every
+    /// pointerMove origin sent as a selector array is found before the
+    /// actions are performed, in the sequence's context.
+    fn findOrigins(self: *Command) ?Failure {
+        for (self.ticks.items) |*tick| {
+            for (tick.actions.items) |*action| {
+                if (action.origin != .path) continue;
+                switch (self.findElement(action.origin.path.selectors, self.context)) {
+                    .element => |element| {
+                        action.origin.path.deinit(self.driver.allocator);
+                        action.origin = .{ .element = Weak.of(element) };
+                    },
+                    .failure => |failure| return failure,
+                }
+            }
+        }
+        return null;
     }
 
     /// WebDriver 12.4.9/10's semantic computation, with the testdriver
@@ -1280,6 +1498,8 @@ const Command = struct {
                 // offset: the origin itself, or an image map's area.
                 return .{ .target = user_input.hitTest(element, action.x, action.y) };
             },
+            // The sequence's start found every path (`findOrigins`).
+            .path => return .{ .failure = staleElement() },
             .pointer => {
                 if (action.x != 0 or action.y != 0) return .{ .failure = unsupportedMove() };
                 return .stay;
@@ -1778,6 +1998,24 @@ fn isElement(instance: *Instance) bool {
     return html.form_associated.isElement(instance);
 }
 
+/// An element argument as the vendor file sends it: the selector array
+/// testdriver-extra.js's get_selector_array took (a non-empty sequence of
+/// strings), and the element's window from its get_context.
+fn elementPathArgument(realm: runtime.Context, selectors_value: JSValue, context_value: JSValue, allocator: std.mem.Allocator) error{ Invalid, OutOfMemory }!ElementPath {
+    const selectors = (engine.convertToSequenceOfDOMStrings(realm, selectors_value, allocator) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.Invalid,
+    }) orelse return error.Invalid;
+    var path: ElementPath = .{ .selectors = selectors };
+    errdefer path.deinit(allocator);
+    if (selectors.len == 0) return error.Invalid;
+    if (!context_value.isNullOrUndefined()) {
+        const window = windowArgument(realm, context_value) orelse return error.Invalid;
+        path.context = Weak.of(window);
+    }
+    return path;
+}
+
 /// A native call: a command with a promise, its steps queued as a task.
 fn startCommand(driver: *TestDriver, realm: runtime.Context, native: Native, args: []const JSValue) runtime.EngineError!JSValue {
     const allocator = driver.allocator;
@@ -1807,24 +2045,29 @@ fn startCommand(driver: *TestDriver, realm: runtime.Context, native: Native, arg
             command.pending_element = engine.retainValue(element.?.ctx, .{ .instance = element.? }) catch break :blk outOfMemory();
             break :blk null;
         },
+        // click(selectors, context) and send_keys(selectors, keys, context):
+        // the element as wptrunner's client sends it (the vendor file).
         .click => blk: {
             command.kind = .click;
-            const element = engine.convertToPlatformObject(realm, argument(args, 0));
-            if (element == null or !isElement(element.?)) break :blk .{ .code = "invalid argument", .message = "click takes an element" };
-            command.element = Weak.of(element.?);
+            command.path = elementPathArgument(realm, argument(args, 0), argument(args, 1), allocator) catch |err| break :blk switch (err) {
+                error.Invalid => invalid("click takes an element's selector array and context"),
+                error.OutOfMemory => outOfMemory(),
+            };
             break :blk null;
         },
         .send_keys => blk: {
             command.kind = .send_keys;
-            const element = engine.convertToPlatformObject(realm, argument(args, 0));
-            if (element == null or !isElement(element.?)) break :blk .{ .code = "invalid argument", .message = "send_keys takes an element" };
-            command.element = Weak.of(element.?);
+            command.path = elementPathArgument(realm, argument(args, 0), argument(args, 2), allocator) catch |err| break :blk switch (err) {
+                error.Invalid => invalid("send_keys takes an element's selector array and context"),
+                error.OutOfMemory => outOfMemory(),
+            };
             command.text = engine.convertToDOMString(realm, argument(args, 1), allocator) catch break :blk .{ .code = "invalid argument", .message = "keys is not a string" };
             break :blk null;
         },
         .action_sequence => blk: {
             command.kind = .actions;
             if (windowArgument(realm, argument(args, 1))) |context| {
+                command.context = Weak.of(context);
                 command.key_document = if (interfaces.Window.get_document(context) catch null) |d| Weak.of(d) else null;
             }
             break :blk parseActions(command, realm, argument(args, 0));
@@ -1855,6 +2098,11 @@ fn startCommand(driver: *TestDriver, realm: runtime.Context, native: Native, arg
         },
         .set_permission => blk: {
             command.kind = .set_permission;
+            // set_permission(parameters, context, bidi): the vendor file's
+            // WebDriver BiDi permissions.setPermission passes `bidi`, one of
+            // wptrunner's async actions (executors/asyncactions.py);
+            // test_driver.set_permission is the classic command.
+            command.concurrent = !argument(args, 2).isNullOrUndefined();
             const context_arg = argument(args, 1);
             const target = if (context_arg.isNullOrUndefined()) caller else windowArgument(realm, context_arg);
             command.target_window = if (target) |window| Weak.of(window) else null;
@@ -1876,6 +2124,9 @@ fn startCommand(driver: *TestDriver, realm: runtime.Context, native: Native, arg
         },
         .bidi_set_geolocation_override => blk: {
             command.kind = .set_geolocation_override;
+            // WebDriver BiDi emulation.setGeolocationOverride: one of
+            // wptrunner's async actions (executors/asyncactions.py).
+            command.concurrent = true;
             command.target_window = if (caller) |window| Weak.of(window) else null;
             if (caller == null) break :blk noSuchWindow();
             var parsed = GeolocationOverrideParameters{ .realm = realm, .input = argument(args, 0) };
@@ -1923,8 +2174,8 @@ fn startCommand(driver: *TestDriver, realm: runtime.Context, native: Native, arg
     };
     if (failure) |f| {
         command.reject(f);
-    } else if (!command.queueStart()) {
-        command.reject(.{ .code = "unknown error", .message = "the realm has no timers" });
+    } else {
+        driver.admit(command);
     }
     return promise.take();
 }
@@ -2218,9 +2469,18 @@ fn parseAction(realm: runtime.Context, object: JSValue, source_type: SourceType,
                     action.origin = .pointer;
                 } else return error.Invalid;
             } else {
-                const element = engine.convertToPlatformObject(realm, origin.borrow()) orelse return error.Invalid;
-                if (!isElement(element)) return error.Invalid;
-                action.origin = .{ .element = Weak.of(element) };
+                // An element origin, as wptrunner's client sends it:
+                // {selectors} (testdriver-extra.js action_sequence), found
+                // when the sequence starts (Command.findOrigins).
+                if (engine.typeOf(realm, origin.value) != .object) return error.Invalid;
+                const selectors_value = engine.getProperty(realm, origin.borrow(), "selectors") catch return error.Invalid;
+                defer selectors_value.release();
+                const selectors = (engine.convertToSequenceOfDOMStrings(realm, selectors_value.borrow(), allocator) catch |err| return switch (err) {
+                    error.OutOfMemory => error.OutOfMemory,
+                    else => error.Invalid,
+                }) orelse return error.Invalid;
+                action.origin = .{ .path = .{ .selectors = selectors } };
+                if (selectors.len == 0) return error.Invalid;
             }
         },
     }

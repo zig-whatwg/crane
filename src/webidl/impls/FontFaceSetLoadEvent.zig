@@ -54,7 +54,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": typedefs.CSSOMStri
     for (members, values) |member, *value| value.* = .{ .instance = member };
     const array = try engine.createFrozenArray(ctx, values);
     defer array.release();
-    engine.traceValue(instance, array.borrow(), faces_slot);
+    try engine.traceValueChecked(instance, array.borrow(), faces_slot);
 }
 
 /// SameObject: each binding read owns a hold of the same traced array.

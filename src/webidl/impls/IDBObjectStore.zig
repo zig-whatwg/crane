@@ -111,12 +111,14 @@ pub fn installHooks() void {
 fn attachStore(instance: *runtime.Instance, store: *BackendObjectStore, transaction: *runtime.Instance, transfer: bool) !void {
     const internal = instance.getState(State).own._internal orelse return error.InvalidStateError;
     std.debug.assert(internal.store == null);
+    // The edge first (lane traceerr1): a failed one leaves the store
+    // unattached.
+    try engine.traceChildChecked(instance, transaction, .{ .name = "idb.transaction" });
     store.retain();
     store.transaction.retain();
     if (transfer) store.releaseHeapOwnership();
     internal.store = store;
     internal.transaction = transaction;
-    engine.traceChild(instance, transaction, .{ .name = "idb.transaction" });
 }
 
 /// Getter for name
@@ -333,9 +335,10 @@ fn wrapIndex(instance: *runtime.Instance, internal: *InternalState, index: *stor
     const wrapper = try interfaces.IDBIndex.init(internal.allocator, instance.ctx);
     errdefer runtime.Instance.deinit(wrapper);
     try dom.indexeddb.attachIndex(wrapper, index, instance);
+    // Kept, then listed (lane traceerr1).
+    try engine.traceChildChecked(instance, wrapper, .{ .name = slot });
     internal.index_wrappers.appendAssumeCapacity(.{ .index = index, .instance = wrapper, .slot = slot });
     internal.next_index_slot += 1;
-    engine.traceChild(instance, wrapper, .{ .name = slot });
     return wrapper;
 }
 

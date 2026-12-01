@@ -306,7 +306,9 @@ fn syncPendingActivity(instance: *runtime.Instance) void {
         break :blk !internal.detached and state.enabled and state.entangled;
     } else false;
     if (active) {
-        if (!internal.kept_alive) engine.keepPlatformObjectAlive(instance);
+        // A keep the engine could not record is not taken (lane traceerr1):
+        // `kept_alive` stays false, and the next sync tries again.
+        if (!internal.kept_alive) engine.keepPlatformObjectAliveChecked(instance) catch return;
         internal.kept_alive = true;
     } else releasePendingActivity(instance);
 }

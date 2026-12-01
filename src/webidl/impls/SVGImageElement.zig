@@ -122,8 +122,13 @@ fn queueUpdate(instance: *runtime.Instance) void {
         .realm = instance.ctx,
         .allocator = allocator,
     };
+    // A keep the engine could not record: at once, as with no memory for
+    // the microtask (lane traceerr1).
+    engine.keepPlatformObjectAliveChecked(instance) catch {
+        allocator.destroy(context);
+        return updateNow(instance);
+    };
     internal.queued = Queued.of(document);
-    engine.keepPlatformObjectAlive(instance);
     dom.document_lifecycle.delayLoadEvent(document);
     loop.queueMicrotask(.{ .callback = UpdateMicrotask.run, .context = context });
 }

@@ -98,6 +98,7 @@ const GeolocationSlot = struct {
         self.cached_position_generation = runtime.SlabAllocator.generationOf(pos);
         self.cached_timestamp = timestamp;
         self.cached_is_high_accuracy = is_high_accuracy;
+        // traced-edges: leak-shape: the cached position is read only while its slab generation is cached_position_generation, so a lost edge never reads a freed position
         engine.traceChild(self.geolocation, pos, cached_position_slot);
     }
 

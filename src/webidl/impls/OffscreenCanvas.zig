@@ -240,7 +240,7 @@ pub fn call_getContext(instance: *runtime.Instance, contextId: enums.OffscreenRe
         .detached => unreachable,
     }
     const made = internal.context() orelse return null;
-    internal.context_kept.handOut(instance, made, context_slot);
+    try internal.context_kept.handOut(instance, made, context_slot);
     return .{ .offscreen_canvas_rendering_context2d = made };
 }
 

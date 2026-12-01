@@ -659,7 +659,11 @@ pub fn get_ancestorOrigins(instance: *runtime.Instance) anyerror!*runtime.Instan
         }
         if (internal.empty_ancestor_origins) |list| return list;
         const list = try dom.string_lists.create(instance.ctx, &.{});
-        internal.empty_ancestor_origins_edge.hold(instance, list);
+        // Kept only once the edge is drawn (lane traceerr1).
+        internal.empty_ancestor_origins_edge.hold(instance, list) catch |err| {
+            runtime.gc.releaseOwned(list);
+            return err;
+        };
         internal.empty_ancestor_origins = list;
         return list;
     };
@@ -694,7 +698,11 @@ pub fn get_ancestorOrigins(instance: *runtime.Instance) anyerror!*runtime.Instan
     // when only the Location still refers to the list; a list made for an
     // earlier document stays readable for script that holds it.
     const list = try dom.string_lists.create(instance.ctx, strings.items);
-    internal.ancestor_origins_edge.hold(instance, list);
+    // Kept only once the edge is drawn (lane traceerr1).
+    internal.ancestor_origins_edge.hold(instance, list) catch |err| {
+        runtime.gc.releaseOwned(list);
+        return err;
+    };
     internal.ancestor_origins = list;
     internal.ancestor_origins_document = @import("dom").same_object.Link.to(document);
     return list;

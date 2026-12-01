@@ -129,7 +129,7 @@ pub const slot: engine.TracedSlot = .{ .name = "adoptedStyleSheets" };
 pub fn array(owner: *runtime.Instance) !engine.Owned {
     if (engine.tracedValue(owner, slot)) |held| return held;
     const made = try engine.createObservableArray(owner.ctx, arrayOptions(owner));
-    engine.traceValue(owner, made, slot);
+    try engine.traceValueChecked(owner, made, slot);
     return engine.retainValue(owner.ctx, made);
 }
 

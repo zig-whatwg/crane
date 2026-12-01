@@ -268,7 +268,11 @@ pub fn defaultTimeline(document: *runtime.Instance) !*runtime.Instance {
         t.document = Link.to(document);
         t.origin_time = 0;
     }
-    engine.traceChild(document, timeline, .{ .name = "Document:timeline" });
+    // Kept only once the edge is drawn (lane traceerr1).
+    engine.traceChildChecked(document, timeline, .{ .name = "Document:timeline" }) catch |err| {
+        runtime.gc.releaseOwned(timeline);
+        return err;
+    };
     if (registry) |r| {
         const entry = try r.ensureEntry(document);
         entry.timeline = Link.to(timeline);

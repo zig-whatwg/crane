@@ -104,7 +104,7 @@ pub const RangeSet = struct {
         const id = self.next_id;
         self.next_id += 1;
         var buffer: [64]u8 = undefined;
-        engine.traceChild(self.owner, range, slot(id, &buffer));
+        try engine.traceChildChecked(self.owner, range, slot(id, &buffer));
         self.members.appendAssumeCapacity(.{ .range = Link.to(range), .id = id, .sequence = self.next_sequence });
         self.next_sequence += 1;
     }
@@ -244,15 +244,18 @@ pub const HighlightMap = struct {
         if (self.indexOf(name)) |index| {
             const entry = &self.entries.items[index];
             // The same slot: the new edge replaces the old one.
-            engine.traceChild(self.owner, highlight, slot(entry.id, &buffer));
+            try engine.traceChildChecked(self.owner, highlight, slot(entry.id, &buffer));
             entry.highlight = Link.to(highlight);
             return;
         }
         try self.entries.ensureUnusedCapacity(self.allocator, 1);
-        const owned = try self.allocator.dupe(u8, name);
         const id = self.next_id;
+        try engine.traceChildChecked(self.owner, highlight, slot(id, &buffer));
+        const owned = self.allocator.dupe(u8, name) catch |err| {
+            engine.forgetTracedChild(self.owner, slot(id, &buffer));
+            return err;
+        };
         self.next_id += 1;
-        engine.traceChild(self.owner, highlight, slot(id, &buffer));
         self.entries.appendAssumeCapacity(.{ .name = owned, .highlight = Link.to(highlight), .id = id, .sequence = self.next_sequence });
         self.next_sequence += 1;
     }

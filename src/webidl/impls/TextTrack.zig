@@ -123,6 +123,7 @@ fn readiness(track: *runtime.Instance) hooks.Readiness {
 }
 fn linkElement(track: *runtime.Instance, element: *runtime.Instance) void {
     internal(track).element = same_object.Link.to(element);
+    // traced-edges: leak-shape: the element is a generation Link (same_object.Link answers gone once freed), so a lost edge never reads a freed element
     engine.traceChild(track, element, .{ .name = "trackElement" });
 }
 fn elementDestroyed(track: *runtime.Instance) void {
@@ -159,11 +160,16 @@ fn deactivateCues(data: *InternalState) void {
 /// track's wrapper keeps it from then on.
 fn ensureCues(track: *runtime.Instance) !*runtime.Instance {
     const data = internal(track);
-    if (data.cues) |list| return list;
-    const list = try hooks.createCueList(track.ctx, true);
-    data.cues = list;
-    data.cues_keep.made(list);
-    data.cues_keep.handOut(track, list, .{ .name = "cues" });
+    const list = data.cues orelse made: {
+        const made_list = try hooks.createCueList(track.ctx, true);
+        data.cues = made_list;
+        data.cues_keep.made(made_list);
+        break :made made_list;
+    };
+    // Every time (once it succeeded, a flag test): a hand-out whose edge
+    // failed leaves the list kept and unwrapped, and the next one tries
+    // again rather than handing it out with no edge (lane traceerr1).
+    try data.cues_keep.handOut(track, list, .{ .name = "cues" });
     return list;
 }
 fn cueList(track: *runtime.Instance) ?*runtime.Instance {
@@ -178,6 +184,7 @@ fn keepRegion(track: *runtime.Instance, region: *runtime.Instance) void {
     const data = internal(track);
     data.regions.append(data.allocator, same_object.Link.to(region)) catch return;
     var buffer: [32]u8 = undefined;
+    // traced-edges: leak-shape: the track names its regions by generation Links, so a lost edge never reads a freed region; one never wrapped stays its maker's
     engine.traceChild(track, region, regionSlot(&buffer, region));
 }
 /// A track element's src was set, changed or removed: "immediately empty the
@@ -275,9 +282,10 @@ pub fn get_activeCues(instance: *runtime.Instance) anyerror!?*runtime.Instance {
         const list = try hooks.createCueList(instance.ctx, false);
         data.active = list;
         data.active_keep.made(list);
-        data.active_keep.handOut(instance, list, .{ .name = "activeCues" });
     }
     const active = data.active.?;
+    // Every read, as `ensureCues` (lane traceerr1).
+    try data.active_keep.handOut(instance, active, .{ .name = "activeCues" });
     // Drop the cues no longer active (or no longer in the list), then add
     // the active ones: the list keeps its own order. The first read prunes
     // the dead; removing one cue at a time leaves the rest where they were.

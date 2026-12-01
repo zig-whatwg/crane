@@ -181,9 +181,11 @@ pub const InternalState = struct {
 
     fn keepLoad(self: *InternalState, instance: *runtime.Instance) void {
         if (self.kept_alive) return;
+        // A keep the engine could not record is not taken (lane traceerr1):
+        // `kept_alive` stays false, and the next load tries again.
+        engine.keepPlatformObjectAliveChecked(instance) catch return;
         self.kept_alive = true;
         self.kept_generation = runtime.SlabAllocator.generationOf(instance);
-        engine.keepPlatformObjectAlive(instance);
         self.load_ref.take(instance, dom.instance_bridge.getNodeBase(instance));
     }
 

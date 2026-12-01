@@ -331,7 +331,10 @@ fn initializeEventTiming(dispatching: Dispatching, event: *Instance, event_type:
     _ = event_type;
     // Kept from the Performance while the Window's lists name it (the edge
     // makes its wrapper: from here it is the wrapper cache's).
-    performance_timeline.holdEntry(timeline.owner, entry);
+    performance_timeline.holdEntry(timeline.owner, entry) catch |err| {
+        entry.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(entry));
+        return err;
+    };
     // 9.
     return entry;
 }
@@ -584,7 +587,12 @@ fn firstInput(timeline: *performance_timeline.Timeline, entry: *Instance) void {
     if (record.interaction_id == 0) return;
     // 6.1-6.2. A copy, entryType "first-input".
     const first = performance_timeline.copyEventTiming(entry, .@"first-input") catch return;
-    performance_timeline.holdEntry(timeline.owner, first);
+    // A copy the Performance could not keep is not queued (lane traceerr1),
+    // as one with no memory to copy.
+    performance_timeline.holdEntry(timeline.owner, first) catch {
+        first.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(first));
+        return;
+    };
     // 6.3. Queued.
     const buffered = performance_timeline.queueEntryBuffered(timeline, first) catch false;
     if (!buffered) releaseUnqueued(timeline, first);
@@ -602,7 +610,11 @@ pub fn eventCountsOf(timeline: *performance_timeline.Timeline) !*Instance {
     const state = &timeline.event_timing;
     if (state.event_counts_object) |counts| return counts;
     const counts = try performance_timeline.createEventCounts(timeline.owner.ctx, &supported_types, &state.event_counts);
-    performance_timeline.holdEntry(timeline.owner, counts);
+    // Kept only once the edge is drawn (lane traceerr1).
+    performance_timeline.holdEntry(timeline.owner, counts) catch |err| {
+        runtime.gc.releaseOwned(counts);
+        return err;
+    };
     state.event_counts_object = counts;
     return counts;
 }

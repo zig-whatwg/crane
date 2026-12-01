@@ -37,11 +37,13 @@ fn populate(instance: *runtime.Instance) !void {
 fn attachIndex(instance: *runtime.Instance, index: *storage.indexeddb.IDBIndex, store: *runtime.Instance) !void {
     const internal = instance.getState(State).own._internal orelse return error.InvalidStateError;
     std.debug.assert(internal.index == null);
+    // The edge first (lane traceerr1): a failed one leaves the index
+    // unattached.
+    try engine.traceChildChecked(instance, store, .{ .name = "idb.store" });
     index.object_store.retain();
     index.object_store.transaction.retain();
     internal.index = index;
     internal.store = store;
-    engine.traceChild(instance, store, .{ .name = "idb.store" });
 }
 fn indexState(instance: *runtime.Instance) !*storage.indexeddb.IDBIndex {
     const internal = instance.getState(State).own._internal orelse return error.InvalidStateError;

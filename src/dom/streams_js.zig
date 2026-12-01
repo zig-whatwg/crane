@@ -325,7 +325,11 @@ pub const Realm = struct {
             }
         };
         const held = try self.ctx.allocator.create(Held);
-        held.* = .{ .reaction_hold = .{ .hold = Hold.take(object), .keeper = keeper }, .allocator = self.ctx.allocator };
+        const hold = Hold.take(object) catch |err| {
+            self.ctx.allocator.destroy(held);
+            return err;
+        };
+        held.* = .{ .reaction_hold = .{ .hold = hold, .keeper = keeper }, .allocator = self.ctx.allocator };
         if (keeper) |k| k.* = &held.reaction_hold;
         self.react(promise, Held, held, Held.fulfilled, Held.rejected, Held.finish) catch |err| {
             held.finish();
@@ -448,8 +452,10 @@ pub const slot = struct {
 /// as a failed `wrap` once made it (tests/v8/sa_transform_setup_oom_test.zig
 /// fails each allocation of a setup in turn).
 pub fn traceBoth(owner: *runtime.Instance, to_member: engine.TracedSlot, member: *runtime.Instance, to_owner: engine.TracedSlot) error{OutOfMemory}!void {
-    engine.traceChild(owner, member, to_member);
-    engine.traceChild(member, owner, to_owner);
+    // An edge that could not be drawn is reported (lane traceerr1), as an
+    // unwrapped object is: the edge's own failure was silent.
+    engine.traceChildChecked(owner, member, to_member) catch return error.OutOfMemory;
+    engine.traceChildChecked(member, owner, to_owner) catch return error.OutOfMemory;
     if (!engine.hasWrapper(owner) or !engine.hasWrapper(member)) return error.OutOfMemory;
 }
 
@@ -474,13 +480,32 @@ pub fn forgetBoth(owner: *runtime.Instance, to_member: engine.TracedSlot, member
 /// realm's end" holds for holds too): work in one realm on another realm's
 /// stream asks `alive` before it touches it, and `give` never reaches a freed
 /// one.
+///
+/// `take` fails, holding nothing, when the engine could not record the keep
+/// (engine.keepPlatformObjectAliveChecked: an object with no wrapper yet is
+/// kept in a table of its realm's; lane traceerr1). The work does not start
+/// then: one that ran on an object nothing kept would touch it after a
+/// collection freed it, and its `give` would end another owner's keep.
 pub const Hold = struct {
     instance: *runtime.Instance,
     generation: u64,
 
-    pub fn take(object: *runtime.Instance) Hold {
-        engine.keepPlatformObjectAlive(object);
+    pub fn take(object: *runtime.Instance) error{OutOfMemory}!Hold {
+        engine.keepPlatformObjectAliveChecked(object) catch return error.OutOfMemory;
         return .{ .instance = object, .generation = runtime.SlabAllocator.generationOf(object) };
+    }
+
+    /// A hold on each of `objects`, or none: those taken before a failure are
+    /// given back.
+    pub fn takeAll(comptime n: usize, objects: [n]*runtime.Instance) error{OutOfMemory}![n]Hold {
+        var holds: [n]Hold = undefined;
+        for (objects, 0..) |object, i| {
+            holds[i] = take(object) catch |err| {
+                for (holds[0..i]) |hold| hold.give();
+                return err;
+            };
+        }
+        return holds;
     }
 
     /// Still the object `take` held: its realm has not ended and freed it.
@@ -501,6 +526,7 @@ pub const Hold = struct {
 /// instead kept the closure, and through it the whole stream, for the
 /// realm's life.
 pub fn keepTraced(owner: *runtime.Instance, at: engine.TracedSlot, value: Value) void {
+    // traced-edges: leak-shape: what it keeps are JavaScript values (a source's or sink's algorithms, a stored error, a view, a size) that no native pointer names, so a lost edge reads as no value, never freed memory
     engine.traceValue(owner, value.value, at);
 }
 

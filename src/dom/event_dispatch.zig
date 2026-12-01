@@ -635,8 +635,11 @@ pub const EventState = struct {
         if (target == self.traced_target) return;
         if (target) |t| {
             if (!engine.hasWrapper(event)) return;
+            // Kept only once the edge is drawn (lane traceerr1); the target
+            // is read with its slab generation (`target_generation`), and
+            // the next keep tries again.
+            engine.traceChildChecked(event, t, target_slot) catch return;
             self.traced_target = t;
-            engine.traceChild(event, t, target_slot);
         } else {
             self.traced_target = null;
             engine.forgetTracedChild(event, target_slot);
@@ -732,6 +735,7 @@ pub const EventState = struct {
             keep.hold.set(related);
             if (keep.kept.instance == related) return;
             keep.kept = KeptInstance.of(related);
+            // traced-edges: leak-shape: the related target is named by a generation KeptInstance (read as gone once it is freed), so a lost edge never reads a freed node
             engine.traceChild(event, related, related_target_slot);
             return;
         }
@@ -742,6 +746,7 @@ pub const EventState = struct {
         keep.* = .{ .kept = KeptInstance.of(related) };
         keep.hold.set(related);
         self.related_keep = keep;
+        // traced-edges: leak-shape: the related target is named by a generation KeptInstance (read as gone once it is freed), so a lost edge never reads a freed node
         engine.traceChild(event, related, related_target_slot);
     }
 

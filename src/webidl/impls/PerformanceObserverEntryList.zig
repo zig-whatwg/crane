@@ -64,7 +64,7 @@ fn createEntryList(realm: runtime.Context, list: []const *runtime.Instance) anye
     errdefer allocator.destroy(internal);
     internal.* = .{ .allocator = allocator, .entries = try allocator.dupe(*runtime.Instance, list) };
     instance.getState(State).own._internal = internal;
-    for (internal.entries) |entry| performance_timeline.holdEntry(instance, entry);
+    for (internal.entries) |entry| try performance_timeline.holdEntry(instance, entry);
     return instance;
 }
 

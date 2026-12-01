@@ -366,7 +366,7 @@ pub fn get_elements(instance: *runtime.Instance) anyerror!*runtime.Instance {
     errdefer runtime.Instance.deinit(collection);
     try @import("dom").live_collections.formControls(collection, instance, false);
     if (instance.ctx.hasEngine()) {
-        engine.traceChild(instance, collection, .{ .name = "elements" });
+        try engine.traceChildChecked(instance, collection, .{ .name = "elements" });
         internal.elements_traced = true;
     }
     internal.elements = collection;
@@ -1869,7 +1869,12 @@ fn planNavigationWith(form: *runtime.Instance, submitter: *runtime.Instance, url
     task.form.take(form);
     task.submitter.take(submitter);
     if (document) |d| task.form_document.take(d);
-    if (form_data) |fd| task.form_data_pin.hold(fd);
+    // A FormData the task could not keep is not navigated with (lane
+    // traceerr1): the submission goes, as on the other failures here.
+    if (form_data) |fd| task.form_data_pin.hold(fd) catch {
+        fd.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(fd));
+        return task.destroy();
+    };
 
     const internal = Registry.get(form) orelse return task.destroy();
     const event_loop = form.ctx.getOptionalEventLoop() orelse return task.destroy();

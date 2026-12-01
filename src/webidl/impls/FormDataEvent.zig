@@ -80,8 +80,9 @@ pub fn deinit(instance: *runtime.Instance) void {
 pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString, eventInitDict: dictionaries.FormDataEventInit) !void {
     try event_construction.innerEventCreationSteps(instance, @"type", event_construction.eventInitFrom(eventInitDict.base));
     const internal = getInternal(instance) orelse return error.InvalidStateError;
+    // The edge before the pointer (lane traceerr1).
+    try internal.form_data_edge.hold(instance, eventInitDict.formData);
     internal.form_data = eventInitDict.formData;
-    internal.form_data_edge.hold(instance, eventInitDict.formData);
 }
 
 /// Getter for formData

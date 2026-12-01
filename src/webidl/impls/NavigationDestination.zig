@@ -104,8 +104,8 @@ fn create(realm: runtime.Context, init_state: dom.navigation_objects.Destination
     internal.state = try init_state.state.clone(internal.allocator);
     internal.is_same_document = init_state.is_same_document;
     if (init_state.entry) |entry| {
+        try internal.entry_edge.hold(instance, entry);
         internal.entry = entry;
-        internal.entry_edge.hold(instance, entry);
     }
     return instance;
 }

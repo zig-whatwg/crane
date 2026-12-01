@@ -883,7 +883,14 @@ fn settingsCaches(instance: *runtime.Instance) anyerror!*runtime.Instance {
     if (internal.cache_storage) |caches| return caches.value;
     const caches = try interfaces.CacheStorage.init(internal.allocator, instance.ctx);
     internal.cache_storage = .{ .owner = instance, .value = caches };
-    internal.cache_storage.?.edge.hold(instance, caches);
+    // Kept only once the edge is drawn (lane traceerr1): a child the
+    // Window points at with no edge is freed by the first collection after
+    // the binding wraps it.
+    internal.cache_storage.?.edge.hold(instance, caches) catch |err| {
+        internal.cache_storage = null;
+        runtime.gc.releaseOwned(caches);
+        return err;
+    };
     return caches;
 }
 
@@ -897,7 +904,14 @@ fn settingsPerformance(instance: *runtime.Instance) anyerror!*runtime.Instance {
     if (internal.own_performance) |own| return own.value;
     const performance = try interfaces.Performance.init(internal.allocator, instance.ctx);
     internal.own_performance = .{ .owner = instance, .value = performance };
-    internal.own_performance.?.edge.hold(instance, performance);
+    // Kept only once the edge is drawn (lane traceerr1): a child the
+    // Window points at with no edge is freed by the first collection after
+    // the binding wraps it.
+    internal.own_performance.?.edge.hold(instance, performance) catch |err| {
+        internal.own_performance = null;
+        runtime.gc.releaseOwned(performance);
+        return err;
+    };
     return performance;
 }
 
@@ -913,7 +927,14 @@ fn settingsCrypto(instance: *runtime.Instance) anyerror!*runtime.Instance {
     if (internal.crypto) |crypto| return crypto.value;
     const crypto = try interfaces.Crypto.init(internal.allocator, instance.ctx);
     internal.crypto = .{ .owner = instance, .value = crypto };
-    internal.crypto.?.edge.hold(instance, crypto);
+    // Kept only once the edge is drawn (lane traceerr1): a child the
+    // Window points at with no edge is freed by the first collection after
+    // the binding wraps it.
+    internal.crypto.?.edge.hold(instance, crypto) catch |err| {
+        internal.crypto = null;
+        runtime.gc.releaseOwned(crypto);
+        return err;
+    };
     return crypto;
 }
 
@@ -924,7 +945,14 @@ fn settingsTrustedTypes(instance: *runtime.Instance) anyerror!*runtime.Instance 
     if (internal.trusted_types) |factory| return factory.value;
     const factory = try interfaces.TrustedTypePolicyFactory.init(internal.allocator, instance.ctx);
     internal.trusted_types = .{ .owner = instance, .value = factory };
-    internal.trusted_types.?.edge.hold(instance, factory);
+    // Kept only once the edge is drawn (lane traceerr1): a child the
+    // Window points at with no edge is freed by the first collection after
+    // the binding wraps it.
+    internal.trusted_types.?.edge.hold(instance, factory) catch |err| {
+        internal.trusted_types = null;
+        runtime.gc.releaseOwned(factory);
+        return err;
+    };
     return factory;
 }
 
@@ -1054,8 +1082,9 @@ pub fn setOpener(instance: *runtime.Instance, opener_window: *runtime.Instance) 
     // Frame keeps WeakPtr<Frame> m_opener, read through its WindowProxy) -
     // and the Window, for when there is no edge to read.
     forgetOpener(instance, internal);
+    // The edge first (lane traceerr1): a failed one leaves no opener.
+    if (opener_window.ctx != instance.ctx) try engine.traceValueChecked(instance, .{ .instance = opener_window }, opener_slot);
     internal.opener = runtime.window_holders.Link.of(opener_window);
-    if (opener_window.ctx != instance.ctx) engine.traceValue(instance, .{ .instance = opener_window }, opener_slot);
 
     // Also update the browsing context's opener
     const opener_internal = getInternal(opener_window) orelse return error.InvalidStateError;
@@ -1453,8 +1482,13 @@ pub fn get_navigation(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     if (internal.navigation) |navigation| return navigation;
     const navigation = try interfaces.Navigation.init(internal.allocator, instance.ctx);
+    // Kept only once the edge is drawn (lane traceerr1): a failed edge
+    // leaves no Navigation the Window points at, and the next read makes one.
+    engine.traceChildChecked(instance, navigation, .{ .name = "navigation" }) catch |err| {
+        runtime.gc.releaseOwned(navigation);
+        return err;
+    };
     internal.navigation = navigation;
-    engine.traceChild(instance, navigation, .{ .name = "navigation" });
     return navigation;
 }
 
@@ -1477,8 +1511,14 @@ fn barProp(instance: *runtime.Instance, comptime field: []const u8) !*runtime.In
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     if (@field(internal, field)) |bar| return bar;
     const bar = try interfaces.BarProp.init(instance.ctx.allocator, instance.ctx);
+    // Kept only once the edge is drawn (lane traceerr1): a first read whose
+    // wrap ran out of memory kept the BarProp with no edge, and the next
+    // read handed it to script for a collection to free under the Window.
+    engine.traceChildChecked(instance, bar, .{ .name = field }) catch |err| {
+        runtime.gc.releaseOwned(bar);
+        return err;
+    };
     @field(internal, field) = bar;
-    engine.traceChild(instance, bar, .{ .name = field });
     return bar;
 }
 
@@ -1770,8 +1810,12 @@ pub fn get_navigator(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     if (internal.navigator) |navigator| return navigator;
     const navigator = try interfaces.Navigator.init(internal.allocator, instance.ctx);
+    // Kept only once the edge is drawn (lane traceerr1).
+    engine.traceChildChecked(instance, navigator, .{ .name = "navigator" }) catch |err| {
+        runtime.gc.releaseOwned(navigator);
+        return err;
+    };
     internal.navigator = navigator;
-    engine.traceChild(instance, navigator, .{ .name = "navigator" });
     return navigator;
 }
 
@@ -2160,10 +2204,17 @@ fn sessionStorageOf(instance: *runtime.Instance) anyerror!*runtime.Instance {
         return error.OutOfMemory;
     };
 
+    // Kept only once the edge is drawn (lane traceerr1): the Storage goes,
+    // and its backend with it (the errdefer above frees the block).
+    engine.traceChildChecked(instance, storage_instance, .{ .name = "sessionStorage" }) catch |err| {
+        runtime.gc.releaseOwned(storage_instance);
+        backend.deinit();
+        return err;
+    };
+
     // Cache both
     internal.session_storage_backend = backend;
     internal.session_storage = storage_instance;
-    engine.traceChild(instance, storage_instance, .{ .name = "sessionStorage" });
 
     return storage_instance;
 }
@@ -2218,10 +2269,17 @@ fn localStorageOf(instance: *runtime.Instance) anyerror!*runtime.Instance {
         return error.OutOfMemory;
     };
 
+    // Kept only once the edge is drawn (lane traceerr1): the Storage goes,
+    // and its backend with it (the errdefer above frees the block).
+    engine.traceChildChecked(instance, storage_instance, .{ .name = "localStorage" }) catch |err| {
+        runtime.gc.releaseOwned(storage_instance);
+        backend.deinit();
+        return err;
+    };
+
     // Cache both
     internal.local_storage_backend = backend;
     internal.local_storage = storage_instance;
-    engine.traceChild(instance, storage_instance, .{ .name = "localStorage" });
 
     return storage_instance;
 }

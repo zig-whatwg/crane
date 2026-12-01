@@ -187,6 +187,7 @@ fn setReference(instance: *runtime.Instance, internal: *InternalState, node: ?*r
     const kept: ?*runtime.Instance = if (node == internal.root) null else node;
     if (kept == internal.traced_reference) return;
     internal.traced_reference = kept;
+    // traced-edges: leak-shape: the node is held natively by its counted hold (node_holds, refcount step 7: counts decide frees), so a lost edge only loses its wrapper's identity, never frees it
     if (kept) |n| engine.traceChild(instance, n, reference_slot) else engine.forgetTracedChild(instance, reference_slot);
 }
 
@@ -198,6 +199,7 @@ fn setCandidate(instance: *runtime.Instance, internal: *InternalState, node: ?*r
     const kept: ?*runtime.Instance = if (node == internal.root) null else node;
     if (kept == internal.traced_candidate) return;
     internal.traced_candidate = kept;
+    // traced-edges: leak-shape: the node is held natively by its counted hold (node_holds, refcount step 7: counts decide frees), so a lost edge only loses its wrapper's identity, never frees it
     if (kept) |n| engine.traceChild(instance, n, candidate_slot) else engine.forgetTracedChild(instance, candidate_slot);
 }
 
@@ -272,7 +274,7 @@ fn setUp(
     internal.root = root;
     internal.root_hold.set(root);
     setReference(instance, internal, root);
-    engine.traceChild(instance, root, root_slot);
+    try engine.traceChildChecked(instance, root, root_slot);
     internal.root_traced = true;
     // Step 3: Set iterator's pointer before reference to true.
     internal.pointer_before_reference = true;

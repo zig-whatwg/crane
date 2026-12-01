@@ -277,9 +277,43 @@ pub fn endInputTask(task: ?InputTask) void {
 /// spec's "target's relevant settings object" (step 7.1 asserts it is a
 /// Document; its global's associated Document is meant). Nothing for a
 /// document the dispatch destroyed.
+///
+/// STATED DEVIATION (ruling loafcrash1-1, 2026-11-30): when a listener's
+/// script is still pending at the end of the dispatch, the task's end is
+/// handed to that script's finish instead of recorded here. The root had no
+/// frame timing info at step 1 (that is what made this a pseudo-task), so a
+/// pending script on it now was made inside this dispatch - by a listener
+/// whose "clean up after running a callback" performed no microtask
+/// checkpoint because the JavaScript execution context stack was not empty:
+/// the event was fired from inside other script (an opener's script
+/// resetting a form in a same-origin popup, which is a nearest same-origin
+/// root of its own; a document.domain pair; a host evaluation). Recording
+/// the task's end there, as DOM "fire an event" step 7.2 (DOM Living
+/// Standard of 2026-11-25) says, ends the frame with "script" still on its
+/// style and layout stack, and a frame of 50 ms or more then breaks "queue
+/// a long animation frame entry" step 1's assertion; neither spec says
+/// anything for that order. Setting the frame's "script initiated" instead
+/// reuses the spec's own mechanism for a pseudo-task "create script entry
+/// point" step 3 began: "finish the pending script" step 10 (Long Animation
+/// Frames ED, index.bs b3beb0e056) records task end time at the checkpoint
+/// that finishes the script - when the outer script's stack empties - and
+/// the frame ends with its stack empty. Chrome, the only browser that ships
+/// Long Animation Frames, never ends a frame inside script: its frames are
+/// bracketed by scheduler tasks and its entry points are scoped
+/// (third_party/blink/renderer/core/frame/animation_frame_timing_monitor.cc
+/// at Chromium 0fcbac3e6eb0, AnimationFrameTimingMonitor::WillProcessTask,
+/// OnMainThreadTaskCompleted and PopScriptEntryPoint; BSD-3, reproduced, not
+/// copied).
 pub fn endPseudoTask(task: ?PseudoTask) void {
     const t = task orelse return;
     if (!t.document.isLive()) return;
+    if (frame_timing.relevantFrameTimingInfo(t.document.instance)) |found| {
+        const info = found.info();
+        if (info.pending_script != null) {
+            info.script_initiated = true;
+            return;
+        }
+    }
     frame_timing.recordPseudoTaskEndTime(t.document.instance, nowNs());
 }
 

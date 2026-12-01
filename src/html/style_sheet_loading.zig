@@ -1010,7 +1010,12 @@ fn complete(load: *Load) void {
     // The queued task keeps the element alive: a link made by script,
     // inserted and dropped still fires. The hold is a flag, so it is taken
     // for an element's first waiting task and ended with its last.
-    if (!otherEventQueued(load)) engine.keepPlatformObjectAlive(load.element);
+    // An event whose element could not be kept is not queued (lane
+    // traceerr1), as one with no loop to queue it on.
+    if (!otherEventQueued(load)) engine.keepPlatformObjectAliveChecked(load.element) catch {
+        log.warn("style sheet load event not queued: the element could not be kept", .{});
+        return release(load, .settled);
+    };
     load.event_ref.take(load.element, dom.instance_bridge.getNodeBase(load.element));
     load.event_queued = true;
     loop.queueTask(.{ .callback = &runEventTask, .context = load, .drop = &dropEventTask, .source = .networking });

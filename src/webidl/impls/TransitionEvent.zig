@@ -83,7 +83,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": typedefs.CSSOMStri
     // css-animations-2 / css-transitions-2: the animation member, kept by a
     // traced edge for as long as the event (only a CSSTransition converts here).
     if (dict.animation) |animation| {
-        @import("engine").traceChild(instance, animation, animation_slot);
+        try @import("engine").traceChildChecked(instance, animation, animation_slot);
         state.own.animation = animation;
     }
 }

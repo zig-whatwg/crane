@@ -434,6 +434,9 @@ const AddModule = struct {
     /// (`environmentEnded`), after which only its memory is left for the
     /// last task or graph that names it.
     ended: bool = false,
+    /// Whether the Worklet's keep was taken (lane traceerr1): `end` releases
+    /// only a keep that was.
+    kept: bool = false,
 
     fn retain(self: *AddModule) *AddModule {
         self.refs += 1;
@@ -454,7 +457,7 @@ const AddModule = struct {
         if (self.ended) return;
         self.ended = true;
         engine.releasePromiseCapability(&self.capability);
-        engine.releasePlatformObject(self.instance);
+        if (self.kept) engine.releasePlatformObject(self.instance);
         self.registry.forgetOperation(self);
     }
 };
@@ -522,7 +525,13 @@ pub fn addModule(instance: *runtime.Instance, worklet: *Worklet, module_url: []c
         .credentials_mode = credentials_mode,
         .pending_tasks = @intCast(worklet.global_scopes.items.len),
     };
-    engine.keepPlatformObjectAlive(instance);
+    // An operation whose Worklet could not be kept ends at once (lane
+    // traceerr1): its release ends no keep it did not take.
+    engine.keepPlatformObjectAliveChecked(instance) catch |err| {
+        operation.release();
+        return err;
+    };
+    operation.kept = true;
     defer operation.release();
 
     // Step 6.4: for each global scope, a task on its networking task source

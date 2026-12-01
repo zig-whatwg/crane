@@ -103,12 +103,14 @@ fn create(realm: runtime.Context, init_state: dom.navigation_objects.TransitionI
         .reload => ._reload_,
         .traverse => ._traverse_,
     };
+    // Each edge before what it keeps is named (lane traceerr1): a failure
+    // fails the creation, and the errdefer above frees the transition.
+    try internal.from_edge.hold(instance, init_state.from);
     state.own.from = init_state.from;
-    internal.from_edge.hold(instance, init_state.from);
+    try internal.to_edge.hold(instance, init_state.destination);
     state.own.to = init_state.destination;
-    internal.to_edge.hold(instance, init_state.destination);
-    engine.traceValue(instance, init_state.committed, committed_slot);
-    engine.traceValue(instance, init_state.finished, finished_slot);
+    try engine.traceValueChecked(instance, init_state.committed, committed_slot);
+    try engine.traceValueChecked(instance, init_state.finished, finished_slot);
     internal.has_promises = true;
     state.own.committed = runtime.JSValue.jsUndefined;
     state.own.finished = runtime.JSValue.jsUndefined;

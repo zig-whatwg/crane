@@ -139,7 +139,11 @@ fn itemObject(instance: *runtime.Instance, store: *drag_data_store.Store, index:
     const object = try drag_data_store.makeItem(data_transfer, store, item.id);
     if (internal.traced) {
         var buffer: [32]u8 = undefined;
-        engine.traceChild(instance, object, itemSlot(&buffer, item.id));
+        // Kept only once the edge is drawn (lane traceerr1).
+        engine.traceChildChecked(instance, object, itemSlot(&buffer, item.id)) catch |err| {
+            runtime.Instance.deinit(object);
+            return err;
+        };
     } else {
         internal.made.append(internal.allocator, object) catch |err| {
             runtime.Instance.deinit(object);

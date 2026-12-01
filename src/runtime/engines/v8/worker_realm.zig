@@ -610,8 +610,11 @@ pub fn isConstructor(value: runtime.JSValue) bool {
 /// Engine table `keepPlatformObjectAlive`: the wrapper cache holds
 /// `instance`'s wrapper for its pending activity (Blink's
 /// ActiveScriptWrappable), until `releasePlatformObject` or the realm's end.
-pub fn keepPlatformObjectAlive(instance: *runtime.Instance) void {
-    wrapper_cache.holdForPendingActivity(instance);
+///
+/// FALLIBLE (lane traceerr1): OutOfMemory when the keep could not be
+/// recorded, with nothing taken (wrapper_cache.holdForPendingActivity).
+pub fn keepPlatformObjectAlive(instance: *runtime.Instance) error{OutOfMemory}!void {
+    return wrapper_cache.holdForPendingActivity(instance);
 }
 
 /// Engine table `releasePlatformObject`: the pending activity has ended; the

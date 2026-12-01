@@ -47,7 +47,7 @@ fn setTarget(instance: *runtime.Instance, target: *runtime.Instance) !void {
     // Blink's CustomStateSet traces its element. This edge keeps the target
     // reachable only while script can reach the set, without a persistent root.
     if (instance.ctx.hasEngine()) {
-        engine.traceChild(instance, target, .{ .name = "targetElement" });
+        try engine.traceChildChecked(instance, target, .{ .name = "targetElement" });
         internal.target_traced = true;
     }
 }

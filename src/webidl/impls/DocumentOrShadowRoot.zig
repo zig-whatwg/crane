@@ -40,7 +40,7 @@ pub fn get_styleSheets(instance: *runtime.Instance) anyerror!*runtime.Instance {
             internal.style_sheets_kept.made(made);
             break :blk made;
         };
-        internal.style_sheets_kept.handOut(instance, sheets, .{ .name = "styleSheets" });
+        try internal.style_sheets_kept.handOut(instance, sheets, .{ .name = "styleSheets" });
         return sheets;
     }
     if (instance.stateAs(interfaces.ShadowRoot.State) != null) {

@@ -43,7 +43,7 @@ test "a Hold is given back once, and never to an object freed under it" {
     // Taken and given while the object lives: one keep, one release (an
     // unmatched release is an error log, which fails this test).
     const first = try interfaces.AbortController.call_constructor(realm_ctx);
-    const hold = js.Hold.take(first);
+    const hold = try js.Hold.take(first);
     try std.testing.expect(hold.alive());
     hold.give();
     runtime.Instance.deinit(first);
@@ -51,7 +51,7 @@ test "a Hold is given back once, and never to an object freed under it" {
     // Its object freed meanwhile - as a realm's end frees another realm's
     // stream under a pipe: no longer alive, and the give touches nothing.
     const second = try interfaces.AbortController.call_constructor(realm_ctx);
-    const late = js.Hold.take(second);
+    const late = try js.Hold.take(second);
     runtime.Instance.deinit(second);
     try std.testing.expect(!late.alive());
     late.give();
