@@ -179,8 +179,11 @@ pub fn addVirtualAuthenticator(session: *PageSession, params: W.addVirtualAuthen
         .u2f => .u2f,
         .ctap2 => .ctap2,
     };
-    // VirtualU2fDevice::IsTransportSupported: usb, ble and nfc.
-    if (protocol_version == .u2f and transport != .usb and transport != .ble and transport != .nfc) {
+    // VirtualU2fDevice::IsTransportSupported (Chromium 157.0.8103.78
+    // device/fido/virtual_u2f_device.cc): usb, ble, nfc, internal and
+    // smart-card - every transport but hybrid, though the refusal's text
+    // (kCableNotSupportedOnU2f) names three (lane mcp4, [ruling mcp4-5]).
+    if (protocol_version == .u2f and transport == .hybrid) {
         return session.failWithCode(.invalid_params, msg.cable_not_supported_on_u2f);
     }
     const ctap2_version: authenticator.Ctap2Version = switch (o.ctap2Version orelse .ctap2_0) {
