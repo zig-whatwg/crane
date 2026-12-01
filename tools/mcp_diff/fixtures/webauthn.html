@@ -1,0 +1,17 @@
+<!doctype html>
+<title>WebAuthn</title>
+<script>
+  // A relying party's page for configure_webauthn (lane mcp4): it registers
+  // a passkey and signs in with it through navigator.credentials, which the
+  // virtual authenticator answers. Served as http://localhost:<port>, a
+  // secure context with a valid domain for the rp ID.
+  window.createPasskey = () => navigator.credentials.create({publicKey: {
+    challenge: new Uint8Array(16),
+    rp: {name: 'Fixture'},
+    user: {id: new Uint8Array([1, 2, 3]), name: 'madeline', displayName: 'Madeline'},
+    pubKeyCredParams: [{type: 'public-key', alg: -7}],
+    authenticatorSelection: {residentKey: 'required', userVerification: 'required'},
+  }}).then(c => c.type + ' ' + c.authenticatorAttachment, e => 'rejected ' + e.name);
+  window.signIn = () => navigator.credentials.get({publicKey: {challenge: new Uint8Array(8), userVerification: 'required'}})
+    .then(c => c.type + ' ' + new Uint8Array(c.response.userHandle).join(), e => 'rejected ' + e.name);
+</script>
