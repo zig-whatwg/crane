@@ -13,6 +13,7 @@ const browser_mod = @import("browser");
 const dom = @import("dom");
 const engine = @import("engine");
 const runtime = @import("runtime");
+const loop_settle = @import("loop_settle.zig");
 
 /// Run `body` on a thread of its own: each test starts its own Browser, and a
 /// test directory is one process (AGENTS.md "A test directory is one
@@ -59,11 +60,21 @@ fn untilLoaded(browser: *browser_mod.Browser, page: *browser_mod.Context) !void 
     return error.PageNeverLoaded;
 }
 
+/// Page one leaves a timer pending when it is replaced: its pagehide
+/// listener - run by the replacing navigation itself ("unload a document"),
+/// in page one's realm, with no task of page one after it - arms a 0 ms
+/// timer, and records in window.name (the browsing context's name, which
+/// outlives the Window: HTML 7.2.2.1) that it was armed. Lane flakes4 (queue
+/// 88): the timer was armed when page one loaded, 400 ms before it fired,
+/// and a loaded Linux suite took longer than that to load page one and
+/// replace it, so the timer fired, legitimately, before the replacement.
 const page_one =
     \\<!doctype html><title>one</title><script>
     \\globalThis.pageOneGlobal = 1;
     \\addEventListener('ping', () => { document.title = 'heard by page one'; });
-    \\setTimeout(() => { window.name = 'page one timer'; }, 400);
+    \\addEventListener('pagehide', () => {
+    \\  if (setTimeout(() => { window.name += 'page one timer;'; }, 0) > 0) window.name += 'armed;';
+    \\});
     \\</script>
 ;
 
@@ -96,8 +107,10 @@ fn replacingLoad() !void {
     try expectEval(page, "typeof pageOneGlobal", "undefined");
     try page.runScript("dispatchEvent(new Event('ping'));");
     try expectEval(page, "document.title", "two");
-    _ = try browser.runEventLoopBlocking(600);
-    try expectEval(page, "window.name", "");
+    // The timer page one armed as it was replaced ended with its Window: the
+    // loop goes idle - a pending timer is pending work - and it never ran.
+    try loop_settle.settle(browser);
+    try expectEval(page, "window.name", "armed;");
 }
 
 test "a load that replaces a loaded page gives it a new Window behind the same WindowProxy" {

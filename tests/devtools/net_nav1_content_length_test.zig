@@ -253,11 +253,13 @@ test "Item 1: CDP Network.requestWillBeSentExtraInfo includes Content-Length: 3 
     const post_url = try page.site.url(&url_buf, "/submit");
     gpa.allocator().free(try page.evaluate(try std.fmt.bufPrint(&src_buf, "fetch('{s}', {{ method: 'POST', body: 'abc' }}).then(r => r.text())", .{post_url})));
 
-    const sent = try page.client.waitEvent("Network.requestWillBeSent");
+    // The POST's own events, not the default /favicon.ico's (ruling
+    // icon2-8: fetched at the first idle point after load).
+    const sent = try page.client.waitNetworkEventFor("Network.requestWillBeSent", .{ .url_suffix = "/submit" });
     defer sent.deinit();
     const req_id = cdp.stringAt(sent.value, "params.requestId").?;
 
-    const extra = try page.client.waitEvent("Network.requestWillBeSentExtraInfo");
+    const extra = try page.client.waitNetworkEventFor("Network.requestWillBeSentExtraInfo", .{ .request_id = req_id });
     defer extra.deinit();
     try testing.expectEqualStrings(req_id, cdp.stringAt(extra.value, "params.requestId").?);
     const headers = cdp.at(extra.value, "params.headers").?.object;
@@ -312,7 +314,12 @@ test "Item 2: navigation to 401 Basic challenge raises CDP Fetch.authRequired an
     const auth_url2 = try page2.site.url(&url_buf2, "/auth");
     gpa.allocator().free(try page2.evaluate(try std.fmt.bufPrint(&src_buf, "location.href = '{s}'; 0", .{auth_url2})));
 
-    const paused = try page2.client.waitEvent("Fetch.requestPaused");
+    // The navigation's own paused request, not the default /favicon.ico's:
+    // page2's first page fetches it at the first idle point after load
+    // (ruling icon2-8), and under the "*" pattern it can pause first - and
+    // the navigation's "abort a document" then ends it, so continuing its id
+    // failed.
+    const paused = try page2.client.waitNetworkEventFor("Fetch.requestPaused", .{ .url_suffix = "/auth" });
     defer paused.deinit();
     const id = cdp.stringAt(paused.value, "params.requestId").?;
     var continue_params: [256]u8 = undefined;
@@ -437,7 +444,11 @@ test "netnav2: Fetch.continueRequest's postData sends its own Content-Length, on
     const wire = page.site.findRecord("POST /continue-post ") orelse return error.MissingWireRecord;
     try testing.expect(std.mem.indexOf(u8, wire, "cl_count=1 cl=11 ") != null);
 
-    const extra = try page.client.waitEvent("Network.requestWillBeSentExtraInfo");
+    // The paused request's own extra info (its Network id), not the default
+    // /favicon.ico's (ruling icon2-8: fetched at the first idle point after
+    // load).
+    const network_id = cdp.stringAt(paused.value, "params.networkId") orelse return error.MissingNetworkId;
+    const extra = try page.client.waitNetworkEventFor("Network.requestWillBeSentExtraInfo", .{ .request_id = network_id });
     defer extra.deinit();
     const headers = cdp.at(extra.value, "params.headers").?.object;
     try testing.expectEqualStrings("11", headerInJson(headers, "content-length") orelse return error.MissingContentLength);

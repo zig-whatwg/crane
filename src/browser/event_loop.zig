@@ -1562,10 +1562,12 @@ pub const EventLoop = struct {
     pub const min_idle_period_ns: i64 = 1 * std.time.ns_per_ms;
 
     /// `realm`'s window asks for an idle period: `start` runs when the next
-    /// one starts. Asking again before then is asking once.
+    /// one starts. The same steps asking again before then is asking once;
+    /// another caller's steps in the same realm (the Window's idle callbacks,
+    /// html.icon_loading's default /favicon.ico) are a request of their own.
     pub fn requestIdlePeriod(self: *Self, realm: runtime.Context, start: idle_periods.StartIdlePeriod) void {
         for (self.idle_requests.items) |request| {
-            if (request.realm == realm) return;
+            if (request.realm == realm and request.start == start) return;
         }
         self.idle_requests.append(self.allocator, .{ .realm = realm, .start = start }) catch {
             std.log.err("event loop: out of memory asking for an idle period; dropped", .{});
@@ -1999,11 +2001,19 @@ const TestWindow = struct {
     realm: runtime.ContextData = undefined,
     starts: usize = 0,
     period: idle_periods.Period = undefined,
+    /// Another caller's steps in the same realm (startOther).
+    other_starts: usize = 0,
 
     fn start(realm: runtime.Context, period: idle_periods.Period) void {
         const self: *TestWindow = @fieldParentPtr("realm", realm);
         self.starts += 1;
         self.period = period;
+    }
+
+    fn startOther(realm: runtime.Context, period: idle_periods.Period) void {
+        _ = period;
+        const self: *TestWindow = @fieldParentPtr("realm", realm);
+        self.other_starts += 1;
     }
 };
 
@@ -2038,6 +2048,24 @@ test "an idle period starts only with no task queued, for each window that asked
     // Every request was answered.
     try testing.expectEqual(@as(usize, 0), loop.idle_requests.items.len);
     try testing.expect(!loop.startIdlePeriod(now + EventLoop.max_idle_period_ns));
+}
+
+test "two callers in one realm each get the idle period they asked for" {
+    // The Window's idle callbacks and the document's default /favicon.ico
+    // (html.icon_loading, the user's ruling icon2-8) ask for an idle period of
+    // the same realm with different steps: each must run; the same caller
+    // asking twice is still asking once.
+    var loop = try testLoop();
+    defer loop.deinit();
+    var a: TestWindow = .{};
+
+    loop.requestIdlePeriod(&a.realm, &TestWindow.start);
+    loop.requestIdlePeriod(&a.realm, &TestWindow.startOther);
+    loop.requestIdlePeriod(&a.realm, &TestWindow.startOther);
+    try testing.expectEqual(@as(usize, 2), loop.idle_requests.items.len);
+    try testing.expect(loop.startIdlePeriod(1_000 * std.time.ns_per_ms));
+    try testing.expectEqual(@as(usize, 1), a.starts);
+    try testing.expectEqual(@as(usize, 1), a.other_starts);
 }
 
 test "the next idle period waits for the current one's deadline" {

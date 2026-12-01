@@ -28,6 +28,7 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const Browser = @import("browser").Browser;
 const loop_settle = @import("loop_settle.zig");
+const oom_round = @import("oom_round.zig");
 
 const page_url = "https://bindfix2.test/page.html";
 const targets = 40;
@@ -91,19 +92,37 @@ fn sweep(kind: Kind, rounds: usize) !void {
         try expectAnswer(realm, allocator, "o.disconnect(); o = null; 'ok'", "ok");
 
         // Each round fails the i-th allocation from the observer's first
-        // rendering update on, and every one after it.
+        // rendering update on, and every one after it, until that work has
+        // run (oom_round: the next rendering update is a frame clock timer
+        // the loop waits for). It was a 50 ms turn, which a loaded host
+        // could end before the rendering update even began - a round that
+        // failed nothing ended the sweep after two rounds (lane flakes4,
+        // queue 92: "the sweep ended after 2 rounds").
         var round: usize = 0;
         while (round < rounds) : (round += 1) {
             try expectAnswer(realm, allocator, kind.observeAll(), "ok");
-            failing.has_induced_failure = false;
-            failing.fail_index = failing.alloc_index + round;
-            _ = browser.runEventLoopBlocking(50) catch {};
-            failing.fail_index = std.math.maxInt(usize);
+            const calls_before = try evaluate(realm, allocator, "String(calls)");
+            defer allocator.free(calls_before);
+            oom_round.arm(&failing, round);
+            oom_round.run(browser, &failing);
+            const induced = oom_round.disarm(&failing);
+            // A round that failed nothing ends the sweep only if it ran its
+            // work: the observer delivered, one call more.
+            if (!induced) {
+                const calls_now = try evaluate(realm, allocator, "String(calls)");
+                defer allocator.free(calls_now);
+                const before_n = std.fmt.parseInt(usize, calls_before, 10) catch return error.RoundRanNothing;
+                const now_n = std.fmt.parseInt(usize, calls_now, 10) catch return error.RoundRanNothing;
+                if (now_n != before_n + 1) {
+                    std.debug.print("round {d} failed nothing and delivered {d} call(s), not 1\n", .{ round, now_n - before_n });
+                    return error.RoundRanNothing;
+                }
+            }
             // Whatever the round left pending is delivered now.
             try loop_settle.settle(browser);
             try expectAnswer(realm, allocator, "o.disconnect(); o = null; 'ok'", "ok");
             // A sweep past the last allocation fails nothing.
-            if (!failing.has_induced_failure) break;
+            if (!induced) break;
         } else return error.SweepDidNotEnd;
         if (round < 3) {
             std.debug.print("the sweep ended after {d} rounds\n", .{round});

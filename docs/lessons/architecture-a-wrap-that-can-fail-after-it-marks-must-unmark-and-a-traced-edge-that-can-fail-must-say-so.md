@@ -1,0 +1,16 @@
+# Architecture: A wrap that fails after it marks must unmark, and a traced edge that can fail must say so
+
+**Date**: 2026-11-30
+**Lesson**: An OOM "flake" that leaves objects alive at the Browser's end can be a lifetime hole on an error path: a step that records "an engine object reaches this instance" before a later step fails, and a void protocol operation that swallows the failure of the edge its caller relies on.
+
+**Why**: Crane survives out-of-memory where Blink crashes. Blink's wrapper association cannot fail: DOMDataStore::SetWrapper returns false only for an object that is already wrapped (chromium third_party/blink/renderer/platform/bindings/dom_data_store.h), and an owner keeps its child through a C++ `Member` its `Trace` visits, wrapper or not. Crane keeps a child by an edge from the owner's wrapper to the child's (engine.traceChild), so the child needs a wrapper, and making that wrapper can fail. Every step on such a path needs an answer to "who owns this now?" when the step after it fails.
+
+**What Happened**: tests/html/navigable_failed_commit_oom_test.zig failed four Linux gates under load with `log_err`: "the wrapper of a CustomElementRegistry / Performance was not cached: OutOfMemory", then one of each alive at the Browser's end (lane flakes4, queue 85). Two holes combined:
+1. template_registry.wrapInstanceAsV8Object marked the instance wrapped (instance_lifecycle.markWrapped) before its wrapper cache insert. When the insert failed, it severed and disposed the wrapper but kept the mark. instance_lifecycle.provablyUnwrapped then answered "reachable" for good, so no owner that frees an unwrapped child could free it.
+2. engine.traceChild is void and swallowed the child's failed wrap (`relevantWrapper(...) catch return`). An eager child, made while a document or Window is set up and never read by script, was owned by nothing and leaked. A lazy child, made by its getter (a Window's BarProp), was wrapped again by the getter's own conversion with no edge from its owner, so a collection freed it while the Window still pointed at it: a use-after-free.
+Load decides only whether the insert has to allocate at that moment, which depends on what the collector already took from the realm's cache.
+A deterministic red needed no load: tests/v8 swaps the realm cache's allocator for a failing one and takes its free records (`takeFreeRecordsForTest`), so the very next insert fails.
+
+**Fix**: (1) WrapperCache.discardedBind marks the binding gone when the discarded object was the instance's last engine object (finalizeEntry's rule: not a realm's Window, no node slot wrapper, no other wrapper in any realm). It is called at the failed insert and at both constructor binding paths. (2) Queue 90, traceerr1: traceChild and traceValue return their failure, and each owner's errdefer frees the child it just made and fails its own step. Recording the undrawn child inside the adapter instead would need an allocation at the moment memory ran out.
+
+**Takeaway**: **On every fallible path, ask "who owns it if the next step fails?". A mark set before a fallible step must be undone on failure, and a protocol operation that its callers rely on for ownership must not be void: if it can fail, it returns the error, and the caller's errdefer frees what it made.**
