@@ -1729,6 +1729,75 @@ pub fn createNavigationTimingEntry(realm: runtime.Context, record: NavigationRec
     if (record.body_arriving) timeline.navigation_timing = timing.clone(timeline.allocator) catch null;
 }
 
+/// The values a navigation timing entry of a document no network carried
+/// reports where the spec and the browsers part (lane frames1, ruling
+/// frames1-R3: the user's, pending - the lane's recommendation until then).
+/// One table, so the ruling is one change. The lane's probe (Chrome 157 and
+/// 158, Firefox 161, Safari 27.0.1; 2026-11-30, tmp/probes/frames1/):
+///
+///                          Chrome          Firefox   Safari    spec
+///   srcdoc/javascript:/about:blank (no fetch here):
+///     transferSize         0               0         no entry  300
+///     body sizes           source length   0         no entry  0
+///     responseStatus       0               0         no entry  (none given)
+///   blob:/data: (fetched, no network):
+///     transferSize         body + 300      0         0         300
+///     body sizes           body length     0         0         0
+///     responseStatus       200             0         n/a       (none given)
+pub const no_network_entry_values = struct {
+    /// transferSize: none, as Chrome and Firefox report for a document made
+    /// with no fetch and Firefox and Safari for blob: and data: - not
+    /// Resource Timing's 300 over an empty body. Crane exposes no transfer
+    /// size the way an opaque timing info does: the report's timing allow
+    /// passed flag unset (PerformanceResourceTiming's transferSize getter).
+    pub const expose_transfer_size = false;
+    /// encoded/decodedBodySize of a blob:, data: or file: document: its
+    /// response body info as Fetch leaves it, which only HTTP-network fetch
+    /// grows (Fetch "HTTP-network fetch" steps 8 and 10), so empty - the
+    /// spec, Firefox and Safari - not the body's length (Chrome).
+    pub const body_sizes_from_fetch = true;
+    /// responseStatus of a document made with no fetch: 0 (Chrome, Firefox).
+    pub const no_fetch_response_status: u16 = 0;
+};
+
+/// HTML "create and initialize a Document object" for a document with no
+/// fetch timing info (whatwg/html 30f7046075, PR #12890: about:srcdoc, a
+/// javascript: URL's result, a document for inline content - and here
+/// about:blank, whose fetch Crane does not make): "Let fallbackTimingInfo be
+/// a new fetch timing info whose start time is loadTimingInfo's navigation
+/// start time", then "create the navigation timing entry" for the document
+/// `realm`'s global has just been given, given fallbackTimingInfo, 0,
+/// `navigation_type`, the response's service worker timing info (none), its
+/// cache state (none), 0 and its body info (empty); named `url`, the
+/// document's URL. Also an initial about:blank document's entry ("create a
+/// new browsing context and document"; the user's ruling frames1-3: Chrome
+/// and Firefox make one, Safari and the spec none).
+///
+/// `navigation_start`: the unsafe shared current time the navigation began,
+/// the document's time origin (createNavigationTimingEntry); 0 keeps the
+/// time origin `realm`'s global has - the initial about:blank's, its
+/// window's creation.
+pub fn createNoFetchNavigationTimingEntry(realm: runtime.Context, url: []const u8, navigation_start: f64, navigation_type: NavigationType) !void {
+    var fallback_timing_info = fetch.internal.FetchTimingInfo.init(realm.allocator);
+    defer fallback_timing_info.deinit();
+    fallback_timing_info.start_time = navigation_start;
+    const report: fetch.internal.TimingReport = .{
+        .timing_info = &fallback_timing_info,
+        .url = url,
+        .initiator_type = .other,
+        .cache_state = "",
+        .body_info = .{},
+        .response_status = no_network_entry_values.no_fetch_response_status,
+        .timing_allow_passed = no_network_entry_values.expose_transfer_size,
+    };
+    try createNavigationTimingEntry(realm, .{
+        .report = &report,
+        .redirect_count = 0,
+        .navigation_type = navigation_type,
+        .navigation_start = navigation_start,
+    });
+}
+
 /// The body of the response `realm`'s document was made from has arrived -
 /// all `encoded` bytes of it, `decoded` once its content codings are undone
 /// - after the document's navigation timing entry was made with it still
