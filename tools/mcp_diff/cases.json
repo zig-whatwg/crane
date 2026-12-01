@@ -7386,7 +7386,10 @@
       "drop_line_prefixes": [
         "- sec-ch-ua",
         "- user-agent:",
-        "- date:"
+        "- date:",
+        "      \"sec-ch-ua",
+        "      \"user-agent\":",
+        "      \"date\":"
       ],
       "unordered_sections": [
         "### Request Headers"
@@ -7405,7 +7408,10 @@
       "drop_line_prefixes": [
         "- sec-ch-ua",
         "- user-agent:",
-        "- date:"
+        "- date:",
+        "      \"sec-ch-ua",
+        "      \"user-agent\":",
+        "      \"date\":"
       ],
       "unordered_sections": [
         "### Request Headers"
@@ -7437,7 +7443,11 @@
         "- sec-ch-ua",
         "- user-agent:",
         "- accept:",
-        "- date:"
+        "- date:",
+        "      \"sec-ch-ua",
+        "      \"user-agent\":",
+        "      \"accept\":",
+        "      \"date\":"
       ],
       "unordered_sections": [
         "### Request Headers"

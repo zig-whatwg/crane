@@ -157,8 +157,15 @@ pub const Response = struct {
         try content.appendSlice(self.arena, self.images.items);
         var result: protocol.ToolResult = .{ .content = content.items, .is_error = self.is_error or self.error_message != null };
         if (session.experimental_structured_content) {
-            // SlimMcpResponse: the text itself; McpResponse: its object.
-            result.structured = if (session.slim) .{ .string = text } else try self.structuredContent(session);
+            // SlimMcpResponse: its text content item (`structuredContent:
+            // text`, the `{type: 'text', text}` object); McpResponse: its
+            // object.
+            result.structured = if (session.slim) blk: {
+                var item: std.json.ObjectMap = .empty;
+                try item.put(self.arena, "type", .{ .string = "text" });
+                try item.put(self.arena, "text", .{ .string = text });
+                break :blk .{ .object = item };
+            } else try self.structuredContent(session);
         }
         return result;
     }

@@ -5,7 +5,7 @@
 //! (src/McpResponse.ts format: message, emulation, dialog, pages, snapshot,
 //! networkRequest(s), consoleMessage(s), pagination, webauthnAuthenticator,
 //! errorMessage; formatters' toJSON / toJSONDetailed), and a slim tool's is
-//! its text (src/SlimMcpResponse.ts). The differential's "structured: ..."
+//! its text content item (src/SlimMcpResponse.ts). The differential's "structured: ..."
 //! cases compare every member against the reference.
 
 const std = @import("std");
@@ -104,11 +104,13 @@ test "pages, message, emulation, console messages with their pagination, a detai
     try testing.expect(str(failed.get("structuredContent").?.object, "errorMessage").len != 0);
 }
 
-test "a slim tool's structuredContent is its text" {
+test "a slim tool's structuredContent is its text content item" {
     var h: Harness = .{ .options = .{ .experimental_structured_content = true, .slim = true } };
     try h.start();
     defer h.stop();
     const result = try call(&h, "navigate", "{\"url\":\"data:text/html,<title>S</title>\"}");
     const text = result.get("content").?.array.items[0].object.get("text").?.string;
-    try testing.expectEqualStrings(text, result.get("structuredContent").?.string);
+    const item = result.get("structuredContent").?.object;
+    try testing.expectEqualStrings("text", str(item, "type"));
+    try testing.expectEqualStrings(text, str(item, "text"));
 }
