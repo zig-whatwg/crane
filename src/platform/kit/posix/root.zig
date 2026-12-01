@@ -58,19 +58,18 @@ const Error = platform.Error;
 // 6.1 Process and identity
 // ---------------------------------------------------------------------------
 
-/// The platform's part of the process start before any thread.
-/// RED (lane retain1): nothing yet - the arena cap still waits in
-/// `initializePlatform`, after the engine's workers have allocated.
-pub fn initializeBeforeThreadCreation() void {}
+/// The platform's part of the process start before any thread (6.1): the C
+/// library's allocator gets its one arena (`shareOneMallocArena`) before the
+/// engine's step starts the engine's workers, which allocate as they start.
+pub fn initializeBeforeThreadCreation() void {
+    shareOneMallocArena();
+}
 
-/// The C library's allocator is given its one arena first
-/// (`shareOneMallocArena`), before the engine's workers allocate. The process
-/// Io (host.zig) starts on first use, so initializing it here only moves that
-/// moment earlier. And the process's soft descriptor limit is raised
-/// (`raiseDescriptorLimit`).
+/// The process Io (host.zig) starts on first use, so initializing it here
+/// only moves that moment earlier. And the process's soft descriptor limit is
+/// raised (`raiseDescriptorLimit`).
 pub fn initializePlatform(options: *const platform.PlatformOptions) Error!void {
     _ = options;
-    shareOneMallocArena();
     _ = host.io();
     raiseDescriptorLimit(descriptor_limit);
 }
@@ -104,12 +103,16 @@ pub fn initializePlatform(options: *const platform.PlatformOptions) Error!void {
 ///
 /// glibc fixes its arena limit when it makes its ninth arena (arena_get2's
 /// narenas_limit), and a thread takes its arena at its first malloc, so this
-/// runs first in the platform's start: crane.Process.init calls it before the
-/// engine starts, and V8's workers - libplatform has made one by then
-/// (engine.initializeBeforeThreadCreation) - allocate only for the tasks that
-/// start gives them. Nothing on another C library (musl and bionic have no
-/// per-thread arenas of this kind; macOS's malloc is its own). Under
-/// ThreadSanitizer the sanitizer's allocator serves malloc, and the call
+/// runs before any thread: in `initializeBeforeThreadCreation`, which a host
+/// calls first in its main. Called later, in `initializePlatform`, it came
+/// after V8's workers - libplatform starts them in
+/// engine.initializeBeforeThreadCreation and they allocate as they start -
+/// and left the arenas 4 or 5 of them had made, over which every later
+/// thread spread: 2 to 5 thread arenas holding 4-7 MB on the attributes page
+/// (an interposer's first-call order put the workers' first mallocs at
+/// sequence 2-6, mallopt at 6 or 7). Nothing on another C library (musl and
+/// bionic have no per-thread arenas of this kind; macOS's malloc is its own).
+/// Under ThreadSanitizer the sanitizer's allocator serves malloc, and the call
 /// changes nothing that the program allocates.
 fn shareOneMallocArena() void {
     if (comptime builtin.os.tag == .linux and builtin.abi.isGnu()) _ = mallopt(m_arena_max, 1);

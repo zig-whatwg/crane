@@ -552,7 +552,7 @@ pub const MemoryReading = extern struct {
 /// thread shares, behind its own small cache (mallopt(M_ARENA_MAX, 1)).
 /// glibc gives a thread its arena at its first malloc, and V8's workers
 /// allocate as they start: a cap set later, in `initializePlatform`, left the
-/// 2 to 4 arenas they had already made, and every later thread spread over
+/// 2 to 5 arenas they had already made, and every later thread spread over
 /// them (lane retain1, server1, 2026-12-01). Chromium configures its allocator
 /// in the same place, early in its content main before it starts a thread
 /// (content/app/content_main_runner_impl.cc ContentMainRunnerImpl::Initialize

@@ -9,7 +9,7 @@
 //! as they start: with the cap set later, in initializePlatform, 4 or 5 of them
 //! had made their first malloc before it (server1, an interposer's first-call
 //! order: the workers' at sequence 2-6, mallopt at 6 or 7), glibc gave each an
-//! arena, and every later thread spread over those arenas - 1 to 3 thread arenas
+//! arena, and every later thread spread over those arenas - 2 to 5 thread arenas
 //! holding 4-7 MB on the perf suite's attributes page. So the test asks the
 //! process, after its start and after the engine's workers have worked: glibc has
 //! made no arena beside the main one.
