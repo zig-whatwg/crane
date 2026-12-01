@@ -280,7 +280,12 @@ fn workerFontsOf(instance: *runtime.Instance) anyerror!?*runtime.Instance {
     if (internal.fonts) |set| return set.value;
     const set = try interfaces.FontFaceSet.init(internal.allocator, instance.ctx);
     internal.fonts = .{ .owner = instance, .value = set };
-    internal.fonts.?.edge.hold(instance, set);
+    // Kept only once the edge is drawn (lane traceerr1).
+    internal.fonts.?.edge.hold(instance, set) catch |err| {
+        internal.fonts = null;
+        runtime.gc.releaseOwned(set);
+        return err;
+    };
     return set;
 }
 
@@ -450,7 +455,12 @@ fn settingsPerformance(instance: *runtime.Instance) anyerror!*runtime.Instance {
     if (internal.performance) |performance| return performance.value;
     const performance = try interfaces.Performance.init(internal.allocator, instance.ctx);
     internal.performance = .{ .owner = instance, .value = performance, .generation = runtime.SlabAllocator.generationOf(performance) };
-    internal.performance.?.edge.hold(instance, performance);
+    // Kept only once the edge is drawn (lane traceerr1).
+    internal.performance.?.edge.hold(instance, performance) catch |err| {
+        internal.performance = null;
+        runtime.gc.releaseOwned(performance);
+        return err;
+    };
     return performance;
 }
 
@@ -461,7 +471,12 @@ fn settingsCaches(instance: *runtime.Instance) anyerror!*runtime.Instance {
     if (internal.cache_storage) |caches| return caches.value;
     const caches = try interfaces.CacheStorage.init(internal.allocator, instance.ctx);
     internal.cache_storage = .{ .owner = instance, .value = caches, .generation = runtime.SlabAllocator.generationOf(caches) };
-    internal.cache_storage.?.edge.hold(instance, caches);
+    // Kept only once the edge is drawn (lane traceerr1).
+    internal.cache_storage.?.edge.hold(instance, caches) catch |err| {
+        internal.cache_storage = null;
+        runtime.gc.releaseOwned(caches);
+        return err;
+    };
     return caches;
 }
 
@@ -477,7 +492,12 @@ fn settingsCrypto(instance: *runtime.Instance) anyerror!*runtime.Instance {
     if (internal.crypto) |crypto| return crypto.value;
     const crypto = try interfaces.Crypto.init(internal.allocator, instance.ctx);
     internal.crypto = .{ .owner = instance, .value = crypto };
-    internal.crypto.?.edge.hold(instance, crypto);
+    // Kept only once the edge is drawn (lane traceerr1).
+    internal.crypto.?.edge.hold(instance, crypto) catch |err| {
+        internal.crypto = null;
+        runtime.gc.releaseOwned(crypto);
+        return err;
+    };
     return crypto;
 }
 
@@ -488,7 +508,12 @@ fn settingsTrustedTypes(instance: *runtime.Instance) anyerror!*runtime.Instance 
     if (internal.trusted_types) |factory| return factory.value;
     const factory = try interfaces.TrustedTypePolicyFactory.init(internal.allocator, instance.ctx);
     internal.trusted_types = .{ .owner = instance, .value = factory };
-    internal.trusted_types.?.edge.hold(instance, factory);
+    // Kept only once the edge is drawn (lane traceerr1).
+    internal.trusted_types.?.edge.hold(instance, factory) catch |err| {
+        internal.trusted_types = null;
+        runtime.gc.releaseOwned(factory);
+        return err;
+    };
     return factory;
 }
 
@@ -497,7 +522,12 @@ fn settingsIndexedDB(instance: *runtime.Instance) anyerror!*runtime.Instance {
     if (internal.indexed_db) |factory| return factory.value;
     const factory = try interfaces.IDBFactory.init(internal.allocator, instance.ctx);
     internal.indexed_db = .{ .owner = instance, .value = factory };
-    internal.indexed_db.?.edge.hold(instance, factory);
+    // Kept only once the edge is drawn (lane traceerr1).
+    internal.indexed_db.?.edge.hold(instance, factory) catch |err| {
+        internal.indexed_db = null;
+        runtime.gc.releaseOwned(factory);
+        return err;
+    };
     return factory;
 }
 
@@ -628,8 +658,12 @@ pub fn get_location(instance: *runtime.Instance) anyerror!*runtime.Instance {
     // argument.
     const loc_instance = try WorkerLocation.initWith(internal.allocator, instance.ctx, .{ .location = loc });
 
+    // Kept only once it is held (lane traceerr1).
+    internal.location_pin.hold(loc_instance) catch |err| {
+        runtime.gc.releaseOwned(loc_instance);
+        return err;
+    };
     internal.location_instance = loc_instance;
-    internal.location_pin.hold(loc_instance);
     return loc_instance;
 }
 
@@ -648,8 +682,12 @@ pub fn get_navigator(instance: *runtime.Instance) anyerror!*runtime.Instance {
     // argument.
     const nav_instance = try WorkerNavigator.initWith(internal.allocator, instance.ctx, .{ .navigator = nav });
 
+    // Kept only once it is held (lane traceerr1).
+    internal.navigator_pin.hold(nav_instance) catch |err| {
+        runtime.gc.releaseOwned(nav_instance);
+        return err;
+    };
     internal.navigator_instance = nav_instance;
-    internal.navigator_pin.hold(nav_instance);
     return nav_instance;
 }
 

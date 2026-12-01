@@ -105,6 +105,7 @@ pub fn ruleObject(rule: *Rule, realm: runtime.Context) anyerror!*runtime.Instanc
         .view_transition => interfaces.CSSViewTransitionRule.initWith(a, realm, args),
     };
     rule.object.set(object);
+    // traced-edges: leak-shape: CSSOM objects are named by their models only through generation ObjectLinks, for identity (the file comment), so a lost edge loses identity, never reads a freed object
     if (try parentObject(rule, realm)) |parent| engine.traceChild(object, parent, slots.parent);
     return object;
 }
@@ -141,6 +142,7 @@ pub fn keepFrom(owner: *runtime.Instance, child: *runtime.Instance, slot: engine
         const held = engine.retainValue(owner.ctx, .{ .instance = owner }) catch return;
         held.release();
     }
+    // traced-edges: leak-shape: CSSOM and Typed OM objects are named by their models and by each other only through generation links (ObjectLink, InstanceLink), so a lost edge loses identity, never reads a freed object
     engine.traceChild(owner, child, slot);
 }
 
@@ -154,6 +156,7 @@ pub fn ownerReleased(owner: *runtime.Instance) void {
 /// whose cssRules it is - which it keeps.
 pub fn ruleList(of: sheet_mod.RulesOf, owner: *runtime.Instance) !*runtime.Instance {
     const list = try interfaces.CSSRuleList.initWith(owner.ctx.allocator, owner.ctx, .{ .rules_of = of });
+    // traced-edges: leak-shape: a rule list reads its rules through its model (RulesOf), never through its owner object, so a lost edge loses the owner's identity, never reads a freed object
     engine.traceChild(list, owner, slots.parent);
     return list;
 }
@@ -165,6 +168,7 @@ pub fn listRuleObject(realm: runtime.Context, rule: *Rule) !*runtime.Instance {
     const object = try ruleObject(rule, realm);
     if (try parentObject(rule, realm)) |parent| {
         var buffer: [48]u8 = undefined;
+        // traced-edges: leak-shape: a rule's object is named by its rule only through a generation ObjectLink (the file comment), so a lost edge loses identity, never reads a freed object
         engine.traceChild(parent, object, slots.rule(&buffer, rule));
     }
     return object;

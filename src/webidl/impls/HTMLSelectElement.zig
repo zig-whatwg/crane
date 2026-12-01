@@ -377,7 +377,7 @@ pub fn get_options(instance: *runtime.Instance) anyerror!*runtime.Instance {
     errdefer runtime.Instance.deinit(collection);
     try collections.selectOptions(collection, instance, false);
     if (instance.ctx.hasEngine()) {
-        engine.traceChild(instance, collection, .{ .name = "options" });
+        try engine.traceChildChecked(instance, collection, .{ .name = "options" });
         internal.options_traced = true;
     }
     internal.options = collection;
@@ -402,7 +402,7 @@ pub fn get_selectedOptions(instance: *runtime.Instance) anyerror!*runtime.Instan
     errdefer runtime.Instance.deinit(collection);
     try collections.selectOptions(collection, instance, true);
     if (instance.ctx.hasEngine()) {
-        engine.traceChild(instance, collection, .{ .name = "selectedOptions" });
+        try engine.traceChildChecked(instance, collection, .{ .name = "selectedOptions" });
         internal.selected_options_traced = true;
     }
     internal.selected_options = collection;
@@ -442,7 +442,7 @@ pub fn get_validity(instance: *runtime.Instance) anyerror!*runtime.Instance {
     errdefer runtime.Instance.deinit(validity);
     try @import("dom").custom_elements.setValidityControl(validity, instance);
     if (instance.ctx.hasEngine()) {
-        @import("engine").traceChild(instance, validity, .{ .name = "validity" });
+        try @import("engine").traceChildChecked(instance, validity, .{ .name = "validity" });
         internal.validity_traced = true;
     }
     internal.validity = validity;

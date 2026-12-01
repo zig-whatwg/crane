@@ -164,6 +164,15 @@ pub const BrowserConfig = struct {
     /// backend's - and per-response cap - default an eighth of that, as
     /// Chromium and Gecko both derive it. A max_bytes of 0: no HTTP cache.
     http_cache: HttpCacheConfig = .{},
+    /// The user's preferences its documents' media queries answer (Media
+    /// Queries 5 section 12): prefers-color-scheme, -reduced-motion,
+    /// -contrast, -reduced-transparency and forced-colors. The embedder's,
+    /// never the operating system's (main's ruling icon2-1, 2026-11-29): the
+    /// default is light, no-preference and no forced colors on every OS, and
+    /// the console and the WPT runner keep it. Given to the platform as
+    /// BrowserOptions.preferences (docs/platform-protocol.md 3.1, 6.10.4); a
+    /// host's emulation (CDP Emulation.setEmulatedMedia) overrides it per tab.
+    preferences: platform.UserPreferences = .{},
     /// The platform's own per-Browser options (docs/platform-protocol.md
     /// 3.2), given to the Browser's platform state: on the testing
     /// platform, the opt-in deterministic modes - a virtual clock
@@ -384,6 +393,7 @@ pub const Browser = struct {
         const browser_platform = @import("html").platform_state.createWith(scope, &.{
             .platform = config.platform,
             .profile_dir = if (config.profile_dir) |dir| platform.Str.from(dir) else null,
+            .preferences = config.preferences,
         }, platform_events.eventSink()) catch |err| return switch (err) {
             // Another live Browser holds the profile directory.
             error.Busy => error.ProfileInUse,

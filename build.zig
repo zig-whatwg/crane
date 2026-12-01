@@ -6168,6 +6168,44 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&addSuiteRun(b, launch, lint_tombstones_tests, "tools-lint_tombstones", null).step);
 
     // ========================================================================
+    // LINT: edges and keeps whose failure is dropped (lane traceerr1)
+    // ========================================================================
+    // engine.traceChild, traceValue and keepPlatformObjectAlive drop the
+    // failure of their checked operations (traceChildChecked, ...): an owner
+    // that cannot know its child's edge or its keep failed. Rulings
+    // traceerr1-1..3: every call left must be one where a dropped failure only
+    // leaks - classified on a `// traced-edges: leak-shape: <why>` line above
+    // it - and tools/lint_traced_edges.zig fails on any other, and on any
+    // count above tools/traced_edges_baseline.txt. The baseline only goes down
+    // (`zig build lint-traced-edges -- --update`; `-- --list` prints every
+    // site); at 0 the void helpers go. `zig build test` depends on it.
+    const lint_traced_edges_module = b.createModule(.{
+        .root_source_file = b.path("tools/lint_traced_edges.zig"),
+        // Build-time tool: runs on the host, as codegen does.
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    const lint_traced_edges_exe = b.addExecutable(.{
+        .name = "lint_traced_edges",
+        .root_module = lint_traced_edges_module,
+    });
+    const lint_traced_edges_step = b.step("lint-traced-edges", "Fail on a void edge or keep call (engine.traceChild, traceValue, keepPlatformObjectAlive) not classified leak-shape, or above its baseline (use -- --update after converting some, -- --list to see them)");
+    const lint_traced_edges = b.addRunArtifact(lint_traced_edges_exe);
+    // It reads src/ and the baseline, which the build graph does not track.
+    lint_traced_edges.has_side_effects = true;
+    lint_traced_edges.setCwd(b.path("."));
+    lint_traced_edges.addPassthruArgs();
+    lint_traced_edges_step.dependOn(&lint_traced_edges.step);
+    // Part of `zig build test`: the check itself (never with --update) and the
+    // tool's own tests.
+    const lint_traced_edges_check = b.addRunArtifact(lint_traced_edges_exe);
+    lint_traced_edges_check.has_side_effects = true;
+    lint_traced_edges_check.setCwd(b.path("."));
+    test_step.dependOn(&lint_traced_edges_check.step);
+    const lint_traced_edges_tests = b.addTest(.{ .root_module = lint_traced_edges_module });
+    test_step.dependOn(&addSuiteRun(b, launch, lint_traced_edges_tests, "tools-lint_traced_edges", null).step);
+
+    // ========================================================================
     // LINT: @hasDecl probes that can never see their declaration
     // ========================================================================
     // Zig 0.17's @hasDecl is false for every declaration that is not `pub`,

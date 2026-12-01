@@ -163,7 +163,7 @@ fn shadowStyleSheets(instance: *runtime.Instance) anyerror!*runtime.Instance {
         internal.style_sheets_kept.made(made);
         break :blk made;
     };
-    internal.style_sheets_kept.handOut(instance, sheets, .{ .name = "styleSheets" });
+    try internal.style_sheets_kept.handOut(instance, sheets, .{ .name = "styleSheets" });
     return sheets;
 }
 
@@ -254,7 +254,7 @@ fn setCustomElementRegistry(instance: *runtime.Instance, registry: ?*runtime.Ins
     // CE2-S2: the document keeps its own global registry; only another one is
     // traced from the shadow root.
     const document_registry = if (document) |owner| try interfaces.Document.get_customElementRegistry(owner) else null;
-    internal.registry_edge.setForNode(instance, registry, document_registry);
+    try internal.registry_edge.setForNode(instance, registry, document_registry);
 }
 
 fn createForHost(host: *runtime.Instance, options: dictionaries.ShadowRootInit, registry: ?*runtime.Instance) !*runtime.Instance {

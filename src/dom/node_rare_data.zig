@@ -693,13 +693,15 @@ fn keptSlot(comptime kept: Kept) engine.TracedSlot {
 /// long as the element's wrapper lives. Once per child made
 /// (KeptChild.handOut). An element with no wrapper yet has no member to
 /// hang it from: the engine then holds the child's wrapper strongly until
-/// the element gets one (engine.traceChild), and the element's deinit ends
-/// that hold (`keptEndHandOut`).
-pub fn keptHandOut(holder: *Holder, comptime kept: Kept, owner: *runtime.Instance, child: *runtime.Instance) void {
+/// the element gets one (engine.traceChildChecked), and the element's deinit
+/// ends that hold (`keptEndHandOut`). Fails when the edge could not be drawn
+/// (lane traceerr1), with the flag left clear: the caller does not hand the
+/// child out, and the next hand-out tries again (KeptChild.handOut).
+pub fn keptHandOut(holder: *Holder, comptime kept: Kept, owner: *runtime.Instance, child: *runtime.Instance) engine.Error!void {
     // A child handed out with an edge has a traced flag (named_node_map has none).
     const traced: Flag = comptime keptTraced(kept).?;
     if (flag(holder.*, traced)) return;
-    engine.traceChild(owner, child, keptSlot(kept));
+    try engine.traceChildChecked(owner, child, keptSlot(kept));
     // Read again: the trace may have run anything.
     setFlag(holder, traced, true);
 }

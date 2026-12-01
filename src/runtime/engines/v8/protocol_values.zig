@@ -243,6 +243,12 @@ fn numberSameValue(x: f64, y: f64) bool {
 pub fn sameValue(realm: Context, a: JSValue, b: JSValue) bool {
     // Two numbers the binding already has: no engine needed.
     if (a == .number and b == .number) return numberSameValue(a.number, b.number);
+    // Two platform objects: the same object exactly when the same instance -
+    // with no wrapper made, so no wrap can fail (lane traceerr1). A wrapper
+    // made below for one platform object (`ownGlobal`) is new only when it
+    // had none, and then no handle can be it: a wrap that fails there
+    // answers false truly.
+    if (a == .instance and b == .instance) return a.instance == b.instance;
     const entered = support.enter(realm) catch return false;
     defer entered.leave();
     const x = support.ownGlobal(entered, a) catch return false;

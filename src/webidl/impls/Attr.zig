@@ -128,6 +128,7 @@ const element_slot: engine.TracedSlot = .{ .name = "ownerElement" };
 /// kept go.
 fn keepElement(instance: *runtime.Instance, internal: *InternalState, element: ?*runtime.Instance) void {
     if (element) |el| {
+        // traced-edges: leak-shape: the element is read only through liveElement, which checks its slab generation, so a lost edge reads as no element, never a freed one
         engine.traceChild(instance, el, element_slot);
         internal.element_traced = true;
     } else if (internal.element_traced) {

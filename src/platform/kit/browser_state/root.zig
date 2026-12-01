@@ -53,6 +53,8 @@ pub fn BrowserState(comptime Extra: type) type {
         /// and the platform an engine for them (`persistent_store`).
         persistent: if (has_persistent) ?Persistent.Stores else void,
         platform_options: platform.PlatformBrowserOptions,
+        /// BrowserOptions.preferences: what `userPreferences` answers.
+        preferences: platform.UserPreferences,
         extra: Extra,
 
         pub fn create(allocator: std.mem.Allocator, options: *const platform.BrowserOptions, events: platform.EventSink) platform.Error!*platform.BrowserPlatform {
@@ -89,6 +91,7 @@ pub fn BrowserState(comptime Extra: type) type {
                 .stores = .init(allocator),
                 .persistent = persistent,
                 .platform_options = options.platform,
+                .preferences = options.preferences,
                 .extra = extra,
             };
             if (@hasDecl(Extra, "start")) self.extra.start(events);
@@ -113,6 +116,12 @@ pub fn BrowserState(comptime Extra: type) type {
 
         pub fn of(browser: *platform.BrowserPlatform) *Self {
             return @ptrCast(@alignCast(browser));
+        }
+
+        /// The protocol's userPreferences (6.10.4): the embedder's
+        /// BrowserOptions.preferences, as the Browser was made with them.
+        pub fn userPreferences(browser: *platform.BrowserPlatform) platform.UserPreferences {
+            return of(browser).preferences;
         }
 
         /// The protocol's openStore over this Browser's stores: under its

@@ -169,7 +169,8 @@ pub fn getArray(owner: *runtime.Instance, state: *State, allocator: std.mem.Allo
     defer allocator.free(values);
     for (elements.toSlice(), values) |weak, *value| value.* = .{ .instance = weak.get() orelse return error.InvalidStateError };
     const array = try engine.createFrozenArray(engine.currentRealm() orelse owner.ctx, values);
-    engine.traceValue(owner, array.borrow(), cacheSlot(attribute));
+    errdefer array.release();
+    try engine.traceValueChecked(owner, array.borrow(), cacheSlot(attribute));
     if (entry.cached) |previous| allocator.free(previous);
     entry.cached = cached;
     return array.take();

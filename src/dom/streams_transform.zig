@@ -74,7 +74,9 @@ pub const Transformer = struct {
         /// The controller takes the algorithms over: it traces what they
         /// close over (a JavaScript transformer's values). Null for native
         /// algorithms.
-        attach: ?*const fn (ctx: ?*anyopaque, controller: *runtime.Instance) void = null,
+        /// Fails when the controller could not keep what the transformer's
+        /// algorithms run on (lane traceerr1): the setup fails.
+        attach: ?*const fn (ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void = null,
     };
 };
 
@@ -188,7 +190,7 @@ pub const JsTransformer = struct {
         return self.transform != null or self.flush != null or self.cancel != null or self.traced & (bit(.transform) | bit(.flush) | bit(.cancel)) != 0;
     }
 
-    fn attachErased(ctx: ?*anyopaque, controller: *runtime.Instance) void {
+    fn attachErased(ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void {
         const self: *JsTransformer = @ptrCast(@alignCast(ctx.?));
         self.controller = controller;
         // start is the constructor's (`takeStart`), never the controller's.
@@ -366,10 +368,10 @@ pub fn initialize(
     // collected with).
     // Steps 1-5: the writable side, whose sink is this stream.
     stream.writable = try sw.createWritableStream(realm, stream_instance.ctx, .{ .ctx = stream_instance, .vtable = &sink_vtable }, writable_hwm, writable_size);
-    engine.traceChild(stream_instance, stream.writable.?, js.slot.writable);
+    try engine.traceChildChecked(stream_instance, stream.writable.?, js.slot.writable);
     // Steps 6-8: the readable side, whose source is this stream.
     stream.readable = try srd.createReadableStream(realm, stream_instance.ctx, .{ .ctx = stream_instance, .vtable = &source_vtable }, readable_hwm, readable_size);
-    engine.traceChild(stream_instance, stream.readable.?, js.slot.readable);
+    try engine.traceChildChecked(stream_instance, stream.readable.?, js.slot.readable);
     // The sides' controllers traced this stream, which made its wrapper; one
     // the engine could not cache leaves it nobody's (the caller frees it).
     if (!engine.hasWrapper(stream_instance)) return error.OutOfMemory;
@@ -442,7 +444,7 @@ pub fn setUpController(realm: Realm, stream_instance: *runtime.Instance, control
         return err;
     };
     const c = controllerOf(controller_instance).?;
-    if (c.transformer) |t| if (t.vtable.attach) |attach| attach(t.ctx, controller_instance);
+    if (c.transformer) |t| if (t.vtable.attach) |attach| try attach(t.ctx, controller_instance);
 }
 
 /// TransformStreamDefaultControllerClearAlgorithms(controller)
@@ -494,10 +496,15 @@ fn performTransform(realm: Realm, controller_instance: *runtime.Instance, chunk:
     defer js.dispose(transform_promise);
     // Step 2: react with rejection steps that error the stream and rethrow.
     const holder = try c.allocator.create(TransformReaction);
-    holder.* = .{ .deferred = Deferred.init(realm) catch |err| {
+    const hold = js.Hold.take(c.stream) catch |err| {
         c.allocator.destroy(holder);
         return err;
-    }, .stream = c.stream, .hold = js.Hold.take(c.stream), .allocator = c.allocator, .realm = realm };
+    };
+    holder.* = .{ .deferred = Deferred.init(realm) catch |err| {
+        hold.give();
+        c.allocator.destroy(holder);
+        return err;
+    }, .stream = c.stream, .hold = hold, .allocator = c.allocator, .realm = realm };
     const result = js.clone(holder.deferred.promise) catch |err| {
         holder.finish();
         return err;
@@ -588,7 +595,13 @@ fn sinkWrite(ctx: ?*anyopaque, realm: Realm, _: *runtime.Instance, chunk: Value)
             deferred.deinit();
             return err;
         };
-        wait.* = .{ .deferred = deferred, .stream = stream_instance, .controller = controller, .chunk = held_chunk, .hold = js.Hold.take(stream_instance), .allocator = stream.allocator, .realm = realm };
+        const hold = js.Hold.take(stream_instance) catch |err| {
+            stream.allocator.destroy(wait);
+            js.dispose(held_chunk);
+            deferred.deinit();
+            return err;
+        };
+        wait.* = .{ .deferred = deferred, .stream = stream_instance, .controller = controller, .chunk = held_chunk, .hold = hold, .allocator = stream.allocator, .realm = realm };
         const result = try js.clone(wait.deferred.promise);
         realm.react(change.promise, BackpressureWait, wait, BackpressureWait.fulfilled, BackpressureWait.rejected, BackpressureWait.finish) catch {
             wait.finish();
@@ -703,7 +716,12 @@ fn finishWith(realm: Realm, stream_instance: *runtime.Instance, kind: FinishKind
         stream.allocator.destroy(reaction);
         return err;
     } else null;
-    reaction.* = .{ .stream = stream_instance, .kind = kind, .reason = held_reason, .hold = js.Hold.take(stream_instance), .allocator = stream.allocator, .realm = realm };
+    const hold = js.Hold.take(stream_instance) catch |err| {
+        if (held_reason) |r| js.dispose(r);
+        stream.allocator.destroy(reaction);
+        return err;
+    };
+    reaction.* = .{ .stream = stream_instance, .kind = kind, .reason = held_reason, .hold = hold, .allocator = stream.allocator, .realm = realm };
     realm.react(p, FinishReaction, reaction, FinishReaction.fulfilled, FinishReaction.rejected, FinishReaction.finish) catch reaction.finish();
     // Step 8: Return controller.[[finishPromise]].
     return js.clone(c.finish_promise.?.promise);
@@ -810,9 +828,18 @@ fn noDeinit(_: ?*anyopaque, _: std.mem.Allocator) void {}
 
 /// A side's controller keeps the transform stream its algorithms run on
 /// (`ctx`): `readable` alone keeps the transform it pulls through.
-fn attachSide(ctx: ?*anyopaque, controller: *runtime.Instance) void {
+fn attachSide(ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void {
     const stream_instance: *runtime.Instance = @ptrCast(@alignCast(ctx.?));
-    engine.traceChild(controller, stream_instance, js.slot.source);
+    engine.traceChildChecked(controller, stream_instance, js.slot.source) catch return error.OutOfMemory;
+}
+
+/// newWithSides' edges: the stream keeps both sides, and each side's
+/// controller the stream (lane traceerr1: any that fails fails the steps).
+fn drawSideEdges(stream_instance: *runtime.Instance, readable: *runtime.Instance, writable: *runtime.Instance) engine.Error!void {
+    try engine.traceChildChecked(stream_instance, writable, js.slot.writable);
+    try engine.traceChildChecked(stream_instance, readable, js.slot.readable);
+    if (srd.streamOf(readable)) |side| if (side.controller) |controller| try engine.traceChildChecked(controller, stream_instance, js.slot.source);
+    if (sw.streamOf(writable)) |side| if (side.controller) |controller| try engine.traceChildChecked(controller, stream_instance, js.slot.source);
 }
 
 /// TransformStream's transfer-receiving steps 3-5 (§ 6.2.5): a new
@@ -829,11 +856,11 @@ pub fn newWithSides(ctx: runtime.Context, readable: *runtime.Instance, writable:
     // Steps 3-4.
     stream.readable = readable;
     stream.writable = writable;
-    engine.traceChild(stream_instance, writable, js.slot.writable);
-    engine.traceChild(stream_instance, readable, js.slot.readable);
     // Step 5: backpressure, its promise and the controller stay undefined.
-    if (srd.streamOf(readable)) |side| if (side.controller) |controller| engine.traceChild(controller, stream_instance, js.slot.source);
-    if (sw.streamOf(writable)) |side| if (side.controller) |controller| engine.traceChild(controller, stream_instance, js.slot.source);
+    drawSideEdges(stream_instance, readable, writable) catch |err| {
+        stream_instance.releaseIfUnwrapped(generation);
+        return err;
+    };
     if (!engine.hasWrapper(stream_instance)) {
         stream_instance.releaseIfUnwrapped(generation);
         return error.OutOfMemory;

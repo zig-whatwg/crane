@@ -48,9 +48,13 @@ fn create(ctx: runtime.Context) !*runtime.Instance {
 fn append(instance: *runtime.Instance, track: *runtime.Instance) !void {
     const internal = data(instance);
     for (internal.tracks.items) |existing| if (existing == track) return;
-    try internal.tracks.append(internal.allocator, track);
+    // Kept, then listed (lane traceerr1).
     var buffer: [32]u8 = undefined;
-    engine.traceChild(instance, track, slot(&buffer, track));
+    try engine.traceChildChecked(instance, track, slot(&buffer, track));
+    internal.tracks.append(internal.allocator, track) catch |err| {
+        engine.forgetTracedChild(instance, slot(&buffer, track));
+        return err;
+    };
 }
 fn remove(instance: *runtime.Instance, track: *runtime.Instance) void {
     const internal = data(instance);

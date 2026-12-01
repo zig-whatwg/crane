@@ -143,15 +143,19 @@ fn viewSet(context: *anyopaque, key: []const u8, value: *anyopaque) anyerror!voi
     var buffer: [64]u8 = undefined;
     if (self.indexOf(key)) |index| {
         const entry = &self.entries.items[index];
-        engine.traceChild(self.owner, flow, InternalState.slot(entry.id, &buffer));
+        try engine.traceChildChecked(self.owner, flow, InternalState.slot(entry.id, &buffer));
         entry.flow = Link.to(flow);
         return;
     }
     try self.entries.ensureUnusedCapacity(self.allocator, 1);
-    const owned = try self.allocator.dupe(u8, key);
     const id = self.next_id;
+    // Kept, then listed (lane traceerr1).
+    try engine.traceChildChecked(self.owner, flow, InternalState.slot(id, &buffer));
+    const owned = self.allocator.dupe(u8, key) catch |err| {
+        engine.forgetTracedChild(self.owner, InternalState.slot(id, &buffer));
+        return err;
+    };
     self.next_id += 1;
-    engine.traceChild(self.owner, flow, InternalState.slot(id, &buffer));
     self.entries.appendAssumeCapacity(.{
         .name = owned,
         .flow = Link.to(flow),

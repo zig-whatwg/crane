@@ -66,12 +66,15 @@ fn mimeTypeObjects(instance: *runtime.Instance) ![]const ?*runtime.Instance {
     while (internal.made < wanted) {
         const index = internal.made;
         const mime_type = try interfaces.MimeType.initWith(instance.ctx.allocator, instance.ctx, .{ .pdf_mime_type_index = @as(u8, @intCast(index)) });
+        // This array keeps it: the same object comes back from item(),
+        // namedItem() and a Plugin's item() and namedItem(). Kept, then listed (lane traceerr1).
+        engine.traceChildChecked(instance, mime_type, .{ .name = slot_names[index] }) catch |err| {
+            runtime.gc.releaseOwned(mime_type);
+            return err;
+        };
         internal.mime_types[index] = mime_type;
         internal.generations[index] = runtime.SlabAllocator.generationOf(mime_type);
         internal.made += 1;
-        // This array keeps it: the same object comes back from item(),
-        // namedItem() and a Plugin's item() and namedItem().
-        engine.traceChild(instance, mime_type, .{ .name = slot_names[index] });
     }
     return internal.mime_types[0..wanted];
 }

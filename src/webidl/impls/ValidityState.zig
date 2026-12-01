@@ -39,7 +39,7 @@ fn setInternals(instance: *runtime.Instance, internals: *runtime.Instance) !void
     state.owner = .{ .internals = internals };
     state.generation = runtime.SlabAllocator.generationOf(internals);
     if (instance.ctx.hasEngine()) {
-        engine.traceChild(instance, internals, .{ .name = "elementInternals" });
+        try engine.traceChildChecked(instance, internals, .{ .name = "elementInternals" });
         state.traced = true;
     }
 }
@@ -49,7 +49,7 @@ fn setControl(instance: *runtime.Instance, control: *runtime.Instance) !void {
     state.owner = .{ .control = control };
     state.generation = runtime.SlabAllocator.generationOf(control);
     if (instance.ctx.hasEngine()) {
-        engine.traceChild(instance, control, .{ .name = "control" });
+        try engine.traceChildChecked(instance, control, .{ .name = "control" });
         state.traced = true;
     }
 }

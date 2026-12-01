@@ -253,7 +253,7 @@ pub fn get_scripts(instance: *runtime.Instance) anyerror!runtime.JSValue {
     //    here on.
     const array = try engine.createFrozenArray(realm, values.items);
     defer array.release();
-    engine.traceValue(instance, array.value, scripts_slot);
+    try engine.traceValueChecked(instance, array.value, scripts_slot);
     const kept = engine.tracedValue(instance, scripts_slot) orelse return error.InvalidStateError;
     return kept.take();
 }

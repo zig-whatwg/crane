@@ -123,6 +123,7 @@ pub const Hold = struct {
 fn keepMemberOf(owner: *runtime.Instance, member: *runtime.Instance, is_node: bool, slot: engine.TracedSlot) bool {
     if (!owner.ctx.hasEngine() or !member.ctx.hasEngine()) return false;
     if (is_node and engine.capabilities.wrapper_tracing != .emulated) return false;
+    // traced-edges: leak-shape: a member that is not a node is named with its slab generation (MemberHold.get answers null once it is freed), and a node member is held and walked, so a lost edge never reads a freed member
     engine.keepOpaqueRoot(owner, member, slot);
     return true;
 }
@@ -356,7 +357,9 @@ pub const TaskHold = struct {
         // the side-table keep a wrapper made later takes (a CloseWatcher is
         // held from its constructor, before the binding wraps it).
         if (!own_wrapper_known and made == null) return;
-        engine.keepPlatformObjectAlive(member);
+        // A keep the engine could not record is not taken (lane traceerr1):
+        // `kept` stays false, and the counted hold still keeps the member.
+        engine.keepPlatformObjectAliveChecked(member) catch return;
         self.kept = true;
     }
 
@@ -432,7 +435,9 @@ pub const ReachableHold = struct {
         std.debug.assert(self.hold.node == null and !self.kept);
         self.hold.link(member, base);
         if (!member.ctx.hasEngine()) return;
-        engine.keepPlatformObjectAlive(member);
+        // A keep the engine could not record is not taken (lane traceerr1):
+        // `kept` stays false, and the hold still holds the member.
+        engine.keepPlatformObjectAliveChecked(member) catch return;
         self.kept = true;
     }
 

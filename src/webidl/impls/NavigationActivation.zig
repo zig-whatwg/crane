@@ -16,6 +16,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
+const engine = @import("engine");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
@@ -94,7 +95,7 @@ fn create(realm: runtime.Context, init_state: dom.navigation_objects.ActivationI
     const instance = try interfaces.NavigationActivation.init(realm.allocator, realm);
     errdefer runtime.Instance.deinit(instance);
     const internal = getInternal(instance) orelse return error.InvalidStateError;
-    point(instance, internal, init_state);
+    try point(instance, internal, init_state);
     return instance;
 }
 
@@ -110,18 +111,22 @@ fn update(instance: *runtime.Instance, init_state: dom.navigation_objects.Activa
     // taken: an entry this activation no longer names is held only by
     // whatever else holds it.
     internal.release(instance);
-    point(instance, internal, init_state);
+    // A failed edge leaves its entry unnamed (lane traceerr1): the
+    // activation answers null for it, never an entry nothing keeps.
+    point(instance, internal, init_state) catch {};
 }
 
 /// The old entry, new entry and navigation type `init_state` gives, each
 /// entry kept through its edge.
-fn point(instance: *runtime.Instance, internal: *InternalState, init_state: dom.navigation_objects.ActivationInit) void {
+/// An entry is named only once its edge is drawn: fails, naming it not,
+/// when the edge could not be (lane traceerr1).
+fn point(instance: *runtime.Instance, internal: *InternalState, init_state: dom.navigation_objects.ActivationInit) engine.Error!void {
     if (init_state.from) |from| {
+        try internal.old_edge.hold(instance, from);
         internal.old_entry = from;
-        internal.old_edge.hold(instance, from);
     }
+    try internal.new_edge.hold(instance, init_state.entry);
     internal.new_entry = init_state.entry;
-    internal.new_edge.hold(instance, init_state.entry);
     internal.navigation_type = switch (init_state.navigation_type) {
         .push => ._push_,
         .replace => ._replace_,

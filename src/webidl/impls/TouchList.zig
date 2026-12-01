@@ -62,7 +62,7 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     state.own._internal = internal;
     for (source, 0..) |touch, index| {
         var buffer: [32]u8 = undefined;
-        engine.traceChild(instance, touch, touchSlot(&buffer, index));
+        try engine.traceChildChecked(instance, touch, touchSlot(&buffer, index));
     }
 }
 

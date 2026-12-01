@@ -21,7 +21,7 @@ pub const Collection = struct {
         errdefer runtime.Instance.deinit(child);
         try dom.live_collections.table(child, owner, filter);
         if (owner.ctx.hasEngine()) {
-            engine.traceChild(owner, child, .{ .name = slot });
+            try engine.traceChildChecked(owner, child, .{ .name = slot });
             self.traced = true;
         }
         self.child = child;

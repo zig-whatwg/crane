@@ -169,13 +169,19 @@ pub fn signalSlotChange(slot: *runtime.Instance) void {
     if (!agent.isSignaled(slot)) {
         const generation = runtime.SlabAllocator.generationOf(slot);
         agent.signal_slots.ensureUnusedCapacity(agent.allocator, 1) catch return;
-        agent.signal_slot_set.put(agent.allocator, slot, generation) catch return;
+        // Until its slotchange is fired, the slot stays alive whatever script
+        // holds - the event is pending activity. Kept first (lane
+        // traceerr1): a slot the engine could not keep is not signaled, as
+        // one the set had no memory for - its release would end another
+        // owner's keep.
+        engine.keepPlatformObjectAliveChecked(slot) catch return;
+        agent.signal_slot_set.put(agent.allocator, slot, generation) catch {
+            engine.releasePlatformObject(slot);
+            return;
+        };
         var entry: SignalSlot = .{ .slot = slot, .generation = generation };
         entry.ref.take(slot, @import("instance_bridge.zig").getNodeBase(@ptrCast(slot)));
         agent.signal_slots.appendAssumeCapacity(entry);
-        // Until its slotchange is fired, the slot stays alive whatever script
-        // holds - the event is pending activity.
-        engine.keepPlatformObjectAlive(slot);
     }
     // Step 2: "Queue a mutation observer microtask."
     queueMutationObserverMicrotask(agent, slot.ctx) catch |err| {
@@ -629,9 +635,14 @@ fn queueMutationRecordInternal(
             }
         }
         if (!already_pending) {
-            try agent.pending_observers.append(observer);
-            // Its records are pending activity until it is notified.
-            engine.keepPlatformObjectAlive(observer);
+            // Its records are pending activity until it is notified - kept
+            // before it is listed (lane traceerr1): notify releases every
+            // listed observer.
+            engine.keepPlatformObjectAliveChecked(observer) catch return error.OutOfMemory;
+            agent.pending_observers.append(observer) catch |err| {
+                engine.releasePlatformObject(observer);
+                return err;
+            };
             std.log.debug("[MutationObserver] Added observer to pending_observers, total: {}", .{agent.pending_observers.len});
         } else {
             std.log.debug("[MutationObserver] Observer already pending", .{});
@@ -663,10 +674,14 @@ pub fn transientObserverAdded(observer: *runtime.Instance, realm: runtime.Contex
         }
     }
     if (!already_pending) {
-        try agent.pending_observers.append(observer);
         // A membership holds one keep of its observer (`pending_observers`),
-        // which "notify mutation observers" releases once it is notified.
-        engine.keepPlatformObjectAlive(observer);
+        // which "notify mutation observers" releases once it is notified -
+        // taken before the membership (lane traceerr1).
+        engine.keepPlatformObjectAliveChecked(observer) catch return error.OutOfMemory;
+        agent.pending_observers.append(observer) catch |err| {
+            engine.releasePlatformObject(observer);
+            return err;
+        };
     }
     try queueMutationObserverMicrotask(agent, realm);
 }
