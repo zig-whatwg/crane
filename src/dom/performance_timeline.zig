@@ -1763,9 +1763,11 @@ pub const no_network_entry_values = struct {
 /// HTML "create and initialize a Document object" for a document with no
 /// fetch timing info (whatwg/html 30f7046075, PR #12890: about:srcdoc, a
 /// javascript: URL's result, a document for inline content - and here
-/// about:blank, whose fetch Crane does not make): "Let fallbackTimingInfo be
-/// a new fetch timing info whose start time is loadTimingInfo's navigation
-/// start time", then "create the navigation timing entry" for the document
+/// about:blank, whose fetch Crane does not make), step 22: "Let
+/// fallbackTimingInfo be a new fetch timing info whose start time is
+/// loadTimingInfo's navigation start time" (step 16: the time the
+/// algorithm began; here the navigation's, as for a fetched document),
+/// then "create the navigation timing entry" for the document
 /// `realm`'s global has just been given, given fallbackTimingInfo, 0,
 /// `navigation_type`, the response's service worker timing info (none), its
 /// cache state (none), 0 and its body info (empty); named `url`, the
