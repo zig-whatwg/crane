@@ -300,7 +300,9 @@ fn discover(ctx: *Context, page: *Page) ![]const DiscoveredGroup {
     const json_str = str(dremote.get("value"));
     if (json_str.len == 0) return &.{};
 
-    const parsed = std.json.parseFromSliceLeaky(std.json.Value, ctx.arena, json_str, .{}) catch return &.{};
+    // .alloc_always: the groups' strings outlive `dr`, whose answer holds
+    // `json_str` and is freed on return.
+    const parsed = std.json.parseFromSliceLeaky(std.json.Value, ctx.arena, json_str, .{ .allocate = .alloc_always }) catch return &.{};
     if (parsed != .array) return &.{};
 
     var groups: std.ArrayList(DiscoveredGroup) = .empty;
