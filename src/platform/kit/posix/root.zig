@@ -58,14 +58,63 @@ const Error = platform.Error;
 // 6.1 Process and identity
 // ---------------------------------------------------------------------------
 
-/// The process Io (host.zig) starts on first use, so initializing it here
-/// only moves that moment earlier. And the process's soft descriptor limit is
-/// raised (`raiseDescriptorLimit`).
+/// The C library's allocator is given its one arena first
+/// (`shareOneMallocArena`), before the engine's workers allocate. The process
+/// Io (host.zig) starts on first use, so initializing it here only moves that
+/// moment earlier. And the process's soft descriptor limit is raised
+/// (`raiseDescriptorLimit`).
 pub fn initializePlatform(options: *const platform.PlatformOptions) Error!void {
     _ = options;
+    shareOneMallocArena();
     _ = host.io();
     raiseDescriptorLimit(descriptor_limit);
 }
+
+/// glibc: every thread allocates from the one arena, behind its own small
+/// cache (tcache) - mallopt(M_ARENA_MAX, 1).
+///
+/// Left alone, glibc gives a thread that first calls malloc an arena of its
+/// own while the process has fewer than 8 per CPU (malloc/arena.c arena_get2,
+/// glibc 2.43): a 64 MiB reservation whose free top chunk shrinks only when a
+/// free of its own finds it past the trim threshold - which glibc raises by
+/// itself as large blocks come and go - and which malloc_trim(0), this
+/// platform's idle release (`releaseFreeMemory`), never trims (malloc.c mtrim
+/// runs systrim for the main arena only). V8's workers are such threads:
+/// libplatform starts NumberOfProcessors() - 1 of them, at most 16
+/// (default-platform.cc GetActualThreadPoolSize). Lane retain1 (2026-12-01,
+/// server1, 32 CPUs, the perf suite's attributes page as the memory pass
+/// loads it, 8 launches): 19 arenas held 16.5 MB resident at dom.class-list's
+/// settled mark (12.3 to 19.1 MB launch to launch), their free tops 20.8 MB,
+/// beside 2.3 MB in Crane's own heap and 3.4 MB in the main arena; with one
+/// arena the process read 9.7 MB (9.70 to 9.82) against 25.8, the main
+/// arena 3.8 MB.
+///
+/// The browsers' threads share their allocator the same way. Chrome on Linux
+/// replaces malloc with PartitionAlloc in every thread - one root, a small
+/// cache per thread (build_overrides/partition_alloc.gni,
+/// use_partition_alloc_as_malloc_default; allocator_shim_override_libc_symbols.h).
+/// Firefox replaces it with mozjemalloc, whose threads share its default arena
+/// unless they ask for one of their own (mozjemalloc.cpp choose_arena,
+/// jemalloc_thread_local_arena: the main thread, Stylo and WebRender ask).
+///
+/// glibc fixes its arena limit when it makes its ninth arena (arena_get2's
+/// narenas_limit), and a thread takes its arena at its first malloc, so this
+/// runs first in the platform's start: crane.Process.init calls it before the
+/// engine starts, and V8's workers - libplatform has made one by then
+/// (engine.initializeBeforeThreadCreation) - allocate only for the tasks that
+/// start gives them. Nothing on another C library (musl and bionic have no
+/// per-thread arenas of this kind; macOS's malloc is its own). Under
+/// ThreadSanitizer the sanitizer's allocator serves malloc, and the call
+/// changes nothing that the program allocates.
+fn shareOneMallocArena() void {
+    if (comptime builtin.os.tag == .linux and builtin.abi.isGnu()) _ = mallopt(m_arena_max, 1);
+}
+
+/// <malloc.h>, glibc: M_ARENA_MAX, the most arenas malloc makes.
+const m_arena_max: c_int = -8;
+
+/// <malloc.h>, glibc: set one of malloc's parameters; 1 on success.
+extern "c" fn mallopt(param: c_int, value: c_int) c_int;
 
 /// The soft RLIMIT_NOFILE the platform's start asks for: Chromium's number.
 ///
