@@ -130,17 +130,14 @@ const FromSource = struct {
         //    steps (PullStep.fulfilled).
         const step = try allocator.create(PullStep);
         errdefer allocator.destroy(step);
-        const deferred = try js.Deferred.init(realm);
+        var deferred = try js.Deferred.init(realm);
         const hold = js.Hold.take(controller) catch |err| {
             deferred.deinit();
             return err;
         };
+        // The reaction only settles it: handed out (lane leak2).
+        const result = deferred.takePromise();
         step.* = .{ .deferred = deferred, .controller = controller, .hold = hold, .allocator = allocator, .realm = realm, .ctx = source_realm };
-        const result = js.clone(step.deferred.promise) catch |err| {
-            step.deferred.deinit();
-            step.hold.give();
-            return err;
-        };
         realm.react(next_promise, PullStep, step, PullStep.fulfilled, PullStep.rejected, PullStep.finish) catch {
             step.deferred.resolveUndefined(realm);
             step.finish();
@@ -191,10 +188,8 @@ const FromSource = struct {
         const step = try allocator.create(CancelStep);
         errdefer allocator.destroy(step);
         step.* = .{ .deferred = try js.Deferred.init(realm), .allocator = allocator, .realm = realm, .ctx = source_realm };
-        const result = js.clone(step.deferred.promise) catch |err| {
-            step.deferred.deinit();
-            return err;
-        };
+        // The reaction only settles it: handed out (lane leak2).
+        const result = step.deferred.takePromise();
         realm.react(return_promise, CancelStep, step, CancelStep.fulfilled, CancelStep.rejected, CancelStep.finish) catch {
             step.deferred.resolveUndefined(realm);
             step.finish();

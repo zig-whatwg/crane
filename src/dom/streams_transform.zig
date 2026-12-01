@@ -34,6 +34,13 @@ pub const Stream = struct {
     allocator: std.mem.Allocator,
     /// [[backpressure]]; null is the spec's initial undefined.
     backpressure: ?bool = null,
+    /// [[backpressureChangePromise]]: handed over (Deferred.takePromise) as
+    /// soon as it is made, since it is read again only while pending - it is
+    /// resolved and replaced in one step (TransformStreamSetBackpressure) -
+    /// through its capability (Deferred.pendingPromise). A Deferred's own
+    /// hold on it was a root a write waiting for backpressure that never
+    /// changes kept, with its realm (lane leak2); Blink traces it
+    /// (TransformStream::Trace visits backpressure_change_promise_).
     backpressure_change_promise: ?Deferred = null,
     controller: ?*runtime.Instance = null,
     readable: ?*runtime.Instance = null,
@@ -83,10 +90,16 @@ pub const Transformer = struct {
 /// § 6.3.2 TransformStreamDefaultController internal slots.
 pub const Controller = struct {
     allocator: std.mem.Allocator,
+    /// The controller these are the slots of: the owner of [[finishPromise]]
+    /// and of the reason its steps carry (js.slot.finish_promise,
+    /// js.slot.finish_reason).
+    instance: *runtime.Instance,
     /// Kept by a traced edge (js.slot.stream), as the stream keeps this.
     stream: *runtime.Instance,
     /// Null once ClearAlgorithms has run.
     transformer: ?Transformer,
+    /// [[finishPromise]], traced from the controller (Deferred.traceFrom):
+    /// "if it is not undefined, return it" reads it settled too.
     finish_promise: ?Deferred = null,
 
     pub fn deinit(self: *Controller) void {
@@ -195,22 +208,24 @@ pub const JsTransformer = struct {
         self.controller = controller;
         // start is the constructor's (`takeStart`), never the controller's.
         js.disposeOptional(&self.start);
-        for ([_]Member{ .transform, .flush, .cancel }) |member| self.traceMember(member);
+        for ([_]Member{ .transform, .flush, .cancel }) |member| try self.traceMember(member);
         // `this` for the calls that use it.
-        self.settleThis();
+        try self.settleThis();
     }
 
-    fn traceMember(self: *JsTransformer, member: Member) void {
+    /// A member that could not be kept stays the dictionary's (the setup
+    /// fails, and `release` disposes it).
+    fn traceMember(self: *JsTransformer, member: Member) error{OutOfMemory}!void {
         const value = self.field(member).* orelse return;
-        js.keepTraced(self.controller.?, slotOf(member), value);
+        try js.keepTracedChecked(self.controller.?, slotOf(member), value);
         js.dispose(value);
         self.field(member).* = null;
         self.traced |= bit(member);
     }
 
     /// `this` traced if a traced algorithm calls with it, else let go.
-    fn settleThis(self: *JsTransformer) void {
-        if (self.usesThis()) self.traceMember(.this) else js.disposeOptional(&self.this);
+    fn settleThis(self: *JsTransformer) error{OutOfMemory}!void {
+        if (self.usesThis()) try self.traceMember(.this) else js.disposeOptional(&self.this);
     }
 
     fn deinitErased(ctx: ?*anyopaque, allocator: std.mem.Allocator) void {
@@ -409,8 +424,10 @@ fn setBackpressure(realm: Realm, stream: *Stream, backpressure: bool) void {
         d.resolveUndefined(realm);
         d.deinit();
     }
-    // Step 3: Set stream.[[backpressureChangePromise]] to a new promise.
+    // Step 3: Set stream.[[backpressureChangePromise]] to a new promise -
+    // handed over: its capability holds it while pending.
     stream.backpressure_change_promise = Deferred.init(realm) catch null;
+    if (stream.backpressure_change_promise) |*d| d.handOver();
     // Step 4
     stream.backpressure = backpressure;
 }
@@ -428,7 +445,7 @@ pub fn newController(ctx: runtime.Context, stream_instance: *runtime.Instance, t
     const instance = try interfaces.TransformStreamDefaultController.init(ctx.allocator, ctx);
     errdefer runtime.Instance.deinit(instance);
     const slots = try ctx.allocator.create(Controller);
-    slots.* = .{ .allocator = ctx.allocator, .stream = stream_instance, .transformer = transformer };
+    slots.* = .{ .allocator = ctx.allocator, .instance = instance, .stream = stream_instance, .transformer = transformer };
     instance.getState(interfaces.TransformStreamDefaultController.State).own._internal = slots;
     return instance;
 }
@@ -505,10 +522,8 @@ fn performTransform(realm: Realm, controller_instance: *runtime.Instance, chunk:
         c.allocator.destroy(holder);
         return err;
     }, .stream = c.stream, .hold = hold, .allocator = c.allocator, .realm = realm };
-    const result = js.clone(holder.deferred.promise) catch |err| {
-        holder.finish();
-        return err;
-    };
+    // The reaction only settles it: handed out.
+    const result = holder.deferred.takePromise();
     realm.react(transform_promise, TransformReaction, holder, TransformReaction.fulfilled, TransformReaction.rejected, TransformReaction.finish) catch {
         holder.deferred.resolveUndefined(realm);
         holder.finish();
@@ -576,34 +591,35 @@ fn startAlgorithm(ctx: ?*anyopaque, _: Realm, _: *runtime.Instance) js.Error!js.
     return .{ .normal = try js.clone(d.promise) };
 }
 
-/// TransformStreamDefaultSinkWriteAlgorithm(stream, chunk)
-fn sinkWrite(ctx: ?*anyopaque, realm: Realm, _: *runtime.Instance, chunk: Value) js.Error!Value {
+/// TransformStreamDefaultSinkWriteAlgorithm(stream, chunk). `writable_controller`
+/// is the writable side's controller, whose write in flight this is.
+fn sinkWrite(ctx: ?*anyopaque, realm: Realm, writable_controller: *runtime.Instance, chunk: Value) js.Error!Value {
     const stream_instance: *runtime.Instance = @ptrCast(@alignCast(ctx.?));
     const stream = streamSlots(stream_instance);
     // Step 2
     const controller = stream.controller.?;
     // Step 3: wait out backpressure first.
     if (stream.backpressure == true) {
-        const change = stream.backpressure_change_promise.?;
-        const deferred = try Deferred.init(realm);
-        const held_chunk = js.clone(chunk) catch |err| {
-            deferred.deinit();
-            return err;
-        };
+        // 3.1 Let backpressureChangePromise be stream.[[backpressureChangePromise]]
+        // - pending (TransformStreamSetBackpressure replaces it as it
+        // resolves it).
+        const change = stream.backpressure_change_promise.?.pendingPromise() orelse return error.OutOfMemory;
+        defer js.dispose(change);
+        var deferred = try Deferred.init(realm);
         const wait = stream.allocator.create(BackpressureWait) catch |err| {
-            js.dispose(held_chunk);
             deferred.deinit();
             return err;
         };
         const hold = js.Hold.take(stream_instance) catch |err| {
             stream.allocator.destroy(wait);
-            js.dispose(held_chunk);
             deferred.deinit();
             return err;
         };
-        wait.* = .{ .deferred = deferred, .stream = stream_instance, .controller = controller, .chunk = held_chunk, .hold = hold, .allocator = stream.allocator, .realm = realm };
-        const result = try js.clone(wait.deferred.promise);
-        realm.react(change.promise, BackpressureWait, wait, BackpressureWait.fulfilled, BackpressureWait.rejected, BackpressureWait.finish) catch {
+        // The reaction only settles its promise: handed out.
+        const result = deferred.takePromise();
+        wait.* = .{ .deferred = deferred, .stream = stream_instance, .controller = controller, .writable_controller = writable_controller, .hold = hold, .allocator = stream.allocator, .realm = realm };
+        // 3.3 React to backpressureChangePromise.
+        realm.react(change, BackpressureWait, wait, BackpressureWait.fulfilled, BackpressureWait.rejected, BackpressureWait.finish) catch {
             wait.finish();
         };
         return result;
@@ -612,11 +628,21 @@ fn sinkWrite(ctx: ?*anyopaque, realm: Realm, _: *runtime.Instance, chunk: Value)
     return performTransform(realm, controller, chunk);
 }
 
+/// Step 3.3's reaction. It keeps no chunk: the chunk it transforms is the
+/// writable side's write in flight, at the head of that controller's
+/// [[queue]] until the write settles, where the fulfillment steps read it
+/// (sw.inFlightChunk). Blink's ResponseFunction traces its chunk_
+/// (transform_stream.cc); a strong hold of it here was a root that a write
+/// waiting for backpressure that never changes - nothing reads the readable
+/// side - kept, with its realm once its document was destroyed (lane
+/// leak2).
 const BackpressureWait = struct {
     deferred: Deferred,
     stream: *runtime.Instance,
     controller: *runtime.Instance,
-    chunk: Value,
+    /// The writable side's controller, kept by the stream's edges while the
+    /// hold below keeps the stream.
+    writable_controller: *runtime.Instance,
     /// The transform stream (and through its edge its controller) until
     /// backpressure changes. A write nobody relieves - the readable side
     /// never read - holds it until its realm ends (design section 4).
@@ -626,7 +652,6 @@ const BackpressureWait = struct {
 
     fn finish(self: *BackpressureWait) void {
         const hold = self.hold;
-        js.dispose(self.chunk);
         self.deferred.deinit();
         self.allocator.destroy(self);
         hold.give();
@@ -646,7 +671,9 @@ const BackpressureWait = struct {
             return;
         }
         // 3.3.5 Return ! TransformStreamDefaultControllerPerformTransform(controller, chunk).
-        const p = performTransform(realm, self.controller, self.chunk) catch {
+        const chunk = sw.inFlightChunk(self.writable_controller) orelse return self.deferred.resolveUndefined(realm);
+        defer js.dispose(chunk);
+        const p = performTransform(realm, self.controller, chunk) catch {
             self.deferred.resolveUndefined(realm);
             return;
         };
@@ -684,8 +711,9 @@ fn sourcePull(ctx: ?*anyopaque, realm: Realm, _: *runtime.Instance) js.Error!Val
     const stream = streamSlots(stream_instance);
     // Step 3: Perform ! TransformStreamSetBackpressure(stream, false).
     setBackpressure(realm, stream, false);
-    // Step 4: Return stream.[[backpressureChangePromise]].
-    return js.clone(stream.backpressure_change_promise.?.promise);
+    // Step 4: Return stream.[[backpressureChangePromise]] - pending: step 3
+    // just made it.
+    return stream.backpressure_change_promise.?.pendingPromise() orelse error.OutOfMemory;
 }
 
 const FinishKind = enum { abort, close, cancel };
@@ -696,9 +724,11 @@ fn finishWith(realm: Realm, stream_instance: *runtime.Instance, kind: FinishKind
     const stream = streamSlots(stream_instance);
     const c = controllerOf(stream.controller.?).?;
     // Step 2: already finishing: the same promise.
-    if (c.finish_promise) |f| return js.clone(f.promise);
-    // Step 4: Let controller.[[finishPromise]] be a new promise.
+    if (c.finish_promise) |f| return f.promiseOf() orelse error.OutOfMemory;
+    // Step 4: Let controller.[[finishPromise]] be a new promise, traced from
+    // the controller (step 2 reads it again, settled or not).
     c.finish_promise = try Deferred.init(realm);
+    c.finish_promise.?.traceFrom(c.instance, js.slot.finish_promise);
     // Step 5: Let the algorithm's promise be the result of cancel or flush.
     const p = blk: {
         const t = c.transformer orelse break :blk try realm.promiseResolvedWithUndefined();
@@ -710,27 +740,37 @@ fn finishWith(realm: Realm, stream_instance: *runtime.Instance, kind: FinishKind
     defer js.dispose(p);
     // Step 6: Perform ! TransformStreamDefaultControllerClearAlgorithms(controller).
     clearAlgorithms(c);
-    // Step 7: react.
+    // Step 7: react. The reason its steps use is traced from the controller
+    // until they run (js.slot.finish_reason): Blink's reaction traces it, as
+    // a member of its callable; a strong hold of it was a root a flush or
+    // cancel that never settles kept, with its realm (lane leak2). The
+    // controller sets a finish going once ([[finishPromise]], step 2), so
+    // the slot is this reaction's.
     const reaction = try stream.allocator.create(FinishReaction);
-    const held_reason = if (reason) |r| js.clone(r) catch |err| {
-        stream.allocator.destroy(reaction);
-        return err;
-    } else null;
-    const hold = js.Hold.take(stream_instance) catch |err| {
-        if (held_reason) |r| js.dispose(r);
+    if (reason) |r| js.keepTracedChecked(c.instance, js.slot.finish_reason, r) catch |err| {
         stream.allocator.destroy(reaction);
         return err;
     };
-    reaction.* = .{ .stream = stream_instance, .kind = kind, .reason = held_reason, .hold = hold, .allocator = stream.allocator, .realm = realm };
+    const hold = js.Hold.take(stream_instance) catch |err| {
+        if (reason != null) js.forgetTraced(c.instance, js.slot.finish_reason);
+        stream.allocator.destroy(reaction);
+        return err;
+    };
+    reaction.* = .{ .stream = stream_instance, .controller = c.instance, .kind = kind, .has_reason = reason != null, .hold = hold, .allocator = stream.allocator, .realm = realm };
     realm.react(p, FinishReaction, reaction, FinishReaction.fulfilled, FinishReaction.rejected, FinishReaction.finish) catch reaction.finish();
     // Step 8: Return controller.[[finishPromise]].
-    return js.clone(c.finish_promise.?.promise);
+    return c.finish_promise.?.promiseOf() orelse error.OutOfMemory;
 }
 
 const FinishReaction = struct {
     stream: *runtime.Instance,
+    /// The stream's controller, the reason's keeper - kept by the stream's
+    /// edge while the hold below keeps the stream.
+    controller: *runtime.Instance,
     kind: FinishKind,
-    reason: ?Value,
+    /// A reason was given (abort, cancel): it is in the controller's
+    /// js.slot.finish_reason (`reason`).
+    has_reason: bool,
     /// The transform stream, until the flush or cancel promise settles.
     hold: js.Hold,
     allocator: std.mem.Allocator,
@@ -738,9 +778,17 @@ const FinishReaction = struct {
 
     fn finish(self: *FinishReaction) void {
         const hold = self.hold;
-        js.disposeOptional(&self.reason);
+        // The reason has done its work. A stream its realm's end freed has
+        // no slot left to end.
+        if (self.has_reason and hold.alive()) js.forgetTraced(self.controller, js.slot.finish_reason);
         self.allocator.destroy(self);
         hold.give();
+    }
+
+    /// The reason the abort or cancel steps use, OWNED (dispose it):
+    /// undefined when its slot could not be read.
+    fn reason(self: *FinishReaction) Value {
+        return js.readTraced(self.realm, self.controller, js.slot.finish_reason) orelse .{ .value = .undefined, .realm = self.realm.ctx };
     }
 
     fn finishPromise(self: *FinishReaction) ?Deferred {
@@ -767,7 +815,9 @@ const FinishReaction = struct {
                 // 7.1.2 Otherwise error (abort) or close (close) it, and resolve.
                 const readable_controller = readable.controller.?;
                 if (self.kind == .abort) {
-                    srd.defaultControllerError(realm, readable_controller, self.reason.?);
+                    const r = self.reason();
+                    defer js.dispose(r);
+                    srd.defaultControllerError(realm, readable_controller, r);
                 } else {
                     srd.defaultControllerClose(realm, readable_controller);
                 }
@@ -782,7 +832,9 @@ const FinishReaction = struct {
                     return finish_promise.reject(realm, stored_error);
                 }
                 // 7.1.2 Otherwise error it if needed, unblock, and resolve.
-                sw.controllerErrorIfNeeded(realm, writable.controller.?, self.reason.?);
+                const r = self.reason();
+                defer js.dispose(r);
+                sw.controllerErrorIfNeeded(realm, writable.controller.?, r);
                 unblockWrite(realm, stream);
                 finish_promise.resolveUndefined(realm);
             },

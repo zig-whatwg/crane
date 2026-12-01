@@ -218,13 +218,28 @@ const transfer_write: Activity = .{
     .then = "0",
 };
 
-/// The control for `transfer_write`: the same transfer, its writes done (the
-/// original's sink settles each), the ports still entangled.
-const transfer_finished: Activity = .{
+/// A transferred WritableStream whose writes all finished, its writer left
+/// open: the original's side still pipes the transfer's readable end into
+/// the original, and that pipe waits for a chunk that never comes (A3: the
+/// pipe's promise).
+const transfer_open: Activity = .{
     .setup =
     \\globalThis.original = new WritableStream();
     \\globalThis.channel = new MessageChannel();
     \\channel.port2.onmessage = (e) => { globalThis.tw = e.data.getWriter(); tw.write({ chunk: 1 }); tw.write({ chunk: 2 }); tw.write({ chunk: 3 }); };
+    \\channel.port1.postMessage(original, [original]); 0
+    ,
+    .then = "0",
+};
+
+/// The transfer's control, with no work left at all: its writer closed, so
+/// the close reaches the original through the transfer and the pipe on the
+/// original's side ends, and the ports are disentangled.
+const transfer_closed: Activity = .{
+    .setup =
+    \\globalThis.original = new WritableStream();
+    \\globalThis.channel = new MessageChannel();
+    \\channel.port2.onmessage = (e) => { globalThis.tw = e.data.getWriter(); tw.write({ chunk: 1 }); globalThis.closed = tw.close(); };
     \\channel.port1.postMessage(original, [original]); 0
     ,
     .then = "0",
@@ -382,8 +397,12 @@ test "popups closed with a cancel pending leave no record and no native context"
     try onFreshThread(closedPopupsTest(cancel_pending, .by_host, "cancel pending"));
 }
 
-test "popups closed with a transferred WritableStream whose writes finished leave no record and no native context (the transfer's control)" {
-    try onFreshThread(closedPopupsTest(transfer_finished, .by_host, "transfer finished"));
+test "popups closed with a transferred WritableStream closed leave no record and no native context (the transfer's control)" {
+    try onFreshThread(closedPopupsTest(transfer_closed, .by_host, "transfer closed"));
+}
+
+test "popups closed with a transferred WritableStream left open, its pipe waiting for a chunk, leave no record and no native context" {
+    try onFreshThread(closedPopupsTest(transfer_open, .by_host, "transfer open"));
 }
 
 test "popups closed with a transferred WritableStream's writes waiting for backpressure leave no record and no native context" {
