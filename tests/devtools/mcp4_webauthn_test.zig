@@ -65,7 +65,7 @@ test "configure_webauthn is listed only under --categoryWebauthn" {
     }
 }
 
-test "configure_webauthn: an authenticator, the page's passkey, a replacement, u2f's refusals, disabling" {
+test "configure_webauthn: an authenticator, the page's passkey, a replacement, u2f and its refusals, disabling" {
     const site = try site_mod.Site.start(testing.allocator);
     defer site.stop();
     var h: Harness = .{ .options = .{ .category_webauthn = true } };
@@ -102,14 +102,24 @@ test "configure_webauthn: an authenticator, the page's passkey, a replacement, u
     const refused = try h.tool("configure_webauthn", "{\"pageId\":1,\"enabled\":true,\"protocol\":\"u2f\",\"hasResidentKey\":true}");
     try testing.expect(refused.is_error);
     try expectHas(refused.text, "Error: protocol 'u2f' does not support hasResidentKey or hasUserVerification. Set them to false or omit them.");
-    // u2f over the kept "internal" transport: the replacement is refused by
-    // the CDP domain, and the page is left with no authenticator.
+    // u2f over the kept "internal" transport: a U2F device Chromium's
+    // VirtualU2fDevice takes (IsTransportSupported); the creation options
+    // changed, so the authenticator is replaced and has no credentials.
     const u2f_internal = try h.tool("configure_webauthn", "{\"pageId\":1,\"enabled\":true,\"protocol\":\"u2f\"}");
-    try testing.expect(u2f_internal.is_error);
-    try expectHas(u2f_internal.text, "Error: Failed to configure WebAuthn for page 1: U2F only supports the \"usb\", \"ble\" and \"nfc\" transports");
+    try testing.expect(!u2f_internal.is_error);
+    try testing.expectEqualStrings(
+        "## Virtual authenticator\nprotocol=u2f, transport=internal, hasResidentKey=false, hasUserVerification=false, isUserVerified=false\nNo credentials.",
+        u2f_internal.text,
+    );
+    try expectHas((try h.tool("list_pages", "{}")).text, " webauthn=u2f/internal");
+    // u2f over hybrid: the CDP domain refuses the replacement, and the page
+    // is left with no authenticator.
+    const u2f_hybrid = try h.tool("configure_webauthn", "{\"pageId\":1,\"enabled\":true,\"transport\":\"hybrid\"}");
+    try testing.expect(u2f_hybrid.is_error);
+    try expectHas(u2f_hybrid.text, "Error: Failed to configure WebAuthn for page 1: U2F only supports the \"usb\", \"ble\" and \"nfc\" transports");
     try testing.expect(!has((try h.tool("list_pages", "{}")).text, "webauthn="));
-    // A u2f security key: no resident keys, no user verification; a new
-    // authenticator has no credentials.
+    // A u2f security key: no resident keys, no user verification; with no
+    // current authenticator, isUserVerified is the default again.
     const u2f = try h.tool("configure_webauthn", "{\"pageId\":1,\"enabled\":true,\"protocol\":\"u2f\",\"transport\":\"usb\"}");
     try testing.expect(!u2f.is_error);
     try testing.expectEqualStrings(
