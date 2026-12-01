@@ -17,7 +17,7 @@ pub const KeyframeAnimationOptions = struct {
     timeline: webidl.Opt(?*runtime.Instance) = .notPassed(),
     rangeStart: ?typedefs.TimelineRangeOffsetOrCSSNumericValueOrCSSKeywordValueOrDOMString = null,
     rangeEnd: ?typedefs.TimelineRangeOffsetOrCSSNumericValueOrCSSKeywordValueOrDOMString = null,
-    trigger: ?*runtime.Instance = null,
+    trigger: webidl.Opt(?*runtime.Instance) = .notPassed(),
 
     /// Optional members' IDL default values: a member the value leaves
     /// unset is written with its default when converted to script.

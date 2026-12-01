@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const EventInit = @import("EventInit.zig").EventInit;
 
 pub const SnapEventInit = struct {
@@ -11,8 +12,8 @@ pub const SnapEventInit = struct {
     // Inherited from EventInit
     base: EventInit,
 
-    snapTargetBlock: ?*runtime.Instance = null,
-    snapTargetInline: ?*runtime.Instance = null,
+    snapTargetBlock: webidl.Opt(?*runtime.Instance) = .notPassed(),
+    snapTargetInline: webidl.Opt(?*runtime.Instance) = .notPassed(),
 
     /// Optional members whose IDL type is nullable: a present null is the
     /// value null. Any other member's present null converts by its type.

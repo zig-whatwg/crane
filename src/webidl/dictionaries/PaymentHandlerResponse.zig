@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const AddressInit = @import("AddressInit.zig").AddressInit;
 
 pub const PaymentHandlerResponse = struct {
@@ -10,11 +11,11 @@ pub const PaymentHandlerResponse = struct {
     pub const webidl_dictionary = true;
     methodName: ?runtime.DOMString = null,
     details: ?runtime.JSValue = null,
-    payerName: ?runtime.DOMString = null,
-    payerEmail: ?runtime.DOMString = null,
-    payerPhone: ?runtime.DOMString = null,
+    payerName: webidl.Opt(?runtime.DOMString) = .notPassed(),
+    payerEmail: webidl.Opt(?runtime.DOMString) = .notPassed(),
+    payerPhone: webidl.Opt(?runtime.DOMString) = .notPassed(),
     shippingAddress: ?AddressInit = null,
-    shippingOption: ?runtime.DOMString = null,
+    shippingOption: webidl.Opt(?runtime.DOMString) = .notPassed(),
 
     /// WebIDL `object` members (or sequences of `object`): a value that is
     /// not an Object throws a TypeError when the dictionary is converted.

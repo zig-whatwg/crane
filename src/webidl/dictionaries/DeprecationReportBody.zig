@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const ReportBody = @import("ReportBody.zig").ReportBody;
 
 pub const DeprecationReportBody = struct {
@@ -12,11 +13,11 @@ pub const DeprecationReportBody = struct {
     base: ReportBody,
 
     id: ?runtime.DOMString = null,
-    anticipatedRemoval: ?runtime.JSValue = null,
+    anticipatedRemoval: webidl.Opt(?runtime.JSValue) = .notPassed(),
     message: ?runtime.DOMString = null,
-    sourceFile: ?runtime.DOMString = null,
-    lineNumber: ?u32 = null,
-    columnNumber: ?u32 = null,
+    sourceFile: webidl.Opt(?runtime.DOMString) = .notPassed(),
+    lineNumber: webidl.Opt(?u32) = .notPassed(),
+    columnNumber: webidl.Opt(?u32) = .notPassed(),
 
     /// WebIDL `object` members (or sequences of `object`): a value that is
     /// not an Object throws a TypeError when the dictionary is converted.

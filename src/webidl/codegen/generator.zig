@@ -3003,41 +3003,30 @@ fn writeDictionaryMemberType(allocator: std.mem.Allocator, w: anytype, idl_type:
     try writeTypeSimple(w, idl_type, type_registry);
 }
 
-/// Preserve null independently of omission when the IDL default is non-null.
+/// Whether an optional nullable dictionary member is `webidl.Opt(?T)` -
+/// present (null included) apart from absent - rather than `?T = null`.
+///
+/// WebIDL 3.2.18 (JavaScript to dictionary) step 4.1.4: "If jsMemberValue is
+/// not undefined", set result[key] to its IDL value; otherwise a default, if
+/// the member has one. So `{ body: null }` HAS `body`, null, where `{}` has
+/// none, and an algorithm that asks whether a member "exists" sees the
+/// difference: Fetch's Request constructor (step 13 "If init is not empty",
+/// step 29 init["signal"]), DOM's "flatten element creation options"
+/// (customElementRegistry), Web Animations' animate() step 3 (timeline). A
+/// dictionary the platform RETURNS defines each present member (3.2.18,
+/// dictionary to JavaScript), a null one included (getComputedTiming()'s
+/// progress, a Report's body). Chrome 157 and Firefox 161 both make
+/// `new Request(r, { body: null })` non-empty (its referrer becomes
+/// "about:client"; tmp/probes/codegen1). So every optional nullable member
+/// with no default keeps its presence (lane codegen1, queue 44 N2, ruling
+/// codegen1-3; it replaces the per-member allowlist lanes bind1, anim1 and
+/// net1 kept). One whose default is null needs none: absent is that null. One
+/// with a non-null default must tell omission (the default) from a present
+/// null.
 fn dictionaryMemberKeepsPresence(dictionary_name: []const u8, member: types.DictionaryMember) bool {
+    _ = dictionary_name;
     if (member.required or !member.idlType.nullable) return false;
-    if (std.mem.eql(u8, dictionary_name, "ShadowRootInit") and std.mem.eql(u8, member.name, "customElementRegistry")) return true;
-    // DOM "flatten element creation options" asks whether the member EXISTS
-    // (steps 3.1-3.2: "If options["customElementRegistry"] exists, then set
-    // registry to it" - an explicit null is the null registry, not the
-    // document's - and a present one with `is` is a NotSupportedError).
-    // While Document.createElement read the object by hand it saw that; the
-    // typed dictionary must carry it (lane bind1 batch B, B5).
-    if (std.mem.eql(u8, dictionary_name, "ElementCreationOptions") and std.mem.eql(u8, member.name, "customElementRegistry")) return true;
-    // Web Animations 1 6.8 animate() step 3: "If options is a
-    // KeyframeAnimationOptions object, let timeline be the timeline member of
-    // options or, if timeline member of options is missing, the default
-    // document timeline of the node document of the element" - a present null
-    // is no timeline. Chrome 157, Firefox 159 and Safari 27 agree
-    // (tmp/probes/bind1-nullmember/report-g3.txt). While options.zig read the
-    // object by hand it saw that; the typed dictionary must carry it (lane
-    // bind1 batch B, B5).
-    if (std.mem.eql(u8, dictionary_name, "KeyframeAnimationOptions") and std.mem.eql(u8, member.name, "timeline")) return true;
-    // A dictionary the platform RETURNS whose steps set a nullable member to
-    // null: the object script gets has the property, valued null (WebIDL
-    // 3.2.18 converts every present member). getComputedTiming() (Web
-    // Animations 1 6.5.5) sets progress, currentIteration and localTime.
-    // All other optional nullable members without a non-null default stay plain
-    // `?T = null` (explicit allowlist pinned by
-    // tests/codegen/anim1_returned_presence_test.zig).
-    if (std.mem.eql(u8, dictionary_name, "ComputedEffectTiming")) return true;
-    // A dictionary whose steps ask whether a nullable member EXISTS: Fetch's
-    // Request constructor, "If init["signal"] exists, then set signal to it"
-    // (step 29) - `{signal: null}` removes the input Request's signal - and a
-    // present member makes init non-empty (step 13).
-    // fetch/api/abort/general.any.js "Signal removed by setting to null".
-    if (std.mem.eql(u8, dictionary_name, "RequestInit") and std.mem.eql(u8, member.name, "signal")) return true;
-    return if (member.default) |value| value != .null else false;
+    return if (member.default) |value| value != .null else true;
 }
 
 /// Generate a dictionary Zig struct
