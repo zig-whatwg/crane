@@ -225,7 +225,7 @@ test "A7: a freed Instance slot's vtable, state and ctx words read zero, its gen
     }
 }
 
-test "A8: after a churn the emptied spans are decommitted once idle, back to within a span per class of the start" {
+test "A8: after a churn the emptied spans wait within their budget and are decommitted once idle, back to within a span per class of the start" {
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     const engine = try engineOf(&scope);
@@ -240,9 +240,12 @@ test "A8: after a churn the emptied spans are decommitted once idle, back to wit
     try testing.expect(peak.node.committed_span_bytes >= count * 112);
     for (divs) |div| scope.arena.destroy(DivState, div);
 
-    // Not yet old enough: nothing goes.
-    engine.setNow(1_500);
-    const early = engine.decommitAged(1_500, heap.decommit_age_ms, std.math.maxInt(usize));
+    // What waits after the churn is within the node partition's empty-span
+    // budget (lane hardfix3 D1): the oldest went back as the churn freed.
+    try testing.expect(engine.emptySpanDirtyBytes(.node) <= engine.emptySpanBudget(.node));
+    // Not yet old enough (decommit_age_ms after the churn): nothing goes.
+    engine.setNow(1_000 + heap.decommit_age_ms - 1);
+    const early = engine.decommitAged(1_000 + heap.decommit_age_ms - 1, heap.decommit_age_ms, std.math.maxInt(usize));
     try testing.expectEqual(@as(usize, 0), early.decommitted);
     try testing.expect(early.next_due_ms != null);
     // 1.5 s after the churn: every empty span goes.
@@ -603,12 +606,13 @@ test "M5: a span only the magazine keeps is aged from its own last release, not 
     const late = try scope.arena.create(BigState);
     const start = engine.stats().objects.spans_decommitted;
     scope.arena.destroy(BigState, early);
-    // The bucket releases again 900 ms later.
-    engine.setNow(1_900);
+    // The bucket releases again 950 ms later.
+    engine.setNow(1_950);
     scope.arena.destroy(BigState, late);
     try testing.expect(engine.inMagazine(early) and engine.inMagazine(late));
-    // At 2.1 s the span released at 1 s is past the age, the other is not:
-    // the first goes back now, as it would with no magazine.
+    // At 2.1 s the span released at 1 s is past the age (200 ms: lane
+    // hardfix3 D1), the other is not: the first goes back now, as it would
+    // with no magazine.
     const r = engine.decommitAged(2_100, heap.decommit_age_ms, std.math.maxInt(usize));
     try testing.expectEqual(@as(usize, 1), r.decommitted);
     try testing.expectEqual(start + 1, engine.stats().objects.spans_decommitted);
