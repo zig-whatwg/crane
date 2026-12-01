@@ -934,7 +934,7 @@ fn newTracker(instance: *runtime.Instance, internal: *InternalState, info: runti
     errdefer engine.releasePromiseCapability(&committed);
     var finished = try engine.createPromise(realm);
     errdefer engine.releasePromiseCapability(&finished);
-    engine.markPromiseAsHandled(realm, finished.promise);
+    engine.markPromiseAsHandled(realm, finished.promiseValue().?);
     const tracker = try internal.allocator.create(Tracker);
     errdefer internal.allocator.destroy(tracker);
     tracker.* = .{ .committed = committed, .finished = finished, .pending = true };
@@ -1087,9 +1087,9 @@ fn derivedResult(instance: *runtime.Instance, internal: *InternalState, tracker:
     }
     // Step 2.
     const realm = engine.currentRealm() orelse instance.ctx;
-    const committed = try engine.retainValue(realm, tracker.committed.promise);
+    const committed = try engine.retainValue(realm, tracker.committed.promiseValue().?);
     errdefer committed.release();
-    const finished = try engine.retainValue(realm, tracker.finished.promise);
+    const finished = try engine.retainValue(realm, tracker.finished.promiseValue().?);
     return .{ .committed = committed.take(), .finished = finished.take() };
 }
 
@@ -1827,15 +1827,15 @@ fn setTransition(instance: *runtime.Instance, internal: *InternalState, record: 
         engine.releasePromiseCapability(&committed);
         return;
     };
-    engine.markPromiseAsHandled(realm, finished.promise);
-    engine.markPromiseAsHandled(realm, committed.promise);
+    engine.markPromiseAsHandled(realm, finished.promiseValue().?);
+    engine.markPromiseAsHandled(realm, committed.promiseValue().?);
     const hook = dom.navigation_objects;
     const transition_instance = hook.createTransition(realm, .{
         .navigation_type = record.navigation_type,
         .from = from,
         .destination = record.destination,
-        .committed = committed.promise,
-        .finished = finished.promise,
+        .committed = committed.promiseValue().?,
+        .finished = finished.promiseValue().?,
     }) catch {
         engine.releasePromiseCapability(&committed);
         engine.releasePromiseCapability(&finished);

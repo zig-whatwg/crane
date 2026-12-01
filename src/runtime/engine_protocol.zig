@@ -377,12 +377,21 @@ pub const NodeWrapperSlot = impl.NodeWrapperSlot;
 pub const Tracer = impl.Tracer;
 
 /// WebIDL "a new promise": the promise and what resolves or rejects it. OWNED
-/// (`releasePromiseCapability`); `promise` is a BORROWED view, valid until
-/// then - retain it to keep it past that.
+/// (`releasePromiseCapability`). Its promise is read through
+/// `capabilityPromise` (`promiseValue`): BORROWED, valid until the release -
+/// retain it to keep it past that. A copy of the struct shares the adapter's
+/// state, so every copy reads the same promise, before and after
+/// `keepPromiseCapabilityTraced` (lane leak2, ruling leak2-3: a `promise`
+/// field copied into each copy would dangle once the capability's handles
+/// are replaced by a traced one).
 pub const PromiseCapability = struct {
-    promise: JSValue,
     /// The adapter's resolving state.
     state: *anyopaque,
+
+    /// `capabilityPromise(self)`.
+    pub fn promiseValue(self: *const PromiseCapability) ?JSValue {
+        return capabilityPromise(self);
+    }
 };
 
 /// WebIDL "react to" a promise: steps for fulfillment and for rejection. The
@@ -3263,6 +3272,28 @@ pub inline fn releaseIteratorRecord(record: *IteratorRecord) void {
     impl.releaseIteratorRecord(record);
 }
 
+/// From this call `owner` keeps `record`'s [[Iterator]] and [[NextMethod]]
+/// as its members, traced - never a root - so an iterator whose `next`
+/// reaches back to `owner` (ReadableStream.from's controller, whose stream
+/// the iterator's closure keeps) is collected with it. Gecko traces the
+/// record of ReadableStream.from (ReadableStreamFromAlgorithms'
+/// mIteratorRecord, cycle collected); Blink does not ship from() (lane
+/// leak2, ruling leak2-2). Still OWNED (`releaseIteratorRecord`). `owner`'s
+/// VTable.trace_held_nodes hook calls `traceIteratorRecord` for it while it
+/// keeps it. An operation on a record the collector emptied - its owner
+/// stopped tracing it - fails with error.OperationFailed. error.OutOfMemory
+/// or error.NotSupported: nothing changed, the record keeps its strong
+/// handles. `owner` has a wrapper (or `noteUnwrappedTracedOwner`).
+pub inline fn keepIteratorRecordTraced(owner: *Instance, record: *IteratorRecord) Error!void {
+    return impl.keepIteratorRecordTraced(owner, record);
+}
+
+/// Inside a VTable.trace_held_nodes hook only: as `tracePromiseCapability`,
+/// for a record kept traced.
+pub inline fn traceIteratorRecord(tracer: *Tracer, record: *const IteratorRecord) void {
+    impl.traceIteratorRecord(tracer, record);
+}
+
 // ============================================================================
 // 4.7 WebIDL: IDL to ECMAScript
 // ============================================================================
@@ -3398,6 +3429,72 @@ pub inline fn rejectPromise(capability: *PromiseCapability, reason: JSValue) Err
 
 pub inline fn releasePromiseCapability(capability: *PromiseCapability) void {
     impl.releasePromiseCapability(capability);
+}
+
+/// The capability's promise, BORROWED from its state - valid until
+/// `releasePromiseCapability` - or null once the collector took it: a
+/// capability kept traced (`keepPromiseCapabilityTraced`) that no owner
+/// traced in a full collection, or a detached realm's collected one.
+/// Nothing can observe such a promise, and settling it does nothing. An
+/// engine with no promises answers null (lane leak2, ruling leak2-3).
+pub inline fn capabilityPromise(capability: *const PromiseCapability) ?JSValue {
+    return impl.capabilityPromise(capability);
+}
+
+/// From this call `owner` keeps `capability` as its member: its promise and
+/// resolving state live as long as `owner` does - traced from it, never a
+/// root - so a pending promise whose reactions reach `owner` (a reader's
+/// `read().then(() => reader)` on a stream that never enqueues) is collected
+/// with it once script holds neither. Blink: ScriptPromiseResolverBase::Trace
+/// visits resolver_, a TraceWrapperV8Reference<v8::Promise::Resolver>
+/// (third_party/blink/renderer/bindings/core/v8/script_promise_resolver.cc),
+/// and the resolver is a Member of its owner (lane leak2, ruling leak2-2).
+///
+/// Still OWNED: `releasePromiseCapability` exactly once. From here on
+/// `owner`'s VTable.trace_held_nodes hook calls `tracePromiseCapability` for
+/// it, for as long as it keeps it; a capability that leaves `owner`'s
+/// traced set before it settles is made strong first
+/// (`keepPromiseCapabilityStrong`), because a traced hold no trace reached
+/// is emptied by the next full collection EVEN while script holds the
+/// promise - and its settle would then do nothing. `resolvePromise` and
+/// `rejectPromise` work as before; on a capability the collector took
+/// (nothing reached the promise, so nothing can observe it) they do nothing,
+/// as on a detached realm's collected one. `owner` has a wrapper (or is
+/// registered with `noteUnwrappedTracedOwner`).
+///
+/// error.OutOfMemory or error.NotSupported: nothing changed - the capability
+/// keeps its strong, realm-tagged handles, as every capability did before;
+/// the caller goes on (a root while the realm is attached, never a dangling
+/// read). V8: the resolver and the promise are one JSPromise, so one hold
+/// cell of the agent's hold slab replaces both Globals. JavaScriptCore,
+/// QuickJS and the test adapter: NotSupported.
+pub inline fn keepPromiseCapabilityTraced(owner: *Instance, capability: *PromiseCapability) Error!void {
+    return impl.keepPromiseCapabilityTraced(owner, capability);
+}
+
+/// Inside a VTable.trace_held_nodes hook only (as `traceHeld`): the
+/// collector keeps `capability`'s promise - and with it its resolving state
+/// - as reachable as the owner being traced. Read-only, allocates nothing,
+/// runs no script. Nothing for a capability not kept traced, or on an engine
+/// with no wrapper tracing.
+pub inline fn tracePromiseCapability(tracer: *Tracer, capability: *const PromiseCapability) void {
+    impl.tracePromiseCapability(tracer, capability);
+}
+
+/// The reverse of `keepPromiseCapabilityTraced`, for the window between a
+/// capability leaving its owner's traced set and its settle (lesson
+/// architecture-a-rescue-that-roots-a-tree-covers-windows-a-trace-must-name):
+/// a read request removed from [[readRequests]] whose chunk steps then make
+/// a result object and resolve with it. From here on the capability holds
+/// its promise strongly (realm-tagged) until it is released; no JavaScript
+/// heap allocation happens in this call, so no collection can come between
+/// the owner's last trace and it. Nothing for a capability that is not kept
+/// traced. error.OutOfMemory: it stays traced, and a collection before its
+/// settle may leave the settle nothing to do - an OUT-OF-MEMORY-ONLY outcome:
+/// the promise then never settles (ruling traceerr1-2's policy: Crane's own
+/// bookkeeping fails as an error, the step goes on without it).
+pub inline fn keepPromiseCapabilityStrong(capability: *PromiseCapability) Error!void {
+    return impl.keepPromiseCapabilityStrong(capability);
 }
 
 /// WebIDL "a promise resolved with" `value`, made in `realm`. OWNED.

@@ -127,13 +127,13 @@ pub const OwnedPromise = struct {
 
     pub fn get(self: *OwnedPromise, owner: *runtime.Instance) !engine.Owned {
         if (!self.made) try self.make(owner);
-        if (self.capability) |capability| return engine.retainValue(owner.ctx, capability.promise);
+        if (self.capability) |capability| return engine.retainValue(owner.ctx, capability.promiseValue().?);
         return engine.tracedValue(owner, self.slot) orelse error.InvalidStateError;
     }
 
     fn promiseValue(self: *OwnedPromise) ?runtime.JSValue {
         const capability = self.capability orelse return null;
-        return capability.promise;
+        return capability.promiseValue().?;
     }
 
     pub fn resolve(self: *OwnedPromise, owner: *runtime.Instance, value: runtime.JSValue) void {
@@ -154,7 +154,7 @@ pub const OwnedPromise = struct {
 
     pub fn markHandled(self: *OwnedPromise, owner: *runtime.Instance) void {
         if (self.capability) |capability| {
-            engine.markPromiseAsHandled(owner.ctx, capability.promise);
+            engine.markPromiseAsHandled(owner.ctx, capability.promiseValue().?);
         } else if (engine.tracedValue(owner, self.slot)) |kept| {
             defer kept.release();
             engine.markPromiseAsHandled(owner.ctx, kept.borrow());
@@ -165,7 +165,7 @@ pub const OwnedPromise = struct {
         const capability = if (self.capability) |*pending| pending else return;
         // A promise the owner could not keep from its wrapper stays held by
         // its capability (lane traceerr1): kept until the owner's end.
-        engine.traceValueChecked(owner, capability.promise, self.slot) catch return;
+        engine.traceValueChecked(owner, capability.promiseValue().?, self.slot) catch return;
         engine.releasePromiseCapability(capability);
         self.capability = null;
     }

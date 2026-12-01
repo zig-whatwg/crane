@@ -2032,7 +2032,7 @@ fn startCommand(driver: *TestDriver, realm: runtime.Context, native: Native, arg
         .window = if (caller) |w| Weak.of(w) else null,
         .timer = realm.getOptionalTimer(),
     };
-    const promise = engine.retainValue(realm, command.capability.promise) catch {
+    const promise = engine.retainValue(realm, command.capability.promiseValue().?) catch {
         command.free();
         return error.OperationFailed;
     };

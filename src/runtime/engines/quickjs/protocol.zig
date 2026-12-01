@@ -586,6 +586,10 @@ pub fn iteratorResult(_: Context, _: JSValue) Error!engine.IteratorResult {
     return error.NotSupported;
 }
 pub fn releaseIteratorRecord(_: *engine.IteratorRecord) void {}
+pub fn keepIteratorRecordTraced(_: *Instance, _: *engine.IteratorRecord) Error!void {
+    return error.NotSupported;
+}
+pub fn traceIteratorRecord(_: *Tracer, _: *const engine.IteratorRecord) void {}
 
 // 4.7 WebIDL: IDL to ECMAScript
 pub fn createSequenceOfValues(_: Context, _: []const JSValue) Error!Owned {
@@ -635,6 +639,16 @@ pub fn rejectPromise(_: *engine.PromiseCapability, _: JSValue) Error!void {
     return error.NotSupported;
 }
 pub fn releasePromiseCapability(_: *engine.PromiseCapability) void {}
+pub fn capabilityPromise(_: *const engine.PromiseCapability) ?JSValue {
+    return null;
+}
+/// Lane leak2: no capability is ever kept traced here - it keeps its strong
+/// handles (the protocol's NotSupported answer).
+pub fn keepPromiseCapabilityTraced(_: *Instance, _: *engine.PromiseCapability) Error!void {
+    return error.NotSupported;
+}
+pub fn tracePromiseCapability(_: *Tracer, _: *const engine.PromiseCapability) void {}
+pub fn keepPromiseCapabilityStrong(_: *engine.PromiseCapability) Error!void {}
 pub fn createResolvedPromise(_: Context, _: JSValue) Error!Owned {
     return error.NotSupported;
 }

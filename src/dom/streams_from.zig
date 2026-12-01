@@ -130,17 +130,14 @@ const FromSource = struct {
         //    steps (PullStep.fulfilled).
         const step = try allocator.create(PullStep);
         errdefer allocator.destroy(step);
-        const deferred = try js.Deferred.init(realm);
+        var deferred = try js.Deferred.init(realm);
         const hold = js.Hold.take(controller) catch |err| {
             deferred.deinit();
             return err;
         };
+        // The reaction only settles it: handed out (lane leak2).
+        const result = deferred.takePromise();
         step.* = .{ .deferred = deferred, .controller = controller, .hold = hold, .allocator = allocator, .realm = realm, .ctx = source_realm };
-        const result = js.clone(step.deferred.promise) catch |err| {
-            step.deferred.deinit();
-            step.hold.give();
-            return err;
-        };
         realm.react(next_promise, PullStep, step, PullStep.fulfilled, PullStep.rejected, PullStep.finish) catch {
             step.deferred.resolveUndefined(realm);
             step.finish();
@@ -191,10 +188,8 @@ const FromSource = struct {
         const step = try allocator.create(CancelStep);
         errdefer allocator.destroy(step);
         step.* = .{ .deferred = try js.Deferred.init(realm), .allocator = allocator, .realm = realm, .ctx = source_realm };
-        const result = js.clone(step.deferred.promise) catch |err| {
-            step.deferred.deinit();
-            return err;
-        };
+        // The reaction only settles it: handed out (lane leak2).
+        const result = step.deferred.takePromise();
         realm.react(return_promise, CancelStep, step, CancelStep.fulfilled, CancelStep.rejected, CancelStep.finish) catch {
             step.deferred.resolveUndefined(realm);
             step.finish();
@@ -210,7 +205,30 @@ const FromSource = struct {
         self.release();
     }
 
-    const vtable = srd.Source.VTable{ .start = start, .pull = pull, .cancel = cancelSource, .deinit = deinitSource };
+    /// The controller takes the algorithms over: from here it keeps
+    /// iteratorRecord - [[Iterator]] and [[NextMethod]], which the
+    /// algorithms close over - traced (engine.keepIteratorRecordTraced),
+    /// never by the engine's strong handles: an iterator whose next() reaches
+    /// back to its stream (a closure over it) kept the stream, and its realm
+    /// once detached, for good (lane leak2, ruling leak2-2; Gecko traces
+    /// ReadableStreamFromAlgorithms' mIteratorRecord). Out of memory the
+    /// record stays strong, as before. Each call into the iterator reads the
+    /// record into locals at its start, and ClearAlgorithms - which ends the
+    /// controller's trace - runs only after cancelAlgorithm returns
+    /// ([[CancelSteps]] step 3), so no call reads a record a collection
+    /// emptied.
+    fn attach(ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void {
+        const self: *FromSource = @ptrCast(@alignCast(ctx.?));
+        engine.keepIteratorRecordTraced(controller, self.record) catch {};
+    }
+
+    /// The controller's trace of the record (Source.VTable.trace).
+    fn trace(ctx: ?*anyopaque, tracer: *engine.Tracer) void {
+        const self: *FromSource = @ptrCast(@alignCast(ctx.?));
+        engine.traceIteratorRecord(tracer, self.record);
+    }
+
+    const vtable = srd.Source.VTable{ .start = start, .pull = pull, .cancel = cancelSource, .deinit = deinitSource, .attach = attach, .trace = trace };
 };
 
 /// IteratorComplete(iterResult) and IteratorValue(iterResult), as steps for

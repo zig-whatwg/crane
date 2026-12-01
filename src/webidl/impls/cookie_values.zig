@@ -140,7 +140,7 @@ pub fn settledInTask(realm: runtime.Context, outcome: Outcome) engine.Error!JSVa
         outcome.release();
         return err;
     };
-    const p = engine.retainValue(realm, capability.promise) catch |err| {
+    const p = engine.retainValue(realm, capability.promiseValue().?) catch |err| {
         engine.releasePromiseCapability(&capability);
         outcome.release();
         return err;
