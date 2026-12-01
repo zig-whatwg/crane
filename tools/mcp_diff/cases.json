@@ -2784,6 +2784,22 @@
             "toolName": "sum",
             "params": "{\"a\":1,\"b\":2,\"c\":[1,2,3,x]}"
           }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "sum",
+            "params": "{\"a\":\"1\",\"b\":2}"
+          }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "sum",
+            "params": "{\"a\":1}"
+          }
         }
       ]
     },
@@ -3443,6 +3459,18 @@
             "pageId": 1,
             "enabled": true,
             "protocol": "u2f"
+          }
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": true,
+            "transport": "hybrid"
           }
         },
         {
