@@ -7,8 +7,10 @@
 //! server parses with std.json, so this module finds the first error the way
 //! V8's JsonParser does and writes V8's message for it.
 //!
-//! Translated from V8 13.6.233.10 (the V8 of Node 24, which runs the
-//! reference server): src/json/json-parser.cc - JsonParser's
+//! Translated from V8 14.1.146.11 (the V8 of Node v25.2.1, which runs the
+//! reference server on the differential's host: `node -p
+//! process.versions.v8` printed 14.1.146.11-node.14 on chat.local,
+//! 2026-12-01; 13.6.233.10's error path is the same): src/json/json-parser.cc - JsonParser's
 //! ParseJson, ParseJsonValueRecursive, ParseJsonObject, ParseJsonArray,
 //! ScanLiteral, ParseJsonNumberAsDoubleOrSmi, ScanJsonString,
 //! ScanUnicodeCharacter, ReportUnexpectedCharacter, ReportUnexpectedToken,
@@ -16,7 +18,7 @@
 //! IsSpecialString, CalculateFileLocation, and the one-character token and
 //! scan-flag tables - and src/common/message-template.h (the JsonParse*
 //! templates). Copyright 2016 the V8 project authors; BSD-3-Clause, notice
-//! in THIRD_PARTY_NOTICES.md. https://github.com/v8/v8/blob/13.6.233.10/src/json/json-parser.cc
+//! in THIRD_PARTY_NOTICES.md. https://github.com/v8/v8/blob/14.1.146.11/src/json/json-parser.cc
 //!
 //! Only the error path is kept: values are checked, never built. V8 parses
 //! deep nesting iteratively once its stack check trips (ParseJsonValue);

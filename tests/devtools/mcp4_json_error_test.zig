@@ -1,9 +1,9 @@
 //! Lane mcp4 (queue item 37): a malformed JSON string parameter is answered
 //! with V8's JSON.parse SyntaxError message, as chrome-devtools-mcp v1.13.0
-//! answers it under Node 24 (V8 13.6): execute_3p_developer_tool's `params`
+//! answers it under Node v25.2.1 (V8 14.1): execute_3p_developer_tool's `params`
 //! (jsonObjectTransform through zodTransform, src/tools/ToolDefinition.ts)
 //! and emulate's `extraHttpHeaders` (headerStringTransform,
-//! src/tools/emulation.ts). The table's messages are V8 13.6.233.10's
+//! src/tools/emulation.ts). The table's messages are V8 14.1.146.11's
 //! (src/json/json-parser.cc, src/common/message-template.h), one per
 //! template and per context form, checked against `node -e
 //! 'JSON.parse(...)'` on the differential's host; the differential's

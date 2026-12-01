@@ -126,7 +126,7 @@ Crane is MIT-licensed (see `LICENSE`). The following files contain code derived 
 ### `src/devtools/mcp/json_error.zig` (translated)
 
 - Upstream project: V8, https://github.com/v8/v8
-- Revision: tag `13.6.233.10` (the V8 of Node 24, which runs chrome-devtools-mcp, the reference of Crane's MCP server)
+- Revision: tag `14.1.146.11` (the V8 of Node v25.2.1, which runs chrome-devtools-mcp, the reference of Crane's MCP server, on the differential's host)
 - Upstream files: `src/json/json-parser.cc` and `src/json/json-parser.h` (`JsonParser::ParseJson`, `ParseJsonValueRecursive`, `ParseJsonObject`, `ParseJsonArray`, `ScanLiteral`, `ParseJsonNumberAsDoubleOrSmi`, `ScanJsonString`, `ScanJsonPropertyKey`, `ScanUnicodeCharacter`, `SkipWhitespace`, `Expect`, `ExpectNext`, `Check`, `ReportUnexpectedCharacter`, `ReportUnexpectedToken`, `LookUpErrorMessageForJsonToken`, `GetErrorMessageWithEllipses`, `IsSpecialString`, `CalculateFileLocation`, `GetOneCharJsonToken`, `GetJsonScanFlags`), `src/common/message-template.h` (the `JsonParse*` templates)
 - What was derived: where JSON.parse finds a syntax error and the SyntaxError message V8 writes for it (lane mcp4, queue item 37), translated into Zig with the value building left out.
 - License: BSD-3-Clause, V8's `LICENSE`, text E below. Copyright line: Copyright 2016 the V8 project authors. All rights reserved.
