@@ -2810,7 +2810,12 @@ pub fn build(b: *std.Build) void {
         // alone (wired with tests/cli) and every directory's configuration
         // around an empty test file, each built and linked as -Dtest-file
         // builds one file.
-        test_selection.alone_check = b.step("check-test-file", "Link tests/cli/mcp_flags_test.zig alone and each tests/<dir>/ configuration around an empty test file, as -Dtest-file builds one file (queue 43)");
+        test_selection.alone_check = b.step("check-test-file", "Link tests/cli/mcp_flags_test.zig alone and each tests/<dir>/ configuration around an empty test file, as -Dtest-file builds one file (queue 43; part of test and check-tests)");
+        // Part of every test run: about a minute of links on server1, and at
+        // the fix's mutation it failed tests-cli-alone, tests-browser-alone
+        // and mcp_flags_test-alone ([ruling tools3-3]).
+        test_step.dependOn(test_selection.alone_check.?);
+        check_tests_step.dependOn(test_selection.alone_check.?);
         check_tests_step.dependOn(&own_tests.step);
         const l = b.allocator.create(TestLaunch) catch @panic("OOM");
         l.* = .{
@@ -5097,8 +5102,6 @@ pub fn build(b: *std.Build) void {
             // reason alone.
             _ = alone.getEmittedBin();
             test_selection.alone_check.?.dependOn(&alone.step);
-            test_step.dependOn(&alone.step);
-            test_selection.launch.check_tests.dependOn(&alone.step);
         }
     }
 
