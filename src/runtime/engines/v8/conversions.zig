@@ -4941,20 +4941,9 @@ pub fn instanceToV8Object(
 /// the lane: a property read as absent, an undefined, the step's own
 /// TypeError (ruling traceerr1-5's note: a weak named element a garbage
 /// tree no longer reaches answers NotFoundError, and reads as absent).
+/// Pinned by tests/v8/traceerr1_unchecked_wrap_test.zig.
 pub fn isValueNotMade(err: anyerror) bool {
     return err == error.OutOfMemory;
-}
-
-test "only a value the binding could not make is newly thrown: OutOfMemory, never another step's error" {
-    try std.testing.expect(isValueNotMade(error.OutOfMemory));
-    // The errors the narrowed sites meet, which keep their old answers:
-    // a getter's own (NotFoundError, InvalidStateError, IndexSizeError), a
-    // conversion's (TypeError, RangeError, StringError, NullContext,
-    // GlobalHandleCreationFailed), a pending exception, and a snapshot's
-    // failure (`SnapshotFailed`, interface.zig snapshotPairs).
-    inline for (.{ error.NotFoundError, error.InvalidStateError, error.IndexSizeError, error.TypeError, error.RangeError, error.StringError, error.NullContext, error.GlobalHandleCreationFailed, error.ExceptionPending, error.SnapshotFailed }) |other| {
-        try std.testing.expect(!isValueNotMade(other));
-    }
 }
 
 /// Convert runtime.Instance to V8 Value with correct prototype chain

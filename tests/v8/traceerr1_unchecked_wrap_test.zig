@@ -291,3 +291,17 @@ test "an attribute's platform object that could not be wrapped throws, never rea
     defer testing.allocator.free(again);
     try testing.expectEqualStrings("same", again);
 }
+
+test "only a value the binding could not make is newly thrown: OutOfMemory, never another step's error" {
+    // conversions.isValueNotMade, the one predicate every site ruling
+    // traceerr1-4 touched asks (main's review): OutOfMemory throws.
+    try testing.expect(v8.conversions.isValueNotMade(error.OutOfMemory));
+    // The errors those sites meet, which keep their old answers: a getter's
+    // own (NotFoundError, InvalidStateError, IndexSizeError), a
+    // conversion's (TypeError, RangeError, StringError, NullContext,
+    // GlobalHandleCreationFailed), a pending exception, and a snapshot's
+    // failure (`SnapshotFailed`, interface.zig snapshotPairs).
+    inline for (.{ error.NotFoundError, error.InvalidStateError, error.IndexSizeError, error.TypeError, error.RangeError, error.StringError, error.NullContext, error.GlobalHandleCreationFailed, error.ExceptionPending, error.SnapshotFailed }) |other| {
+        try testing.expect(!v8.conversions.isValueNotMade(other));
+    }
+}
