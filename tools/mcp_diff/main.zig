@@ -44,7 +44,8 @@ const usage =
 /// (a timer's dialog) between two calls.
 pub const Call = struct {
     tool: []const u8 = "",
-    /// The arguments; "{fixture}" in a string is the fixture server's origin.
+    /// The arguments; "{fixture}" in a string is the fixture server's origin,
+    /// "{fixture_localhost}" the same server named localhost.
     args: std.json.Value = .null,
     sleep_ms: u32 = 0,
     /// Instead of a tool call: tools/list, its answer the definitions of
@@ -203,7 +204,7 @@ pub const tool_catalog = [_]CatalogEntry{
     .{ .name = "list_webmcp_tools", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: reads what the page registers through document.modelContext (WebMCP; Chrome exposes it only behind --enable-features=WebMCP or its origin trial) over CDP WebMCP - both built by lane webmcp1 (main, 5:52 PM ET 2026-11-27)." },
     .{ .name = "execute_webmcp_tool", .category = "webmcp", .fixed = .not_implemented, .reason = "Not implemented: runs a page's document.modelContext tool through CDP WebMCP.invokeTool - lane webmcp1 (main, 5:52 PM ET 2026-11-27)." },
     // WebAuthn (1)
-    .{ .name = "configure_webauthn", .category = "webauthn", .fixed = .not_implemented, .reason = "Not implemented: needs WebAuthn (navigator.credentials.create/get), a virtual authenticator and CDP WebAuthn - lane webauthn1 (main, 5:45 PM ET 2026-11-27)." },
+    .{ .name = "configure_webauthn", .category = "webauthn" },
     // Extensions (5) - Chrome product
     .{ .name = "install_extension", .category = "extensions", .fixed = .chrome_only, .reason = "Chrome's extension system has no web specification." },
     .{ .name = "list_extensions", .category = "extensions", .fixed = .chrome_only, .reason = "Chrome's extension system has no web specification." },
@@ -288,13 +289,16 @@ pub fn classifyTools(arena: Allocator, cases: Cases, records: []const CaseRecord
                 }
                 const a_opt: ?client.Answer = if (call_idx < rec.chrome.answers.len) rec.chrome.answers[call_idx] else null;
                 const b_opt: ?client.Answer = if (call_idx < rec.crane.answers.len) rec.crane.answers[call_idx] else null;
-                const call_equal = a_opt != null and b_opt != null and sameAnswer(a_opt.?, b_opt.?);
-                if (!call_equal) {
-                    if (expectedFor(cases, rec.case.name, call_idx + 1)) |exp| {
-                        if (expected_reason.len == 0) expected_reason = exp.reason;
-                    } else {
-                        any_unexpected = true;
-                    }
+                if (a_opt == null or b_opt == null) {
+                    any_unexpected = true;
+                    continue;
+                }
+                switch (try callVerdict(arena, cases, rec.case.name, call_idx + 1, a_opt.?, b_opt.?)) {
+                    .equal => {},
+                    .expected => if (expected_reason.len == 0) {
+                        expected_reason = expectedFor(cases, rec.case.name, call_idx + 1).?.reason;
+                    },
+                    .stale, .differs => any_unexpected = true,
                 }
             }
         }
@@ -410,10 +414,48 @@ pub const Expected = struct {
 /// A call's verdict (lane mcp4, audit report C L4).
 pub const Verdict = enum { equal, expected, stale, differs };
 
-/// TODO(mcp4): red stub - the masked comparison lands next.
+/// A call's verdict: its answers equal with no entry; differing only where
+/// its expected entry says (the lines it names, or a whole call it says
+/// it hides); an entry whose call no longer differs (stale: remove it);
+/// or differing.
 pub fn callVerdict(arena: Allocator, cases: Cases, case: []const u8, call: usize, a: client.Answer, b: client.Answer) !Verdict {
-    _ = .{ arena, cases, case, call };
-    return if (sameAnswer(a, b)) .equal else .differs;
+    const entry = expectedFor(cases, case, call);
+    if (sameAnswer(a, b)) return if (entry == null) .equal else .stale;
+    const e = entry orelse return .differs;
+    if (e.whole_call) return .expected;
+    if (a.is_error != b.is_error or a.images != b.images) return .differs;
+    const x = try masked(arena, a.text, e);
+    const y = try masked(arena, b.text, e);
+    return if (std.mem.eql(u8, x, y)) .expected else .differs;
+}
+
+/// `text` as an entry compares it: its dropped lines left out, its
+/// unordered sections' lines sorted.
+fn masked(arena: Allocator, text: []const u8, e: Expected) ![]const u8 {
+    var lines: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, text, '\n');
+    while (it.next()) |line| {
+        const dropped = for (e.drop_line_prefixes) |prefix| {
+            if (std.mem.startsWith(u8, line, prefix)) break true;
+        } else false;
+        if (!dropped) try lines.append(arena, line);
+    }
+    var i: usize = 0;
+    while (i < lines.items.len) : (i += 1) {
+        const heading = for (e.unordered_sections) |section| {
+            if (std.mem.eql(u8, lines.items[i], section)) break true;
+        } else false;
+        if (!heading) continue;
+        var end = i + 1;
+        while (end < lines.items.len and !std.mem.startsWith(u8, lines.items[end], "#")) end += 1;
+        std.mem.sort([]const u8, lines.items[i + 1 .. end], {}, lessThan);
+        i = end - 1;
+    }
+    return std.mem.join(arena, "\n", lines.items);
+}
+
+fn lessThan(_: void, x: []const u8, y: []const u8) bool {
+    return std.mem.lessThan(u8, x, y);
 }
 
 pub const Cases = struct {
@@ -456,6 +498,9 @@ pub fn checkCases(cases: Cases) ![]const u8 {
         }
         if (e.call == 0 or e.call > tools) return "an expected difference names no call of its case";
         if (e.reason.len == 0) return "an expected difference gives no reason";
+        if (!e.whole_call and e.drop_line_prefixes.len == 0 and e.unordered_sections.len == 0) {
+            return "an expected difference names no lines to hide (drop_line_prefixes, unordered_sections) and does not say it hides its whole call (whole_call)";
+        }
     }
     return "";
 }
@@ -471,8 +516,35 @@ pub const Places = struct {
 /// The arguments' JSON with "{fixture}" and "{files}" made the side's.
 pub fn argsJson(arena: Allocator, args: std.json.Value, places: Places) ![]const u8 {
     const text = if (args == .null) "{}" else try std.json.Stringify.valueAlloc(arena, args, .{});
-    const with_origin = try std.mem.replaceOwned(u8, arena, text, "{fixture}", places.origin);
+    const localhost = try localhostOrigin(arena, places.origin);
+    const with_localhost = try std.mem.replaceOwned(u8, arena, text, "{fixture_localhost}", localhost);
+    const with_origin = try std.mem.replaceOwned(u8, arena, with_localhost, "{fixture}", places.origin);
     return if (places.files) |dir| std.mem.replaceOwned(u8, arena, with_origin, "{files}", dir) else with_origin;
+}
+
+/// The fixture server's origin by the name "localhost" ("{fixture_localhost}"):
+/// a page whose origin is a secure context with a valid domain, as
+/// WebAuthn's rp ID needs (an IP address is none, WebAuthn 5.1.3 step 7).
+fn localhostOrigin(arena: Allocator, origin: []const u8) ![]const u8 {
+    return std.mem.replaceOwned(u8, arena, origin, "127.0.0.1", "localhost");
+}
+
+/// Each "credentialId=<base64url>" with its random id as its length:
+/// both browsers' virtual authenticators make random credential ids.
+fn normalizeCredentialIds(arena: Allocator, text: []const u8) ![]const u8 {
+    const key = "credentialId=";
+    if (std.mem.indexOf(u8, text, key) == null) return text;
+    var out: std.ArrayList(u8) = .empty;
+    var rest = text;
+    while (std.mem.indexOf(u8, rest, key)) |at| {
+        try out.appendSlice(arena, rest[0 .. at + key.len]);
+        var end = at + key.len;
+        while (end < rest.len and (std.ascii.isAlphanumeric(rest[end]) or rest[end] == '-' or rest[end] == '_')) end += 1;
+        try out.print(arena, "{{credentialId:{d}}}", .{end - (at + key.len)});
+        rest = rest[end..];
+    }
+    try out.appendSlice(arena, rest);
+    return out.items;
 }
 
 /// The answer as compared: the side's places by their names - the files
@@ -481,6 +553,8 @@ pub fn normalize(arena: Allocator, text: []const u8, places: Places) ![]const u8
     var out = text;
     if (places.files) |dir| out = try std.mem.replaceOwned(u8, arena, out, dir, "{files}");
     out = try std.mem.replaceOwned(u8, arena, out, places.origin, "{fixture}");
+    out = try std.mem.replaceOwned(u8, arena, out, try localhostOrigin(arena, places.origin), "{fixture_localhost}");
+    out = try normalizeCredentialIds(arena, out);
     if (places.cwd) |dir| out = try std.mem.replaceOwned(u8, arena, out, dir, "{cwd}");
     return out;
 }
@@ -892,8 +966,9 @@ pub fn main(init: std.process.Init) !void {
             };
         }
         const crane = runSide(gpa, arena, io, crane_argv.items, try std.fmt.allocPrint(arena, "{s}/logs/{s}.crane.log", .{ options.out, slug }), case, crane_places, null);
-        const equal = chrome.failure == null and crane.failure == null and sameAnswers(chrome.answers, crane.answers);
-        const only_expected = !equal and chrome.failure == null and crane.failure == null and differsOnlyWhereExpected(cases, case.name, chrome.answers, crane.answers);
+        const verdicts = try verdictsOf(arena, cases, case.name, chrome, crane);
+        const equal = verdicts.all_equal;
+        const only_expected = !equal and verdicts.only_expected;
         if (equal) equal_cases += 1;
         if (only_expected) expected_cases += 1;
         ran += 1;
@@ -926,21 +1001,23 @@ fn sameAnswer(x: client.Answer, y: client.Answer) bool {
     return x.is_error == y.is_error and x.images == y.images and std.mem.eql(u8, x.text, y.text);
 }
 
-/// Every call that differs is listed as expected.
-fn differsOnlyWhereExpected(cases: Cases, case: []const u8, a: []const client.Answer, b: []const client.Answer) bool {
-    if (a.len != b.len) return false;
-    for (a, b, 0..) |x, y, i| {
-        if (!sameAnswer(x, y) and expectedFor(cases, case, i + 1) == null) return false;
+/// A case's calls judged: all equal (no stale entry), or each equal or
+/// differing where expected; a failed side or a missing answer is neither.
+fn verdictsOf(arena: Allocator, cases: Cases, case: []const u8, chrome: Outcome, crane: Outcome) !struct { all_equal: bool, only_expected: bool } {
+    if (chrome.failure != null or crane.failure != null or chrome.answers.len != crane.answers.len) return .{ .all_equal = false, .only_expected = false };
+    var all_equal = true;
+    var only_expected = true;
+    for (chrome.answers, crane.answers, 0..) |x, y, i| {
+        switch (try callVerdict(arena, cases, case, i + 1, x, y)) {
+            .equal => {},
+            .expected => all_equal = false,
+            .stale, .differs => {
+                all_equal = false;
+                only_expected = false;
+            },
+        }
     }
-    return true;
-}
-
-fn sameAnswers(a: []const client.Answer, b: []const client.Answer) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |x, y| {
-        if (x.is_error != y.is_error or x.images != y.images or !std.mem.eql(u8, x.text, y.text)) return false;
-    }
-    return true;
+    return .{ .all_equal = all_equal, .only_expected = only_expected };
 }
 
 fn writeSideJson(w: *Io.Writer, name: []const u8, outcome: Outcome) !void {
@@ -971,8 +1048,13 @@ fn caseSection(arena: Allocator, cases: Cases, case: Case, chrome: Outcome, cran
         defer index += 1;
         const a: ?client.Answer = if (index < chrome.answers.len) chrome.answers[index] else null;
         const b: ?client.Answer = if (index < crane.answers.len) crane.answers[index] else null;
-        if (a != null and b != null and a.?.is_error == b.?.is_error and std.mem.eql(u8, a.?.text, b.?.text)) continue;
-        const why = if (expectedFor(cases, case.name, index + 1)) |e| try std.fmt.allocPrint(arena, " (expected: {s})", .{e.reason}) else "";
+        const verdict: Verdict = if (a != null and b != null) try callVerdict(arena, cases, case.name, index + 1, a.?, b.?) else .differs;
+        if (verdict == .equal) continue;
+        const why = switch (verdict) {
+            .expected => try std.fmt.allocPrint(arena, " (expected: {s})", .{expectedFor(cases, case.name, index + 1).?.reason}),
+            .stale => " (STALE: the answers are equal, so its expected entry hides nothing; remove the entry)",
+            else => if (expectedFor(cases, case.name, index + 1) != null) " (differs beyond what its expected entry hides)" else "",
+        };
         try w.print("### call {d}: {s} {s}{s}\n\nChrome{s}{s}:\n\n```\n{s}\n```\n\nCrane{s}:\n\n```\n{s}\n```\n\n", .{
             index + 1,
             if (call.tool.len != 0) call.tool else "tools/list",
