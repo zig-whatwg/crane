@@ -443,17 +443,14 @@ const CountingAllocator = struct {
     /// could not be made. Each is named by the impl file its allocation
     /// stack passes through.
     ///
-    /// CustomElementRegistry (Document.ensureGlobalRegistry, under a new
-    /// Window's setDocument) is the fifth: macOS under -Dsanitize-thread, 3
-    /// runs of 3, round 229, whose failure was WrapperCache.set under
-    /// Document.zig's traceChild (lane v8up b3i).
-    const known_leak_kinds = [_][]const u8{
-        "/impls/AbortController.zig:",
-        "/impls/CustomElementRegistry.zig:",
-        "/impls/NavigateEvent.zig:",
-        "/impls/NavigationDestination.zig:",
-        "/impls/Performance.zig:",
-    };
+    /// None since lane traceerr1 (queue 90): engine.traceChildChecked reports
+    /// that failure with nothing bound, and the owner frees the child it made
+    /// and fails its step. The five kinds it left - AbortController (from
+    /// Navigation.innerFire), CustomElementRegistry (Document.
+    /// ensureGlobalRegistry under a new Window's setDocument, lane v8up b3i),
+    /// NavigateEvent, NavigationDestination and Performance - are gone, and
+    /// a block of any kind now fails the sweep.
+    const known_leak_kinds: []const []const u8 = &.{};
 
     /// The list is CLOSED: a block of any other kind fails the sweep, until
     /// its kind is added here by name, with its round's failure stack in the
@@ -463,7 +460,7 @@ const CountingAllocator = struct {
     /// `known_leak_kinds` of the first its stack, symbolized, passes through -
     /// or null.
     fn knownLeakKind(frames: [site_frames]usize) ?usize {
-        return stackPassesThrough(frames, &known_leak_kinds);
+        return stackPassesThrough(frames, known_leak_kinds);
     }
 
     /// `known_leak_kinds[i]`'s interface name ("/impls/X.zig:" -> "X").
