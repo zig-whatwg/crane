@@ -81,7 +81,11 @@ fn windowWorklet(ctx: runtime.Context, comptime kind: @TypeOf(.enum_literal), co
         if (engine.convertToPlatformObject(ctx, held.value)) |worklet| return worklet;
     }
     const worklet = try interfaces.Worklet.initWith(ctx.allocator, ctx, .{ .worklet_kind = kind });
-    engine.traceChild(window, worklet, slot);
+    // Kept only once the edge is drawn (lane traceerr1).
+    engine.traceChildChecked(window, worklet, slot) catch |err| {
+        runtime.gc.releaseOwned(worklet);
+        return err;
+    };
     return worklet;
 }
 
@@ -100,7 +104,11 @@ pub fn get_highlights(ctx: runtime.Context) anyerror!*runtime.Instance {
         if (engine.convertToPlatformObject(ctx, held.value)) |registry| return registry;
     }
     const registry = try interfaces.HighlightRegistry.init(ctx.allocator, ctx);
-    engine.traceChild(window, registry, slot);
+    // Kept only once the edge is drawn (lane traceerr1).
+    engine.traceChildChecked(window, registry, slot) catch |err| {
+        runtime.gc.releaseOwned(registry);
+        return err;
+    };
     return registry;
 }
 

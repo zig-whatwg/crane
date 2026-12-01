@@ -77,10 +77,11 @@ const Handed = struct {
     edge: same_object.Traced = .{ .slot = .{ .name = "" } },
     slot_name: [40]u8 = undefined,
 
-    /// `navigation` keeps this entry, in a slot of the entry's own.
-    fn hold(self: *Handed, navigation: *runtime.Instance, id: u64) void {
-        self.edge.slot = .{ .name = std.fmt.bufPrint(&self.slot_name, "entry:{d}", .{id}) catch return };
-        self.edge.hold(navigation, self.instance);
+    /// `navigation` keeps this entry, in a slot of the entry's own. Fails,
+    /// keeping nothing, when the edge could not be drawn (lane traceerr1).
+    fn hold(self: *Handed, navigation: *runtime.Instance, id: u64) engine.Error!void {
+        self.edge.slot = .{ .name = std.fmt.bufPrint(&self.slot_name, "entry:{d}", .{id}) catch return error.OperationFailed };
+        try self.edge.hold(navigation, self.instance);
     }
 };
 
@@ -308,7 +309,7 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     // "Update document for history step application" step 7: the document's
     // activation, made while its entries are still the ones it was
     // activated with.
-    _ = activationObject(instance, internal);
+    _ = activationObject(instance, internal) catch null;
 }
 
 /// Navigation's own teardown: the generated chain runs EventTarget's after it.
@@ -357,13 +358,24 @@ fn entryObject(internal: *InternalState, window: *runtime.Instance, entry: *cons
     if (internal.handed.get(entry.id)) |handed| return handed.instance;
     const hook = dom.navigation_history_entries;
     const instance = try hook.create(window, @ptrCast(entry));
-    const handed = try internal.allocator.create(Handed);
-    handed.* = .{ .instance = instance };
-    internal.handed.put(internal.allocator, entry.id, handed) catch |err| {
-        internal.allocator.destroy(handed);
+    const handed = internal.allocator.create(Handed) catch |err| {
+        runtime.gc.releaseOwned(instance);
         return err;
     };
-    handed.hold(internal.navigation, entry.id);
+    handed.* = .{ .instance = instance };
+    // Kept, then recorded (lane traceerr1): an entry handed out with no
+    // edge would be freed by a collection while the map still names it.
+    handed.hold(internal.navigation, entry.id) catch |err| {
+        internal.allocator.destroy(handed);
+        runtime.gc.releaseOwned(instance);
+        return err;
+    };
+    internal.handed.put(internal.allocator, entry.id, handed) catch |err| {
+        handed.edge.release(internal.navigation);
+        internal.allocator.destroy(handed);
+        runtime.gc.releaseOwned(instance);
+        return err;
+    };
     return instance;
 }
 
@@ -411,7 +423,7 @@ pub fn get_transition(instance: *runtime.Instance) anyerror!?*runtime.Instance {
 /// "The activation getter steps are to return this's activation."
 pub fn get_activation(instance: *runtime.Instance) anyerror!?*runtime.Instance {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
-    return activationObject(instance, internal);
+    return try activationObject(instance, internal);
 }
 
 /// "1. If this has entries and events disabled, then return false. 2.
@@ -949,7 +961,7 @@ fn keepTrackerInfo(internal: *InternalState, tracker: *Tracker, info: runtime.JS
     else blk: {
         const made = try engine.createSequenceOfValues(realm, &.{});
         errdefer made.release();
-        engine.traceValue(navigation, made.borrow(), tracker_info_slot);
+        try engine.traceValueChecked(navigation, made.borrow(), tracker_info_slot);
         const published = engine.tracedValue(navigation, tracker_info_slot) orelse {
             engine.forgetTracedChild(navigation, tracker_info_slot);
             return error.OutOfMemory;
@@ -1123,7 +1135,10 @@ fn trackerInUse(internal: *InternalState, tracker: *Tracker) bool {
 /// from then on. Null while the document is not fully active, for the
 /// initial about:blank, and when entries and events are disabled - there is
 /// then no current entry to be its new entry.
-fn activationObject(instance: *runtime.Instance, internal: *InternalState) ?*runtime.Instance {
+///
+/// Fails, keeping nothing, when the edge that keeps the activation could not
+/// be drawn (lane traceerr1): the next read makes it again.
+fn activationObject(instance: *runtime.Instance, internal: *InternalState) engine.Error!?*runtime.Instance {
     if (internal.activation) |activation| return activation;
     const scope = scopeOf(instance, internal);
     if (navigation_entries.disabled(scope)) return null;
@@ -1133,8 +1148,11 @@ fn activationObject(instance: *runtime.Instance, internal: *InternalState) ?*run
         activationFromRecord(internal, s, current, record)
     else
         hostActivation(internal, s, current)) orelse return null;
+    internal.activation_edge.hold(internal.navigation, made) catch |err| {
+        runtime.gc.releaseOwned(made);
+        return err;
+    };
     internal.activation = made;
-    internal.activation_edge.hold(internal.navigation, made);
     return made;
 }
 
@@ -1684,9 +1702,21 @@ fn innerFire(instance: *runtime.Instance, internal: *InternalState, scope: navig
     internal.next_record_id += 1;
     if (firing.classic_state) |state| record.classic_state = state.clone(allocator) catch null;
     record.event_edge.slot = recordSlot(&record.event_slot, "event", record.id);
-    record.event_edge.hold(record.navigation, event);
     record.controller_edge.slot = recordSlot(&record.controller_slot, "controller", record.id);
-    record.controller_edge.hold(record.navigation, controller);
+    // An event or a controller the navigation could not keep goes, as on an
+    // allocation failure here (lane traceerr1); one the edge wrapped is its
+    // wrapper's to free.
+    record.event_edge.hold(record.navigation, event) catch {
+        record.destroy(allocator);
+        event.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(event));
+        controller.releaseIfUnwrapped(controller_generation);
+        return true;
+    };
+    record.controller_edge.hold(record.navigation, controller) catch {
+        record.destroy(allocator);
+        controller.releaseIfUnwrapped(controller_generation);
+        return true;
+    };
     internal.records.append(allocator, record) catch {
         record.destroy(allocator);
         return true;
@@ -1818,7 +1848,13 @@ fn setTransition(instance: *runtime.Instance, internal: *InternalState, record: 
         return;
     };
     transition.* = .{ .navigation = internal.navigation, .instance = transition_instance, .committed = committed, .finished = finished };
-    transition.edge.hold(internal.navigation, transition_instance);
+    // A transition the navigation could not keep is not its transition (lane
+    // traceerr1), as on an allocation failure here.
+    transition.edge.hold(internal.navigation, transition_instance) catch {
+        transition.destroy(internal.allocator);
+        transition_instance.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(transition_instance));
+        return;
+    };
     internal.transition = transition;
 }
 

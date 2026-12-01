@@ -189,6 +189,7 @@ pub inline fn destroyBrowserPlatform(browser: *BrowserPlatform) void
 | `preferred_languages: ?[]const Str` | Null: the platform's (OS) preference list. |
 | `proxy: ?ProxyConfig` | Explicit proxies only for 0.1 (docs/instances.md). |
 | `extra_trust_anchors_pem: Bytes` | Added to the platform's trust store (the WPT runner's cacert.pem). |
+| `preferences: UserPreferences` | The user's preferences (Media Queries 5 section 12) that `userPreferences` (6.10.4) answers: the embedder's, never read from the OS (main's ruling icon2-1, 2026-11-29). Default `.{}`: light, no-preference, no forced colors, on every OS - what headless Chrome answers on Linux. BrowserConfig.preferences and the C ABI's `color_scheme` set it; CDP Emulation.setEmulatedMedia overrides it per tab. |
 | `platform: PlatformBrowserOptions` | The platform's own options (3.2). |
 
 ### 3.2 The platform's own options
@@ -673,7 +674,7 @@ picker is dismissed with `cancel`). kit/headless, and so a platform built withou
 |---|---|---|
 | `screenInfo` | `(browser) ScreenInfo` | sync, the platform's current snapshot: width, height, availWidth/Height, colorDepth, pixelDepth, devicePixelRatio, orientation type and angle (CSSOM View 2.3 and 4.3; Screen Orientation). Darwin reads UIScreen/NSScreen on the main queue and caches; changes arrive as events (section 7). Default: 1920x1080 (src/webidl/impls/Screen.zig:42-46). |
 | `isOnline` | `(browser) bool` | HTML 8.10.1.3. Default true. |
-| `userPreferences` | `(browser) UserPreferences` | prefers-color-scheme, -reduced-motion, -contrast, forced-colors (Media Queries 5). Default: light, no-preference. |
+| `userPreferences` | `(browser) UserPreferences` | prefers-color-scheme, -reduced-motion, -contrast, -reduced-transparency, forced-colors (Media Queries 5 section 12). The built-in platforms answer the Browser's `BrowserOptions.preferences` (3.1, kit/browser_state): the embedder's, never the OS appearance. Default: light, no-preference, no forced colors. |
 | `systemVisibility` | `(browser, tab) Visibility` | HTML's system visibility state. Default visible (docs/instances.md). |
 | `displayRefreshInterval` | `(browser, tab) u64` | Any thread. The refresh interval (ns) of the display the tab is on - HTML's rendering opportunities account for "hardware refresh rate constraints". Crane's frame clock (src/browser/rendering.zig) puts the tab's rendering opportunities, and its dedicated workers' animation frames, on a grid of this interval, on demand. Default 60 Hz (16,666,667 ns); the testing platform answers 60 Hz, so WPT's frames are deterministic intervals. PLANNED, not declared: a `display_link` capability for a host that drives frames itself (darwin CADisplayLink, a host compositor) - Crane asks it to start and stop frames and it posts a frame event per vsync (the shape of WebKit's DisplayRefreshMonitor and Blink's BeginFrame source); this emulated grid stays its fallback. It lands with its first real implementation. |
 | `screenDetails` [screen_details] | `(browser, requester, reply: Reply(ScreenList))` | Window Management. Unsupported: a single screen from `screenInfo`. |

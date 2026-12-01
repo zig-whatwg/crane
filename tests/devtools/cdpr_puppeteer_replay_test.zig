@@ -365,8 +365,12 @@ test "Puppeteer setRequestInterception: Fetch.requestPaused names the request's 
     const kick = try rec.send("Runtime.evaluate", try std.fmt.bufPrint(&buffer, "{{\"expression\":\"window.answer = fetch('/data.json').then(r => r.text()); 0\",\"contextId\":{d}}}", .{nav.main_context}), page.session);
     _ = try rec.result(kick);
     // Puppeteer pairs requestWillBeSent and requestPaused by networkId, and
-    // drops the pair if the URL or method differ.
-    const paused = try rec.awaitEvent("Fetch.requestPaused", page.session, start, &.{});
+    // drops the pair if the URL or method differ. The fetch's own paused
+    // request: under the "*" pattern the page's default /favicon.ico (fetched
+    // at the first idle point after load, ruling icon2-8) can pause first.
+    var data_url_buffer: [128]u8 = undefined;
+    const data_url = try site.url(&data_url_buffer, "/data.json");
+    const paused = try rec.awaitEvent("Fetch.requestPaused", page.session, start, &.{.{ .path = "params.request.url", .equals = data_url }});
     const p = rec.at(paused);
     const network_id = cdp.stringAt(p, "params.networkId") orelse return error.NoNetworkId;
     const sent = try rec.awaitEvent("Network.requestWillBeSent", page.session, start, &.{.{ .path = "params.requestId", .equals = network_id }});

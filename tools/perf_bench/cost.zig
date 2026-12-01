@@ -380,7 +380,11 @@ pub fn figureOf(gpa: Allocator, r: journal.Record, m: Measure) Allocator.Error!?
         .peak => {
             if (r.kind == .startup) return null;
             const mem = r.memory orelse return null;
-            return f64Of(mem.footprint_peak);
+            // The kernel's high-water mark where the record has it ([ruling
+            // tools3-2], queue 81): the most the footprint reached, every
+            // spike between two 50 ms samples included; the sampler's peak
+            // otherwise (Linux, an older journal).
+            return f64Of(mem.footprint_peak_hw orelse mem.footprint_peak);
         },
         .collected => {
             const mem = r.memory orelse return null;
@@ -445,6 +449,10 @@ pub const Pass = struct {
     /// The most launches a row has, per side.
     tip_launches: u32 = 0,
     base_launches: u32 = 0,
+    /// Peak readings from the kernel's high-water mark, and from the
+    /// sampler (`figureOf`, .peak).
+    peak_hw: u32 = 0,
+    peak_sampled: u32 = 0,
 
     /// Whether any row has a collected figure (the pass was run with
     /// `--collected`). Every row is asked, not the headline's mean: a pass
@@ -502,6 +510,9 @@ pub fn passOf(arena: Allocator, records: []const journal.Record) PassError!Pass 
         }
         if (try figureOf(arena, r, .collected) != null) {
             if (readAfterNotice(r)) side.collected_notice += 1 else side.collected_plain += 1;
+        }
+        if (try figureOf(arena, r, .peak) != null) {
+            if (r.memory.?.footprint_peak_hw != null) pass.peak_hw += 1 else pass.peak_sampled += 1;
         }
     }
     if (pass.tip_version.len == 0) return error.NoTip;
@@ -939,6 +950,8 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     } else try w.print("  default pass{s}{s}: {d} rows, {d} launches of the tip and {d} of the base\n", .{ if (options.default_name.len > 0) " " else "", options.default_name, default.rows.len, default.tip_launches, default.base_launches });
     if (memory) |p| {
         try w.print("  memory pass{s}{s}: {d} rows, {d} launches of the tip and {d} of the base; the collected figure {s}", .{ if (options.memory_name.len > 0) " " else "", options.memory_name, p.rows.len, p.tip_launches, p.base_launches, if (p.readCollected()) "was read" else "was not read (no --collected)" });
+        // Which peak the bar read ([ruling tools3-2]).
+        if (p.peak_hw > 0) try w.print("; the peak is the kernel's high-water mark in {d} of its {d} peak readings{s}", .{ p.peak_hw, p.peak_hw + p.peak_sampled, if (p.peak_sampled > 0) " (the 50 ms sampler's in the rest)" else "" });
         if (p.readCollected()) {
             var notice: [2]u32 = .{ 0, 0 };
             var plain: [2]u32 = .{ 0, 0 };
@@ -1678,6 +1691,41 @@ test "rule (a)'s grouping, cs1's observers.resize-construct: peak one level; col
     const r: Reading = .{ .ratio = peak.plain, .tip_median = 69.9, .base_median = 67.7, .apart = false, .levels = peak.levels };
     const c: Reading = .{ .ratio = collected.plain, .tip_median = 26.2, .base_median = 24.7, .apart = false, .levels = collected.levels };
     try testing.expectEqual(Verdict.over, verdictOf(r, c, default_bar));
+}
+
+test "the peak is the kernel's high-water mark where the records carry it: a sampler's phase is no difference ([ruling tools3-2], queue 81)" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    // observers.intersection-construct on one console (queue 81's probe): the
+    // 50 ms sampler read 53-58 MB, the kernel's mark 66.6-66.7 MB.
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (0..9) |i| {
+        const run: u32 = @intCast(i);
+        var tip = try testRecord(a, .crane, "tip1", "observers.intersection-construct", run, 10, 1, 30 * mib, (if (i % 2 == 0) @as(u64, 53) else 58) * mib, null);
+        tip.memory.?.footprint_peak_hw = 667 * mib / 10;
+        var base = try testRecord(a, .crane_base, "base1", "observers.intersection-construct", run, 10, 1, 30 * mib, 58 * mib, null);
+        base.memory.?.footprint_peak_hw = 667 * mib / 10;
+        try records.append(a, tip);
+        try records.append(a, base);
+    }
+    const pass = try passOf(a, records.items);
+    try testing.expectEqual(@as(u32, 18), pass.peak_hw);
+    const r = (try reading(a, pass.row("observers.intersection-construct").?, .peak)).?;
+    try testing.expectApproxEqAbs(@as(f64, 1.0), r.ratio, 1e-9);
+    var out: Io.Writer.Allocating = .init(a);
+    _ = try write(&out.writer, a, &pass, &pass, .{});
+    try testing.expect(std.mem.indexOf(u8, out.written(), "the peak is the kernel's high-water mark in 18 of its 18 peak readings") != null);
+    // Without the mark (Linux, an older journal): the sampler's peak, and the
+    // header says nothing new.
+    for (records.items) |*rec| rec.memory.?.footprint_peak_hw = null;
+    const sampled = try passOf(a, records.items);
+    try testing.expectEqual(@as(u32, 0), sampled.peak_hw);
+    const s = (try reading(a, sampled.row("observers.intersection-construct").?, .peak)).?;
+    try testing.expect(s.ratio < 0.97);
+    var out2: Io.Writer.Allocating = .init(a);
+    _ = try write(&out2.writer, a, &sampled, &sampled, .{});
+    try testing.expect(std.mem.indexOf(u8, out2.written(), "high-water") == null);
 }
 
 test "the memory pass's header says the collected figure was read when any row has it, in the headline or not" {

@@ -6,6 +6,7 @@
 //!                  [--profiles=<dir>] [--stop-file=<f>] [--only=<text>]
 //!                  [--iterations=<n>] [--warmup=<n>] [--settle-ms=<n>] [--port=<n>]
 //!                  [--collected | --pressure] [--max-timeouts=<n>] [--same-commit]
+//!                  [--shared] [--order=rotate|balanced] [--sample-ms=50]
 //!       every engine pinned on every page of the suite, <runs> times, in
 //!       alternating order; the journal is <out>/journal.jsonl. --collected
 //!       (a memory-only pass of a lane's cost pair, never a round): each
@@ -19,7 +20,11 @@
 //!       crash. Exit 0: every launch made; 3: a STOP file ended it; 4: the
 //!       guard did (its STOPPED line says which engine and why).
 //!       --same-commit (and `check`'s): a Crane base of the tip's own commit,
-//!       a base-vs-base pair (engines.zig checkPinSet)
+//!       a base-vs-base pair (engines.zig checkPinSet). --shared (and
+//!       `check`'s): several `crane` pins, a shared window's tips, each its
+//!       own binary. --order=balanced: each run's order a Williams design
+//!       (runner.Order), as a shared window runs; rotate (the default) as
+//!       every other run
 //!   perf_bench cost [--default=<dir>] [--memory=<dir>] [--pressure=<dir>] [--bar=<ratio>]
 //!       a lane's cost pair (crane against crane_base) read against the 3%
 //!       bar: time, CPU and instructions from the default pass's journals,
@@ -45,6 +50,15 @@
 //!       first (window.zig). Exit 0
 //!       within the bar, 1 over it, 2 an input check, 3 STOP, 4 a pass
 //!       incomplete (no verdict), 5 the host never went quiet
+//!   perf_bench window --group=<file> --group-out=<dir> [--dry-run]
+//!   perf_bench window --group-plan=<file>
+//!       a SHARED cost window ([ruling tools3-1], window.zig): one base and
+//!       the tips of several lanes waiting with that base, in one run per
+//!       pass in the balanced order; each member's --out gets exactly a pair
+//!       window's files (WINDOW, window.log, cost-tip-vs-base.txt, its
+//!       journals) and its EXIT. The group file: one `<owner> TAB <mirror>
+//!       TAB <its own perf_bench window command>` line per member, the head
+//!       first. --group-plan prints `join <owner>` or `no <owner>: <reason>`
 //!   perf_bench check --suite=... --root=... --pin=<file> ...
 //!                  [--check-timeout-s=<n>] [--stop-file=<f>]
 //!       the run's input checks alone (window scripts run them first): the
@@ -186,6 +200,9 @@ pub fn main(init: std.process.Init) !void {
             .collected = args.get("collected") != null or args.get("pressure") != null,
             .pressure = args.get("pressure") != null,
             .max_failed_in_a_row = args.int(u32, "max-timeouts", 3),
+            .order = parseOrder(args.get("order")),
+            // The footprint sampler's period (queue 81's probe: 50, 5, 1).
+            .sample_ms = args.int(u32, "sample-ms", 50),
         });
         const outcome = try r.run();
         // How the run ended, in its exit status: a window script cannot
@@ -198,37 +215,31 @@ pub fn main(init: std.process.Init) !void {
             std.process.exit(outcome.exitCode());
         }
     } else if (std.mem.eql(u8, cmd, "window")) {
-        const steps = window.parseSteps(arena, args.get("steps") orelse "D,M,C") catch |err| fail("--steps: {t} (D, M, P and C, comma-separated)", .{err});
-        const out_exists = args.get("out-exists") orelse "refuse";
-        const move_aside = if (std.mem.eql(u8, out_exists, "move-aside")) true else if (std.mem.eql(u8, out_exists, "refuse")) false else fail("--out-exists={s}: refuse or move-aside", .{out_exists});
-        const alone = args.get("alone") != null;
-        if (alone and args.get("base") != null) fail("--alone and --base: one or the other", .{});
-        if (!alone and args.get("base") == null) fail("--base=<console dir> --base-commit=<sha> is required (or --alone: the tip by itself, no verdict)", .{});
-        const load_text = args.get("load-max") orelse "3";
-        const opts: window.Options = .{
-            .tip = args.need("tip"),
-            .tip_commit = args.need("tip-commit"),
-            .base = args.get("base"),
-            .base_commit = args.get("base-commit"),
-            .out = args.need("out"),
-            .move_aside = move_aside,
-            .tree_head = args.get("tree-head"),
-            .tree_differs = args.get("tree-differs"),
-            .steps = steps,
-            .runs = args.int(u32, "runs", 7),
-            .memory_runs = args.int(u32, "memory-runs", 9),
-            .round = args.int(u32, "round", 10),
-            .suite_path = args.get("suite") orelse "tests/perf/suite.json",
-            .root = args.get("root") orelse "tests/perf",
-            .only = args.get("only"),
-            .stop_files = try args.all(arena, "stop-file"),
-            .load_max = std.fmt.parseFloat(f64, load_text) catch fail("--load-max={s} is not a number", .{load_text}),
-            .quiet_wait_s = args.int(u32, "quiet-wait-s", 3600),
-            .max_timeouts = args.int(u32, "max-timeouts", 3),
-            .check_timeout_s = args.int(u32, "check-timeout-s", runner.check_page.timeout_s),
-            .any_host = args.get("any-host") != null,
-            .same_commit = args.get("same-commit") != null,
-            .dry_run = args.get("dry-run") != null,
+        // A shared window ([ruling tools3-1]): the members' own commands, in
+        // a group file the window queue's keeper writes.
+        if (args.get("group-plan") orelse args.get("group")) |group_path| {
+            const text = Io.Dir.cwd().readFileAlloc(io, group_path, arena, .limited(1 << 20)) catch |err| fail("{s}: {t}", .{ group_path, err });
+            const lines = try window.parseGroupFile(arena, text);
+            if (lines.len == 0) fail("{s}: no member line", .{group_path});
+            if (args.get("group-plan") != null) {
+                var joined: std.ArrayList(window.Joined) = .empty;
+                const p = try window.planGroup(arena, io, lines, &joined);
+                var out: Io.Writer.Allocating = .init(arena);
+                try window.writePlan(&out.writer, p);
+                try Io.File.stdout().writeStreamingAll(io, out.written());
+                return;
+            }
+            const head = switch (lines[0]) {
+                .ok => |m| m,
+                .problem => |p| fail("{s}: the head's line: {s}", .{ group_path, p.why }),
+            };
+            const s = try loadSuite(arena, io, head.opts.suite_path, head.opts.root);
+            const code = try window.runGroup(init.gpa, arena, io, lines, args.need("group-out"), args.get("dry-run") != null, s, init.environ_map);
+            std.process.exit(@backingInt(code));
+        }
+        const opts = switch (try window.parseOptions(arena, argv[2..], false)) {
+            .ok => |o| o,
+            .problem => |p| fail("{s}", .{p}),
         };
         const s = try loadSuite(arena, io, opts.suite_path, opts.root);
         const code = try window.run(init.gpa, arena, io, opts, s, init.environ_map);
@@ -311,12 +322,13 @@ fn checkInputs(arena: Allocator, io: Io, args: *const Args) !Inputs {
         engines.sha256File(io, pin.binary, &hex) catch |err| fail("{s}: {s}: {t}", .{ path, pin.binary, err });
         if (!std.mem.eql(u8, &hex, pin.sha256)) fail("{s}: {s} is not the pinned binary (sha256 {s}, pinned {s})", .{ path, pin.binary, &hex, pin.sha256 });
         if (pin.webdriver) |wd| Io.Dir.cwd().access(io, wd, .{}) catch fail("{s}: webdriver {s} missing", .{ path, wd });
-        for (pins.items) |p| if (p.name == pin.name) fail("two pins for {s}", .{@tagName(pin.name)});
+        // A shared window's tips are several `crane` pins (checkPinSet).
+        if (args.get("shared") == null) for (pins.items) |p| if (p.name == pin.name) fail("two pins for {s}", .{@tagName(pin.name)});
         std.debug.print("perf_bench: {s} {s}: {s} (sha256 OK){s}{s}\n", .{ @tagName(pin.name), pin.version, pin.binary, if (pin.target_cpu != null) ", for " else "", pin.target_cpu orelse "" });
         try pins.append(arena, pin);
     }
-    engines.checkPinSet(pins.items, .{ .same_commit = args.get("same-commit") != null }) catch |err| switch (err) {
-        error.PinDuplicateEngine => fail("two pins for one engine", .{}),
+    engines.checkPinSet(pins.items, .{ .same_commit = args.get("same-commit") != null, .shared = args.get("shared") != null }) catch |err| switch (err) {
+        error.PinDuplicateEngine => fail("two pins for one engine{s}", .{if (args.get("shared") != null) " (--shared: several tips, each its own binary - and one of every other engine)" else ""}),
         error.PinsSameCommit => fail("a Crane base and another Crane pin of the same commit compare nothing", .{}),
         error.PinsTwoCommits => fail("--same-commit, but the Crane base and the tip are two commits: a base-vs-base pair is one commit against itself", .{}),
         error.PinBaseWithoutTip => fail("a crane_base pin needs the crane pin it is the base of", .{}),
@@ -379,18 +391,25 @@ fn checkLaunches(gpa: Allocator, arena: Allocator, io: Io, args: *const Args, in
     if (problems.len > 0) {
         // Each failing engine's own output (its log's last lines), for the
         // first look, before the scratch directory goes.
-        for (inputs.pins) |pin| {
+        for (inputs.pins, 0..) |_, i| {
+            const label = try engines.pinLabel(arena, inputs.pins, i);
             const named = for (problems) |p| {
-                if (std.mem.startsWith(u8, p, @tagName(pin.name)) and p.len > @tagName(pin.name).len and p[@tagName(pin.name).len] == ':') break true;
+                if (std.mem.startsWith(u8, p, label) and p.len > label.len and p[label.len] == ':') break true;
             } else false;
             if (!named) continue;
-            const log_path = try std.fmt.allocPrint(arena, "{s}/logs/{s}.0.0.log", .{ dir, @tagName(pin.name) });
+            const log_path = try std.fmt.allocPrint(arena, "{s}/logs/{s}.0.0.log", .{ dir, label });
             const log = Io.Dir.cwd().readFileAlloc(io, log_path, arena, .limited(16 << 20)) catch "";
-            std.debug.print("perf_bench: check: {s}'s output, its last lines:\n{s}\n", .{ @tagName(pin.name), lastLines(log, 20) });
+            std.debug.print("perf_bench: check: {s}'s output, its last lines:\n{s}\n", .{ label, lastLines(log, 20) });
         }
         fail("{d} of {d} engines gave no result for {s}: not a window's input", .{ problems.len, inputs.pins.len, runner.check_page.workloads[0] });
     }
     std.debug.print("perf_bench: check: every engine answered {s}\n", .{runner.check_page.workloads[0]});
+}
+
+/// `--order=rotate|balanced` (runner.Order; default rotate).
+fn parseOrder(text: ?[]const u8) runner.Order {
+    const t = text orelse return .rotate;
+    return std.meta.stringToEnum(runner.Order, t) orelse fail("--order={s}: rotate or balanced", .{t});
 }
 
 /// The last `n` lines of `text` (all of it when it has fewer).

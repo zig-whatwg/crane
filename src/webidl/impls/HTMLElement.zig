@@ -672,12 +672,13 @@ fn ensureInternals(instance: *runtime.Instance) !*runtime.Instance {
     const internals = try interfaces.ElementInternals.init(instance.ctx.allocator, instance.ctx);
     errdefer runtime.Instance.deinit(internals);
     try @import("dom").custom_elements.setInternalsTarget(internals, instance);
+    // The edge before the element names it (lane traceerr1): a failed one is
+    // the errdefer's alone.
+    const traced = instance.ctx.hasEngine();
+    if (traced) try @import("engine").traceChildChecked(instance, internals, .{ .name = "elementInternals" });
     // In place, through the holder read now.
     rare_data.putReserved(a.holder, .element_internals, internals);
-    if (instance.ctx.hasEngine()) {
-        @import("engine").traceChild(instance, internals, .{ .name = "elementInternals" });
-        rare_data.setFlag(a.holder, .internals_traced, true);
-    }
+    if (traced) rare_data.setFlag(a.holder, .internals_traced, true);
     return internals;
 }
 

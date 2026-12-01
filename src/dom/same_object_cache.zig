@@ -63,6 +63,7 @@ fn slotOf(comptime attribute: []const u8) engine.TracedSlot {
 /// `child` was just made for `owner`'s [SameObject] `attribute` and cached:
 /// `owner` keeps it, as a script read would have it kept.
 pub fn made(owner: *runtime.Instance, child: *runtime.Instance, comptime attribute: []const u8) void {
+    // traced-edges: leak-shape: every script read of a [SameObject] attribute draws the binding's own edge after its conversion (binding_plumbing.recordSameObjectEdge), so a child wrapped later is kept; one only native reads touched stays unwrapped, and nothing frees it (agreed by main, lane traceerr1)
     engine.traceChild(owner, child, slotOf(attribute));
 }
 

@@ -92,6 +92,7 @@ fn setTrack(cue: *runtime.Instance, track: ?*runtime.Instance, order: u64) void 
         // A cue with no wrapper yet draws its edge when it gets one
         // (`exposed`).
         if (hooks.mayBeWrapped(cue)) {
+            // traced-edges: leak-shape: the track is a generation Link (same_object.Link answers gone once freed), so a lost edge never reads a freed track
             engine.traceChild(cue, owner, track_slot);
             internal.track_traced = true;
         } else if (internal.track_traced) {
@@ -111,6 +112,7 @@ fn exposed(cue: *runtime.Instance) void {
     const internal = (cue.stateAs(State) orelse return).own._internal orelse return;
     const track = liveTrack(internal) orelse return;
     if (internal.track_traced) return;
+    // traced-edges: leak-shape: the track is a generation Link (liveTrack checks it), so a lost edge never reads a freed track
     engine.traceChild(cue, track, track_slot);
     internal.track_traced = true;
 }

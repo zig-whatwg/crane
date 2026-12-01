@@ -21,6 +21,8 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
 const dom = @import("dom");
+const loop_settle = @import("loop_settle.zig");
+const oom_round = @import("oom_round.zig");
 
 fn onFreshThread(comptime body: fn () anyerror!void) !void {
     const Run = struct {
@@ -67,7 +69,7 @@ const Fixture = struct {
         try self.browser.navigate("about:blank", .window);
         self.page = self.browser.current_context orelse return error.NoPage;
         try self.page.loadHTML(markup, .{ .base_url = "https://example.test/page.html" });
-        _ = try self.browser.runEventLoopBlocking(50);
+        try loop_settle.settle(self.browser);
     }
 
     /// The element `script` evaluates to, and its navigable.
@@ -83,15 +85,14 @@ const Fixture = struct {
     }
 
     /// Run `script` with the i-th allocation from now failing, and every
-    /// later one, then the event loop; memory is back after. Whether an
-    /// allocation failed.
+    /// later one, then the event loop until the navigation's work has run
+    /// (tests/html/oom_round.zig: never a fixed time, lane flakes4 queue
+    /// 92); memory is back after. Whether an allocation failed.
     fn failingRound(self: *Fixture, round: usize, script: []const u8) bool {
-        self.failing.has_induced_failure = false;
-        self.failing.fail_index = self.failing.alloc_index + round;
+        oom_round.arm(&self.failing, round);
         self.page.runScript(script) catch {};
-        _ = self.browser.runEventLoopBlocking(50) catch {};
-        self.failing.fail_index = std.math.maxInt(usize);
-        return self.failing.has_induced_failure;
+        oom_round.run(self.browser, &self.failing);
+        return oom_round.disarm(&self.failing);
     }
 };
 
@@ -134,18 +135,23 @@ fn expectUnchanged(frame: Frame, before: Frame.Shown, what: []const u8) !void {
     }
 }
 
+/// Whether the frame shows a document other than `before`'s (by its slab
+/// generation too: a freed and reused block is another document).
+fn navigatedFrom(frame: Frame, before: ?Frame.Shown) bool {
+    const now = frame.shown() orelse return false;
+    const was = before orelse return now.document != null;
+    return now.document != null and (now.document != was.document or now.generation != was.generation);
+}
+
 /// `script` makes the frame navigate; with memory to spare it shows a new
-/// document within two seconds.
+/// document once the event loop has nothing left to do (never a fixed time:
+/// it was two seconds, lane flakes4 queue 92).
 fn navigatesWithMemoryToSpare(fixture: *Fixture, frame: Frame, script: []const u8) !void {
     frame.bc.navigation_rate_count = 0;
     const before = frame.shown();
     try fixture.page.runScript(script);
-    for (0..40) |_| {
-        _ = try fixture.browser.runEventLoopBlocking(50);
-        const now = frame.shown() orelse continue;
-        const was = before orelse return;
-        if (now.document != null and (now.document != was.document or now.generation != was.generation)) return;
-    }
+    try loop_settle.settle(fixture.browser);
+    if (navigatedFrom(frame, before)) return;
     std.debug.print("the frame did not navigate with memory to spare\n", .{});
     return error.NothingNavigated;
 }
@@ -186,7 +192,7 @@ fn popupOutlivesAbandonedNavigation() !void {
         \\s.textContent = "var w = window.open('about:blank', 'p1'); parent.popup = w; parent.frameSeesPopup = function () { try { return String(w.closed === false && w.document.body !== null); } catch (e) { return 'threw ' + e.name + ': ' + e.message; } };";
         \\frames[0].document.body.appendChild(s);
     );
-    _ = try fixture.browser.runEventLoopBlocking(50);
+    try loop_settle.settle(fixture.browser);
     try expectEval(page, "popup.opener === document.getElementById('s').contentWindow && popup.closed === false", "true");
     try expectEval(page, "frameSeesPopup()", "true");
 
@@ -216,7 +222,12 @@ fn popupOutlivesAbandonedNavigation() !void {
             try expectEval(page, "popup.closed === false && popup.document.body !== null && popup.opener === document.getElementById('s').contentWindow", "true");
             if (abandoned == 3) break;
         }
-        if (!induced) break;
+        if (!induced) {
+            // A round that failed nothing ends the sweep only if it ran its
+            // work: the navigation committed.
+            if (!navigatedFrom(frame, before)) return error.RoundRanNothing;
+            break;
+        }
     }
     if (abandoned == 0) return error.NoRoundAbandoned;
 }
@@ -274,7 +285,10 @@ fn javascriptUrlDocumentAbandoned() !void {
             try navigatesWithMemoryToSpare(&fixture, frame, javascript_navigation);
             if (abandoned == 3) break;
         }
-        if (!induced) break;
+        if (!induced) {
+            if (!navigatedFrom(frame, before)) return error.RoundRanNothing;
+            break;
+        }
     }
     if (abandoned == 0) return error.NoRoundAbandoned;
 }
@@ -326,7 +340,10 @@ fn hostPageNavigationCommitsOrNothing() !void {
             std.debug.print("failing allocation {d}: the page's active Window's realm was ended\n", .{round});
             return error.ActiveWindowEnded;
         }
-        if (!induced) break;
+        if (!induced) {
+            if (page.realm == realm_before and document_after == document_before) return error.RoundRanNothing;
+            break;
+        }
     }
     if (new_realms == 0) return error.NoNavigationCommitted;
 }

@@ -76,7 +76,7 @@ pub fn call_constructor(instance: *runtime.Instance, markName: runtime.DOMString
 
     // 3-4, 6. name, entryType "mark", duration 0 (no end time).
     try performance_timeline.initializeEntry(instance, start_time, .mark, name, 0);
-    if (detail) |d| engine.traceValue(instance, d.value, detail_slot);
+    if (detail) |d| try engine.traceValueChecked(instance, d.value, detail_slot);
 }
 
 /// Getter for detail: the value it was set to, or null.

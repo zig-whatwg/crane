@@ -238,13 +238,46 @@ pub fn setEmulatedMedia(session: *PageSession, params: E.setEmulatedMedia.Params
         } else if (std.mem.eql(u8, feature.name, "dynamic-range")) {
             media.dynamic_range = if (std.mem.eql(u8, value, "standard")) .standard else if (std.mem.eql(u8, value, "high")) .high else null;
         } else if (std.mem.eql(u8, feature.name, "prefers-reduced-data")) {
+            // Media Queries 5 section 12.6, emulated by the user's ruling
+            // icon2-5 (2026-11-29): the spec's feature, which no browser
+            // ships (Chrome 158 accepts this feature and changes no query).
             media.reduced_data = if (std.mem.eql(u8, value, "reduce")) .reduce else if (std.mem.eql(u8, value, "no-preference")) .no_preference else null;
         }
     }
     const any = media.media_type != null or media.color_scheme != null or media.reduced_motion != null or media.contrast != null or media.forced_colors != null or media.reduced_transparency != null or media.inverted_colors != null or media.color_gamut != null or media.dynamic_range != null or media.reduced_data != null;
     bc.host_overrides.setMedia(owner(session), if (any) media else null);
+    // CSS Color Adjustment 1 section 5.1, set the emulated forced colors
+    // theme data of the tab's top-level traversable as Blink's
+    // InspectorEmulationAgent::setEmulatedMedia emulates forced colors
+    // (third_party/blink/renderer/core/inspector/inspector_emulation_agent.cc
+    // at 94dcf5810a): `forced-colors: active` is the dark theme when the same
+    // call's prefers-color-scheme is "dark" and, with none in the call, when
+    // the Browser's own preferred scheme is (Settings' preferred color scheme
+    // there, the embedder's here - not another call's emulated one); `none`,
+    // or a call without it, is none. Chrome 158 answers the dark palette to
+    // `active` alone in a dark-preferring Chrome (lane icon2's probe).
+    const theme: host_overrides.ForcedColorsModeAutomationTheme = if (media.forced_colors orelse false)
+        switch (media.color_scheme orelse preferredColorScheme(bc)) {
+            .light => .light,
+            .dark => .dark,
+        }
+    else
+        .none;
+    bc.host_overrides.setEmulatedForcedColorsTheme(owner(session), theme);
+    // Section 5.1 step 3.2: a change that requires style recalculation.
     mediaChanged(bc);
     return .{};
+}
+
+/// The Browser's own preferred color scheme (its embedder's,
+/// BrowserConfig.preferences), light when the tab has no document.
+fn preferredColorScheme(bc: *frames.BrowsingContext) host_overrides.ColorScheme {
+    const document = frames.documentOf(bc) orelse return .light;
+    const browser = @import("html").platform_state.of(document.ctx) orelse return .light;
+    return switch (@import("platform").userPreferences(browser).color_scheme) {
+        .light => .light,
+        .dark => .dark,
+    };
 }
 
 /// The tab's media changed: its document asks for a rendering opportunity,

@@ -253,10 +253,13 @@ fn entrySlot(buffer: []u8, entry: *Instance) engine.TracedSlot {
 }
 
 /// `owner` keeps `entry` alive, for as long as `owner`'s wrapper lives or
-/// until `releaseEntry`: an edge, never a root.
-pub fn holdEntry(owner: *Instance, entry: *Instance) void {
+/// until `releaseEntry`: an edge, never a root. Fails when the edge could
+/// not be drawn (engine.traceChildChecked; lane traceerr1): the caller does
+/// not list the entry - a buffer that named it would read it after a
+/// collection freed it.
+pub fn holdEntry(owner: *Instance, entry: *Instance) engine.Error!void {
     var buffer: [48]u8 = undefined;
-    engine.traceChild(owner, entry, entrySlot(&buffer, entry));
+    try engine.traceChildChecked(owner, entry, entrySlot(&buffer, entry));
 }
 
 /// `owner` no longer keeps `entry`. Not from teardown, where the edge goes
@@ -429,8 +432,11 @@ pub fn queueEntryBuffered(timeline: *Timeline, entry: *Instance) !bool {
     for (timeline.observers.items) |observer| {
         const options = observer.optionsFor(entry_type) orelse continue;
         if (!shouldAddEntry(entry, entry_type, options)) continue;
-        try observer.buffer.append(observer.allocator, entry);
-        holdEntry(observer.instance, entry);
+        try holdEntry(observer.instance, entry);
+        observer.buffer.append(observer.allocator, entry) catch |err| {
+            releaseEntry(observer.instance, entry);
+            return err;
+        };
     }
     // 9-12. The buffer, unless it is full. A resource entry is added by
     // Resource Timing's own "add a PerformanceResourceTiming entry" (mark
@@ -442,8 +448,11 @@ pub fn queueEntryBuffered(timeline: *Timeline, entry: *Instance) !bool {
     const already_buffered = entry_type == .navigation and std.mem.indexOfScalar(*Instance, buffer.entries.items, entry) != null;
     var buffered = false;
     if (entry_type != .resource and !already_buffered and !isBufferFull(buffer) and shouldAddEntry(entry, entry_type, null)) {
-        try buffer.entries.append(timeline.allocator, entry);
-        holdEntry(timeline.owner, entry);
+        try holdEntry(timeline.owner, entry);
+        buffer.entries.append(timeline.allocator, entry) catch |err| {
+            releaseEntry(timeline.owner, entry);
+            return err;
+        };
         buffered = true;
     }
     // 13. Queue the PerformanceObserver task.
@@ -713,8 +722,11 @@ pub fn observe(timeline: *Timeline, observer: *Observer, request: ObserveRequest
         const buffer = timeline.buffers.getPtr(t);
         for (buffer.entries.items) |entry| {
             if (!shouldAddEntry(entry, t, &options)) continue;
-            try observer.buffer.append(observer.allocator, entry);
-            holdEntry(observer.instance, entry);
+            try holdEntry(observer.instance, entry);
+            observer.buffer.append(observer.allocator, entry) catch |err| {
+                releaseEntry(observer.instance, entry);
+                return err;
+            };
         }
         queueObserverTask(timeline);
     }
@@ -727,10 +739,14 @@ pub fn observe(timeline: *Timeline, observer: *Observer, request: ObserveRequest
 fn register(timeline: *Timeline, observer: *Observer, options: Options) !void {
     observer.options.clearRetainingCapacity();
     try observer.options.append(observer.allocator, options);
+    // Kept before it is registered (lane traceerr1): a registration nothing
+    // keeps would outlive its observer's wrapper.
+    if (!observer.kept_alive) {
+        try engine.keepPlatformObjectAliveChecked(observer.instance);
+        observer.kept_alive = true;
+    }
     try timeline.observers.append(timeline.allocator, observer);
     observer.registered_on = Link.to(timeline.owner);
-    if (!observer.kept_alive) engine.keepPlatformObjectAlive(observer.instance);
-    observer.kept_alive = true;
 }
 
 // ============================================================================
@@ -915,8 +931,11 @@ pub fn addResourceTimingEntry(timeline: *Timeline, entry: *Instance) !void {
     const state = &timeline.resource;
     // 1. Room, and no buffer full event pending: into the buffer.
     if (canAddResourceTimingEntry(timeline) and !state.full_event_pending) {
-        try timeline.buffers.getPtr(.resource).entries.append(timeline.allocator, entry);
-        holdEntry(timeline.owner, entry);
+        try holdEntry(timeline.owner, entry);
+        timeline.buffers.getPtr(.resource).entries.append(timeline.allocator, entry) catch |err| {
+            releaseEntry(timeline.owner, entry);
+            return err;
+        };
         state.current_size += 1;
         return;
     }
@@ -930,8 +949,11 @@ pub fn addResourceTimingEntry(timeline: *Timeline, entry: *Instance) !void {
         queueBufferFullTask(timeline);
     }
     // 3-4. Into the secondary buffer.
-    try state.secondary_buffer.append(timeline.allocator, entry);
-    holdEntry(timeline.owner, entry);
+    try holdEntry(timeline.owner, entry);
+    state.secondary_buffer.append(timeline.allocator, entry) catch |err| {
+        releaseEntry(timeline.owner, entry);
+        return err;
+    };
 }
 
 /// clearResourceTimings(): every PerformanceResourceTiming out of the
@@ -1719,14 +1741,88 @@ pub fn createNavigationTimingEntry(realm: runtime.Context, record: NavigationRec
     const generation = runtime.SlabAllocator.generationOf(entry);
     errdefer entry.releaseIfUnwrapped(generation);
     // 12. Add it to global's performance entry buffer.
-    try timeline.buffers.getPtr(.navigation).entries.append(timeline.allocator, entry);
-    holdEntry(timeline.owner, entry);
+    try holdEntry(timeline.owner, entry);
+    timeline.buffers.getPtr(.navigation).entries.append(timeline.allocator, entry) catch |err| {
+        releaseEntry(timeline.owner, entry);
+        return err;
+    };
     // 9. The document's navigation timing entry.
     timeline.navigation_entry = entry;
     if (timeline.navigation_timing) |*stale| stale.deinit();
     timeline.navigation_timing = null;
     // Out of memory, the entry keeps the sizes it was made with.
     if (record.body_arriving) timeline.navigation_timing = timing.clone(timeline.allocator) catch null;
+}
+
+/// The values a navigation timing entry of a document no network carried
+/// reports where the spec and the browsers part: the browser majority per
+/// value, the user's ruling frames1-6 (lane frames1). One table, so a
+/// ruling is one change. The lane's probe (Chrome 157 and
+/// 158, Firefox 161, Safari 27.0.1; 2026-11-30, tmp/probes/frames1/):
+///
+///                          Chrome          Firefox   Safari    spec
+///   srcdoc/javascript:/about:blank (no fetch here):
+///     transferSize         0               0         no entry  300
+///     body sizes           source length   0         no entry  0
+///     responseStatus       0               0         no entry  (none given)
+///   blob:/data: (fetched, no network):
+///     transferSize         body + 300      0         0         300
+///     body sizes           body length     0         0         0
+///     responseStatus       200             0         n/a       (none given)
+pub const no_network_entry_values = struct {
+    /// transferSize: none, as Chrome and Firefox report for a document made
+    /// with no fetch and Firefox and Safari for blob: and data: - not
+    /// Resource Timing's 300 over an empty body. Crane exposes no transfer
+    /// size the way an opaque timing info does: the report's timing allow
+    /// passed flag unset (PerformanceResourceTiming's transferSize getter).
+    pub const expose_transfer_size = false;
+    /// encoded/decodedBodySize of a blob:, data: or file: document: its
+    /// response body info as Fetch leaves it, which only HTTP-network fetch
+    /// grows (Fetch "HTTP-network fetch" steps 8 and 10), so empty - the
+    /// spec, Firefox and Safari - not the body's length (Chrome).
+    pub const body_sizes_from_fetch = true;
+    /// responseStatus of a document made with no fetch: 0 (Chrome, Firefox).
+    pub const no_fetch_response_status: u16 = 0;
+};
+
+/// HTML "create and initialize a Document object" for a document with no
+/// fetch timing info (whatwg/html 30f7046075, PR #12890: about:srcdoc, a
+/// javascript: URL's result, a document for inline content - and here
+/// about:blank, whose fetch Crane does not make), step 22: "Let
+/// fallbackTimingInfo be a new fetch timing info whose start time is
+/// loadTimingInfo's navigation start time" (step 16: the time the
+/// algorithm began; here the navigation's, as for a fetched document),
+/// then "create the navigation timing entry" for the document
+/// `realm`'s global has just been given, given fallbackTimingInfo, 0,
+/// `navigation_type`, the response's service worker timing info (none), its
+/// cache state (none), 0 and its body info (empty); named `url`, the
+/// document's URL. Also an initial about:blank document's entry ("create a
+/// new browsing context and document"; the user's ruling frames1-3: Chrome
+/// and Firefox make one, Safari and the spec none).
+///
+/// `navigation_start`: the unsafe shared current time the navigation began,
+/// the document's time origin (createNavigationTimingEntry); 0 keeps the
+/// time origin `realm`'s global has - the initial about:blank's, its
+/// window's creation.
+pub fn createNoFetchNavigationTimingEntry(realm: runtime.Context, url: []const u8, navigation_start: f64, navigation_type: NavigationType) !void {
+    var fallback_timing_info = fetch.internal.FetchTimingInfo.init(realm.allocator);
+    defer fallback_timing_info.deinit();
+    fallback_timing_info.start_time = navigation_start;
+    const report: fetch.internal.TimingReport = .{
+        .timing_info = &fallback_timing_info,
+        .url = url,
+        .initiator_type = .other,
+        .cache_state = "",
+        .body_info = .{},
+        .response_status = no_network_entry_values.no_fetch_response_status,
+        .timing_allow_passed = no_network_entry_values.expose_transfer_size,
+    };
+    try createNavigationTimingEntry(realm, .{
+        .report = &report,
+        .redirect_count = 0,
+        .navigation_type = navigation_type,
+        .navigation_start = navigation_start,
+    });
 }
 
 /// The body of the response `realm`'s document was made from has arrived -

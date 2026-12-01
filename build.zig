@@ -59,6 +59,10 @@ const TestSelection = struct {
     /// engine join ONE executable (`OneBinary`) instead of one each. Null:
     /// one executable per directory.
     one: ?*OneBinary = null,
+    /// `check-test-file` (queue 43, lane tools3): each directory's
+    /// configuration compiled and linked around an empty test file, as
+    /// -Dtest-file builds a file alone (`addAloneCheck`).
+    alone_check: ?*std.Build.Step = null,
 };
 
 /// How `zig build test` groups its tests into executables (-Dtest-binaries;
@@ -772,6 +776,27 @@ fn addGroupArgs(b: *std.Build, run: *std.Build.Step.Run, launch: *const TestLaun
 /// build's configurations).
 const suite_engine_line = "pub const engine: ?type = @import(\"engine\");";
 const suite_browser_line = "pub const browser: ?type = @import(\"browser\");";
+/// suite.zig's reference to the engine adapter's module, in an executable
+/// that links the engine (`useCraneTestRunner`, queue 43), and the import it
+/// names.
+const suite_adapter_import = "engine_adapter";
+const suite_adapter_line = "// The engine adapter's root, whose comptime block names its exports.\ncomptime {\n    _ = @import(\"" ++ suite_adapter_import ++ "\");\n}\n";
+
+/// The module among `root`'s imports, and theirs, whose root file is
+/// `sub_path` (relative to the build root); null when none is.
+fn findModuleByRoot(gpa: std.mem.Allocator, root: *std.Build.Module, sub_path: []const u8) ?*std.Build.Module {
+    var seen: std.AutoHashMapUnmanaged(*std.Build.Module, void) = .empty;
+    defer seen.deinit(gpa);
+    var stack: std.ArrayList(*std.Build.Module) = .empty;
+    defer stack.deinit(gpa);
+    stack.appendSlice(gpa, root.import_table.values()) catch @panic("OOM");
+    while (stack.pop()) |m| {
+        if ((seen.getOrPut(gpa, m) catch @panic("OOM")).found_existing) continue;
+        if (m.root_source_file) |source| if (source == .src_path and std.mem.eql(u8, source.src_path.sub_path, sub_path)) return m;
+        stack.appendSlice(gpa, m.import_table.values()) catch @panic("OOM");
+    }
+    return null;
+}
 
 /// One configure of this build root with `flags` and this build's engine -
 /// nothing is built: the file the path of its binary configuration is printed
@@ -910,6 +935,20 @@ fn useCraneTestRunner(b: *std.Build, test_exe: *std.Build.Step.Compile, engine: 
     w.print("/// The engine, where the executable links it.\n{s}\n", .{if (has_engine) suite_engine_line else "pub const engine: ?type = null;"}) catch @panic("OOM");
     const has_browser = many_browsers and root.import_table.get("browser") != null and engine.isLinkedInto(root);
     w.print("/// The browser module, for the many-Browsers variant's busy Browser\n/// (-Dmany-browsers, where the executable links the engine).\n{s}\n", .{if (has_browser) suite_browser_line else "pub const browser: ?type = null;"}) catch @panic("OOM");
+    // The engine adapter's own `export fn`s (queue 43, lane tools3): an
+    // executable that links the engine links the adapter's C++ side, which
+    // calls them, and Zig compiles them only when something reaches the
+    // adapter's root (its comptime block names them). A directory's
+    // executable reached it through one of its files - tests/cli through
+    // crane_cli_test.zig - and a file built alone (-Dtest-file) need not:
+    // `-Dtest-file=tests/cli/mcp_flags_test.zig` failed to link. The runner
+    // reaches it in every executable that links the engine, through the
+    // module the executable's graph already holds (never a second copy).
+    // After the roots above, so the runner's state checks read nothing new.
+    if (engine.isLinkedInto(root)) if (findModuleByRoot(b.allocator, root, engine.facts.module_root)) |adapter| {
+        root.addImport(suite_adapter_import, adapter);
+        w.writeAll(suite_adapter_line) catch @panic("OOM");
+    };
     _ = wf.add("suite.zig", suite.written());
 
     const runner = wf.getDirectory().path(b, "runner.zig");
@@ -1568,6 +1607,11 @@ fn addTestFilesFromDirCompile(
             return std.mem.lessThan(u8, a, b);
         }
     }.lessThan);
+    if (select.alone_check) |check| {
+        var dir_name: std.ArrayList(u8) = .empty;
+        for (dir_path) |c| try dir_name.append(allocator, if (c == '/') '-' else c);
+        addAloneCheck(builder, check, dir_name.items, target, modules, runs_engine, select.launch, select.engine_link);
+    }
 
     var root: std.Io.Writer.Allocating = .init(allocator);
     try root.writer.writeAll(
@@ -1750,10 +1794,66 @@ fn addTestRootWith(
     engine_link: engine_build.Link,
     groups: []const SuiteGroup,
 ) *std.Build.Step.Compile {
+    const test_exe = makeTestExe(builder, builder.path(root_path), name, target, modules, runs_engine, launch, engine_link);
+    step.dependOn(&addSuiteRunWith(builder, launch, test_exe, name, config_name, groups).step);
+    // A -Dtest-file executable is named after its file and takes its
+    // directory's row (`config_name`).
+    if (runs_engine and holdsEngineTests(launch.engine, config_name orelse name, groups)) {
+        if (addEngineLateRun(builder, launch, test_exe, name, groups)) |late| step.dependOn(&late.step);
+    }
+    return test_exe;
+}
+
+/// `check-test-file` (queue 43, lane tools3): the directory `dir_name`'s
+/// configuration - its modules, its engine link, the Crane test runner -
+/// compiled and LINKED around an empty test file, as `-Dtest-file` builds one
+/// file alone: the least any test file of the directory can reference.
+fn addAloneCheck(
+    builder: *std.Build,
+    check: *std.Build.Step,
+    dir_name: []const u8,
+    target: std.Build.ResolvedTarget,
+    modules: []const std.Build.Module.Import,
+    runs_engine: bool,
+    launch: *const TestLaunch,
+    engine_link: engine_build.Link,
+) void {
+    const empty = builder.addWriteFiles().add("empty_test.zig",
+        \\//! Generated by build.zig (addAloneCheck): a test file that references
+        \\//! nothing, compiled in a test directory's configuration.
+        \\test "the directory's configuration links around a file that references nothing" {}
+        \\
+    );
+    const name = builder.fmt("{s}-alone", .{dir_name});
+    const exe = makeTestExe(builder, empty, name, target, modules, runs_engine, launch, engine_link);
+    const config = suiteConfig(launch.engine, dir_name);
+    _ = useCraneTestRunner(builder, exe, launch.engine, name, config.state_checks, config.standalone_runtime, &.{}, false, launch.log_level);
+    // Linked: a compile whose binary nothing asks for never reaches the
+    // linker (-fno-emit-bin).
+    _ = exe.getEmittedBin();
+    check.dependOn(&exe.step);
+}
+
+/// A test executable rooted at `root`, with `modules`, the shared fixtures'
+/// modules and - for a directory that runs the engine - the engine linked,
+/// the busy Browser's module and the engine's counters' import: what a
+/// directory's executable, a -Dtest-file executable and `check-test-file`'s
+/// share. The caller wires the Crane test runner (`addSuiteRunWith`, or
+/// `useCraneTestRunner` alone).
+fn makeTestExe(
+    builder: *std.Build,
+    root: std.Build.LazyPath,
+    name: []const u8,
+    target: std.Build.ResolvedTarget,
+    modules: []const std.Build.Module.Import,
+    runs_engine: bool,
+    launch: *const TestLaunch,
+    engine_link: engine_build.Link,
+) *std.Build.Step.Compile {
     const test_exe = builder.addTest(.{
         .name = name,
         .root_module = builder.createModule(.{
-            .root_source_file = builder.path(root_path),
+            .root_source_file = root,
             .target = target,
             .imports = modules,
         }),
@@ -1786,13 +1886,6 @@ fn addTestRootWith(
         if (test_exe.root_module.import_table.get("runtime")) |runtime_mod| {
             if (runtime_mod.import_table.get("engine")) |engine_mod| test_exe.root_module.addImport("engine", engine_mod);
         }
-    }
-
-    step.dependOn(&addSuiteRunWith(builder, launch, test_exe, name, config_name, groups).step);
-    // A -Dtest-file executable is named after its file and takes its
-    // directory's row (`config_name`).
-    if (runs_engine and holdsEngineTests(launch.engine, config_name orelse name, groups)) {
-        if (addEngineLateRun(builder, launch, test_exe, name, groups)) |late| step.dependOn(&late.step);
     }
     return test_exe;
 }
@@ -2713,6 +2806,16 @@ pub fn build(b: *std.Build) void {
         // src's in-file test roots alike (addSuiteRunWith), and the
         // launcher's own tests.
         const check_tests_step = b.step("check-tests", "Compile every test executable - the tests/ directories and src's in-file test roots - without running them");
+        // queue 43 (lane tools3, [ruling tools3-3]): tests/cli/mcp_flags_test.zig
+        // alone (wired with tests/cli) and every directory's configuration
+        // around an empty test file, each built and linked as -Dtest-file
+        // builds one file.
+        test_selection.alone_check = b.step("check-test-file", "Link tests/cli/mcp_flags_test.zig alone and each tests/<dir>/ configuration around an empty test file, as -Dtest-file builds one file (queue 43; part of test and check-tests)");
+        // Part of every test run: about a minute of links on server1, and at
+        // the fix's mutation it failed tests-cli-alone, tests-browser-alone
+        // and mcp_flags_test-alone ([ruling tools3-3]).
+        test_step.dependOn(test_selection.alone_check.?);
+        check_tests_step.dependOn(test_selection.alone_check.?);
         check_tests_step.dependOn(&own_tests.step);
         const l = b.allocator.create(TestLaunch) catch @panic("OOM");
         l.* = .{
@@ -4980,6 +5083,26 @@ pub fn build(b: *std.Build) void {
         addTestFilesFromDir(b, test_step, "tests/cli", target, &cli_test_imports, true, test_selection) catch |err| {
             std.debug.print("Warning: Failed to add cli test files: {}\n", .{err});
         };
+        // queue 43 ([ruling tools3-3], lane tools3): the one file whose
+        // -Dtest-file build did not link, built alone as -Dtest-file builds
+        // it - compiled and linked, not run - in every `zig build test` and
+        // `check-tests`. It reaches the engine's C++ side without reaching the
+        // engine adapter's root, so it links only through the Crane test
+        // runner's reference to that root (`useCraneTestRunner`,
+        // `suite_adapter_line`); the directory's own executable links
+        // whatever happens, through crane_cli_test.zig.
+        if (test_selection.file == null) {
+            const alone_name = "mcp_flags_test-alone";
+            const alone = makeTestExe(b, b.path("tests/cli/mcp_flags_test.zig"), alone_name, target, &cli_test_imports, true, test_selection.launch, test_selection.engine_link);
+            const alone_config = suiteConfig(test_selection.launch.engine, "tests-cli");
+            _ = useCraneTestRunner(b, alone, test_selection.launch.engine, alone_name, alone_config.state_checks, alone_config.standalone_runtime, &.{}, false, test_selection.launch.log_level);
+            // Linked, not only analyzed: a compile whose binary nothing asks
+            // for runs with -fno-emit-bin and never reaches the linker - the
+            // first form of this check passed with the fix removed for that
+            // reason alone.
+            _ = alone.getEmittedBin();
+            test_selection.alone_check.?.dependOn(&alone.step);
+        }
     }
 
     // ========================================================================
@@ -6166,6 +6289,44 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&lint_tombstones_check.step);
     const lint_tombstones_tests = b.addTest(.{ .root_module = lint_tombstones_module });
     test_step.dependOn(&addSuiteRun(b, launch, lint_tombstones_tests, "tools-lint_tombstones", null).step);
+
+    // ========================================================================
+    // LINT: edges and keeps whose failure is dropped (lane traceerr1)
+    // ========================================================================
+    // engine.traceChild, traceValue and keepPlatformObjectAlive drop the
+    // failure of their checked operations (traceChildChecked, ...): an owner
+    // that cannot know its child's edge or its keep failed. Rulings
+    // traceerr1-1..3: every call left must be one where a dropped failure only
+    // leaks - classified on a `// traced-edges: leak-shape: <why>` line above
+    // it - and tools/lint_traced_edges.zig fails on any other, and on any
+    // count above tools/traced_edges_baseline.txt. The baseline only goes down
+    // (`zig build lint-traced-edges -- --update`; `-- --list` prints every
+    // site); at 0 the void helpers go. `zig build test` depends on it.
+    const lint_traced_edges_module = b.createModule(.{
+        .root_source_file = b.path("tools/lint_traced_edges.zig"),
+        // Build-time tool: runs on the host, as codegen does.
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    const lint_traced_edges_exe = b.addExecutable(.{
+        .name = "lint_traced_edges",
+        .root_module = lint_traced_edges_module,
+    });
+    const lint_traced_edges_step = b.step("lint-traced-edges", "Fail on a void edge or keep call (engine.traceChild, traceValue, keepPlatformObjectAlive) not classified leak-shape, or above its baseline (use -- --update after converting some, -- --list to see them)");
+    const lint_traced_edges = b.addRunArtifact(lint_traced_edges_exe);
+    // It reads src/ and the baseline, which the build graph does not track.
+    lint_traced_edges.has_side_effects = true;
+    lint_traced_edges.setCwd(b.path("."));
+    lint_traced_edges.addPassthruArgs();
+    lint_traced_edges_step.dependOn(&lint_traced_edges.step);
+    // Part of `zig build test`: the check itself (never with --update) and the
+    // tool's own tests.
+    const lint_traced_edges_check = b.addRunArtifact(lint_traced_edges_exe);
+    lint_traced_edges_check.has_side_effects = true;
+    lint_traced_edges_check.setCwd(b.path("."));
+    test_step.dependOn(&lint_traced_edges_check.step);
+    const lint_traced_edges_tests = b.addTest(.{ .root_module = lint_traced_edges_module });
+    test_step.dependOn(&addSuiteRun(b, launch, lint_traced_edges_tests, "tools-lint_traced_edges", null).step);
 
     // ========================================================================
     // LINT: @hasDecl probes that can never see their declaration

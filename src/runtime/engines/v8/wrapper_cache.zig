@@ -695,6 +695,7 @@ pub fn leaveOpaqueRoot(member: *runtime.Instance, old_parent: *runtime.Instance)
 pub fn keepOpaqueRoot(owner: *runtime.Instance, member: *runtime.Instance, slot: engine.TracedSlot) void {
     const tracing = @import("protocol_tracing.zig");
     if (member.vtable.counted != null) return tracing.forgetTracedChild(owner, slot);
+    // traced-edges: leak-shape: engine.keepOpaqueRoot's one caller, node_holds.keepMemberOf, names a member that is not a node only by its slab generation (MemberHold.get answers null once it is freed), so a lost edge never reads a freed member
     tracing.traceChild(owner, member, slot);
 }
 
@@ -722,10 +723,18 @@ pub fn holdStrong(instance: *runtime.Instance) void {
 /// script has seen the instance (a signal is made, and its timer armed,
 /// before the binding wraps it): the keeps are then recorded against the
 /// instance and taken by its wrapper when it is made.
-pub fn holdForPendingActivity(instance: *runtime.Instance) void {
+///
+/// FALLIBLE (lane traceerr1, ruling traceerr1-1): OutOfMemory when the keep
+/// could not be recorded - a node's keep table, or the table a keep taken
+/// before the wrapper waits in - with nothing taken, so the owner's step
+/// fails rather than leave its object to the next collection (it dropped
+/// the failure: tests/v8/traceerr1_constructor_keep_test.zig). A realm with
+/// no cache left, or one being torn down, keeps nothing and needs nothing,
+/// as before.
+pub fn holdForPendingActivity(instance: *runtime.Instance) error{OutOfMemory}!void {
     // A node's keep is its agent's (node_wrappers: the keep table), as its
     // wrapper is.
-    if (instance.vtable.counted != null) return node_wrappers.keep(instance);
+    if (instance.vtable.counted != null) return node_wrappers.keepChecked(instance);
     const cache = cacheOf(instance) orelse return;
     const protocol_worlds = @import("protocol_worlds.zig");
     if (cache.cache.get(instance)) |entry| {
@@ -736,7 +745,7 @@ pub fn holdForPendingActivity(instance: *runtime.Instance) void {
     }
     const generation = runtime.SlabAllocator.generationOf(instance);
     if (cache.walks == 0) cache.pending_guard.beforeInsert(&cache.pending_before_wrap);
-    const gop = cache.pending_before_wrap.getOrPut(cache.allocator, instance) catch return;
+    const gop = try cache.pending_before_wrap.getOrPut(cache.allocator, instance);
     // A dead instance's keeps at a reissued address are not the newcomer's.
     if (!gop.found_existing or gop.value_ptr.generation != generation) gop.value_ptr.* = .{ .generation = generation, .count = 0 };
     gop.value_ptr.count +|= 1;
@@ -1092,7 +1101,17 @@ fn finalizeCollected(data: ?*anyopaque, _: usize) callconv(.c) void {
     // (`WrapperCache.realm_collected`, `finalizePending`).
     if (entry.cache().realm_collected) return;
     if (entry.cache().teardownHolds()) |holds| {
-        if (holds.count != 0 and holds.wait(entry)) return;
+        // A record the holds' list has no memory for still waits: it stays
+        // collected and counted on its cache's pending list, off the queue
+        // and on no hold, and its cache's end tears it down
+        // (`finalizePending`), as a collected realm's do - a leak bounded by
+        // the realm, never a teardown inside the hold, where a walk may
+        // still be stepping through it (lane traceerr1:
+        // tests/v8/traceerr1_teardown_hold_test.zig).
+        if (holds.count != 0) {
+            _ = holds.wait(entry);
+            return;
+        }
     }
     finalizeEntry(entry);
 }
@@ -2175,8 +2194,10 @@ pub const WrapperCache = struct {
         var deferred_iter = self.edges_before_wrap.valueIterator();
         while (deferred_iter.next()) |deferred| {
             for (deferred.edges.items) |edge| {
-                retainOnGlobal(holder, edge.child);
-                v8.v8_Global_SetWeak(@ptrCast(edge.child), null, deferredChildCollected);
+                // A reservation has no child yet (`reserveDeferredEdge`).
+                const child = edge.child orelse continue;
+                retainOnGlobal(holder, child);
+                v8.v8_Global_SetWeak(@ptrCast(child), null, deferredChildCollected);
             }
         }
         // The realm's kept nodes: their wrappers are their agent's, held in
@@ -2196,13 +2217,15 @@ pub const WrapperCache = struct {
     };
 
     /// A private key (owned) and the child's wrapper, a strong Global
-    /// (owned): what `v8_Object_SetPrivateRef` will set on the owner.
+    /// (owned): what `v8_Object_SetPrivateRef` will set on the owner. No
+    /// child is a reservation (`reserveDeferredEdge`): the edge's storage,
+    /// made before the child's wrap, which every reader skips.
     pub const DeferredEdge = struct {
         key: []u8,
-        child: *v8.Value,
+        child: ?*v8.Value,
 
         fn dispose(self: DeferredEdge, allocator: std.mem.Allocator) void {
-            v8.v8_Global_Dispose(self.child);
+            if (self.child) |child| v8.v8_Global_Dispose(child);
             allocator.free(self.key);
         }
     };
@@ -2212,6 +2235,14 @@ pub const WrapperCache = struct {
     /// hold is strong. Replaces an edge in the same key.
     pub fn deferEdge(self: *Self, owner: *runtime.Instance, key: []const u8, child: *v8.Value) error{OutOfMemory}!void {
         errdefer v8.v8_Global_Dispose(child);
+        const edge = try self.edgeOf(owner, key);
+        if (edge.child) |previous| v8.v8_Global_Dispose(previous);
+        edge.child = child;
+    }
+
+    /// `owner`'s deferred edge under `key`, made - with no child - when it
+    /// has none; OutOfMemory with nothing made.
+    fn edgeOf(self: *Self, owner: *runtime.Instance, key: []const u8) error{OutOfMemory}!*DeferredEdge {
         const owners = self.edges_before_wrap.count();
         if (owners < small_deferred_map or owners >= self.prune_watermark) {
             self.pruneDeferredEdges();
@@ -2228,14 +2259,60 @@ pub const WrapperCache = struct {
             gop.value_ptr.* = .{ .generation = generation };
         }
         for (gop.value_ptr.edges.items) |*edge| {
-            if (!std.mem.eql(u8, edge.key, key)) continue;
-            v8.v8_Global_Dispose(edge.child);
+            if (std.mem.eql(u8, edge.key, key)) return edge;
+        }
+        // An owner entry left with no edge on failure is harmless: it draws
+        // nothing at the wrap, and a dead owner's is pruned.
+        const owned_key = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(owned_key);
+        try gop.value_ptr.edges.append(self.allocator, .{ .key = owned_key, .child = null });
+        return &gop.value_ptr.edges.items[gop.value_ptr.edges.items.len - 1];
+    }
+
+    /// Make the storage of `owner`'s deferred edge under `key` BEFORE its
+    /// child is wrapped (engine.traceChildChecked on an owner script has not
+    /// seen; lane traceerr1): the only allocation the edge needs comes
+    /// first, so a failure changes nothing - no child wrapped for an edge
+    /// that could not be kept - and a wrap that succeeds is always kept
+    /// (`fillDeferredEdge`). An edge already in `key` is its own
+    /// reservation, and keeps its child until the fill.
+    pub fn reserveDeferredEdge(self: *Self, owner: *runtime.Instance, key: []const u8) error{OutOfMemory}!void {
+        _ = try self.edgeOf(owner, key);
+    }
+
+    /// Keep `child` - a Global the cache takes over, on failure too - in the
+    /// edge `reserveDeferredEdge` made (or found) for `owner` under `key`,
+    /// replacing what it held. Allocates only when the reservation is gone,
+    /// which nothing between a reservation and its fill does.
+    pub fn fillDeferredEdge(self: *Self, owner: *runtime.Instance, key: []const u8, child: *v8.Value) error{OutOfMemory}!void {
+        if (self.reservedEdge(owner, key)) |edge| {
+            if (edge.child) |previous| v8.v8_Global_Dispose(previous);
             edge.child = child;
             return;
         }
-        const owned_key = try self.allocator.dupe(u8, key);
-        errdefer self.allocator.free(owned_key);
-        try gop.value_ptr.edges.append(self.allocator, .{ .key = owned_key, .child = child });
+        return self.deferEdge(owner, key, child);
+    }
+
+    /// The child's wrap failed: a reservation `reserveDeferredEdge` made for
+    /// it goes; an edge that was already there keeps its child.
+    pub fn cancelDeferredEdge(self: *Self, owner: *runtime.Instance, key: []const u8) void {
+        const deferred = self.edges_before_wrap.getPtr(owner) orelse return;
+        for (deferred.edges.items, 0..) |edge, i| {
+            if (!std.mem.eql(u8, edge.key, key)) continue;
+            if (edge.child != null) return;
+            edge.dispose(self.allocator);
+            _ = deferred.edges.swapRemove(i);
+            return;
+        }
+    }
+
+    fn reservedEdge(self: *Self, owner: *runtime.Instance, key: []const u8) ?*DeferredEdge {
+        const deferred = self.edges_before_wrap.getPtr(owner) orelse return null;
+        if (deferred.generation != runtime.SlabAllocator.generationOf(owner)) return null;
+        for (deferred.edges.items) |*edge| {
+            if (std.mem.eql(u8, edge.key, key)) return edge;
+        }
+        return null;
     }
 
     /// End a deferred edge (engine.forgetTracedChild on an owner script has
@@ -2259,8 +2336,9 @@ pub const WrapperCache = struct {
         if (deferred.generation != runtime.SlabAllocator.generationOf(owner)) return null;
         for (deferred.edges.items) |edge| {
             if (!std.mem.eql(u8, edge.key, key)) continue;
-            if (v8.v8_Global_IsEmpty(edge.child)) return null;
-            return edge.child;
+            const child = edge.child orelse return null;
+            if (v8.v8_Global_IsEmpty(child)) return null;
+            return child;
         }
         return null;
     }
@@ -2273,9 +2351,11 @@ pub const WrapperCache = struct {
         defer kv.value.dispose(self.allocator);
         if (kv.value.generation != generation) return;
         for (kv.value.edges.items) |edge| {
-            // A child a detached realm let go weak may be gone.
-            if (v8.v8_Global_IsEmpty(edge.child)) continue;
-            v8.v8_Object_SetPrivateRef(wrapper, edge.key.ptr, @intCast(edge.key.len), edge.child);
+            // A reservation has no child; a child a detached realm let go
+            // weak may be gone.
+            const child = edge.child orelse continue;
+            if (v8.v8_Global_IsEmpty(child)) continue;
+            v8.v8_Object_SetPrivateRef(wrapper, edge.key.ptr, @intCast(edge.key.len), child);
         }
     }
 
@@ -2623,6 +2703,31 @@ pub const WrapperCache = struct {
         const entry = self.cache.get(instance) orelse return null;
         if (entry.bits.instance_already_cleaned or slotReissued(entry)) return null;
         return entry.handle();
+    }
+
+    /// [wrap_tracking] The object a wrap bound to `instance` was severed and
+    /// disposed because this cache could not take it: `set` failed (its
+    /// record or its map slot could not be allocated) - template_registry's
+    /// failed insert, a constructor's unbound receiver. When that object was
+    /// the instance's last - no wrapper of it in this cache or another
+    /// realm's, none in a node's slot, and it is no realm's Window - the
+    /// binding is marked gone, as `finalizeEntry` marks a collected one, so
+    /// that `instance_lifecycle.provablyUnwrapped` tells the truth: nothing
+    /// in script reaches the instance, and an owner may free it
+    /// (gc.releaseOwned, gc.releaseFailedConstruction, a node's teardown).
+    /// Left marked, it read reachable for good with no engine object behind
+    /// it, and nothing could ever free it (lane flakes4, queue 85; Blink has
+    /// no such state: DOMDataStore::SetWrapper fails only for an object
+    /// already wrapped, third_party/blink/renderer/platform/bindings/
+    /// dom_data_store.h).
+    pub fn discardedBind(self: *Self, instance: *runtime.Instance) void {
+        if (isRealmWindow(instance)) return;
+        if (instance.vtable.counted != null) {
+            if (node_wrappers.slotOfInstance(instance)) |slot| if (!slot.isEmpty()) return;
+        }
+        if (self.existingWrapper(instance) != null) return;
+        if (wrappedElsewhere(instance, self)) return;
+        runtime.instance_lifecycle.markWrapperGone(instance);
     }
 
     /// Get cached wrapper for an instance

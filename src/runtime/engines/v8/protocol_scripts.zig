@@ -571,7 +571,11 @@ pub fn compileEventHandler(realm: Context, source: *const engine.EventHandlerSou
     defer for (scopes[0..scope_count]) |scope| ffi.v8_Global_Dispose(@ptrCast(scope));
     for ([_]?*engine.Instance{ source.document, source.form_owner, source.element }) |maybe| {
         const instance = maybe orelse continue;
-        const wrapper = conversions.instanceToV8(isolate, instance);
+        // A scope whose wrapper could not be recorded fails the compile
+        // (lane traceerr1, ruling traceerr1-4). No test makes it fail: the
+        // scopes are nodes, whose wrap uses no wrapper cache and fails only
+        // after engine.releaseNodeWrappers, when no script runs.
+        const wrapper = try conversions.instanceToV8Checked(isolate, instance);
         scopes[scope_count] = @ptrCast(ffi.v8_Global_Clone(@ptrCast(wrapper)) orelse continue);
         scope_count += 1;
     }

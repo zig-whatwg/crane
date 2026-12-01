@@ -353,7 +353,19 @@ const CountingAllocator = struct {
     failures: std.AutoHashMapUnmanaged(u32, [site_frames]usize) = .empty,
 
     /// Frames kept per block, from the caller of the allocator's interface.
-    const site_frames = 12;
+    /// Deep enough for the cause check (`failedInTraceChild`) to reach
+    /// protocol_tracing.traceChild from the deepest failure a traced child's
+    /// wrap makes: the wrapper cache's map growing (allocate, grow,
+    /// growIfNeeded, getOrPutContextAdapted, getOrPutContext, putContext,
+    /// address_map.put, setConstructed, set, wrapInstanceAsV8Object,
+    /// instanceToV8InWorld, relevantWrapper) is 12 frames before
+    /// protocol_tracing. It was 12: a round failing there left the queued
+    /// leak's AbortController classified "of no known kind or cause" (lane
+    /// frames1, round 67 at a5e2c07d5 on server1, once srcdoc re-navigations
+    /// made a navigation timing entry and moved the rounds' allocations).
+    /// The failure's stack is the FailingAllocator's own (16 frames), all of
+    /// which `noteFailure` now keeps.
+    const site_frames = 24;
     const Site = struct { len: usize, round: u32, frames: [site_frames]usize };
 
     fn allocator(self: *CountingAllocator) std.mem.Allocator {
@@ -443,17 +455,14 @@ const CountingAllocator = struct {
     /// could not be made. Each is named by the impl file its allocation
     /// stack passes through.
     ///
-    /// CustomElementRegistry (Document.ensureGlobalRegistry, under a new
-    /// Window's setDocument) is the fifth: macOS under -Dsanitize-thread, 3
-    /// runs of 3, round 229, whose failure was WrapperCache.set under
-    /// Document.zig's traceChild (lane v8up b3i).
-    const known_leak_kinds = [_][]const u8{
-        "/impls/AbortController.zig:",
-        "/impls/CustomElementRegistry.zig:",
-        "/impls/NavigateEvent.zig:",
-        "/impls/NavigationDestination.zig:",
-        "/impls/Performance.zig:",
-    };
+    /// None since lane traceerr1 (queue 90): engine.traceChildChecked reports
+    /// that failure with nothing bound, and the owner frees the child it made
+    /// and fails its step. The five kinds it left - AbortController (from
+    /// Navigation.innerFire), CustomElementRegistry (Document.
+    /// ensureGlobalRegistry under a new Window's setDocument, lane v8up b3i),
+    /// NavigateEvent, NavigationDestination and Performance - are gone, and
+    /// a block of any kind now fails the sweep.
+    const known_leak_kinds: []const []const u8 = &.{};
 
     /// The list is CLOSED: a block of any other kind fails the sweep, until
     /// its kind is added here by name, with its round's failure stack in the
@@ -463,7 +472,7 @@ const CountingAllocator = struct {
     /// `known_leak_kinds` of the first its stack, symbolized, passes through -
     /// or null.
     fn knownLeakKind(frames: [site_frames]usize) ?usize {
-        return stackPassesThrough(frames, &known_leak_kinds);
+        return stackPassesThrough(frames, known_leak_kinds);
     }
 
     /// `known_leak_kinds[i]`'s interface name ("/impls/X.zig:" -> "X").
@@ -550,7 +559,9 @@ const CountingAllocator = struct {
             if (classify) {
                 if (kind) |k| {
                     summary.known += group.count;
-                    summary.by_kind[k] += group.count;
+                    // No kind is known since lane traceerr1: an empty
+                    // `by_kind` cannot be indexed.
+                    if (comptime known_leak_kinds.len != 0) summary.by_kind[k] += group.count;
                 } else summary.unknown += group.count;
             }
             if (i >= max and (!classify or known)) continue;

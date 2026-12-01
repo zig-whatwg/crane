@@ -398,13 +398,17 @@ fn setUpCrossRealmTransformWritable(realm: Realm, end: *End) !*runtime.Instance 
 /// The controller takes the algorithms over: it and the port keep each
 /// other (see the file's header), and the port's handlers reach the
 /// controller from here on.
-fn attach(ctx: ?*anyopaque, controller: *runtime.Instance) void {
+///
+/// The edges first (lane traceerr1): one that could not be drawn fails the
+/// setup, and the endpoint names no controller.
+fn attach(ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void {
     const self: *Endpoint = @ptrCast(@alignCast(ctx.?));
+    if (self.port) |port| {
+        engine.traceChildChecked(controller, port, js.slot.port) catch return error.OutOfMemory;
+        engine.traceChildChecked(port, controller, js.slot.cross_realm_controller) catch return error.OutOfMemory;
+    }
     self.controller = controller;
     self.controller_generation = runtime.SlabAllocator.generationOf(controller);
-    const port = self.port orelse return;
-    engine.traceChild(controller, port, js.slot.port);
-    engine.traceChild(port, controller, js.slot.cross_realm_controller);
 }
 
 /// The algorithms are cleared, or their controller is gone.

@@ -97,8 +97,8 @@ fn contextState(instance: *runtime.Instance) ?*dom.canvas_2d.Context2D {
 fn attachContext(instance: *runtime.Instance, canvas: *runtime.Instance, width: u32, height: u32) anyerror!void {
     const internal = try getOrCreateInternal(instance);
     // 3. "Initialize context's canvas attribute to point to target."
+    try internal.canvas_edge.hold(instance, canvas);
     internal.canvas = same_object.Link.to(canvas);
-    internal.canvas_edge.hold(instance, canvas);
     // 5. "Set bitmap dimensions to the numeric values of target's width and
     //    height content attributes."
     try setBitmapDimensions(instance, width, height);

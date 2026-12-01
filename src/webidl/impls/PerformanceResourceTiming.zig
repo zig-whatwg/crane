@@ -274,7 +274,8 @@ pub fn get_serverTiming(instance: *runtime.Instance) anyerror!runtime.JSValue {
         initialized += 1;
     }
     const array = try engine.createFrozenArray(instance.ctx, values);
-    engine.traceValue(instance, array.value, server_timing_slot);
+    errdefer array.release();
+    try engine.traceValueChecked(instance, array.value, server_timing_slot);
     internal.has_server_timing_array = true;
     return array.take();
 }

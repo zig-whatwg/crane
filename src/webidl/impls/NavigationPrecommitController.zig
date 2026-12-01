@@ -80,8 +80,8 @@ fn create(realm: runtime.Context, event: *runtime.Instance) anyerror!*runtime.In
     const instance = try interfaces.NavigationPrecommitController.init(realm.allocator, realm);
     errdefer runtime.Instance.deinit(instance);
     const internal = getInternal(instance) orelse return error.InvalidStateError;
+    try internal.event_edge.hold(instance, event);
     internal.event = event;
-    internal.event_edge.hold(instance, event);
     return instance;
 }
 

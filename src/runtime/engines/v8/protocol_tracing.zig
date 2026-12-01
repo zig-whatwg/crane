@@ -89,59 +89,113 @@ fn holderOf(owner: *Instance) Holder {
     return .{ .object = wrapper };
 }
 
-/// engine.traceChild: a private property on `owner`'s wrapper - its retained
-/// store, for a Window - holding `child`'s wrapper, made in its relevant
-/// realm if script has not seen it. An owner with no wrapper yet keeps the
-/// child strongly in its realm's wrapper cache until it gets one.
-pub fn traceChild(owner: *Instance, child: *Instance, slot: TracedSlot) void {
+/// engine.traceChildChecked: a private property on `owner`'s wrapper - its
+/// retained store, for a Window - holding `child`'s wrapper, made in its
+/// relevant realm if script has not seen it. An owner with no wrapper yet
+/// keeps the child strongly in its realm's wrapper cache until it gets one.
+///
+/// The failure reported is Crane's own bookkeeping running out of memory
+/// (lane traceerr1; ruling traceerr1-2): the child's wrapper cache record,
+/// or the hold an owner script has not seen keeps its child in. The edge
+/// itself, a private property on V8's heap, cannot fail but by ending the
+/// process, as in the browsers. A wrap that ran out of memory left the child
+/// unwrapped (template_registry's discarded bind), so its owner still owns
+/// it. What fails for any other reason - a realm being torn down, which
+/// wraps nothing more, an object with no template - draws no edge and is no
+/// failure, as before (`onlyMemory`).
+///
+/// An owner script has not seen keeps its child in its realm's wrapper
+/// cache, whose storage for the edge is reserved BEFORE the child is wrapped
+/// (WrapperCache.reserveDeferredEdge): a failure there wraps nothing, and a
+/// wrap that succeeds is always kept.
+pub fn traceChildChecked(owner: *Instance, child: *Instance, slot: TracedSlot) engine.Error!void {
     var buffer: [128]u8 = undefined;
-    const key = keyOf(&buffer, slot) orelse return;
+    // A slot name too long for a key is a caller's bug, never memory: no
+    // edge rather than one two slots could share.
+    const key = keyOf(&buffer, slot) orelse return error.OperationFailed;
     // An owner whose realm ended has no wrapper left to hang an edge from.
     if (owner.ctx.engine_ctx == null) return;
     // The owner's realm, entered: SetPrivate needs a context, and the edge is
     // the owner's.
-    const entered = support.enter(owner.ctx) catch return;
+    const entered = support.enter(owner.ctx) catch |err| return onlyMemory(err);
     defer entered.leave();
-    // Both wrappers are held for the length of the call: the child's first,
-    // so nothing made below can collect it.
-    const child_wrapper = support.relevantWrapper(entered.isolate, child) catch return;
+    // What the edge hangs from, held for the length of the call: a Global of
+    // the owner's wrapper (or its Window's retained store), so nothing made
+    // below can collect it.
+    const holder = holderOf(owner);
+    defer switch (holder) {
+        .object => |object| ffi.v8_Global_Dispose(object),
+        .unwrapped, .none => {},
+    };
+    // An unwrapped owner's edge storage first, so a failure wraps nothing.
+    if (holder == .unwrapped) try holder.unwrapped.reserveDeferredEdge(owner, key);
+    // The child's wrapper, held for the length of the call too.
+    const child_wrapper = support.relevantWrapper(entered.isolate, child) catch |err| {
+        if (holder == .unwrapped) holder.unwrapped.cancelDeferredEdge(owner, key);
+        return onlyMemory(err);
+    };
     if (!ffi.v8_Value_IsObject(child_wrapper)) {
         ffi.v8_Global_Dispose(child_wrapper);
+        if (holder == .unwrapped) holder.unwrapped.cancelDeferredEdge(owner, key);
         return;
     }
-    switch (holderOf(owner)) {
-        .object => |holder| {
-            defer ffi.v8_Global_Dispose(holder);
+    switch (holder) {
+        .object => |object| {
             defer ffi.v8_Global_Dispose(child_wrapper);
-            ffi.v8_Object_SetPrivateRef(@ptrCast(holder), key.ptr, @intCast(key.len), child_wrapper);
+            ffi.v8_Object_SetPrivateRef(@ptrCast(object), key.ptr, @intCast(key.len), child_wrapper);
         },
         // The cache takes the child's Global over, on failure too.
-        .unwrapped => |cache| cache.deferEdge(owner, key, child_wrapper) catch {},
+        .unwrapped => |cache| try cache.fillDeferredEdge(owner, key, child_wrapper),
         .none => ffi.v8_Global_Dispose(child_wrapper),
     }
 }
 
-/// engine.traceValue: a private property on `owner`'s wrapper - its retained
-/// store, for a Window - holding `value` (a platform object as its wrapper
-/// in its relevant realm), in `traceChild`'s namespace. An owner with no
-/// wrapper yet keeps the value strongly in its realm's wrapper cache until it
-/// gets one, as `traceChild` does - and `tracedValue` reads it there.
-pub fn traceValue(owner: *Instance, value: engine.JSValue, slot: TracedSlot) void {
+/// The checked operations' failure: out of memory only. Anything else a
+/// step here meets - a realm being torn down, another agent's object - is
+/// what the void forms answered with no edge and no failure, and still is.
+fn onlyMemory(err: engine.Error) engine.Error!void {
+    if (err == error.OutOfMemory) return error.OutOfMemory;
+}
+
+/// `traceChildChecked` with its failure dropped, for wrapper_cache's
+/// keepOpaqueRoot (engine.keepOpaqueRoot's member that is not a node) until
+/// that operation reports failure itself: DEBT, counted by
+/// `zig build lint-traced-edges` (lane traceerr1).
+pub fn traceChild(owner: *Instance, child: *Instance, slot: TracedSlot) void {
+    traceChildChecked(owner, child, slot) catch {};
+}
+
+/// engine.traceValueChecked: a private property on `owner`'s wrapper - its
+/// retained store, for a Window - holding `value` (a platform object as its
+/// wrapper in its relevant realm), in `traceChildChecked`'s namespace. An
+/// owner with no wrapper yet keeps the value strongly in its realm's wrapper
+/// cache until it gets one, as `traceChildChecked` does - and `tracedValue`
+/// reads it there. Its failures are `traceChildChecked`'s.
+pub fn traceValueChecked(owner: *Instance, value: engine.JSValue, slot: TracedSlot) engine.Error!void {
     var buffer: [128]u8 = undefined;
-    const key = keyOf(&buffer, slot) orelse return;
+    const key = keyOf(&buffer, slot) orelse return error.OperationFailed;
     if (owner.ctx.engine_ctx == null) return;
-    const entered = support.enter(owner.ctx) catch return;
+    const entered = support.enter(owner.ctx) catch |err| return onlyMemory(err);
     defer entered.leave();
+    const holder = holderOf(owner);
+    defer switch (holder) {
+        .object => |object| ffi.v8_Global_Dispose(object),
+        .unwrapped, .none => {},
+    };
+    // An unwrapped owner's edge storage first, as traceChildChecked's.
+    if (holder == .unwrapped) try holder.unwrapped.reserveDeferredEdge(owner, key);
     // Held for the length of the call, so nothing made below collects it.
-    const held = support.ownGlobal(entered, value) catch return;
-    switch (holderOf(owner)) {
-        .object => |holder| {
-            defer ffi.v8_Global_Dispose(holder);
+    const held = support.ownGlobal(entered, value) catch |err| {
+        if (holder == .unwrapped) holder.unwrapped.cancelDeferredEdge(owner, key);
+        return onlyMemory(err);
+    };
+    switch (holder) {
+        .object => |object| {
             defer ffi.v8_Global_Dispose(held);
-            ffi.v8_Object_SetPrivateRef(@ptrCast(holder), key.ptr, @intCast(key.len), held);
+            ffi.v8_Object_SetPrivateRef(@ptrCast(object), key.ptr, @intCast(key.len), held);
         },
         // The cache takes the Global over, on failure too.
-        .unwrapped => |cache| cache.deferEdge(owner, key, held) catch {},
+        .unwrapped => |cache| try cache.fillDeferredEdge(owner, key, held),
         .none => ffi.v8_Global_Dispose(held),
     }
 }

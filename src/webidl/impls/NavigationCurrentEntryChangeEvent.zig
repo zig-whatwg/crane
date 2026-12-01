@@ -78,7 +78,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
     const internal = try ctx.allocator.create(InternalState);
     internal.* = .{ .allocator = ctx.allocator };
     state.own._internal = internal;
-    internal.from_edge.hold(instance, init_dict.from);
+    try internal.from_edge.hold(instance, init_dict.from);
 
     // The inherited Event internal state and its initialized flag: without
     // them dispatchEvent throws InvalidStateError.

@@ -71,7 +71,11 @@ pub fn initOwn(
         if (dictionary.clipboardData) |data_transfer| {
             internal.clipboard_data = same_object.Link.to(data_transfer);
             internal.clipboard_data_realm = data_transfer.ctx;
-            engine.traceChild(instance, data_transfer, .{ .name = "clipboardData" });
+            // A failed edge fails the construction (lane traceerr1).
+            engine.traceChildChecked(instance, data_transfer, .{ .name = "clipboardData" }) catch |err| {
+                allocator.destroy(internal);
+                return err;
+            };
         }
         instance.getState(State).own._internal = internal;
         return;

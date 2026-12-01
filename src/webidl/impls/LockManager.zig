@@ -151,6 +151,11 @@ fn lockManagerOf(realm: runtime.Context) anyerror!*runtime.Instance {
 
     const instance = try LockManager.init(realm.allocator, realm);
     errdefer runtime.Instance.deinit(instance);
+    // The settings object's one LockManager: kept for its realm's life, with
+    // the promises of the requests it makes - taken first (lane traceerr1),
+    // so a keep that fails registers nothing.
+    try engine.keepPlatformObjectAliveChecked(instance);
+    errdefer engine.releasePlatformObject(instance);
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     // The storage key "obtain a lock manager" finds the lock manager by: the
     // origin, serialized; an opaque origin has none (Storage: "obtain a
@@ -170,9 +175,6 @@ fn lockManagerOf(realm: runtime.Context) anyerror!*runtime.Instance {
     const client_id = @import("dom").service_worker_clients.clientId(realm);
     internal.client = try registry.register(realm, instance, storage_key, client_id, target.delivery());
     internal.registry = registry;
-    // The settings object's one LockManager: kept for its realm's life, with
-    // the promises of the requests it makes.
-    engine.keepPlatformObjectAlive(instance);
     return instance;
 }
 

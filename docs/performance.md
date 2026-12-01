@@ -152,7 +152,7 @@ A page of its own starts each row with the average unset, so V8 never delays. In
 
 It is the instrument's change, not Crane's. Compare the rows across it only as such.
 
-**Left open.** intersection-construct's peak still spreads 56.3-68.9 MB across launches whose V8 traces are identical. This is suspected to be the phase of the 50 ms peak sampler over a short spike in a fast-allocating row, and it is not measured yet (queue 81: a finer sampler or a high-water counter).
+**Closed by the high-water mark** (queue 81, lane tools3). intersection-construct's peak spread 56.3-68.9 MB across launches whose V8 traces are identical: the 50 ms sampler's phase over a short spike. Measured on one console (chat2, 2026-11-30, 15 launches a rate, the memory pass's settings; wpt-results/lanes/tools3/probe81/): the sampler read 53.3-58.4 MB at 50 ms, 64.5-66.1 at 5 ms and 64.6-66.6 at 1 ms, while the kernel's high-water mark read 66.6-66.7 MB in every launch of the 50 and 5 ms runs (relative MAD 0.02%). A cost pair now reads the peak from that mark ("How it is measured").
 
 ### Crane-only rows
 
@@ -226,7 +226,26 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
   `page.<file>`: its footprint from its load mark to its done mark (after the settle time) and the
   launch's peak. The report compares the steady footprint, and shows the peak beside it.
   The footprints at the begin and end marks are single readings of whatever the page is in the
-  middle of, and no figure is taken from them alone. On the worker rows the end mark is answered
+  middle of, and no figure is taken from them alone.
+- **The kernel's own high-water mark** is recorded beside the sampled peak on macOS
+  (`footprint_peak_hw`; [ruling tools3-2], lane tools3, queue 81): the runner starts each process's
+  phys_footprint interval again at a workload's begin mark (libproc's `proc_reset_footprint_interval`,
+  found at run time; XNU's `proc_rlimit_control(pid, RLIMIT_FOOTPRINT_INTERVAL, FOOTPRINT_INTERVAL_RESET)`,
+  allowed for a process of the caller's uid) and reads `ri_interval_max_phys_footprint` (RUSAGE_INFO_V4) at its
+  end mark: the most the footprint reached over the workload, every transient spike between two samples
+  included. A page's own row takes `ri_lifetime_max_phys_footprint`, the launch's. The figure is summed over
+  the set's processes - exact for Crane's one process, an upper bound for a multi-process browser - and absent
+  where the host keeps none (Linux; a macOS without the call). The 50 ms sampler reads a short spike at a
+  random phase: `observers.intersection-construct` alone on its page read peaks of 56.3-68.9 MB with an
+  identical V8 trace in every launch (lane gatefix2's split test). `perf_bench run --sample-ms=<n>` sets the
+  sampler's period (50 by default). **A cost pair's peak is this mark** where the records carry it
+  (`perf_bench cost`, which says so in its memory pass's header): the probe above read it within 0.2% on
+  `observers.intersection-construct`, where the sampler spread 9%, and the sampler sat 6.6% under it on
+  `dom.build-tree` and 5.1% under it on `page.attributes`. The figure is never below a footprint the runner
+  read itself (the interval starts just after the begin mark's reading, and a workload that only frees after
+  it reads a mark 0.2-0.6% under that reading: `dom.getter-loop`). The published rounds keep the sampler's
+  peak beside every browser's. A 1 ms sampler moved no time row of `workloads/tree.html` or
+  `workloads/attributes.html` beyond 1% (7 launches each), and is not needed. On the worker rows the end mark is answered
   while the workers the sample just terminated are still ending on their own threads (measured
   2026-11-15: 1 to 4 of them alive at every end mark and gone 1 to 5 ms later, the footprint then
   the settled mark's), and the last step of a chain reads wherever the collector's sawtooth is. A
@@ -571,6 +590,62 @@ no verdict. Every START and END line has its time from the clock in 12-hour US E
 within the bar, 1 over it, 2 an input check, 3 a STOP file, 4 a pass incomplete, 5 the host never
 went quiet; `crane-pool.sh queue-wait` returns it. `--dry-run` makes every check, including the
 check launches, and keeps nothing.
+
+**Lanes waiting with one base share one window** ([ruling tools3-1], lane tools3, 2026-11-30; queue
+102). chat.local runs one cost window at a time, and every pair window measures main's console again: on
+2026-11-30 flakes4, icon2 and netthread1 each measured main 0d3ce3b39 in a window of its own. A cost window
+queued with `--share` is grouped with the other `--share` cost windows waiting on the host that its tip's
+perf_bench joins, at most four tips, and ONE window measures the base console once beside every member's tip:
+
+```bash
+crane-pool.sh queue chat.local <mirror> cost --share --est <min> \
+  '<bins>/tip-<sha>/perf_bench window --tip=<bins>/tip-<sha> --tip-commit=<sha> \
+     --base=<bins>/main-<sha> --base-commit=<sha> --out=<bins>/costpair-<sha> \
+     --tree-head=.<lane>/tree.head --stop-file=<bins>/STOP-chat.local'
+```
+
+- **Who joins.** When the head's drain is quiet, the keeper (tmp/remote/crane-wq.sh) asks the head's
+  perf_bench, `perf_bench window --group-plan=<file>`, about each waiting `--share` cost window in queue order
+  (its `--after` satisfied). A member joins with the head's base commit, steps, runs, round, suite and
+  `--only`; a tip console that passes the window's checks and is no other member's; a mirror whose
+  `tree.head` is its tip; and the head's **instrument** - the SHA-256 of its mirror's `tests/perf/**` and
+  `tools/perf_bench/*.zig`, because the head's pages and the head's perf_bench measure every tip. A member that
+  does not join stays queued in its place, and the event line says why. A `--share` command is one plain
+  `<absolute path>/perf_bench window ...` (no quotes, variables, `~`, globs or chained commands): perf_bench
+  reads its words, never a shell. The base console is the head's own build of the base commit.
+- **The order.** One `perf_bench run` per pass holds the base (`crane_base`) and every tip (each a `crane` pin
+  of its own binary: `--shared`) in the balanced order (`--order=balanced`, runner.zig `Order`): run r of page
+  p takes row (r + p) mod R of a Williams design, so over R runs every console is in every position equally
+  often and runs right after every other console equally often. A rotation keeps its cycle - with three
+  consoles the third always runs right after the second unless it is first - and one lane's heavy tip would
+  then precede the same other lane's tip in nearly every launch. For two consoles the balanced order is the
+  rotation itself. Each member keeps a pair window's launch counts (7 + 9).
+- **The pressure pass** runs on demand once for the group: over the pages any member's memory figures need,
+  by the base and the members that need it.
+- **What each member gets.** Its own `--out` holds exactly a pair window's files: `WINDOW` (`tip=`, `base=`,
+  `only=` and the rest, plus `shared=`, `members=` and `member=`), `window.log` ending with ITS `WINDOW END ...
+  exit N` line, `cost-tip-vs-base.txt` (plain `perf_bench cost` over its own journals), and
+  `default/ memory/ [pressure/] journal.jsonl`: the base's records and its tip's, byte for byte, the journal a
+  pair window of its tip writes. merge_gate reads it as it reads a pair's. Its `EXIT` holds its own exit code,
+  which the keeper gives its `done` record and `crane-pool.sh queue-wait` returns. The group's own out
+  (`<head>-bins/costgroup-<jid>`) holds the whole journals.
+- **The verdicts are a pair's.** The base's launches are common to every member, so one base launch far off
+  its level can put several members over the bar at once: the group log says so ("is over the bar for k of N
+  members") for a row over in two members or more. Each verdict is still exactly the pair rule.
+- **Time.** A shared window of N tips takes about (N + 1) / 2 times a pair window, against N pair windows and
+  N drains.
+- **The proof** ([ruling tools3-1], [ruling tools3-7]; chat.local, 2026-12-01, wpt-results/lanes/tools3/proof/,
+  scoring-f598cee2b.txt with its pre-registered bars). One release console was copied into three files: base
+  bvb0, members bvb1 and bvb2, `--same-commit`, the whole suite, 7 + 9 launches, 89 minutes. Every pair read
+  within the bar: bvb1/bvb0, bvb2/bvb0, and bvb1/bvb2 from the same journals. Each launch's figure over its
+  row's median showed no order effect: by position 0.9998 / 1.0009 / 1.0012 (time) and 1.0010 / 0.9989 /
+  0.9995 (steady), and by the console before it within 0.1%. Against W1 (gatefix2's base-vs-base, ONE file
+  against itself), the base pairs' memory spread was wider: steady mean |r-1| .0041 against .0012. A CONTROL
+  then ran: a plain pair window of two of those files, at the same counts. It read steady .0043 (p90 .0090)
+  and peak .0029 (.0050), as wide as the shared window's base pairs (steady .0041, p90 .0080; peak .0035,
+  .0060), and wider on time (.0113 against .0074-.0091). So the shared window adds no noise beyond a pair's.
+  **A base-vs-base reference for the bar is two files of one commit, never one file against itself**, which
+  read narrower than any real pair can.
 
 **Bimodal collected launches are judged mode against mode** (the user, 2026-11-25, lane tool1): when
 the collected launches of both sides form two modes — split at the widest gap, the gap at least 3%

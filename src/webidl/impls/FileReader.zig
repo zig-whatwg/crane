@@ -84,7 +84,9 @@ pub const InternalState = struct {
         };
         if (value) |v| {
             defer v.release();
-            engine.traceValue(reader, v.value, result_slot);
+            // A value the reader could not keep is not its result (lane
+            // traceerr1): `result` reads null, never a value no edge keeps.
+            engine.traceValueChecked(reader, v.value, result_slot) catch return;
             self.has_result = true;
         } else if (self.has_result) {
             engine.forgetTracedChild(reader, result_slot);
@@ -100,7 +102,9 @@ pub const InternalState = struct {
         defer if (value) |v| v.release();
         const reader = self.reader orelse return;
         if (instance) |exception| {
-            engine.traceChild(reader, exception, error_slot);
+            // An exception the reader could not keep is not its error (lane
+            // traceerr1): the pointer would outlive the exception's wrapper.
+            engine.traceChildChecked(reader, exception, error_slot) catch return;
         } else if (self.error_instance != null) {
             engine.forgetTracedChild(reader, error_slot);
         }
@@ -348,6 +352,11 @@ const ReadOperation = struct {
 
     fn create(reader: *runtime.Instance, blob: *runtime.Instance, read_type: ReadType, encoding_name: ?[]const u8) !*ReadOperation {
         const allocator = reader.ctx.allocator;
+        // The reader is kept for the read's length (lane traceerr1: taken
+        // first, so a keep that fails leaves nothing to undo).
+        var keep: same_object.Pin = .{};
+        try keep.hold(reader);
+        errdefer keep.release();
         var blob_type = try interfaces.Blob.get_type(blob);
         defer blob_type.deinit(blob.ctx.allocator);
         const type_copy = try allocator.dupe(u8, blob_type.asSlice());
@@ -370,8 +379,8 @@ const ReadOperation = struct {
             .bytes = bytes,
             .blob_type = type_copy,
             .encoding_name = encoding_copy,
+            .keep = keep,
         };
-        self.keep.hold(reader);
         return self;
     }
 

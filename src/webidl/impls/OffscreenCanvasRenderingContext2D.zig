@@ -64,11 +64,13 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     if (comptime @hasField(@TypeOf(args), "width") and @hasField(@TypeOf(args), "height")) {
         try setBitmapDimensions(&internal.context, args.width, args.height);
     }
-    instance.getState(State).own._internal = internal;
+    // The edge before the state is the instance's (lane traceerr1): a
+    // failure is undone by the errdefers above alone.
     if (comptime @hasField(@TypeOf(args), "offscreen_canvas")) {
+        try internal.canvas_edge.hold(instance, args.offscreen_canvas);
         internal.canvas = same_object.Link.to(args.offscreen_canvas);
-        internal.canvas_edge.hold(instance, args.offscreen_canvas);
     }
+    instance.getState(State).own._internal = internal;
 }
 
 /// Resize `context`'s output bitmap to `width` x `height` of transparent

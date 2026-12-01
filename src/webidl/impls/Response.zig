@@ -224,10 +224,15 @@ fn followSignal(response_object: *runtime.Instance, signal: *runtime.Instance) v
     const state = response_object.stateAs(State) orelse return;
     const internal = state.own._internal orelse return;
     if (internal.signal != null) return;
-    abort_algorithms.add(signal, .{ .ctx = response_object, .run = signalAborted }) catch return;
+    // The edge first (lane traceerr1): a signal the response could not keep
+    // is not followed - as a signal whose algorithm could not be added.
+    internal.signal_pin.hold(response_object, signal) catch return;
+    abort_algorithms.add(signal, .{ .ctx = response_object, .run = signalAborted }) catch {
+        internal.signal_pin.release(response_object);
+        return;
+    };
     internal.signal = signal;
     internal.signal_generation = runtime.SlabAllocator.generationOf(signal);
-    internal.signal_pin.hold(response_object, signal);
 }
 
 /// The followed signal is aborted: error the body's stream, if it is
@@ -343,8 +348,9 @@ fn initializeResponse(instance: *runtime.Instance, init_dict: dictionaries.Respo
     internal.response.body = b.takeBody();
     if (b.stream) |stream| {
         // A ReadableStream is the body's stream itself.
+        // The edge before the pointer (lane traceerr1).
+        try internal.body_pin.hold(instance, stream);
         state.own.body = stream;
-        internal.body_pin.hold(instance, stream);
     }
     // 6.3. If body's type is non-null and response's header list does not
     //      contain `Content-Type`, then append (`Content-Type`, body's type).

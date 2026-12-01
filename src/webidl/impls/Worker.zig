@@ -339,7 +339,7 @@ pub fn call_constructor(instance: *runtime.Instance, scriptURL: typedefs.Trusted
     // Pending activity from now until the worker has ended (see the file's
     // header); the binding wraps the object after this returns, and the
     // wrapper takes the hold then.
-    keepPendingActivity(instance);
+    try keepPendingActivity(instance);
 
     // "Run a worker" step 3: the unsafe worker creation time - the unsafe
     // shared current time, hr_time's monotonic clock (a Window's time origin
@@ -882,11 +882,15 @@ const StartFailure = struct {
 };
 
 /// Take the engine's pending-activity hold on a Worker, once.
-fn keepPendingActivity(instance: *runtime.Instance) void {
+///
+/// Fails, holding nothing, when the engine could not record the keep (lane
+/// traceerr1): the construction fails, and the Worker's teardown ends the
+/// worker it started.
+fn keepPendingActivity(instance: *runtime.Instance) engine.Error!void {
     const internal = getInternal(instance) orelse return;
     if (internal.kept_alive) return;
+    try engine.keepPlatformObjectAliveChecked(instance);
     internal.kept_alive = true;
-    engine.keepPlatformObjectAlive(instance);
 }
 
 /// End it, if it is held (idempotent).

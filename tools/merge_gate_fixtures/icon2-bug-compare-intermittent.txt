@@ -1,0 +1,19 @@
+build compare: production 15104 files, bug-finding 15104 files
+bug-finding gate: PASS - crashes 0, ownership violations 0, leaks 0, bad frees 0, panics 0, poison reads 0, refcount 0, heap leaks 0, unexpected rungs 0, handle leaks 0 (and 4589 node(s) swept at Browser ends, not counted)
+  handle gate: checked 14991 of the bug-finding run's 14991 OK file(s) (391 runner process summaries), 0 handle leak(s) over the baseline (first: -); baseline /home/bcardarella/crane-work/icon2-l-bins/tip-509077127/wpt_handle_leaks_baseline.txt
+  heap rung gate: production 15104 of 15104 record(s) full; bug-finding 15104 of 15104 record(s) full
+differences: 4 (0 known, 4 NEW, 0 STALE)
+NEW differences - each is a bug to investigate; a line for tools/wpt_build_differences.txt once it has an owner and evidence:
+/performance-timeline/droppedentriescount.any.html	Dropped entries only surfaced on the first callback.	PASS	FAIL	<owner>	<evidence>
+/resource-timing/font-timestamps.html	Test a font's timestamps	PASS	FAIL	<owner>	<evidence>
+/content-security-policy/script-src/script-src-trusted_types_eval_multiple_policies_allowed.window.html	Direct `eval` is allowed when every policy allows it.	PASS	FAIL	<owner>	<evidence>
+/content-security-policy/script-src/script-src-trusted_types_eval_multiple_policies_allowed.window.html	Indirect `eval` is allowed when every policy allows it.	FAIL	PASS	<owner>	<evidence>
+intermittent: clean /service-workers/service-worker/navigation-timing-extended.https.html	Service worker controlled navigation timing
+intermittent: clean /html/webappapis/timers/timer-nesting-not-inherited-in-microtask.html	Test that a timer scheduled during a microtask checkpoint does not inherit the timer nesting level of the task that just ran.
+intermittent: clean /html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.sharedworker.html	import() should drain the microtask queue when fetching a new module
+intermittent: clean /performance-timeline/not-restored-reasons/cross-origin-bfcache.window.html	Ensure that cross-origin subtree's reasons are not exposed to notRestoredReasons.
+intermittent: clean /html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.html	import() should drain the microtask queue when fetching a new module
+intermittent: clean service-workers/service-worker/client-url-creation-url.https.html	*
+intermittent: clean /html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.worker.html	import() should drain the microtask queue when fetching a new module
+intermittent: clean /fullscreen/api/element-request-fullscreen-cross-origin.sub.html	Element#requestFullscreen() works properly with a tree of cross-origin iframes
+build compare: FAIL

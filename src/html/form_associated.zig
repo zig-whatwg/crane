@@ -933,8 +933,13 @@ fn queueControlEvent(element: *Instance, pending: PendingSelectTasks, comptime e
         .allocator = allocator,
     };
     // The hold is a flag, not a count: taken for the first waiting task and
-    // ended with the last.
-    if (count.* == 0) engine.keepPlatformObjectAlive(element);
+    // ended with the last. An event whose element could not be kept is not
+    // queued (lane traceerr1), as one with no memory for its task.
+    if (count.* == 0) engine.keepPlatformObjectAliveChecked(element) catch |err| {
+        log.warn("{s} event not queued: {}", .{ event_type, err });
+        allocator.destroy(task);
+        return;
+    };
     count.* += 1;
     loop.queueTask(.{ .callback = &Task.run, .context = task, .drop = &Task.drop, .source = .user_interaction });
 }
@@ -978,7 +983,7 @@ pub const LabelsCache = struct {
         if (@import("forms/root.zig").liveChild(self.list, self.generation)) |list| return list;
         const list = try labelsNodeList(element);
         if (element.ctx.hasEngine()) {
-            engine.traceChild(element, list, .{ .name = "labels" });
+            try engine.traceChildChecked(element, list, .{ .name = "labels" });
             self.traced = true;
         }
         self.list = list;

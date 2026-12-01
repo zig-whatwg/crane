@@ -321,8 +321,9 @@ pub fn selectedWorkloads(arena: Allocator, s: suite_mod.Suite, only: ?[]const u8
 }
 
 /// `records` counted against runs x workloads x consoles: exactly one per
-/// (engine, workload, run).
-pub fn countRecords(arena: Allocator, records: []const journal.Record, workloads: []const []const u8, runs: u32, sides: []const engines.Name) !Count {
+/// (console, workload, run). A record's console is its pin (`runner.pinOf`:
+/// by engine, and by binary among a shared window's tips).
+pub fn countRecords(arena: Allocator, records: []const journal.Record, workloads: []const []const u8, runs: u32, sides: []const engines.Pin) !Count {
     var c: Count = .{ .expected = @intCast(workloads.len * runs * sides.len) };
     const seen = try arena.alloc(u32, workloads.len * runs * sides.len);
     @memset(seen, 0);
@@ -330,9 +331,7 @@ pub fn countRecords(arena: Allocator, records: []const journal.Record, workloads
         const wi = for (workloads, 0..) |w, i| {
             if (std.mem.eql(u8, w, r.workload)) break i;
         } else continue;
-        const si = for (sides, 0..) |s, i| {
-            if (s == r.engine.name) break i;
-        } else {
+        const si = runner.pinOf(sides, r) orelse {
             c.foreign += 1;
             continue;
         };
@@ -344,10 +343,10 @@ pub fn countRecords(arena: Allocator, records: []const journal.Record, workloads
         if (r.status != .ok) c.not_ok += 1;
         seen[(si * runs + r.run) * workloads.len + wi] += 1;
     }
-    for (sides, 0..) |s, si| for (0..runs) |ri| for (workloads, 0..) |w, wi| {
+    for (sides, 0..) |_, si| for (0..runs) |ri| for (workloads, 0..) |w, wi| {
         const n = seen[(si * runs + ri) * workloads.len + wi];
         if (n == 0) {
-            if (c.missing == 0) c.first_missing = try std.fmt.allocPrint(arena, "{s} {s} run {d}", .{ @tagName(s), w, ri });
+            if (c.missing == 0) c.first_missing = try std.fmt.allocPrint(arena, "{s} {s} run {d}", .{ try engines.pinLabel(arena, sides, si), w, ri });
             c.missing += 1;
         } else if (n > 1) c.duplicate += n - 1;
     };
@@ -385,6 +384,12 @@ const Window = struct {
     environ: *const std.process.Environ.Map,
     self_exe: []const u8,
     log: ?Io.File = null,
+    /// A shared window's members' own logs (each member's window.log): every
+    /// line the window says goes to each, a member's own lines to its own.
+    member_logs: []const Io.File = &.{},
+    /// A shared window ([ruling tools3-1]): `perf_bench run` and `check`
+    /// take several tips (`--shared`) in the balanced order.
+    shared: bool = false,
 
     fn nowS(w: *const Window) i64 {
         return @intCast(@divFloor(Io.Clock.real.now(w.io).nanoseconds, std.time.ns_per_s));
@@ -395,11 +400,29 @@ const Window = struct {
         return easternTime(buf, w.nowS(), date);
     }
 
-    /// One line to stdout and the window's log.
+    /// One line to stdout and the window's log (and every member's).
     fn say(w: *Window, comptime fmt: []const u8, args: anytype) void {
         const text = std.fmt.allocPrint(w.arena, fmt ++ "\n", args) catch return;
+        w.writeAll(text);
+    }
+
+    fn writeAll(w: *Window, text: []const u8) void {
         Io.File.stdout().writeStreamingAll(w.io, text) catch {};
         if (w.log) |f| f.writeStreamingAll(w.io, text) catch {};
+        for (w.member_logs) |f| f.writeStreamingAll(w.io, text) catch {};
+    }
+
+    /// One line of member `m`'s own: stdout, the window's log and that
+    /// member's log.
+    fn sayMember(w: *Window, m: usize, comptime fmt: []const u8, args: anytype) void {
+        const text = std.fmt.allocPrint(w.arena, fmt ++ "\n", args) catch return;
+        w.writeMember(m, text);
+    }
+
+    fn writeMember(w: *Window, m: usize, text: []const u8) void {
+        Io.File.stdout().writeStreamingAll(w.io, text) catch {};
+        if (w.log) |f| f.writeStreamingAll(w.io, text) catch {};
+        if (m < w.member_logs.len) w.member_logs[m].writeStreamingAll(w.io, text) catch {};
     }
 
     fn stopFile(w: *const Window) ?[]const u8 {
@@ -430,11 +453,7 @@ const Window = struct {
             .stderr = .{ .file = file },
         });
         const term = try c.wait(w.io);
-        if (echo) {
-            const text = Io.Dir.cwd().readFileAlloc(w.io, log_path, w.arena, .limited(64 << 20)) catch "";
-            Io.File.stdout().writeStreamingAll(w.io, text) catch {};
-            if (w.log) |f| f.writeStreamingAll(w.io, text) catch {};
-        }
+        if (echo) w.writeAll(Io.Dir.cwd().readFileAlloc(w.io, log_path, w.arena, .limited(64 << 20)) catch "");
         return switch (term) {
             .exited => |code| code,
             .signal, .stopped => |s| 128 +| @as(u8, @truncate(@backingInt(s))),
@@ -446,7 +465,7 @@ const Window = struct {
     /// over `workloads` (the pages `only` selects), its records counted
     /// against runs x workloads x consoles before anything reads them; the
     /// records, or how the window ends.
-    fn runPass(w: *Window, kind: PassKind, step: Step, only: ?[]const u8, workloads: []const []const u8, pin_args: []const []const u8, sides: []const engines.Name) !PassOutcome {
+    fn runPass(w: *Window, kind: PassKind, step: Step, only: ?[]const u8, workloads: []const []const u8, pin_args: []const []const u8, sides: []const engines.Pin) !PassOutcome {
         const arena = w.arena;
         const io = w.io;
         const opts = w.opts;
@@ -466,6 +485,9 @@ const Window = struct {
         try args.appendSlice(arena, pin_args);
         // The run's own pin check takes the pair as the window did.
         if (opts.same_commit) try args.append(arena, "--same-commit");
+        // A shared window: several tips, in the balanced order ([ruling
+        // tools3-1]).
+        if (w.shared) try args.appendSlice(arena, &.{ "--shared", "--order=balanced" });
         if (only) |o| try args.append(arena, try std.fmt.allocPrint(arena, "--only={s}", .{o}));
         for (opts.stop_files) |f| try args.append(arena, try std.fmt.allocPrint(arena, "--stop-file={s}", .{f}));
         var env: ?std.process.Environ.Map = null;
@@ -520,6 +542,17 @@ const Window = struct {
         if (!count.complete()) {
             w.say("   {t} is not the whole pass: NO VERDICT is read from it", .{step});
             return .{ .end = .incomplete };
+        }
+        {
+            // The kernel's high-water peak beside the sampler's ([ruling
+            // tools3-2]): read on macOS where libproc's reset is found.
+            var with_memory: u32 = 0;
+            var with_hw: u32 = 0;
+            for (records) |r| if (r.memory) |m| {
+                with_memory += 1;
+                if (m.footprint_peak_hw != null) with_hw += 1;
+            };
+            w.say("   records with the kernel's high-water peak (footprint_peak_hw): {d} of the {d} with memory", .{ with_hw, with_memory });
         }
         if (kind != .default) {
             var collected: u32 = 0;
@@ -651,13 +684,14 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
     var ub: [32]u8 = undefined;
     const installed = try arena.dupe(u8, utcStamp(&ub, w.nowS()));
     var pin_args: std.ArrayList([]const u8) = .empty;
-    var sides: std.ArrayList(engines.Name) = .empty;
+    var sides: std.ArrayList(engines.Pin) = .empty;
     for ([_]struct { engines.Name, ?Console }{ .{ .crane, tip }, .{ .crane_base, base } }) |side| {
         const c = side[1] orelse continue;
         const path = try std.fs.path.join(arena, &.{ pins_dir, try std.fmt.allocPrint(arena, "{t}.pin", .{side[0]}) });
-        try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = try pinText(arena, side[0], c, installed) });
+        const text = try pinText(arena, side[0], c, installed);
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text });
         try pin_args.append(arena, try std.fmt.allocPrint(arena, "--pin={s}", .{path}));
-        try sides.append(arena, side[0]);
+        try sides.append(arena, try engines.parsePin(arena, text));
     }
     {
         var text: Io.Writer.Allocating = .init(arena);
@@ -819,6 +853,779 @@ pub fn onlyOf(arena: Allocator, pages: []const []const u8) Allocator.Error![]con
 }
 
 // ---------------------------------------------------------------------------
+// The shared window ([ruling tools3-1], lane tools3, 2026-11-30): one base
+// console and the tips of several lanes that wait on chat.local with the
+// same base, in ONE run per pass - every launch interleaved, page by page and
+// run by run, in the balanced order (runner.Order.balanced) - and for each
+// lane an out of its own that is exactly a pair window's: its WINDOW, its
+// window.log ending in its own WINDOW END line, its journals (the base's
+// records and its tip's, byte for byte) and `perf_bench cost` over them in
+// cost-tip-vs-base.txt. merge_gate reads a member's out as it reads a pair's.
+//
+//   perf_bench window --group=<file> --group-out=<dir> [--dry-run]
+//   perf_bench window --group-plan=<file>
+//
+// The group file has one line per member, the head first: its owner, its
+// mirror and its own queued command (`<perf_bench> window --tip=...`), TAB-
+// separated. `--group-plan` checks every member against the head and prints
+// `join <owner>` or `no <owner>: <reason>`; the window queue's keeper runs
+// it and groups only the members that join.
+
+/// The most tips a shared window measures ([ruling tools3-1]: about 2.5 h).
+pub const max_members = 4;
+
+/// A window's options from its words (`--key=value` and flags, the words
+/// after `window`): the single window's command line and each member's.
+/// `strict`: an unknown option is a problem (a member's command).
+pub const ParsedOptions = union(enum) { ok: Options, problem: []const u8 };
+
+const option_keys = [_][]const u8{
+    "tip",       "tip-commit",   "base",      "base-commit", "alone",        "out",          "out-exists",
+    "tree-head", "tree-differs", "steps",     "runs",        "memory-runs",  "round",        "suite",
+    "root",      "only",         "stop-file", "load-max",    "quiet-wait-s", "max-timeouts", "check-timeout-s",
+    "any-host",  "same-commit",  "dry-run",
+};
+
+pub fn parseOptions(arena: Allocator, words: []const []const u8, strict: bool) Allocator.Error!ParsedOptions {
+    const bad = struct {
+        fn f(a: Allocator, comptime fmt: []const u8, args: anytype) Allocator.Error!ParsedOptions {
+            return .{ .problem = try std.fmt.allocPrint(a, fmt, args) };
+        }
+    }.f;
+    var keys: std.ArrayList([]const u8) = .empty;
+    var values: std.ArrayList([]const u8) = .empty;
+    for (words) |word| {
+        if (!std.mem.startsWith(u8, word, "--")) {
+            if (strict) return bad(arena, "{s}: not an option of perf_bench window", .{word});
+            continue;
+        }
+        const eq = std.mem.indexOfScalar(u8, word, '=');
+        const key = word[2 .. eq orelse word.len];
+        if (strict) for (option_keys) |k| {
+            if (std.mem.eql(u8, k, key)) break;
+        } else return bad(arena, "--{s}: not an option of perf_bench window", .{key});
+        try keys.append(arena, key);
+        try values.append(arena, if (eq) |e| word[e + 1 ..] else "");
+    }
+    const get = struct {
+        fn f(ks: []const []const u8, vs: []const []const u8, key: []const u8) ?[]const u8 {
+            var i = ks.len;
+            while (i > 0) {
+                i -= 1;
+                if (std.mem.eql(u8, ks[i], key)) return vs[i];
+            }
+            return null;
+        }
+    }.f;
+    const k = keys.items;
+    const v = values.items;
+    var stop_files: std.ArrayList([]const u8) = .empty;
+    for (k, v) |key, value| if (std.mem.eql(u8, key, "stop-file")) try stop_files.append(arena, value);
+    const steps = parseSteps(arena, get(k, v, "steps") orelse "D,M,C") catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return bad(arena, "--steps: {t} (D, M, P and C, comma-separated)", .{err}),
+    };
+    const out_exists = get(k, v, "out-exists") orelse "refuse";
+    const move_aside = if (std.mem.eql(u8, out_exists, "move-aside")) true else if (std.mem.eql(u8, out_exists, "refuse")) false else return bad(arena, "--out-exists={s}: refuse or move-aside", .{out_exists});
+    const alone = get(k, v, "alone") != null;
+    if (alone and get(k, v, "base") != null) return bad(arena, "--alone and --base: one or the other", .{});
+    if (!alone and get(k, v, "base") == null) return bad(arena, "--base=<console dir> --base-commit=<sha> is required (or --alone: the tip by itself, no verdict)", .{});
+    inline for (.{ "tip", "tip-commit", "out" }) |need| {
+        if (get(k, v, need) == null) return bad(arena, "--" ++ need ++ " is required", .{});
+    }
+    const Num = struct {
+        fn of(comptime T: type, ks: []const []const u8, vs: []const []const u8, key: []const u8, default: T) ?T {
+            var i = ks.len;
+            while (i > 0) {
+                i -= 1;
+                if (std.mem.eql(u8, ks[i], key)) return std.fmt.parseInt(T, vs[i], 10) catch null;
+            }
+            return default;
+        }
+    };
+    const runs = Num.of(u32, k, v, "runs", 7) orelse return bad(arena, "--runs is not a number", .{});
+    const memory_runs = Num.of(u32, k, v, "memory-runs", 9) orelse return bad(arena, "--memory-runs is not a number", .{});
+    const round = Num.of(u32, k, v, "round", 10) orelse return bad(arena, "--round is not a number", .{});
+    const quiet_wait_s = Num.of(u32, k, v, "quiet-wait-s", 3600) orelse return bad(arena, "--quiet-wait-s is not a number", .{});
+    const max_timeouts = Num.of(u32, k, v, "max-timeouts", 3) orelse return bad(arena, "--max-timeouts is not a number", .{});
+    const check_timeout_s = Num.of(u32, k, v, "check-timeout-s", runner.check_page.timeout_s) orelse return bad(arena, "--check-timeout-s is not a number", .{});
+    const load_text = get(k, v, "load-max") orelse "3";
+    const load_max = std.fmt.parseFloat(f64, load_text) catch return bad(arena, "--load-max={s} is not a number", .{load_text});
+    return .{ .ok = .{
+        .tip = get(k, v, "tip").?,
+        .tip_commit = get(k, v, "tip-commit").?,
+        .base = get(k, v, "base"),
+        .base_commit = get(k, v, "base-commit"),
+        .out = get(k, v, "out").?,
+        .move_aside = move_aside,
+        .tree_head = get(k, v, "tree-head"),
+        .tree_differs = get(k, v, "tree-differs"),
+        .steps = steps,
+        .runs = runs,
+        .memory_runs = memory_runs,
+        .round = round,
+        .suite_path = get(k, v, "suite") orelse "tests/perf/suite.json",
+        .root = get(k, v, "root") orelse "tests/perf",
+        .only = get(k, v, "only"),
+        .stop_files = stop_files.items,
+        .load_max = load_max,
+        .quiet_wait_s = quiet_wait_s,
+        .max_timeouts = max_timeouts,
+        .check_timeout_s = check_timeout_s,
+        .any_host = get(k, v, "any-host") != null,
+        .same_commit = get(k, v, "same-commit") != null,
+        .dry_run = get(k, v, "dry-run") != null,
+    } };
+}
+
+/// One lane in a shared window: its own window command, parsed.
+pub const Member = struct {
+    owner: []const u8,
+    /// Its mirror (~/crane-work/<owner>): a relative --tree-head or
+    /// --stop-file of its command is its mirror's.
+    mirror: []const u8,
+    opts: Options,
+};
+
+/// A group file's line: a member, or why its line is not one.
+pub const MemberLine = union(enum) { ok: Member, problem: struct { owner: []const u8, why: []const u8 } };
+
+/// The group file (`<owner>\t<mirror>\t<command>` per line, the head first).
+pub fn parseGroupFile(arena: Allocator, text: []const u8) Allocator.Error![]const MemberLine {
+    var out: std.ArrayList(MemberLine) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \r");
+        if (line.len == 0 or line[0] == '#') continue;
+        var fields = std.mem.splitScalar(u8, line, '\t');
+        const owner = std.mem.trim(u8, fields.next() orelse "", " ");
+        const mirror = std.mem.trim(u8, fields.next() orelse "", " ");
+        const command = fields.rest();
+        const problem = struct {
+            fn f(a: Allocator, o: []const u8, comptime fmt: []const u8, args: anytype) Allocator.Error!MemberLine {
+                return .{ .problem = .{ .owner = o, .why = try std.fmt.allocPrint(a, fmt, args) } };
+            }
+        }.f;
+        if (owner.len == 0 or mirror.len == 0 or command.len == 0) {
+            try out.append(arena, try problem(arena, if (owner.len > 0) owner else "?", "the group file's line is not <owner> TAB <mirror> TAB <command>: {s}", .{line}));
+            continue;
+        }
+        var words: std.ArrayList([]const u8) = .empty;
+        var it = std.mem.tokenizeAny(u8, command, " \t");
+        while (it.next()) |word| try words.append(arena, word);
+        if (words.items.len < 2 or !std.mem.eql(u8, words.items[1], "window") or !std.mem.endsWith(u8, words.items[0], "perf_bench")) {
+            try out.append(arena, try problem(arena, owner, "its command is not one `<perf_bench> window ...`: {s}", .{command}));
+            continue;
+        }
+        switch (try parseOptions(arena, words.items[2..], true)) {
+            .ok => |o| try out.append(arena, .{ .ok = .{ .owner = owner, .mirror = mirror, .opts = o } }),
+            .problem => |p| try out.append(arena, try problem(arena, owner, "{s}", .{p})),
+        }
+    }
+    return out.items;
+}
+
+/// A path of a member's command: an absolute one as it is, a relative one in
+/// its mirror.
+pub fn inMirror(arena: Allocator, mirror: []const u8, path: []const u8) Allocator.Error![]const u8 {
+    if (std.fs.path.isAbsolute(path)) return path;
+    return std.fs.path.join(arena, &.{ mirror, path });
+}
+
+/// What keeps `m`'s options from the head's window, or null: one base
+/// commit, and the same passes over the same pages (v1: the same --only).
+pub fn optionsProblem(arena: Allocator, head: Options, m: Options) Allocator.Error!?[]const u8 {
+    const hb = head.base_commit orelse "";
+    const mb = m.base_commit orelse return "it runs --alone: no base to share";
+    if (!sameCommit(hb, mb)) return try std.fmt.allocPrint(arena, "its base is {s}, the head's {s}", .{ mb, hb });
+    if (!std.mem.eql(Step, head.steps, m.steps)) return "its --steps differ from the head's";
+    if (head.runs != m.runs or head.memory_runs != m.memory_runs) return try std.fmt.allocPrint(arena, "its runs ({d} + {d}) differ from the head's ({d} + {d})", .{ m.runs, m.memory_runs, head.runs, head.memory_runs });
+    if (head.round != m.round) return "its --round differs from the head's";
+    if (!std.mem.eql(u8, head.suite_path, m.suite_path) or !std.mem.eql(u8, head.root, m.root)) return "its --suite or --root differs from the head's";
+    if (!std.mem.eql(u8, head.only orelse "", m.only orelse "")) return try std.fmt.allocPrint(arena, "its --only ({s}) differs from the head's ({s}): v1 shares a window only over the same pages", .{ m.only orelse "every page", head.only orelse "every page" });
+    if (head.same_commit != m.same_commit) return "--same-commit on one side only";
+    return null;
+}
+
+/// SHA-256 over what measures: the pages served (`tests/perf/**`) and the
+/// tool (`tools/perf_bench/**.zig`) in `mirror`, each file's path and bytes,
+/// in path order. A shared window serves the head's pages and runs the
+/// head's perf_bench, so a member whose hash differs runs alone.
+pub fn instrumentHash(gpa: Allocator, io: Io, mirror: []const u8) ![64]u8 {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var paths: std.ArrayList([]const u8) = .empty;
+    var root = try Io.Dir.cwd().openDir(io, mirror, .{});
+    defer root.close(io);
+    for ([_]struct { []const u8, ?[]const u8 }{ .{ "tests/perf", null }, .{ "tools/perf_bench", ".zig" } }) |part| {
+        var dir = root.openDir(io, part[0], .{ .iterate = true }) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
+        };
+        defer dir.close(io);
+        var walker = try dir.walk(arena);
+        defer walker.deinit();
+        while (try walker.next(io)) |e| {
+            if (e.kind != .file) continue;
+            if (part[1]) |ext| if (!std.mem.endsWith(u8, e.basename, ext)) continue;
+            try paths.append(arena, try std.fmt.allocPrint(arena, "{s}/{s}", .{ part[0], e.path }));
+        }
+    }
+    std.mem.sort([]const u8, paths.items, {}, struct {
+        fn lt(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lt);
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    for (paths.items) |p| {
+        const bytes = try root.readFileAlloc(io, p, arena, .limited(256 << 20));
+        var len: [8]u8 = undefined;
+        std.mem.writeInt(u64, &len, bytes.len, .little);
+        hasher.update(p);
+        hasher.update(&.{0});
+        hasher.update(&len);
+        hasher.update(bytes);
+    }
+    var digest: [32]u8 = undefined;
+    hasher.final(&digest);
+    return std.fmt.bytesToHex(digest, .lower);
+}
+
+/// A checked member: its tip console, and its tree.head and stop files in
+/// its mirror.
+pub const Joined = struct {
+    member: Member,
+    tip: Console,
+    tree_head: ?[]const u8,
+    stop_files: []const []const u8,
+};
+
+/// What keeps member `m` out of the head's window, or null (then `joined`
+/// holds it checked). `base` is the head's base console; `head_hash` the
+/// head's instrument hash; `earlier`, the members already in.
+pub fn memberProblem(arena: Allocator, io: Io, head: Member, head_hash: [64]u8, base: Console, earlier: []const Joined, m: Member, joined: *Joined) !?[]const u8 {
+    if (try optionsProblem(arena, head.opts, m.opts)) |p| return p;
+    const tip = switch (try checkConsole(arena, io, m.opts.tip, m.opts.tip_commit)) {
+        .ok => |c| c,
+        .problem => |p| return p,
+    };
+    if (try pairProblem(arena, tip, base, m.opts.same_commit)) |p| return p;
+    for (earlier) |e| {
+        if (std.mem.eql(u8, e.tip.dir, tip.dir)) return try std.fmt.allocPrint(arena, "its tip console {s} is {s}'s too", .{ tip.dir, e.member.owner });
+        if (std.mem.eql(u8, e.member.owner, m.owner)) return "its owner is in the group already";
+        if (std.mem.eql(u8, e.member.opts.out, m.opts.out)) return try std.fmt.allocPrint(arena, "its --out {s} is {s}'s too", .{ m.opts.out, e.member.owner });
+    }
+    if (!std.fs.path.isAbsolute(m.opts.out)) return try std.fmt.allocPrint(arena, "--out={s}: name it by its absolute path", .{m.opts.out});
+    if (!m.opts.move_aside) {
+        if (Io.Dir.cwd().access(io, m.opts.out, .{})) |_| {
+            return try std.fmt.allocPrint(arena, "{s} exists: an earlier run's records would be read as this window's", .{m.opts.out});
+        } else |_| {}
+    }
+    var tree_head: ?[]const u8 = null;
+    if (m.opts.tree_head) |rel| {
+        const path = try inMirror(arena, m.mirror, rel);
+        const text = Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(4096)) catch |err| return try std.fmt.allocPrint(arena, "--tree-head={s}: {t}", .{ path, err });
+        if (try treeHeadProblem(arena, text, m.opts.tip_commit, m.opts.tree_differs)) |p| return p;
+        tree_head = path;
+    } else if (m.opts.tree_differs != null) return "--tree-differs needs --tree-head=<file>";
+    const hash = instrumentHash(arena, io, m.mirror) catch |err| return try std.fmt.allocPrint(arena, "its mirror {s}: {t}", .{ m.mirror, err });
+    if (!std.mem.eql(u8, &hash, &head_hash)) return try std.fmt.allocPrint(arena, "its mirror's tests/perf or tools/perf_bench differ from the head's (instrument {s}, the head's {s}): the head's pages and tool would measure it", .{ hash[0..12], head_hash[0..12] });
+    var stops: std.ArrayList([]const u8) = .empty;
+    for (m.opts.stop_files) |f| try stops.append(arena, try inMirror(arena, m.mirror, f));
+    joined.* = .{ .member = m, .tip = tip, .tree_head = tree_head, .stop_files = stops.items };
+    return null;
+}
+
+/// One member's place in a plan.
+pub const Plan = struct { owner: []const u8, problem: ?[]const u8 };
+
+/// The group as the head would run it: the head's base checked, then each
+/// line checked against the head, in order, at most `max_members` joining.
+/// A head that cannot run makes every line `no` (the keeper then runs the
+/// head's own command alone, which says why).
+pub fn planGroup(arena: Allocator, io: Io, lines: []const MemberLine, joined_out: *std.ArrayList(Joined)) ![]const Plan {
+    var out: std.ArrayList(Plan) = .empty;
+    if (lines.len == 0) return out.items;
+    const head = switch (lines[0]) {
+        .ok => |m| m,
+        .problem => |p| {
+            for (lines) |l| try out.append(arena, .{ .owner = ownerOf(l), .problem = try std.fmt.allocPrint(arena, "the head's line: {s}", .{p.why}) });
+            return out.items;
+        },
+    };
+    const head_problem: ?[]const u8 = blk: {
+        const base_dir = head.opts.base orelse break :blk "the head runs --alone: no base";
+        const base = switch (try checkConsole(arena, io, base_dir, head.opts.base_commit orelse "")) {
+            .ok => |c| c,
+            .problem => |p| break :blk p,
+        };
+        const hash = instrumentHash(arena, io, head.mirror) catch |err| break :blk try std.fmt.allocPrint(arena, "the head's mirror {s}: {t}", .{ head.mirror, err });
+        for (lines) |l| {
+            const m = switch (l) {
+                .ok => |m| m,
+                .problem => |p| {
+                    try out.append(arena, .{ .owner = p.owner, .problem = p.why });
+                    continue;
+                },
+            };
+            if (joined_out.items.len >= max_members) {
+                try out.append(arena, .{ .owner = m.owner, .problem = try std.fmt.allocPrint(arena, "the group is full ({d} tips)", .{max_members}) });
+                continue;
+            }
+            var j: Joined = undefined;
+            if (try memberProblem(arena, io, head, hash, base, joined_out.items, m, &j)) |p| {
+                // The head must run: a group without it is no group.
+                if (joined_out.items.len == 0) break :blk try std.fmt.allocPrint(arena, "the head: {s}", .{p});
+                try out.append(arena, .{ .owner = m.owner, .problem = p });
+                continue;
+            }
+            try joined_out.append(arena, j);
+            try out.append(arena, .{ .owner = m.owner, .problem = null });
+        }
+        break :blk null;
+    };
+    if (head_problem) |hp| {
+        out.clearRetainingCapacity();
+        joined_out.clearRetainingCapacity();
+        for (lines) |l| try out.append(arena, .{ .owner = ownerOf(l), .problem = hp });
+    }
+    return out.items;
+}
+
+fn ownerOf(l: MemberLine) []const u8 {
+    return switch (l) {
+        .ok => |m| m.owner,
+        .problem => |p| p.owner,
+    };
+}
+
+/// `--group-plan`'s lines: `join <owner>` or `no <owner>: <reason>`.
+pub fn writePlan(w: *Io.Writer, p: []const Plan) Io.Writer.Error!void {
+    for (p) |e| if (e.problem) |why| try w.print("no {s}: {s}\n", .{ e.owner, why }) else try w.print("join {s}\n", .{e.owner});
+}
+
+/// The lines of a shared pass's journal that are the base's and member
+/// `tip`'s (each kept byte for byte): the journal a pair window of that tip
+/// would have written.
+pub fn projectJournal(arena: Allocator, text: []const u8, pins: []const engines.Pin, keep: []const usize) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len == 0) continue;
+        const r = try journal.parseLine(arena, line);
+        const at = runner.pinOf(pins, r) orelse continue;
+        if (std.mem.indexOfScalar(usize, keep, at) == null) continue;
+        try out.appendSlice(arena, raw);
+        try out.append(arena, '\n');
+    }
+    return out.items;
+}
+
+/// The records of `records` whose pin is in `keep`.
+pub fn recordsOf(arena: Allocator, records: []const journal.Record, pins: []const engines.Pin, keep: []const usize) Allocator.Error![]const journal.Record {
+    var out: std.ArrayList(journal.Record) = .empty;
+    for (records) |r| {
+        const at = runner.pinOf(pins, r) orelse continue;
+        if (std.mem.indexOfScalar(usize, keep, at) != null) try out.append(arena, r);
+    }
+    return out.items;
+}
+
+/// A member's WINDOW: a pair window's lines - the ones merge_gate reads,
+/// `tip=<dir> <commit>`, `base=<dir> <commit>` and `only=`, among them - and
+/// what group it ran in.
+pub fn memberWindowText(arena: Allocator, j: Joined, base: Console, steps_text: []const u8, group_out: []const u8, members: usize, index: usize, host: []const u8) Allocator.Error![]const u8 {
+    const o = j.member.opts;
+    return std.fmt.allocPrint(arena, "tip={s} {s}\nbase={s} {s}\nsteps={s}\nruns={d}\nmemory_runs={d}\nround={d}\nsuite={s}\nonly={s}\ntree_head={s}\ntree_differs={s}\nhost={s}\nshared={s}\nmembers={d}\nmember={d} {s}\n", .{
+        j.tip.dir, j.tip.commit, base.dir, base.commit, steps_text, o.runs, o.memory_runs, o.round, o.suite_path, o.only orelse "", j.tree_head orelse "", o.tree_differs orelse "", host, group_out, members, index + 1, j.member.owner,
+    });
+}
+
+/// The rows a cost report puts over the bar and leaves uncleared, as
+/// "<workload> <measure>": the time and instructions rows, and each memory
+/// row whose VERDICT says OVER (merge_gate's reading, in brief).
+pub fn overRows(arena: Allocator, text: []const u8) Allocator.Error![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    const Sec = enum { none, time, memory };
+    var sec: Sec = .none;
+    var pending: ?[]const u8 = null;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const l = std.mem.trimEnd(u8, raw, "\r");
+        if (std.mem.startsWith(u8, l, "TIME AND INSTRUCTIONS OVER THE BAR")) {
+            sec = .time;
+            continue;
+        }
+        if (std.mem.startsWith(u8, l, "MEMORY ABOVE THE BAR ON STEADY OR PEAK")) {
+            sec = .memory;
+            continue;
+        }
+        if (l.len > 0 and l[0] != ' ') {
+            sec = .none;
+            continue;
+        }
+        const top = std.mem.startsWith(u8, l, "  ") and !std.mem.startsWith(u8, l, "   ");
+        switch (sec) {
+            .none => {},
+            .time => if (top) {
+                var it = std.mem.tokenizeAny(u8, l, " :");
+                const workload = it.next() orelse continue;
+                const measure = it.next() orelse continue;
+                if (std.mem.eql(u8, measure, "time") or std.mem.eql(u8, measure, "instructions")) try out.append(arena, try std.fmt.allocPrint(arena, "{s} {s}", .{ workload, measure }));
+            },
+            .memory => if (top) {
+                // "  <workload>  memory pass, <steady|peak>: ..."
+                var it = std.mem.tokenizeAny(u8, l, " ,:");
+                const workload = it.next() orelse continue;
+                _ = it.next();
+                _ = it.next();
+                const measure = it.next() orelse continue;
+                pending = try std.fmt.allocPrint(arena, "{s} {s}", .{ workload, measure });
+            } else if (std.mem.indexOf(u8, l, "VERDICT: OVER THE BAR") != null) {
+                if (pending) |p| try out.append(arena, p);
+                pending = null;
+            } else if (std.mem.indexOf(u8, l, "VERDICT: ") != null) {
+                pending = null;
+            },
+        }
+    }
+    return out.items;
+}
+
+/// The group's exit: a member's input check, STOP, incomplete pass or
+/// noisy host first, then over the bar, then within.
+pub fn groupExit(exits: []const Exit) Exit {
+    var worst: Exit = .within;
+    for (exits) |e| switch (e) {
+        .within => {},
+        .over => if (worst == .within) {
+            worst = .over;
+        },
+        else => if (worst == .within or worst == .over) {
+            worst = e;
+        },
+    };
+    return worst;
+}
+
+/// The whole shared window; the group's exit status (each member's own is
+/// in its out's EXIT and its window.log's last line).
+pub fn runGroup(gpa: Allocator, arena: Allocator, io: Io, lines: []const MemberLine, group_out: []const u8, dry_run: bool, s: suite_mod.Suite, environ: *const std.process.Environ.Map) !Exit {
+    const self_exe = try std.process.executablePathAlloc(io, arena);
+    if (lines.len == 0 or lines[0] != .ok) {
+        std.debug.print("perf_bench window --group: the group file's first line is the head's, and it is not a member line\n", .{});
+        return .input;
+    }
+    const head = lines[0].ok;
+    var opts = head.opts;
+    opts.out = group_out;
+    opts.dry_run = dry_run;
+    opts.move_aside = false;
+    var w: Window = .{ .gpa = gpa, .arena = arena, .io = io, .opts = opts, .environ = environ, .self_exe = self_exe, .shared = true };
+    var steps_text: std.ArrayList(u8) = .empty;
+    for (opts.steps, 0..) |st, i| {
+        if (i > 0) try steps_text.append(arena, ' ');
+        try steps_text.appendSlice(arena, @tagName(st));
+    }
+    w.say("== perf_bench window --group {s}: {d} member line(s), base {s} ({s}), steps {s}, runs {d} + {d} collected, load {s}{s}", .{ w.when(true), lines.len, opts.base orelse "?", opts.base_commit orelse "?", steps_text.items, opts.runs, opts.memory_runs, w.loadText(), if (dry_run) " (DRY RUN: checks only)" else "" });
+    const input = struct {
+        fn f(win: *Window, comptime fmt: []const u8, args: anytype) Exit {
+            win.say("INPUT CHECK FAILED: " ++ fmt, args);
+            return .input;
+        }
+    }.f;
+    // The host, as a pair window checks it.
+    const host = (try std.process.run(arena, io, .{ .argv = &.{ "hostname", "-s" } })).stdout;
+    const host_name = std.mem.trim(u8, host, " \t\r\n");
+    if (!std.mem.eql(u8, host_name, opts.timing_host)) {
+        if (!opts.any_host) return input(&w, "a cost pair is timed on {s}.local only; this is {s} (--any-host: a mechanism run, never a published figure)", .{ opts.timing_host, host_name });
+        w.say("check: host {s}, not {s}: --any-host - A MECHANISM RUN, never a published figure", .{ host_name, opts.timing_host });
+    }
+    if (!std.fs.path.isAbsolute(group_out)) return input(&w, "--group-out={s}: name it by its absolute path", .{group_out});
+    // Every member, checked as the plan checked it: a member the keeper
+    // grouped that no longer joins fails the whole window, which every
+    // member's queue-wait then reads.
+    var joined: std.ArrayList(Joined) = .empty;
+    const planned = try planGroup(arena, io, lines, &joined);
+    for (planned) |p| if (p.problem) |why| return input(&w, "member {s}: {s}", .{ p.owner, why });
+    const members = joined.items;
+    const base = switch (try checkConsole(arena, io, opts.base.?, opts.base_commit.?)) {
+        .ok => |c| c,
+        .problem => |p| return input(&w, "{s}", .{p}),
+    };
+    w.say("check: base {s} OK: {s}", .{ base.dir, base.build_info[0..@min(base.build_info.len, 200)] });
+    var stops: std.ArrayList([]const u8) = .empty;
+    for (members, 0..) |j, i| {
+        w.say("check: member {d} {s}: tip {s} OK ({s}){s}{s}", .{ i + 1, j.member.owner, j.tip.dir, j.tip.commit, if (j.tree_head != null) ", tree.head is its tip" else "", if (j.member.opts.tree_differs) |r| try std.fmt.allocPrint(arena, " (tree differs: {s})", .{r}) else "" });
+        for (j.stop_files) |f| try stops.append(arena, f);
+    }
+    w.opts.stop_files = stops.items;
+    if (w.stopFile()) |f| {
+        w.say("STOP ({s}) present: not started", .{f});
+        return .stopped;
+    }
+    const workloads = try selectedWorkloads(arena, s, opts.only);
+    if (workloads.len == 0) return input(&w, "--only={s} selects no page of {s}", .{ opts.only orelse "", opts.suite_path });
+    w.say("check: suite {s}: {d} workloads selected{s}{s}; {d} tips against one base, in the balanced order", .{ opts.suite_path, workloads.len, if (opts.only != null) " by --only=" else "", opts.only orelse "", members.len });
+
+    // The outs: the group's, and each member's, all fresh.
+    if (Io.Dir.cwd().access(io, group_out, .{})) |_| return input(&w, "{s} exists: an earlier run's records would be read as this window's", .{group_out}) else |_| {}
+    var sb: [32]u8 = undefined;
+    for (members) |j| if (Io.Dir.cwd().access(io, j.member.opts.out, .{})) |_| {
+        const aside = try std.fmt.allocPrint(arena, "{s}.moved-{s}", .{ j.member.opts.out, utcStamp(&sb, w.nowS()) });
+        try Io.Dir.cwd().rename(j.member.opts.out, Io.Dir.cwd(), aside, io);
+        w.say("check: {s} existed (--out-exists=move-aside): moved aside to {s}", .{ j.member.opts.out, aside });
+    } else |_| {};
+    try Io.Dir.cwd().createDirPath(io, group_out);
+    for (members) |j| try Io.Dir.cwd().createDirPath(io, j.member.opts.out);
+    var keep_out = !dry_run;
+    defer if (!keep_out) {
+        Io.Dir.cwd().deleteTree(io, group_out) catch {};
+        for (members) |j| Io.Dir.cwd().deleteTree(io, j.member.opts.out) catch {};
+    };
+    w.log = try Io.Dir.cwd().createFile(io, try std.fs.path.join(arena, &.{ group_out, "window.log" }), .{ .exclusive = true });
+    defer if (w.log) |f| f.close(io);
+    const member_logs = try arena.alloc(Io.File, members.len);
+    for (members, 0..) |j, i| member_logs[i] = try Io.Dir.cwd().createFile(io, try std.fs.path.join(arena, &.{ j.member.opts.out, "window.log" }), .{ .exclusive = true });
+    defer for (member_logs) |f| f.close(io);
+    w.member_logs = member_logs;
+
+    // The pins: the base first, then the tips in the group's order.
+    var ub: [32]u8 = undefined;
+    const installed = try arena.dupe(u8, utcStamp(&ub, w.nowS()));
+    const pins_dir = try std.fs.path.join(arena, &.{ group_out, "pins" });
+    try Io.Dir.cwd().createDirPath(io, pins_dir);
+    var pin_args: std.ArrayList([]const u8) = .empty;
+    var pins: std.ArrayList(engines.Pin) = .empty;
+    const base_text = try pinText(arena, .crane_base, base, installed);
+    {
+        const path = try std.fs.path.join(arena, &.{ pins_dir, "crane_base.pin" });
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = base_text });
+        try pin_args.append(arena, try std.fmt.allocPrint(arena, "--pin={s}", .{path}));
+        try pins.append(arena, try engines.parsePin(arena, base_text));
+    }
+    for (members, 0..) |j, i| {
+        const text = try pinText(arena, .crane, j.tip, installed);
+        const path = try std.fs.path.join(arena, &.{ pins_dir, try std.fmt.allocPrint(arena, "crane-{d}.pin", .{i + 1}) });
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text });
+        try pin_args.append(arena, try std.fmt.allocPrint(arena, "--pin={s}", .{path}));
+        try pins.append(arena, try engines.parsePin(arena, text));
+        // The member's own pins, as a pair window writes them.
+        const own = try std.fs.path.join(arena, &.{ j.member.opts.out, "pins" });
+        try Io.Dir.cwd().createDirPath(io, own);
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ own, "crane.pin" }), .data = text });
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ own, "crane_base.pin" }), .data = base_text });
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ j.member.opts.out, "WINDOW" }), .data = try memberWindowText(arena, j, base, steps_text.items, group_out, members.len, i, host_name) });
+    }
+    {
+        var text: Io.Writer.Allocating = .init(arena);
+        try text.writer.print("base={s} {s}\nsteps={s}\nruns={d}\nmemory_runs={d}\nround={d}\nsuite={s}\nonly={s}\nhost={s}\nmembers={d}\n", .{ base.dir, base.commit, steps_text.items, opts.runs, opts.memory_runs, opts.round, opts.suite_path, opts.only orelse "", host_name, members.len });
+        for (members, 0..) |j, i| try text.writer.print("member={d} {s} tip={s} {s} out={s}\n", .{ i + 1, j.member.owner, j.tip.dir, j.tip.commit, j.member.opts.out });
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ group_out, "WINDOW" }), .data = text.written() });
+    }
+
+    // perf_bench check over every console.
+    {
+        var args: std.ArrayList([]const u8) = .empty;
+        try args.appendSlice(arena, &.{ "check", try std.fmt.allocPrint(arena, "--suite={s}", .{opts.suite_path}), try std.fmt.allocPrint(arena, "--root={s}", .{opts.root}), try std.fmt.allocPrint(arena, "--check-timeout-s={d}", .{opts.check_timeout_s}), "--shared" });
+        try args.appendSlice(arena, pin_args.items);
+        if (opts.same_commit) try args.append(arena, "--same-commit");
+        for (w.opts.stop_files) |f| try args.append(arena, try std.fmt.allocPrint(arena, "--stop-file={s}", .{f}));
+        const rc = try w.child(args.items, try std.fs.path.join(arena, &.{ group_out, "check.log" }), null, true);
+        if (rc == 3) {
+            w.say("STOP during perf_bench check: not started", .{});
+            return .stopped;
+        }
+        if (rc != 0) return input(&w, "perf_bench check exited {d} (its output above)", .{rc});
+    }
+    if (dry_run) {
+        w.say("== checks passed {s} (DRY RUN: nothing measured; {s} and the {d} member outs removed)", .{ w.when(false), group_out, members.len });
+        return .within;
+    }
+    keep_out = true;
+
+    w.say("WINDOW START {s}: shared window, base {s} ({s}), {d} tips; out {s}", .{ w.when(true), base.dir, base.commit, members.len, group_out });
+    for (members, 0..) |j, i| w.sayMember(i, "WINDOW START {s}: tip {s} ({s}), base {s} ({s}); out {s} - member {d} of {d} of the shared window {s}{s}{s}", .{ w.when(true), j.tip.dir, j.tip.commit, base.dir, base.commit, j.member.opts.out, i + 1, members.len, group_out, if (j.member.opts.tree_differs != null) "; tree differs: " else "", j.member.opts.tree_differs orelse "" });
+
+    const exits = try arena.alloc(Exit, members.len);
+    @memset(exits, .within);
+    const Ended = struct {
+        fn all(win: *Window, js: []const Joined, ex: []Exit, out: []const u8, code: Exit) Exit {
+            for (ex) |*e| e.* = code;
+            return finishGroup(win, js, ex, out);
+        }
+    };
+    const forced_pressure = for (opts.steps) |st| {
+        if (st == .P) break true;
+    } else false;
+    var have_default = false;
+    var have_memory = false;
+    const have_pressure = try arena.alloc(bool, members.len);
+    @memset(have_pressure, false);
+    var memory_records: []const journal.Record = &.{};
+    for (opts.steps) |step| {
+        if (w.stopFile()) |f| {
+            w.say("STOP ({s}) before {t}", .{ f, step });
+            return Ended.all(&w, members, exits, group_out, .stopped);
+        }
+        switch (step) {
+            .D, .M, .P => {
+                const kind: PassKind = switch (step) {
+                    .D => .default,
+                    .M => .memory,
+                    .P => .pressure,
+                    .C => unreachable,
+                };
+                const every = try arena.alloc(usize, members.len);
+                for (every, 0..) |*e, i| e.* = i;
+                switch (try w.runPass(kind, step, opts.only, workloads, pin_args.items, pins.items)) {
+                    .end => |code| return Ended.all(&w, members, exits, group_out, code),
+                    .ok => |records| {
+                        try projectPass(&w, kind, members, pins.items, every);
+                        switch (kind) {
+                            .default => have_default = true,
+                            .memory => {
+                                have_memory = true;
+                                memory_records = records;
+                            },
+                            .pressure => @memset(have_pressure, true),
+                        }
+                    },
+                }
+            },
+            .C => {
+                // The pressure pass on demand, once for the group: the pages
+                // each member's own memory figures need, together, run by the
+                // base and the members that need any ([ruling mempress1-3]).
+                if (have_memory and !forced_pressure) {
+                    var union_pages: std.ArrayList([]const u8) = .empty;
+                    var needing: std.ArrayList(usize) = .empty;
+                    for (members, 0..) |j, i| {
+                        const own = try recordsOf(arena, memory_records, pins.items, &.{ 0, i + 1 });
+                        const p = try onDemandPressure(arena, own, cost.default_bar);
+                        if (p.pages.len == 0) continue;
+                        try needing.append(arena, i);
+                        w.sayMember(i, "== P on demand for {s}: {d} page(s), {s} - its memory pass's figures over the bar that rule (a) does not clear:", .{ j.member.owner, p.pages.len, try onlyOf(arena, p.pages) });
+                        for (p.triggers) |t| w.sayMember(i, "   {s} {t} {d:.3} ({s})", .{ t.workload, t.measure, t.ratio, t.page });
+                        for (p.pages) |page| {
+                            for (union_pages.items) |u| {
+                                if (std.mem.eql(u8, u, page)) break;
+                            } else try union_pages.append(arena, page);
+                        }
+                    }
+                    if (needing.items.len == 0) {
+                        w.say("== P: not needed - no member's memory figure is over the bar and left uncleared by rule (a)", .{});
+                    } else {
+                        const only = try onlyOf(arena, union_pages.items);
+                        // The base and the members that need it: their pins,
+                        // in the group's order.
+                        var p_args: std.ArrayList([]const u8) = .empty;
+                        var p_pins: std.ArrayList(engines.Pin) = .empty;
+                        try p_args.append(arena, pin_args.items[0]);
+                        try p_pins.append(arena, pins.items[0]);
+                        for (needing.items) |i| {
+                            try p_args.append(arena, pin_args.items[i + 1]);
+                            try p_pins.append(arena, pins.items[i + 1]);
+                        }
+                        w.say("== P on demand {s}: {s}, the base and {d} member(s)", .{ w.when(false), only, needing.items.len });
+                        const p_workloads = try selectedWorkloads(arena, s, only);
+                        switch (try w.runPass(.pressure, .P, only, p_workloads, p_args.items, p_pins.items)) {
+                            .end => |code| return Ended.all(&w, members, exits, group_out, code),
+                            .ok => {
+                                try projectPass(&w, .pressure, members, pins.items, needing.items);
+                                for (needing.items) |i| have_pressure[i] = true;
+                            },
+                        }
+                    }
+                }
+                // Each member's verdict: perf_bench cost over its own journals.
+                var overs: std.ArrayList([]const []const u8) = .empty;
+                for (members, 0..) |j, i| {
+                    const out = j.member.opts.out;
+                    const args = (try costArgs(arena, out, have_default, have_memory, have_pressure[i])) orelse {
+                        w.sayMember(i, "== C: no complete pass in this window: no verdict", .{});
+                        exits[i] = .incomplete;
+                        try overs.append(arena, &.{});
+                        continue;
+                    };
+                    w.sayMember(i, "==== THE VERDICT {s} for {s}: perf_bench cost, its tip (crane) against the base (crane_base){s}{s}", .{
+                        w.when(false),
+                        j.member.owner,
+                        if (!have_default) " - NO DEFAULT PASS: memory only, time and instructions not judged" else if (have_memory) "" else " - NO MEMORY PASS: memory not judged",
+                        if (have_pressure[i]) "; rule (b) reads the pressure pass" else "",
+                    });
+                    const cost_path = try std.fs.path.join(arena, &.{ out, "cost-tip-vs-base.txt" });
+                    const rc = try w.child(args, cost_path, null, false);
+                    const text = Io.Dir.cwd().readFileAlloc(io, cost_path, arena, .limited(64 << 20)) catch "";
+                    w.writeMember(i, text);
+                    w.sayMember(i, "==== cost exit status {d} (1 = a row is over the bar and not cleared; the VERDICT line above is {s}'s)", .{ rc, j.member.owner });
+                    exits[i] = switch (rc) {
+                        0 => .within,
+                        1 => .over,
+                        else => .incomplete,
+                    };
+                    try overs.append(arena, try overRows(arena, text));
+                }
+                // A row over the bar for several members: the base's launches
+                // are theirs in common (information; each verdict is the pair
+                // rule).
+                for (overs.items, 0..) |rows, i| for (rows) |row| {
+                    var seen_before = false;
+                    for (overs.items[0..i]) |earlier| for (earlier) |e| {
+                        if (std.mem.eql(u8, e, row)) seen_before = true;
+                    };
+                    if (seen_before) continue;
+                    var who: std.ArrayList(u8) = .empty;
+                    var n: usize = 0;
+                    for (overs.items, 0..) |other, k| for (other) |o| if (std.mem.eql(u8, o, row)) {
+                        if (n > 0) try who.appendSlice(arena, ", ");
+                        try who.appendSlice(arena, members[k].member.owner);
+                        n += 1;
+                    };
+                    if (n >= 2) w.say("== NOTE: {s} is over the bar for {d} of {d} members ({s}): the base's launches are common to all of them - read the base's figures before the tips'", .{ row, n, members.len, who.items });
+                };
+            },
+        }
+    }
+    return finishGroup(&w, members, exits, group_out);
+}
+
+/// Each member's projection of a whole pass: `<out>/<pass>/journal.jsonl`,
+/// the base's records and its tip's, byte for byte (`members_in` the
+/// members whose tips ran it).
+fn projectPass(w: *Window, kind: PassKind, members: []const Joined, pins: []const engines.Pin, members_in: []const usize) !void {
+    const arena = w.arena;
+    const io = w.io;
+    const pass_dir = try std.fs.path.join(arena, &.{ w.opts.out, @tagName(kind) });
+    const text = try Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(arena, &.{ pass_dir, "journal.jsonl" }), arena, .limited(1 << 30));
+    for (members_in) |i| {
+        const dir = try std.fs.path.join(arena, &.{ members[i].member.opts.out, @tagName(kind) });
+        try Io.Dir.cwd().createDirPath(io, dir);
+        const own = try projectJournal(arena, text, pins, &.{ 0, i + 1 });
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ dir, "journal.jsonl" }), .data = own });
+    }
+}
+
+/// Every member's end - its WINDOW END line last in its window.log, and its
+/// EXIT - then the group's.
+fn finishGroup(w: *Window, members: []const Joined, exits: []const Exit, group_out: []const u8) Exit {
+    for (members, 0..) |j, i| {
+        w.sayMember(i, "WINDOW END {s} -> {s}: exit {d} ({t})", .{ w.when(true), j.member.opts.out, @backingInt(exits[i]), exits[i] });
+        const path = std.fs.path.join(w.arena, &.{ j.member.opts.out, "EXIT" }) catch continue;
+        const text = std.fmt.allocPrint(w.arena, "{d}\n", .{@backingInt(exits[i])}) catch continue;
+        Io.Dir.cwd().writeFile(w.io, .{ .sub_path = path, .data = text }) catch {};
+    }
+    const code = groupExit(exits);
+    // The group's last line, in the group's log alone.
+    const line = std.fmt.allocPrint(w.arena, "WINDOW END {s} -> {s}: exit {d} ({t}) - the shared window of {d} member(s)\n", .{ w.when(true), group_out, @backingInt(code), code, members.len }) catch return code;
+    Io.File.stdout().writeStreamingAll(w.io, line) catch {};
+    if (w.log) |f| f.writeStreamingAll(w.io, line) catch {};
+    return code;
+}
+
+// ---------------------------------------------------------------------------
 
 const testing = std.testing;
 
@@ -942,6 +1749,10 @@ test "steps" {
     try testing.expectEqualSlices(Step, &.{ .M, .P, .C }, try parseSteps(a, "M,P,C"));
 }
 
+fn testPin(name: engines.Name, binary: []const u8) engines.Pin {
+    return .{ .name = name, .version = "v", .build = "release", .binary = binary, .sha256 = "abababababababababababababababababababababababababababababababab" };
+}
+
 fn countRecord(name: engines.Name, workload: []const u8, run_index: u32, status: journal.Status) journal.Record {
     return .{
         .format = journal.format_name,
@@ -962,9 +1773,10 @@ test "a pass's records against runs x workloads x consoles: hard1's re-queued wi
     defer arena.deinit();
     const a = arena.allocator();
     const workloads = [_][]const u8{ "observers.mutation-construct", "observers.resize-construct" };
-    const sides = [_]engines.Name{ .crane, .crane_base };
+    const names = [_]engines.Name{ .crane, .crane_base };
+    const sides = [_]engines.Pin{ testPin(.crane, "/b/repl"), testPin(.crane_base, "/b/repl") };
     var records: std.ArrayList(journal.Record) = .empty;
-    for (0..3) |r| for (sides) |s| {
+    for (0..3) |r| for (names) |s| {
         for (workloads) |wl| try records.append(a, countRecord(s, wl, @intCast(r), .ok));
         // The page's own row is not counted (a timed-out launch has none).
         try records.append(a, countRecord(s, "page.observers", @intCast(r), .ok));
@@ -1098,4 +1910,322 @@ test "the on-demand pressure pass: a memory figure over the bar that (a) does no
     try testing.expectEqualStrings("--pressure=/o/pressure", memory_pressure[2]);
     // Several pages: comma-separated, as runner.pageSelected reads --only.
     try testing.expectEqualStrings("workloads/blob.html,workloads/events.html", try onlyOf(a, &.{ "workloads/blob.html", "workloads/events.html" }));
+}
+
+// ---------------------------------------------------------------------------
+// The shared window's tests ([ruling tools3-1]).
+
+test "a member's command: a window's options, every one known; a pair window's command line reads as it always did" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const words = [_][]const u8{ "--tip=/w/icon2-m-bins/tip-aa3c9ffd5", "--tip-commit=aa3c9ffd5", "--base=/w/icon2-m-bins/main-0d3ce3b39", "--base-commit=0d3ce3b39", "--out=/w/icon2-m-bins/costpair-aa3c9ffd5", "--tree-head=.icon2/tree.head", "--stop-file=/w/icon2-m-bins/STOP-chat.local", "--stop-file=/w/STOP" };
+    const o = (try parseOptions(a, &words, true)).ok;
+    try testing.expectEqualStrings("/w/icon2-m-bins/tip-aa3c9ffd5", o.tip);
+    try testing.expectEqualStrings("0d3ce3b39", o.base_commit.?);
+    try testing.expectEqualStrings(".icon2/tree.head", o.tree_head.?);
+    try testing.expectEqual(@as(usize, 2), o.stop_files.len);
+    try testing.expectEqualSlices(Step, &.{ .D, .M, .C }, o.steps);
+    try testing.expectEqual(@as(u32, 7), o.runs);
+    try testing.expectEqual(@as(u32, 9), o.memory_runs);
+    try testing.expectEqual(@as(?[]const u8, null), o.only);
+    // A member's unknown option is refused; the single window's command
+    // line ignores one, as it always did.
+    const typo = words ++ [_][]const u8{"--memory-run=15"};
+    try testing.expect(std.mem.indexOf(u8, (try parseOptions(a, &typo, true)).problem, "--memory-run") != null);
+    try testing.expect((try parseOptions(a, &typo, false)) == .ok);
+    try testing.expect(std.mem.indexOf(u8, (try parseOptions(a, words[1..], true)).problem, "--tip is required") != null);
+    try testing.expect(std.mem.indexOf(u8, (try parseOptions(a, &(words ++ [_][]const u8{"--runs=x"}), true)).problem, "--runs") != null);
+    try testing.expect(std.mem.indexOf(u8, (try parseOptions(a, &(words ++ [_][]const u8{"--alone"}), true)).problem, "--alone and --base") != null);
+    try testing.expect(std.mem.indexOf(u8, (try parseOptions(a, &(words ++ [_][]const u8{"--steps=D,X"}), true)).problem, "--steps") != null);
+}
+
+test "a member joins only with the head's base commit and the head's passes over the head's pages (v1: one --only)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head: Options = .{ .tip = "/h/tip", .tip_commit = "aa3c9ffd5", .base = "/h/main", .base_commit = "0d3ce3b39cf", .out = "/h/out" };
+    var m: Options = .{ .tip = "/m/tip", .tip_commit = "b14b57373", .base = "/m/main", .base_commit = "0d3ce3b39", .out = "/m/out" };
+    // One base commit, in any abbreviation; its own base dir is not used.
+    try testing.expectEqual(@as(?[]const u8, null), try optionsProblem(a, head, m));
+    var other = m;
+    other.base_commit = "3cc4f12cf";
+    try testing.expect(std.mem.indexOf(u8, (try optionsProblem(a, head, other)).?, "its base is 3cc4f12cf") != null);
+    other = m;
+    other.base = null;
+    other.base_commit = null;
+    try testing.expect(std.mem.indexOf(u8, (try optionsProblem(a, head, other)).?, "--alone") != null);
+    other = m;
+    other.only = "dom,events,observers";
+    try testing.expect(std.mem.indexOf(u8, (try optionsProblem(a, head, other)).?, "--only (dom,events,observers)") != null);
+    other = m;
+    other.steps = &.{ .M, .C };
+    try testing.expect((try optionsProblem(a, head, other)) != null);
+    other = m;
+    other.memory_runs = 15;
+    try testing.expect(std.mem.indexOf(u8, (try optionsProblem(a, head, other)).?, "runs (7 + 15)") != null);
+    other = m;
+    other.same_commit = true;
+    try testing.expect((try optionsProblem(a, head, other)) != null);
+    m.round = 11;
+    try testing.expect((try optionsProblem(a, head, m)) != null);
+}
+
+test "the group file: one member per line, owner TAB mirror TAB its own command; a line that is not one is that owner's problem" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = "icon2-m\t/w/icon2-m\t/w/icon2-m-bins/tip-aa3c9ffd5/perf_bench window --tip=/t1 --tip-commit=aa3c9ffd5 --base=/b --base-commit=0d3ce3b39 --out=/o1\n" ++
+        "# a comment\n" ++
+        "netthread1-c\t/w/netthread1-c\t/w/nt-bins/tip/perf_bench window --tip=/t2 --tip-commit=b14b57373 --base=/b2 --base-commit=0d3ce3b39 --out=/o2 --tree-head=.nt/tree.head\n" ++
+        "flakes4-c3\t/w/flakes4-c3\tbash costwin.sh\n" ++
+        "broken\n";
+    const lines = try parseGroupFile(a, text);
+    try testing.expectEqual(@as(usize, 4), lines.len);
+    try testing.expectEqualStrings("icon2-m", lines[0].ok.owner);
+    try testing.expectEqualStrings("/t1", lines[0].ok.opts.tip);
+    try testing.expectEqualStrings("/w/netthread1-c", lines[1].ok.mirror);
+    try testing.expectEqualStrings("/w/netthread1-c/.nt/tree.head", try inMirror(a, lines[1].ok.mirror, lines[1].ok.opts.tree_head.?));
+    try testing.expectEqualStrings("/abs/STOP", try inMirror(a, lines[1].ok.mirror, "/abs/STOP"));
+    try testing.expectEqualStrings("flakes4-c3", lines[2].problem.owner);
+    try testing.expect(std.mem.indexOf(u8, lines[2].problem.why, "not one `<perf_bench> window") != null);
+    try testing.expectEqualStrings("broken", lines[3].problem.owner);
+}
+
+test "a member's journal: the base's records and its own tip's, byte for byte - the journal a pair window of that tip writes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pins = [_]engines.Pin{ testPin(.crane_base, "/b/repl"), testPin(.crane, "/t1/repl"), testPin(.crane, "/t2/repl") };
+    var text: Io.Writer.Allocating = .init(a);
+    for (0..2) |run_index| for ([_]usize{ 0, 2, 1 }) |p| {
+        var r = try pressureRecord(a, pins[p].name, "workloads/tree.html", "dom.build-tree", @intCast(run_index), 30 << 20, 60 << 20);
+        r.cpu_ms = 1;
+        // A Crane row's build identity (journal.validate).
+        r.engine.commit = "c0ffee0";
+        r.engine.optimize = "o";
+        r.engine.v8 = "15.7";
+        r.engine.binary = pins[p].binary;
+        r.engine.version = if (p == 0) "base1" else if (p == 1) "tip1" else "tip2";
+        try journal.writeLine(&text.writer, r);
+    };
+    const own = try projectJournal(a, text.written(), &pins, &.{ 0, 1 });
+    var failure: journal.Failure = .{};
+    const records = try journal.parseJournal(a, own, &failure);
+    try testing.expectEqual(@as(usize, 4), records.len);
+    for (records) |r| try testing.expect(!std.mem.eql(u8, r.engine.binary, "/t2/repl"));
+    // Each line as the shared pass wrote it.
+    var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, own, "\n"), '\n');
+    while (lines.next()) |l| try testing.expect(std.mem.indexOf(u8, text.written(), l) != null);
+    // perf_bench cost reads it as a pair: one tip, one base.
+    const pass = try cost.passOf(a, records);
+    try testing.expectEqualStrings("tip1", pass.tip_version);
+    try testing.expectEqualStrings("base1", pass.base_version);
+    // The whole shared journal is no pair: two tips.
+    var all_failure: journal.Failure = .{};
+    try testing.expectError(error.TwoTips, cost.passOf(a, try journal.parseJournal(a, text.written(), &all_failure)));
+    // recordsOf picks the same records from parsed ones.
+    try testing.expectEqual(@as(usize, 4), (try recordsOf(a, try journal.parseJournal(a, text.written(), &all_failure), &pins, &.{ 0, 2 })).len);
+}
+
+test "the instrument: the pages served and the tool, in path order; one changed page is another instrument" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const files = [_][2][]const u8{
+        .{ "tests/perf/suite.json", "{}" },
+        .{ "tests/perf/workloads/dom.html", "<p>dom" },
+        .{ "tools/perf_bench/window.zig", "// tool" },
+        .{ "tools/perf_bench/README.md", "not hashed" },
+    };
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "m1", "m2" }) |m| for (files) |f| {
+        const path = try std.fmt.allocPrint(a, "{s}/{s}", .{ m, f[0] });
+        try tmp.dir.createDirPath(io, std.fs.path.dirname(path).?);
+        try tmp.dir.writeFile(io, .{ .sub_path = path, .data = f[1] });
+    };
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const m1 = try std.fs.path.join(a, &.{ root, "m1" });
+    const m2 = try std.fs.path.join(a, &.{ root, "m2" });
+    const h1 = try instrumentHash(testing.allocator, io, m1);
+    try testing.expectEqualStrings(&h1, &(try instrumentHash(testing.allocator, io, m2)));
+    // A file outside the instrument changes nothing.
+    try tmp.dir.writeFile(io, .{ .sub_path = "m2/tools/perf_bench/README.md", .data = "changed" });
+    try testing.expectEqualStrings(&h1, &(try instrumentHash(testing.allocator, io, m2)));
+    // A page, or the tool, does.
+    try tmp.dir.writeFile(io, .{ .sub_path = "m2/tests/perf/workloads/dom.html", .data = "<p>dom2" });
+    const h2 = try instrumentHash(testing.allocator, io, m2);
+    try testing.expect(!std.mem.eql(u8, &h1, &h2));
+    try tmp.dir.writeFile(io, .{ .sub_path = "m2/tests/perf/workloads/dom.html", .data = "<p>dom" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "m2/tools/perf_bench/window.zig", .data = "// tool 2" });
+    try testing.expect(!std.mem.eql(u8, &h1, &(try instrumentHash(testing.allocator, io, m2))));
+}
+
+/// A frozen console dir in `tmp` at `sub`: its repl names V8 15.7.112.43;
+/// its SHA256SUMS hold. Its absolute path.
+fn makeConsole(a: Allocator, tmp: *testing.TmpDir, sub: []const u8, commit: []const u8, repl: []const u8) ![]const u8 {
+    const io = testing.io;
+    try tmp.dir.createDirPath(io, sub);
+    const safe = "optimize=root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap, libc malloc\ntarget_cpu=apple_m1-fuse_aes\n";
+    const j = struct {
+        fn f(al: Allocator, d: []const u8, n: []const u8) ![]const u8 {
+            return std.fs.path.join(al, &.{ d, n });
+        }
+    }.f;
+    try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "repl"), .data = repl });
+    try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "repl.modes"), .data = safe });
+    try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "whatwg_snapshot.bin"), .data = "snapshot" });
+    try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "BUILD_INFO"), .data = try std.fmt.allocPrint(a, "host=chat zig=0.17.1 v8=15.7.112.43 tree=lane/x {s}\n", .{commit}) });
+    const dir = try tmp.dir.realPathFileAlloc(io, sub, a);
+    var sums: Io.Writer.Allocating = .init(a);
+    for (console_files) |f| {
+        var hex: [64]u8 = undefined;
+        try engines.sha256File(io, try std.fs.path.join(a, &.{ dir, f }), &hex);
+        try sums.writer.print("{s}  {s}\n", .{ &hex, f });
+    }
+    try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "SHA256SUMS"), .data = sums.written() });
+    return dir;
+}
+
+test "the plan: the head's base and every member checked against the head - each refusal named, the rest joined, at most four tips" {
+    const io = testing.io;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try makeConsole(a, &tmp, "head-bins/main-0d3ce3b39", "0d3ce3b39", "repl of main V8 15.7.112.43");
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    // Six lanes' mirrors, all with one instrument but `odd`'s.
+    const owners = [_][]const u8{ "head", "lane2", "lane3", "odd", "lane5", "lane6", "lane7" };
+    var text: std.ArrayList(u8) = .empty;
+    for (owners, 0..) |o, i| {
+        const commit = try std.fmt.allocPrint(a, "{d}{d}{d}{d}{d}{d}{d}aa", .{ i, i, i, i, i, i, i });
+        const tip = try makeConsole(a, &tmp, try std.fmt.allocPrint(a, "{s}-bins/tip", .{o}), commit, try std.fmt.allocPrint(a, "repl of {s} V8 15.7.112.43", .{o}));
+        try tmp.dir.createDirPath(io, try std.fmt.allocPrint(a, "{s}/tests/perf", .{o}));
+        try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/tests/perf/suite.json", .{o}), .data = if (std.mem.eql(u8, o, "odd")) "{\"odd\":1}" else "{}" });
+        try tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/tree.head", .{o}), .data = if (std.mem.eql(u8, o, "lane3")) "0123456789\n" else try std.fmt.allocPrint(a, "{s}\n", .{commit}) });
+        const mirror = try std.fs.path.join(a, &.{ root, o });
+        const out = try std.fmt.allocPrint(a, "{s}/{s}-bins/costpair", .{ root, o });
+        try text.print(a, "{s}\t{s}\t{s}/perf_bench window --tip={s} --tip-commit={s} --base={s}/{s}-bins/main --base-commit=0d3ce3b39 --out={s} --tree-head=tree.head\n", .{ o, mirror, tip, tip, commit, root, o, out });
+    }
+    // lane5's out is there already.
+    try tmp.dir.createDirPath(io, "lane5-bins/costpair");
+    // The head's command names its own base console.
+    const head_text = try std.mem.replaceOwned(u8, a, text.items, try std.fmt.allocPrint(a, "--base={s}/head-bins/main ", .{root}), try std.fmt.allocPrint(a, "--base={s} ", .{base}));
+    const lines = try parseGroupFile(a, head_text);
+    try testing.expectEqual(@as(usize, 7), lines.len);
+    var joined: std.ArrayList(Joined) = .empty;
+    const p = try planGroup(a, io, lines, &joined);
+    var out: Io.Writer.Allocating = .init(a);
+    try writePlan(&out.writer, p);
+    const t = out.written();
+    try testing.expect(std.mem.indexOf(u8, t, "join head\n") != null);
+    try testing.expect(std.mem.indexOf(u8, t, "join lane2\n") != null);
+    try testing.expect(std.mem.indexOf(u8, t, "no lane3: the mirror's tree is 0123456789") != null);
+    try testing.expect(std.mem.indexOf(u8, t, "no odd: its mirror's tests/perf or tools/perf_bench differ from the head's") != null);
+    try testing.expect(std.mem.indexOf(u8, t, "no lane5: ") != null and std.mem.indexOf(u8, t, "exists") != null);
+    try testing.expect(std.mem.indexOf(u8, t, "join lane6\n") != null);
+    try testing.expect(std.mem.indexOf(u8, t, "join lane7\n") != null);
+    try testing.expectEqual(@as(usize, 4), joined.items.len);
+    try testing.expectEqualStrings("lane7", joined.items[3].member.owner);
+    try testing.expectEqualStrings(try std.fs.path.join(a, &.{ root, "lane2", "tree.head" }), joined.items[1].tree_head.?);
+
+    // A fifth tip that would join waits for the next window.
+    const extra = try std.fmt.allocPrint(a, "{s}lane8\t{s}/lane2\t{s}/lane2-bins/tip/perf_bench window --tip={s}/lane2-bins/tip --tip-commit=1111111aa --base=/x --base-commit=0d3ce3b39 --out={s}/lane8-out\n", .{ head_text, root, root, root, root });
+    var joined2: std.ArrayList(Joined) = .empty;
+    const p2 = try planGroup(a, io, try parseGroupFile(a, extra), &joined2);
+    try testing.expect(std.mem.indexOf(u8, p2[p2.len - 1].problem.?, "the group is full (4 tips)") != null);
+
+    // A head that cannot run: every line `no`, nobody joined.
+    const bad_head = try std.mem.replaceOwned(u8, a, head_text, base, try std.fs.path.join(a, &.{ root, "nowhere" }));
+    var joined3: std.ArrayList(Joined) = .empty;
+    const p3 = try planGroup(a, io, try parseGroupFile(a, bad_head), &joined3);
+    try testing.expectEqual(@as(usize, 0), joined3.items.len);
+    for (p3) |e| try testing.expect(e.problem != null);
+}
+
+test "a member's WINDOW: the lines merge_gate reads (the tip's and the base's commit after the last space, only=) and the group it ran in" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base: Console = .{ .dir = "/w/head-bins/main-0d3ce3b39", .commit = "0d3ce3b39", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
+    const tip: Console = .{ .dir = "/w/nt-bins/tip-b14b57373", .commit = "b14b57373", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
+    const j: Joined = .{ .member = .{ .owner = "netthread1-c", .mirror = "/w/netthread1-c", .opts = .{ .tip = tip.dir, .tip_commit = tip.commit, .base = "/w/nt-bins/main", .base_commit = "0d3ce3b39", .out = "/w/nt-bins/costpair-b14b57373" } }, .tip = tip, .tree_head = "/w/netthread1-c/.nt/tree.head", .stop_files = &.{} };
+    const text = try memberWindowText(a, j, base, "D M C", "/w/head-bins/costgroup-1", 2, 1, "chat");
+    var tip_commit: []const u8 = "";
+    var base_commit: []const u8 = "";
+    var only: ?[]const u8 = null;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |l| {
+        const eq = std.mem.indexOfScalar(u8, l, '=') orelse continue;
+        const v = l[eq + 1 ..];
+        const commit = if (std.mem.lastIndexOfScalar(u8, v, ' ')) |sp| v[sp + 1 ..] else "";
+        if (std.mem.eql(u8, l[0..eq], "tip")) tip_commit = commit;
+        if (std.mem.eql(u8, l[0..eq], "base")) base_commit = commit;
+        if (std.mem.eql(u8, l[0..eq], "only")) only = v;
+    }
+    try testing.expectEqualStrings("b14b57373", tip_commit);
+    try testing.expectEqualStrings("0d3ce3b39", base_commit);
+    try testing.expectEqualStrings("", only.?);
+    try testing.expect(std.mem.indexOf(u8, text, "base=/w/head-bins/main-0d3ce3b39 0d3ce3b39\n") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "shared=/w/head-bins/costgroup-1\nmembers=2\nmember=2 netthread1-c\n") != null);
+}
+
+test "the rows a cost report leaves over the bar, and the group's exit" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text =
+        \\GEOMETRIC MEANS (tip / base, over the headline's workloads)
+        \\TIME AND INSTRUCTIONS OVER THE BAR (default pass; over = above the bar with the two sides' launches apart)
+        \\  dom.setter-loop  instructions: 1.036 (tip 10 M | base 9 M)
+        \\    launches, M    tip: 1 2 3
+        \\MEMORY ABOVE THE BAR ON STEADY OR PEAK (the memory pass: the medians of all its launches), AND THE RULE'S VERDICT
+        \\  page.observers  memory pass, peak: 1.112 (tip 20 MB | base 18 MB)
+        \\      VERDICT: CLEARED (b) - the collected launches form two modes
+        \\  page.timers  memory pass, steady: 1.062 (tip 20 MB | base 18 MB)
+        \\      VERDICT: OVER THE BAR - (a) the sides share no level
+        \\MEMORY ABOVE THE BAR ON THE DEFAULT PASS (the ring on: FOR INFORMATION, never part of the verdict)
+        \\  load.app  default pass, steady: 1.2
+        \\VERDICT: OVER THE BAR
+        \\
+    ;
+    const rows = try overRows(a, text);
+    try testing.expectEqual(@as(usize, 2), rows.len);
+    try testing.expectEqualStrings("dom.setter-loop instructions", rows[0]);
+    try testing.expectEqualStrings("page.timers steady", rows[1]);
+    try testing.expectEqual(@as(usize, 0), (try overRows(a, "TIME AND INSTRUCTIONS OVER THE BAR (default pass)\n  none\nVERDICT: within the bar\n")).len);
+
+    try testing.expectEqual(Exit.within, groupExit(&.{ .within, .within }));
+    try testing.expectEqual(Exit.over, groupExit(&.{ .within, .over }));
+    try testing.expectEqual(Exit.incomplete, groupExit(&.{ .over, .incomplete, .within }));
+    try testing.expectEqual(Exit.stopped, groupExit(&.{ .stopped, .over }));
+    try testing.expectEqual(Exit.within, groupExit(&.{}));
+}
+
+test "a shared pass's records counted per console: two tips of one engine, each found by its binary" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pins = [_]engines.Pin{ testPin(.crane_base, "/b/repl"), testPin(.crane, "/t1/repl"), testPin(.crane, "/t2/repl") };
+    const workloads = [_][]const u8{"dom.build-tree"};
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (0..2) |run_index| for (pins) |p| {
+        var r = countRecord(p.name, workloads[0], @intCast(run_index), .ok);
+        r.engine.binary = p.binary;
+        try records.append(a, r);
+    };
+    try testing.expect((try countRecords(a, records.items, &workloads, 2, &pins)).complete());
+    // The second tip's run 1 missing: named by its label.
+    const short = try countRecords(a, records.items[0..5], &workloads, 2, &pins);
+    try testing.expectEqual(@as(u32, 1), short.missing);
+    try testing.expectEqualStrings("crane-2 dom.build-tree run 1", short.first_missing);
+    // A tip the window did not pin: another window's.
+    var stray = records.items[1];
+    stray.engine.binary = "/t3/repl";
+    try records.append(a, stray);
+    try testing.expectEqual(@as(u32, 1), (try countRecords(a, records.items, &workloads, 2, &pins)).foreign);
 }

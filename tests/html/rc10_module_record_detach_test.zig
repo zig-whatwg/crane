@@ -102,9 +102,15 @@ fn reachedModuleLives() !void {
     const meta = try page.evaluateScriptToString("(() => { try { return typeof heldMetaUrl() + ':' + heldMetaUrl(); } catch (e) { return 'threw:' + e; } })()", std.testing.allocator);
     defer std.testing.allocator.free(meta);
     // A string: the adapter still finds the module's record (a record it
-    // could not find makes no url at all). Its value is the host's: "" once
-    // the frame's document was destroyed, at main as here - not this lane's.
-    if (!std.mem.startsWith(u8, meta, "string:")) {
+    // could not find makes no url at all). Its value is the module script's
+    // base URL (HTML HostGetImportMetaProperties), which the record keeps
+    // after the frame's document is destroyed (lane smallrt1): the inline
+    // module's base URL is its document's - the frame's initial about:blank,
+    // whose about base URL is its creator's base URL, this page's
+    // about:blank ("create a new browsing context and document" step 5.2;
+    // the fallback base URL step 1). Lane frames1's ruling frames1-2: the
+    // spec's value, not the "" the host gave before.
+    if (!std.mem.eql(u8, meta, "string:about:blank")) {
         std.debug.print("import.meta.url of the removed frame's module: {s}\n", .{meta});
         return error.TestUnexpectedResult;
     }
