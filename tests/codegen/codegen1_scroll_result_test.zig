@@ -5,7 +5,9 @@
 //! cssom-view.idl's - EVERY overload, the k-th replacing the k-th, whichever
 //! file merges first (ir.zig mergeInterfacePartial). Before, an override
 //! replaced only the first operation of its name: scroll(x, y) would have
-//! taken scroll(options)'s place and left the old scroll(x, y) beside it.
+//! taken scroll(options)'s place and left the old scroll(x, y) beside it;
+//! and a replacing file that merged first left its members where IT put them,
+//! ahead of the replaced file's other members.
 
 const std = @import("std");
 const codegen = @import("codegen");
@@ -61,6 +63,14 @@ fn expectScrollMethods(comptime fixture: []const u8) !void {
     defer testing.allocator.free(element);
     inline for (.{ "scroll", "scrollTo", "scrollBy" }) |name| try expectOverloads(element, name);
     try testing.expectEqual(@as(usize, 1), std.mem.count(u8, element, "pub fn call_scrollIntoView("));
+    // In the replaced declarations' place: after checkVisibility, before
+    // scrollTop, as cssom-view.idl orders them (Meta.methods' order).
+    const check_at = std.mem.indexOf(u8, element, ".{ \"checkVisibility\", \"call_checkVisibility\", 0 },").?;
+    const into_view_at = std.mem.indexOf(u8, element, ".{ \"scrollIntoView\", \"call_scrollIntoView\", 0 },").?;
+    const scroll_by_at = std.mem.indexOf(u8, element, ".{ \"scrollBy\", \"call_scrollBy\", 0 },").?;
+    try testing.expect(check_at < into_view_at and into_view_at < scroll_by_at);
+    const top_at = std.mem.indexOf(u8, element, ".{ \"scrollTop\", \"get_scrollTop\", \"set_scrollTop\" },").?;
+    try testing.expect(top_at > 0);
     const result = try out.read("dictionaries/ScrollResult.zig");
     defer testing.allocator.free(result);
     try testing.expect(contains(result, "interrupted: bool,"));

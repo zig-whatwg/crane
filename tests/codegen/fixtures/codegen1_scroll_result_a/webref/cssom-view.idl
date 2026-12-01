@@ -6,8 +6,10 @@ partial interface Window {
   Promise<undefined> scrollTo(unrestricted double x, unrestricted double y);
   Promise<undefined> scrollBy(optional ScrollToOptions options = {});
   Promise<undefined> scrollBy(unrestricted double x, unrestricted double y);
+  attribute unrestricted double scrollTop;
 };
 partial interface Element {
+  boolean checkVisibility();
   Promise<undefined> scrollIntoView(optional (boolean or ScrollIntoViewOptions) arg = {});
   Promise<undefined> scroll(optional ScrollToOptions options = {});
   Promise<undefined> scroll(unrestricted double x, unrestricted double y);
@@ -15,4 +17,5 @@ partial interface Element {
   Promise<undefined> scrollTo(unrestricted double x, unrestricted double y);
   Promise<undefined> scrollBy(optional ScrollToOptions options = {});
   Promise<undefined> scrollBy(unrestricted double x, unrestricted double y);
+  attribute unrestricted double scrollTop;
 };
