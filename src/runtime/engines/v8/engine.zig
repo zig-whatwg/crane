@@ -47,6 +47,12 @@ pub const V8PromiseHandle = struct {
     /// strong again from its cell: protocol.keepPromiseCapabilityStrong),
     /// ended once, as the resolver's.
     one_global: bool = false,
+    /// The key the Globals were tagged with (context_manager.keyOf of
+    /// `context`, read once at creation), 0 for none: a Global made strong
+    /// again from the cell is tagged with it without reading the context's
+    /// address again (protocol.keepPromiseCapabilityStrong; lane leak2's cost
+    /// pair, [ruling leak2-c3]).
+    realm_key: usize = 0,
 };
 
 /// Create a V8 Promise that can be resolved/rejected from Zig
@@ -81,9 +87,10 @@ pub fn v8CreatePromise(
     // the realm forever. A collected realm's capability then reads empty, and
     // settling it does nothing (no one can observe the promise). Released
     // through v8_Global_Dispose, which untags.
-    if (context_manager.keyOf(context)) |key| {
-        ffi.v8_Global_TagRealm(@ptrCast(resolver), key);
-        ffi.v8_Global_TagRealm(@ptrCast(promise), key);
+    const realm_key = context_manager.keyOf(context) orelse 0;
+    if (realm_key != 0) {
+        ffi.v8_Global_TagRealm(@ptrCast(resolver), realm_key);
+        ffi.v8_Global_TagRealm(@ptrCast(promise), realm_key);
     }
 
     handle.* = .{
@@ -93,6 +100,7 @@ pub fn v8CreatePromise(
         .isolate = isolate,
         .context = context,
         .next_free = null,
+        .realm_key = realm_key,
     };
 
     return @ptrCast(handle);

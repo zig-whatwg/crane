@@ -201,6 +201,24 @@ fn enter(realm: Context) Error!realm_entry.Entered {
     return realm_entry.enter(realm) catch |err| protocolError(err);
 }
 
+/// `isolate` made the current one, until `leave`, for an adapter function
+/// whose V8 calls open their own HandleScope and need no context: no
+/// Context::Enter, no HandleScope of its own.
+const IsolateEntered = struct {
+    isolate: *ffi.Isolate,
+    entered: bool,
+
+    fn leave(self: IsolateEntered) void {
+        if (self.entered) ffi.v8_Isolate_Exit(self.isolate);
+    }
+};
+
+fn enterIsolate(isolate: *ffi.Isolate) IsolateEntered {
+    const entered = ffi.v8_Isolate_GetCurrent() != isolate;
+    if (entered) ffi.v8_Isolate_Enter(isolate);
+    return .{ .isolate = isolate, .entered = entered };
+}
+
 /// An operation that cannot fail, reached before it is built: fail loudly.
 fn notImplemented(comptime operation: []const u8, comptime section: []const u8) noreturn {
     @panic("engine." ++ operation ++ " is not implemented on V8 yet (TODO(protocol): design " ++ section ++ ")");
@@ -1073,7 +1091,12 @@ pub fn capabilityPromise(capability: *const engine.PromiseCapability) ?JSValue {
 pub fn keepPromiseCapabilityTraced(owner: *Instance, capability: *engine.PromiseCapability) Error!void {
     const handle: *v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
     if (handle.traced or v8_engine.promiseCollected(handle)) return;
-    const entered = try enter(owner.ctx);
+    // The promise's agent only: v8_TracedHold_New opens its own HandleScope
+    // and needs no context - entering the realm (a Context::Enter and a
+    // heap-allocated HandleScope) was a fifth of this step's cost on every
+    // read that waits (lane leak2's profile of streams.enqueue-read, [ruling
+    // leak2-c3]).
+    const entered = enterIsolate(handle.isolate);
     defer entered.leave();
     const cell = ffi.v8_TracedHold_New(@ptrCast(handle.promise)) orelse return error.OutOfMemory;
     @import("wrapper_cache.zig").noteUnwrappedTracedOwner(owner) catch |err| {
@@ -1105,10 +1128,14 @@ pub fn tracePromiseCapability(tracer: *Tracer, capability: *const engine.Promise
 pub fn keepPromiseCapabilityStrong(capability: *engine.PromiseCapability) Error!void {
     const handle: *v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
     if (!handle.traced or v8_engine.promiseCollected(handle)) return;
-    const scope = @import("js_scope.zig").JsScope.initFromV8Context(handle.context) orelse return error.OperationFailed;
-    defer scope.deinit();
+    // The agent only, as keepPromiseCapabilityTraced: v8_Global_Clone opens
+    // its own HandleScope. The tag is the one the capability was made with
+    // (V8PromiseHandle.realm_key) - kept: a pending abort's promise stays
+    // strong across tasks, where its realm's detach must find it.
+    const entered = enterIsolate(handle.isolate);
+    defer entered.leave();
     const global = ffi.v8_Global_Clone(@ptrCast(handle.resolver)) orelse return error.OutOfMemory;
-    if (context_manager.keyOf(handle.context)) |key| ffi.v8_Global_TagRealm(global, key);
+    if (handle.realm_key != 0) ffi.v8_Global_TagRealm(global, handle.realm_key);
     ffi.v8_TracedHold_Dispose(@ptrCast(handle.resolver));
     handle.resolver = @ptrCast(global);
     handle.promise = @ptrCast(global);
