@@ -115,6 +115,14 @@ Crane is MIT-licensed (see `LICENSE`). The following files contain code derived 
 - What was derived: the code, copied without change but for its `export` keywords, joined into one expression that returns `textQuerySelectorAll` - what Puppeteer's `text/` query runs in a frame's utility world (wait_for).
 - License: Apache-2.0 (the same text as above). Copyright line: Copyright 2022 Google Inc.
 
+### `tests/wpt_runner/resources/testdriver-vendor.js` (`get_context`, `get_selector`, `get_selector_array`; copied)
+
+- Upstream project: web-platform-tests, https://github.com/web-platform-tests/wpt
+- Revision: `2358bd48357992d5f3f9d6aaa2040aa018aaa093` (the upstream commit Crane's WPT checkout is synced to)
+- Upstream file: `tools/wptrunner/wptrunner/testdriver-extra.js` (`get_context`, `get_selector`, `get_selector_array`)
+- What was derived: the three functions, copied without change. They turn an element passed to test_driver into the selector array and context wptrunner's client sends to its executor. Crane's runner finds the element by them when the command runs, as wptrunner does (lane loaf2, queue 53).
+- License: BSD-3-Clause, text D below. Copyright line: Copyright © web-platform-tests contributors.
+
 ## Vendored and pinned dependencies
 
 These are listed here by reference. Their license texts are kept beside them:
@@ -227,4 +235,18 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### D. BSD-3-Clause (web-platform-tests), WPT's `LICENSE.md`
+
+```
+Copyright © web-platform-tests contributors
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
