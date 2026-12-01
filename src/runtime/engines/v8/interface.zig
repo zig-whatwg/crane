@@ -5649,10 +5649,13 @@ pub fn V8Interface(comptime Interface: type) type {
 
             // Get the value at this index
             const result_allocator = instance.ctx.allocator;
-            // What the getter's steps throw is the [[GetOwnProperty]]'s
-            // (WebIDL 3.9.1 step 1.2.4), as it is the [[Get]]'s - never a
-            // supported index read as absent (lane traceerr1).
+            // The getter's OutOfMemory - a value it could not make - is the
+            // [[GetOwnProperty]]'s error, as the [[Get]]'s is, never a
+            // supported index read as absent (lane traceerr1, ruling
+            // traceerr1-4). Any other failure reads the index as absent here,
+            // as before.
             const result = indexed_getter(instance, index) catch |err| {
+                if (@as(anyerror, err) != error.OutOfMemory) return .kNo;
                 throwSpecialOperationError(isolate, err);
                 return .kYes;
             };
@@ -6254,10 +6257,10 @@ pub fn V8Interface(comptime Interface: type) type {
 
         /// The named property's value - the named getter's result for
         /// `name` (3.9.1 step 2.1.3-4) - as a V8 value, or null when the
-        /// getter answers null. What the getter's steps throw, and a value
-        /// the binding could not make (a wrapper its cache could not
-        /// record), is the error - the [[Get]]'s, never a name read as
-        /// absent (lane traceerr1, ruling traceerr1-4). `owned`: a handle the
+        /// getter answers null (or fails otherwise). OutOfMemory - from the
+        /// getter, or a value the binding could not make (a wrapper its
+        /// cache could not record) - is the error, the [[Get]]'s, never a
+        /// name read as absent (lane traceerr1, ruling traceerr1-4). `owned`: a handle the
         /// caller releases once read; a wrapper is the wrapper cache's.
         const NamedValue = struct { value: *v8.Value, owned: bool };
 
@@ -6269,7 +6272,16 @@ pub fn V8Interface(comptime Interface: type) type {
         fn namedPropertyValue(instance: *runtime.Instance, isolate: *v8.Isolate, v8_context: *v8.Context, key: []const u8) anyerror!?NamedValue {
             const getter_fn = @field(Interface, special.named_getter.?);
             const result_allocator = instance.ctx.allocator;
-            const result = try getter_fn(instance, runtime.DOMString.initInterned(key));
+            // The getter's OutOfMemory - a value it could not make: a child
+            // whose edge or wrapper could not be recorded - is the [[Get]]'s
+            // error (lane traceerr1, ruling traceerr1-4). Any other failure
+            // of its steps reads the name as absent, as before: a weak named
+            // element a garbage tree's form no longer reaches answers
+            // NotFoundError here (tests/html/rc8_registries_test.zig).
+            const result = getter_fn(instance, runtime.DOMString.initInterned(key)) catch |err| {
+                if (@as(anyerror, err) == error.OutOfMemory) return error.OutOfMemory;
+                return null;
+            };
             // A string the named getter made for the result is the binding's.
             defer freeSpecialOperationValue(@TypeOf(result), result_allocator, result);
 
