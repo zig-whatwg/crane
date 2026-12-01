@@ -75,12 +75,3 @@ pub fn get_coords(instance: *runtime.Instance) anyerror!*runtime.Instance {
 pub fn get_timestamp(instance: *runtime.Instance) anyerror!typedefs.EpochTimeStamp {
     return (try getInternal(instance)).timestamp;
 }
-
-/// Operation: toJSON (§8.3, [Default] object toJSON())
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!GeolocationPosition.GeolocationPositionToJSON {
-    const internal = try getInternal(instance);
-    return .{
-        .coords = internal.coords,
-        .timestamp = internal.timestamp,
-    };
-}

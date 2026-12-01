@@ -156,29 +156,6 @@ pub fn call_static_fromRect(instance: *runtime.Instance, other: webidl.Opt(dicti
     );
 }
 
-/// Operation: toJSON
-/// Returns a plain object with the rect's properties.
-/// Per the [Default] toJSON semantics, the returned object's prototype
-/// should come from the method's realm (not the caller's realm).
-///
-/// The binding layer handles creating the object in the correct realm's context
-/// Per WebIDL spec, [Default] toJSON returns an object with all exposed attributes.
-/// The conversion layer will convert this struct to a JavaScript object using the
-/// correct realm context for proper cross-realm support.
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.DOMRectReadOnly.DOMRectReadOnlyToJSON {
-    const rect = rectOf(instance);
-    return .{
-        .x = rect.x,
-        .y = rect.y,
-        .width = rect.width,
-        .height = rect.height,
-        .top = rect.top(),
-        .right = rect.right(),
-        .bottom = rect.bottom(),
-        .left = rect.left(),
-    };
-}
-
 // ============================================================================
 // Serializable objects (HTML 2.7.1; Geometry 7: DOMRectReadOnly is
 // [Serializable])

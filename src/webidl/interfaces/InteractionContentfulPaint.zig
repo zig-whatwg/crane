@@ -82,25 +82,19 @@ pub const InteractionContentfulPaint = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for InteractionContentfulPaint
-    /// Generated from [Default] toJSON extended attribute
-    pub const InteractionContentfulPaintToJSON = struct {
-        id: u64,
-        name: runtime.DOMString,
-        entryType: runtime.DOMString,
-        startTime: DOMHighResTimeStamp,
-        duration: DOMHighResTimeStamp,
-        navigationId: u64,
-        largestContentfulPaint: *runtime.Instance,
-        interactionId: u64,
-        paintTime: DOMHighResTimeStamp,
-        presentationTime: ?DOMHighResTimeStamp,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
+        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
+        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
+        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
+        .{ "largestContentfulPaint", @import("interfaces").InteractionContentfulPaint, "get_largestContentfulPaint" },
+        .{ "interactionId", @import("interfaces").InteractionContentfulPaint, "get_interactionId" },
+        .{ "paintTime", @import("interfaces").InteractionContentfulPaint, "get_paintTime" },
+        .{ "presentationTime", @import("interfaces").InteractionContentfulPaint, "get_presentationTime" },
     };
 
     const delegates = .{
@@ -108,8 +102,6 @@ pub const InteractionContentfulPaint = struct {
         .get_largestContentfulPaint = &get_largestContentfulPaint,
         .get_paintTime = &get_paintTime,
         .get_presentationTime = &get_presentationTime,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -214,9 +206,4 @@ pub const InteractionContentfulPaint = struct {
 
     /// Extended attributes: [Exposed=Window]
     pub const get_presentationTime = mixins.PaintTimingMixin.get_presentationTime;
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!InteractionContentfulPaintToJSON {
-        return try InteractionContentfulPaintImpl.call_toJSON(instance);
-    }
 };

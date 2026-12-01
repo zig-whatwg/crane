@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const ReportBody = @import("ReportBody.zig").ReportBody;
 
 pub const InterventionReportBody = struct {
@@ -13,9 +14,9 @@ pub const InterventionReportBody = struct {
 
     id: ?runtime.DOMString = null,
     message: ?runtime.DOMString = null,
-    sourceFile: ?runtime.DOMString = null,
-    lineNumber: ?u32 = null,
-    columnNumber: ?u32 = null,
+    sourceFile: webidl.Opt(?runtime.DOMString) = .notPassed(),
+    lineNumber: webidl.Opt(?u32) = .notPassed(),
+    columnNumber: webidl.Opt(?u32) = .notPassed(),
 
     /// Optional members whose IDL type is nullable: a present null is the
     /// value null. Any other member's present null converts by its type.

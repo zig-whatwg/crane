@@ -71,9 +71,3 @@ pub fn get_fullRange(instance: *runtime.Instance) anyerror!?bool {
     _ = instance;
     return null;
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.VideoColorSpace.VideoColorSpaceToJSON {
-    _ = instance;
-    return error.NotImplemented;
-}

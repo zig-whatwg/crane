@@ -49,10 +49,3 @@ pub fn call_getLargestInteractionContentfulPaint(instance: *runtime.Instance) an
     _ = instance;
     return null;
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceSoftNavigation.PerformanceSoftNavigationToJSON {
-    _ = instance;
-    // TODO: Populate ToJSON struct from instance state
-    return error.NotImplemented;
-}

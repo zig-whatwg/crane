@@ -212,6 +212,10 @@ fn mapQueryError(ctx: *Context, err: anyerror, node_id: ?u64, class_id: ?u64) an
         error.MissingObjectId => ctx.fail("objectId is required when filterName is attributedToSpecificNativeContext", .{}),
         error.InvalidFilterName => ctx.fail("Invalid filter name", .{}),
         error.InvalidRegex => ctx.fail("Invalid regular expression", .{}),
+        // The worker's error for a class absent under the filter
+        // (heap_snapshot.zig getClassNodes), which the proxy rejects with
+        // `new Error(error)` and ToolHandler prints as "Error: <message>".
+        error.ClassAbsentUnderFilter => ctx.fail("TypeError: Cannot read properties of undefined (reading 'serializeItemsRange')", .{}),
         else => err,
     };
 }

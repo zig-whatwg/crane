@@ -39,6 +39,8 @@ const bool_flags = [_]BoolFlag{
     .{ .camel = "allowUnrestrictedPaths", .kebab = "allow-unrestricted-paths", .field = "allow_unrestricted_paths", .default = false },
     .{ .camel = "isolated", .kebab = "isolated", .field = "isolated", .default = false },
     .{ .camel = "acceptInsecureCerts", .kebab = "accept-insecure-certs", .field = "accept_insecure_certs", .default = false },
+    // Lane mcp4 (queue 51): configure_webauthn's category.
+    .{ .camel = "categoryWebauthn", .kebab = "category-webauthn", .field = "category_webauthn", .default = false },
 };
 
 /// The default-on tool categories (category-options.ts: every category
@@ -188,7 +190,6 @@ fn expectRefusedIn(mode: cli.Mode, arg: []const u8, reason_part: []const u8) !vo
 test "refused by name, every spelling: features Crane does not implement yet" {
     const pending = [_][2][]const u8{
         .{ "categoryExperimentalWebmcp", "category-experimental-webmcp" },
-        .{ "categoryWebauthn", "category-webauthn" },
         .{ "experimentalStructuredContent", "experimental-structured-content" },
         .{ "experimentalToonFormat", "experimental-toon-format" },
         .{ "experimentalDataFormat", "experimental-data-format" },
@@ -201,10 +202,6 @@ test "refused by name, every spelling: features Crane does not implement yet" {
         .{ "logFile", "log-file" },
         .{ "blockedUrlPattern", "blocked-url-pattern" },
         .{ "allowedUrlPattern", "allowed-url-pattern" },
-        .{ "screenshotFormat", "screenshot-format" },
-        .{ "screenshotQuality", "screenshot-quality" },
-        .{ "screenshotMaxWidth", "screenshot-max-width" },
-        .{ "screenshotMaxHeight", "screenshot-max-height" },
     };
     for (pending) |names| for (names) |name| try expectRefused(name, "not implement");
 }
@@ -326,5 +323,77 @@ test "the MCP flags reach devtools.mcp.server.Options, the one both servers (std
         try testing.expect(o.categories.input and o.categories.navigation and o.categories.performance and o.categories.network and o.categories.debugging);
         try testing.expect(o.memory_debugging);
         try testing.expect(!o.category_experimental_webmcp);
+    }
+}
+
+// Lane mcp4: take_screenshot's four tool options (src/config/tool-options.ts
+// at b1e35e3ab). They shape a capture, which needs a renderer, except
+// --screenshotFormat's default, which take_screenshot's listed schema
+// shows (src/tools/screenshot.ts); all four are taken and checked, so a
+// configuration copied from chrome-devtools-mcp starts.
+
+test "--screenshotFormat takes jpeg, png or webp; both spellings, = and a separate value" {
+    for (try parseBoth(&.{})) |opts| try testing.expect(opts.screenshot_format == null);
+    for (try parseBoth(&.{"--screenshotFormat=jpeg"})) |opts| try testing.expectEqualStrings("jpeg", opts.screenshot_format.?);
+    for (try parseBoth(&.{ "--screenshot-format", "webp" })) |opts| try testing.expectEqualStrings("webp", opts.screenshot_format.?);
+    for (try parseBoth(&.{"--screenshot-format=png"})) |opts| try testing.expectEqualStrings("png", opts.screenshot_format.?);
+    // yargs' choices check: anything else is refused with its text.
+    inline for (.{ cli.Mode.crane, cli.Mode.repl }) |mode| {
+        var bad: []const u8 = "";
+        try testing.expectError(error.InvalidScreenshotFormat, cli.parse(mode, &.{"--screenshotFormat=gif"}, &bad));
+        try testing.expectEqualStrings("gif", bad);
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        try cli.writeOptionsError(&out.writer, "crane", error.InvalidScreenshotFormat, bad, "");
+        try testing.expectEqualStrings("crane: Invalid values:\n  Argument: screenshotFormat, Given: \"gif\", Choices: \"jpeg\", \"png\", \"webp\"\n", out.written());
+    }
+}
+
+test "--screenshotQuality takes an integer 0..100, --screenshotMaxWidth/Height a positive integer, with tool-options.ts's texts" {
+    for (try parseBoth(&.{ "--screenshotQuality=0", "--screenshot-max-width", "800", "--screenshotMaxHeight=600" })) |opts| {
+        try testing.expectEqual(@as(?u32, 0), opts.screenshot_quality);
+        try testing.expectEqual(@as(?u32, 800), opts.screenshot_max_width);
+        try testing.expectEqual(@as(?u32, 600), opts.screenshot_max_height);
+    }
+    for (try parseBoth(&.{ "--screenshot-quality", "100", "--screenshot-max-height=1" })) |opts| {
+        try testing.expectEqual(@as(?u32, 100), opts.screenshot_quality);
+        try testing.expectEqual(@as(?u32, null), opts.screenshot_max_width);
+        try testing.expectEqual(@as(?u32, 1), opts.screenshot_max_height);
+    }
+    const Refused = struct { flag: []const u8, value: []const u8, err: cli.OptionsError, message: []const u8 };
+    const refused = [_]Refused{
+        .{ .flag = "--screenshotQuality", .value = "101", .err = error.InvalidScreenshotQuality, .message = "Invalid screenshotQuality 101. Expected an integer between 0 and 100." },
+        .{ .flag = "--screenshot-quality", .value = "-1", .err = error.InvalidScreenshotQuality, .message = "Invalid screenshotQuality -1. Expected an integer between 0 and 100." },
+        .{ .flag = "--screenshotQuality", .value = "2.5", .err = error.InvalidScreenshotQuality, .message = "Invalid screenshotQuality 2.5. Expected an integer between 0 and 100." },
+        .{ .flag = "--screenshotQuality", .value = "abc", .err = error.InvalidScreenshotQuality, .message = "Invalid screenshotQuality NaN. Expected an integer between 0 and 100." },
+        .{ .flag = "--screenshotMaxWidth", .value = "0", .err = error.InvalidScreenshotMaxWidth, .message = "Invalid screenshotMaxWidth 0. Expected a positive integer." },
+        .{ .flag = "--screenshot-max-width", .value = "1.5", .err = error.InvalidScreenshotMaxWidth, .message = "Invalid screenshotMaxWidth 1.5. Expected a positive integer." },
+        .{ .flag = "--screenshotMaxHeight", .value = "-3", .err = error.InvalidScreenshotMaxHeight, .message = "Invalid screenshotMaxHeight -3. Expected a positive integer." },
+        .{ .flag = "--screenshot-max-height", .value = "x", .err = error.InvalidScreenshotMaxHeight, .message = "Invalid screenshotMaxHeight NaN. Expected a positive integer." },
+    };
+    for (refused) |case| {
+        inline for (.{ cli.Mode.crane, cli.Mode.repl }) |mode| {
+            var bad: []const u8 = "";
+            try testing.expectError(case.err, cli.parse(mode, &.{ case.flag, case.value }, &bad));
+            try testing.expectEqualStrings(case.value, bad);
+            var out: std.Io.Writer.Allocating = .init(testing.allocator);
+            defer out.deinit();
+            try cli.writeOptionsError(&out.writer, "repl", case.err, bad, "");
+            const expected = try std.fmt.allocPrint(testing.allocator, "repl: {s}\n", .{case.message});
+            defer testing.allocator.free(expected);
+            try testing.expectEqualStrings(expected, out.written());
+        }
+    }
+}
+
+test "--categoryWebauthn and the screenshot options reach devtools.mcp.server.Options" {
+    if (!devtools.enabled) return error.SkipZigTest;
+    for (try parseBoth(&.{ "--categoryWebauthn", "--screenshotFormat=webp", "--screenshotQuality=50", "--screenshotMaxWidth=800", "--screenshotMaxHeight=600", "--mcp" })) |opts| {
+        const o: devtools.mcp.server.Options = opts.mcpOptions();
+        try testing.expect(o.category_webauthn);
+        try testing.expectEqualStrings("webp", o.screenshot_format.?);
+        try testing.expectEqual(@as(?u32, 50), o.screenshot_quality);
+        try testing.expectEqual(@as(?u32, 800), o.screenshot_max_width);
+        try testing.expectEqual(@as(?u32, 600), o.screenshot_max_height);
     }
 }

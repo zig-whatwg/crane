@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const enums = @import("enums");
 const RTCStats = @import("RTCStats.zig").RTCStats;
 
@@ -13,7 +14,7 @@ pub const RTCIceCandidateStats = struct {
     base: RTCStats,
 
     transportId: runtime.DOMString,
-    address: ?runtime.DOMString = null,
+    address: webidl.Opt(?runtime.DOMString) = .notPassed(),
     port: ?i32 = null,
     protocol: ?runtime.DOMString = null,
     candidateType: enums.RTCIceCandidateType,

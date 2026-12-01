@@ -98,30 +98,25 @@ pub const PerformanceElementTiming = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for PerformanceElementTiming
-    /// Generated from [Default] toJSON extended attribute
-    pub const PerformanceElementTimingToJSON = struct {
-        id: runtime.DOMString,
-        name: runtime.DOMString,
-        entryType: runtime.DOMString,
-        startTime: DOMHighResTimeStamp,
-        duration: DOMHighResTimeStamp,
-        navigationId: u64,
-        renderTime: DOMHighResTimeStamp,
-        loadTime: DOMHighResTimeStamp,
-        intersectionRect: *runtime.Instance,
-        identifier: runtime.DOMString,
-        naturalWidth: u32,
-        naturalHeight: u32,
-        url: runtime.USVString,
-        paintTime: DOMHighResTimeStamp,
-        presentationTime: ?DOMHighResTimeStamp,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
+        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
+        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
+        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
+        .{ "renderTime", @import("interfaces").PerformanceElementTiming, "get_renderTime" },
+        .{ "loadTime", @import("interfaces").PerformanceElementTiming, "get_loadTime" },
+        .{ "intersectionRect", @import("interfaces").PerformanceElementTiming, "get_intersectionRect" },
+        .{ "identifier", @import("interfaces").PerformanceElementTiming, "get_identifier" },
+        .{ "naturalWidth", @import("interfaces").PerformanceElementTiming, "get_naturalWidth" },
+        .{ "naturalHeight", @import("interfaces").PerformanceElementTiming, "get_naturalHeight" },
+        .{ "id", @import("interfaces").PerformanceElementTiming, "get_id" },
+        .{ "url", @import("interfaces").PerformanceElementTiming, "get_url" },
+        .{ "paintTime", @import("interfaces").PerformanceElementTiming, "get_paintTime" },
+        .{ "presentationTime", @import("interfaces").PerformanceElementTiming, "get_presentationTime" },
     };
 
     const delegates = .{
@@ -136,8 +131,6 @@ pub const PerformanceElementTiming = struct {
         .get_presentationTime = &get_presentationTime,
         .get_renderTime = &get_renderTime,
         .get_url = &get_url,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -270,9 +263,4 @@ pub const PerformanceElementTiming = struct {
 
     /// Extended attributes: [Exposed=Window]
     pub const get_presentationTime = mixins.PaintTimingMixin.get_presentationTime;
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PerformanceElementTimingToJSON {
-        return try PerformanceElementTimingImpl.call_toJSON(instance);
-    }
 };

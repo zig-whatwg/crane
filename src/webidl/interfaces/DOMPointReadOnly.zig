@@ -88,19 +88,13 @@ pub const DOMPointReadOnly = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for DOMPointReadOnly
-    /// Generated from [Default] toJSON extended attribute
-    pub const DOMPointReadOnlyToJSON = struct {
-        x: f64,
-        y: f64,
-        z: f64,
-        w: f64,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "x", @import("interfaces").DOMPointReadOnly, "get_x" },
+        .{ "y", @import("interfaces").DOMPointReadOnly, "get_y" },
+        .{ "z", @import("interfaces").DOMPointReadOnly, "get_z" },
+        .{ "w", @import("interfaces").DOMPointReadOnly, "get_w" },
     };
 
     const delegates = .{
@@ -110,7 +104,6 @@ pub const DOMPointReadOnly = struct {
         .get_z = &get_z,
 
         .call_matrixTransform = &call_matrixTransform,
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -280,11 +273,6 @@ pub const DOMPointReadOnly = struct {
         // [NewObject] - Caller owns the returned object
 
         return try DOMPointReadOnlyImpl.call_static_fromPoint(instance, other);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!DOMPointReadOnlyToJSON {
-        return try DOMPointReadOnlyImpl.call_toJSON(instance);
     }
 
     /// Extended attributes: [NewObject]

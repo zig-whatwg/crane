@@ -62,9 +62,3 @@ pub fn get_groupId(instance: *runtime.Instance) anyerror!runtime.DOMString {
     _ = instance;
     return error.NotImplemented;
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.MediaDeviceInfo.MediaDeviceInfoToJSON {
-    _ = instance;
-    return error.NotImplemented;
-}

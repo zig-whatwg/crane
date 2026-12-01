@@ -142,19 +142,13 @@ pub const Performance = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for Performance
-    /// Generated from [Default] toJSON extended attribute
-    pub const PerformanceToJSON = struct {
-        timeOrigin: DOMHighResTimeStamp,
-        interactionCount: u64,
-        timing: *runtime.Instance,
-        navigation: *runtime.Instance,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "timeOrigin", @import("interfaces").Performance, "get_timeOrigin" },
+        .{ "interactionCount", @import("interfaces").Performance, "get_interactionCount" },
+        .{ "timing", @import("interfaces").Performance, "get_timing" },
+        .{ "navigation", @import("interfaces").Performance, "get_navigation" },
     };
 
     const delegates = .{
@@ -178,7 +172,6 @@ pub const Performance = struct {
         .call_measureUserAgentSpecificMemory = &call_measureUserAgentSpecificMemory,
         .call_now = &call_now,
         .call_setResourceTimingBufferSize = &call_setResourceTimingBufferSize,
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -349,11 +342,6 @@ pub const Performance = struct {
 
     pub fn call_setResourceTimingBufferSize(instance: *runtime.Instance, maxSize: u32) anyerror!void {
         return try PerformanceImpl.call_setResourceTimingBufferSize(instance, maxSize);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PerformanceToJSON {
-        return try PerformanceImpl.call_toJSON(instance);
     }
 
     pub fn call_measure(instance: *runtime.Instance, measureName: runtime.DOMString, startOrMeasureOptions: webidl.Opt(DOMStringOrPerformanceMeasureOptions), endMark: webidl.Opt(runtime.DOMString)) anyerror!*runtime.Instance {

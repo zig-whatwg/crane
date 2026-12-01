@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 
@@ -10,7 +11,7 @@ pub const XRGPULayerInit = struct {
     /// A WebIDL dictionary (the binding's dictionary rules read this marker).
     pub const webidl_dictionary = true;
     colorFormat: enums.GPUTextureFormat,
-    depthStencilFormat: ?enums.GPUTextureFormat = null,
+    depthStencilFormat: webidl.Opt(?enums.GPUTextureFormat) = .notPassed(),
     textureUsage: ?typedefs.GPUTextureUsageFlags = null,
     space: *runtime.Instance,
     mipLevels: ?u32 = null,

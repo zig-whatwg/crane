@@ -217,30 +217,3 @@ pub fn get_loadEventStart(instance: *runtime.Instance) anyerror!u64 {
 pub fn get_loadEventEnd(instance: *runtime.Instance) anyerror!u64 {
     return fromLoadTiming(instance, "load_event_end");
 }
-
-/// Operation: toJSON (WebIDL default toJSON steps)
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceTiming.PerformanceTimingToJSON {
-    return .{
-        .navigationStart = try get_navigationStart(instance),
-        .unloadEventStart = try get_unloadEventStart(instance),
-        .unloadEventEnd = try get_unloadEventEnd(instance),
-        .redirectStart = try get_redirectStart(instance),
-        .redirectEnd = try get_redirectEnd(instance),
-        .fetchStart = try get_fetchStart(instance),
-        .domainLookupStart = try get_domainLookupStart(instance),
-        .domainLookupEnd = try get_domainLookupEnd(instance),
-        .connectStart = try get_connectStart(instance),
-        .connectEnd = try get_connectEnd(instance),
-        .secureConnectionStart = try get_secureConnectionStart(instance),
-        .requestStart = try get_requestStart(instance),
-        .responseStart = try get_responseStart(instance),
-        .responseEnd = try get_responseEnd(instance),
-        .domLoading = try get_domLoading(instance),
-        .domInteractive = try get_domInteractive(instance),
-        .domContentLoadedEventStart = try get_domContentLoadedEventStart(instance),
-        .domContentLoadedEventEnd = try get_domContentLoadedEventEnd(instance),
-        .domComplete = try get_domComplete(instance),
-        .loadEventStart = try get_loadEventStart(instance),
-        .loadEventEnd = try get_loadEventEnd(instance),
-    };
-}

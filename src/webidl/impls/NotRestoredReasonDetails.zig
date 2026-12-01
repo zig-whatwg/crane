@@ -55,8 +55,3 @@ fn reasonOf(instance: *runtime.Instance) !Reason {
 pub fn get_reason(instance: *runtime.Instance) anyerror!runtime.DOMString {
     return runtime.DOMString.initInterned((try reasonOf(instance)).name());
 }
-
-/// Operation: toJSON ([Default]): its reason.
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.NotRestoredReasonDetails.NotRestoredReasonDetailsToJSON {
-    return .{ .reason = runtime.DOMString.initInterned((try reasonOf(instance)).name()) };
-}

@@ -414,7 +414,9 @@ pub fn call_constructor(instance: *runtime.Instance, input: typedefs.RequestInfo
     const init_is_empty = (init_opts.method == null and
         init_opts.window == null and
         init_opts.headers == null and
-        init_opts.body == null and
+        // Present - `{body: null}` too - as WebIDL 3.2.18 makes it
+        // (codegen1 N2; Chrome, Firefox and Safari agree).
+        !init_opts.body.wasPassed() and
         init_opts.referrer == null and
         init_opts.referrerPolicy == null and
         init_opts.mode == null and
@@ -653,7 +655,8 @@ pub fn call_constructor(instance: *runtime.Instance, input: typedefs.RequestInfo
     // Step 35: If either init["body"] exists and is non-null or inputBody is
     // non-null, and request's method is `GET` or `HEAD`, then throw a
     // TypeError.
-    const has_init_body = init_opts.body != null;
+    const init_body = init_opts.body.getOrDefault(null);
+    const has_init_body = init_body != null;
     const method_is_get_or_head = std.mem.eql(u8, base_request.method, "GET") or
         std.mem.eql(u8, base_request.method, "HEAD");
 
@@ -692,7 +695,7 @@ pub fn call_constructor(instance: *runtime.Instance, input: typedefs.RequestInfo
     // Steps 36-37: If init["body"] exists and is non-null, initBody is the
     // body of extracting it, with keepalive set to request's keepalive, and
     // its type is appended as `Content-Type` unless the headers have one.
-    if (init_opts.body) |body_init| {
+    if (init_body) |body_init| {
         var extracted = fetch_body.extract(ctx.allocator, body_init, internal.request.keepalive) catch |err| return switch (err) {
             error.OutOfMemory => error.OutOfMemory,
             error.TypeError => error.TypeError,

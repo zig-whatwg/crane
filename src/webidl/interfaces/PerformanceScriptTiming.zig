@@ -104,34 +104,32 @@ pub const PerformanceScriptTiming = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for PerformanceScriptTiming
-    /// Generated from [Default] toJSON extended attribute
-    pub const PerformanceScriptTimingToJSON = struct {
-        id: u64,
-        name: runtime.DOMString,
-        entryType: runtime.DOMString,
-        startTime: DOMHighResTimeStamp,
-        duration: DOMHighResTimeStamp,
-        navigationId: u64,
-        invokerType: ScriptInvokerType,
-        invoker: runtime.DOMString,
-        executionStart: DOMHighResTimeStamp,
-        sourceURL: runtime.DOMString,
-        sourceFunctionName: runtime.DOMString,
-        sourceCharPosition: i64,
-        pauseDuration: DOMHighResTimeStamp,
-        forcedStyleAndLayoutDuration: DOMHighResTimeStamp,
-        windowAttribution: ScriptWindowAttribution,
-        sourceLine: i64,
-        sourceColumn: i64,
-        forcedStyleDuration: DOMHighResTimeStamp,
-        forcedLayoutDuration: DOMHighResTimeStamp,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
+        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
+        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
+        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
+        .{ "startTime", @import("interfaces").PerformanceScriptTiming, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceScriptTiming, "get_duration" },
+        .{ "name", @import("interfaces").PerformanceScriptTiming, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceScriptTiming, "get_entryType" },
+        .{ "invokerType", @import("interfaces").PerformanceScriptTiming, "get_invokerType" },
+        .{ "invoker", @import("interfaces").PerformanceScriptTiming, "get_invoker" },
+        .{ "executionStart", @import("interfaces").PerformanceScriptTiming, "get_executionStart" },
+        .{ "sourceURL", @import("interfaces").PerformanceScriptTiming, "get_sourceURL" },
+        .{ "sourceFunctionName", @import("interfaces").PerformanceScriptTiming, "get_sourceFunctionName" },
+        .{ "sourceCharPosition", @import("interfaces").PerformanceScriptTiming, "get_sourceCharPosition" },
+        .{ "pauseDuration", @import("interfaces").PerformanceScriptTiming, "get_pauseDuration" },
+        .{ "forcedStyleAndLayoutDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedStyleAndLayoutDuration" },
+        .{ "windowAttribution", @import("interfaces").PerformanceScriptTiming, "get_windowAttribution" },
+        .{ "sourceLine", @import("interfaces").PerformanceScriptTiming, "get_sourceLine" },
+        .{ "sourceColumn", @import("interfaces").PerformanceScriptTiming, "get_sourceColumn" },
+        .{ "forcedStyleDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedStyleDuration" },
+        .{ "forcedLayoutDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedLayoutDuration" },
     };
 
     const delegates = .{
@@ -153,8 +151,6 @@ pub const PerformanceScriptTiming = struct {
         .get_startTime = &get_startTime,
         .get_window = &get_window,
         .get_windowAttribution = &get_windowAttribution,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -316,10 +312,5 @@ pub const PerformanceScriptTiming = struct {
 
     pub fn get_forcedLayoutDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
         return try PerformanceScriptTimingImpl.get_forcedLayoutDuration(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PerformanceScriptTimingToJSON {
-        return try PerformanceScriptTimingImpl.call_toJSON(instance);
     }
 };

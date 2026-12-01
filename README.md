@@ -26,7 +26,7 @@ Measured continuously and published as static pages on GitHub Pages - the number
 - **[Web Platform Tests](https://zig-whatwg.github.io/crane/)** - Crane's 0.1 worklist ([`tests/wpt_0_1_worklist.txt`](tests/wpt_0_1_worklist.txt)) and its crashtests ([`tests/wpt_0_1_crashtests.txt`](tests/wpt_0_1_crashtests.txt)), run by the production build of the WPT runner (Crane exactly as `crane-release` builds it), per generation: passing subtests, blocking files, and every exempt file with its evidence ([`tools/wpt_gate_exemptions.txt`](tools/wpt_gate_exemptions.txt)).
 - **[JavaScript frameworks](https://zig-whatwg.github.io/crane/frameworks/)** - each framework's own test suite run in Crane beside Chrome.
 - **[Performance and memory](https://zig-whatwg.github.io/crane/performance/)** - Crane beside Chrome, Firefox, Safari, Lightpanda and Ladybird, per round.
-- **[MCP parity](https://zig-whatwg.github.io/crane/mcp/)** - Crane's MCP server against `chrome-devtools-mcp` 1.13.0, case by case. The 2026-11-28 run: 43 of 50 cases equal and 7 differing only where expected, each with its reason; 3 of its 66 tools not implemented yet (`configure_webauthn`, `list_webmcp_tools`, `execute_webmcp_tool`).
+- **[MCP parity](https://zig-whatwg.github.io/crane/mcp/)** - Crane's MCP server against `chrome-devtools-mcp` 1.13.0, case by case. The 2026-12-01 run: 49 of 56 cases equal and 7 differing only where expected, each expected difference naming the lines it hides and why; 2 of its 66 tools not implemented yet (`list_webmcp_tools`, `execute_webmcp_tool`).
 
 ---
 

@@ -161,22 +161,3 @@ pub fn get_children(instance: *runtime.Instance) anyerror!?runtime.JSValue {
     internal.has_children_array = true;
     return array.take();
 }
-
-/// Operation: toJSON ([Default]): every attribute, the arrays included.
-/// The binding copies the strings of a returned record without freeing
-/// them, so they are the backing struct's, borrowed; the arrays are holds
-/// handed over, which it releases (releaseReturnedDictionaryHandles).
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.NotRestoredReasons.NotRestoredReasonsToJSON {
-    const backing = &(try internalOf(instance)).backing;
-    const reasons = try get_reasons(instance);
-    errdefer if (reasons) |held| engine.releaseValue(.{ .value = held });
-    const children = try get_children(instance);
-    return .{
-        .src = backing.src,
-        .id = if (backing.id) |id| runtime.DOMString.initInterned(id) else null,
-        .name = if (backing.name) |name| runtime.DOMString.initInterned(name) else null,
-        .url = backing.url,
-        .reasons = reasons,
-        .children = children,
-    };
-}

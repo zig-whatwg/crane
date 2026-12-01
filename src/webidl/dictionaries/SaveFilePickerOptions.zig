@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const FilePickerOptions = @import("FilePickerOptions.zig").FilePickerOptions;
 
 pub const SaveFilePickerOptions = struct {
@@ -11,7 +12,7 @@ pub const SaveFilePickerOptions = struct {
     // Inherited from FilePickerOptions
     base: FilePickerOptions,
 
-    suggestedName: ?runtime.USVString = null,
+    suggestedName: webidl.Opt(?runtime.USVString) = .notPassed(),
 
     /// Optional members whose IDL type is nullable: a present null is the
     /// value null. Any other member's present null converts by its type.

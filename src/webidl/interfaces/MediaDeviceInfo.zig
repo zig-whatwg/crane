@@ -72,19 +72,13 @@ pub const MediaDeviceInfo = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for MediaDeviceInfo
-    /// Generated from [Default] toJSON extended attribute
-    pub const MediaDeviceInfoToJSON = struct {
-        deviceId: runtime.DOMString,
-        kind: MediaDeviceKind,
-        label: runtime.DOMString,
-        groupId: runtime.DOMString,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "deviceId", @import("interfaces").MediaDeviceInfo, "get_deviceId" },
+        .{ "kind", @import("interfaces").MediaDeviceInfo, "get_kind" },
+        .{ "label", @import("interfaces").MediaDeviceInfo, "get_label" },
+        .{ "groupId", @import("interfaces").MediaDeviceInfo, "get_groupId" },
     };
 
     const delegates = .{
@@ -92,8 +86,6 @@ pub const MediaDeviceInfo = struct {
         .get_groupId = &get_groupId,
         .get_kind = &get_kind,
         .get_label = &get_label,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -197,10 +189,5 @@ pub const MediaDeviceInfo = struct {
 
     pub fn get_groupId(instance: *runtime.Instance) anyerror!runtime.DOMString {
         return try MediaDeviceInfoImpl.get_groupId(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!MediaDeviceInfoToJSON {
-        return try MediaDeviceInfoImpl.call_toJSON(instance);
     }
 };

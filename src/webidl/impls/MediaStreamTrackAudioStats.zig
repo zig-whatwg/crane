@@ -56,13 +56,6 @@ pub fn get_maximumLatency(instance: *runtime.Instance) anyerror!typedefs.DOMHigh
     return error.NotImplemented;
 }
 
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.MediaStreamTrackAudioStats.MediaStreamTrackAudioStatsToJSON {
-    _ = instance;
-    // TODO: Populate ToJSON struct from instance state
-    return error.NotImplemented;
-}
-
 /// Operation: resetLatency
 pub fn call_resetLatency(instance: *runtime.Instance) anyerror!void {
     _ = instance;

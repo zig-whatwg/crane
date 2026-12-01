@@ -105,19 +105,13 @@ pub const DOMQuad = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for DOMQuad
-    /// Generated from [Default] toJSON extended attribute
-    pub const DOMQuadToJSON = struct {
-        p1: *runtime.Instance,
-        p2: *runtime.Instance,
-        p3: *runtime.Instance,
-        p4: *runtime.Instance,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "p1", @import("interfaces").DOMQuad, "get_p1" },
+        .{ "p2", @import("interfaces").DOMQuad, "get_p2" },
+        .{ "p3", @import("interfaces").DOMQuad, "get_p3" },
+        .{ "p4", @import("interfaces").DOMQuad, "get_p4" },
     };
 
     const delegates = .{
@@ -127,7 +121,6 @@ pub const DOMQuad = struct {
         .get_p4 = &get_p4,
 
         .call_getBounds = &call_getBounds,
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -333,11 +326,6 @@ pub const DOMQuad = struct {
     pub fn call_getBounds(instance: *runtime.Instance) anyerror!*runtime.Instance {
         // [NewObject] - Caller owns the returned object
         return try DOMQuadImpl.call_getBounds(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!DOMQuadToJSON {
-        return try DOMQuadImpl.call_toJSON(instance);
     }
 
     /// Extended attributes: [NewObject]
