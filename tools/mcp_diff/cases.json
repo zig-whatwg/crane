@@ -7458,7 +7458,8 @@
       "call": 5,
       "reason": "signCount after registration: Crane keeps 0, the WebAuthn L3 authenticatorMakeCredential step ('initialize the counter value as zero') and Firefox (mozilla-firefox/firefox 364f744e37ec dom/webauthn/authrs_bridge/src/test_token.rs make_credential: `let counter = 0`); Chrome 157 registers with 1 (device/fido/virtual_ctap2_device.cc OnMakeCredential, RegistrationData counter=1 and authData sign_counter 01ul); Safari leaves it uninitialised and never counts (WebKit 3c1a17b808f8 Source/WebKit/UIProcess/WebAuthentication/Virtual/VirtualHidConnection.cpp parseRequest, VirtualCredential.h `uint64_t signCount;`). The user's ruling [ruling mcp4-7], 8:21 AM ET 2026-12-01: keep 0. Only the signCount value is hidden.",
       "masked_fields": [
-        "signCount="
+        "signCount=",
+        "\"signCount\": "
       ]
     },
     {
@@ -7466,7 +7467,8 @@
       "call": 7,
       "reason": "signCount after registration: Crane keeps 0, the WebAuthn L3 authenticatorMakeCredential step ('initialize the counter value as zero') and Firefox (mozilla-firefox/firefox 364f744e37ec dom/webauthn/authrs_bridge/src/test_token.rs make_credential: `let counter = 0`); Chrome 157 registers with 1 (device/fido/virtual_ctap2_device.cc OnMakeCredential, RegistrationData counter=1 and authData sign_counter 01ul); Safari leaves it uninitialised and never counts (WebKit 3c1a17b808f8 Source/WebKit/UIProcess/WebAuthentication/Virtual/VirtualHidConnection.cpp parseRequest, VirtualCredential.h `uint64_t signCount;`). The user's ruling [ruling mcp4-7], 8:21 AM ET 2026-12-01: keep 0. Only the signCount value is hidden.",
       "masked_fields": [
-        "signCount="
+        "signCount=",
+        "\"signCount\": "
       ]
     }
   ]
