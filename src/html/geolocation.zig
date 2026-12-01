@@ -869,6 +869,19 @@ fn deliverPlatformResult(registry: *Registry, req: *PositionRequest, result: pla
     switch (result.error_code) {
         .none => {
             const coords = coordsFromPlatform(result);
+            // §6.6 step 6.2 stamps the position with acquisitionTime, the
+            // moment step 2 began acquiring. Golden rule 2, no newer spec
+            // (the step predates w3c/geolocation PR #153, 2024, an
+            // editorial correction): all three browsers stamp it with the
+            // platform position's own time, as Crane does - Chromium
+            // 1a444eb868a0 core/geolocation/geolocation.cc CreateGeoposition
+            // (ConvertTimeToEpochTimeStamp(position.timestamp)), WebKit
+            // c5a00e68aeab Modules/geolocation/Geolocation.cpp
+            // createGeolocationPosition (position->timestamp), Gecko
+            // 364f744e37ec dom/geolocation/Geolocation.cpp
+            // nsGeolocationRequest::SendLocation (the provider's position,
+            // its own GetTimestamp). Now only when the platform gave none
+            // (lane smalls3 item 5c).
             const ts: u64 = if (result.timestamp.ns_since_epoch > 0)
                 @intCast(@divFloor(result.timestamp.ns_since_epoch, std.time.ns_per_ms))
             else
@@ -937,13 +950,19 @@ pub fn platformPositionEvent(scope: *runtime.BrowserScope, watch: platform.Watch
 // ============================================================================
 
 /// §12 "set emulated position data" on `traversable` (a top-level traversable
-/// BrowsingContext). Updates `host_overrides.geolocation` and treats a non-null
-/// override as a significant change notifying active watches on `traversable`
-/// and its inclusive descendant documents.
+/// BrowsingContext): step 3.1 updates `host_overrides.geolocation`, and step
+/// 3.2 - "User agents MUST consider this as a significant change" - notifies
+/// the active watches on `traversable` and its inclusive descendant
+/// documents whatever the data, null included: a watch whose emulated
+/// position is cleared acquires one again, from the platform (lane smalls3
+/// item 5c, ruling smalls3-7). Chromium does the same
+/// (services/device/geolocation/geolocation_impl.cc
+/// GeolocationImpl::ClearOverride listens to the provider again).
 pub fn setEmulatedPositionData(traversable: *BrowsingContext, owner: Owner, data: ?GeolocationOverride) void {
     const top = traversable.getTop();
+    // Step 3.1.
     top.host_overrides.setGeolocation(owner, data);
-    if (data == null) return;
+    // Step 3.2.
     notifySignificantChange(top);
 }
 

@@ -1,4 +1,14 @@
 //! Implementation for SpeechRecognition interface
+//!
+//! Not implemented (lane smalls3 item 3, ruling smalls3-5): every member but
+//! the empty constructor is a NotImplemented stub - recognition needs a speech recognizer, the
+//! platform's `speech_recognition` capability, unsupported on every Crane
+//! platform (docs/platform-protocol.md) - and speech-api/ is outside the 0.1
+//! worklist (tools/wpt_subset.py has no entry for it). The `phrases`
+//! attribute (an ObservableArray<SpeechRecognitionPhrase>, the Web Speech
+//! API's contextual biasing, whose Chrome Intent to Ship on blink-dev, July
+//! 2025, was approved) waits with the rest of the interface, rather than being
+//! built alone on the shared ObservableArray adapter.
 
 const std = @import("std");
 const runtime = @import("runtime");

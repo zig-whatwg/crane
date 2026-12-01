@@ -164,7 +164,15 @@ rt { display: ruby-text; }
 
 /* CSS Color Adjustment 1 §3.1 / §5.2: Mark and MarkText resolve to yellow and
    black in both schemes and are preserved in forced colors mode (WPT
-   forced-colors-mode-03.html). */
+   forced-colors-mode-03.html).
+   Golden rule 2, no newer spec: HTML 15.3.4's sheet has "mark { background:
+   yellow; color: black; }" ("just a suggestion and can be changed based on
+   implementation feedback"); all three browsers' UA sheets use the system
+   colors - Chromium 1a444eb868a0 core/html/resources/html.css
+   (background-color: Mark; color: MarkText), Gecko 364f744e37ec
+   layout/style/res/html.css (background: Mark; color: MarkText), WebKit
+   c5a00e68aeab Source/WebCore/css/html.css (background-color: Mark; color:
+   MarkText). Lane smalls3 item 5b. */
 mark { background: Mark; color: MarkText; }
 
 abbr[title], acronym[title] { text-decoration: dotted underline; }

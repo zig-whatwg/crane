@@ -26,7 +26,6 @@ src/dom/user_activation_state.zig clock.@import 1
 src/dom/user_activation_state.zig clock.monotonicNanos 1
 src/fetch/algorithms/async_fetch.zig clock.@import 1
 src/fetch/algorithms/async_fetch.zig clock.monotonicMillis 2
-src/fetch/algorithms/async_fetch.zig curl.CURLINFO_HEADER_SIZE 1
 src/fetch/algorithms/http_fetch.zig clock.@import 1
 src/fetch/algorithms/http_fetch.zig clock.monotonicNanos 1
 src/fetch/algorithms/main_fetch.zig clock.@import 1
@@ -351,18 +350,7 @@ src/fetch/network/root.zig curl-wrapper.curl_backend.LibcurlBackend 1
 src/fetch/network/root.zig curl-wrapper.curl_backend.Transfer 1
 src/fetch/network/root.zig curl-wrapper.curl_backend.globalCleanup 1
 src/fetch/network/root.zig curl-wrapper.curl_backend.globalInit 1
-src/fetch/network/scheduler.zig clock.@import 1
-src/fetch/network/scheduler.zig clock.monotonicNanos 1
 src/fetch/network/scheduler.zig curl-wrapper.curl_backend.Transfer 1
-src/fetch/network/scheduler.zig curl.CURL 1
-src/fetch/network/scheduler.zig curl.CURLE_OK 1
-src/fetch/network/scheduler.zig curl.CURLINFO_REQUEST_SIZE 1
-src/fetch/network/scheduler.zig curl.CURLM 2
-src/fetch/network/scheduler.zig curl.CURLMSG_DONE 1
-src/fetch/network/scheduler.zig curl.CURLM_OK 1
-src/fetch/network/scheduler.zig curl.CURLPAUSE_CONT 1
-src/fetch/network/scheduler.zig curl.CURLPAUSE_RECV 1
-src/fetch/network/scheduler.zig curl.CURLcode 1
 src/file/algorithms/line_endings.zig builtin.os.tag 1
 src/file/blob_url_store.zig clock.@import 1
 src/file/blob_url_store.zig clock.wallMillis 1

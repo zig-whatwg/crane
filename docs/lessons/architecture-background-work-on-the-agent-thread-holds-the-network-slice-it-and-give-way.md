@@ -1,6 +1,7 @@
 # Architecture: Background work on an agent's thread holds its network - slice it small, and queue each slice behind a give-way task
 
 **Date**: 2026-11-21
+**Status** (2026-11-30, lane netthread1): the network no longer waits for the agent's thread - the Browser's network thread reads responses while the agent works, and its news wakes the loop. Work on the agent's thread still delays the DELIVERY of what arrived (the agent's network step), so the give-way order stands; the slices may grow (queue: revisit pscan's slice size).
 **Lesson**: Crane reads sockets only between tasks (browser/event_loop.zig `runOnceBlocking` step 2c, one network pump per turn). Work a browser does off the main thread - here the speculative HTML parser - delays every response that arrives while it runs. A slice queued during a turn also runs AHEAD of the response tasks that turn's pump queues.
 
 **Why**: Step 2 runs the tasks queued before the turn, then step 2c pumps the network, and a fetch that ended queues its task for the next turn. A slice that queues the next slice from inside its own task puts it ahead of that response task, so the response waits a whole slice before its task runs, even when it comes from the cache. WebKit and Blink scan all their input at once when the parser pauses (WebKit HTMLDocumentParser::pumpTokenizer; Blink PumpTokenizer -> ScanAndPreload, or BackgroundHTMLScanner on another thread). Their network reads on another thread or process, which a main-thread scan never holds.

@@ -1,4 +1,21 @@
 //! Implementation for CSSColor interface
+//!
+//! Not implemented, on purpose (lane smalls3 item 3, ruling smalls3-5): no
+//! browser ships CSSColor, so its members - `channels`, an
+//! ObservableArray<CSSColorPercent>, among them - stay NotImplemented and
+//! whether Crane should expose the interface at all is queue 79's audit of
+//! exposed interfaces no browser ships (tmp/plans/queue-0.1-post-audit.md).
+//! Read 2026-12-01: Chromium 326d2dd5776a has no CSSColor interface, and
+//! its CSSColorValue and CSSRGB are RuntimeEnabled=CSSColorTypedOM, status
+//! "experimental" (core/css/cssom/css_color_value.idl,
+//! platform/runtime_enabled_features.json5); WebKit c5a00e68aeab's
+//! (css/typedom/color/CSSOMColor.idl, InterfaceName=CSSColor) is
+//! EnabledBySetting=CSSTypedOMColorEnabled, defaultValue false, status
+//! testable (WTF/Scripts/Preferences/UnifiedWebPreferences.yaml), with its
+//! `channels` attribute commented out; Gecko 364f744e37ec's
+//! (dom/webidl/CSSColor.webidl) is behind CSSColorValue::IsEnabled, pref
+//! layout.css.typed-om-color.enabled false (modules/libpref/init/
+//! StaticPrefList.yaml). No worklist file tests it.
 
 const std = @import("std");
 const runtime = @import("runtime");

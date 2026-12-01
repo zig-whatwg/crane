@@ -376,7 +376,7 @@ today; a lane that implements the capability flips the constant.
 
 | Operation | Signature | Thread | Notes |
 |---|---|---|---|
-| `spawnThread` | `(options: ThreadOptions, entry: *const fn (?*anyopaque) callconv(.c) void, context: ?*anyopaque) Error!Thread` | any | `ThreadOptions{ name, stack_size, qos }` [thread_qos for qos]. Worker agents, IndexedDB's workers, a C embedder's Browser thread (decision 13). |
+| `spawnThread` | `(options: ThreadOptions, entry: *const fn (?*anyopaque) callconv(.c) void, context: ?*anyopaque) Error!Thread` | any | `ThreadOptions{ name, stack_size, qos }` [thread_qos for qos]. Worker agents, IndexedDB's workers, a C embedder's Browser thread (decision 13), a Browser's network thread (fetch.network.NetworkThread, lane netthread1). |
 | `joinThread` | `(thread: Thread) void` | any | |
 | `detachThread` | `(thread: Thread) void` | any | The thread releases itself when its entry returns; never joined. For a thread whose end nobody waits for by its handle (a release of the allocator's free memory). |
 | `currentThreadToken` | `() usize` | any | Cheap non-zero token uniquely identifying the calling thread among live threads, stable for the thread's lifetime (Darwin aarch64: `mrs tpidrro_el0 & ~7`, Apple `libpthread` TSD base; Linux/other: `std.Thread.getCurrentId()`). Used on hot allocator paths (`runtime.heap`). |
@@ -451,6 +451,17 @@ The platform moves bytes; every Fetch algorithm (redirects - the transport never
 cookies, CORS, caching, request bodies from streams) and the WebSocket protocol's state stay Crane's.
 kit/curl implements it (libcurl + mbedTLS; decision 5 keeps it on iOS for 0.1, URLSession later as an
 `.emulated` alternative).
+
+**Transfers progress on the Browser's network thread** (lane netthread1, [ruling netthread1-1]): one
+thread and one curl multi handle per Browser (kit/curl multi.zig; fetch.network.NetworkThread, owned
+by the Browser's network context), as Chromium's network service, Gecko's socket thread and WebKit's
+curlThread run theirs. A transfer is configured on its agent's thread and handed over; the thread
+drives it while the agent runs script and publishes what arrives to the agent's port, waking the
+agent's event loop (TaskSink.notify); the agent's network step delivers it. So the rows below read:
+`pollEventLoopPort` delivers what the network thread published, on the agent's thread, every
+callback inside it as before; `waitEventLoopPort` ends when the thread has news (no socket wait on the
+agent's thread). The transfers themselves still live in src/fetch/network until recipes step 2 moves
+them behind the port; only curl's multi calls are the kit's so far.
 
 | Operation | Signature | Thread | Notes |
 |---|---|---|---|

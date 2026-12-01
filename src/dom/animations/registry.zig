@@ -92,6 +92,11 @@ pub const Registry = struct {
     values_revision: u64 = 1,
     /// The last serial a resolved style took (effect_stack.nextStyleSerial).
     style_serial: u64 = 0,
+    /// The serials' epoch, which every cached style's key carries
+    /// (effect_stack.beginStyleRead), and the counter value at which the next
+    /// read starts the next one.
+    serial_epoch: u64 = 0,
+    serial_epoch_end: u64 = @import("effect_stack.zig").serial_epoch_span,
     /// The effects per target for `values_revision` (effect_stack.zig).
     targets: @import("effect_stack.zig").TargetIndex = .{},
     /// commitStyles' partial effect stack, armed for one style read
