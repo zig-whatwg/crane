@@ -686,10 +686,12 @@ pub const Contents = struct {
     pub fn collectCandidates(self: *const Contents, element: ElementKeys, pseudo: bool, quirks: bool, out: *std.ArrayList(u32), allocator: Allocator) Allocator.Error!void {
         if (pseudo) return out.appendSlice(allocator, self.buckets.pseudo.items);
         try out.appendSlice(allocator, self.buckets.universal.items);
-        // Dedicated pseudo-class buckets (Blink RuleSet::AddRule):
-        // :autofill never matches until autofill state exists; :focus/:focus-visible
-        // match only when focused; :root only on the document element; :link/:visited
-        // only on link-capable elements with href.
+        // Dedicated pseudo-class buckets (Blink RuleSet::AddRule): :autofill
+        // only on an element the autofill predicate matches (HTML 4.16.3,
+        // the one selector matching reads); :focus/:focus-visible only when
+        // focused; :root only on the document element; :link/:visited only
+        // on link-capable elements with href.
+        if (element.is_autofilled and self.buckets.autofill.items.len != 0) try out.appendSlice(allocator, self.buckets.autofill.items);
         if (element.is_focused and self.buckets.focus.items.len != 0) try out.appendSlice(allocator, self.buckets.focus.items);
         if (element.is_root and self.buckets.root.items.len != 0) try out.appendSlice(allocator, self.buckets.root.items);
         if (element.is_link and self.buckets.link.items.len != 0) try out.appendSlice(allocator, self.buckets.link.items);

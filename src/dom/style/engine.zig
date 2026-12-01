@@ -60,6 +60,7 @@ const navigable_container = @import("../navigable_container.zig");
 const top_layer_mod = @import("../top_layer.zig");
 const view_transition_tree = @import("../view_transitions.zig");
 const selector_matching = @import("../selector_matching.zig");
+const html_pseudo_classes = @import("../html_pseudo_classes.zig");
 const hooks = @import("hooks.zig");
 const sheet_mod = @import("sheet.zig");
 const style_rules = @import("rules.zig");
@@ -2986,6 +2987,10 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
         .is_focused = pseudo == null and res.isFocused(element, node),
         .is_root = is_root,
         .is_link = is_link,
+        // The :autofill bucket's rules (lane smalls3 item 1c): read through
+        // the predicate selector matching answers :autofill with, which
+        // matches HTML elements only.
+        .is_autofilled = pseudo == null and is_html and html_pseudo_classes.matches(element, .autofill),
     };
 
     var matcher = selector_matching.StyleMatcher.init(element, reads) orelse return;
