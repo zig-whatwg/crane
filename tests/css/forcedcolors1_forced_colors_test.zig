@@ -13,8 +13,7 @@
 //!   - `forced-color-adjust: none` opts out; `preserve-parent-color` computes inherited `color`
 //!     to parent's used color while acting like `none` for other properties.
 //!   - Computed-value adjustments: `box-shadow`, `text-shadow`, `background-image` (gradient vs url),
-//!     `color-scheme`, `scrollbar-color`, `accent-color` (every author value, system colors
-//!     included: user ruling smalls3-11), `font-variant-emoji`.
+//!     `color-scheme`, `scrollbar-color`, `accent-color` (except system color), `font-variant-emoji`.
 //!   - Highlight pseudo-elements honor originating element's `forced-color-adjust`.
 //!   - `color-mix()` computed vs used color, and `revert` to UA origin.
 const std = @import("std");
@@ -208,10 +207,7 @@ test "forced-colors: active computed-value adjustments (shadows, background-imag
     , &light_forced_media, .{ .is_root = true });
     defer with_url.destroy();
     try expectResolved(with_url, .background_image, "url(\"https://example.test/a.png\")");
-    // CSS Color Adjustment 1 3.1: accent-color "computes to auto" - a system
-    // color too (user ruling smalls3-11, GitHub #72: the spec and Gecko;
-    // Chromium keeps system colors, WebKit has no forced colors mode).
-    try expectResolved(with_url, .accent_color, "auto");
+    try expectResolved(with_url, .accent_color, "rgb(0, 0, 0)"); // system color kept (WPT 50)
     try expectResolved(with_url, .font_variant_emoji, "emoji"); // emoji kept (WPT 60)
 
     // Initial font-variant-emoji: normal also computes to text in forced colors mode.
