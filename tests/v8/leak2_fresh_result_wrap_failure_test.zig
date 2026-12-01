@@ -20,7 +20,9 @@
 //! makes them: every allocation of the realm cache's allocator, its free
 //! records set aside. The sweep at the end reads every accessor of a set of
 //! constructible objects with its wraps failing and names each one that left
-//! a platform object owned by nothing.
+//! a platform object owned by nothing: today none is a fresh result, and the
+//! kept children it finds are pinned as a known list that only goes down
+//! ([ruling leak2-6]).
 
 const std = @import("std");
 const test_process = @import("test_process.zig");
@@ -234,10 +236,79 @@ const fixtures =
     \\ () => new Range(), () => ((d) => new StaticRange({ startContainer: d, startOffset: 0, endContainer: d, endOffset: 0 }))(new Document())]
 ;
 
-test "the sweep: every accessor of a constructible object, read with its wraps failing, leaves no platform object owned by nothing" {
+/// What a kept child whose first read's wrap failed leaves behind.
+const KeptChildClass = enum {
+    /// The child outlives its owner: one object.
+    a_child_outlives_owner,
+    /// The whole tree stays: the owner and its node document with it.
+    b_whole_tree_stays,
+};
+
+/// The accessors the sweep finds leaving objects owned by nobody today, none
+/// of them a fresh result: each is a [SameObject] or cached child whose FIRST
+/// read's wrap failed, which its owner keeps though script never got it, and
+/// whose owner's teardown then never frees it ([ruling leak2-6]: the
+/// kept-child class is a queue item and an issue of its own; this lane's
+/// binding never touches these - the default-keep control above). Keyed
+/// `<the fixture's constructor>.<attribute>`. It only goes down: a key no
+/// longer leaking fails the sweep until it is removed here.
+const known_kept_child_leaks = [_]struct { []const u8, KeptChildClass }{
+    .{ "DOMQuad.p1", .a_child_outlives_owner },
+    .{ "DOMQuad.p2", .a_child_outlives_owner },
+    .{ "DOMQuad.p3", .a_child_outlives_owner },
+    .{ "DOMQuad.p4", .a_child_outlives_owner },
+    .{ "Document.implementation", .a_child_outlives_owner },
+    .{ "Document.applets", .a_child_outlives_owner },
+    .{ "Document.anchors", .b_whole_tree_stays },
+    .{ "Document.childNodes", .b_whole_tree_stays },
+    .{ "Document.children", .b_whole_tree_stays },
+    .{ "Document.embeds", .b_whole_tree_stays },
+    .{ "Document.forms", .b_whole_tree_stays },
+    .{ "Document.images", .b_whole_tree_stays },
+    .{ "Document.links", .b_whole_tree_stays },
+    .{ "Document.plugins", .b_whole_tree_stays },
+    .{ "Document.scripts", .b_whole_tree_stays },
+    .{ "HTMLInputElement.attributeStyleMap", .a_child_outlives_owner },
+    .{ "HTMLInputElement.classList", .a_child_outlives_owner },
+    .{ "HTMLInputElement.dataset", .a_child_outlives_owner },
+    .{ "HTMLInputElement.part", .a_child_outlives_owner },
+    .{ "HTMLInputElement.childNodes", .b_whole_tree_stays },
+    .{ "HTMLInputElement.children", .b_whole_tree_stays },
+    .{ "HTMLInputElement.labels", .b_whole_tree_stays },
+    .{ "HTMLFormElement.attributeStyleMap", .a_child_outlives_owner },
+    .{ "HTMLFormElement.classList", .a_child_outlives_owner },
+    .{ "HTMLFormElement.dataset", .a_child_outlives_owner },
+    .{ "HTMLFormElement.part", .a_child_outlives_owner },
+    .{ "HTMLFormElement.relList", .a_child_outlives_owner },
+    .{ "HTMLFormElement.childNodes", .b_whole_tree_stays },
+    .{ "HTMLFormElement.children", .b_whole_tree_stays },
+    .{ "HTMLSelectElement.attributeStyleMap", .a_child_outlives_owner },
+    .{ "HTMLSelectElement.classList", .a_child_outlives_owner },
+    .{ "HTMLSelectElement.dataset", .a_child_outlives_owner },
+    .{ "HTMLSelectElement.part", .a_child_outlives_owner },
+    .{ "HTMLSelectElement.childNodes", .b_whole_tree_stays },
+    .{ "HTMLSelectElement.children", .b_whole_tree_stays },
+    .{ "HTMLSelectElement.labels", .b_whole_tree_stays },
+    .{ "HTMLTableElement.attributeStyleMap", .a_child_outlives_owner },
+    .{ "HTMLTableElement.classList", .a_child_outlives_owner },
+    .{ "HTMLTableElement.dataset", .a_child_outlives_owner },
+    .{ "HTMLTableElement.part", .a_child_outlives_owner },
+    .{ "HTMLTableElement.childNodes", .b_whole_tree_stays },
+    .{ "HTMLTableElement.children", .b_whole_tree_stays },
+};
+
+fn knownKeptChildLeak(key: []const u8) ?usize {
+    for (known_kept_child_leaks, 0..) |known, i| {
+        if (std.mem.eql(u8, known[0], key)) return i;
+    }
+    return null;
+}
+
+test "the sweep: every accessor of a constructible object, read with its wraps failing, leaves nothing owned by nobody but the known kept children" {
     const page = try Page.open();
     defer page.close();
-    // "<fixture>:<name>" for every accessor on each fixture's prototype chain.
+    // "<fixture>:<its constructor>.<name>" for every accessor on each
+    // fixture's prototype chain.
     const list = try page.string("globalThis.fixtures = " ++ fixtures ++
         \\;
         \\(() => {
@@ -248,25 +319,29 @@ test "the sweep: every accessor of a constructible object, read with its wraps f
         \\    for (let p = o; p && p !== Object.prototype; p = Object.getPrototypeOf(p))
         \\      for (const name of Object.getOwnPropertyNames(p)) {
         \\        const d = Object.getOwnPropertyDescriptor(p, name);
-        \\        if (d && d.get && name !== '__proto__') out.push(i + ':' + name);
+        \\        if (d && d.get && name !== '__proto__') out.push(i + ':' + o.constructor.name + '.' + name);
         \\      }
         \\  });
         \\  return [...new Set(out)].join('\n');
         \\})()
     );
     defer testing.allocator.free(list);
-    var leaked: usize = 0;
+    var unknown: usize = 0;
+    var wrong_class: usize = 0;
     var members: usize = 0;
+    var seen: [known_kept_child_leaks.len]bool = @splat(false);
     var lines = std.mem.tokenizeScalar(u8, list, '\n');
     while (lines.next()) |entry| {
         const colon = std.mem.indexOfScalar(u8, entry, ':') orelse continue;
+        const key = entry[colon + 1 ..];
+        const dot = std.mem.lastIndexOfScalar(u8, key, '.') orelse continue;
         members += 1;
         // A fixture of its own, made, read with its wraps failing, dropped
         // and collected: what its owner keeps goes with it, what nobody owns
         // stays. Once to warm up, then measured from before it was made.
         const make = try std.fmt.allocPrint(testing.allocator, "globalThis.fx = fixtures[{s}](); 'made'", .{entry[0..colon]});
         defer testing.allocator.free(make);
-        const read = try std.fmt.allocPrint(testing.allocator, "(() => {{ try {{ void fx['{s}']; }} catch (e) {{}} return 'read'; }})()", .{entry[colon + 1 ..]});
+        const read = try std.fmt.allocPrint(testing.allocator, "(() => {{ try {{ void fx['{s}']; }} catch (e) {{}} return 'read'; }})()", .{key[dot + 1 ..]});
         defer testing.allocator.free(read);
         var before: usize = 0;
         for (0..2) |pass| {
@@ -278,14 +353,31 @@ test "the sweep: every accessor of a constructible object, read with its wraps f
             try page.collect();
         }
         const after = liveSlots();
-        if (after > before) {
-            leaked += 1;
-            std.debug.print("sweep: fixture {s} .{s} left {d} platform object(s) owned by nothing\n", .{ entry[0..colon], entry[colon + 1 ..], after - before });
+        if (after <= before) continue;
+        const left = after - before;
+        const known = knownKeptChildLeak(key) orelse {
+            unknown += 1;
+            std.debug.print("sweep: {s} left {d} platform object(s) owned by nothing, and is not a known kept child\n", .{ key, left });
+            continue;
+        };
+        seen[known] = true;
+        const class: KeptChildClass = if (left == 1) .a_child_outlives_owner else .b_whole_tree_stays;
+        if (class != known_kept_child_leaks[known][1]) {
+            wrong_class += 1;
+            std.debug.print("sweep: {s} left {d} platform object(s): class {s}, listed as {s}\n", .{ key, left, @tagName(class), @tagName(known_kept_child_leaks[known][1]) });
         }
     }
-    std.debug.print("sweep: {d} accessors read with their wraps failing, {d} left objects owned by nothing\n", .{ members, leaked });
-    try testing.expect(members > 100);
-    try testing.expectEqual(@as(usize, 0), leaked);
+    var gone: usize = 0;
+    for (known_kept_child_leaks, seen) |known, was_seen| {
+        if (was_seen) continue;
+        gone += 1;
+        std.debug.print("sweep: {s} no longer leaks: remove it from known_kept_child_leaks\n", .{known[0]});
+    }
+    std.debug.print("sweep: {d} accessors read with their wraps failing; {d} known kept children still leak, {d} unknown leaks, {d} known no longer leak\n", .{ members, known_kept_child_leaks.len - gone, unknown, gone });
+    try testing.expect(members > 1000);
+    try testing.expectEqual(@as(usize, 0), unknown);
+    try testing.expectEqual(@as(usize, 0), wrong_class);
+    try testing.expectEqual(@as(usize, 0), gone);
 }
 
 test "the binding frees a fresh result only when nothing else may own it: a pending-activity keep or a wrapper leaves it" {
