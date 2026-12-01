@@ -337,6 +337,21 @@ fn hitAt(document: *runtime.Instance, x: f64, y: f64) ?*runtime.Instance {
 /// Local-only commands invoked exclusively by Crane's in-process MCP server
 /// (`SessionLink.is_local == true`). External WebSocket/pipe CDP clients
 /// always receive standard method-not-found (-32601).
+///
+/// Why private methods (lane mcp4, 2026-12-01): no public CDP method can
+/// target an element without geometry. Puppeteer's ElementHandle.click
+/// (what chrome-devtools-mcp v1.13.0's click, hover, drag and fill run)
+/// takes the centre of the element's first getClientRects() box and sends
+/// Input.dispatchMouseEvent there for the browser to hit-test; with no
+/// layout capability Crane's getClientRects is empty, DOM.getContentQuads
+/// and getBoxModel cannot compute a box, and dispatchMouseEvent hits
+/// nothing (`hitAt`, decision D7). Every other CDP input method is
+/// point-based too. These methods give the element-targeted trusted input
+/// the user's ruling of 2026-11-23 (option 2) requires. The user's ruling
+/// [ruling mcp4-8] (2026-12-01, superseding [ruling mcp4-3]'s removal for
+/// 0.1) keeps them until approximate geometry lands (roadmap approx-layout,
+/// 0.2); then they are removed and the MCP tools send Puppeteer's public
+/// sequence.
 pub fn dispatchRaw(session: *PageSession, method: []const u8, raw: []const u8) bool {
     if (!session.link.is_local) return false;
     const Action = enum { check, click, hover, drag_start, drag_drop };

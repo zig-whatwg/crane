@@ -360,6 +360,9 @@ pub const Error = error{
     InvalidExtension,
     InvalidRegex,
     InvalidClassIndex,
+    /// The class has no node under the filter: the reference's worker
+    /// throws building its provider (getClassNodes).
+    ClassAbsentUnderFilter,
 } || Allocator.Error;
 
 pub const HeapSnapshot = struct {
@@ -2496,7 +2499,16 @@ pub const HeapSnapshot = struct {
         defer if (filter_opt) |*f| f.deinit(self.allocator);
 
         const raw_map = try self.computeAggregatesMap(arena, if (filter_opt) |*f| f else null);
-        const agg = raw_map.get(class_key) orelse return &.{};
+        // HeapSnapshotManager.getNodesById (chrome-devtools-mcp v1.13.0
+        // src/processors/HeapSnapshotManager.ts) asks the worker for
+        // createNodesProviderForClass(className, filter), which reads
+        // `this.aggregatesWithFilter(nodeFilter)[classKey].idxs`
+        // (devtools-frontend HeapSnapshot.ts, bundled as
+        // third_party/devtools-heap-snapshot-worker.js): a class no node of
+        // the filter belongs to throws there, the factory leaves no object,
+        // and the proxy's serializeItemsRange call then fails in the worker
+        // (HeapSnapshotWorkerProxy.callFactoryMethod without a callback).
+        const agg = raw_map.get(class_key) orelse return error.ClassAbsentUnderFilter;
 
         var items: std.ArrayList(NodeItem) = .empty;
         try items.ensureTotalCapacity(arena, agg.idxs.items.len);

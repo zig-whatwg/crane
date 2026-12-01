@@ -18,7 +18,8 @@ const Page = session_mod.Page;
 const str = session_mod.str;
 const Response = @import("../response.zig").Response;
 const elements = @import("../elements.zig");
-const validate = @import("../validate.zig");
+const json_error = @import("../json_error.zig");
+const ajv = @import("../ajv.zig");
 const snapshot_tools = @import("snapshot.zig");
 const script_tools = @import("script.zig");
 
@@ -80,17 +81,29 @@ fn executeThirdPartyDeveloperTool(ctx: *Context, args: std.json.ObjectMap, page:
         .{},
     );
 
-    // jsonObjectTransform: parse optional JSON-stringified object params.
+    // jsonObjectTransform (src/tools/ToolDefinition.ts) through zodTransform:
+    // an empty string is no params; JSON.parse's SyntaxError message, or
+    // zod's record check, is the issue under `params`.
     var params_val: std.json.Value = .{ .object = .empty };
-    if (registry.stringArg(args, "params")) |raw_params| {
-        const parsed = std.json.parseFromSliceLeaky(std.json.Value, ctx.arena, raw_params, .{}) catch {
-            return ctx.failPlain("Input validation error: Invalid arguments for tool execute_3p_developer_tool: params: Invalid JSON", .{});
+    if (registry.stringArg(args, "params")) |raw_params| if (raw_params.len != 0) {
+        if (try json_error.parseError(ctx.arena, raw_params)) |message| {
+            return ctx.failPlain("Input validation error: Invalid arguments for tool execute_3p_developer_tool: params: {s}", .{message});
+        }
+        const parsed = std.json.parseFromSliceLeaky(std.json.Value, ctx.arena, raw_params, .{}) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            // A stated deviation: JSON.parse accepts a lone surrogate's \u
+            // escape, which std.json refuses (RFC 8259 leaves it open). The
+            // reference would pass such a string on; Crane refuses the call,
+            // naming why, rather than altering the parameters.
+            // TODO(mcp4): build the value in json_error's parser instead.
+            else => return ctx.fail("execute_3p_developer_tool's params hold a lone surrogate (\\uD800-\\uDFFF unpaired), which Crane's MCP server cannot pass to the tool.", .{}),
         };
         if (parsed != .object) {
-            return ctx.failPlain("Input validation error: Invalid arguments for tool execute_3p_developer_tool: params: Expected a JSON object", .{});
+            // zod 4's record check: "Invalid input: expected record, received <type>".
+            return ctx.failPlain("Input validation error: Invalid arguments for tool execute_3p_developer_tool: params: Invalid input: expected record, received {s}", .{zodParsedType(parsed)});
         }
         params_val = parsed;
-    }
+    };
 
     const groups = try discover(ctx, target);
     var found_tool: ?DiscoveredTool = null;
@@ -104,11 +117,12 @@ fn executeThirdPartyDeveloperTool(ctx: *Context, args: std.json.ObjectMap, page:
     }
     const tool = found_tool orelse return ctx.fail("Tool {s} not found", .{tool_name});
 
-    // Validate params against the tool's rewritten inputSchema.
-    if (tool.input_schema == .object) {
-        if (try validate.check(ctx.arena, tool_name, tool.input_schema.object, params_val)) |err_msg| {
-            return ctx.fail("Invalid parameters for tool {s}: {s}", .{ tool_name, err_msg });
-        }
+    // The page tool's inputSchema, checked as the reference does: `new
+    // ajv().compile(tool.inputSchema)`, then `ajvInstance.errorsText(
+    // validate.errors)` (src/tools/thirdPartyDeveloper.ts; ajv 6.15.0,
+    // ajv.zig).
+    if (try ajv.errorsText(ctx.arena, tool.input_schema, params_val)) |err_msg| {
+        return ctx.fail("Invalid parameters for tool {s}: {s}", .{ tool_name, err_msg });
     }
 
     // Resolve top-level `{ uid: "<string>" }` parameters to Element handles
@@ -542,4 +556,16 @@ test "replaceHtmlElementsWithUids rewrites x-mcp-type HTMLElement schemas recurs
     const uid_prop = el.get("properties").?.object.get("uid").?.object;
     try std.testing.expectEqualStrings("string", uid_prop.get("type").?.string);
     try std.testing.expectEqualStrings("uid", el.get("required").?.array.items[0].string);
+}
+
+/// zod 4's parsedType of a JSON value, as its invalid_type message names it.
+fn zodParsedType(value: std.json.Value) []const u8 {
+    return switch (value) {
+        .null => "null",
+        .bool => "boolean",
+        .integer, .float, .number_string => "number",
+        .string => "string",
+        .array => "array",
+        .object => "object",
+    };
 }
