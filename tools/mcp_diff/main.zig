@@ -860,8 +860,23 @@ fn setApart(gpa: Allocator, arena: Allocator, io: Io, chrome_page: *ChromePage, 
         return;
     };
     if (!std.mem.eql(u8, text, answer.text)) answer.raw = answer.text;
-    answer.text = text;
+    answer.text = structuredApart(arena, text, &replay.fates) catch text;
     if (dropped + nodeless > 0) answer.note = std.fmt.allocPrint(arena, "Chrome's user-agent shadow nodes set apart: {d} dropped, {d} made nodeless, uids renumbered", .{ dropped, nodeless }) catch "";
+}
+
+/// The answer's structuredContent (after its text, client.answerOf) with
+/// its `snapshot` set apart as the text was (user_agent.setApartJson).
+fn structuredApart(arena: Allocator, text: []const u8, fates: *const std.StringHashMapUnmanaged(user_agent.Fate)) ![]const u8 {
+    const marker = "## structuredContent\n";
+    const at = std.mem.indexOf(u8, text, marker) orelse return text;
+    var value = try std.json.parseFromSliceLeaky(std.json.Value, arena, text[at + marker.len ..], .{});
+    if (value != .object) return text;
+    const snapshot = value.object.get("snapshot") orelse return text;
+    try value.object.put(arena, "snapshot", try user_agent.setApartJson(arena, snapshot, fates));
+    var out: Io.Writer.Allocating = .init(arena);
+    try out.writer.writeAll(text[0 .. at + marker.len]);
+    try client.writeCanonical(arena, &out.writer, value, 0);
+    return out.written();
 }
 
 const Options = struct {
