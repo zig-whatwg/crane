@@ -409,6 +409,10 @@ pub const Expected = struct {
     /// The whole call differs and the reason says why: a behaviour, not a
     /// line, differs (a refusal where the other side answers).
     whole_call: bool = false,
+    /// Fields ("signCount=") whose value - up to the next ", " or the line's
+    /// end - is left out of the comparison: one value within a line that
+    /// must otherwise be equal.
+    masked_fields: []const []const u8 = &.{},
 };
 
 /// A call's verdict (lane mcp4, audit report C L4).
@@ -438,7 +442,7 @@ fn masked(arena: Allocator, text: []const u8, e: Expected) ![]const u8 {
         const dropped = for (e.drop_line_prefixes) |prefix| {
             if (std.mem.startsWith(u8, line, prefix)) break true;
         } else false;
-        if (!dropped) try lines.append(arena, line);
+        if (!dropped) try lines.append(arena, try maskFields(arena, line, e.masked_fields));
     }
     var i: usize = 0;
     while (i < lines.items.len) : (i += 1) {
@@ -452,6 +456,27 @@ fn masked(arena: Allocator, text: []const u8, e: Expected) ![]const u8 {
         i = end - 1;
     }
     return std.mem.join(arena, "\n", lines.items);
+}
+
+/// `line` with each masked field's value as "*".
+fn maskFields(arena: Allocator, line: []const u8, fields: []const []const u8) ![]const u8 {
+    var out = line;
+    for (fields) |field| {
+        var result: std.ArrayList(u8) = .empty;
+        var rest = out;
+        var changed = false;
+        while (std.mem.indexOf(u8, rest, field)) |at| {
+            changed = true;
+            try result.appendSlice(arena, rest[0 .. at + field.len]);
+            try result.append(arena, '*');
+            const tail = rest[at + field.len ..];
+            rest = tail[(std.mem.indexOf(u8, tail, ", ") orelse tail.len)..];
+        }
+        if (!changed) continue;
+        try result.appendSlice(arena, rest);
+        out = result.items;
+    }
+    return out;
 }
 
 fn lessThan(_: void, x: []const u8, y: []const u8) bool {
@@ -498,8 +523,8 @@ pub fn checkCases(cases: Cases) ![]const u8 {
         }
         if (e.call == 0 or e.call > tools) return "an expected difference names no call of its case";
         if (e.reason.len == 0) return "an expected difference gives no reason";
-        if (!e.whole_call and e.drop_line_prefixes.len == 0 and e.unordered_sections.len == 0) {
-            return "an expected difference names no lines to hide (drop_line_prefixes, unordered_sections) and does not say it hides its whole call (whole_call)";
+        if (!e.whole_call and e.drop_line_prefixes.len == 0 and e.unordered_sections.len == 0 and e.masked_fields.len == 0) {
+            return "an expected difference names no lines to hide (drop_line_prefixes, unordered_sections, masked_fields) and does not say it hides its whole call (whole_call)";
         }
     }
     return "";
@@ -1228,7 +1253,26 @@ test "an expected difference hides only the lines it names; the rest must be equ
     const unsaid = try parseCases(arena,
         \\{"cases":[{"name":"u","calls":[{"tool":"list_pages","args":{}}]}],"expected":[{"case":"u","call":1,"reason":"r"}]}
     );
-    try std.testing.expectEqualStrings("an expected difference names no lines to hide (drop_line_prefixes, unordered_sections) and does not say it hides its whole call (whole_call)", try checkCases(unsaid));
+    try std.testing.expectEqualStrings("an expected difference names no lines to hide (drop_line_prefixes, unordered_sections, masked_fields) and does not say it hides its whole call (whole_call)", try checkCases(unsaid));
+}
+
+test "a masked field hides only its value: the rest of the line must be equal ([ruling mcp4-7])" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const cases = try parseCases(arena,
+        \\{"cases":[{"name":"w","calls":[{"tool":"configure_webauthn","args":{}}]}],
+        \\ "expected":[{"case":"w","call":1,"reason":"r","masked_fields":["signCount="]}]}
+    );
+    try std.testing.expectEqualStrings("", try checkCases(cases));
+    const chrome: client.Answer = .{ .text = "### Credentials\n- credentialId=x, rpId=a, discoverable=true, signCount=1, userName=m", .is_error = false };
+    const crane: client.Answer = .{ .text = "### Credentials\n- credentialId=x, rpId=a, discoverable=true, signCount=0, userName=m", .is_error = false };
+    const crane_user: client.Answer = .{ .text = "### Credentials\n- credentialId=x, rpId=a, discoverable=true, signCount=0, userName=n", .is_error = false };
+    const last: client.Answer = .{ .text = "- a=1, signCount=5", .is_error = false };
+    const last_other: client.Answer = .{ .text = "- a=1, signCount=7", .is_error = false };
+    try std.testing.expectEqual(Verdict.expected, try callVerdict(arena, cases, "w", 1, chrome, crane));
+    try std.testing.expectEqual(Verdict.differs, try callVerdict(arena, cases, "w", 1, chrome, crane_user));
+    try std.testing.expectEqual(Verdict.expected, try callVerdict(arena, cases, "w", 1, last, last_other));
 }
 
 test "normalised: a WebAuthn credential id keeps only its length; the localhost fixture origin" {
