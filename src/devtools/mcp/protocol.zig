@@ -531,3 +531,14 @@ test "roots: a client that does not offer them is never asked and no call waits"
     try testing.expectEqual(@as(?[]u8, null), try p.handle(arena, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"));
     try testing.expectEqual(@as(?[]u8, null), try p.rootsWaitRequest(arena, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"echo\"}}"));
 }
+
+test "outputs sanitised: a tool's text is well-formed JSON - a lone surrogate escaped as JSON.stringify writes it, bytes that are no UTF-8 as U+FFFD (design section 3; audit report C)" {
+    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    // WTF-8 U+D800 (a lone surrogate a page's string can hold), a stray
+    // 0xFF, a truncated sequence, then UTF-8 that is kept as it is.
+    try writeString(&out.writer, "a\xed\xa0\x80b\xffc\xe2\x82d\u{1F600}\u{e9}\"\n");
+    try std.testing.expectEqualStrings("\"a\\ud800b\u{FFFD}c\u{FFFD}d\u{1F600}\u{e9}\\\"\\n\"", out.written());
+    // Whatever the tool's text held, the message is UTF-8 (RFC 8259 8.1).
+    try std.testing.expect(std.unicode.utf8ValidateSlice(out.written()));
+}
