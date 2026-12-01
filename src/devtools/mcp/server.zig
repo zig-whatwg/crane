@@ -130,6 +130,8 @@ pub const McpServer = struct {
             .page_id_routing = options.page_id_routing,
             .max_navigation_saved = options.max_navigation_saved,
             .categories = options.categories,
+            .category_webauthn = options.category_webauthn,
+            .screenshot_format = options.screenshot_format,
         });
         errdefer allocator.free(tools_json);
         // The input schemas each call is checked against.
@@ -148,6 +150,8 @@ pub const McpServer = struct {
         session.redact_network_headers = options.redact_network_headers;
         session.source_maps = options.source_maps;
         session.categories = options.categories;
+        session.category_webauthn = options.category_webauthn;
+        session.screenshot_format = options.screenshot_format;
         self.* = .{
             .allocator = allocator,
             .link = link,

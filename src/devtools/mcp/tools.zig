@@ -49,6 +49,9 @@ pub const Tool = struct {
     /// conditions: ['experimentalVision'] — offered only when
     /// `--experimentalVision` is enabled.
     experimental_vision: bool = false,
+    /// category: webauthn — offered only when `--categoryWebauthn` is
+    /// enabled (configure_webauthn).
+    category_webauthn: bool = false,
     /// conditions: ['slim'] — offered ONLY in `--slim` mode.
     slim: bool = false,
     /// conditions: ['javascriptEvaluation'] — offered only while
@@ -76,6 +79,10 @@ pub const ListOptions = struct {
     max_navigation_saved: u32 = 3,
     /// The default-on categories (`--no-category-<name>`).
     categories: Categories = .{},
+    /// `--categoryWebauthn`.
+    category_webauthn: bool = false,
+    /// `--screenshotFormat`: take_screenshot's format default (null: png).
+    screenshot_format: ?[]const u8 = null,
 };
 
 /// chrome-devtools-mcp v1.13.0's default-on tool categories
@@ -146,6 +153,7 @@ pub fn offered(tool: Tool, flags: ListOptions) bool {
     if (tool.category_network_mocks and !flags.category_network_mocks) return false;
     if (tool.category_experimental_third_party and !flags.category_experimental_third_party) return false;
     if (tool.experimental_vision and !flags.experimental_vision) return false;
+    if (tool.category_webauthn and !flags.category_webauthn) return false;
     return true;
 }
 
@@ -177,6 +185,17 @@ fn adjustDefinition(arena: Allocator, definition: *std.json.Value, tool: Tool, f
             if (required.array.items.len == 0) _ = schema.object.orderedRemove("required");
         };
     }
+    // take_screenshot's format (src/tools/screenshot.ts): `defaultFormat =
+    // screenshotFormat ?? 'png'` is the schema's default and its
+    // description's last word.
+    if (flags.screenshot_format) |format| if (std.mem.eql(u8, tool.name, "take_screenshot")) {
+        if (properties.object.getPtr("format")) |prop| if (prop.* == .object) {
+            // Both members are in the copied definition: replaced in place
+            // (the map belongs to the parse's arena).
+            if (prop.object.getPtr("default")) |default| default.* = .{ .string = format };
+            if (prop.object.getPtr("description")) |description| description.* = .{ .string = try std.fmt.allocPrint(arena, "Type of format to save the screenshot as. Default is \"{s}\"", .{format}) };
+        };
+    };
     if (flags.max_navigation_saved != collectors.default_max_navigations) {
         for ([_][]const u8{ "includePreservedMessages", "includePreservedRequests" }) |param| {
             const prop = properties.object.getPtr(param) orelse continue;
