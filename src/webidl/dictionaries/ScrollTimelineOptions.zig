@@ -3,12 +3,13 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const enums = @import("enums");
 
 pub const ScrollTimelineOptions = struct {
     /// A WebIDL dictionary (the binding's dictionary rules read this marker).
     pub const webidl_dictionary = true;
-    source: ?*runtime.Instance = null,
+    source: webidl.Opt(?*runtime.Instance) = .notPassed(),
     axis: ?enums.ScrollAxis = null,
 
     /// Optional members' IDL default values: a member the value leaves

@@ -155,6 +155,26 @@ pub const Options = struct {
 pub const max_body_bytes: usize = 4 * 1024 * 1024;
 const read_chunk_size: usize = 16 * 1024;
 
+/// Whether a request's Host header is one the server answers: what
+/// Chrome's DevTools server serves (devtools_http_handler.cc
+/// RequestIsSafeToServe: none, an IP literal or a localhost name), and,
+/// for a server bound to a non-loopback name, that name. The Host check is
+/// a DNS-rebinding defence: a rebound page's requests carry the attacker's
+/// name, never the name the host bound (the MCP TypeScript SDK's
+/// `allowedHosts` takes the same list), and off loopback TLS and the
+/// bearer token are required besides (audit report C L7; [ruling mcp4-1]:
+/// a phone serving a laptop is reached by its name, as design section 3
+/// intends).
+pub fn hostAccepted(host_header: ?[]const u8, bind_host: []const u8) bool {
+    if (devtools_http.hostIsSafe(host_header)) return true;
+    if (isLoopbackHost(bind_host)) return false;
+    const value = host_header orelse return false;
+    const host = if (std.mem.lastIndexOfScalar(u8, value, ':')) |colon| value[0..colon] else value;
+    const a = std.mem.trimEnd(u8, host, ".");
+    const b = std.mem.trimEnd(u8, std.mem.trim(u8, bind_host, " \t"), ".");
+    return a.len != 0 and std.ascii.eqlIgnoreCase(a, b);
+}
+
 /// Whether `host` names a loopback interface (`""`, `"localhost"`,
 /// `"127.x.y.z"`, `"::1"`, `"[::1]"`).
 pub fn isLoopbackHost(host: []const u8) bool {
@@ -385,6 +405,9 @@ const Conn = struct {
 pub const HttpServer = struct {
     allocator: Allocator,
     options: Options,
+    /// The host name it was bound to, OWNED: a Host the check accepts
+    /// (`hostAccepted`); the caller's string need not outlive `start`.
+    bind_host: []u8,
     owned_origins: [][]u8,
     origin_slices: [][]const u8,
     listener: platform.DevtoolsListener,
@@ -465,6 +488,8 @@ pub const HttpServer = struct {
 
         const mcp_server = try McpServer.createWith(allocator, devtools, options.mcp);
         errdefer mcp_server.destroy();
+        const bind_host = try allocator.dupe(u8, options.host);
+        errdefer allocator.free(bind_host);
 
         var stored_options = options;
         stored_options.allowed_origins = origin_slices;
@@ -473,6 +498,7 @@ pub const HttpServer = struct {
         self.* = .{
             .allocator = allocator,
             .options = stored_options,
+            .bind_host = bind_host,
             .owned_origins = owned_origins,
             .origin_slices = origin_slices,
             .listener = listener,
@@ -588,6 +614,7 @@ pub const HttpServer = struct {
         platform.devtoolsWakeClose(self.wake);
         for (self.owned_origins) |o| self.allocator.free(o);
         self.allocator.free(self.owned_origins);
+        self.allocator.free(self.bind_host);
         self.allocator.free(self.origin_slices);
         self.allocator.destroy(self);
     }
@@ -1024,8 +1051,9 @@ pub const HttpServer = struct {
     /// read: Host, Origin, no token in the query, the bearer token. True:
     /// refused (answered; the connection closes).
     fn refuse(self: *HttpServer, io: *ConnIo, arena: Allocator, req: *const devtools_http.Request) bool {
-        // Security 1: Host validation (DNS rebinding defense, matching devtools/http.zig).
-        if (!devtools_http.hostIsSafe(req.header("host"))) {
+        // Security 1: Host validation (DNS rebinding defense: devtools/http.zig's
+        // check, and a non-loopback server's own bind name).
+        if (!hostAccepted(req.header("host"), self.bind_host)) {
             writeJsonResponse(io, arena, 403, null, "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"" ++ devtools_http.host_refused_message ++ "\"}}", true) catch {};
             return true;
         }
@@ -1733,6 +1761,26 @@ pub const capi = struct {
 // ---------------------------------------------------------------------------
 // Unit tests
 // ---------------------------------------------------------------------------
+
+test "hostAccepted: an IP literal or a localhost name, and a non-loopback server's own bind name (audit report C L7)" {
+    const t = std.testing;
+    // Loopback-bound: Chrome's RequestIsSafeToServe alone.
+    try t.expect(hostAccepted(null, "127.0.0.1"));
+    try t.expect(hostAccepted("127.0.0.1:9223", "127.0.0.1"));
+    try t.expect(hostAccepted("localhost:9223", "127.0.0.1"));
+    try t.expect(!hostAccepted("phone.local:9223", "127.0.0.1"));
+    try t.expect(!hostAccepted("evil.test", "localhost"));
+    // Bound to a name (TLS and the bearer token required): that name too,
+    // any case, with or without its port and a trailing dot.
+    try t.expect(hostAccepted("phone.local:9443", "phone.local"));
+    try t.expect(hostAccepted("PHONE.Local.:9443", "phone.local"));
+    try t.expect(hostAccepted("phone.local", "phone.local."));
+    try t.expect(hostAccepted("192.168.1.5:9443", "phone.local"));
+    try t.expect(!hostAccepted("evil.test:9443", "phone.local"));
+    try t.expect(!hostAccepted("phone.local.evil.test:9443", "phone.local"));
+    try t.expect(!hostAccepted("evil.phone.local:9443", "phone.local"));
+    try t.expect(!hostAccepted(":9443", "phone.local"));
+}
 
 test "isLoopbackHost distinguishes loopback from non-loopback addresses" {
     try std.testing.expect(isLoopbackHost(""));

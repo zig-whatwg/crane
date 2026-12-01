@@ -38,9 +38,3 @@ pub fn deinit(instance: *runtime.Instance) void {
     // TODO: Clean up your instance resources here
     _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformancePaintTiming.PerformancePaintTimingToJSON {
-    _ = instance;
-    return error.NotImplemented;
-}

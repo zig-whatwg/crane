@@ -1,13 +1,14 @@
-//! A [Default] toJSON result keeps a nullable attribute nullable.
+//! A [Default] toJSON collects a nullable attribute, and an interface with
+//! no attribute still gets its (empty) list.
 //!
-//! WebIDL's default toJSON steps (3.7.4.1) set map[id] to every JSON-typed
+//! WebIDL's default toJSON steps (3.7.7.1.1) set map[id] to every JSON-typed
 //! attribute's value and then CreateDataProperty every entry - null
-//! included. The generated ToJSON struct typed every member from the
-//! attribute's type name alone, so `NotRestoredReasons? notRestoredReasons`
-//! became a non-optional `*runtime.Instance` the impl could not leave
-//! null, and the struct conversion (a dictionary's) left a null member out
-//! of the object altogether. Codegen now keeps the `?` and marks the struct
-//! `default_to_json`, which the binding reads to define null members.
+//! included. Since lane codegen1 the binding reads each value through the
+//! attribute's own getter (interface.zig `defaultToJson`), so a null is the
+//! null the getter reads; codegen's part is to list the attribute, its
+//! nullable type a JSON type when its inner type is one.
+//! tests/v8/codegen1_default_tojson_test.zig and
+//! tests/wpt/crane/codegen1-default-tojson.any.js pin the null property.
 
 const std = @import("std");
 const codegen = @import("codegen");
@@ -17,7 +18,7 @@ fn contains(haystack: []const u8, needle: []const u8) bool {
     return std.mem.indexOf(u8, haystack, needle) != null;
 }
 
-test "a ToJSON struct types a nullable attribute as optional and is marked default_to_json" {
+test "the default toJSON list keeps a nullable attribute" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -40,23 +41,20 @@ test "a ToJSON struct types a nullable attribute as optional and is marked defau
     const attrs = try codegen.ir.collectToJSONAttributes(a, "Timing", &model);
     var buffer: std.Io.Writer.Allocating = .init(testing.allocator);
     defer buffer.deinit();
-    try codegen.writer.writeToJSONStruct(&buffer.writer, "Timing", attrs, &model);
+    try codegen.writer.writeDefaultToJSON(&buffer.writer, attrs);
     const out = buffer.written();
 
-    try testing.expect(contains(out, "        start: DOMHighResTimeStamp,\n"));
-    try testing.expect(contains(out, "        notRestoredReasons: ?*runtime.Instance,\n"));
-    try testing.expect(contains(out, "        reasons: *runtime.Instance,\n"));
-    try testing.expect(contains(out, "        label: ?runtime.DOMString,\n"));
-    try testing.expect(contains(out, "        code: ?u16,\n"));
-    try testing.expect(contains(out, "        pub const default_to_json = true;\n"));
+    try testing.expect(contains(out, "        .{ \"start\", @import(\"interfaces\").Timing, \"get_start\" },\n"));
+    try testing.expect(contains(out, "        .{ \"notRestoredReasons\", @import(\"interfaces\").Timing, \"get_notRestoredReasons\" },\n"));
+    try testing.expect(contains(out, "        .{ \"reasons\", @import(\"interfaces\").Timing, \"get_reasons\" },\n"));
+    try testing.expect(contains(out, "        .{ \"label\", @import(\"interfaces\").Timing, \"get_label\" },\n"));
+    try testing.expect(contains(out, "        .{ \"code\", @import(\"interfaces\").Timing, \"get_code\" },\n"));
 }
 
-test "an interface with no attribute and a [Default] toJSON gets an empty ToJSON struct" {
+test "an interface with no attribute and a [Default] toJSON gets an empty list" {
     // An interface like the browsers' ReportBody (Crane's until lane rep2
     // made it the Reporting spec's dictionary): WebIDL's default toJSON steps
-    // collect no attribute and return an object with no member. The
-    // interface's toJSON delegate returns `ReportBodyToJSON`, so the struct
-    // must exist even with nothing in it.
+    // collect no attribute and return an object with no member.
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -70,13 +68,6 @@ test "an interface with no attribute and a [Default] toJSON gets an empty ToJSON
     try testing.expectEqual(@as(usize, 0), attrs.len);
     var buffer: std.Io.Writer.Allocating = .init(testing.allocator);
     defer buffer.deinit();
-    try codegen.writer.writeToJSONStruct(&buffer.writer, "ReportBody", attrs, &model);
-    const out = buffer.written();
-
-    try testing.expect(contains(out, "    pub const ReportBodyToJSON = struct {\n"));
-    try testing.expect(contains(out, "        pub const default_to_json = true;\n"));
-    // No member line between the struct's opening and its marker.
-    const open = std.mem.indexOf(u8, out, "struct {\n").?;
-    const marker = std.mem.indexOf(u8, out, "pub const default_to_json").?;
-    try testing.expectEqualStrings("struct {\n\n        ", out[open..marker]);
+    try codegen.writer.writeDefaultToJSON(&buffer.writer, attrs);
+    try testing.expect(contains(buffer.written(), "    pub const default_to_json = .{};\n"));
 }

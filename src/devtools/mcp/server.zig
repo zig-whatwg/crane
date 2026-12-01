@@ -82,6 +82,16 @@ pub const Options = struct {
     /// `--no-category-memory`): a category turned off hides its tools from
     /// tools/list, and a call to one is "Tool <name> disabled".
     categories: tools.Categories = .{},
+    /// `--categoryWebauthn`: configure_webauthn (lane mcp4).
+    category_webauthn: bool = false,
+    /// take_screenshot's tool options (src/config/tool-options.ts):
+    /// `--screenshotFormat` (jpeg, png, webp; the listed schema's default),
+    /// `--screenshotQuality` (0..100), `--screenshotMaxWidth`,
+    /// `--screenshotMaxHeight` (positive). Borrowed for the server's life.
+    screenshot_format: ?[]const u8 = null,
+    screenshot_quality: ?u32 = null,
+    screenshot_max_width: ?u32 = null,
+    screenshot_max_height: ?u32 = null,
 };
 
 /// MAX_NAVIGATION_SAVED_LIMIT (src/config/mcp-options.ts).
@@ -120,6 +130,8 @@ pub const McpServer = struct {
             .page_id_routing = options.page_id_routing,
             .max_navigation_saved = options.max_navigation_saved,
             .categories = options.categories,
+            .category_webauthn = options.category_webauthn,
+            .screenshot_format = options.screenshot_format,
         });
         errdefer allocator.free(tools_json);
         // The input schemas each call is checked against.
@@ -138,6 +150,8 @@ pub const McpServer = struct {
         session.redact_network_headers = options.redact_network_headers;
         session.source_maps = options.source_maps;
         session.categories = options.categories;
+        session.category_webauthn = options.category_webauthn;
+        session.screenshot_format = options.screenshot_format;
         self.* = .{
             .allocator = allocator,
             .link = link,

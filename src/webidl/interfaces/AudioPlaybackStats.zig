@@ -76,21 +76,15 @@ pub const AudioPlaybackStats = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for AudioPlaybackStats
-    /// Generated from [Default] toJSON extended attribute
-    pub const AudioPlaybackStatsToJSON = struct {
-        underrunDuration: f64,
-        underrunEvents: u32,
-        totalDuration: f64,
-        averageLatency: f64,
-        minimumLatency: f64,
-        maximumLatency: f64,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "underrunDuration", @import("interfaces").AudioPlaybackStats, "get_underrunDuration" },
+        .{ "underrunEvents", @import("interfaces").AudioPlaybackStats, "get_underrunEvents" },
+        .{ "totalDuration", @import("interfaces").AudioPlaybackStats, "get_totalDuration" },
+        .{ "averageLatency", @import("interfaces").AudioPlaybackStats, "get_averageLatency" },
+        .{ "minimumLatency", @import("interfaces").AudioPlaybackStats, "get_minimumLatency" },
+        .{ "maximumLatency", @import("interfaces").AudioPlaybackStats, "get_maximumLatency" },
     };
 
     const delegates = .{
@@ -102,7 +96,6 @@ pub const AudioPlaybackStats = struct {
         .get_underrunEvents = &get_underrunEvents,
 
         .call_resetLatency = &call_resetLatency,
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -214,11 +207,6 @@ pub const AudioPlaybackStats = struct {
 
     pub fn get_maximumLatency(instance: *runtime.Instance) anyerror!f64 {
         return try AudioPlaybackStatsImpl.get_maximumLatency(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!AudioPlaybackStatsToJSON {
-        return try AudioPlaybackStatsImpl.call_toJSON(instance);
     }
 
     pub fn call_resetLatency(instance: *runtime.Instance) anyerror!void {

@@ -92,9 +92,3 @@ pub fn get_url(instance: *runtime.Instance) anyerror!runtime.USVString {
     _ = instance;
     return error.NotImplemented;
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceElementTiming.PerformanceElementTimingToJSON {
-    _ = instance;
-    return error.NotImplemented;
-}

@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const XRMediaLayerInit = @import("XRMediaLayerInit.zig").XRMediaLayerInit;
 
 pub const XRMediaCylinderLayerInit = struct {
@@ -11,10 +12,10 @@ pub const XRMediaCylinderLayerInit = struct {
     // Inherited from XRMediaLayerInit
     base: XRMediaLayerInit,
 
-    transform: ?*runtime.Instance = null,
+    transform: webidl.Opt(?*runtime.Instance) = .notPassed(),
     radius: ?f32 = null,
     centralAngle: ?f32 = null,
-    aspectRatio: ?f32 = null,
+    aspectRatio: webidl.Opt(?f32) = .notPassed(),
 
     /// WebIDL `double` and `float` members (not `unrestricted`): NaN and the
     /// infinities throw a TypeError when the dictionary is converted.

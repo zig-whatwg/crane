@@ -49,6 +49,9 @@ pub const Tool = struct {
     /// conditions: ['experimentalVision'] — offered only when
     /// `--experimentalVision` is enabled.
     experimental_vision: bool = false,
+    /// category: webauthn — offered only when `--categoryWebauthn` is
+    /// enabled (configure_webauthn).
+    category_webauthn: bool = false,
     /// conditions: ['slim'] — offered ONLY in `--slim` mode.
     slim: bool = false,
     /// conditions: ['javascriptEvaluation'] — offered only while
@@ -76,6 +79,10 @@ pub const ListOptions = struct {
     max_navigation_saved: u32 = 3,
     /// The default-on categories (`--no-category-<name>`).
     categories: Categories = .{},
+    /// `--categoryWebauthn`.
+    category_webauthn: bool = false,
+    /// `--screenshotFormat`: take_screenshot's format default (null: png).
+    screenshot_format: ?[]const u8 = null,
 };
 
 /// chrome-devtools-mcp v1.13.0's default-on tool categories
@@ -84,7 +91,8 @@ pub const ListOptions = struct {
 /// `--no-category-<name>` disables the tools whose definition's
 /// `annotations.category` names it. The off-by-default categories are flags
 /// of their own (category_network_mocks, category_experimental_third_party),
-/// or tools Crane does not have (extensions, pwa, webauthn, webmcp).
+/// or tools Crane does not have (extensions, pwa, webmcp); webauthn is
+/// `ListOptions.category_webauthn`.
 pub const Categories = struct {
     input: bool = true,
     navigation: bool = true,
@@ -146,6 +154,7 @@ pub fn offered(tool: Tool, flags: ListOptions) bool {
     if (tool.category_network_mocks and !flags.category_network_mocks) return false;
     if (tool.category_experimental_third_party and !flags.category_experimental_third_party) return false;
     if (tool.experimental_vision and !flags.experimental_vision) return false;
+    if (tool.category_webauthn and !flags.category_webauthn) return false;
     return true;
 }
 
@@ -177,6 +186,17 @@ fn adjustDefinition(arena: Allocator, definition: *std.json.Value, tool: Tool, f
             if (required.array.items.len == 0) _ = schema.object.orderedRemove("required");
         };
     }
+    // take_screenshot's format (src/tools/screenshot.ts): `defaultFormat =
+    // screenshotFormat ?? 'png'` is the schema's default and its
+    // description's last word.
+    if (flags.screenshot_format) |format| if (std.mem.eql(u8, tool.name, "take_screenshot")) {
+        if (properties.object.getPtr("format")) |prop| if (prop.* == .object) {
+            // Both members are in the copied definition: replaced in place
+            // (the map belongs to the parse's arena).
+            if (prop.object.getPtr("default")) |default| default.* = .{ .string = format };
+            if (prop.object.getPtr("description")) |description| description.* = .{ .string = try std.fmt.allocPrint(arena, "Type of format to save the screenshot as. Default is \"{s}\"", .{format}) };
+        };
+    };
     if (flags.max_navigation_saved != collectors.default_max_navigations) {
         for ([_][]const u8{ "includePreservedMessages", "includePreservedRequests" }) |param| {
             const prop = properties.object.getPtr(param) orelse continue;
@@ -239,12 +259,13 @@ const memory_tools = @import("tools/memory.zig");
 const css_tools = @import("tools/css.zig");
 const renderer_tools = @import("tools/renderer.zig");
 const third_party_tools = @import("tools/third_party.zig");
+const webauthn_tools = @import("tools/webauthn.zig");
 const slim_tools = @import("tools/slim.zig");
 const logpoints = @import("logpoints.zig");
 
 /// Every tool Crane offers (tools/list orders them as the copied
 /// definitions do).
-pub const all: []const Tool = &(pages.list ++ console_tools.list ++ script.list ++ network_tools.list ++ input_tools.list ++ snapshot_tools.list ++ emulation_tools.list ++ logpoint_tools.list ++ memory_tools.list ++ css_tools.list ++ renderer_tools.list ++ third_party_tools.list ++ slim_tools.list);
+pub const all: []const Tool = &(pages.list ++ console_tools.list ++ script.list ++ network_tools.list ++ input_tools.list ++ snapshot_tools.list ++ emulation_tools.list ++ logpoint_tools.list ++ memory_tools.list ++ css_tools.list ++ renderer_tools.list ++ third_party_tools.list ++ webauthn_tools.list ++ slim_tools.list);
 
 /// The tools/list JSON array for `all` with default flags (memoryDebugging off).
 pub fn listJson(allocator: Allocator) ![]u8 {
@@ -377,6 +398,7 @@ test {
     _ = network_tools;
     _ = renderer_tools;
     _ = third_party_tools;
+    _ = webauthn_tools;
     _ = slim_tools;
     _ = input_tools;
     _ = @import("heap_snapshot.zig");

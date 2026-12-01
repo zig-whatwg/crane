@@ -13,6 +13,7 @@
 
 const std = @import("std");
 const registry = @import("../tools.zig");
+const json_error = @import("../json_error.zig");
 const Context = registry.Context;
 const Tool = registry.Tool;
 const session_mod = @import("../session.zig");
@@ -253,8 +254,16 @@ fn recordSettings(ctx: *Context, page: *Page, args: std.json.ObjectMap, user_age
 /// a string; names lowercased): the CDP params, or the tool's error.
 fn extraHeaders(ctx: *Context, text: []const u8) ![]const u8 {
     if (text.len == 0) return "{\"headers\":{}}";
-    const parsed = std.json.parseFromSliceLeaky(std.json.Value, ctx.arena, text, .{}) catch |err| {
-        return validationError(ctx, "extraHttpHeaders", try std.fmt.allocPrint(ctx.arena, "Invalid JSON for headers: {t}", .{err}));
+    // JSON.parse's SyntaxError message (V8's, json_error.zig).
+    if (try json_error.parseError(ctx.arena, text)) |message| {
+        return validationError(ctx, "extraHttpHeaders", try std.fmt.allocPrint(ctx.arena, "Invalid JSON for headers: {s}", .{message}));
+    }
+    const parsed = std.json.parseFromSliceLeaky(std.json.Value, ctx.arena, text, .{}) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        // A stated deviation (as execute_3p_developer_tool's params): a lone
+        // surrogate's \u escape, which JSON.parse accepts and std.json
+        // refuses.
+        else => return ctx.fail("emulate's extraHttpHeaders hold a lone surrogate (\\uD800-\\uDFFF unpaired), which Crane's MCP server cannot send as a header.", .{}),
     };
     if (parsed != .object) return validationError(ctx, "extraHttpHeaders", "Invalid JSON for headers: Headers must be a JSON object");
     var out: std.Io.Writer.Allocating = .init(ctx.arena);

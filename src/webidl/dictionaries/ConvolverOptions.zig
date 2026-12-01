@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const AudioNodeOptions = @import("AudioNodeOptions.zig").AudioNodeOptions;
 
 pub const ConvolverOptions = struct {
@@ -11,7 +12,7 @@ pub const ConvolverOptions = struct {
     // Inherited from AudioNodeOptions
     base: AudioNodeOptions,
 
-    buffer: ?*runtime.Instance = null,
+    buffer: webidl.Opt(?*runtime.Instance) = .notPassed(),
     disableNormalization: ?bool = null,
 
     /// Optional members' IDL default values: a member the value leaves

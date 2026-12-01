@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const XRGPULayerInit = @import("XRGPULayerInit.zig").XRGPULayerInit;
 
 pub const XRGPUEquirectLayerInit = struct {
@@ -11,7 +12,7 @@ pub const XRGPUEquirectLayerInit = struct {
     // Inherited from XRGPULayerInit
     base: XRGPULayerInit,
 
-    transform: ?*runtime.Instance = null,
+    transform: webidl.Opt(?*runtime.Instance) = .notPassed(),
     radius: ?f32 = null,
     centralHorizontalAngle: ?f32 = null,
     upperVerticalAngle: ?f32 = null,

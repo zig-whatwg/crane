@@ -72,26 +72,18 @@ pub const PerformanceServerTiming = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for PerformanceServerTiming
-    /// Generated from [Default] toJSON extended attribute
-    pub const PerformanceServerTimingToJSON = struct {
-        name: runtime.DOMString,
-        duration: DOMHighResTimeStamp,
-        description: runtime.DOMString,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "name", @import("interfaces").PerformanceServerTiming, "get_name" },
+        .{ "duration", @import("interfaces").PerformanceServerTiming, "get_duration" },
+        .{ "description", @import("interfaces").PerformanceServerTiming, "get_description" },
     };
 
     const delegates = .{
         .get_description = &get_description,
         .get_duration = &get_duration,
         .get_name = &get_name,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -191,10 +183,5 @@ pub const PerformanceServerTiming = struct {
 
     pub fn get_description(instance: *runtime.Instance) anyerror!runtime.DOMString {
         return try PerformanceServerTimingImpl.get_description(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PerformanceServerTimingToJSON {
-        return try PerformanceServerTimingImpl.call_toJSON(instance);
     }
 };

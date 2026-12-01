@@ -58,13 +58,3 @@ pub fn get_duration(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTim
 pub fn get_description(instance: *runtime.Instance) anyerror!runtime.DOMString {
     return runtime.DOMString.initInterned((try metricOf(instance)).description);
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceServerTiming.PerformanceServerTimingToJSON {
-    const metric = try metricOf(instance);
-    return .{
-        .name = runtime.DOMString.initInterned(metric.name),
-        .duration = metric.duration,
-        .description = runtime.DOMString.initInterned(metric.description),
-    };
-}

@@ -76,19 +76,13 @@ pub const VideoColorSpace = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for VideoColorSpace
-    /// Generated from [Default] toJSON extended attribute
-    pub const VideoColorSpaceToJSON = struct {
-        primaries: ?VideoColorPrimaries,
-        transfer: ?VideoTransferCharacteristics,
-        matrix: ?VideoMatrixCoefficients,
-        fullRange: ?bool,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "primaries", @import("interfaces").VideoColorSpace, "get_primaries" },
+        .{ "transfer", @import("interfaces").VideoColorSpace, "get_transfer" },
+        .{ "matrix", @import("interfaces").VideoColorSpace, "get_matrix" },
+        .{ "fullRange", @import("interfaces").VideoColorSpace, "get_fullRange" },
     };
 
     const delegates = .{
@@ -96,8 +90,6 @@ pub const VideoColorSpace = struct {
         .get_matrix = &get_matrix,
         .get_primaries = &get_primaries,
         .get_transfer = &get_transfer,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -223,10 +215,5 @@ pub const VideoColorSpace = struct {
 
     pub fn get_fullRange(instance: *runtime.Instance) anyerror!?bool {
         return try VideoColorSpaceImpl.get_fullRange(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!VideoColorSpaceToJSON {
-        return try VideoColorSpaceImpl.call_toJSON(instance);
     }
 };

@@ -74,9 +74,3 @@ pub fn get_element(instance: *runtime.Instance) anyerror!?*runtime.Instance {
     _ = instance;
     return null;
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.LargestContentfulPaint.LargestContentfulPaintToJSON {
-    _ = instance;
-    return error.NotImplemented;
-}

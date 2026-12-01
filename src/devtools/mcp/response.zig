@@ -54,6 +54,9 @@ pub const Response = struct {
     /// dispatcher when the category is on, the tool asked and there is a
     /// routed page (src/McpResponse.ts).
     third_party_tools: ?[]const []const u8 = null,
+    /// McpResponse.attachWebAuthnAuthenticator: WebAuthnFormatter's text
+    /// (configure_webauthn), after the lists.
+    webauthn: ?[]const u8 = null,
 
     pub const WaitResult = struct {
         /// The URL after the action, when the page navigated.
@@ -117,6 +120,7 @@ pub const Response = struct {
         if (self.third_party_tools) |section| try out.appendSlice(self.arena, section);
         if (self.network_list) |section| try out.appendSlice(self.arena, section);
         if (self.console_list) |section| try out.appendSlice(self.arena, section);
+        if (self.webauthn) |text| try out.append(self.arena, text);
         if (self.error_message) |message| try out.append(self.arena, try std.fmt.allocPrint(self.arena, "Error: {s}", .{message}));
         const text = try std.mem.join(self.arena, "\n", out.items);
         var content: std.ArrayList(protocol.Content) = .empty;
@@ -137,7 +141,9 @@ pub const Response = struct {
         for (pages) |page| {
             const selected = if (session.selected == page) " [selected]" else "";
             const context_label = if (page.isolated_context) |name| try std.fmt.allocPrint(self.arena, " isolatedContext={s}", .{name}) else "";
-            try out.append(self.arena, try std.fmt.allocPrint(self.arena, "{s}{s}{s}", .{ try pageLabel(self.arena, page), selected, context_label }));
+            // formatWebAuthnLabel: " webauthn=<protocol>/<transport>".
+            const webauthn_label = if (page.webauthn.label()) |l| try std.fmt.allocPrint(self.arena, " webauthn={s}/{s}", .{ l[0], l[1] }) else "";
+            try out.append(self.arena, try std.fmt.allocPrint(self.arena, "{s}{s}{s}{s}", .{ try pageLabel(self.arena, page), selected, context_label, webauthn_label }));
         }
     }
 };
