@@ -155,6 +155,13 @@ pub const Options = struct {
 pub const max_body_bytes: usize = 4 * 1024 * 1024;
 const read_chunk_size: usize = 16 * 1024;
 
+/// Whether a request's Host header is one the server answers.
+/// TODO(mcp4): red stub - the bind name lands next.
+pub fn hostAccepted(host_header: ?[]const u8, bind_host: []const u8) bool {
+    _ = bind_host;
+    return devtools_http.hostIsSafe(host_header);
+}
+
 /// Whether `host` names a loopback interface (`""`, `"localhost"`,
 /// `"127.x.y.z"`, `"::1"`, `"[::1]"`).
 pub fn isLoopbackHost(host: []const u8) bool {
@@ -1733,6 +1740,26 @@ pub const capi = struct {
 // ---------------------------------------------------------------------------
 // Unit tests
 // ---------------------------------------------------------------------------
+
+test "hostAccepted: an IP literal or a localhost name, and a non-loopback server's own bind name (audit report C L7)" {
+    const t = std.testing;
+    // Loopback-bound: Chrome's RequestIsSafeToServe alone.
+    try t.expect(hostAccepted(null, "127.0.0.1"));
+    try t.expect(hostAccepted("127.0.0.1:9223", "127.0.0.1"));
+    try t.expect(hostAccepted("localhost:9223", "127.0.0.1"));
+    try t.expect(!hostAccepted("phone.local:9223", "127.0.0.1"));
+    try t.expect(!hostAccepted("evil.test", "localhost"));
+    // Bound to a name (TLS and the bearer token required): that name too,
+    // any case, with or without its port and a trailing dot.
+    try t.expect(hostAccepted("phone.local:9443", "phone.local"));
+    try t.expect(hostAccepted("PHONE.Local.:9443", "phone.local"));
+    try t.expect(hostAccepted("phone.local", "phone.local."));
+    try t.expect(hostAccepted("192.168.1.5:9443", "phone.local"));
+    try t.expect(!hostAccepted("evil.test:9443", "phone.local"));
+    try t.expect(!hostAccepted("phone.local.evil.test:9443", "phone.local"));
+    try t.expect(!hostAccepted("evil.phone.local:9443", "phone.local"));
+    try t.expect(!hostAccepted(":9443", "phone.local"));
+}
 
 test "isLoopbackHost distinguishes loopback from non-loopback addresses" {
     try std.testing.expect(isLoopbackHost(""));
