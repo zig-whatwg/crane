@@ -787,6 +787,23 @@ const suite_platform_line = "pub const platform: ?type = @import(\"platform\");"
 const suite_adapter_import = "engine_adapter";
 const suite_adapter_line = "// The engine adapter's root, whose comptime block names its exports.\ncomptime {\n    _ = @import(\"" ++ suite_adapter_import ++ "\");\n}\n";
 
+/// The module `root` imports as `name`, or the first that one of its imports
+/// - and theirs - imports as `name`; null when none does.
+fn findImportByName(gpa: std.mem.Allocator, root: *std.Build.Module, name: []const u8) ?*std.Build.Module {
+    if (root.import_table.get(name)) |m| return m;
+    var seen: std.AutoHashMapUnmanaged(*std.Build.Module, void) = .empty;
+    defer seen.deinit(gpa);
+    var stack: std.ArrayList(*std.Build.Module) = .empty;
+    defer stack.deinit(gpa);
+    stack.appendSlice(gpa, root.import_table.values()) catch @panic("OOM");
+    while (stack.pop()) |m| {
+        if ((seen.getOrPut(gpa, m) catch @panic("OOM")).found_existing) continue;
+        if (m.import_table.get(name)) |found| return found;
+        stack.appendSlice(gpa, m.import_table.values()) catch @panic("OOM");
+    }
+    return null;
+}
+
 /// The module among `root`'s imports, and theirs, whose root file is
 /// `sub_path` (relative to the build root); null when none is.
 fn findModuleByRoot(gpa: std.mem.Allocator, root: *std.Build.Module, sub_path: []const u8) ?*std.Build.Module {
@@ -938,8 +955,16 @@ fn useCraneTestRunner(b: *std.Build, test_exe: *std.Build.Step.Compile, engine: 
     w.print("pub const runtime: ?type = {s};\n", .{if (has_runtime) "@import(\"runtime\")" else "null"}) catch @panic("OOM");
     const has_engine = root.import_table.get("engine") != null and engine.isLinkedInto(root);
     w.print("/// The engine, where the executable links it.\n{s}\n", .{if (has_engine) suite_engine_line else "pub const engine: ?type = null;"}) catch @panic("OOM");
-    const has_platform = root.import_table.get("platform") != null;
-    w.print("/// The platform, where the executable imports it.\n{s}\n", .{if (has_platform) suite_platform_line else "pub const platform: ?type = null;"}) catch @panic("OOM");
+    // The platform the executable's graph already holds - the root's own
+    // import, or one of its imports' (an engine test's root imports the
+    // engine, whose runtime imports the platform) - so the runner makes its
+    // process start before any thread in every executable that has one
+    // (platform.initializeBeforeThreadCreation, lane retain1). Never a second
+    // copy: the module the graph holds is the one imported. After the roots
+    // above, so the runner's state checks read nothing new.
+    const platform_module = findImportByName(b.allocator, root, "platform");
+    if (platform_module) |m| if (root.import_table.get("platform") == null) root.addImport("platform", m);
+    w.print("/// The platform, where the executable's graph holds it.\n{s}\n", .{if (platform_module != null) suite_platform_line else "pub const platform: ?type = null;"}) catch @panic("OOM");
     const has_browser = many_browsers and root.import_table.get("browser") != null and engine.isLinkedInto(root);
     w.print("/// The browser module, for the many-Browsers variant's busy Browser\n/// (-Dmany-browsers, where the executable links the engine).\n{s}\n", .{if (has_browser) suite_browser_line else "pub const browser: ?type = null;"}) catch @panic("OOM");
     // The engine adapter's own `export fn`s (queue 43, lane tools3): an
