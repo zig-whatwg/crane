@@ -247,7 +247,7 @@ fn toJson(arena: Allocator, options: Options, credentials: []const std.json.Valu
     try o.put(arena, "hasResidentKey", .{ .bool = options.has_resident_key });
     try o.put(arena, "hasUserVerification", .{ .bool = options.has_user_verification });
     try o.put(arena, "isUserVerified", .{ .bool = options.is_user_verified });
-    var list: std.json.Array = .init(arena);
+    var credentials_json: std.json.Array = .init(arena);
     for (credentials) |credential| {
         if (credential != .object) continue;
         const c = credential.object;
@@ -257,9 +257,9 @@ fn toJson(arena: Allocator, options: Options, credentials: []const std.json.Valu
         if (c.get("isResidentCredential")) |v| try entry.put(arena, "isResidentCredential", v);
         if (c.get("userName")) |v| if (v == .string) try entry.put(arena, "userName", v);
         if (c.get("signCount")) |v| try entry.put(arena, "signCount", v);
-        try list.append(.{ .object = entry });
+        try credentials_json.append(.{ .object = entry });
     }
-    try o.put(arena, "credentials", .{ .array = list });
+    try o.put(arena, "credentials", .{ .array = credentials_json });
     return .{ .object = o };
 }
 

@@ -62,7 +62,7 @@ pub fn section(ctx: *Context, page: *Page) !struct { lines: []const []const u8, 
 /// description, tools: [{name, description, inputSchema}]}`, an undefined
 /// description left out.
 fn groupsJson(arena: Allocator, groups: []const DiscoveredGroup) !std.json.Value {
-    var list: std.json.Array = .init(arena);
+    var groups_json: std.json.Array = .init(arena);
     for (groups) |group| {
         var g: std.json.ObjectMap = .empty;
         try g.put(arena, "name", .{ .string = group.name });
@@ -76,9 +76,9 @@ fn groupsJson(arena: Allocator, groups: []const DiscoveredGroup) !std.json.Value
             try tools.append(.{ .object = t });
         }
         try g.put(arena, "tools", .{ .array = tools });
-        try list.append(.{ .object = g });
+        try groups_json.append(.{ .object = g });
     }
-    return .{ .array = list };
+    return .{ .array = groups_json };
 }
 
 fn sectionLines(ctx: *Context, groups: []const DiscoveredGroup) ![]const []const u8 {
