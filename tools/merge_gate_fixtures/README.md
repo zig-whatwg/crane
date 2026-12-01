@@ -20,3 +20,5 @@ Before the script block existed, merge_gate read each of these logs as "a crane-
 - a `;` inside a comment ended the first segment.
 
 `crane-remote-trailing-newlines.log` was not taken from a lane. Its header, script block and `command:` line were printed by the header code of the installed tmp/remote/crane-remote.sh (installed 7:42 PM ET 2026-11-29), run on this Mac with a two-line command that ends in two newlines. Its body and trailer were then added by hand. The block declares 2 lines and holds no empty line: crane-remote drops a command's trailing newlines before it counts the lines.
+
+`icon2-bug-compare-intermittent.txt` is lane icon2's `bug-compare.txt` from its FULL A/B at tree 509077127 (2026-11-30), copied verbatim from `wpt-results/lanes/icon2/evidence/ab-509077127/`. wpt_build_compare printed its 4 NEW differences and then 8 `intermittent: clean <test>\t<subtest>` lines, its notes on the known intermittent entries this run did not show. merge_gate read those 8 notes as NEW differences (queue 94, lane tools3).

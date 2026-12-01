@@ -346,55 +346,47 @@ test "agents on two threads, each through its own cache, free each other's block
     try testing.expectEqual(@as(usize, 0), engine.leakReport({}, Count.line));
 }
 
-test "M1: a freed general large run gives its pages back at once, past one empty run its bucket keeps" {
+test "M1 (D1): freed general large runs wait committed within the empty-span budget, and their bucket takes them back with no recommit" {
+    // Lane hardfix3 D1 replaced M1's "one empty run per bucket, the rest
+    // decommitted at free" with the byte-bounded empty-span cache.
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     const engine = try generalEngine(&scope);
     const size = 64 * 1024;
-    // Objects large runs stay class-stable per bucket: one empty run stays
-    // committed for the next block of its length; the other two decommit at free.
-    {
-        var blocks: [3][*]u8 = undefined;
-        for (&blocks) |*block| block.* = try engine.allocGeneral(.objects, size, 8, @returnAddress());
-        const before = engine.stats().objects;
-        for (blocks) |block| engine.freeGeneral(block, size, 8);
-        const after = engine.stats().objects;
-        try testing.expectEqual(before.spans_decommitted + 2, after.spans_decommitted);
-        const again = try engine.allocGeneral(.objects, size, 8, @returnAddress());
-        const now = engine.stats().objects;
-        try testing.expectEqual(after.spans_decommitted, now.spans_decommitted);
-        engine.freeGeneral(again, size, 8);
-    }
+    var blocks: [3][*]u8 = undefined;
+    for (&blocks) |*block| block.* = try engine.allocGeneral(.objects, size, 8, @returnAddress());
+    const before = engine.stats().objects;
+    for (blocks) |block| engine.freeGeneral(block, size, 8);
+    const after = engine.stats().objects;
+    try testing.expectEqual(before.spans_decommitted, after.spans_decommitted);
+    try testing.expect(engine.emptySpanDirtyBytes(.objects) >= 3 * size);
+    for (&blocks) |*block| block.* = try engine.allocGeneral(.objects, size, 8, @returnAddress());
+    try testing.expectEqual(after.spans_decommitted, engine.stats().objects.spans_decommitted);
+    for (blocks) |block| engine.freeGeneral(block, size, 8);
 }
 
-test "M8-4b: objects large runs keep a bounded 256 KiB / 4-slot MRU ring and evict oldest past budget" {
+test "M8-4b (D1): objects large runs past the empty-span budget go back oldest first, and what waits stays within it" {
+    // Lane hardfix3 D1: the 4-run / 256 KiB MRU ring became the partition's
+    // byte-bounded empty-span cache (PartitionAlloc's ring + dirty-bytes cap).
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     const engine = try generalEngine(&scope);
-    // Hot objects large runs (32K + 48K + 80K + 96K = 256 KiB <= 256 KiB / 4 slots)
-    // stay committed across reuse with zero decommits.
-    const hot = [_]usize{ 32 * 1024, 48 * 1024, 80 * 1024, 96 * 1024 };
-    const before = engine.stats().objects;
-    for (0..3) |_| {
-        for (hot) |sz| {
-            const p = try engine.allocGeneral(.objects, sz, 8, @returnAddress());
-            engine.freeGeneral(p, sz, 8);
-        }
-    }
-    const after_hot = engine.stats().objects;
-    try testing.expectEqual(before.spans_decommitted, after_hot.spans_decommitted);
-    // Pushing distinct objects large runs past 256 KiB evicts oldest runs immediately.
-    const extra = [_]usize{ 128 * 1024, 192 * 1024 };
-    for (extra) |sz| {
-        const p = try engine.allocGeneral(.objects, sz, 8, @returnAddress());
-        engine.freeGeneral(p, sz, 8);
-    }
-    const after_extra = engine.stats().objects;
-    try testing.expect(after_extra.spans_decommitted >= before.spans_decommitted + 3);
-    try testing.expect(after_extra.committed_span_bytes <= before.committed_span_bytes + 256 * 1024);
+    engine.setNow(1_000);
+    const budget = engine.emptySpanBudget(.objects);
+    const size = 128 * 1024;
+    const count = budget / size + 4;
+    const blocks = try testing.allocator.alloc([*]u8, count);
+    defer testing.allocator.free(blocks);
+    for (blocks) |*block| block.* = try engine.allocGeneral(.objects, size, 8, @returnAddress());
+    for (blocks) |block| engine.freeGeneral(block, size, 8);
+    try testing.expectEqual(@as(?heap.SpanState, .decommitted), engine.spanStateOf(blocks[0]));
+    try testing.expectEqual(@as(?heap.SpanState, .active), engine.spanStateOf(blocks[count - 1]));
+    try testing.expect(engine.emptySpanDirtyBytes(.objects) <= engine.emptySpanBudget(.objects));
 }
 
-test "M8-4b: general class spans start tight (<= 2 empty for <= 2 KiB, <= 1 for > 2 KiB) and adapt when thrashing" {
+test "M8-4b (D1): emptied general class spans of the bytes and objects partitions wait within the budget - no decommit, no recommit" {
+    // Lane hardfix3 D1: the per-bucket counts (2 empty for <= 2 KiB, 1 past
+    // it, doubled on thrash up to 512 spans) became the byte-bounded cache.
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     const engine = try generalEngine(&scope);
@@ -405,42 +397,23 @@ test "M8-4b: general class spans start tight (<= 2 empty for <= 2 KiB, <= 1 for 
     engine.setNow(1_000);
     inline for (.{ heap.PartitionId.bytes, heap.PartitionId.objects }) |pid| {
         const alignment: usize = if (pid == .bytes) 1 else 8;
-        const before = engine.stats();
-        const b = if (pid == .bytes) before.bytes else before.objects;
-        // 2 spans freed: both stay committed (zero decommits).
-        for (ptrs[0 .. blocks_per_span * 2]) |*slot| slot.* = try engine.allocGeneral(pid, 64, alignment, @returnAddress());
-        for (ptrs[0 .. blocks_per_span * 2]) |slot| engine.freeGeneral(slot, 64, alignment);
-        const after2 = engine.stats();
-        const a2 = if (pid == .bytes) after2.bytes else after2.objects;
-        try testing.expectEqual(b.spans_decommitted, a2.spans_decommitted);
-        // 10 spans freed: at least 8 decommit immediately (at most 2 empty kept initially).
-        for (ptrs) |*slot| slot.* = try engine.allocGeneral(pid, 64, alignment, @returnAddress());
-        for (ptrs) |slot| engine.freeGeneral(slot, 64, alignment);
-        const after10 = engine.stats();
-        const a10 = if (pid == .bytes) after10.bytes else after10.objects;
-        try testing.expect(a10.spans_decommitted >= b.spans_decommitted + 8);
-        try testing.expect(a10.spans_empty <= b.spans_empty + 2);
-        // Thrashing: immediately re-allocating + freeing 10 spans within < 200 ms
-        // adapts the bucket's empty cap upward so the second cycle stops thrashing.
-        for (ptrs) |*slot| slot.* = try engine.allocGeneral(pid, 64, alignment, @returnAddress());
-        const d_mid = (if (pid == .bytes) engine.stats().bytes else engine.stats().objects).spans_decommitted;
-        for (ptrs) |slot| engine.freeGeneral(slot, 64, alignment);
-        const after_thrash = if (pid == .bytes) engine.stats().bytes else engine.stats().objects;
-        try testing.expect(after_thrash.spans_empty > b.spans_empty + 2);
-        try testing.expect(after_thrash.spans_decommitted < d_mid + 8);
+        const before = if (pid == .bytes) engine.stats().bytes else engine.stats().objects;
+        for (0..3) |_| {
+            for (ptrs) |*slot| slot.* = try engine.allocGeneral(pid, 64, alignment, @returnAddress());
+            const taken = if (pid == .bytes) engine.stats().bytes else engine.stats().objects;
+            try testing.expectEqual(before.spans_decommitted, taken.spans_decommitted);
+            for (ptrs) |slot| engine.freeGeneral(slot, 64, alignment);
+            const emptied = if (pid == .bytes) engine.stats().bytes else engine.stats().objects;
+            try testing.expectEqual(before.spans_decommitted, emptied.spans_decommitted);
+            try testing.expect(emptied.spans_empty >= before.spans_empty + 10);
+        }
     }
-    // Non-cached classes (> 2 KiB, e.g. 4096 B) keep at most 1 empty span.
-    const big_blocks_per_span = heap.span_bytes / 4096;
-    var big_ptrs: [big_blocks_per_span * 4][*]u8 = undefined;
-    const before_big = engine.stats().objects;
-    for (&big_ptrs) |*slot| slot.* = try engine.allocGeneral(.objects, 4096, 8, @returnAddress());
-    for (big_ptrs) |slot| engine.freeGeneral(slot, 4096, 8);
-    const after_big = engine.stats().objects;
-    try testing.expect(after_big.spans_decommitted >= before_big.spans_decommitted + 3);
 }
 
-test "M7-3: idle decommit reclaims empty general class spans, MRU large runs, and AgentCache-held spans at general_decommit_age_ms (200 ms)" {
-    try testing.expectEqual(@as(u32, 200), heap.general_decommit_age_ms);
+test "M7-3 (D1): idle decommit reclaims every emptied span - general class spans, large runs, AgentCache-held spans and State spans - 200 ms after they emptied" {
+    // Lane hardfix3 D1 (queue 80): one age for every kind; State spans
+    // waited 1000 ms.
+    try testing.expectEqual(@as(u32, 200), heap.decommit_age_ms);
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     const engine = try generalEngine(&scope);
@@ -449,30 +422,36 @@ test "M7-3: idle decommit reclaims empty general class spans, MRU large runs, an
     const allocator = cache.allocator();
 
     engine.setNow(1_000);
-    // Hold blocks in AgentCache + empty large runs in MRU ring.
+    _ = engine.decommitAged(1_000, 0, std.math.maxInt(usize));
+    // Blocks held in AgentCache, a freed bytes large run, an emptied State span.
     const small = try allocator.alloc(u8, 64);
     allocator.free(small);
     const big = try engine.allocGeneral(.bytes, 512 * 1024, 1, @returnAddress());
     engine.freeGeneral(big, 512 * 1024, 1);
-    // Also empty a State block in objects (must stay aged to decommit_age_ms = 1000 ms).
     const state_blk = try engine.alloc(.objects, 64, 8, null, @returnAddress());
     engine.free(state_blk, 64, 8);
 
-    // At +200 ms: every general empty span (both MRU large run AND the span
-    // AgentCache held!) decommits, while the State span stays committed until +1000 ms.
+    // At +100 ms the State span and the run are not old enough (the span
+    // AgentCache held counts the idle time already waited: M7-3).
+    _ = engine.decommitAged(1_100, heap.decommit_age_ms, std.math.maxInt(usize));
+    try testing.expectEqual(@as(?heap.SpanState, .active), engine.spanStateOf(state_blk));
+    try testing.expect(engine.emptySpanDirtyBytes(.bytes) >= 512 * 1024);
+    // At +200 ms all of them go: the span AgentCache held, the run, the State span.
     const r200 = engine.decommitAged(1_200, heap.decommit_age_ms, std.math.maxInt(usize));
     try testing.expect(r200.decommitted >= 2);
     const s200 = engine.stats();
     try testing.expectEqual(@as(usize, 0), s200.bytes.spans_empty);
     try testing.expectEqual(@as(usize, 0), s200.bytes.spans_active);
-    try testing.expect(s200.objects.spans_empty >= 1);
-    // At +1000 ms: the State span decommits too.
-    const r1000 = engine.decommitAged(2_000, heap.decommit_age_ms, std.math.maxInt(usize));
-    try testing.expect(r1000.decommitted >= 1);
+    try testing.expectEqual(@as(usize, 0), s200.objects.spans_empty);
+    try testing.expectEqual(@as(usize, 0), engine.emptySpanDirtyBytes(.bytes));
 }
 
-test "M3: AgentCache uses depth 8 and refill never opens extra spans for large or fresh classes" {
-    try testing.expectEqual(@as(usize, 8), heap.cache_depth);
+test "M3 (D3): AgentCache keeps 8 KiB of a class, 8 to 64 blocks, and refill never opens extra spans for large or fresh classes" {
+    // Lane hardfix3 D3: a depth of 8 for every class became a limit per class.
+    try testing.expectEqual(@as(usize, 64), heap.cache_depth);
+    try testing.expectEqual(@as(usize, 64), heap.cacheLimit(heap.GeneralClasses.of(48)));
+    try testing.expectEqual(@as(usize, 16), heap.cacheLimit(heap.GeneralClasses.of(512)));
+    try testing.expectEqual(@as(usize, 8), heap.cacheLimit(heap.GeneralClasses.of(2048)));
     var scope = BrowserScope.init(testing.allocator);
     defer scope.deinit();
     const engine = try generalEngine(&scope);
