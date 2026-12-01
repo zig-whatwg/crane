@@ -3193,22 +3193,30 @@ fn documentUrl(document: ?*runtime.Instance, script_element: *runtime.Instance) 
 ///
 /// `Node.baseURI` is that algorithm. A script's `src` resolves against it
 /// (prepare step 33.5), and so does everything an inline script's base URL
-/// feeds: an inline module's imports, an import map's addresses. Resolving
-/// against the document's own URL instead sent a frame's
-/// `<base href="../"><script src="resources/x.js">` to the wrong directory
-/// (module/dynamic-import/v8-code-cache.html).
+/// feeds (step 34.1): an inline module's imports and its import.meta.url, an
+/// import map's addresses. Resolving against the document's own URL instead
+/// sent a frame's `<base href="../"><script src="resources/x.js">` to the
+/// wrong directory (module/dynamic-import/v8-code-cache.html).
 ///
-/// An `about:` URL has no path to resolve against - an about:blank or
-/// about:srcdoc document's fallback base URL is its creator's, which
-/// `Node.baseURI` does not model - so for one of those it answers what
-/// `documentUrl` does, as it did before.
+/// An about:blank or about:srcdoc document's base URL is its fallback base
+/// URL's step 1 - its about base URL, the creator's or initiator's document
+/// base URL when it was made - which `Node.baseURI` answers
+/// (document_lifecycle.aboutFallbackBaseUrl); a document whose creator's base
+/// URL was itself about:blank has about:blank, against which a relative URL
+/// fails to parse, as it does in Chrome and Firefox. (This used to answer the
+/// realm's recorded document URL - "" for such a frame - for any about: base
+/// URL, from before `Node.baseURI` read the about base URL; lane frames1,
+/// queue 101: Chrome 157/158, Firefox 161 and Safari 27.0.1 give an
+/// about:blank or srcdoc frame's inline module its about base URL as
+/// import.meta.url, tests/wpt/crane/frames1-module-base-url-about-documents.html.)
+///
+/// The document's URL only when there is no document or its base URL cannot
+/// be read.
 fn documentBaseUrlAlloc(allocator: std.mem.Allocator, document: ?*runtime.Instance, script_element: *runtime.Instance) ?[]const u8 {
     if (document) |doc| {
         if (interfaces.Node.get_baseURI(doc)) |base| {
             defer doc.ctx.allocator.free(base);
-            if (base.len > 0 and !std.ascii.startsWithIgnoreCase(base, "about:")) {
-                return allocator.dupe(u8, base) catch null;
-            }
+            if (base.len > 0) return allocator.dupe(u8, base) catch null;
         } else |_| {}
     }
     return allocator.dupe(u8, documentUrl(document, script_element)) catch null;
