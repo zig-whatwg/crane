@@ -82,6 +82,16 @@ pub const Options = struct {
     /// `--no-category-memory`): a category turned off hides its tools from
     /// tools/list, and a call to one is "Tool <name> disabled".
     categories: tools.Categories = .{},
+    /// `--categoryWebauthn`: configure_webauthn (lane mcp4).
+    category_webauthn: bool = false,
+    /// take_screenshot's tool options (src/config/tool-options.ts):
+    /// `--screenshotFormat` (jpeg, png, webp; the listed schema's default),
+    /// `--screenshotQuality` (0..100), `--screenshotMaxWidth`,
+    /// `--screenshotMaxHeight` (positive). Borrowed for the server's life.
+    screenshot_format: ?[]const u8 = null,
+    screenshot_quality: ?u32 = null,
+    screenshot_max_width: ?u32 = null,
+    screenshot_max_height: ?u32 = null,
 };
 
 /// MAX_NAVIGATION_SAVED_LIMIT (src/config/mcp-options.ts).

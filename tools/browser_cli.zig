@@ -132,6 +132,13 @@ pub const Options = struct {
     page_id_routing: bool = true,
     /// chrome-devtools-mcp's default-on categories (`--no-category-<name>`).
     categories: Categories = .{},
+    /// chrome-devtools-mcp's `--categoryWebauthn`.
+    category_webauthn: bool = false,
+    /// chrome-devtools-mcp's take_screenshot options (tool-options.ts).
+    screenshot_format: ?[]const u8 = null,
+    screenshot_quality: ?u32 = null,
+    screenshot_max_width: ?u32 = null,
+    screenshot_max_height: ?u32 = null,
 
     // The CLI's own (Mode.crane).
     /// `--version`, `-v`.
@@ -208,6 +215,11 @@ const McpOptions = if (devtools.enabled) devtools.mcp.server.Options else struct
     redact_network_headers: bool = false,
     page_id_routing: bool = true,
     categories: Categories = .{},
+    category_webauthn: bool = false,
+    screenshot_format: ?[]const u8 = null,
+    screenshot_quality: ?u32 = null,
+    screenshot_max_width: ?u32 = null,
+    screenshot_max_height: ?u32 = null,
 };
 
 pub const OptionsError = error{
@@ -220,6 +232,11 @@ pub const OptionsError = error{
     RefusedOption,
     /// `--maxNavigationSaved` outside 1..25; `bad` is its value.
     InvalidMaxNavigationSaved,
+    /// take_screenshot's options (tool-options.ts); `bad` is the value.
+    InvalidScreenshotFormat,
+    InvalidScreenshotQuality,
+    InvalidScreenshotMaxWidth,
+    InvalidScreenshotMaxHeight,
 };
 
 /// What a front end prints for a command line `parse` refused, then the
@@ -237,15 +254,21 @@ pub fn writeOptionsError(w: *std.Io.Writer, program: []const u8, err: OptionsErr
         },
         else => {},
     }
-    try w.print("{s}: {s}: {s}\n{s}", .{ program, bad, switch (err) {
-        error.UnknownOption => "unknown option",
-        error.MissingValue => "needs a value",
-        error.TooManyArguments => "only one URL is opened",
-        error.InvalidPort => "not a port number (expected 0-65535 or off/none)",
-        error.InvalidViewport => "expected <width>x<height> with positive integers",
-        error.InvalidTimeout => "not a number of milliseconds",
-        error.RefusedOption, error.InvalidMaxNavigationSaved => unreachable,
-    }, usage });
+    try w.print("{s}: {s}: {s}\n{s}", .{
+        program, bad,
+        switch (err) {
+            error.UnknownOption => "unknown option",
+            error.MissingValue => "needs a value",
+            error.TooManyArguments => "only one URL is opened",
+            error.InvalidPort => "not a port number (expected 0-65535 or off/none)",
+            error.InvalidViewport => "expected <width>x<height> with positive integers",
+            error.InvalidTimeout => "not a number of milliseconds",
+            error.RefusedOption, error.InvalidMaxNavigationSaved => unreachable,
+            // TODO(mcp4): red stub - tool-options.ts's texts land next.
+            error.InvalidScreenshotFormat, error.InvalidScreenshotQuality, error.InvalidScreenshotMaxWidth, error.InvalidScreenshotMaxHeight => "invalid",
+        },
+        usage,
+    });
 }
 
 /// The MCP root flags' names (chrome-devtools-mcp's yargs option
