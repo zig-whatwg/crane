@@ -59,10 +59,10 @@ const Error = platform.Error;
 // ---------------------------------------------------------------------------
 
 /// The platform's part of the process start before any thread (6.1): the C
-/// library's allocator gets its one arena (`shareOneMallocArena`) before the
-/// engine's step starts the engine's workers, which allocate as they start.
+/// library's allocator gets its two shared arenas (`shareMallocArenas`) before
+/// the engine's step starts the engine's workers, which allocate as they start.
 pub fn initializeBeforeThreadCreation() void {
-    shareOneMallocArena();
+    shareMallocArenas();
 }
 
 /// The process Io (host.zig) starts on first use, so initializing it here
@@ -74,8 +74,8 @@ pub fn initializePlatform(options: *const platform.PlatformOptions) Error!void {
     raiseDescriptorLimit(descriptor_limit);
 }
 
-/// glibc: every thread allocates from the one arena, behind its own small
-/// cache (tcache) - mallopt(M_ARENA_MAX, 1).
+/// glibc: every thread allocates from two shared arenas - the main one and
+/// one more - behind its own small cache (tcache): mallopt(M_ARENA_MAX, 2).
 ///
 /// Left alone, glibc gives a thread that first calls malloc an arena of its
 /// own while the process has fewer than 8 per CPU (malloc/arena.c arena_get2,
@@ -89,17 +89,32 @@ pub fn initializePlatform(options: *const platform.PlatformOptions) Error!void {
 /// server1, 32 CPUs, the perf suite's attributes page as the memory pass
 /// loads it, 8 launches): 19 arenas held 16.5 MB resident at dom.class-list's
 /// settled mark (12.3 to 19.1 MB launch to launch), their free tops 20.8 MB,
-/// beside 2.3 MB in Crane's own heap and 3.4 MB in the main arena; with one
-/// arena the process read 9.7 MB (9.70 to 9.82) against 25.8, the main
-/// arena 3.8 MB.
+/// beside 2.3 MB in Crane's own heap and 3.4 MB in the main arena.
 ///
-/// The browsers' threads share their allocator the same way. Chrome on Linux
-/// replaces malloc with PartitionAlloc in every thread - one root, a small
-/// cache per thread (build_overrides/partition_alloc.gni,
-/// use_partition_alloc_as_malloc_default; allocator_shim_override_libc_symbols.h).
-/// Firefox replaces it with mozjemalloc, whose threads share its default arena
-/// unless they ask for one of their own (mozjemalloc.cpp choose_arena,
-/// jemalloc_thread_local_arena: the main thread, Stylo and WebRender ask).
+/// Chromium's threads share one malloc root: PartitionAlloc replaces malloc
+/// in every thread on Linux (build_overrides/partition_alloc.gni,
+/// use_partition_alloc_as_malloc_default; allocator_shim_override_libc_symbols.h),
+/// and Allocator() hands every caller the same root - `g_roots` holds one, or
+/// two split by whether an allocation holds pointers, never by thread
+/// (shim/allocator_shim_default_dispatch_to_partition_alloc.cc, Chromium
+/// c7cf1363e2f5) - with a ThreadCache in front of it (ConfigurePartitions,
+/// thread_cache_index). Firefox's mozjemalloc threads share its default arena
+/// unless they ask for one of their own (mozjemalloc.cpp choose_arena). glibc's
+/// cache in front of an arena is smaller: tcache keeps 7 blocks per size
+/// class, of up to 1032 bytes. So one arena here makes threads wait on each
+/// other where Chromium's ThreadCache would answer, and two is the smallest cap
+/// that did not - the arena caps measured against none, from the process
+/// start (server1, main c0a955c00's console, the attributes, style, workers
+/// and fetch pages, 7 launches a side; tip / base):
+///
+///   cap   workers.start-stop time   page.attributes steady    page.fetch   page.workers
+///    1    1.123 (launches apart)    0.374 (24.5 -> 9.2 MB)    0.706        0.681
+///    2    1.029                     0.464 (23.9 -> 11.1 MB)   0.761        0.675
+///    4    1.023                     0.579                     0.827        0.661
+///
+/// (main's ruling retain1-6). glibc gives the second arena to the first thread
+/// besides the main one that allocates, and later threads take whichever of
+/// the two is free (arena.c reused_arena's trylock).
 ///
 /// glibc fixes its arena limit when it makes its ninth arena (arena_get2's
 /// narenas_limit), and a thread takes its arena at its first malloc, so this
@@ -114,9 +129,13 @@ pub fn initializePlatform(options: *const platform.PlatformOptions) Error!void {
 /// bionic have no per-thread arenas of this kind; macOS's malloc is its own).
 /// Under ThreadSanitizer the sanitizer's allocator serves malloc, and the call
 /// changes nothing that the program allocates.
-fn shareOneMallocArena() void {
-    if (comptime builtin.os.tag == .linux and builtin.abi.isGnu()) _ = mallopt(m_arena_max, 1);
+fn shareMallocArenas() void {
+    if (comptime builtin.os.tag == .linux and builtin.abi.isGnu()) _ = mallopt(m_arena_max, malloc_arenas);
 }
+
+/// The most arenas glibc makes: the main one and one shared by every other
+/// thread that finds the main one busy (`shareMallocArenas`).
+pub const malloc_arenas: c_int = 2;
 
 /// <malloc.h>, glibc: M_ARENA_MAX, the most arenas malloc makes.
 const m_arena_max: c_int = -8;

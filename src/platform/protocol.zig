@@ -548,8 +548,9 @@ pub const MemoryReading = extern struct {
 /// the engine's worker threads) - before it, or anything it starts, a test
 /// runner included, creates a thread. Later calls change nothing.
 ///
-/// kit/posix on glibc: the C library's allocator gets one arena that every
-/// thread shares, behind its own small cache (mallopt(M_ARENA_MAX, 1)).
+/// kit/posix on glibc: the C library's allocator gets two arenas that every
+/// thread shares - the main one and one more - behind each thread's own small
+/// cache (mallopt(M_ARENA_MAX, 2); kit/posix `shareMallocArenas` says why two).
 /// glibc gives a thread its arena at its first malloc, and V8's workers
 /// allocate as they start: a cap set later, in `initializePlatform`, left the
 /// 2 to 5 arenas they had already made, and every later thread spread over

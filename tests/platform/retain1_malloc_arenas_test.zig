@@ -1,7 +1,8 @@
 //! glibc's malloc arenas after the platform's part of the process start before
 //! any thread (platform.initializeBeforeThreadCreation, docs/platform-protocol.md
 //! 6.1, which every host's main calls first, and the test runner too): every
-//! thread allocates from the one arena, as every browser's threads do.
+//! thread allocates from two shared arenas - the main one and one more - as
+//! every browser's threads share their allocator.
 //!
 //! glibc gives a thread that first calls malloc an arena of its own while the
 //! process has fewer than 8 per CPU (malloc/arena.c arena_get2, glibc 2.43), a
@@ -12,13 +13,16 @@
 //! (2026-12-01, server1, 32 CPUs): V8's 16 worker threads made 19 arenas on
 //! the perf suite's attributes page, holding 16.5 MB resident at its marks
 //! (12.3 to 19.1 MB launch to launch) - nearly all of it free tops - against
-//! 2.3 MB in Crane's own heap; with one arena the page read 9.7 MB, not 25.8.
+//! 2.3 MB in Crane's own heap; with the cap the page reads far less (one arena
+//! 9.7 MB against 25.8; two, the cap kit/posix sets, 11.1 against 23.9).
 //!
 //! Chrome replaces malloc with PartitionAlloc in every thread on Linux (one
 //! root, a small cache per thread); Firefox replaces it with mozjemalloc, whose
 //! threads share its default arena unless they ask for one of their own. glibc's
-//! shape of the same is one arena with its per-thread cache (tcache) in front:
-//! mallopt(M_ARENA_MAX, 1) at the platform's start.
+//! shape of the same is a cap on its arenas with its per-thread cache (tcache)
+//! in front: mallopt(M_ARENA_MAX, 2) - two, because glibc's tcache is too small
+//! to keep one arena from making threads wait on each other (kit/posix
+//! `shareMallocArenas`).
 //!
 //! glibc fixes its arena limit when its ninth arena is made (arena_get2's
 //! narenas_limit, arena_test 8 on 64-bit), and a thread takes its arena at its
@@ -36,6 +40,10 @@ const platform = @import("platform");
 const testing = std.testing;
 
 const glibc = builtin.os.tag == .linux and builtin.abi.isGnu();
+
+/// The most arenas the platform's start lets glibc make (kit/posix
+/// `malloc_arenas`): the main one and one more.
+const platform_cap = 2;
 
 extern "c" fn malloc_info(options: c_int, stream: *anyopaque) c_int;
 extern "c" fn open_memstream(buffer: *?[*]u8, size: *usize) ?*anyopaque;
@@ -81,7 +89,7 @@ const Run = struct {
     }
 };
 
-test "platform start: threads that first allocate after it share glibc's one arena; no arena of their own is made" {
+test "platform start: threads that first allocate after it share glibc's capped arenas; none makes one of its own" {
     if (comptime !glibc or builtin.sanitize_thread) return error.SkipZigTest;
     // The process start already made it (the test runner, as a host's main);
     // a second call changes nothing.
@@ -107,6 +115,9 @@ test "platform start: threads that first allocate after it share glibc's one are
     try testing.expect(!run.failed.load(.acquire));
 
     const after = try arenaCount();
-    if (after != before) std.debug.print("glibc arenas: {d} before {d} threads allocated, {d} after\n", .{ before, threads, after });
-    try testing.expectEqual(before, after);
+    std.debug.print("glibc arenas: {d} before {d} threads allocated, {d} after (the cap: {d})\n", .{ before, threads, after, platform_cap });
+    // At most the one arena besides the main one that the cap allows, made by
+    // the first thread that found the main one busy - not one per thread.
+    try testing.expect(after <= platform_cap);
+    try testing.expect(after <= before + 1);
 }

@@ -2,7 +2,8 @@
 //! (lane retain1, queue 104, [ruling retain1-2]).
 //!
 //! A host's main makes the platform's part of the process start first
-//! (platform.initializeBeforeThreadCreation: glibc's one shared arena), then the
+//! (platform.initializeBeforeThreadCreation: glibc's arenas capped at two, shared
+//! by every thread), then the
 //! engine's (engine.initializeBeforeThreadCreation), whose platform starts the
 //! engine's workers - and the test runner's process start does the same, in that
 //! order (tests/test_runner/runner.zig `startEngineOnce`). V8's workers allocate
@@ -12,7 +13,8 @@
 //! arena, and every later thread spread over those arenas - 2 to 5 thread arenas
 //! holding 4-7 MB on the perf suite's attributes page. So the test asks the
 //! process, after its start and after the engine's workers have worked: glibc has
-//! made no arena beside the main one.
+//! made no more arenas than the cap - the main one and one more - not one per
+//! worker.
 //!
 //! Linux with glibc only; not under ThreadSanitizer, whose own allocator serves
 //! malloc there, so no thread ever reaches glibc's arenas.
@@ -27,6 +29,10 @@ const interfaces = @import("interfaces");
 const ffi = @import("v8").ffi;
 
 const glibc = builtin.os.tag == .linux and builtin.abi.isGnu();
+
+/// The most arenas the platform's start lets glibc make (kit/posix
+/// `malloc_arenas`): the main one and one more.
+const platform_cap = 2;
 
 extern "c" fn malloc_info(options: c_int, stream: *anyopaque) c_int;
 extern "c" fn open_memstream(buffer: *?[*]u8, size: *usize) ?*anyopaque;
@@ -68,7 +74,7 @@ const Reports = struct {
     }
 };
 
-test "after the process start, the engine's worker threads have made no glibc arena of their own" {
+test "after the process start, the engine's worker threads have made no glibc arenas beyond the cap" {
     if (comptime !glibc or builtin.sanitize_thread) return error.SkipZigTest;
     test_process.start();
     const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null });
@@ -103,6 +109,6 @@ test "after the process start, the engine's worker threads have made no glibc ar
     if (entered) ffi.v8_Isolate_Exit(isolate);
 
     const arenas = try arenaCount();
-    if (arenas != 1) std.debug.print("glibc arenas after the process start and the engine's work: {d} (the main one and {d} more)\n", .{ arenas, arenas - 1 });
-    try testing.expectEqual(@as(usize, 1), arenas);
+    std.debug.print("glibc arenas after the process start and the engine's work: {d} (the main one and {d} more; the cap: {d})\n", .{ arenas, arenas - 1, platform_cap });
+    try testing.expect(arenas <= platform_cap);
 }
