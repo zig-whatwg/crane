@@ -149,6 +149,7 @@ fn exposeAt(list: *runtime.Instance, internal: *InternalState, index: usize) voi
     if (entry.exposed or !internal.owns) return;
     const cue = entry.link.instance;
     var buffer: [32]u8 = undefined;
+    // traced-edges: leak-shape: the list names its cues by generation Links (entry.link), so a cue a lost edge let go is read as gone, never freed memory
     engine.traceChild(list, cue, slot(&buffer, cue));
     entry.exposed = true;
     hooks.cueExposed(cue);

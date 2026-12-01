@@ -152,12 +152,14 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
 
 /// A rect, as its getter hands it out: kept from the entry's wrapper from its
 /// first read.
-fn handOut(instance: *runtime.Instance, which: Rect) ?*runtime.Instance {
+/// Fails when the edge could not be drawn (lane traceerr1): the getter
+/// throws, and the next read tries again.
+fn handOut(instance: *runtime.Instance, which: Rect) engine.Error!?*runtime.Instance {
     const state = instance.getState(State);
     const rect = rectField(state, which) orelse return null;
     if (getInternal(instance)) |internal| {
         const kept = &internal.rects[@backingInt(which)];
-        if (!kept.edge.drawn) kept.edge.hold(instance, rect);
+        if (!kept.edge.drawn) try kept.edge.hold(instance, rect);
     }
     return rect;
 }
@@ -213,19 +215,19 @@ pub fn get_time(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTimeSta
 /// Getter for rootBounds
 /// Returns the root intersection rectangle, or null if the root is implicit and cross-origin
 pub fn get_rootBounds(instance: *runtime.Instance) anyerror!?*runtime.Instance {
-    return handOut(instance, .root_bounds);
+    return try handOut(instance, .root_bounds);
 }
 
 /// Getter for boundingClientRect
 /// Returns the target's bounding client rectangle
 pub fn get_boundingClientRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    return handOut(instance, .bounding_client_rect) orelse error.InvalidStateError;
+    return (try handOut(instance, .bounding_client_rect)) orelse error.InvalidStateError;
 }
 
 /// Getter for intersectionRect
 /// Returns the intersection rectangle between target and root
 pub fn get_intersectionRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    return handOut(instance, .intersection_rect) orelse error.InvalidStateError;
+    return (try handOut(instance, .intersection_rect)) orelse error.InvalidStateError;
 }
 
 /// Getter for isIntersecting

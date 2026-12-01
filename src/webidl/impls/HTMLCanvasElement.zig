@@ -198,7 +198,7 @@ pub fn call_getContext(instance: *runtime.Instance, contextId: runtime.DOMString
         .@"2d" => {},
     }
     const context = internal.context orelse return null;
-    internal.context_kept.handOut(instance, context, context_slot);
+    try internal.context_kept.handOut(instance, context, context_slot);
     return typedefs.RenderingContext{ .canvas_rendering_context2d = context };
 }
 

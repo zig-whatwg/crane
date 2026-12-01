@@ -167,9 +167,16 @@ const Arguments = struct {
                     // its value in the callback's world, never the other
                     // world's object. One branch when no world exists.
                     if (self.across_worlds and arg == .handle) {
-                        if (protocol_worlds.acrossWorlds(isolate, value.ptr, context)) |across| {
+                        // A platform object whose wrapper in the callback's
+                        // world could not be recorded fails the call, never
+                        // hands it null (lane traceerr1, ruling traceerr1-4).
+                        const across = protocol_worlds.acrossWorlds(isolate, value.ptr, context) catch |err| {
                             value.release();
-                            break :converted .{ .ptr = across, .made = true };
+                            return err;
+                        };
+                        if (across) |converted_across| {
+                            value.release();
+                            break :converted .{ .ptr = converted_across, .made = true };
                         }
                     }
                     break :converted value;
@@ -281,7 +288,12 @@ const Arguments = struct {
         const converted = conv.toV8Value(NormT, isolate, context, norm_val) catch |err| return conversionErrorToProtocol(err);
         const owned_v8 = conv.memberValueIsOwned(NormT, norm_val);
         if (self.across_worlds) {
-            if (conv.memberAcrossWorlds(NormT, norm_val, isolate, context, converted)) |across| {
+            // As `convert`'s (lane traceerr1).
+            const across_or_null = conv.memberAcrossWorlds(NormT, norm_val, isolate, context, converted) catch |err| {
+                if (owned_v8) ffi.v8_Global_Dispose(converted);
+                return err;
+            };
+            if (across_or_null) |across| {
                 if (owned_v8) ffi.v8_Global_Dispose(converted);
                 self.values[self.count] = .{ .ptr = across, .made = true };
                 self.pointers[self.count] = across;

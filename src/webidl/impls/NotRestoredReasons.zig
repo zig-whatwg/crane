@@ -123,7 +123,8 @@ pub fn get_reasons(instance: *runtime.Instance) anyerror!?runtime.JSValue {
         initialized += 1;
     }
     const array = try engine.createFrozenArray(instance.ctx, values);
-    engine.traceValue(instance, array.value, reasons_slot);
+    errdefer array.release();
+    try engine.traceValueChecked(instance, array.value, reasons_slot);
     internal.has_reasons_array = true;
     return array.take();
 }
@@ -155,7 +156,8 @@ pub fn get_children(instance: *runtime.Instance) anyerror!?runtime.JSValue {
         initialized += 1;
     }
     const array = try engine.createFrozenArray(instance.ctx, values);
-    engine.traceValue(instance, array.value, children_slot);
+    errdefer array.release();
+    try engine.traceValueChecked(instance, array.value, children_slot);
     internal.has_children_array = true;
     return array.take();
 }

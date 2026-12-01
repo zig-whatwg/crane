@@ -122,8 +122,8 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
     internal.old_state = old_state;
     internal.new_state = new_state;
     if (dict.source) |element| {
+        try engine.traceChildChecked(instance, element, source_slot);
         internal.source = KeptInstance.of(element);
-        engine.traceChild(instance, element, source_slot);
         internal.source_hold.set(element);
     }
 }

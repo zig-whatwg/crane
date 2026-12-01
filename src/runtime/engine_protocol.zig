@@ -3749,8 +3749,25 @@ pub inline fn hasWrapper(instance: *Instance) bool {
 /// owner whose reason toggles keeps once and releases once, with a flag of
 /// its own. A keep taken before the instance has a wrapper is taken by the
 /// wrapper when it is made.
-pub inline fn keepPlatformObjectAlive(instance: *Instance) void {
-    impl.keepPlatformObjectAlive(instance);
+///
+/// FALLIBLE (lane traceerr1, ruling traceerr1-1): `error.OutOfMemory` when the
+/// keep could not be recorded - an instance with no wrapper yet is kept in a
+/// table of its realm's, a node in its agent's keep table, and Crane's own
+/// bookkeeping fails as an error (ruling traceerr1-2; V8's and cppgc's heaps
+/// end the process, as in the browsers). Then NO keep was taken: the caller
+/// releases nothing and fails its step. A keep on an instance that has a
+/// wrapper in its realm is a count on the wrapper's record and cannot fail.
+pub inline fn keepPlatformObjectAliveChecked(instance: *Instance) Error!void {
+    return impl.keepPlatformObjectAliveChecked(instance);
+}
+
+/// DEBT (lane traceerr1): `keepPlatformObjectAliveChecked` with its failure
+/// dropped - a caller that cannot know whether it holds a keep. The call sites
+/// left are a ratchet, each classified leak-shape in
+/// tools/traced_edges_baseline.txt (`zig build lint-traced-edges`); when they
+/// reach none this helper goes and the checked operation takes its name.
+pub fn keepPlatformObjectAlive(instance: *Instance) void {
+    keepPlatformObjectAliveChecked(instance) catch {};
 }
 
 /// End ONE keep `keepPlatformObjectAlive` began - the caller's own. A release
@@ -3868,8 +3885,32 @@ pub const TracedSlot = struct { name: []const u8 };
 /// of an owner the host keeps while the collector may take its wrapper.
 /// Never call it while the collector runs - no teardown does (4.12).
 /// OWNED: nothing - the edge dies with `owner`'s wrapper.
-pub inline fn traceChild(owner: *Instance, child: *Instance, slot: TracedSlot) void {
-    impl.traceChild(owner, child, slot);
+///
+/// FALLIBLE (lane traceerr1, ruling traceerr1-1): `error.OutOfMemory` when the
+/// edge could not be drawn or kept waiting - the child's wrapper could not be
+/// recorded in its realm's wrapper cache, or the strong hold for an owner
+/// script has not seen could not be. Crane's own bookkeeping fails as an
+/// error (ruling traceerr1-2); the wrapper object, its anchor and its handles
+/// live on V8's and cppgc's heaps, whose exhaustion ends the process, as in
+/// the browsers (Blink's DOMDataStore::SetWrapper has no failure path). On
+/// error NOTHING changed: no edge is drawn or waiting, the slot keeps the edge
+/// it had, and a child that had no wrapper still has none (and no mark that
+/// one reaches it), so the collector cannot take it - the owner that made it
+/// frees it (runtime.gc.releaseOwned) and fails its step. A child the owner
+/// keeps with no edge would be freed by the first collection after any wrap
+/// of it: the caller never keeps a pointer to a child whose edge failed. An
+/// owner whose realm has no engine realm left draws nothing and succeeds.
+pub inline fn traceChildChecked(owner: *Instance, child: *Instance, slot: TracedSlot) Error!void {
+    return impl.traceChildChecked(owner, child, slot);
+}
+
+/// DEBT (lane traceerr1): `traceChildChecked` with its failure dropped - an
+/// owner that cannot know whether its child is kept. The call sites left are
+/// a ratchet, each classified leak-shape in tools/traced_edges_baseline.txt
+/// (`zig build lint-traced-edges`); when they reach none this helper goes and
+/// the checked operation takes its name.
+pub fn traceChild(owner: *Instance, child: *Instance, slot: TracedSlot) void {
+    traceChildChecked(owner, child, slot) catch {};
 }
 
 /// End the edge `traceChild` drew from `owner` in `slot` (the member was
@@ -3905,8 +3946,22 @@ pub inline fn forgetTracedChild(owner: *Instance, slot: TracedSlot) void {
 /// left. An engine that keeps no traced values does nothing, and its
 /// `tracedValue` answers null. OWNED: nothing - the edge dies with `owner`'s
 /// wrapper.
-pub inline fn traceValue(owner: *Instance, value: JSValue, slot: TracedSlot) void {
-    impl.traceValue(owner, value, slot);
+///
+/// FALLIBLE (lane traceerr1, ruling traceerr1-1), as `traceChildChecked`:
+/// `error.OutOfMemory` when a platform object `value` could not be wrapped in
+/// its relevant realm, or the value could not wait for `owner`'s wrapper. On
+/// error nothing changed: the slot keeps what it kept, and the caller does
+/// not report the value as kept (a reader of the slot would find none).
+pub inline fn traceValueChecked(owner: *Instance, value: JSValue, slot: TracedSlot) Error!void {
+    return impl.traceValueChecked(owner, value, slot);
+}
+
+/// DEBT (lane traceerr1): `traceValueChecked` with its failure dropped. The
+/// call sites left are a ratchet, each classified leak-shape in
+/// tools/traced_edges_baseline.txt (`zig build lint-traced-edges`); when they
+/// reach none this helper goes and the checked operation takes its name.
+pub fn traceValue(owner: *Instance, value: JSValue, slot: TracedSlot) void {
+    traceValueChecked(owner, value, slot) catch {};
 }
 
 /// The value `traceValue` keeps in `owner`'s `slot` - the same value, not a

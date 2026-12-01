@@ -116,6 +116,15 @@ pub fn deinit(instance: *runtime.Instance) void {
     // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
 }
 
+/// The edges to `items` and `files`, or neither (lane traceerr1).
+fn drawChildEdges(instance: *runtime.Instance, items: *runtime.Instance, files: *runtime.Instance) engine.Error!void {
+    try engine.traceChildChecked(instance, items, .{ .name = "items" });
+    engine.traceChildChecked(instance, files, .{ .name = "files" }) catch |err| {
+        engine.forgetTracedChild(instance, .{ .name = "items" });
+        return err;
+    };
+}
+
 /// The DataTransfer() constructor: "a newly created DataTransfer object
 /// initialized as follows":
 pub fn call_constructor(instance: *runtime.Instance) !void {
@@ -130,15 +139,17 @@ pub fn call_constructor(instance: *runtime.Instance) !void {
     const files = try interfaces.FileList.init(allocator, ctx);
     errdefer runtime.gc.releaseOwned(files);
     const internal = try allocator.create(InternalState);
+    errdefer allocator.destroy(internal);
     // 3. Set the dropEffect and effectAllowed to "none".
     internal.* = .{ .allocator = allocator, .store = store, .items = items, .files = files, .traced = ctx.hasEngine() };
-    instance.getState(State).own._internal = internal;
     if (internal.traced) {
         // Held until this object's wrapper exists (the binding caches `this`
-        // when the constructor returns), then edges from it.
-        engine.traceChild(instance, items, .{ .name = "items" });
-        engine.traceChild(instance, files, .{ .name = "files" });
+        // when the constructor returns), then edges from it - drawn before
+        // the state is the instance's (lane traceerr1), so a failure is the
+        // errdefers' alone.
+        try drawChildEdges(instance, items, files);
     }
+    instance.getState(State).own._internal = internal;
     store.setFiles(files);
 }
 
@@ -226,12 +237,10 @@ fn makeForStore(realm: runtime.Context, store: *drag_data_store.Store) anyerror!
     const files = try interfaces.FileList.init(allocator, realm);
     errdefer runtime.Instance.deinit(files);
     const internal = try allocator.create(InternalState);
+    errdefer allocator.destroy(internal);
     internal.* = .{ .allocator = allocator, .store = store, .owns_store = false, .items = items, .files = files, .traced = realm.hasEngine() };
+    if (internal.traced) try drawChildEdges(instance, items, files);
     instance.getState(State).own._internal = internal;
-    if (internal.traced) {
-        engine.traceChild(instance, items, .{ .name = "items" });
-        engine.traceChild(instance, files, .{ .name = "files" });
-    }
     store.setFiles(files);
     return instance;
 }

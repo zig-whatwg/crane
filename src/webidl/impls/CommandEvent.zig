@@ -53,8 +53,8 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
     const internal = instance.getState(State).own._internal.?;
     internal.command = try ctx.allocator.dupe(u8, if (dict.command) |command| command.asSlice() else "");
     if (dict.source) |source| {
+        try engine.traceChildChecked(instance, source, source_slot);
         internal.source = dom.custom_elements.KeptInstance.of(source);
-        engine.traceChild(instance, source, source_slot);
         internal.source_hold.set(source);
     }
 }

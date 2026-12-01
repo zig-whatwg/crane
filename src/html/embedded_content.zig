@@ -854,7 +854,7 @@ fn beginPending(content: *Content) !void {
         dom.document_lifecycle.delayLoadEvent(document);
     };
     if (!content.kept_alive and content.ctx.hasEngine()) {
-        engine.keepPlatformObjectAlive(content.element);
+        try engine.keepPlatformObjectAliveChecked(content.element);
         content.kept_alive = true;
         content.pending_ref.take(content.element, dom.instance_bridge.getNodeBase(content.element));
     }

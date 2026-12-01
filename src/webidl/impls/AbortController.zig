@@ -147,7 +147,7 @@ pub fn get_signal(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const internal = state.own._internal orelse return error.InvalidState;
     // [SameObject], and the signal carries `onabort` and its listeners: keep
     // its wrapper for as long as this controller's (once).
-    if (!internal.signal_edge.drawn) internal.signal_edge.hold(instance, internal.signal);
+    if (!internal.signal_edge.drawn) try internal.signal_edge.hold(instance, internal.signal);
     return internal.signal;
 }
 

@@ -86,7 +86,7 @@ pub fn call_constructor(instance: *runtime.Instance, label: webidl.Opt(runtime.D
     internal.transform = transform_stream;
     // This object keeps its TransformStream (Blink: the codec stream traces
     // its transform_), which its readable and writable keep back.
-    engine.traceChild(instance, transform_stream, js.slot.transform_stream);
+    try engine.traceChildChecked(instance, transform_stream, js.slot.transform_stream);
 }
 
 fn transform(raw: ?*anyopaque, realm: js.Realm, controller: *runtime.Instance, chunk: js.Value) js.Error!js.Value {

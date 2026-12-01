@@ -125,12 +125,14 @@ fn keepContainers(range: *runtime.Instance, internal: *InternalState) void {
     const start = internal.start_container;
     if (start != internal.traced_start) {
         internal.traced_start = start;
+        // traced-edges: leak-shape: the node is held natively by its counted hold (node_holds, refcount step 7: counts decide frees), so a lost edge only loses its wrapper's identity, never frees it
         if (start) |node| engine.traceChild(range, node, start_slot) else engine.forgetTracedChild(range, start_slot);
     }
     // A collapsed range - the common case - keeps its one node once.
     const end: ?*runtime.Instance = if (internal.end_container == start) null else internal.end_container;
     if (end != internal.traced_end) {
         internal.traced_end = end;
+        // traced-edges: leak-shape: the node is held natively by its counted hold (node_holds, refcount step 7: counts decide frees), so a lost edge only loses its wrapper's identity, never frees it
         if (end) |node| engine.traceChild(range, node, end_slot) else engine.forgetTracedChild(range, end_slot);
     }
 }

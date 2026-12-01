@@ -70,12 +70,15 @@ fn pluginObjects(instance: *runtime.Instance) ![]const ?*runtime.Instance {
     while (internal.made < wanted) {
         const index = internal.made;
         const plugin = try interfaces.Plugin.initWith(instance.ctx.allocator, instance.ctx, .{ .pdf_plugin_index = @as(u8, @intCast(index)) });
+        // This array keeps it: the same object comes back from item(),
+        // namedItem() and a MimeType's enabledPlugin. Kept, then listed (lane traceerr1).
+        engine.traceChildChecked(instance, plugin, .{ .name = slot_names[index] }) catch |err| {
+            runtime.gc.releaseOwned(plugin);
+            return err;
+        };
         internal.plugins[index] = plugin;
         internal.generations[index] = runtime.SlabAllocator.generationOf(plugin);
         internal.made += 1;
-        // This array keeps it: the same object comes back from item(),
-        // namedItem() and a MimeType's enabledPlugin.
-        engine.traceChild(instance, plugin, .{ .name = slot_names[index] });
     }
     return internal.plugins[0..wanted];
 }

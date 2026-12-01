@@ -49,7 +49,9 @@ pub const OwnerPromise = struct {
     /// the promise's identity or running an author reaction.
     pub fn abandon(self: *OwnerPromise, owner: *runtime.Instance) void {
         if (self.capability) |*capability| {
-            engine.traceValue(owner, capability.promise, self.slot);
+            // A promise the owner could not keep from its wrapper stays held
+            // by its capability until the owner's end (lane traceerr1).
+            engine.traceValueChecked(owner, capability.promise, self.slot) catch return;
             engine.releasePromiseCapability(capability);
             self.capability = null;
         }
@@ -557,8 +559,9 @@ const FaceLoad = struct {
             .sources = if (face.descriptors.sources) |*sources| try cloneSources(allocator, sources) else null,
             .bytes = bytes,
         };
-        engine.keepPlatformObjectAlive(self.owner);
-        self.kept = true;
+        // A keep the engine could not record is not taken (lane traceerr1):
+        // the load reads its face through owner_generation.
+        self.kept = if (engine.keepPlatformObjectAliveChecked(self.owner)) |_| true else |_| false;
         return self;
     }
 
@@ -2414,7 +2417,7 @@ pub const Set = struct {
         try self.pending_loads.append(allocator, pending);
         pending.retain();
         pending.attached = true;
-        engine.keepPlatformObjectAlive(self.owner);
+        try engine.keepPlatformObjectAliveChecked(self.owner);
         pending.kept = true;
         try pending.start();
         return result;
@@ -2549,11 +2552,12 @@ pub const Set = struct {
         try self.members.ensureUnusedCapacity(self.allocator, 1);
         try face.memberships.ensureUnusedCapacity(face.allocator, 1);
         const id = self.next_id;
+        // Kept, then listed (lane traceerr1): a failed edge adds no member.
+        var slot_buffer: [64]u8 = undefined;
+        try engine.traceChildChecked(self.owner, instance, memberSlot(id, &slot_buffer));
         self.next_id += 1;
         self.members.appendAssumeCapacity(.{ .face = InstanceLink.to(instance), .id = id, .css_connected = css_connected });
         face.memberships.appendAssumeCapacity(InstanceLink.to(self.owner));
-        var slot_buffer: [64]u8 = undefined;
-        engine.traceChild(self.owner, instance, memberSlot(id, &slot_buffer));
         if (face.status == .loading) self.faceStatusChanged(face);
         self.environmentChanged();
     }
@@ -2736,7 +2740,13 @@ pub const Set = struct {
         const loop = self.realm.getOptionalEventLoop() orelse return;
         const task = self.allocator.create(EventTask) catch return;
         task.* = .{ .allocator = self.allocator, .target = InstanceLink.to(self.owner), .kind = kind };
-        engine.keepPlatformObjectAlive(self.owner);
+        // A keep the engine could not record is not the task's to release
+        // (lane traceerr1): the event is dropped, as with no memory for its
+        // task.
+        engine.keepPlatformObjectAliveChecked(self.owner) catch {
+            self.allocator.destroy(task);
+            return;
+        };
         const document = self.liveDocument();
         loop.queueTask(.{ .callback = EventTask.run, .drop = EventTask.drop, .context = task, .document = document, .document_generation = if (document) |doc| runtime.SlabAllocator.generationOf(doc) else 0, .source = .font_loading });
     }

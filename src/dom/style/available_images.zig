@@ -407,8 +407,10 @@ pub const Loader = struct {
         self.document_generation = runtime.SlabAllocator.generationOf(document);
         self.document_realm = document.ctx;
         self.pending = true;
-        self.kept = true;
-        engine.keepPlatformObjectAlive(self.element);
+        // A keep the engine could not record is not taken (lane traceerr1):
+        // the load still runs, and `alive` asks for the element's life
+        // before each delivery.
+        self.kept = if (engine.keepPlatformObjectAliveChecked(self.element)) |_| true else |_| false;
         self.delaying_load = true;
         document_lifecycle.delayLoadEvent(document);
     }

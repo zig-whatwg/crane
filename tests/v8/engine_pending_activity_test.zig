@@ -151,7 +151,7 @@ test "a kept wrapper survives a full GC; released, it is collected and its deini
     defer test_agent.close();
     try setup();
     const worker = try wrapped();
-    v8.worker_realm.keepPlatformObjectAlive(worker.instance);
+    try v8.worker_realm.keepPlatformObjectAlive(worker.instance);
     try std.testing.expect(isStrong(worker));
     collect();
     try std.testing.expect(!wasFreed(worker));
@@ -170,8 +170,8 @@ test "pending activity is counted: each keep is ended by its own release" {
     // fetch (WebKit's m_pendingActivityInstanceCount, design 2.3): the first
     // owner's release leaves the second's keep.
     const kept = try wrapped();
-    v8.worker_realm.keepPlatformObjectAlive(kept.instance);
-    v8.worker_realm.keepPlatformObjectAlive(kept.instance);
+    try v8.worker_realm.keepPlatformObjectAlive(kept.instance);
+    try v8.worker_realm.keepPlatformObjectAlive(kept.instance);
     v8.worker_realm.releasePlatformObject(kept.instance);
     try std.testing.expect(isStrong(kept));
     collect();
@@ -187,8 +187,8 @@ test "pending activity kept twice before the wrapper exists is taken whole by th
     defer test_agent.close();
     try setup();
     const early = try unwrapped();
-    v8.worker_realm.keepPlatformObjectAlive(early.instance);
-    v8.worker_realm.keepPlatformObjectAlive(early.instance);
+    try v8.worker_realm.keepPlatformObjectAlive(early.instance);
+    try v8.worker_realm.keepPlatformObjectAlive(early.instance);
     v8.worker_realm.releasePlatformObject(early.instance);
     try wrap(early);
     try std.testing.expect(isStrong(early));
@@ -206,7 +206,7 @@ test "releasing pending activity leaves a wrapper held for another reason" {
     // separate reasons: ending one leaves the other.
     const both = try wrapped();
     v8.wrapper_cache_mod.holdStrong(both.instance);
-    v8.worker_realm.keepPlatformObjectAlive(both.instance);
+    try v8.worker_realm.keepPlatformObjectAlive(both.instance);
     v8.worker_realm.releasePlatformObject(both.instance);
     try std.testing.expect(isStrong(both));
     collect();
@@ -219,7 +219,7 @@ test "a hold placed before the wrapper exists is taken by the wrapper when it is
     try setup();
     // A timeout signal's timer is armed before the binding wraps the signal.
     const early = try unwrapped();
-    v8.worker_realm.keepPlatformObjectAlive(early.instance);
+    try v8.worker_realm.keepPlatformObjectAlive(early.instance);
     try wrap(early);
     try std.testing.expect(isStrong(early));
     collect();
@@ -230,7 +230,7 @@ test "a hold placed before the wrapper exists is taken by the wrapper when it is
 
     // Released before it was wrapped: nothing is left to take.
     const brief = try unwrapped();
-    v8.worker_realm.keepPlatformObjectAlive(brief.instance);
+    try v8.worker_realm.keepPlatformObjectAlive(brief.instance);
     v8.worker_realm.releasePlatformObject(brief.instance);
     try wrap(brief);
     try std.testing.expect(!isStrong(brief));
@@ -242,7 +242,7 @@ test "a hold recorded for a freed instance is not inherited by its slot's next o
     defer test_agent.close();
     try setup();
     const first = try unwrapped();
-    v8.worker_realm.keepPlatformObjectAlive(first.instance);
+    try v8.worker_realm.keepPlatformObjectAlive(first.instance);
     // The instance goes without ever being wrapped, and its slot is reissued.
     runtime.BrowserScope.standalone().?.slab.free(first.instance);
     const second = try unwrapped();
@@ -435,7 +435,7 @@ test "pending activity kept before the wrapper exists keeps half the side map's 
     var burst: [2000]Made = undefined;
     for (&burst) |*made| {
         made.* = try unwrapped();
-        v8.worker_realm.keepPlatformObjectAlive(made.instance);
+        try v8.worker_realm.keepPlatformObjectAlive(made.instance);
     }
     for (burst) |made| {
         v8.worker_realm.releasePlatformObject(made.instance);
@@ -445,7 +445,7 @@ test "pending activity kept before the wrapper exists keeps half the side map's 
         var page: [16]Made = undefined;
         for (&page, 0..) |*made, i| {
             made.* = try unwrapped();
-            v8.worker_realm.keepPlatformObjectAlive(made.instance);
+            try v8.worker_realm.keepPlatformObjectAlive(made.instance);
             if (i == 0) worst.note(&cache.pending_before_wrap);
         }
         // Half are wrapped (the wrapper takes the keep), half released

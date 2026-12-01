@@ -112,9 +112,9 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
     internal.* = .{ .allocator = ctx.allocator };
     state.own._internal = internal;
     state.own.activation = init_dict.activation;
-    if (init_dict.activation) |activation| internal.activation_edge.hold(instance, activation);
+    if (init_dict.activation) |activation| try internal.activation_edge.hold(instance, activation);
     state.own.viewTransition = init_dict.viewTransition;
-    if (init_dict.viewTransition) |transition| internal.view_transition_edge.hold(instance, transition);
+    if (init_dict.viewTransition) |transition| try internal.view_transition_edge.hold(instance, transition);
 
     // The inherited Event internal state and its initialized flag: without
     // them dispatchEvent throws InvalidStateError.

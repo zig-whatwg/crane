@@ -55,8 +55,12 @@ pub fn get_subtle(instance: *runtime.Instance) anyerror!*runtime.Instance {
     // WebCrypto §10.2.1: the associated SubtleCrypto, in this object's realm.
     if (internal.subtle) |subtle| return subtle;
     const subtle = try interfaces.SubtleCrypto.init(internal.allocator, instance.ctx);
+    // Kept only once the edge is drawn (lane traceerr1).
+    internal.subtle_edge.hold(instance, subtle) catch |err| {
+        runtime.gc.releaseOwned(subtle);
+        return err;
+    };
     internal.subtle = subtle;
-    internal.subtle_edge.hold(instance, subtle);
     return subtle;
 }
 

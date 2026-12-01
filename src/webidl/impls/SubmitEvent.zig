@@ -90,7 +90,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
     internal.submitter = if (dict.submitter) |element| same_object.Link.to(element) else null;
     if (dict.submitter) |element| {
         internal.submitter_realm = element.ctx;
-        engine.traceChild(instance, element, .{ .name = "submitter" });
+        try engine.traceChildChecked(instance, element, .{ .name = "submitter" });
         internal.submitter_hold.set(element);
     }
 }

@@ -227,7 +227,12 @@ fn start(pointer: *Pointer, candidate: *Instance, hit: *Instance, modifiers: Mod
     };
     store.setMode(.protected);
     const kept = realm.hasEngine();
-    if (kept) engine.keepPlatformObjectAlive(anchor);
+    // A drag whose data store could not be kept does not start (lane
+    // traceerr1), as one with no memory for its operation.
+    if (kept) engine.keepPlatformObjectAliveChecked(anchor) catch {
+        anchor.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(anchor));
+        return false;
+    };
     const operation = pointer_allocator(pointer, realm).create(DragOperation) catch {
         if (kept) engine.releasePlatformObject(anchor);
         anchor.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(anchor));

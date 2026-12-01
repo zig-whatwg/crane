@@ -712,17 +712,20 @@ pub fn abortWebAssemblyResponse(_: *engine.WebAssemblyResponseCompilation, _: ?J
 pub fn hasWrapper(_: *Instance) bool {
     return false;
 }
-pub fn keepPlatformObjectAlive(_: *Instance) void {}
+/// Nothing to record, so nothing can fail (engine.keepPlatformObjectAliveChecked).
+pub fn keepPlatformObjectAliveChecked(_: *Instance) Error!void {}
 pub fn releasePlatformObject(_: *Instance) void {}
 pub fn platformObjectDestroyed(_: *Instance) void {}
 /// No engine, no collector: no teardown to hold.
 pub fn deferTeardowns(_: Context) void {}
 pub fn resumeTeardowns(_: Context) void {}
 /// No engine, no collector: nothing to keep.
-pub fn traceChild(_: *Instance, _: *Instance, _: engine.TracedSlot) void {}
+/// Nothing to record, so nothing can fail (engine.traceChildChecked).
+pub fn traceChildChecked(_: *Instance, _: *Instance, _: engine.TracedSlot) Error!void {}
 pub fn forgetTracedChild(_: *Instance, _: engine.TracedSlot) void {}
 /// No traced values kept (the protocol's contract): the slot reads empty.
-pub fn traceValue(_: *Instance, _: JSValue, _: engine.TracedSlot) void {}
+/// Nothing to record, so nothing can fail (engine.traceValueChecked).
+pub fn traceValueChecked(_: *Instance, _: JSValue, _: engine.TracedSlot) Error!void {}
 pub fn tracedValue(_: *Instance, _: engine.TracedSlot) ?Owned {
     return null;
 }

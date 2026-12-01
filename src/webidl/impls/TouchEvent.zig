@@ -162,7 +162,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
         internal.lists[@backingInt(list)] = kept;
         for (source, 0..) |touch, index| {
             var buffer: [40]u8 = undefined;
-            engine.traceChild(instance, touch, touchSlot(&buffer, list, index));
+            try engine.traceChildChecked(instance, touch, touchSlot(&buffer, list, index));
             // The touch target list: each touch's unadjusted target, the
             // touch told the index of its first entry.
             const target = dom.touch_points.unadjustedTarget(touch) orelse continue;
@@ -193,7 +193,11 @@ fn listObject(instance: *runtime.Instance, list: List) !*runtime.Instance {
     defer touches.deinit(internal.allocator);
     for (kept) |k| if (k.get()) |touch| try touches.append(internal.allocator, touch);
     const object = try interfaces.TouchList.initWith(instance.ctx.allocator, instance.ctx, .{ .touches = @as([]const *runtime.Instance, touches.items) });
-    engine.traceChild(instance, object, listSlot(list));
+    // Kept only once the edge is drawn (lane traceerr1).
+    engine.traceChildChecked(instance, object, listSlot(list)) catch |err| {
+        runtime.gc.releaseOwned(object);
+        return err;
+    };
     internal.objects[index] = KeptInstance.of(object);
     return object;
 }

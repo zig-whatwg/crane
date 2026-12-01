@@ -105,11 +105,11 @@ fn create(realm: runtime.Context, name: []const u8, options: dom.trusted_types.P
     // options["createHTML"], ... ]»."
     for ([_]Kind{ .html, .script, .script_url }) |kind| {
         const callback = options.get(kind) orelse continue;
-        engine.traceValue(instance, callback.function.borrow(), slotFor(kind));
+        try engine.traceValueChecked(instance, callback.function.borrow(), slotFor(kind));
         internal.has_option.set(kind, true);
     }
     if (options.parser_options) |callback| {
-        engine.traceValue(instance, callback.function.borrow(), parser_options_slot);
+        try engine.traceValueChecked(instance, callback.function.borrow(), parser_options_slot);
         internal.has_parser_options = true;
     }
     return instance;

@@ -6,18 +6,17 @@
 //!
 //! ## Supported Array Types
 //!
-//! - Arrays of runtime.Instance pointers (WebIDL interfaces)
 //! - Arrays of strings (DOMString, ByteString, USVString)
-//! - Arrays of any type supported by toV8Value
+//!
+//! An array of platform objects is the binding's sequence conversion
+//! (conversions.toV8Value), whose failed wrap is its error; the helpers that
+//! made one here, createInstanceArray and createPair, had no caller and
+//! turned a failed wrap into an undefined element (removed, lane traceerr1).
 //!
 //! ## Usage
 //!
 //! ```zig
 //! const array_utils = @import("array_utils.zig");
-//!
-//! // Create array of instances
-//! const instances: []const *runtime.Instance = &[_]*runtime.Instance{ elem1, elem2 };
-//! const v8_array = try array_utils.createInstanceArray(isolate, context, instances);
 //!
 //! // Create array of strings
 //! const strings: []const []const u8 = &[_][]const u8{ "foo", "bar" };
@@ -27,7 +26,6 @@
 const std = @import("std");
 const v8 = @import("ffi.zig");
 const runtime = @import("runtime");
-const conversions = @import("conversions.zig");
 
 pub const ArrayCreationError = error{
     /// Failed to create the V8 Array
@@ -43,34 +41,6 @@ pub const ArrayCreationError = error{
     /// No V8 context available
     NoContext,
 };
-
-/// Create a V8 Array from a slice of runtime.Instance pointers.
-///
-/// Each instance is wrapped as a proper V8 object using the template registry,
-/// ensuring the correct prototype chain is established.
-///
-/// Example:
-/// ```zig
-/// const composed_path: []const *runtime.Instance = path.toSlice();
-/// const v8_array = try createInstanceArray(isolate, context, composed_path);
-/// return runtime.JSValue.fromHandle(@ptrCast(v8_array));
-/// ```
-pub fn createInstanceArray(
-    isolate: *v8.Isolate,
-    context: *v8.Context,
-    instances: []const *runtime.Instance,
-) ArrayCreationError!*v8.Array {
-    const array = v8.v8_Array_New(isolate, @intCast(instances.len));
-
-    for (instances, 0..) |instance, i| {
-        const v8_value = conversions.instanceToV8(isolate, instance);
-        if (!v8.v8_Array_Set(array, context, @intCast(i), v8_value)) {
-            return ArrayCreationError.ArraySetFailed;
-        }
-    }
-
-    return array;
-}
 
 /// Create a V8 Array from a slice of strings.
 ///
@@ -131,35 +101,6 @@ pub fn createDOMStringArray(
         if (!v8.v8_Array_Set(array, context, @intCast(i), @ptrCast(v8_string))) {
             return ArrayCreationError.ArraySetFailed;
         }
-    }
-
-    return array;
-}
-
-/// Create a V8 Array of a fixed size (2 elements) - useful for tee() return.
-///
-/// Example:
-/// ```zig
-/// const branch1 = try ReadableStream.init(allocator, ctx);
-/// const branch2 = try ReadableStream.init(allocator, ctx);
-/// const v8_array = try createPair(isolate, context, branch1, branch2);
-/// ```
-pub fn createPair(
-    isolate: *v8.Isolate,
-    context: *v8.Context,
-    first: *runtime.Instance,
-    second: *runtime.Instance,
-) ArrayCreationError!*v8.Array {
-    const array = v8.v8_Array_New(isolate, 2);
-
-    const v8_first = conversions.instanceToV8(isolate, first);
-    if (!v8.v8_Array_Set(array, context, 0, v8_first)) {
-        return ArrayCreationError.ArraySetFailed;
-    }
-
-    const v8_second = conversions.instanceToV8(isolate, second);
-    if (!v8.v8_Array_Set(array, context, 1, v8_second)) {
-        return ArrayCreationError.ArraySetFailed;
     }
 
     return array;

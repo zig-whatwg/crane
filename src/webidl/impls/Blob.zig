@@ -759,9 +759,10 @@ const BlobStream = struct {
     const vtable = srd.Source.VTable{ .start = start, .pull = pull, .cancel = cancel, .deinit = deinitSource, .attach = attach };
 
     /// The controller keeps the Blob its pulls read.
-    fn attach(ctx: ?*anyopaque, controller: *runtime.Instance) void {
+    fn attach(ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void {
         const self: *BlobStream = @ptrCast(@alignCast(ctx.?));
-        engine.traceChild(controller, self.blob, js.slot.source);
+        // The setup fails when the edge could not be drawn (lane traceerr1).
+        engine.traceChildChecked(controller, self.blob, js.slot.source) catch return error.OutOfMemory;
     }
 
     fn create(realm: js.Realm, blob: *runtime.Instance) !*runtime.Instance {

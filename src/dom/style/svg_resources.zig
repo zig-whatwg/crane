@@ -468,8 +468,9 @@ pub const UseLoad = struct {
 
     fn beginPending(self: *UseLoad) void {
         self.pending = true;
-        self.kept = true;
-        engine.keepPlatformObjectAlive(self.element);
+        // A keep the engine could not record is not taken (lane traceerr1):
+        // `kept` says so, and the release that ends it ends none.
+        self.kept = if (engine.keepPlatformObjectAliveChecked(self.element)) |_| true else |_| false;
         self.delaying_load = true;
         lifecycle.delayLoadEvent(self.document.?);
     }

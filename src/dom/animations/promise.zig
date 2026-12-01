@@ -32,7 +32,7 @@ pub const Slot = struct {
                 .fulfilled => {
                     const promise = try engine.createResolvedPromise(owner.ctx, .{ .instance = owner });
                     defer promise.release();
-                    engine.traceValue(owner, promise.borrow(), self.slot);
+                    try engine.traceValueChecked(owner, promise.borrow(), self.slot);
                 },
                 // A rejected promise is always replaced at once (cancel,
                 // reset pending tasks): never read in this state unmade.
@@ -92,7 +92,9 @@ pub const Slot = struct {
 
     fn keepSettled(self: *Slot, owner: *runtime.Instance) void {
         const capability = if (self.capability) |*pending| pending else return;
-        engine.traceValue(owner, capability.promise, self.slot);
+        // A promise the owner could not keep from its wrapper stays held by
+        // its capability (lane traceerr1): kept until the owner's end.
+        engine.traceValueChecked(owner, capability.promise, self.slot) catch return;
         engine.releasePromiseCapability(capability);
         self.capability = null;
     }

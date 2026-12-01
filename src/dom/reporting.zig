@@ -241,7 +241,7 @@ pub const Observer = struct {
         // on the wrapper script called this on, whose cache entry counts it
         // (docs/lessons/architecture-a-keep-on-an-unwrapped-object-can-fail-silently.md).
         if (!self.kept and !state.ended and engine.hasWrapper(self.instance)) {
-            engine.keepPlatformObjectAlive(self.instance);
+            try engine.keepPlatformObjectAliveChecked(self.instance);
             self.kept = true;
         }
         if (!self.buffered) return;

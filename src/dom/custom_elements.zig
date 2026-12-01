@@ -141,7 +141,7 @@ pub const RegistryAssociation = struct {
     /// when the document's registry is collected while the node lives, the
     /// node's association reads null where DOM would still answer the old
     /// registry.
-    pub fn setForNode(self: *RegistryAssociation, owner: *runtime.Instance, value: ?*runtime.Instance, document_registry: ?*runtime.Instance) void {
+    pub fn setForNode(self: *RegistryAssociation, owner: *runtime.Instance, value: ?*runtime.Instance, document_registry: ?*runtime.Instance) engine.Error!void {
         if (value) |registry| {
             if (registry == document_registry and !isScoped(registry)) {
                 self.release(owner);
@@ -149,15 +149,19 @@ pub const RegistryAssociation = struct {
                 return;
             }
         }
-        self.set(owner, value);
+        try self.set(owner, value);
     }
 
     /// A document's own association, and a node's whose registry its
-    /// document does not keep: traced from `owner`.
-    pub fn set(self: *RegistryAssociation, owner: *runtime.Instance, value: ?*runtime.Instance) void {
+    /// document does not keep: traced from `owner`. Fails when the edge
+    /// could not be drawn (engine.traceChildChecked; lane traceerr1), and
+    /// then the association is unchanged: the caller frees a registry it
+    /// just made, and never hands out one its owner does not keep - its
+    /// wrapper, made with no edge, would be collected under the association.
+    pub fn set(self: *RegistryAssociation, owner: *runtime.Instance, value: ?*runtime.Instance) engine.Error!void {
         if (value) |registry| {
             if (owner.ctx.hasEngine()) {
-                engine.traceChild(owner, registry, .{ .name = "customElementRegistry" });
+                try engine.traceChildChecked(owner, registry, .{ .name = "customElementRegistry" });
                 self.traced = true;
             }
         } else self.release(owner);
