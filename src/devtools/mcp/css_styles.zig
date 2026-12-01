@@ -63,6 +63,8 @@ pub const FormattedProperty = struct {
 
 pub const KeyframeStep = struct {
     key_text: []const u8,
+    /// getSourceLocation(keyframe), when it has one.
+    source: ?[]const u8 = null,
     properties: []const FormattedProperty,
 };
 
@@ -89,6 +91,11 @@ pub const CascadeRule = struct {
     keyframes: []const KeyframeStep = &.{},
     /// For `position_try`.
     active: bool = false,
+    /// getCSSStyleRuleMetadata's matchingSelectors: of a selector list of
+    /// more than one, the ones that matched.
+    matching_selectors: []const []const u8 = &.{},
+    /// #createMatchedRule's isUserAgent.
+    is_user_agent: bool = false,
 };
 
 /// Registered custom property inheritance lookup (from `@property` &
@@ -128,6 +135,7 @@ const WorkingStyle = struct {
     style_sheet_id: ?[]const u8 = null,
     range_key: ?[]const u8 = null,
     props: []WorkingProp = &.{},
+    matching_selectors: []const []const u8 = &.{},
 };
 
 const NodeCascade = struct {
@@ -314,6 +322,8 @@ pub fn collectRules(ctx: *const CollectContext, payload: std.json.ObjectMap) All
                     .source = ws.source,
                     .ancestors = ws.ancestors,
                     .properties = formatted,
+                    .matching_selectors = ws.matching_selectors,
+                    .is_user_agent = ws.kind == .matched and ws.is_user_agent,
                 });
             }
         }
@@ -379,6 +389,7 @@ pub fn collectRules(ctx: *const CollectContext, payload: std.json.ObjectMap) All
                 if (formatted.len == 0) continue;
                 try steps.append(arena, .{
                     .key_text = key_text,
+                    .source = src,
                     .properties = formatted,
                 });
             }
@@ -532,12 +543,19 @@ fn ruleJson(arena: Allocator, rule: CascadeRule) Allocator.Error!std.json.Value 
         for (rule.ancestors) |a| try ancestors.append(try ancestorJson(arena, a));
         try o.put(arena, "ancestors", .{ .array = ancestors });
     }
+    if (rule.matching_selectors.len > 0) {
+        var matching: std.json.Array = .init(arena);
+        for (rule.matching_selectors) |m| try matching.append(.{ .string = m });
+        try o.put(arena, "matchingSelectors", .{ .array = matching });
+    }
     if (rule.source) |src| try o.put(arena, "source", .{ .string = src });
+    if (rule.is_user_agent) try o.put(arena, "isUserAgent", .{ .bool = true });
     if (rule.kind == .keyframes) {
         var steps: std.json.Array = .init(arena);
         for (rule.keyframes) |step| {
             var s: std.json.ObjectMap = .empty;
             try s.put(arena, "keyText", .{ .string = step.key_text });
+            if (step.source) |src| try s.put(arena, "source", .{ .string = src });
             try s.put(arena, "properties", try propertiesJson(arena, step.properties));
             try steps.append(.{ .object = s });
         }
@@ -569,7 +587,10 @@ fn ancestorJson(arena: Allocator, ancestor: Ancestor) Allocator.Error!std.json.V
         },
         .container => |c| {
             try o.put(arena, "type", .{ .string = "container" });
-            try o.put(arena, "query", .{ .string = c.query });
+            // CSSContainerQuery.text: the condition with the container's
+            // name before it.
+            const query = if (c.name) |n| (if (n.len != 0 and !std.mem.startsWith(u8, c.query, n)) try std.fmt.allocPrint(arena, "{s} {s}", .{ n, c.query }) else c.query) else c.query;
+            try o.put(arena, "query", .{ .string = query });
             if (c.name) |n| if (n.len != 0) try o.put(arena, "name", .{ .string = n });
             if (c.container) |n| try o.put(arena, "container", try nodeJson(arena, n));
         },
@@ -866,6 +887,9 @@ const CleanedRuleMatch = struct {
     rule_obj: std.json.ObjectMap,
     /// For merged UA rules: unioned property name/value pairs (overrides rule_obj.style).
     merged_ua_props: ?[]const WorkingProp = null,
+    /// getMatchingSelectors: the matched selectors' texts when the list has
+    /// more than one.
+    matching_selectors: []const []const u8 = &.{},
 };
 
 fn cleanUserAgentMatches(arena: Allocator, maybe_arr: ?std.json.Value) Allocator.Error![]const CleanedRuleMatch {
@@ -946,6 +970,17 @@ fn cleanUserAgentMatches(arena: Allocator, maybe_arr: ?std.json.Value) Allocator
             }
         }
 
+        // getMatchingSelectors (CssFormatter.ts): of a list of more than
+        // one selector, the texts of those matchingSelectors names.
+        var matching: std.ArrayList([]const u8) = .empty;
+        if (rule_obj.get("selectorList")) |sl| if (sl == .object) if (sl.object.get("selectors")) |sels| if (sels == .array and sels.array.items.len > 1) {
+            if (rm_val.object.get("matchingSelectors")) |ms| if (ms == .array) for (sels.array.items, 0..) |sel, si| {
+                for (ms.array.items) |idx_v| if (idx_v == .integer and idx_v.integer == @as(i64, @intCast(si))) {
+                    if (sel == .object) try matching.append(arena, str(sel.object.get("text")));
+                    break;
+                };
+            };
+        };
         try out.append(arena, .{
             .selector_text = sel_text,
             .first_selector_start_line = first_line,
@@ -953,6 +988,7 @@ fn cleanUserAgentMatches(arena: Allocator, maybe_arr: ?std.json.Value) Allocator
             .style_sheet_id = sid,
             .media_key = mkey,
             .rule_obj = rule_obj,
+            .matching_selectors = matching.items,
         });
     }
     return out.items;
@@ -991,6 +1027,7 @@ fn buildRuleWorkingStyle(ctx: *const CollectContext, rm: CleanedRuleMatch) Alloc
             .has_range = false,
             .style_sheet_id = rm.style_sheet_id,
             .props = copy,
+            .matching_selectors = rm.matching_selectors,
         };
     }
 
@@ -1016,6 +1053,7 @@ fn buildRuleWorkingStyle(ctx: *const CollectContext, rm: CleanedRuleMatch) Alloc
     };
     var ws = try parseWorkingStyle(arena, .matched, rm.selector_text, src, ancestors, layer_key, is_ua, is_inj, st_val.object);
     ws.style_sheet_id = rm.style_sheet_id;
+    ws.matching_selectors = rm.matching_selectors;
     return ws;
 }
 

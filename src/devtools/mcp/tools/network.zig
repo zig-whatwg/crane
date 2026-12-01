@@ -69,7 +69,12 @@ fn listNetworkRequests(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, re
     for (requests[shown.start..shown.end]) |r| {
         const status = try r.statusText(ctx.arena);
         try lines.append(ctx.arena, try network.concise(ctx.arena, r.id, r.method, r.url, status));
-        try items.append(try network.conciseJson(ctx.arena, r.id, r.method, r.url, status));
+        // The list's formatters are made with selectedInDevToolsUI false
+        // (no DevTools window selects one); the detailed one leaves it
+        // undefined.
+        var item = try network.conciseJson(ctx.arena, r.id, r.method, r.url, status);
+        try item.object.put(ctx.arena, "selectedInDevToolsUI", .{ .bool = false });
+        try items.append(item);
     }
     response.network_list = lines.items;
     // structuredContent: pagination, networkRequests (each toJSON).
