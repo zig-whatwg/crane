@@ -136,15 +136,41 @@ pub fn sameOriginAncestorsAdhere(
     return true;
 }
 
-/// HTML §7.7 "check a navigation response's adherence to `X-Frame-Options`".
-/// Returns `true` if the response adheres (framing allowed), `false` if blocked.
+/// What step 9 compares (`sameOriginAncestorsAdhere`): the destination's
+/// serialized tuple origin and every ancestor container document's, nearest
+/// first - null for one that cannot be had, which fails closed.
+pub const Origins = struct {
+    destination: ?[]const u8,
+    ancestors: []const ?[]const u8,
+};
+
+/// Origins known up front (unit tests, a caller that has them already).
+pub const FixedOrigins = struct {
+    origins: Origins,
+
+    pub fn get(self: *const FixedOrigins) error{OutOfMemory}!Origins {
+        return self.origins;
+    }
+};
+
+pub fn fixedOrigins(destination: ?[]const u8, ancestors: []const ?[]const u8) FixedOrigins {
+    return .{ .origins = .{ .destination = destination, .ancestors = ancestors } };
+}
+
+/// HTML §7.7 "check a navigation response's adherence to `X-Frame-Options`",
+/// the one implementation (HTMLIFrameElement's navigation response steps
+/// call it: lane smalls3 item 2, ruling smalls3-4). Returns `true` if the
+/// response adheres (framing allowed), `false` if blocked.
+///
+/// `origins` is any value with `get() error{OutOfMemory}!Origins`, read only
+/// when step 9 runs - a lone SAMEORIGIN - since only it compares origins (a
+/// navigation's caller walks the container documents for them).
 pub fn checkAdherence(
     allocator: std.mem.Allocator,
     is_child_navigable: bool,
     csp_list: ?*const csp.types.CSPList,
     raw_x_frame_options: ?[]const u8,
-    response_url_origin: ?[]const u8,
-    ancestor_origins: []const ?[]const u8,
+    origins: anytype,
 ) error{OutOfMemory}!bool {
     // Step 1: If navigable is not a child navigable, return true.
     if (!is_child_navigable) return true;
@@ -159,7 +185,10 @@ pub fn checkAdherence(
         .none => true,
         .deny, .conflict => false,
         // Step 9: SAMEORIGIN.
-        .sameorigin => sameOriginAncestorsAdhere(response_url_origin, ancestor_origins),
+        .sameorigin => {
+            const found = try origins.get();
+            return sameOriginAncestorsAdhere(found.destination, found.ancestors);
+        },
     };
 }
 
@@ -215,34 +244,53 @@ test "parseXFrameOptions: single values and HTML §7.7 tables" {
 test "checkAdherence: top-level, CSP precedence, SAMEORIGIN ancestors, opaque origins" {
     const a = std.testing.allocator;
     // Step 1: top-level navigable always adheres even with DENY.
-    try std.testing.expect(try checkAdherence(a, false, null, "DENY", "https://a.test", &.{}));
+    try std.testing.expect(try checkAdherence(a, false, null, "DENY", &fixedOrigins("https://a.test", &.{})));
 
     // Step 2: enforcing frame-ancestors overrides DENY; report-only or other directives do not.
     var enforce_fa = csp.types.CSPList.init(a);
     defer enforce_fa.deinit();
     try enforce_fa.append(try csp.parsing.parseSerializedCSP(a, "frame-ancestors 'self'", .header, .enforce));
-    try std.testing.expect(try checkAdherence(a, true, &enforce_fa, "DENY", "https://a.test", &.{"https://a.test"}));
+    try std.testing.expect(try checkAdherence(a, true, &enforce_fa, "DENY", &fixedOrigins("https://a.test", &.{"https://a.test"})));
 
     var enforce_default = csp.types.CSPList.init(a);
     defer enforce_default.deinit();
     try enforce_default.append(try csp.parsing.parseSerializedCSP(a, "default-src 'self'", .header, .enforce));
-    try std.testing.expect(!try checkAdherence(a, true, &enforce_default, "DENY", "https://a.test", &.{"https://a.test"}));
+    try std.testing.expect(!try checkAdherence(a, true, &enforce_default, "DENY", &fixedOrigins("https://a.test", &.{"https://a.test"})));
 
     var report_only_fa = csp.types.CSPList.init(a);
     defer report_only_fa.deinit();
     try report_only_fa.append(try csp.parsing.parseSerializedCSP(a, "frame-ancestors 'self'", .header, .report));
-    try std.testing.expect(!try checkAdherence(a, true, &report_only_fa, "DENY", "https://a.test", &.{"https://a.test"}));
+    try std.testing.expect(!try checkAdherence(a, true, &report_only_fa, "DENY", &fixedOrigins("https://a.test", &.{"https://a.test"})));
 
     // Step 9: SAMEORIGIN ancestor chain & opaque origins.
-    try std.testing.expect(try checkAdherence(a, true, null, "SAMEORIGIN", "https://a.test", &.{"https://a.test"}));
-    try std.testing.expect(try checkAdherence(a, true, null, "SAMEORIGIN", "https://a.test", &.{ "https://a.test", "https://a.test" }));
-    try std.testing.expect(!try checkAdherence(a, true, null, "SAMEORIGIN", "https://a.test", &.{"https://b.test"}));
+    try std.testing.expect(try checkAdherence(a, true, null, "SAMEORIGIN", &fixedOrigins("https://a.test", &.{"https://a.test"})));
+    try std.testing.expect(try checkAdherence(a, true, null, "SAMEORIGIN", &fixedOrigins("https://a.test", &.{ "https://a.test", "https://a.test" })));
+    try std.testing.expect(!try checkAdherence(a, true, null, "SAMEORIGIN", &fixedOrigins("https://a.test", &.{"https://b.test"})));
     // Nested A -> B -> A must fail.
-    try std.testing.expect(!try checkAdherence(a, true, null, "SAMEORIGIN", "https://a.test", &.{ "https://b.test", "https://a.test" }));
+    try std.testing.expect(!try checkAdherence(a, true, null, "SAMEORIGIN", &fixedOrigins("https://a.test", &.{ "https://b.test", "https://a.test" })));
     // Opaque origins ("null") never match, not even "null" == "null".
-    try std.testing.expect(!try checkAdherence(a, true, null, "SAMEORIGIN", "https://a.test", &.{"null"}));
-    try std.testing.expect(!try checkAdherence(a, true, null, "SAMEORIGIN", "null", &.{"null"}));
-    try std.testing.expect(!try checkAdherence(a, true, null, "SAMEORIGIN", "https://a.test", &.{}));
+    try std.testing.expect(!try checkAdherence(a, true, null, "SAMEORIGIN", &fixedOrigins("https://a.test", &.{"null"})));
+    try std.testing.expect(!try checkAdherence(a, true, null, "SAMEORIGIN", &fixedOrigins("null", &.{"null"})));
+    try std.testing.expect(!try checkAdherence(a, true, null, "SAMEORIGIN", &fixedOrigins("https://a.test", &.{})));
+}
+
+test "checkAdherence reads the origins only for a lone SAMEORIGIN (step 9)" {
+    const a = std.testing.allocator;
+    const Counting = struct {
+        reads: usize = 0,
+        pub fn get(self: *@This()) error{OutOfMemory}!Origins {
+            self.reads += 1;
+            return .{ .destination = "https://a.test", .ancestors = &.{"https://a.test"} };
+        }
+    };
+    var origins: Counting = .{};
+    try std.testing.expect(try checkAdherence(a, true, null, null, &origins));
+    try std.testing.expect(!try checkAdherence(a, true, null, "DENY", &origins));
+    try std.testing.expect(!try checkAdherence(a, true, null, "SAMEORIGIN, DENY", &origins));
+    try std.testing.expect(try checkAdherence(a, false, null, "SAMEORIGIN", &origins));
+    try std.testing.expectEqual(@as(usize, 0), origins.reads);
+    try std.testing.expect(try checkAdherence(a, true, null, "SAMEORIGIN", &origins));
+    try std.testing.expectEqual(@as(usize, 1), origins.reads);
 }
 
 test "parseXFrameOptions cleans up on every allocation failure" {
