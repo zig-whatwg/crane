@@ -916,7 +916,7 @@ pub const Deferred = struct {
     pub fn init(realm: Realm) Error!Deferred {
         var capability = engine.createPromise(realm.ctx) catch |err| return fromEngineError(err);
         errdefer engine.releasePromiseCapability(&capability);
-        const promise = engine.retainValue(realm.ctx, capability.promise) catch |err| return fromEngineError(err);
+        const promise = engine.retainValue(realm.ctx, capability.promiseValue().?) catch |err| return fromEngineError(err);
         errdefer promise.release();
         const allocator = realm.ctx.allocator;
         const settled = try allocator.create(bool);
@@ -983,7 +983,9 @@ pub const Deferred = struct {
         // slot does. One that could not be kept leaves the slot empty, never
         // holding the promise it replaces: a reader then finds none
         // (`promiseOf` answers null) rather than an older one.
-        if (self.traced) |t| keepTracedOrForget(t.owner, t.slot, .{ .value = capability.promise, .realm = self.promise.realm });
+        if (self.traced) |t| {
+            if (capability.promiseValue()) |promise| keepTracedOrForget(t.owner, t.slot, .{ .value = promise, .realm = self.promise.realm }) else forgetTraced(t.owner, t.slot);
+        }
         engine.releasePromiseCapability(&capability);
     }
 
@@ -1068,7 +1070,8 @@ pub const Deferred = struct {
     /// replaced in one step, TransformStreamSetBackpressure).
     pub fn pendingPromise(self: Deferred) ?Value {
         if (self.settled.*) return null;
-        return clone(.{ .value = self.capability.promise, .realm = self.promise.realm }) catch null;
+        const promise = self.capability.promiseValue() orelse return null;
+        return clone(.{ .value = promise, .realm = self.promise.realm }) catch null;
     }
 
     /// The promise, OWNED (dispose it): a second hold for an untraced
@@ -1090,7 +1093,10 @@ pub const Deferred = struct {
     /// settled is out of reach: whoever it was handed to marks it.
     pub fn markHandled(self: Deferred) void {
         if (self.traced != null or self.handedOver()) {
-            if (!self.settled.*) return engine.markPromiseAsHandled(self.promise.realm, self.capability.promise);
+            if (!self.settled.*) {
+                const promise = self.capability.promiseValue() orelse return;
+                return engine.markPromiseAsHandled(self.promise.realm, promise);
+            }
             if (self.traced == null) return;
             const promise = self.promiseOf() orelse return;
             defer dispose(promise);

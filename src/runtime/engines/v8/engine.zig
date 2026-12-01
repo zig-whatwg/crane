@@ -30,11 +30,19 @@ const DebugAssertions = pointer_tag.DebugAssertions;
 /// Promise handle for tracking V8 promise state
 pub const V8PromiseHandle = struct {
     allocator: std.mem.Allocator,
+    /// Two realm-tagged Globals to the one JSPromise (a v8::Promise::Resolver
+    /// is its promise) - or, once `traced` (engine.keepPromiseCapabilityTraced),
+    /// both the same hold cell of the agent's hold slab, read through the
+    /// Global readers only (v8_wrapper.cpp "the agent's hold slab": a cell is
+    /// read as a Global, never written as one).
     resolver: *ffi.PromiseResolver,
     promise: *ffi.Promise,
     isolate: *ffi.Isolate,
     context: *ffi.Context,
     next_free: ?*V8PromiseHandle = null,
+    /// The promise is held by one traced hold cell its owner traces
+    /// (protocol.keepPromiseCapabilityTraced), not by the two Globals.
+    traced: bool = false,
 };
 
 /// Create a V8 Promise that can be resolved/rejected from Zig
@@ -117,6 +125,9 @@ pub fn v8ResolvePromise(
 /// v8CreatePromise). Settling it is then unobservable, and must not enter its
 /// realm's context, which may be gone too.
 pub fn promiseCollected(handle: *const V8PromiseHandle) bool {
+    // A traced capability's cell reads empty once a full collection found no
+    // owner tracing it (lane leak2).
+    if (handle.traced) return ffi.v8_TracedHold_IsEmpty(@ptrCast(handle.resolver));
     return ffi.v8_Global_IsEmpty(@ptrCast(handle.resolver));
 }
 
@@ -137,7 +148,14 @@ pub fn v8DestroyPromiseHandle(promise_handle: *anyopaque, _: std.mem.Allocator) 
     // handle is not: getPromiseObject gave it to the caller, which returns it.
     // v8_Global_Dispose, not v8_PromiseResolver_Dispose: it also drops the
     // realm tag v8CreatePromise put on it.
-    ffi.v8_Global_Dispose(@ptrCast(handle.resolver));
+    // A traced capability's one hold cell ends instead (lane leak2): a cell is
+    // never written as a Global.
+    if (handle.traced) {
+        ffi.v8_TracedHold_Dispose(@ptrCast(handle.resolver));
+        handle.traced = false;
+    } else {
+        ffi.v8_Global_Dispose(@ptrCast(handle.resolver));
+    }
     @import("protocol_agents.zig").releasePromiseHandle(handle);
 }
 

@@ -338,7 +338,7 @@ fn settleInTask(global: *runtime.Instance, bitmap: ?*dom.image_bitmaps.Bitmap) !
     // 4.
     var promise = try engine.createPromise(realm);
     errdefer engine.releasePromiseCapability(&promise);
-    const result = try engine.retainValue(realm, promise.promise);
+    const result = try engine.retainValue(realm, promise.promiseValue().?);
     errdefer result.release();
     // 5. The ImageBitmap, made now: unwrapped until the task resolves the
     //    promise with it (its wrapper is made then, in this realm).
@@ -1392,7 +1392,7 @@ pub fn call_fetch(instance: *runtime.Instance, input: typedefs.RequestInfo, init
     // release the capability (and its view of p) - a body read to the end
     // inside this call does. Handed to the binding with the result; kept, it
     // pinned the page.
-    const p = engine.retainValue(instance.ctx, capability.promise) catch |err| {
+    const p = engine.retainValue(instance.ctx, capability.promiseValue().?) catch |err| {
         engine.releasePromiseCapability(&capability);
         return err;
     };

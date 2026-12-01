@@ -388,7 +388,7 @@ test "recordTimingInfoForPromiseResolver: resolvePromise and rejectPromise call 
 
     var rejected = try protocol.createPromise(page.realm);
     defer protocol.releasePromiseCapability(&rejected);
-    protocol.markPromiseAsHandled(page.realm, rejected.promise);
+    protocol.markPromiseAsHandled(page.realm, rejected.promiseValue().?);
     try protocol.rejectPromise(&rejected, runtime.JSValue.fromNumber(2));
     try testing.expectEqual(@as(usize, 2), host.resolvers);
     try testing.expectEqual(protocol.PromiseResolverKind.reject, host.resolver_kind.?);

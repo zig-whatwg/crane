@@ -872,6 +872,8 @@ pub const iteratorNext = protocol_conversions.iteratorNext;
 pub const iteratorReturn = protocol_conversions.iteratorReturn;
 pub const iteratorResult = protocol_conversions.iteratorResult;
 pub const releaseIteratorRecord = protocol_conversions.releaseIteratorRecord;
+pub const keepIteratorRecordTraced = protocol_conversions.keepIteratorRecordTraced;
+pub const traceIteratorRecord = protocol_conversions.traceIteratorRecord;
 
 // ============================================================================
 // 4.7 WebIDL: IDL to ECMAScript
@@ -981,11 +983,9 @@ pub fn createPromise(realm: Context) Error!engine.PromiseCapability {
     const entered = try enter(realm);
     defer entered.leave();
     const state = v8_engine.v8CreatePromise(@ptrCast(entered.context()), protocol_agents.allocatorOf(entered.isolate)) catch |err| return protocolError(err);
-    return .{
-        // The capability owns the promise's Global; this is its view.
-        .promise = .{ .handle = .{ .ptr = v8_engine.v8GetPromiseObject(state) } },
-        .state = state,
-    };
+    // The capability owns the promise's Global; capabilityPromise reads it
+    // from the state, which every copy of the capability shares.
+    return .{ .state = state };
 }
 
 pub fn resolvePromise(capability: *engine.PromiseCapability, value: JSValue) Error!void {
@@ -1048,10 +1048,76 @@ fn recordPromiseResolver(capability: *engine.PromiseCapability, kind: engine.Pro
 }
 
 pub fn releasePromiseCapability(capability: *engine.PromiseCapability) void {
-    // v8_Global_Dispose drops the realm tag createPromise put on it.
-    if (handleOf(capability.promise)) |promise| ffi.v8_Global_Dispose(promise);
     const handle: *v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
+    // v8_Global_Dispose drops the realm tag createPromise put on it. A traced
+    // capability has no promise Global: its one hold cell is the resolver's
+    // too, ended by v8DestroyPromiseHandle.
+    if (!handle.traced) ffi.v8_Global_Dispose(@ptrCast(handle.promise));
     v8_engine.v8DestroyPromiseHandle(capability.state, handle.allocator);
+}
+
+/// engine.capabilityPromise on V8: the state's promise handle - a Global, or
+/// the traced hold cell read as one - null once the collector took it.
+pub fn capabilityPromise(capability: *const engine.PromiseCapability) ?JSValue {
+    const handle: *const v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
+    if (v8_engine.promiseCollected(handle)) return null;
+    return .{ .handle = .{ .ptr = @ptrCast(handle.promise) } };
+}
+
+/// engine.keepPromiseCapabilityTraced on V8: one hold cell of the agent's
+/// hold slab for the JSPromise (resolver and promise are one object), the
+/// two realm-tagged Globals ended (v8_Global_Dispose untags them). An owner
+/// with no wrapper yet is registered first (noteUnwrappedTracedOwner), as
+/// engine.keepValueTracedFor does: its trace hook runs for it until it is
+/// wrapped. Nothing changes on any failure.
+pub fn keepPromiseCapabilityTraced(owner: *Instance, capability: *engine.PromiseCapability) Error!void {
+    const handle: *v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
+    if (handle.traced or v8_engine.promiseCollected(handle)) return;
+    const entered = try enter(owner.ctx);
+    defer entered.leave();
+    const cell = ffi.v8_TracedHold_New(@ptrCast(handle.promise)) orelse return error.OutOfMemory;
+    @import("wrapper_cache.zig").noteUnwrappedTracedOwner(owner) catch |err| {
+        ffi.v8_TracedHold_Dispose(cell);
+        return err;
+    };
+    ffi.v8_Global_Dispose(@ptrCast(handle.resolver));
+    ffi.v8_Global_Dispose(@ptrCast(handle.promise));
+    handle.resolver = @ptrCast(cell);
+    handle.promise = @ptrCast(cell);
+    handle.traced = true;
+}
+
+/// engine.tracePromiseCapability on V8: the hold cell traced and stamped, as
+/// engine.traceHeld does.
+pub fn tracePromiseCapability(tracer: *Tracer, capability: *const engine.PromiseCapability) void {
+    const handle: *const v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
+    if (!handle.traced) return;
+    ffi.v8_Tracer_TraceHeld(tracer.visitor, @ptrCast(handle.resolver));
+}
+
+/// engine.keepPromiseCapabilityStrong on V8: two realm-tagged Globals again,
+/// made from the cell (a Global is made in the isolate's global handle
+/// blocks: no JavaScript heap allocation, so no collection), then the cell
+/// ended. A cell the collector already emptied is left as it is - its
+/// settle does nothing, as for any collected capability.
+pub fn keepPromiseCapabilityStrong(capability: *engine.PromiseCapability) Error!void {
+    const handle: *v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
+    if (!handle.traced or v8_engine.promiseCollected(handle)) return;
+    const scope = @import("js_scope.zig").JsScope.initFromV8Context(handle.context) orelse return error.OperationFailed;
+    defer scope.deinit();
+    const resolver = ffi.v8_Global_Clone(@ptrCast(handle.resolver)) orelse return error.OutOfMemory;
+    const promise = ffi.v8_Global_Clone(@ptrCast(handle.resolver)) orelse {
+        ffi.v8_Global_Dispose(resolver);
+        return error.OutOfMemory;
+    };
+    if (context_manager.keyOf(handle.context)) |key| {
+        ffi.v8_Global_TagRealm(resolver, key);
+        ffi.v8_Global_TagRealm(promise, key);
+    }
+    ffi.v8_TracedHold_Dispose(@ptrCast(handle.resolver));
+    handle.resolver = @ptrCast(resolver);
+    handle.promise = @ptrCast(promise);
+    handle.traced = false;
 }
 
 pub fn createResolvedPromise(realm: Context, value: JSValue) Error!Owned {

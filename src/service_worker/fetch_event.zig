@@ -657,7 +657,7 @@ fn fireEvent(manager: *Manager, realm: runtime.Context, global_scope: *runtime.I
     else
         try engine.createResolvedPromise(realm, runtime.JSValue.jsUndefined);
     defer preload.release();
-    const handled_promise = responder.handled.?.promise;
+    const handled_promise = responder.handled.?.promiseValue().?;
 
     const settled = try manager.allocator.create(FetchSettled);
     settled.* = .{ .done = done };

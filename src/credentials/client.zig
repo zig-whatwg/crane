@@ -1093,7 +1093,7 @@ pub fn create(container: *Instance, options: dictionaries.CredentialCreationOpti
     const ceremony = try Ceremony.create(registry, realm, .create);
     ceremony.document = window.document;
     ceremony.document_generation = runtime.SlabAllocator.generationOf(window.document);
-    const promise = engine.retainValue(realm, ceremony.capability.promise) catch |err| {
+    const promise = engine.retainValue(realm, ceremony.capability.promiseValue().?) catch |err| {
         ceremony.drop();
         return err;
     };
@@ -1333,7 +1333,7 @@ pub fn get(container: *Instance, options: dictionaries.CredentialRequestOptions)
     const ceremony = try Ceremony.create(registry, realm, .get);
     ceremony.document = window.document;
     ceremony.document_generation = runtime.SlabAllocator.generationOf(window.document);
-    const promise = engine.retainValue(realm, ceremony.capability.promise) catch |err| {
+    const promise = engine.retainValue(realm, ceremony.capability.promiseValue().?) catch |err| {
         ceremony.drop();
         return err;
     };
@@ -1455,7 +1455,7 @@ pub fn store(container: *Instance, credential: *Instance) !JSValue {
     const ceremony = try Ceremony.create(registry, realm, .store);
     ceremony.document = window.document;
     ceremony.document_generation = runtime.SlabAllocator.generationOf(window.document);
-    const promise = engine.retainValue(realm, ceremony.capability.promise) catch |err| {
+    const promise = engine.retainValue(realm, ceremony.capability.promiseValue().?) catch |err| {
         ceremony.drop();
         return err;
     };

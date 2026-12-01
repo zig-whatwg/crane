@@ -1628,7 +1628,7 @@ pub fn call_decode(instance: *runtime.Instance) anyerror!runtime.JSValue {
     // 1. Let promise be a new promise.
     var promise = try engine.createPromise(instance.ctx);
     errdefer engine.releasePromiseCapability(&promise);
-    const result = try engine.retainValue(instance.ctx, promise.promise);
+    const result = try engine.retainValue(instance.ctx, promise.promiseValue().?);
     errdefer result.release();
     // 2. Queue a microtask - after update the image data's, which a src
     //    set just before queued.

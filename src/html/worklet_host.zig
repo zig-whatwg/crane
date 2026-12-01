@@ -481,7 +481,7 @@ pub fn addModule(instance: *runtime.Instance, worklet: *Worklet, module_url: []c
 
     // Step 4: promise.
     var capability = try engine.createPromise(outside);
-    const promise = engine.retainValue(outside, capability.promise) catch |err| {
+    const promise = engine.retainValue(outside, capability.promiseValue().?) catch |err| {
         engine.releasePromiseCapability(&capability);
         return err;
     };

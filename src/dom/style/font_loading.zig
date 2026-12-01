@@ -33,7 +33,7 @@ pub const OwnerPromise = struct {
 
     pub fn get(self: *OwnerPromise, owner: *runtime.Instance) !engine.Owned {
         try self.ensure(owner);
-        if (self.capability) |capability| return engine.retainValue(owner.ctx, capability.promise);
+        if (self.capability) |capability| return engine.retainValue(owner.ctx, capability.promiseValue().?);
         return engine.tracedValue(owner, self.slot) orelse error.InvalidStateError;
     }
 
@@ -51,7 +51,7 @@ pub const OwnerPromise = struct {
         if (self.capability) |*capability| {
             // A promise the owner could not keep from its wrapper stays held
             // by its capability until the owner's end (lane traceerr1).
-            engine.traceValueChecked(owner, capability.promise, self.slot) catch return;
+            engine.traceValueChecked(owner, capability.promiseValue().?, self.slot) catch return;
             engine.releasePromiseCapability(capability);
             self.capability = null;
         }
@@ -2380,7 +2380,7 @@ pub const Set = struct {
         if (!result_realm.hasEngine()) return error.InvalidStateError;
         var capability: ?engine.PromiseCapability = try engine.createPromise(result_realm);
         defer if (capability) |*pending| engine.releasePromiseCapability(pending);
-        const result = try engine.retainValue(result_realm, capability.?.promise);
+        const result = try engine.retainValue(result_realm, capability.?.promiseValue().?);
         errdefer result.release();
         var available = try LoadingFaces.init(self);
         defer available.deinit();
