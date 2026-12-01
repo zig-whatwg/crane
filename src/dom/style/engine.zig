@@ -1444,7 +1444,7 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
         .document = document,
         .engine = engine,
         .active = active,
-        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = engine.generation, .slot_version = engine.slotVersion(), .singletons = singletons.key },
+        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
         .focused_element = singletons.focused,
     };
     defer res.deinit();
@@ -1513,7 +1513,7 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
             });
             if (resolved.transitions_changed) animation_reader = animations.effect_stack.reader(element);
             const component = if (resolved.transitions_changed) animation_reader.component(e, null) else animated;
-            const serial: u32 = @truncate(animations.effect_stack.nextStyleSerial(e));
+            const serial: u32 = @truncate(animations.effect_stack.nextStyleSerial(document.ctx));
             const base_serial: u32 = if (event != null) serial else if (state.cached) |c| c.base_serial else serial;
             const deps: element_style.SingletonDeps = .{
                 .any_focus = reads.any_focus,
@@ -1618,7 +1618,7 @@ fn pseudoStyle(res: *Resolution, element: *runtime.Instance, node: *NodeBase, st
     });
     if (resolved.transitions_changed) animation_reader.* = animations.effect_stack.reader(element);
     const component = if (resolved.transitions_changed) animations.effect_stack.component(element, p) else pseudo_animated;
-    const serial: u32 = @truncate(animations.effect_stack.nextStyleSerial(element));
+    const serial: u32 = @truncate(animations.effect_stack.nextStyleSerial(res.document.ctx));
     const base_serial: u32 = if (event != null) serial else if (previous) |prev| prev.base_serial else serial;
     const deps: element_style.SingletonDeps = .{
         .any_focus = reads.any_focus,
@@ -1669,7 +1669,7 @@ pub fn authorDeclares(element: *runtime.Instance, names: []const []const u8) Err
         .document = document,
         .engine = engine,
         .active = active,
-        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = engine.generation, .slot_version = engine.slotVersion(), .singletons = singletons.key },
+        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
         .focused_element = singletons.focused,
     };
     defer res.deinit();
@@ -2431,7 +2431,7 @@ pub fn queriesContainer(element: *runtime.Instance, container: *runtime.Instance
         .document = document,
         .engine = engine,
         .active = active,
-        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = engine.generation, .slot_version = engine.slotVersion(), .singletons = singletons.key },
+        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
         .focused_element = singletons.focused,
         .container_probe = &probe,
     };
@@ -2503,7 +2503,7 @@ pub fn inspectMatchedRules(allocator: Allocator, element: *runtime.Instance) Err
         .document = document,
         .engine = engine,
         .active = active,
-        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = engine.generation, .slot_version = engine.slotVersion(), .singletons = singletons.key },
+        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
         .focused_element = singletons.focused,
         .inspect_collector = &collector,
     };
@@ -3543,6 +3543,17 @@ pub fn styleAttributeChanged(element: *runtime.Instance, local_name: []const u8,
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
     const engine = hooks.engineOf(document) orelse return;
     engine.noteAnimationDeclaration(document);
+}
+
+/// The generation a style read keys its cached styles on: the engine's,
+/// moved by its realm's style serial epoch (effect_stack.beginStyleRead).
+/// Taken once per read, at its start - before any style of it resolves and
+/// takes a serial - so no cached style of an earlier epoch is valid in this
+/// one, and no u32 serial is compared across the counter's wrap (lane
+/// smalls3 item 1b, ruling smalls3-2). Both only ever grow, so the sum
+/// moves whenever either does.
+fn readGeneration(engine: *StyleEngine, document: *runtime.Instance) u64 {
+    return engine.generation +% animations.effect_stack.beginStyleRead(document.ctx);
 }
 
 /// Tests only: the serial of `element`'s cached style, or null when it has

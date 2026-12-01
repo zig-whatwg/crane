@@ -206,17 +206,45 @@ fn effectsOf(element: *runtime.Instance) ?[]const model.Link {
     return index.effectsOf(keyOf(element));
 }
 
-/// A serial for a style the engine just resolved for `element`
+/// A serial for a style the engine just resolved in a document of `realm`
 /// (element_style.Cached.serial): its children compare it with the one they
 /// were resolved under, so an animated parent resolved alone makes them
 /// resolve again. Unique per event loop; 0 where no loop runs (a unit
 /// test's), which keeps the serial check inert there. Kept on the Registry
 /// so the StyleEngine embedded in Document's state does not grow.
-pub fn nextStyleSerial(element: *runtime.Instance) u64 {
-    const registry = registry_mod.of(element.ctx) orelse return 0;
+///
+/// A cached style keeps its serials as u32s (four in the 16 bytes two u64s
+/// took), so they are compared within one epoch only (`beginStyleRead`).
+pub fn nextStyleSerial(realm: runtime.Context) u64 {
+    const registry = registry_mod.of(realm) orelse return 0;
     registry.style_serial +%= 1;
     if (registry.style_serial == 0) registry.style_serial = 1;
     return registry.style_serial;
+}
+
+/// How far the serial counter moves in one epoch before the next read
+/// starts a new one. A read begun inside an epoch takes its serials there
+/// even past this mark, and resolves far fewer than 2^31 styles, so the
+/// counter values one epoch hands out span less than 2^32: their u32 forms
+/// are unique within it.
+pub const serial_epoch_span: u64 = 1 << 31;
+
+/// A style read of a document of `realm` begins - before its cache key is
+/// taken and before any style of it resolves: the serials' epoch, which the
+/// read folds into the generation every style it caches is keyed on
+/// (dom.style's readGeneration). An epoch ends once the counter has moved
+/// `serial_epoch_span` serials, so a cached style resolved in an earlier
+/// epoch is never valid in a later one, and no two serials compared - a
+/// child's record of its parent's, the parent's own - can be one u32 taken
+/// 2^32 serials apart (lane smalls3 item 1b, ruling smalls3-2). 0 where no
+/// loop runs, as the serials are.
+pub fn beginStyleRead(realm: runtime.Context) u64 {
+    const registry = registry_mod.of(realm) orelse return 0;
+    if (registry.style_serial >= registry.serial_epoch_end) {
+        registry.serial_epoch +%= 1;
+        registry.serial_epoch_end = registry.style_serial +| serial_epoch_span;
+    }
+    return registry.serial_epoch;
 }
 
 /// Tests only: the last serial a style of `realm` took, set as if `serial`
