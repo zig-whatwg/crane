@@ -537,19 +537,23 @@ pub const Hold = struct {
         return runtime.SlabAllocator.generationOf(self.instance) == self.generation;
     }
 
-    /// A keep has no end left to give when its wrapper is gone: the realm was
-    /// detached, nothing reached it, and the collector took the wrapper with
-    /// the realm - work a destroyed document never finished, whose reaction
-    /// is dropped only at that realm's end (lane leak2: once a stalled
-    /// read, write, pipe, tee or transform no longer rooted its realm, every
-    /// such hold came back here after the collection). Releasing then would
-    /// end another owner's keep, or none. same_object.Pin's rule (lane
-    /// hleakoac1). Every hold is taken on a wrapped object (the streams
-    /// objects are wrapped by their setup's edges), so a hold whose object
-    /// has no wrapper is one the collection ended.
+    /// A keep has no end left to give once the collector took its realm: the
+    /// realm was detached, nothing reached it, and its wrappers went with it
+    /// - work a destroyed document never finished, whose reaction is dropped
+    /// only at that realm's end (lane leak2: once a stalled read, write,
+    /// pipe, tee or transform no longer rooted its realm, every such hold
+    /// came back here after the collection). Releasing then would end
+    /// another owner's keep, or none - same_object.Pin's rule (lane
+    /// hleakoac1). While a keep is held its wrapper lives (attached, the
+    /// keep is a root; detached, an edge from the realm's global), so the
+    /// wrapper goes only with the realm, and the realm's context says so
+    /// (engineGone: protocol_realms realmCollected sets it in the
+    /// collection's first pass, before any reaction is dropped). Two loads,
+    /// where a wrapper lookup (engine.hasWrapper) on every reaction's end
+    /// was a cost of its own (lane leak2's cost pair, streams.enqueue-read).
     pub fn give(self: Hold) void {
         if (!self.alive()) return;
-        if (!engine.hasWrapper(self.instance)) return;
+        if (self.instance.ctx.engineGone()) return;
         engine.releasePlatformObject(self.instance);
     }
 };
