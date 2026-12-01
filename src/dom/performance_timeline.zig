@@ -1755,9 +1755,9 @@ pub fn createNavigationTimingEntry(realm: runtime.Context, record: NavigationRec
 }
 
 /// The values a navigation timing entry of a document no network carried
-/// reports where the spec and the browsers part (lane frames1, ruling
-/// frames1-R3: the user's, pending - the lane's recommendation until then).
-/// One table, so the ruling is one change. The lane's probe (Chrome 157 and
+/// reports where the spec and the browsers part: the browser majority per
+/// value, the user's ruling frames1-6 (lane frames1). One table, so a
+/// ruling is one change. The lane's probe (Chrome 157 and
 /// 158, Firefox 161, Safari 27.0.1; 2026-11-30, tmp/probes/frames1/):
 ///
 ///                          Chrome          Firefox   Safari    spec
