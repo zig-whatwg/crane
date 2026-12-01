@@ -180,39 +180,33 @@ pub const DOMMatrixReadOnly = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for DOMMatrixReadOnly
-    /// Generated from [Default] toJSON extended attribute
-    pub const DOMMatrixReadOnlyToJSON = struct {
-        a: f64,
-        b: f64,
-        c: f64,
-        d: f64,
-        e: f64,
-        f: f64,
-        m11: f64,
-        m12: f64,
-        m13: f64,
-        m14: f64,
-        m21: f64,
-        m22: f64,
-        m23: f64,
-        m24: f64,
-        m31: f64,
-        m32: f64,
-        m33: f64,
-        m34: f64,
-        m41: f64,
-        m42: f64,
-        m43: f64,
-        m44: f64,
-        is2D: bool,
-        isIdentity: bool,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "a", @import("interfaces").DOMMatrixReadOnly, "get_a" },
+        .{ "b", @import("interfaces").DOMMatrixReadOnly, "get_b" },
+        .{ "c", @import("interfaces").DOMMatrixReadOnly, "get_c" },
+        .{ "d", @import("interfaces").DOMMatrixReadOnly, "get_d" },
+        .{ "e", @import("interfaces").DOMMatrixReadOnly, "get_e" },
+        .{ "f", @import("interfaces").DOMMatrixReadOnly, "get_f" },
+        .{ "m11", @import("interfaces").DOMMatrixReadOnly, "get_m11" },
+        .{ "m12", @import("interfaces").DOMMatrixReadOnly, "get_m12" },
+        .{ "m13", @import("interfaces").DOMMatrixReadOnly, "get_m13" },
+        .{ "m14", @import("interfaces").DOMMatrixReadOnly, "get_m14" },
+        .{ "m21", @import("interfaces").DOMMatrixReadOnly, "get_m21" },
+        .{ "m22", @import("interfaces").DOMMatrixReadOnly, "get_m22" },
+        .{ "m23", @import("interfaces").DOMMatrixReadOnly, "get_m23" },
+        .{ "m24", @import("interfaces").DOMMatrixReadOnly, "get_m24" },
+        .{ "m31", @import("interfaces").DOMMatrixReadOnly, "get_m31" },
+        .{ "m32", @import("interfaces").DOMMatrixReadOnly, "get_m32" },
+        .{ "m33", @import("interfaces").DOMMatrixReadOnly, "get_m33" },
+        .{ "m34", @import("interfaces").DOMMatrixReadOnly, "get_m34" },
+        .{ "m41", @import("interfaces").DOMMatrixReadOnly, "get_m41" },
+        .{ "m42", @import("interfaces").DOMMatrixReadOnly, "get_m42" },
+        .{ "m43", @import("interfaces").DOMMatrixReadOnly, "get_m43" },
+        .{ "m44", @import("interfaces").DOMMatrixReadOnly, "get_m44" },
+        .{ "is2D", @import("interfaces").DOMMatrixReadOnly, "get_is2D" },
+        .{ "isIdentity", @import("interfaces").DOMMatrixReadOnly, "get_isIdentity" },
     };
 
     const delegates = .{
@@ -255,7 +249,6 @@ pub const DOMMatrixReadOnly = struct {
         .call_skewY = &call_skewY,
         .call_toFloat32Array = &call_toFloat32Array,
         .call_toFloat64Array = &call_toFloat64Array,
-        .call_toJSON = &call_toJSON,
         .call_transformPoint = &call_transformPoint,
         .call_translate = &call_translate,
 
@@ -613,11 +606,6 @@ pub const DOMMatrixReadOnly = struct {
         // [NewObject] - Caller owns the returned object
 
         return try DOMMatrixReadOnlyImpl.call_static_fromFloat64Array(instance, array64);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!DOMMatrixReadOnlyToJSON {
-        return try DOMMatrixReadOnlyImpl.call_toJSON(instance);
     }
 
     /// Extended attributes: [NewObject]

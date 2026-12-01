@@ -80,25 +80,19 @@ pub const LayoutShift = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for LayoutShift
-    /// Generated from [Default] toJSON extended attribute
-    pub const LayoutShiftToJSON = struct {
-        id: u64,
-        name: runtime.DOMString,
-        entryType: runtime.DOMString,
-        startTime: DOMHighResTimeStamp,
-        duration: DOMHighResTimeStamp,
-        navigationId: u64,
-        value: f64,
-        hadRecentInput: bool,
-        lastInputTime: DOMHighResTimeStamp,
-        sources: runtime.JSValue,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
+        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
+        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
+        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
+        .{ "value", @import("interfaces").LayoutShift, "get_value" },
+        .{ "hadRecentInput", @import("interfaces").LayoutShift, "get_hadRecentInput" },
+        .{ "lastInputTime", @import("interfaces").LayoutShift, "get_lastInputTime" },
+        .{ "sources", @import("interfaces").LayoutShift, "get_sources" },
     };
 
     const delegates = .{
@@ -106,8 +100,6 @@ pub const LayoutShift = struct {
         .get_lastInputTime = &get_lastInputTime,
         .get_sources = &get_sources,
         .get_value = &get_value,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -213,10 +205,5 @@ pub const LayoutShift = struct {
 
     pub fn get_sources(instance: *runtime.Instance) anyerror!runtime.JSValue {
         return try LayoutShiftImpl.get_sources(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!LayoutShiftToJSON {
-        return try LayoutShiftImpl.call_toJSON(instance);
     }
 };

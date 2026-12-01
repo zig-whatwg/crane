@@ -358,38 +358,6 @@ pub fn call_toFloat64Array(instance: *runtime.Instance) anyerror!runtime.JSValue
     return toFloatArray(instance, f64);
 }
 
-/// Per WebIDL spec, [Default] toJSON returns an object with all exposed attributes.
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.DOMMatrixReadOnly.DOMMatrixReadOnlyToJSON {
-    const matrix = matrixOf(instance);
-    const m = matrix.m;
-    return .{
-        .a = m[geometry.index(1, 1)],
-        .b = m[geometry.index(1, 2)],
-        .c = m[geometry.index(2, 1)],
-        .d = m[geometry.index(2, 2)],
-        .e = m[geometry.index(4, 1)],
-        .f = m[geometry.index(4, 2)],
-        .m11 = m[geometry.index(1, 1)],
-        .m12 = m[geometry.index(1, 2)],
-        .m13 = m[geometry.index(1, 3)],
-        .m14 = m[geometry.index(1, 4)],
-        .m21 = m[geometry.index(2, 1)],
-        .m22 = m[geometry.index(2, 2)],
-        .m23 = m[geometry.index(2, 3)],
-        .m24 = m[geometry.index(2, 4)],
-        .m31 = m[geometry.index(3, 1)],
-        .m32 = m[geometry.index(3, 2)],
-        .m33 = m[geometry.index(3, 3)],
-        .m34 = m[geometry.index(3, 4)],
-        .m41 = m[geometry.index(4, 1)],
-        .m42 = m[geometry.index(4, 2)],
-        .m43 = m[geometry.index(4, 3)],
-        .m44 = m[geometry.index(4, 4)],
-        .is2D = matrix.is_2d,
-        .isIdentity = matrix.isIdentity(),
-    };
-}
-
 pub fn call_flipX(instance: *runtime.Instance) anyerror!*runtime.Instance {
     _ = instance;
     return error.NotImplemented;

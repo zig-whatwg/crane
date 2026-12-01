@@ -68,24 +68,16 @@ pub const RTCSessionDescription = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for RTCSessionDescription
-    /// Generated from [Default] toJSON extended attribute
-    pub const RTCSessionDescriptionToJSON = struct {
-        type: RTCSdpType,
-        sdp: runtime.DOMString,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "type", @import("interfaces").RTCSessionDescription, "get_type" },
+        .{ "sdp", @import("interfaces").RTCSessionDescription, "get_sdp" },
     };
 
     const delegates = .{
         .get_sdp = &get_sdp,
         .get_type = &get_type,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -203,10 +195,5 @@ pub const RTCSessionDescription = struct {
 
     pub fn get_sdp(instance: *runtime.Instance) anyerror!runtime.DOMString {
         return try RTCSessionDescriptionImpl.get_sdp(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!RTCSessionDescriptionToJSON {
-        return try RTCSessionDescriptionImpl.call_toJSON(instance);
     }
 };

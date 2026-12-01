@@ -99,64 +99,58 @@ pub const PerformanceNavigationTiming = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for PerformanceNavigationTiming
-    /// Generated from [Default] toJSON extended attribute
-    pub const PerformanceNavigationTimingToJSON = struct {
-        id: u64,
-        name: runtime.DOMString,
-        entryType: runtime.DOMString,
-        startTime: DOMHighResTimeStamp,
-        duration: DOMHighResTimeStamp,
-        navigationId: u64,
-        initiatorType: runtime.DOMString,
-        deliveryType: runtime.DOMString,
-        nextHopProtocol: runtime.ByteString,
-        workerStart: DOMHighResTimeStamp,
-        redirectStart: DOMHighResTimeStamp,
-        redirectEnd: DOMHighResTimeStamp,
-        fetchStart: DOMHighResTimeStamp,
-        domainLookupStart: DOMHighResTimeStamp,
-        domainLookupEnd: DOMHighResTimeStamp,
-        connectStart: DOMHighResTimeStamp,
-        connectEnd: DOMHighResTimeStamp,
-        secureConnectionStart: DOMHighResTimeStamp,
-        requestStart: DOMHighResTimeStamp,
-        finalResponseHeadersStart: DOMHighResTimeStamp,
-        firstInterimResponseStart: DOMHighResTimeStamp,
-        responseStart: DOMHighResTimeStamp,
-        responseEnd: DOMHighResTimeStamp,
-        workerRouterEvaluationStart: DOMHighResTimeStamp,
-        workerCacheLookupStart: DOMHighResTimeStamp,
-        workerMatchedRouterSource: runtime.DOMString,
-        workerFinalRouterSource: runtime.DOMString,
-        transferSize: u64,
-        encodedBodySize: u64,
-        decodedBodySize: u64,
-        responseStatus: u16,
-        renderBlockingStatus: RenderBlockingStatusType,
-        contentType: runtime.DOMString,
-        contentEncoding: runtime.DOMString,
-        serverTiming: runtime.JSValue,
-        unloadEventStart: DOMHighResTimeStamp,
-        unloadEventEnd: DOMHighResTimeStamp,
-        domInteractive: DOMHighResTimeStamp,
-        domContentLoadedEventStart: DOMHighResTimeStamp,
-        domContentLoadedEventEnd: DOMHighResTimeStamp,
-        domComplete: DOMHighResTimeStamp,
-        loadEventStart: DOMHighResTimeStamp,
-        loadEventEnd: DOMHighResTimeStamp,
-        type: NavigationTimingType,
-        redirectCount: u16,
-        criticalCHRestart: DOMHighResTimeStamp,
-        notRestoredReasons: ?*runtime.Instance,
-        confidence: *runtime.Instance,
-        activationStart: DOMHighResTimeStamp,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
+        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
+        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
+        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
+        .{ "initiatorType", @import("interfaces").PerformanceResourceTiming, "get_initiatorType" },
+        .{ "deliveryType", @import("interfaces").PerformanceResourceTiming, "get_deliveryType" },
+        .{ "nextHopProtocol", @import("interfaces").PerformanceResourceTiming, "get_nextHopProtocol" },
+        .{ "workerStart", @import("interfaces").PerformanceResourceTiming, "get_workerStart" },
+        .{ "redirectStart", @import("interfaces").PerformanceResourceTiming, "get_redirectStart" },
+        .{ "redirectEnd", @import("interfaces").PerformanceResourceTiming, "get_redirectEnd" },
+        .{ "fetchStart", @import("interfaces").PerformanceResourceTiming, "get_fetchStart" },
+        .{ "domainLookupStart", @import("interfaces").PerformanceResourceTiming, "get_domainLookupStart" },
+        .{ "domainLookupEnd", @import("interfaces").PerformanceResourceTiming, "get_domainLookupEnd" },
+        .{ "connectStart", @import("interfaces").PerformanceResourceTiming, "get_connectStart" },
+        .{ "connectEnd", @import("interfaces").PerformanceResourceTiming, "get_connectEnd" },
+        .{ "secureConnectionStart", @import("interfaces").PerformanceResourceTiming, "get_secureConnectionStart" },
+        .{ "requestStart", @import("interfaces").PerformanceResourceTiming, "get_requestStart" },
+        .{ "finalResponseHeadersStart", @import("interfaces").PerformanceResourceTiming, "get_finalResponseHeadersStart" },
+        .{ "firstInterimResponseStart", @import("interfaces").PerformanceResourceTiming, "get_firstInterimResponseStart" },
+        .{ "responseStart", @import("interfaces").PerformanceResourceTiming, "get_responseStart" },
+        .{ "responseEnd", @import("interfaces").PerformanceResourceTiming, "get_responseEnd" },
+        .{ "workerRouterEvaluationStart", @import("interfaces").PerformanceResourceTiming, "get_workerRouterEvaluationStart" },
+        .{ "workerCacheLookupStart", @import("interfaces").PerformanceResourceTiming, "get_workerCacheLookupStart" },
+        .{ "workerMatchedRouterSource", @import("interfaces").PerformanceResourceTiming, "get_workerMatchedRouterSource" },
+        .{ "workerFinalRouterSource", @import("interfaces").PerformanceResourceTiming, "get_workerFinalRouterSource" },
+        .{ "transferSize", @import("interfaces").PerformanceResourceTiming, "get_transferSize" },
+        .{ "encodedBodySize", @import("interfaces").PerformanceResourceTiming, "get_encodedBodySize" },
+        .{ "decodedBodySize", @import("interfaces").PerformanceResourceTiming, "get_decodedBodySize" },
+        .{ "responseStatus", @import("interfaces").PerformanceResourceTiming, "get_responseStatus" },
+        .{ "renderBlockingStatus", @import("interfaces").PerformanceResourceTiming, "get_renderBlockingStatus" },
+        .{ "contentType", @import("interfaces").PerformanceResourceTiming, "get_contentType" },
+        .{ "contentEncoding", @import("interfaces").PerformanceResourceTiming, "get_contentEncoding" },
+        .{ "serverTiming", @import("interfaces").PerformanceResourceTiming, "get_serverTiming" },
+        .{ "unloadEventStart", @import("interfaces").PerformanceNavigationTiming, "get_unloadEventStart" },
+        .{ "unloadEventEnd", @import("interfaces").PerformanceNavigationTiming, "get_unloadEventEnd" },
+        .{ "domInteractive", @import("interfaces").PerformanceNavigationTiming, "get_domInteractive" },
+        .{ "domContentLoadedEventStart", @import("interfaces").PerformanceNavigationTiming, "get_domContentLoadedEventStart" },
+        .{ "domContentLoadedEventEnd", @import("interfaces").PerformanceNavigationTiming, "get_domContentLoadedEventEnd" },
+        .{ "domComplete", @import("interfaces").PerformanceNavigationTiming, "get_domComplete" },
+        .{ "loadEventStart", @import("interfaces").PerformanceNavigationTiming, "get_loadEventStart" },
+        .{ "loadEventEnd", @import("interfaces").PerformanceNavigationTiming, "get_loadEventEnd" },
+        .{ "type", @import("interfaces").PerformanceNavigationTiming, "get_type" },
+        .{ "redirectCount", @import("interfaces").PerformanceNavigationTiming, "get_redirectCount" },
+        .{ "criticalCHRestart", @import("interfaces").PerformanceNavigationTiming, "get_criticalCHRestart" },
+        .{ "notRestoredReasons", @import("interfaces").PerformanceNavigationTiming, "get_notRestoredReasons" },
+        .{ "confidence", @import("interfaces").PerformanceNavigationTiming, "get_confidence" },
+        .{ "activationStart", @import("interfaces").PerformanceNavigationTiming, "get_activationStart" },
     };
 
     const delegates = .{
@@ -174,8 +168,6 @@ pub const PerformanceNavigationTiming = struct {
         .get_type = &get_type,
         .get_unloadEventEnd = &get_unloadEventEnd,
         .get_unloadEventStart = &get_unloadEventStart,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -321,10 +313,5 @@ pub const PerformanceNavigationTiming = struct {
 
     pub fn get_activationStart(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
         return try PerformanceNavigationTimingImpl.get_activationStart(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PerformanceNavigationTimingToJSON {
-        return try PerformanceNavigationTimingImpl.call_toJSON(instance);
     }
 };

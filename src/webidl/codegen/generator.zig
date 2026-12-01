@@ -1121,15 +1121,15 @@ fn writeTypeSimple(w: anytype, webidl_type: types.IDLType, type_registry: ?*cons
 /// (or null).
 fn writeImplOperationStub(
     w: anytype,
-    interface: types.Interface,
     op: types.Operation,
     op_name: []const u8,
     type_reg: anytype,
 ) !void {
     const is_nullable_return = op.idlType.nullable;
 
-    // Check for [Default] toJSON - needs special return type
-    const is_default_to_json = std.mem.eql(u8, op_name, "toJSON") and types.hasDefaultExtAttr(op);
+    // A [Default] toJSON has no impl function: the binding runs WebIDL
+    // 3.7.7.1.1's default toJSON steps (writer.writeDefaultToJSON).
+    if (std.mem.eql(u8, op_name, "toJSON") and types.hasDefaultExtAttr(op)) return;
 
     try w.print("/// Operation: {s}\n", .{op_name});
     try w.print("pub fn call_{s}(instance: *runtime.Instance", .{op_name});
@@ -1140,16 +1140,11 @@ fn writeImplOperationStub(
         try writeParamType(w, arg, type_reg);
     }
     try w.writeAll(") anyerror!");
-    // For [Default] toJSON, return the ToJSON struct type
-    if (is_default_to_json) {
-        try w.print("interfaces.{s}.{s}ToJSON", .{ interface.name, interface.name });
-    } else {
-        // For nullable return types, return ?T instead of T
-        if (is_nullable_return) {
-            try w.writeAll("?");
-        }
-        try writeTypeSimple(w, op.idlType, type_reg);
+    // For nullable return types, return ?T instead of T
+    if (is_nullable_return) {
+        try w.writeAll("?");
     }
+    try writeTypeSimple(w, op.idlType, type_reg);
     try w.writeAll(" {\n");
     try w.writeAll("    _ = instance;\n");
     for (op.arguments) |arg| {
@@ -1157,11 +1152,7 @@ fn writeImplOperationStub(
         try writeEscapedImplParamName(w, arg.name);
         try w.writeAll(";\n");
     }
-    // For [Default] toJSON, return a stub struct
-    if (is_default_to_json) {
-        try w.writeAll("    // TODO: Populate ToJSON struct from instance state\n");
-        try w.writeAll("    return error.NotImplemented;\n");
-    } else if (is_nullable_return) {
+    if (is_nullable_return) {
         // For nullable types, return null instead of error.NotImplemented
         try w.writeAll("    return null;\n");
     } else {
@@ -1457,7 +1448,7 @@ fn generateImplFile(
             }
             try w.writeAll("}\n\n");
         } else {
-            try writeImplOperationStub(w, interface, set.operations[0], set.name, type_reg);
+            try writeImplOperationStub(w, set.operations[0], set.name, type_reg);
         }
     }
 
@@ -1466,7 +1457,7 @@ fn generateImplFile(
     const anonymous = try special_operations.anonymousFunctions(allocator, all_ops.items);
     defer special_operations.freeAnonymous(allocator, anonymous);
     for (anonymous) |an| {
-        try writeImplOperationStub(w, interface, an.op, an.function["call_".len..], type_reg);
+        try writeImplOperationStub(w, an.op, an.function["call_".len..], type_reg);
     }
 
     // An iterable declaration's members (entries, keys, values, forEach,
@@ -1862,13 +1853,14 @@ fn generateInterfaceFile(
     // Only generate OWN constants - inherited constants accessed via parent vtable
     try writer.writeConstants(w, own_constants.items);
 
-    // Generate ToJSON struct if interface has [Default] toJSON operation
-    // Per WebIDL spec, [Default] toJSON serializes all regular attributes (own + inherited)
+    // WebIDL 3.7.7.1.1: an interface that declares a [Default] toJSON gets
+    // the list of attributes its default toJSON steps read; the binding runs
+    // the steps (writer.writeDefaultToJSON).
     if (types.findDefaultToJSON(interface.members)) |_| {
         if (ir) |ir_ptr| {
             const to_json_attrs = try ir_mod.collectToJSONAttributes(allocator, interface.name, ir_ptr);
             defer allocator.free(to_json_attrs);
-            try writer.writeToJSONStruct(w, interface.name, to_json_attrs, ir_ptr);
+            try writer.writeDefaultToJSON(w, to_json_attrs);
         }
     }
 

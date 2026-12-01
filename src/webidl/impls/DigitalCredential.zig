@@ -51,12 +51,6 @@ pub fn get_data(instance: *runtime.Instance) anyerror!runtime.JSValue {
     return error.NotImplemented;
 }
 
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.DigitalCredential.DigitalCredentialToJSON {
-    _ = instance;
-    return error.NotImplemented;
-}
-
 /// Operation: userAgentAllowsProtocol
 pub fn call_static_userAgentAllowsProtocol(instance: *runtime.Instance, protocol: runtime.DOMString) anyerror!bool {
     _ = instance;

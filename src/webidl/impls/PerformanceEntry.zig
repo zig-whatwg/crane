@@ -120,19 +120,3 @@ pub fn get_duration(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTim
 pub fn get_navigationId(instance: *runtime.Instance) anyerror!u64 {
     return (try data(instance)).navigation_id;
 }
-
-/// Operation: toJSON - WebIDL's default toJSON steps: PerformanceEntry's
-/// attributes (the inheritance stack of the interface declaring toJSON;
-/// an entry type's own attributes are added only where it declares a
-/// [Default] toJSON of its own).
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceEntry.PerformanceEntryToJSON {
-    const d = try data(instance);
-    return .{
-        .id = d.id,
-        .name = runtime.DOMString.initInterned(d.name),
-        .entryType = runtime.DOMString.initInterned(d.entry_type.name()),
-        .startTime = d.start_time,
-        .duration = d.duration(),
-        .navigationId = d.navigation_id,
-    };
-}

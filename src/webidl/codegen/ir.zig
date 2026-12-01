@@ -858,18 +858,36 @@ pub const Interface = struct {
     }
 };
 
-/// Information about attributes to include in a ToJSON struct
+/// One attribute the default toJSON steps read (WebIDL 3.7.7.1.1): its
+/// identifier, the interface whose generated getter runs its getter steps
+/// (the interface it is a member of - an includer for a mixin's member),
+/// and its type.
 pub const ToJSONAttribute = struct {
     name: []const u8,
+    owner: []const u8,
     idl_type: types.IDLType,
 };
 
-/// Collect all attributes that should be serialized by [Default] toJSON
-/// Per WebIDL spec, this includes the regular (non-static) attributes of a
-/// JSON type from the interface AND its inherited interfaces.
+/// The attributes WebIDL 3.7.7.1.1's default toJSON steps for
+/// `interface_name` read, in the order they read them. Caller frees.
 ///
-/// Returns a list of ToJSONAttribute structs with attribute names and types.
-/// Caller must free the returned slice.
+/// "create an inheritance stack" pushes the interface, then each interface
+/// it inherits from; "collect attribute values of an inheritance stack" pops
+/// it - the oldest ancestor first - and "collect attribute values" takes an
+/// interface's attributes only "if a toJSON operation with a [Default]
+/// extended attribute is declared on I" (step 1): an ancestor that declares
+/// none contributes nothing (DigitalCredential's parent Credential; Gecko
+/// CGDefaultToJSONMethod's hasDefaultToJSON descriptors, WebKit
+/// GenerateDefaultToJSONOperationDefinition's $hasDefaultToJSONOperation,
+/// Chrome's DigitalCredential::toJSON {protocol, data}).
+///
+/// Each regular attribute that is an interface member of I, in order - its
+/// own, then the members its mixins give it - whose type is a JSON type
+/// (step 1.3, `isJsonType`). An attribute a descendant redeclares is listed
+/// again: the steps run both getters, and the map keeps the key where the
+/// first set it (the binding's CreateDataProperty on an existing key does
+/// too). Whether each is EXPOSED is the realm's, so the binding decides it
+/// (the owner's Meta.exposed_members and secure_context_members).
 pub fn collectToJSONAttributes(
     allocator: std.mem.Allocator,
     interface_name: []const u8,
@@ -878,66 +896,57 @@ pub fn collectToJSONAttributes(
     var attrs: std.ArrayList(ToJSONAttribute) = .empty;
     errdefer attrs.deinit(allocator);
 
-    // Track seen attribute names to handle overrides
-    // Child attributes with same name replace parent attributes
-    var seen_names = std.StringHashMap(usize).init(allocator);
-    defer seen_names.deinit();
+    // "create an inheritance stack": the interface first, then each one it
+    // inherits from.
+    var stack: std.ArrayList([]const u8) = .empty;
+    defer stack.deinit(allocator);
+    var current: ?[]const u8 = interface_name;
+    while (current) |name| {
+        // A cycle is invalid IDL; stop rather than loop.
+        if (stack.items.len > json_type_depth_limit * 4) break;
+        const iface = ir.interfaces.get(name) orelse break;
+        try stack.append(allocator, name);
+        current = iface.inheritance;
+    }
 
-    // Walk the inheritance chain (parent first, then child)
-    // This gives us attributes in the order they should appear
-    try collectToJSONAttributesRecursive(allocator, interface_name, ir, &attrs, &seen_names);
+    // "collect attribute values of an inheritance stack": pop, oldest first.
+    while (stack.pop()) |name| {
+        const iface = ir.interfaces.get(name).?;
+        if (!declaresDefaultToJson(iface.members.items)) continue;
+        // The interface's own members, then its mixins' (`processIncludes`
+        // appends them; a partial added later must not interleave).
+        inline for (.{ false, true }) |from_mixin| {
+            for (iface.members.items) |member| {
+                const attr = member.asAttribute() orelse continue;
+                if ((attr.mixin != null) != from_mixin) continue;
+                // A static attribute is no regular attribute.
+                if (attr.static) continue;
+                // Step 1.3: only a value of a JSON type is set in the map, and
+                // the attribute's type decides that - as idlharness.js's
+                // default_to_json_operation reads is_json_type(attr.idlType)
+                // (WPT largest-contentful-paint/toJSON.html, element-timing/
+                // toJSON.html, event-timing/toJSON.html: "toJSON should not
+                // include element/target"). `Window? window`, `Element?
+                // element`, an EventHandler and `any` are not JSON types.
+                if (!isJsonType(attr.idlType, ir)) continue;
+                try attrs.append(allocator, .{ .name = attr.name, .owner = name, .idl_type = attr.idlType });
+            }
+        }
+    }
 
     return try attrs.toOwnedSlice(allocator);
 }
 
-/// Recursively collect attributes from inheritance chain (parent first, then child)
-/// Child attributes with the same name override parent attributes (per WebIDL spec)
-fn collectToJSONAttributesRecursive(
-    allocator: std.mem.Allocator,
-    interface_name: []const u8,
-    ir: *const IR,
-    attrs: *std.ArrayList(ToJSONAttribute),
-    seen_names: *std.StringHashMap(usize),
-) !void {
-    const iface = ir.interfaces.get(interface_name) orelse return;
-
-    // First, collect parent attributes (if any)
-    if (iface.inheritance) |parent_name| {
-        try collectToJSONAttributesRecursive(allocator, parent_name, ir, attrs, seen_names);
+/// Whether `members` declare a regular `toJSON` operation with a [Default]
+/// extended attribute ("collect attribute values" step 1).
+fn declaresDefaultToJson(members: []const types.Member) bool {
+    for (members) |member| {
+        const operation = member.asOperation() orelse continue;
+        if (operation.static) continue;
+        if (!std.mem.eql(u8, operation.name orelse continue, "toJSON")) continue;
+        if (types.hasDefaultExtAttr(operation)) return true;
     }
-
-    // Then add this interface's own regular (non-static) attributes
-    // Child attributes override parent attributes with the same name
-    for (iface.members.items) |member| {
-        if (member.asAttribute()) |attr| {
-            // Skip static attributes - they're not serialized by toJSON
-            if (attr.static) continue;
-            // WebIDL 3.7.7.1.1 "collect attribute values" step 1.3: only a
-            // value of a JSON type is set in the map, and the attribute's
-            // type decides that - as idlharness.js's
-            // default_to_json_operation reads is_json_type(attr.idlType), and
-            // Blink's generated and hand-built toJSONs leave such attributes
-            // out (WPT largest-contentful-paint/toJSON.html, element-timing/
-            // toJSON.html, event-timing/toJSON.html: "toJSON should not
-            // include element/target"). `Window? window`, `Element? element`,
-            // an EventHandler and `any` are not JSON types.
-            if (!isJsonType(attr.idlType, ir)) continue;
-
-            const new_attr = ToJSONAttribute{
-                .name = attr.name,
-                .idl_type = attr.idlType,
-            };
-
-            if (seen_names.get(attr.name)) |existing_index| {
-                // Replace parent's attribute with child's (child overrides)
-                attrs.items[existing_index] = new_attr;
-            } else {
-                // New attribute - add it and track its index
-                try seen_names.put(attr.name, attrs.items.len);
-                try attrs.append(allocator, new_attr);
-            }
-        }
-    }
+    return false;
 }
 
 /// WebIDL 2.5.3.1 (toJSON) "JSON types":

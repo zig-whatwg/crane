@@ -88,25 +88,19 @@ pub const ContactAddress = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for ContactAddress
-    /// Generated from [Default] toJSON extended attribute
-    pub const ContactAddressToJSON = struct {
-        city: runtime.DOMString,
-        country: runtime.DOMString,
-        dependentLocality: runtime.DOMString,
-        organization: runtime.DOMString,
-        phone: runtime.DOMString,
-        postalCode: runtime.DOMString,
-        recipient: runtime.DOMString,
-        region: runtime.DOMString,
-        sortingCode: runtime.DOMString,
-        addressLine: runtime.JSValue,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "city", @import("interfaces").ContactAddress, "get_city" },
+        .{ "country", @import("interfaces").ContactAddress, "get_country" },
+        .{ "dependentLocality", @import("interfaces").ContactAddress, "get_dependentLocality" },
+        .{ "organization", @import("interfaces").ContactAddress, "get_organization" },
+        .{ "phone", @import("interfaces").ContactAddress, "get_phone" },
+        .{ "postalCode", @import("interfaces").ContactAddress, "get_postalCode" },
+        .{ "recipient", @import("interfaces").ContactAddress, "get_recipient" },
+        .{ "region", @import("interfaces").ContactAddress, "get_region" },
+        .{ "sortingCode", @import("interfaces").ContactAddress, "get_sortingCode" },
+        .{ "addressLine", @import("interfaces").ContactAddress, "get_addressLine" },
     };
 
     const delegates = .{
@@ -120,8 +114,6 @@ pub const ContactAddress = struct {
         .get_recipient = &get_recipient,
         .get_region = &get_region,
         .get_sortingCode = &get_sortingCode,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -249,10 +241,5 @@ pub const ContactAddress = struct {
 
     pub fn get_addressLine(instance: *runtime.Instance) anyerror!runtime.JSValue {
         return try ContactAddressImpl.get_addressLine(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!ContactAddressToJSON {
-        return try ContactAddressImpl.call_toJSON(instance);
     }
 };

@@ -69,25 +69,17 @@ pub const LayoutShiftAttribution = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for LayoutShiftAttribution
-    /// Generated from [Default] toJSON extended attribute
-    pub const LayoutShiftAttributionToJSON = struct {
-        previousRect: *runtime.Instance,
-        currentRect: *runtime.Instance,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "previousRect", @import("interfaces").LayoutShiftAttribution, "get_previousRect" },
+        .{ "currentRect", @import("interfaces").LayoutShiftAttribution, "get_currentRect" },
     };
 
     const delegates = .{
         .get_currentRect = &get_currentRect,
         .get_node = &get_node,
         .get_previousRect = &get_previousRect,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -187,10 +179,5 @@ pub const LayoutShiftAttribution = struct {
 
     pub fn get_currentRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
         return try LayoutShiftAttributionImpl.get_currentRect(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!LayoutShiftAttributionToJSON {
-        return try LayoutShiftAttributionImpl.call_toJSON(instance);
     }
 };

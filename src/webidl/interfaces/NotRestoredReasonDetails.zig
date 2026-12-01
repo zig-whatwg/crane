@@ -64,22 +64,14 @@ pub const NotRestoredReasonDetails = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for NotRestoredReasonDetails
-    /// Generated from [Default] toJSON extended attribute
-    pub const NotRestoredReasonDetailsToJSON = struct {
-        reason: runtime.DOMString,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "reason", @import("interfaces").NotRestoredReasonDetails, "get_reason" },
     };
 
     const delegates = .{
         .get_reason = &get_reason,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -171,10 +163,5 @@ pub const NotRestoredReasonDetails = struct {
 
     pub fn get_reason(instance: *runtime.Instance) anyerror!runtime.DOMString {
         return try NotRestoredReasonDetailsImpl.get_reason(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!NotRestoredReasonDetailsToJSON {
-        return try NotRestoredReasonDetailsImpl.call_toJSON(instance);
     }
 };

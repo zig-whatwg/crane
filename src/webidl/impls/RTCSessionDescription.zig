@@ -58,9 +58,3 @@ pub fn get_sdp(instance: *runtime.Instance) anyerror!runtime.DOMString {
     _ = instance;
     return error.NotImplemented;
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.RTCSessionDescription.RTCSessionDescriptionToJSON {
-    _ = instance;
-    return error.NotImplemented;
-}

@@ -85,25 +85,19 @@ pub const PerformanceSoftNavigation = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for PerformanceSoftNavigation
-    /// Generated from [Default] toJSON extended attribute
-    pub const PerformanceSoftNavigationToJSON = struct {
-        id: u64,
-        name: runtime.DOMString,
-        entryType: runtime.DOMString,
-        startTime: DOMHighResTimeStamp,
-        duration: DOMHighResTimeStamp,
-        navigationId: u64,
-        navigationType: NavigationType,
-        interactionId: u64,
-        paintTime: DOMHighResTimeStamp,
-        presentationTime: ?DOMHighResTimeStamp,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
+        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
+        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
+        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
+        .{ "navigationType", @import("interfaces").PerformanceSoftNavigation, "get_navigationType" },
+        .{ "interactionId", @import("interfaces").PerformanceSoftNavigation, "get_interactionId" },
+        .{ "paintTime", @import("interfaces").PerformanceSoftNavigation, "get_paintTime" },
+        .{ "presentationTime", @import("interfaces").PerformanceSoftNavigation, "get_presentationTime" },
     };
 
     const delegates = .{
@@ -113,7 +107,6 @@ pub const PerformanceSoftNavigation = struct {
         .get_presentationTime = &get_presentationTime,
 
         .call_getLargestInteractionContentfulPaint = &call_getLargestInteractionContentfulPaint,
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -221,10 +214,5 @@ pub const PerformanceSoftNavigation = struct {
 
     pub fn call_getLargestInteractionContentfulPaint(instance: *runtime.Instance) anyerror!?*runtime.Instance {
         return try PerformanceSoftNavigationImpl.call_getLargestInteractionContentfulPaint(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PerformanceSoftNavigationToJSON {
-        return try PerformanceSoftNavigationImpl.call_toJSON(instance);
     }
 };
