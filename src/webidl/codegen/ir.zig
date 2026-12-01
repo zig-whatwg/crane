@@ -324,19 +324,43 @@ pub const IR = struct {
         const incoming_supplementary = self.supplementary.contains(file);
         var rest = std.ArrayList(types.Member).empty;
         defer rest.deinit(self.allocator);
+        // How many overloads of each overridden operation this partial has
+        // declared so far: its k-th replaces the merged k-th.
+        var ordinals = std.StringHashMap(usize).init(self.allocator);
+        defer ordinals.deinit();
         for (partial.members) |member| {
             const member_name = replaceableName(member) orelse {
                 try rest.append(self.allocator, member);
                 continue;
             };
-            const index = memberIndex(merged.members.items, member) orelse {
+            _ = memberIndex(merged.members.items, member) orelse {
                 if (incoming_supplementary) try from_supplementary.put(member_name, {});
                 try rest.append(self.allocator, member);
                 continue;
             };
             if (member_overrides.find(&member_overrides.table, name, member_name)) |override| {
-                // The replacing declaration wins, in the replaced one's place.
-                if (std.mem.eql(u8, override.file, file)) merged.members.items[index] = member;
+                if (!std.mem.eql(u8, override.file, file)) {
+                    // The replaced declaration, after the replacing one: the
+                    // replacing one moves to its place (the next of its
+                    // overloads still in `merged`: each earlier one moved
+                    // already), and it is dropped - the members keep the
+                    // order they have without the override.
+                    if (nthMemberIndex(merged.members.items, member, 0)) |at| {
+                        try rest.append(self.allocator, merged.members.orderedRemove(at));
+                    }
+                    continue;
+                }
+                // The replacing declaration wins, in the replaced one's place:
+                // an operation's k-th overload in the k-th's (CSSOM View's
+                // scroll(options) and scroll(x, y); lane codegen1), one with
+                // no k-th counterpart after the merged ones.
+                const ordinal = ordinals.get(member_name) orelse 0;
+                try ordinals.put(member_name, ordinal + 1);
+                if (nthMemberIndex(merged.members.items, member, ordinal)) |at| {
+                    merged.members.items[at] = member;
+                } else {
+                    try rest.append(self.allocator, member);
+                }
                 continue;
             }
             if (incoming_supplementary or from_supplementary.contains(member_name)) {
@@ -404,6 +428,23 @@ pub const IR = struct {
             .operation => if (member.operation) |o| o.name else null,
             else => null,
         };
+    }
+
+    /// The index of the `ordinal`-th member of `members` that `member`
+    /// restates (`memberIndex`'s kind of match): an attribute's only one, or
+    /// an operation's `ordinal`-th overload.
+    fn nthMemberIndex(members: []const types.Member, member: types.Member, ordinal: usize) ?usize {
+        const wanted = replaceableName(member) orelse return null;
+        var seen: usize = 0;
+        for (members, 0..) |candidate, i| {
+            if (candidate.type != member.type) continue;
+            const candidate_name = replaceableName(candidate) orelse continue;
+            if (!std.mem.eql(u8, candidate_name, wanted)) continue;
+            if (member.type == .operation and candidate.operation.?.static != member.operation.?.static) continue;
+            if (seen == ordinal) return i;
+            seen += 1;
+        }
+        return null;
     }
 
     /// The index of the member of `members` that `member` restates: an
