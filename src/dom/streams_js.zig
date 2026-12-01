@@ -544,13 +544,28 @@ pub const Hold = struct {
     /// pipe, tee or transform no longer rooted its realm, every such hold
     /// came back here after the collection). Releasing then would end
     /// another owner's keep, or none - same_object.Pin's rule (lane
-    /// hleakoac1). While a keep is held its wrapper lives (attached, the
-    /// keep is a root; detached, an edge from the realm's global), so the
-    /// wrapper goes only with the realm, and the realm's context says so
-    /// (engineGone: protocol_realms realmCollected sets it in the
-    /// collection's first pass, before any reaction is dropped). Two loads,
-    /// where a wrapper lookup (engine.hasWrapper) on every reaction's end
-    /// was a cost of its own (lane leak2's cost pair, streams.enqueue-read).
+    /// hleakoac1).
+    ///
+    /// Why the realm's end is the only way this hold's wrapper can be gone
+    /// (so `engineGone` answers what engine.hasWrapper did, for a held
+    /// object): THE EDGE IS THIS HOLD'S OWN KEEP. `take` counted a keep on
+    /// the object's wrapper record (engine.keepPlatformObjectAliveChecked),
+    /// and until this `give` ends it that keep holds the wrapper: while the
+    /// realm is attached the wrapper cache holds a kept wrapper strongly (a
+    /// root), and once the realm is detached WrapperCache.detach / syncEntry
+    /// keep every kept wrapper from the realm's global object - an edge the
+    /// global dies with, and the global dies only when the collector takes
+    /// the realm, which protocol_realms.realmCollected records in that
+    /// collection's first pass (`engine_gone`), before any reaction is
+    /// dropped (their second pass, or the realm's end task). A realm that
+    /// ends instead (its document destroyed in place) drains its reactions
+    /// before its cache lets its wrappers go (context_manager
+    /// removeContextByKey), so a give there finds its keep. Two loads, where
+    /// a wrapper lookup on every reaction's end was a cost of its own (lane
+    /// leak2's cost pair: streams.enqueue-read instructions).
+    /// tests/html/leak2_streams_value_cycles_test.zig "a pull reaction
+    /// whose stream script dropped ends ..." pins the attached half;
+    /// leak2_detached_streams_realm_test.zig the collected one.
     pub fn give(self: Hold) void {
         if (!self.alive()) return;
         if (self.instance.ctx.engineGone()) return;

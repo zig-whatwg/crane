@@ -259,3 +259,45 @@ fn pendingPromisesSurvive() !void {
 test "pending promises and a from() iterator live as long as what will settle or read them" {
     try probe.onFreshThread(pendingPromisesSurvive);
 }
+
+// ============================================================================
+// js.Hold.give's guard: a hold's wrapper goes only with its realm
+// ============================================================================
+
+fn pullReactionEndsAfterScriptDroppedItsStream() !void {
+    const page = try Page.open("");
+    defer page.close();
+    // A pull waiting on a promise that only `release` settles, and nothing
+    // else of the stream script's: the pull reaction's hold (a counted keep
+    // on the controller) is all that keeps the controller, and through its
+    // edges the stream and the reader, while script collects. The second
+    // pull waits on a promise nothing holds: the collector takes it, and its
+    // reaction is DROPPED with the realm alive.
+    try page.run(
+        \\globalThis.results = [];
+        \\(() => {
+        \\  let pulls = 0;
+        \\  const rs = new ReadableStream({
+        \\    pull(c) {
+        \\      if (pulls++ > 0) return new Promise(() => {});
+        \\      return new Promise((r) => { globalThis.release = () => { c.enqueue('chunk'); r(); }; });
+        \\    },
+        \\  });
+        \\  rs.getReader().read().then((v) => results.push('read:' + v.value));
+        \\})();
+    );
+    try page.settle();
+    // The reaction ends with its stream unreachable from script but its
+    // realm alive: its give finds the keep it took (one that found none is
+    // an error log, which fails the test), the read is fulfilled.
+    try page.run("release(); globalThis.release = null;");
+    try page.settle();
+    try page.expect("results.join()", "read:chunk");
+    // Both reactions over - one ended, one dropped - and every keep given
+    // back: the stream is the collector's.
+    try expectCollected(page, "a stream whose pull reactions ended and were dropped");
+}
+
+test "a pull reaction whose stream script dropped ends, and its hold's keep is given back with the realm alive" {
+    try probe.onFreshThread(pullReactionEndsAfterScriptDroppedItsStream);
+}
