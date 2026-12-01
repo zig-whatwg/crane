@@ -1413,6 +1413,14 @@ pub const WrapperCache = struct {
     /// (tests/v8/retain1_wrapper_map_test.zig).
     map_shrinks: u32 = 0,
 
+    /// The most entries the map held in the collection epoch under way, and
+    /// in the one before it (`endEpoch`): what `shrinkMapIfSparse` asks
+    /// before it rebuilds a map at or below `map_shrink_floor`. An epoch
+    /// ends where the records one collection took have all been freed
+    /// (`pending` back to 0, in `freeCell`).
+    epoch_peak: u32 = 0,
+    last_epoch_peak: u32 = 0,
+
     /// Allocator for cache entries
     allocator: std.mem.Allocator,
 
@@ -1808,6 +1816,8 @@ pub const WrapperCache = struct {
         letGo(entry, .keep);
         if (entry.bits.world_counted) releaseWorldCount(entry);
         if (entry.bits.collected) self.pending -= 1;
+        // The last record the collections so far took: their epoch is over.
+        const epoch_ended = entry.bits.collected and self.pending == 0;
         // A record freed with its wrapper not found dead (a remove, a
         // replacement, its realm's end): its share of the figure goes with
         // it.
@@ -1820,33 +1830,72 @@ pub const WrapperCache = struct {
         chunk.live -= 1;
         if (was_full) self.listPartial(chunk);
         if (chunk.live == 0) self.releaseIfSpare(chunk);
+        if (epoch_ended) self.endEpoch();
         self.shrinkMapIfSparse();
     }
 
+    /// A collection epoch is over (`freeCell`): the next begins with what
+    /// the map holds now.
+    fn endEpoch(self: *Self) void {
+        self.last_epoch_peak = self.epoch_peak;
+        self.epoch_peak = self.cache.count();
+    }
+
     /// The map's slots follow the live wrappers down, as the pool's chunks
-    /// do (`releaseIfSpare`): std's map only grows, so a page that held
-    /// 200,000 streams at once - each with its reader and its controller -
-    /// kept a million slots, 17.8 MB, for the realm's life once they were
-    /// collected (lane wrap1 b3's reading of the perf suite's streams page;
-    /// tmp/plans/lane-wrap1-handoff.md). When an eighth or less of the slots
-    /// is in use, the entries move to a map with room for twice as many.
-    /// WebKit's WTF::HashTable has the same policy: after a removal it
-    /// shrinks a table whose keys take under a sixth of it (Source/WTF/wtf/
-    /// HashTable.h `shouldShrink`, minLoad = 6, WebKit aa0d9480a516; an LGPL
-    /// file - the policy was read, no code taken). Each rebuild at least
-    /// halves the slots, so a free pays a constant share. Called where a
-    /// record is freed: the agent's safe point or a remove, never inside the
-    /// collector (`died` only takes an entry out) - and it does nothing
-    /// while a walk reads the slots or the cache is torn down. With no
-    /// memory for the smaller map, the map stays.
+    /// do (`releaseIfSpare`): std's map only grows. Called where a record is
+    /// freed: the agent's safe point or a remove, never inside the collector
+    /// (`died` only takes an entry out) - and it does nothing while a walk
+    /// reads the slots or the cache is torn down. With no memory for the
+    /// smaller map, the map stays.
+    ///
+    /// When an eighth or less of the slots is in use:
+    /// - Over `map_shrink_floor`, the entries move at once to a map with room
+    ///   for twice as many, never under a quarter of the floor. A page that
+    ///   held 200,000 streams at once - each with its reader and its
+    ///   controller - kept a million slots, 17.8 MB, for the realm's life
+    ///   once they were collected (lane wrap1 b3's reading of the perf
+    ///   suite's streams page; tmp/plans/lane-wrap1-handoff.md).
+    /// - At or below it, only once the collection epoch under way and the
+    ///   one before it each held an eighth or less (`epoch_peak`,
+    ///   `last_epoch_peak`), to a map with room for twice the most of them,
+    ///   never under `map_min_slots`. A make-and-drop loop fills the map
+    ///   between two young collections and empties it at each: every epoch
+    ///   of the loop holds its burst, so the map keeps its size while the
+    ///   loop runs, and comes down at the end of the second epoch with no
+    ///   burst. Rebuilt at each young collection instead (a floor of 256
+    ///   slots), dom.event-ctor cost 2.1% more instructions, and with the
+    ///   floor alone the realm kept 65,536 slots - 1.1 MB, every page of it
+    ///   written - after one row of Events (lane retain1, 2026-12-01: 6-7%
+    ///   of the perf suite's attributes page, steady and collected).
+    ///
+    /// The tables the browsers keep come down as far: WTF::HashTable
+    /// (Blink's platform/wtf/hash_table.h and WebKit's Source/WTF/wtf/
+    /// HashTable.h, `ShouldShrink` / `shouldShrink`) shrinks a table whose
+    /// keys take under a sixth of it to its minimum of 8 slots, with its
+    /// grow point at a half as the hysteresis; V8's ObjectHashTable::Remove
+    /// shrinks at a quarter, to a floor of 16 (src/objects/hash-table.h
+    /// kMinShrinkCapacity). Blink keeps no map for the main world's wrappers
+    /// at all - each is a field of its ScriptWrappable (script_wrappable.h,
+    /// dom_data_store.h) - so a loop's churn never meets one there; this
+    /// map's churn follows the young collections, so its hysteresis is a
+    /// collection epoch, not a load. (WebKit's HashTable.h is LGPL and
+    /// Blink's hash_table.h is BSD: the policies were read, no code taken.)
+    /// Each rebuild at least halves the slots, so a free pays a constant
+    /// share.
     fn shrinkMapIfSparse(self: *Self) void {
         const capacity = self.cache.capacity();
-        if (capacity <= map_shrink_floor) return;
+        if (capacity <= map_min_slots) return;
         const count = self.cache.count();
         if (count > capacity / 8) return;
+        const busiest = @max(self.epoch_peak, self.last_epoch_peak);
+        if (capacity <= map_shrink_floor and busiest > capacity / 8) return;
         if (self.walks != 0 or self.is_tearing_down) return;
+        const slots = if (capacity > map_shrink_floor)
+            @max(count * 2, map_shrink_floor / 4)
+        else
+            @max(@max(count, busiest) * 2, map_min_slots);
         var smaller = @TypeOf(self.cache).init(self.allocator);
-        smaller.ensureTotalCapacity(@max(count * 2, map_shrink_floor / 4)) catch return;
+        smaller.ensureTotalCapacity(slots) catch return;
         var entries = self.cache.iterator();
         while (entries.next()) |kv| smaller.putAssumeCapacityNoClobber(kv.key_ptr.*, kv.value_ptr.*);
         self.cache.deinit();
@@ -1856,11 +1905,15 @@ pub const WrapperCache = struct {
         self.map_shrinks +%= 1;
     }
 
-    /// At or below this many slots the map is never rebuilt smaller
-    /// (`shrinkMapIfSparse`): 17 bytes a slot, 1.1 MB - above what a page's
-    /// wrappers between two young collections take, so a make-and-drop loop
-    /// never rebuilds its map.
+    /// Over this many slots a sparse map is rebuilt smaller at once; at or
+    /// below it only after a collection epoch with no burst
+    /// (`shrinkMapIfSparse`): 17 bytes a slot, 1.1 MB - what the perf suite's
+    /// Event rows fill between two young collections.
     pub const map_shrink_floor = 1 << 16;
+
+    /// The map is never rebuilt below this many slots (1 KiB): a realm's
+    /// own few wrappers.
+    pub const map_min_slots = 64;
 
     /// The pool's memory, at the cache's end: every record was freed.
     fn freeChunks(self: *Self) void {
@@ -2839,6 +2892,7 @@ pub const WrapperCache = struct {
         // realm's global - before the key is taken over.
         if (replaced == null and self.walks == 0) self.guard.beforeInsert(&self.cache);
         try self.cache.put(instance, entry);
+        self.epoch_peak = @max(self.epoch_peak, self.cache.count());
         if (replaced) |old_entry| {
             log.debug("[set] replacing existing wrapper for instance={*} old_entry={*} new_entry={*}", .{ instance, old_entry, entry });
             letGo(old_entry, if (isRealmWindow(instance)) .keep else .sever);
