@@ -440,6 +440,8 @@ pub const Session = struct {
     /// `--screenshotFormat` (take_screenshot's listed default). Borrowed
     /// from the server's options.
     screenshot_format: ?[]const u8 = null,
+    /// `--experimentalStructuredContent`: results carry structuredContent.
+    experimental_structured_content: bool = false,
     /// Whether `--slim` mode is enabled (`navigate`, `evaluate`, `screenshot`).
     slim: bool = false,
     /// `--javascriptEvaluation` (server.Options.javascript_evaluation).

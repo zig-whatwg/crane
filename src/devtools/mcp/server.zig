@@ -155,6 +155,7 @@ pub const McpServer = struct {
         session.categories = options.categories;
         session.category_webauthn = options.category_webauthn;
         session.screenshot_format = options.screenshot_format;
+        session.experimental_structured_content = options.experimental_structured_content;
         self.* = .{
             .allocator = allocator,
             .link = link,
