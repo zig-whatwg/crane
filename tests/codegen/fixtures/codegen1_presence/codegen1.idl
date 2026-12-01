@@ -1,0 +1,19 @@
+// Lane codegen1 (queue 44 N2, ruling codegen1-3): WebIDL 3.2.18 sets
+// dict[key] whenever the member's JavaScript value is not undefined, so a
+// nullable member with no default can be present with the value null - and
+// algorithms ask whether it "exists" (Fetch's Request constructor step 13:
+// "If init is not empty"; RequestInit.body).
+typedef double DOMHighResTimeStamp;
+interface ReportBody {};
+dictionary Report {
+  DOMString type;
+  DOMString url;
+  ReportBody? body;
+};
+dictionary WithDefaults {
+  long? noDefault;
+  long? nullDefault = null;
+  long? numberDefault = 5;
+  required long? requiredValue;
+  long plain;
+};

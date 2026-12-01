@@ -234,23 +234,6 @@ pub fn call_now(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTimeSta
     return internal.time_origin.currentRelativeTimestampMs();
 }
 
-/// Operation: toJSON - WebIDL's default toJSON steps. Of Performance's
-/// attributes, timeOrigin, interactionCount, timing and navigation are JSON
-/// types (the last two by their own toJSON, which JSON.stringify then
-/// calls); eventCounts (an interface with no toJSON) and the event handler
-/// (a callback type) are not, so the generated record has no field for them
-/// (3.7.7.1.1 "collect attribute values" step 1.3).
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.Performance.PerformanceToJSON {
-    const internal = getInternal(instance) orelse return error.InvalidStateError;
-    return .{
-        .timeOrigin = internal.time_origin.getTimeOriginTimestampMs(),
-        .interactionCount = dom.event_timing.interactionCountOf(&internal.timeline),
-        // The [SameObject] objects the attributes hand out.
-        .timing = try interfaces.Performance.get_timing(instance),
-        .navigation = try interfaces.Performance.get_navigation(instance),
-    };
-}
-
 /// Getter for eventCounts (Event Timing 2.3): this's relevant global's
 /// eventCounts - the [SameObject] EventCounts dom.event_timing makes at the
 /// first read and keeps from this.

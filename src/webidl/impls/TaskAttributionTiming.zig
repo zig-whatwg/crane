@@ -86,9 +86,3 @@ pub fn get_containerName(instance: *runtime.Instance) anyerror!runtime.DOMString
     _ = instance;
     return error.NotImplemented;
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.TaskAttributionTiming.TaskAttributionTimingToJSON {
-    _ = instance;
-    return error.NotImplemented;
-}

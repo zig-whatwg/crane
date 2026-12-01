@@ -109,12 +109,6 @@ pub fn call_complete(instance: *runtime.Instance, result: webidl.Opt(enums.Payme
     return error.NotImplemented;
 }
 
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PaymentResponse.PaymentResponseToJSON {
-    _ = instance;
-    return error.NotImplemented;
-}
-
 /// Operation: retry
 pub fn call_retry(instance: *runtime.Instance, errorFields: webidl.Opt(dictionaries.PaymentValidationErrors)) anyerror!runtime.JSValue {
     _ = instance;

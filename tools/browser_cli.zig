@@ -132,6 +132,13 @@ pub const Options = struct {
     page_id_routing: bool = true,
     /// chrome-devtools-mcp's default-on categories (`--no-category-<name>`).
     categories: Categories = .{},
+    /// chrome-devtools-mcp's `--categoryWebauthn`.
+    category_webauthn: bool = false,
+    /// chrome-devtools-mcp's take_screenshot options (tool-options.ts).
+    screenshot_format: ?[]const u8 = null,
+    screenshot_quality: ?u32 = null,
+    screenshot_max_width: ?u32 = null,
+    screenshot_max_height: ?u32 = null,
 
     // The CLI's own (Mode.crane).
     /// `--version`, `-v`.
@@ -177,6 +184,11 @@ pub const Options = struct {
             .redact_network_headers = self.redact_network_headers,
             .page_id_routing = self.page_id_routing,
             .categories = self.categories,
+            .category_webauthn = self.category_webauthn,
+            .screenshot_format = self.screenshot_format,
+            .screenshot_quality = self.screenshot_quality,
+            .screenshot_max_width = self.screenshot_max_width,
+            .screenshot_max_height = self.screenshot_max_height,
         };
     }
 };
@@ -208,6 +220,11 @@ const McpOptions = if (devtools.enabled) devtools.mcp.server.Options else struct
     redact_network_headers: bool = false,
     page_id_routing: bool = true,
     categories: Categories = .{},
+    category_webauthn: bool = false,
+    screenshot_format: ?[]const u8 = null,
+    screenshot_quality: ?u32 = null,
+    screenshot_max_width: ?u32 = null,
+    screenshot_max_height: ?u32 = null,
 };
 
 pub const OptionsError = error{
@@ -220,6 +237,11 @@ pub const OptionsError = error{
     RefusedOption,
     /// `--maxNavigationSaved` outside 1..25; `bad` is its value.
     InvalidMaxNavigationSaved,
+    /// take_screenshot's options (tool-options.ts); `bad` is the value.
+    InvalidScreenshotFormat,
+    InvalidScreenshotQuality,
+    InvalidScreenshotMaxWidth,
+    InvalidScreenshotMaxHeight,
 };
 
 /// What a front end prints for a command line `parse` refused, then the
@@ -235,17 +257,40 @@ pub fn writeOptionsError(w: *std.Io.Writer, program: []const u8, err: OptionsErr
             try writeJsNumber(w, jsNumber(bad));
             return w.print(". Expected an integer between 1 and {d}.\n", .{max_navigation_saved_limit});
         },
+        // take_screenshot's options (src/config/tool-options.ts): yargs'
+        // choices check (yargs 18.2.0 lib/validation.js validChoices:
+        // "Invalid values:", then "Argument: %s, Given: %s, Choices: %s"
+        // with each value JSON-quoted), and each number option's coerce.
+        error.InvalidScreenshotFormat => {
+            try w.print("{s}: Invalid values:\n  Argument: screenshotFormat, Given: {f}, Choices: ", .{ program, std.json.fmt(bad, .{}) });
+            for (screenshot_formats, 0..) |format, i| try w.print("{s}\"{s}\"", .{ if (i == 0) "" else ", ", format });
+            return w.writeAll("\n");
+        },
+        error.InvalidScreenshotQuality => {
+            try w.print("{s}: Invalid screenshotQuality ", .{program});
+            try writeJsNumber(w, jsNumber(bad));
+            return w.writeAll(". Expected an integer between 0 and 100.\n");
+        },
+        error.InvalidScreenshotMaxWidth, error.InvalidScreenshotMaxHeight => {
+            try w.print("{s}: Invalid {s} ", .{ program, if (err == error.InvalidScreenshotMaxWidth) "screenshotMaxWidth" else "screenshotMaxHeight" });
+            try writeJsNumber(w, jsNumber(bad));
+            return w.writeAll(". Expected a positive integer.\n");
+        },
         else => {},
     }
-    try w.print("{s}: {s}: {s}\n{s}", .{ program, bad, switch (err) {
-        error.UnknownOption => "unknown option",
-        error.MissingValue => "needs a value",
-        error.TooManyArguments => "only one URL is opened",
-        error.InvalidPort => "not a port number (expected 0-65535 or off/none)",
-        error.InvalidViewport => "expected <width>x<height> with positive integers",
-        error.InvalidTimeout => "not a number of milliseconds",
-        error.RefusedOption, error.InvalidMaxNavigationSaved => unreachable,
-    }, usage });
+    try w.print("{s}: {s}: {s}\n{s}", .{
+        program, bad,
+        switch (err) {
+            error.UnknownOption => "unknown option",
+            error.MissingValue => "needs a value",
+            error.TooManyArguments => "only one URL is opened",
+            error.InvalidPort => "not a port number (expected 0-65535 or off/none)",
+            error.InvalidViewport => "expected <width>x<height> with positive integers",
+            error.InvalidTimeout => "not a number of milliseconds",
+            error.RefusedOption, error.InvalidMaxNavigationSaved, error.InvalidScreenshotFormat, error.InvalidScreenshotQuality, error.InvalidScreenshotMaxWidth, error.InvalidScreenshotMaxHeight => unreachable,
+        },
+        usage,
+    });
 }
 
 /// The MCP root flags' names (chrome-devtools-mcp's yargs option
@@ -286,6 +331,8 @@ const bool_flags = [_]BoolFlag{
     .{ .names = &.{ "allowUnrestrictedPaths", "allow-unrestricted-paths" }, .field = "allow_unrestricted_paths" },
     .{ .names = &.{"isolated"}, .field = "isolated" },
     .{ .names = &.{ "acceptInsecureCerts", "accept-insecure-certs" }, .field = "accept_insecure_certs" },
+    // configure_webauthn's category (category-options.ts, offByDefault).
+    .{ .names = &.{ "categoryWebauthn", "category-webauthn" }, .field = "category_webauthn" },
 };
 
 /// The default-on tool categories (category-options.ts: each ToolCategory
@@ -348,10 +395,10 @@ const refusals = [_]Refusal{
     .{ .names = &.{ "chromeArg", "chrome-arg" }, .reason = external_browser },
     .{ .names = &.{ "ignoreDefaultChromeArg", "ignore-default-chrome-arg" }, .reason = external_browser },
     // Features Crane's server does not have yet (main, 2026-11-28 10:50 AM
-    // ET: WebMCP until lane webmcp1, WebAuthn until lane webauthn1, the rest
-    // queued as follow-ups).
+    // ET: WebMCP until lane webmcp1, the rest queued as follow-ups; the URL
+    // patterns wait for queue 112, CDP's URLPattern network rules, [ruling
+    // mcp4-2]).
     .{ .names = &.{ "categoryExperimentalWebmcp", "category-experimental-webmcp" }, .reason = "Crane's MCP server does not implement WebMCP yet" },
-    .{ .names = &.{ "categoryWebauthn", "category-webauthn" }, .reason = "Crane's MCP server does not implement WebAuthn's virtual authenticators yet" },
     .{ .names = &.{ "experimentalStructuredContent", "experimental-structured-content" }, .reason = not_implemented },
     .{ .names = &.{ "experimentalToonFormat", "experimental-toon-format" }, .reason = not_implemented },
     .{ .names = &.{ "experimentalDataFormat", "experimental-data-format" }, .reason = not_implemented },
@@ -363,10 +410,6 @@ const refusals = [_]Refusal{
     .{ .names = &.{ "logFile", "log-file" }, .reason = not_implemented },
     .{ .names = &.{ "blockedUrlPattern", "blocked-url-pattern" }, .reason = not_implemented },
     .{ .names = &.{ "allowedUrlPattern", "allowed-url-pattern" }, .reason = not_implemented },
-    .{ .names = &.{ "screenshotFormat", "screenshot-format" }, .reason = not_implemented },
-    .{ .names = &.{ "screenshotQuality", "screenshot-quality" }, .reason = not_implemented },
-    .{ .names = &.{ "screenshotMaxWidth", "screenshot-max-width" }, .reason = not_implemented },
-    .{ .names = &.{ "screenshotMaxHeight", "screenshot-max-height" }, .reason = not_implemented },
     // What has no meaning for a headless engine.
     .{ .names = &.{ "categoryExtensions", "category-extensions" }, .reason = "a headless engine has no Chrome extensions, so Crane has no extension tools" },
     .{ .names = &.{ "categoryPwa", "category-pwa" }, .reason = "a headless engine installs no Progressive Web Apps, so Crane has no PWA tools" },
@@ -417,6 +460,19 @@ fn maxNavigationSaved(text: []const u8) ?u32 {
 
 /// MAX_NAVIGATION_SAVED_LIMIT (src/config/mcp-options.ts).
 const max_navigation_saved_limit = 25;
+
+/// --screenshotFormat's choices (src/config/tool-options.ts).
+const screenshot_formats = [_][]const u8{ "jpeg", "png", "webp" };
+
+/// A take_screenshot number option as yargs' number type and its coerce
+/// take it: an integer in `min`..`max` (tool-options.ts:
+/// `Number.isInteger(value)` and the range), or null.
+fn screenshotInteger(text: []const u8, min: u32, max: u32) ?u32 {
+    const value = jsNumber(text) orelse return null;
+    if (value != @floor(value) or std.math.isInf(value)) return null;
+    if (value < @as(f64, @floatFromInt(min)) or value > @as(f64, @floatFromInt(max))) return null;
+    return @intFromFloat(value);
+}
 
 /// ECMAScript's ToNumber of a string (StringToNumber, ECMA-262 7.1.4.1.1:
 /// StringNumericLiteral), which yargs' number type applies (`Number(value)`);
@@ -583,6 +639,30 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
         if (try takeFlagValue(args, &index, "--maxNavigationSaved") orelse try takeFlagValue(args, &index, "--max-navigation-saved")) |value| {
             bad.* = value;
             options.max_navigation_saved = maxNavigationSaved(value) orelse return error.InvalidMaxNavigationSaved;
+            continue;
+        }
+
+        if (try takeFlagValue(args, &index, "--screenshotFormat") orelse try takeFlagValue(args, &index, "--screenshot-format")) |value| {
+            bad.* = value;
+            for (screenshot_formats) |format| {
+                if (std.mem.eql(u8, value, format)) break;
+            } else return error.InvalidScreenshotFormat;
+            options.screenshot_format = value;
+            continue;
+        }
+        if (try takeFlagValue(args, &index, "--screenshotQuality") orelse try takeFlagValue(args, &index, "--screenshot-quality")) |value| {
+            bad.* = value;
+            options.screenshot_quality = screenshotInteger(value, 0, 100) orelse return error.InvalidScreenshotQuality;
+            continue;
+        }
+        if (try takeFlagValue(args, &index, "--screenshotMaxWidth") orelse try takeFlagValue(args, &index, "--screenshot-max-width")) |value| {
+            bad.* = value;
+            options.screenshot_max_width = screenshotInteger(value, 1, std.math.maxInt(u32)) orelse return error.InvalidScreenshotMaxWidth;
+            continue;
+        }
+        if (try takeFlagValue(args, &index, "--screenshotMaxHeight") orelse try takeFlagValue(args, &index, "--screenshot-max-height")) |value| {
+            bad.* = value;
+            options.screenshot_max_height = screenshotInteger(value, 1, std.math.maxInt(u32)) orelse return error.InvalidScreenshotMaxHeight;
             continue;
         }
 

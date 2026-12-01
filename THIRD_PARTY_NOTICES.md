@@ -123,6 +123,22 @@ Crane is MIT-licensed (see `LICENSE`). The following files contain code derived 
 - What was derived: the three functions, copied without change. They turn an element passed to test_driver into the selector array and context wptrunner's client sends to its executor. Crane's runner finds the element by them when the command runs, as wptrunner does (lane loaf2, queue 53).
 - License: BSD-3-Clause, text D below. Copyright line: Copyright © web-platform-tests contributors.
 
+### `src/devtools/mcp/json_error.zig` (translated)
+
+- Upstream project: V8, https://github.com/v8/v8
+- Revision: tag `14.1.146.11` (the V8 of Node v25.2.1, which runs chrome-devtools-mcp, the reference of Crane's MCP server, on the differential's host)
+- Upstream files: `src/json/json-parser.cc` and `src/json/json-parser.h` (`JsonParser::ParseJson`, `ParseJsonValueRecursive`, `ParseJsonObject`, `ParseJsonArray`, `ScanLiteral`, `ParseJsonNumberAsDoubleOrSmi`, `ScanJsonString`, `ScanJsonPropertyKey`, `ScanUnicodeCharacter`, `SkipWhitespace`, `Expect`, `ExpectNext`, `Check`, `ReportUnexpectedCharacter`, `ReportUnexpectedToken`, `LookUpErrorMessageForJsonToken`, `GetErrorMessageWithEllipses`, `IsSpecialString`, `CalculateFileLocation`, `GetOneCharJsonToken`, `GetJsonScanFlags`), `src/common/message-template.h` (the `JsonParse*` templates)
+- What was derived: where JSON.parse finds a syntax error and the SyntaxError message V8 writes for it (lane mcp4, queue item 37), translated into Zig with the value building left out.
+- License: BSD-3-Clause, V8's `LICENSE`, text E below. Copyright line: Copyright 2016 the V8 project authors. All rights reserved.
+
+### `src/devtools/mcp/ajv.zig` (translated)
+
+- Upstream project: ajv, https://github.com/ajv-validator/ajv
+- Revision: tag `v6.15.0` (the ajv chrome-devtools-mcp v1.13.0 bundles, per its `third_party/THIRD_PARTY_NOTICES`)
+- Upstream files: `lib/compile/rules.js`, `lib/compile/util.js` (`checkDataType`, `getProperty`, `escapeQuotes`, `schemaHasRules`, `ucs2length`), `lib/ajv.js` (`errorsText`), and the keyword templates `lib/dotjs/validate.jst`, `_limit.jst`, `_limitItems.jst`, `_limitLength.jst`, `_limitProperties.jst`, `multipleOf.jst`, `items.jst`, `contains.jst`, `uniqueItems.jst`, `required.jst`, `dependencies.jst`, `properties.jst`, `const.jst`, `enum.jst`, `not.jst`, `anyOf.jst`, `oneOf.jst`, `allOf.jst`, `if.jst`, `ref.jst`
+- What was derived: the order ajv checks a JSON Schema's keywords in, where it stops, the data paths and the English messages of its errors (lane mcp4, [ruling mcp4-4]), translated into Zig.
+- License: MIT, text F below. Copyright line: Copyright (c) 2015-2017 Evgeny Poberezkin.
+
 ## Vendored and pinned dependencies
 
 These are listed here by reference. Their license texts are kept beside them:
@@ -249,4 +265,61 @@ Redistribution and use in source and binary forms, with or without modification,
 3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### E. BSD-3-Clause (the V8 project authors), V8's `LICENSE` (the part for V8's own code)
+
+```
+Copyright 2014, the V8 project authors. All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+    * Neither the name of Google Inc. nor the names of its
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### F. MIT (ajv), ajv's `LICENSE`
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2015-2017 Evgeny Poberezkin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

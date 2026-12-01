@@ -53,8 +53,3 @@ pub fn get_redirectCount(instance: *runtime.Instance) anyerror!u16 {
     const entry = performance_timeline.navigationEntryOf(instance.ctx) orelse return 0;
     return interfaces.PerformanceNavigationTiming.get_redirectCount(entry);
 }
-
-/// Operation: toJSON (WebIDL default toJSON steps)
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceNavigation.PerformanceNavigationToJSON {
-    return .{ .type = try get_type(instance), .redirectCount = try get_redirectCount(instance) };
-}

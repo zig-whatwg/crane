@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const EventInit = @import("EventInit.zig").EventInit;
 
 pub const RTCPeerConnectionIceErrorEventInit = struct {
@@ -11,8 +12,8 @@ pub const RTCPeerConnectionIceErrorEventInit = struct {
     // Inherited from EventInit
     base: EventInit,
 
-    address: ?runtime.DOMString = null,
-    port: ?u16 = null,
+    address: webidl.Opt(?runtime.DOMString) = .notPassed(),
+    port: webidl.Opt(?u16) = .notPassed(),
     url: ?runtime.USVString = null,
     errorCode: u16,
     errorText: ?runtime.USVString = null,

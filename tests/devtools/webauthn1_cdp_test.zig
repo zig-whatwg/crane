@@ -147,11 +147,28 @@ test "configure_webauthn's CDP sequence: a passkey made and used by the page, ev
         defer r.deinit();
         try testing.expect(cdp.at(r.value, "error") == null);
     }
-    // U2F speaks over usb, ble and nfc only.
+    // U2F speaks over every transport but hybrid (cable): Chromium 157
+    // device/fido/virtual_u2f_device.cc VirtualU2fDevice::IsTransportSupported
+    // takes usb, ble, nfc, internal and smart-card, whatever
+    // kCableNotSupportedOnU2f's text says (lane mcp4, [ruling mcp4-5]; the
+    // differential's webauthn case: chrome-devtools-mcp's u2f/internal).
     {
-        var r = try page.call("WebAuthn.addVirtualAuthenticator", "{\"options\":{\"protocol\":\"u2f\",\"transport\":\"internal\"}}");
+        var r = try page.call("WebAuthn.addVirtualAuthenticator", "{\"options\":{\"protocol\":\"u2f\",\"transport\":\"hybrid\"}}");
         defer r.deinit();
         try expectError(r.value, -32602, "U2F only supports the \"usb\", \"ble\" and \"nfc\" transports");
+    }
+    for ([_][]const u8{ "internal", "smart-card" }) |transport| {
+        var buf: [128]u8 = undefined;
+        var r = try page.call("WebAuthn.addVirtualAuthenticator", try std.fmt.bufPrint(&buf, "{{\"options\":{{\"protocol\":\"u2f\",\"transport\":\"{s}\"}}}}", .{transport}));
+        defer r.deinit();
+        const u2f_id = cdp.stringAt(r.value, "result.authenticatorId") orelse {
+            std.log.err("u2f over {s} refused", .{transport});
+            return error.TestUnexpectedResult;
+        };
+        var remove_buf: [128]u8 = undefined;
+        var removed = try page.call("WebAuthn.removeVirtualAuthenticator", try std.fmt.bufPrint(&remove_buf, "{{\"authenticatorId\":\"{s}\"}}", .{u2f_id}));
+        defer removed.deinit();
+        try testing.expect(cdp.at(removed.value, "error") == null);
     }
     // largeBlob needs a CTAP 2.1 authenticator with resident keys.
     {

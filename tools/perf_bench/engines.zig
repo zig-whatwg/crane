@@ -63,6 +63,10 @@ pub const PinSetOptions = struct {
     /// one commit, which measures the pair's own noise (main, 2026-11-29,
     /// lane gatefix2).
     same_commit: bool = false,
+    /// `--shared`: a shared cost window ([ruling tools3-1], lane tools3):
+    /// one base and several tips, each a `crane` pin of its own binary,
+    /// each held against the base to the pair's rules.
+    shared: bool = false,
 };
 
 /// What a run's pins must be together: one pin per engine; a Crane base
@@ -83,11 +87,16 @@ pub const PinSetOptions = struct {
 /// isolates the target change. With `same_commit` (`--same-commit`) the
 /// Crane base and the Crane pins beside it are ONE commit - a base-vs-base
 /// pair, the pair's own noise - and two commits are refused; every other
-/// rule holds.
+/// rule holds. With `shared` (`--shared`, a shared cost window: [ruling
+/// tools3-1]) the set may hold several `crane` pins - the tips - each of its
+/// own binary; every rule above holds between each tip and the base.
 pub fn checkPinSet(pins: []const Pin, opts: PinSetOptions) PinSetError!void {
     for (pins, 0..) |p, i| {
         for (pins[i + 1 ..]) |q| {
-            if (p.name == q.name) return error.PinDuplicateEngine;
+            if (p.name == q.name) {
+                // A shared window's tips: one engine, each its own console.
+                if (!opts.shared or p.name != .crane or std.mem.eql(u8, p.binary, q.binary)) return error.PinDuplicateEngine;
+            }
             if (p.name == .crane_control or q.name == .crane_control) continue;
             const base_pair = p.name == .crane_base or q.name == .crane_base;
             if (base_pair and p.name.isCrane() and q.name.isCrane()) {
@@ -112,6 +121,28 @@ pub fn checkPinSet(pins: []const Pin, opts: PinSetOptions) PinSetError!void {
         else => {},
     };
     if (base and !tip) return error.PinBaseWithoutTip;
+}
+
+/// The name a pin's launches, logs and lines go by: its engine's, or - in a
+/// shared set, where several tips are `crane` - the engine's with the tip's
+/// ordinal among them ("crane-2"). A set whose names are all different (every
+/// run but a shared window's) is labelled exactly as it always was.
+pub fn pinLabel(arena: Allocator, pins: []const Pin, i: usize) Allocator.Error![]const u8 {
+    var w: Io.Writer.Allocating = .init(arena);
+    writePinLabel(&w.writer, pins, i) catch return error.OutOfMemory;
+    return w.written();
+}
+
+/// `pinLabel`, written to `w`.
+pub fn writePinLabel(w: *Io.Writer, pins: []const Pin, i: usize) Io.Writer.Error!void {
+    var ordinal: usize = 0;
+    var count: usize = 0;
+    for (pins, 0..) |p, k| if (p.name == pins[i].name) {
+        count += 1;
+        if (k <= i) ordinal += 1;
+    };
+    if (count == 1) return w.writeAll(@tagName(pins[i].name));
+    try w.print("{t}-{d}", .{ pins[i].name, ordinal });
 }
 
 pub fn parsePin(arena: Allocator, text: []const u8) (PinError || Allocator.Error)!Pin {
@@ -744,6 +775,62 @@ test "a pin set: one pin per engine, and no two Crane pins of one commit" {
     var other_cpu = same;
     other_cpu.target_cpu = "native";
     try testing.expectError(error.PinWrongTarget, checkPinSet(&.{ tip, other_cpu }, .{ .same_commit = true }));
+}
+
+test "a shared pin set: one base and several tips, each its own binary, each held to the pair's rules against the base ([ruling tools3-1])" {
+    const sha = "abababababababababababababababababababababababababababababababab";
+    const base: Pin = .{ .name = .crane_base, .version = "9b0f1b1f382", .build = "b", .binary = "/b/repl", .sha256 = sha, .commit = "9b0f1b1f382", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
+    const tip1: Pin = .{ .name = .crane, .version = "d0d8be54612", .build = "b", .binary = "/lane1-bins/tip/repl", .sha256 = sha, .commit = "d0d8be54612", .optimize = "o", .v8 = "v8", .target_cpu = "apple_m1" };
+    var tip2 = tip1;
+    tip2.binary = "/lane2-bins/tip/repl";
+    tip2.commit = "a5a5a5a5a5a";
+    tip2.version = "a5a5a5a5a5a";
+    // Without --shared, two tips are two pins for one engine.
+    try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ base, tip1, tip2 }, .{}));
+    try checkPinSet(&.{ base, tip1, tip2 }, .{ .shared = true });
+    // Two tips of one binary are one console twice.
+    var twin = tip2;
+    twin.binary = tip1.binary;
+    try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ base, tip1, twin }, .{ .shared = true }));
+    // Only tips repeat: two bases are still two pins for one engine.
+    var base2 = base;
+    base2.binary = "/b2/repl";
+    try testing.expectError(error.PinDuplicateEngine, checkPinSet(&.{ base, base2, tip1 }, .{ .shared = true }));
+    // Each tip against the base, as a pair: one of the base's commit
+    // compares nothing; another CPU target is another layout.
+    var stale = tip2;
+    stale.commit = base.commit;
+    try testing.expectError(error.PinsSameCommit, checkPinSet(&.{ base, tip1, stale }, .{ .shared = true }));
+    var other_cpu = tip2;
+    other_cpu.target_cpu = "apple_m4";
+    try testing.expectError(error.PinWrongTarget, checkPinSet(&.{ base, tip1, other_cpu }, .{ .shared = true }));
+    // The proof window: three copies of one console, base-vs-base-vs-base.
+    var copy1 = base;
+    copy1.name = .crane;
+    copy1.binary = "/copy1/repl";
+    var copy2 = copy1;
+    copy2.binary = "/copy2/repl";
+    try checkPinSet(&.{ base, copy1, copy2 }, .{ .shared = true, .same_commit = true });
+    try testing.expectError(error.PinsTwoCommits, checkPinSet(&.{ base, copy1, tip1 }, .{ .shared = true, .same_commit = true }));
+}
+
+test "a pin's label: its engine's name, and an ordinal where a shared set repeats the name" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sha = "abababababababababababababababababababababababababababababababab";
+    const base: Pin = .{ .name = .crane_base, .version = "b", .build = "b", .binary = "/b/repl", .sha256 = sha };
+    const tip: Pin = .{ .name = .crane, .version = "t", .build = "b", .binary = "/t1/repl", .sha256 = sha };
+    var tip2 = tip;
+    tip2.binary = "/t2/repl";
+    const pair = [_]Pin{ tip, base };
+    // A pair's labels are its engines' names, as its logs have always been.
+    try testing.expectEqualStrings("crane", try pinLabel(a, &pair, 0));
+    try testing.expectEqualStrings("crane_base", try pinLabel(a, &pair, 1));
+    const shared = [_]Pin{ base, tip, tip2 };
+    try testing.expectEqualStrings("crane_base", try pinLabel(a, &shared, 0));
+    try testing.expectEqualStrings("crane-1", try pinLabel(a, &shared, 1));
+    try testing.expectEqualStrings("crane-2", try pinLabel(a, &shared, 2));
 }
 
 test "a Crane pin names the CPU its build's code is for, as repl.modes records it" {

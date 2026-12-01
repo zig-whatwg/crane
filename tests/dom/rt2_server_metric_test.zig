@@ -3,7 +3,7 @@ const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const Metric = std.meta.Child(@FieldType(@import("dom").performance_timeline.ResourceTiming, "server_timing"));
 
-test "Server-Timing objects own their scalar metric data and serialize it" {
+test "Server-Timing objects own their scalar metric data" {
     const Run = struct {
         fn run(result: *?anyerror) void {
             check() catch |err| {
@@ -29,10 +29,9 @@ test "Server-Timing objects own their scalar metric data and serialize it" {
             try std.testing.expectEqualStrings("db", (try interfaces.PerformanceServerTiming.get_name(object)).asSlice());
             try std.testing.expectEqual(@as(f64, 12.5), try interfaces.PerformanceServerTiming.get_duration(object));
             try std.testing.expectEqualStrings("hit", (try interfaces.PerformanceServerTiming.get_description(object)).asSlice());
-            const json = try interfaces.PerformanceServerTiming.call_toJSON(object);
-            try std.testing.expectEqualStrings("db", json.name.asSlice());
-            try std.testing.expectEqualStrings("hit", json.description.asSlice());
-            try std.testing.expectEqual(@as(f64, 12.5), json.duration);
+            // toJSON() reads these getters (WebIDL 3.7.7.1.1, run by the
+            // binding since lane codegen1): tests/v8/
+            // rt3_resource_json_handles_test.zig serializes them.
         }
     };
     var result: ?anyerror = null;

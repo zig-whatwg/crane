@@ -98,6 +98,16 @@ pub const NavigationFetchResult = struct {
         /// document" steps 11/13, kept when it was same origin.
         unload_event_start: f64 = 0,
         unload_event_end: f64 = 0,
+        /// Whether a network carried the response (HTTP-network fetch):
+        /// false for a scheme Fetch answers itself - blob:, data:, file: -
+        /// whose navigation timing entry reports what
+        /// dom.performance_timeline.no_network_entry_values says.
+        from_network: bool = true,
+        /// The response body info's sizes as Fetch left them, for a
+        /// response no network carried: empty, since only HTTP-network
+        /// fetch grows them (Fetch "HTTP-network fetch" steps 8 and 10).
+        encoded_body_size: u64 = 0,
+        decoded_body_size: u64 = 0,
     };
 
     pub fn init(allocator: Allocator) NavigationFetchResult {
@@ -514,7 +524,31 @@ pub fn fetchRequestNow(
 
     const response = fetch_result.response;
     defer response.deinit();
-    return resultFromResponse(allocator, url, response);
+    var result = try resultFromResponse(allocator, url, response);
+    // HTML "create and initialize a Document object": the fetch's full
+    // timing info makes the new document's navigation timing entry - its
+    // redirect count the URLs past the first (none after a redirect to
+    // another origin), its status, cache state and body info the
+    // response's - as the network's responses' do (HTMLIFrameElement's
+    // `respond`). Moved out of the fetch's result, which keeps an empty one.
+    const scheme_end = std.mem.indexOfScalar(u8, result.final_url, ':') orelse 0;
+    const scheme = result.final_url[0..scheme_end];
+    result.timing = .{
+        .timing_info = fetch_result.timing_info,
+        .redirect_count = if (result.has_cross_origin_redirects) 0 else @intCast(@min(response.url_list.items.len -| 1, std.math.maxInt(u16))),
+        .response_status = response.status,
+        .content_encoding = response.body_info.content_encoding,
+        .cache_state = switch (response.cache_state) {
+            .empty => "",
+            .local => "local",
+            .validated => "validated",
+        },
+        .from_network = std.ascii.eqlIgnoreCase(scheme, "http") or std.ascii.eqlIgnoreCase(scheme, "https"),
+        .encoded_body_size = response.body_info.encoded_size,
+        .decoded_body_size = response.body_info.decoded_size,
+    };
+    fetch_result.timing_info = fetch.internal.FetchTimingInfo.init(fetch_result.timing_info.allocator);
+    return result;
 }
 
 /// Steps 1-2 of a navigation fetch: the request for `url`, with the

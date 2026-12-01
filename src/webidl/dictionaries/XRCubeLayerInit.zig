@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const XRLayerInit = @import("XRLayerInit.zig").XRLayerInit;
 
 pub const XRCubeLayerInit = struct {
@@ -11,7 +12,7 @@ pub const XRCubeLayerInit = struct {
     // Inherited from XRLayerInit
     base: XRLayerInit,
 
-    orientation: ?*runtime.Instance = null,
+    orientation: webidl.Opt(?*runtime.Instance) = .notPassed(),
 
     /// Optional members whose IDL type is nullable: a present null is the
     /// value null. Any other member's present null converts by its type.

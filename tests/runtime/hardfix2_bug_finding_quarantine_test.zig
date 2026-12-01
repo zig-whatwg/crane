@@ -66,14 +66,14 @@ test "R1: in the bug-finding heap a window-thread objects free in a task takes p
 
     engine.beginTask();
     const block = try allocator.alloc(usize, 16); // 128 B: a cached class
-    const held_before = cache.held[0].load(.monotonic);
+    const held_before = cache.heldBlocks(0);
     const stacked_before = cache.counts[0][class];
     allocator.free(block);
     try testing.expect(engine.isQuarantined(block.ptr));
     // Production's M8-1 branch: the window agent's cache holds the block
     // (one more held, its stack unchanged) - not the span-owned, locked
     // branch, which leaves the cache's count alone.
-    try testing.expectEqual(held_before + 1, cache.held[0].load(.monotonic));
+    try testing.expectEqual(held_before + 1, cache.heldBlocks(0));
     try testing.expectEqual(stacked_before, cache.counts[0][class]);
     // The bug-finding fill: poison to the end of the block's class.
     const bytes: [*]const u8 = @ptrCast(block.ptr);
@@ -123,7 +123,7 @@ test "R1: an eviction past the bug-finding cap recycles into the window cache to
     // the cache holds is its stacks plus those, and nothing else.
     var stacked: usize = 0;
     for (cache.counts[0]) |n| stacked += n;
-    try testing.expectEqual(stats.quarantine_blocks, cache.held[0].load(.monotonic) - stacked);
+    try testing.expectEqual(stats.quarantine_blocks, cache.heldBlocks(0) - stacked);
     try testing.expect(cache.counts[0][class] > 0);
 }
 

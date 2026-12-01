@@ -353,7 +353,19 @@ const CountingAllocator = struct {
     failures: std.AutoHashMapUnmanaged(u32, [site_frames]usize) = .empty,
 
     /// Frames kept per block, from the caller of the allocator's interface.
-    const site_frames = 12;
+    /// Deep enough for the cause check (`failedInTraceChild`) to reach
+    /// protocol_tracing.traceChild from the deepest failure a traced child's
+    /// wrap makes: the wrapper cache's map growing (allocate, grow,
+    /// growIfNeeded, getOrPutContextAdapted, getOrPutContext, putContext,
+    /// address_map.put, setConstructed, set, wrapInstanceAsV8Object,
+    /// instanceToV8InWorld, relevantWrapper) is 12 frames before
+    /// protocol_tracing. It was 12: a round failing there left the queued
+    /// leak's AbortController classified "of no known kind or cause" (lane
+    /// frames1, round 67 at a5e2c07d5 on server1, once srcdoc re-navigations
+    /// made a navigation timing entry and moved the rounds' allocations).
+    /// The failure's stack is the FailingAllocator's own (16 frames), all of
+    /// which `noteFailure` now keeps.
+    const site_frames = 24;
     const Site = struct { len: usize, round: u32, frames: [site_frames]usize };
 
     fn allocator(self: *CountingAllocator) std.mem.Allocator {

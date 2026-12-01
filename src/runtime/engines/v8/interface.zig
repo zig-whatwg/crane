@@ -4431,7 +4431,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     // Whether converting an argument may make the engine
                     // keep the context (`typeRetainsContext`, an ALLOWLIST:
                     // tests/v8/retention_predicate_test.zig).
-                    .params_retain_context = blk: {
+                    .params_retain_context = if (runs_default_to_json) false else blk: {
                         const fi = @typeInfo(@TypeOf(@field(Interface, zig_name))).@"fn";
                         for (zig017ParamsOf(fi)) |prm| {
                             const P = prm.type orelse break :blk true;
@@ -4443,9 +4443,14 @@ pub fn V8Interface(comptime Interface: type) type {
                     .global_interface = is_global_interface,
                     .required_arguments = requiredArguments(zig_name),
                     .implements = implementsOperationInterface,
-                    .invoke = invoke,
+                    .invoke = if (runs_default_to_json) defaultToJson else invoke,
                     .window_access = windowAccessOfOperation(zig_name),
                 };
+
+                /// A [Default] toJSON this interface declares: WebIDL
+                /// 3.7.7.1.1's default toJSON steps, over codegen's
+                /// `default_to_json` (lane codegen1), not an impl function.
+                const runs_default_to_json = @hasDecl(Interface, "default_to_json") and std.mem.eql(u8, zig_name, "call_toJSON");
 
                 /// An overloaded operation is installed as its FIRST
                 /// overload; pick the one the arguments mean.
@@ -4494,6 +4499,160 @@ pub fn V8Interface(comptime Interface: type) type {
                     );
                 }
             };
+        }
+
+        /// WebIDL 3.7.7.1.1, the default toJSON steps for this interface,
+        /// over codegen's `default_to_json` - every JSON-typed regular
+        /// attribute of each interface on the inheritance stack that declares
+        /// a [Default] toJSON, oldest first, with the generated interface
+        /// whose getter runs it (ir.collectToJSONAttributes). The operation's
+        /// receiver checks are binding_plumbing.operation's, as for any
+        /// operation; these are the steps that follow.
+        ///
+        /// Each value is read through its attribute's own getter path -
+        /// the getter, then binding_plumbing.getterResultValue's conversion,
+        /// the [SameObject] edge, and releaseGetterResultValue's and
+        /// freeGetterResult's release - so it is the value `obj.attr` reads
+        /// and owned as that read owns it. WebKit's
+        /// GenerateDefaultToJSONOperationDefinition (CodeGeneratorJS.pm,
+        /// main 93301c01f3: the getter's NativeToJSValue, a runtime-enabled
+        /// guard against the object's realm, putDirect) and Gecko's
+        /// CGCollectJSONAttributesMethod (dom/bindings/Codegen.py,
+        /// mozilla-central d1919a12e777: the JIT getter get_<name>,
+        /// IsGetterEnabled, JS_DefineProperty) do the same; algorithm only
+        /// (LGPL, MPL).
+        fn defaultToJson(
+            instance: *runtime.Instance,
+            info: *const v8.FunctionCallbackInfo,
+            allocator: std.mem.Allocator,
+            isolate: *v8.Isolate,
+            frame: *CallFrame,
+            result_owned: *bool,
+        ) anyerror!?*v8.Value {
+            _ = allocator;
+            @setEvalBranchQuota(100_000);
+            const entries = Interface.default_to_json;
+            // Step 4: OrdinaryObjectCreate(%Object.prototype%), in the
+            // operation's realm (WPT default-toJSON-cross-realm.html), as
+            // the operation result it is.
+            const context = frame.functionContext() orelse {
+                result_owned.* = true;
+                return v8.v8_Undefined(isolate);
+            };
+            const result = v8.v8_Object_NewInContext(context) orelse return error.OutOfMemory;
+            errdefer v8.v8_Object_Dispose(result);
+
+            // "exposed" is a fact of the object's realm (WebKit asks
+            // castedThis->realm(), Gecko the unwrapped object).
+            const object_context: *v8.Context = instance.ctx.getEngineContextAs(v8.Context) orelse context;
+            const scope = realmExposureScope(object_context);
+            const secure = realmIsSecureContext(object_context);
+
+            // A [SameObject] child's edge hangs off `this`'s wrapper, as a
+            // getter read draws it. Owned, like every getThis().
+            const needs_this = comptime blk: {
+                for (entries) |entry| {
+                    if (V8Interface(entry[1]).stateCachesSameObject("cached_" ++ entry[0])) break :blk true;
+                }
+                break :blk false;
+            };
+            const this_handle: ?*v8.Object = if (comptime needs_this) info.getThis() else null;
+            defer if (this_handle) |handle| v8.v8_Object_Dispose(handle);
+
+            // Steps 2-3 and 5: the stack is popped at codegen time; each
+            // attribute's value is set in the map - here, defined on the
+            // result at once: a key a descendant redeclares keeps its first
+            // position, as an ordered map's set does.
+            inline for (entries) |entry| {
+                const attribute: []const u8 = entry[0];
+                const Owner = entry[1];
+                const getter_name: []const u8 = entry[2];
+                if (attributeIsExposed(Owner, attribute, scope, secure)) {
+                    try defaultToJsonMember(Owner, attribute, getter_name, instance, isolate, context, result, this_handle);
+                }
+            }
+            result_owned.* = true;
+            return @ptrCast(result);
+        }
+
+        /// "collect attribute values" step 1: whether `attribute`, a regular
+        /// attribute of `Owner`, is exposed in a realm of `scope` that is
+        /// (or is not) a secure context - its member [Exposed] override
+        /// (memberIsExposed) and [SecureContext] (Meta.secure_context_members),
+        /// the two filters a realm's prototype gets (createInterfaceObject).
+        fn attributeIsExposed(comptime Owner: type, comptime attribute: []const u8, scope: webidl.helpers.GlobalScope, secure: bool) bool {
+            if (!memberIsExposed(Owner, attribute, false, scope)) return false;
+            // hasdecl: codegen writes `secure_context_members` into a generated
+            // interface's Meta only when a member is [SecureContext]
+            // (writer.writeMetadata); Owner is a generated interface named by
+            // codegen's `default_to_json`.
+            if (comptime @hasDecl(Owner.Meta, "secure_context_members")) {
+                const secure_only = comptime blk: {
+                    for (Owner.Meta.secure_context_members) |member| {
+                        if (std.mem.eql(u8, member, attribute)) break :blk true;
+                    }
+                    break :blk false;
+                };
+                if (secure_only and !secure) return false;
+            }
+            return true;
+        }
+
+        /// One attribute of the default toJSON steps: "collect attribute
+        /// values" steps 1.1-1.3 (its getter steps run with `instance` as
+        /// this; its type is a JSON type, as codegen checked) and step 5's
+        /// CreateDataPropertyOrThrow. The key is made before the value: a
+        /// platform object's value is its wrapper cache's handle, which an
+        /// allocation after it could let a scavenge empty (conv.memberKey).
+        fn defaultToJsonMember(
+            comptime Owner: type,
+            comptime attribute: []const u8,
+            comptime getter_name: []const u8,
+            instance: *runtime.Instance,
+            isolate: *v8.Isolate,
+            context: *v8.Context,
+            result: *v8.Object,
+            this_handle: ?*v8.Object,
+        ) anyerror!void {
+            const OwnerBinding = V8Interface(Owner);
+            const getter = @field(Owner, getter_name);
+            const ReturnType = @typeInfo(@TypeOf(getter)).@"fn".return_type.?;
+            const PayloadType = switch (@typeInfo(ReturnType)) {
+                .error_union => |eu| eu.payload,
+                else => ReturnType,
+            };
+            const key = try conv.memberKey(isolate, attribute);
+            defer v8.v8_String_Dispose(key);
+            // As binding_plumbing.attributeGetter's `read`: the allocator is
+            // captured before the getter, which may end the context.
+            const cleanup_allocator = instance.ctx.allocator;
+            const value: PayloadType = if (comptime @typeInfo(ReturnType) == .error_union)
+                getter(instance) catch |err| {
+                    // A getter not implemented reads undefined
+                    // (binding_plumbing.getterFailed), and so does its
+                    // member here; any other error is toJSON's exception.
+                    if (err != error.NotImplemented) return err;
+                    const undefined_value = v8.v8_Undefined(isolate) orelse return;
+                    conv.defineMember(context, result, key, undefined_value);
+                    v8.v8_Global_Dispose(undefined_value);
+                    return;
+                }
+            else
+                getter(instance);
+            defer binding_plumbing.freeGetterResult(PayloadType, value, cleanup_allocator);
+            const v8_value = binding_plumbing.getterResultValue(
+                PayloadType,
+                comptime returnsByteString(Owner, getter_name),
+                isolate,
+                value,
+                instance.ctx,
+                comptime OwnerBinding.frozenArrayAttribute(attribute),
+            ) orelse return conv.ConversionError.ExceptionPending;
+            if (comptime OwnerBinding.stateCachesSameObject("cached_" ++ attribute)) {
+                binding_plumbing.recordSameObjectEdge(isolate, this_handle.?, attribute, v8_value);
+            }
+            conv.defineMember(context, result, key, v8_value);
+            binding_plumbing.releaseGetterResultValue(PayloadType, v8_value, value, cleanup_allocator);
         }
 
         /// WebIDL "create an operation function" step 2.4: whether the

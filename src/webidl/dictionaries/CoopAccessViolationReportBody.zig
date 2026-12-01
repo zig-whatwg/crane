@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const ReportBody = @import("ReportBody.zig").ReportBody;
 
 pub const CoopAccessViolationReportBody = struct {
@@ -11,9 +12,9 @@ pub const CoopAccessViolationReportBody = struct {
     // Inherited from ReportBody
     base: ReportBody,
 
-    sourceFile: ?runtime.DOMString = null,
-    lineNumber: ?u32 = null,
-    columnNumber: ?u32 = null,
+    sourceFile: webidl.Opt(?runtime.DOMString) = .notPassed(),
+    lineNumber: webidl.Opt(?u32) = .notPassed(),
+    columnNumber: webidl.Opt(?u32) = .notPassed(),
     type: ?runtime.DOMString = null,
     property: ?runtime.DOMString = null,
     openeeURL: ?runtime.DOMString = null,

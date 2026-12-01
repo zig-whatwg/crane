@@ -139,50 +139,44 @@ pub const PerformanceResourceTiming = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for PerformanceResourceTiming
-    /// Generated from [Default] toJSON extended attribute
-    pub const PerformanceResourceTimingToJSON = struct {
-        id: u64,
-        name: runtime.DOMString,
-        entryType: runtime.DOMString,
-        startTime: DOMHighResTimeStamp,
-        duration: DOMHighResTimeStamp,
-        navigationId: u64,
-        initiatorType: runtime.DOMString,
-        deliveryType: runtime.DOMString,
-        nextHopProtocol: runtime.ByteString,
-        workerStart: DOMHighResTimeStamp,
-        redirectStart: DOMHighResTimeStamp,
-        redirectEnd: DOMHighResTimeStamp,
-        fetchStart: DOMHighResTimeStamp,
-        domainLookupStart: DOMHighResTimeStamp,
-        domainLookupEnd: DOMHighResTimeStamp,
-        connectStart: DOMHighResTimeStamp,
-        connectEnd: DOMHighResTimeStamp,
-        secureConnectionStart: DOMHighResTimeStamp,
-        requestStart: DOMHighResTimeStamp,
-        finalResponseHeadersStart: DOMHighResTimeStamp,
-        firstInterimResponseStart: DOMHighResTimeStamp,
-        responseStart: DOMHighResTimeStamp,
-        responseEnd: DOMHighResTimeStamp,
-        workerRouterEvaluationStart: DOMHighResTimeStamp,
-        workerCacheLookupStart: DOMHighResTimeStamp,
-        workerMatchedRouterSource: runtime.DOMString,
-        workerFinalRouterSource: runtime.DOMString,
-        transferSize: u64,
-        encodedBodySize: u64,
-        decodedBodySize: u64,
-        responseStatus: u16,
-        renderBlockingStatus: RenderBlockingStatusType,
-        contentType: runtime.DOMString,
-        contentEncoding: runtime.DOMString,
-        serverTiming: runtime.JSValue,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
+        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
+        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
+        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
+        .{ "initiatorType", @import("interfaces").PerformanceResourceTiming, "get_initiatorType" },
+        .{ "deliveryType", @import("interfaces").PerformanceResourceTiming, "get_deliveryType" },
+        .{ "nextHopProtocol", @import("interfaces").PerformanceResourceTiming, "get_nextHopProtocol" },
+        .{ "workerStart", @import("interfaces").PerformanceResourceTiming, "get_workerStart" },
+        .{ "redirectStart", @import("interfaces").PerformanceResourceTiming, "get_redirectStart" },
+        .{ "redirectEnd", @import("interfaces").PerformanceResourceTiming, "get_redirectEnd" },
+        .{ "fetchStart", @import("interfaces").PerformanceResourceTiming, "get_fetchStart" },
+        .{ "domainLookupStart", @import("interfaces").PerformanceResourceTiming, "get_domainLookupStart" },
+        .{ "domainLookupEnd", @import("interfaces").PerformanceResourceTiming, "get_domainLookupEnd" },
+        .{ "connectStart", @import("interfaces").PerformanceResourceTiming, "get_connectStart" },
+        .{ "connectEnd", @import("interfaces").PerformanceResourceTiming, "get_connectEnd" },
+        .{ "secureConnectionStart", @import("interfaces").PerformanceResourceTiming, "get_secureConnectionStart" },
+        .{ "requestStart", @import("interfaces").PerformanceResourceTiming, "get_requestStart" },
+        .{ "finalResponseHeadersStart", @import("interfaces").PerformanceResourceTiming, "get_finalResponseHeadersStart" },
+        .{ "firstInterimResponseStart", @import("interfaces").PerformanceResourceTiming, "get_firstInterimResponseStart" },
+        .{ "responseStart", @import("interfaces").PerformanceResourceTiming, "get_responseStart" },
+        .{ "responseEnd", @import("interfaces").PerformanceResourceTiming, "get_responseEnd" },
+        .{ "workerRouterEvaluationStart", @import("interfaces").PerformanceResourceTiming, "get_workerRouterEvaluationStart" },
+        .{ "workerCacheLookupStart", @import("interfaces").PerformanceResourceTiming, "get_workerCacheLookupStart" },
+        .{ "workerMatchedRouterSource", @import("interfaces").PerformanceResourceTiming, "get_workerMatchedRouterSource" },
+        .{ "workerFinalRouterSource", @import("interfaces").PerformanceResourceTiming, "get_workerFinalRouterSource" },
+        .{ "transferSize", @import("interfaces").PerformanceResourceTiming, "get_transferSize" },
+        .{ "encodedBodySize", @import("interfaces").PerformanceResourceTiming, "get_encodedBodySize" },
+        .{ "decodedBodySize", @import("interfaces").PerformanceResourceTiming, "get_decodedBodySize" },
+        .{ "responseStatus", @import("interfaces").PerformanceResourceTiming, "get_responseStatus" },
+        .{ "renderBlockingStatus", @import("interfaces").PerformanceResourceTiming, "get_renderBlockingStatus" },
+        .{ "contentType", @import("interfaces").PerformanceResourceTiming, "get_contentType" },
+        .{ "contentEncoding", @import("interfaces").PerformanceResourceTiming, "get_contentEncoding" },
+        .{ "serverTiming", @import("interfaces").PerformanceResourceTiming, "get_serverTiming" },
     };
 
     const delegates = .{
@@ -215,8 +209,6 @@ pub const PerformanceResourceTiming = struct {
         .get_workerMatchedRouterSource = &get_workerMatchedRouterSource,
         .get_workerRouterEvaluationStart = &get_workerRouterEvaluationStart,
         .get_workerStart = &get_workerStart,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -423,11 +415,6 @@ pub const PerformanceResourceTiming = struct {
     /// Extended attributes: [Exposed=(Window,Worker)]
     pub fn get_serverTiming(instance: *runtime.Instance) anyerror!runtime.JSValue {
         return try PerformanceResourceTimingImpl.get_serverTiming(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PerformanceResourceTimingToJSON {
-        return try PerformanceResourceTimingImpl.call_toJSON(instance);
     }
 
     /// WebIDL ByteString results: each byte becomes the code unit of its value.

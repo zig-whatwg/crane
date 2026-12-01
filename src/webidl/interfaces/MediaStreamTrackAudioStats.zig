@@ -75,19 +75,13 @@ pub const MediaStreamTrackAudioStats = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for MediaStreamTrackAudioStats
-    /// Generated from [Default] toJSON extended attribute
-    pub const MediaStreamTrackAudioStatsToJSON = struct {
-        latency: DOMHighResTimeStamp,
-        averageLatency: DOMHighResTimeStamp,
-        minimumLatency: DOMHighResTimeStamp,
-        maximumLatency: DOMHighResTimeStamp,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "latency", @import("interfaces").MediaStreamTrackAudioStats, "get_latency" },
+        .{ "averageLatency", @import("interfaces").MediaStreamTrackAudioStats, "get_averageLatency" },
+        .{ "minimumLatency", @import("interfaces").MediaStreamTrackAudioStats, "get_minimumLatency" },
+        .{ "maximumLatency", @import("interfaces").MediaStreamTrackAudioStats, "get_maximumLatency" },
     };
 
     const delegates = .{
@@ -97,7 +91,6 @@ pub const MediaStreamTrackAudioStats = struct {
         .get_minimumLatency = &get_minimumLatency,
 
         .call_resetLatency = &call_resetLatency,
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -201,11 +194,6 @@ pub const MediaStreamTrackAudioStats = struct {
 
     pub fn get_maximumLatency(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
         return try MediaStreamTrackAudioStatsImpl.get_maximumLatency(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!MediaStreamTrackAudioStatsToJSON {
-        return try MediaStreamTrackAudioStatsImpl.call_toJSON(instance);
     }
 
     pub fn call_resetLatency(instance: *runtime.Instance) anyerror!void {
