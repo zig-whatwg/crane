@@ -3914,6 +3914,3388 @@
           }
         }
       ]
+    },
+    {
+      "name": "structured: pages: a fresh browser",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). list_pages before anything: one blank page, selected.",
+      "calls": [
+        {
+          "tool": "list_pages",
+          "args": {}
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: pages: new, select, close",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). new_page with a title, select_page back, close_page, and the last page refused.",
+      "calls": [
+        {
+          "tool": "new_page",
+          "args": {
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        },
+        {
+          "tool": "select_page",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "close_page",
+          "args": {
+            "pageId": 2
+          }
+        },
+        {
+          "tool": "close_page",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "close_page",
+          "args": {
+            "pageId": 9
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: pages: navigate, reload, back, forward",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/second.html"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "back"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "forward"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "reload"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "forward"
+          }
+        }
+      ],
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). ",
+      "structured_content": true
+    },
+    {
+      "name": "structured: pages: refused URLs and arguments",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). validateUrl, a missing target, and the schema's strict checks.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "chrome://settings"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "not a url"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": "1",
+            "type": "sideways",
+            "bogus": 1
+          }
+        },
+        {
+          "tool": "new_page",
+          "args": {
+            "url": "devtools://devtools/bundled/inspector.html"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 7,
+            "type": "reload"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: script: results and errors",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => document.title"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => ({a: [1, 2.5, 'x'], b: null, c: undefined});"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => undefined"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "1 + 2",
+            "format": "script"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => { throw new TypeError('bad thing'); }"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { throw {code: 7}; }"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { throw 'plain'; }"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "not a function"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "(el) => el.id",
+            "args": [
+              "1_1"
+            ]
+          }
+        }
+      ],
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). ",
+      "structured_content": true
+    },
+    {
+      "name": "structured: script: dialogs and navigations",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => confirm('sure?')"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => confirm('sure?')",
+            "dialogAction": "dismiss"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => prompt('name?', 'x')",
+            "dialogAction": "typed"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { location.href = 'second.html'; }"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { location.reload(); }"
+          }
+        }
+      ],
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). ",
+      "structured_content": true
+    },
+    {
+      "name": "structured: dialog: left open, then handled",
+      "calls": [
+        {
+          "tool": "handle_dialog",
+          "args": {
+            "pageId": 1,
+            "action": "accept"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { setTimeout(() => alert('later'), 300); }"
+          }
+        },
+        {
+          "sleep_ms": 1500
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => 1"
+          }
+        },
+        {
+          "tool": "handle_dialog",
+          "args": {
+            "pageId": 1,
+            "action": "accept"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { setTimeout(() => prompt('name?'), 300); }"
+          }
+        },
+        {
+          "sleep_ms": 1500
+        },
+        {
+          "tool": "handle_dialog",
+          "args": {
+            "pageId": 1,
+            "action": "accept",
+            "promptText": "Ada"
+          }
+        }
+      ],
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). ",
+      "structured_content": true
+    },
+    {
+      "name": "structured: console: list, filter, pages, details",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/console.html"
+          }
+        },
+        {
+          "sleep_ms": 500
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1,
+            "types": [
+              "warn",
+              "error"
+            ]
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1,
+            "pageSize": 3,
+            "pageIdx": 1
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1,
+            "pageSize": 3,
+            "pageIdx": 9
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1,
+            "includeStackTraces": true
+          }
+        },
+        {
+          "tool": "get_console_message",
+          "args": {
+            "pageId": 1,
+            "msgid": 1
+          }
+        },
+        {
+          "tool": "get_console_message",
+          "args": {
+            "pageId": 1,
+            "msgid": 3
+          }
+        },
+        {
+          "tool": "get_console_message",
+          "args": {
+            "pageId": 1,
+            "msgid": 4
+          }
+        },
+        {
+          "tool": "get_console_message",
+          "args": {
+            "pageId": 1,
+            "msgid": 6
+          }
+        },
+        {
+          "tool": "get_console_message",
+          "args": {
+            "pageId": 1,
+            "msgid": 7
+          }
+        },
+        {
+          "tool": "get_console_message",
+          "args": {
+            "pageId": 1,
+            "msgid": 99
+          }
+        }
+      ],
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). ",
+      "structured_content": true
+    },
+    {
+      "name": "structured: console: preserved navigations",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/console.html"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => console.log('after')"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1,
+            "includePreservedMessages": true
+          }
+        }
+      ],
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). ",
+      "structured_content": true
+    },
+    {
+      "name": "structured: network: list, filter, details",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html"
+          }
+        },
+        {
+          "sleep_ms": 500
+        },
+        {
+          "tool": "list_network_requests",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "list_network_requests",
+          "args": {
+            "pageId": 1,
+            "resourceTypes": [
+              "script",
+              "fetch"
+            ]
+          }
+        },
+        {
+          "tool": "list_network_requests",
+          "args": {
+            "pageId": 1,
+            "pageSize": 1
+          }
+        },
+        {
+          "tool": "get_network_request",
+          "args": {
+            "pageId": 1,
+            "reqid": 3
+          }
+        },
+        {
+          "tool": "get_network_request",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "get_network_request",
+          "args": {
+            "pageId": 1,
+            "reqid": 99
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => (await fetch('missing.json')).status"
+          }
+        },
+        {
+          "tool": "list_network_requests",
+          "args": {
+            "pageId": 1,
+            "resourceTypes": [
+              "fetch"
+            ]
+          }
+        }
+      ],
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). ",
+      "structured_content": true
+    },
+    {
+      "name": "structured: input: type and press",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/input.html"
+          }
+        },
+        {
+          "tool": "type_text",
+          "args": {
+            "pageId": 1,
+            "text": "Hi é!",
+            "submitKey": "Tab"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [document.getElementById('field').value, keys.join(',')]"
+          }
+        },
+        {
+          "tool": "press_key",
+          "args": {
+            "pageId": 1,
+            "key": "Control+Shift+K"
+          }
+        },
+        {
+          "tool": "press_key",
+          "args": {
+            "pageId": 1,
+            "key": "Control++"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => keys.slice(6).join(',')"
+          }
+        },
+        {
+          "tool": "press_key",
+          "args": {
+            "pageId": 1,
+            "key": "Ctrl+A"
+          }
+        },
+        {
+          "tool": "type_text",
+          "args": {
+            "pageId": 1,
+            "text": "x",
+            "submitKey": "Nope"
+          }
+        }
+      ],
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). ",
+      "structured_content": true
+    },
+    {
+      "name": "structured: snapshot: a page's tree and its uids",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). take_snapshot of a page with landmarks, a form and an iframe; the same uids again; verbose; uids handed to evaluate_script, an unknown one, and one after a reload.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/snapshot.html"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1,
+            "verbose": true
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "(a, b) => a.tagName + ':' + a.textContent.slice(0, 20) + '|' + b.tagName",
+            "args": [
+              "1_1",
+              "1_3"
+            ]
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "(el) => el.id",
+            "args": [
+              "9_9"
+            ]
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "reload"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "(el) => el.id",
+            "args": [
+              "1_1"
+            ]
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: wait_for: later text, names, timeouts",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). wait_for text that appears after 500 ms, an accessible name, a timeout with its advice, and the schema's checks.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/later.html"
+          }
+        },
+        {
+          "tool": "wait_for",
+          "args": {
+            "pageId": 1,
+            "text": [
+              "Order confirmed"
+            ],
+            "timeout": 5000
+          }
+        },
+        {
+          "tool": "wait_for",
+          "args": {
+            "pageId": 1,
+            "text": [
+              "Close",
+              "Nope"
+            ]
+          }
+        },
+        {
+          "tool": "wait_for",
+          "args": {
+            "pageId": 1,
+            "text": [
+              "Nowhere"
+            ],
+            "timeout": 500
+          }
+        },
+        {
+          "tool": "wait_for",
+          "args": {
+            "pageId": 1,
+            "text": []
+          }
+        },
+        {
+          "tool": "wait_for",
+          "args": {
+            "pageId": 1,
+            "text": [
+              "Close"
+            ],
+            "visible": true
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: refusals: a disabled tool, relative paths outside the roots",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). A disabled category's tool, then three file parameters given relative paths: under the working directory, outside the default root (the OS temp directory), refused by validateToolFiles before anything runs.",
+      "calls": [
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1,
+            "route": "*://*:*/app.js",
+            "body": "x.js"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "upload_file",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1",
+            "filePaths": [
+              "x.txt"
+            ]
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "x.js"
+          }
+        },
+        {
+          "tool": "get_network_request",
+          "args": {
+            "pageId": 1,
+            "reqid": 1,
+            "responseFilePath": "out.network-response"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: files: snapshot and script output",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). take_snapshot and evaluate_script filePath under --filesystemRoot: the extension replaced, the file owner-only; outside the roots, a URL, a path escaping the root refused.",
+      "files": true,
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "{files}/snap.md"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => document.title",
+            "filePath": "{files}/out"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => undefined",
+            "filePath": "{files}/none.txt"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "/etc/crane-mcp-diff/x.txt"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "https://example.com/x.txt"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "{files}/../escape.txt"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": ""
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: files: script sources",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). evaluate_script sourcePath: a path, a file: URL, a missing file, a directory, a path through a file, both sources, and an https: URL - which v1.13.0 reads as a path under the working directory (resolveScriptSource), never fetching it.",
+      "files": true,
+      "calls": [
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "{files}/source.js"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "file://{files}/source.js"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "{files}/missing.js"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "{files}"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "{files}/source.js/x"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "{files}/source.js",
+            "function": "() => 1"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "https://example.com/x.js"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: files: upload",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). upload_file: one file, several without multiple, several with it, blank paths (the input emptied), an element that is no file input, a path outside the roots.",
+      "files": true,
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/upload.html"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "upload_file",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1",
+            "filePaths": [
+              "{files}/upload.txt"
+            ]
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { const f = document.querySelector('input').files; return [f.length, f[0].name, f[0].size, f[0].type, seen.join()]; }"
+          }
+        },
+        {
+          "tool": "upload_file",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1",
+            "filePaths": [
+              "{files}/upload.txt",
+              "{files}/source.js"
+            ]
+          }
+        },
+        {
+          "tool": "upload_file",
+          "args": {
+            "pageId": 1,
+            "uid": "1_2",
+            "filePaths": [
+              "{files}/upload.txt",
+              "{files}/source.js"
+            ],
+            "includeSnapshot": true
+          }
+        },
+        {
+          "tool": "upload_file",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1",
+            "filePaths": [
+              " "
+            ]
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [document.querySelector('input').files.length, seen.join()]"
+          }
+        },
+        {
+          "tool": "upload_file",
+          "args": {
+            "pageId": 1,
+            "uid": "1_3",
+            "filePaths": [
+              "{files}/upload.txt"
+            ]
+          }
+        },
+        {
+          "tool": "upload_file",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1",
+            "filePaths": [
+              "/etc/crane-mcp-diff/x.txt"
+            ]
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: files: network bodies",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). get_network_request requestFilePath and responseFilePath: a POST's body and its 405 answer saved, each section saying where.",
+      "files": true,
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network-post.html"
+          }
+        },
+        {
+          "sleep_ms": 500
+        },
+        {
+          "tool": "get_network_request",
+          "args": {
+            "pageId": 1,
+            "reqid": 2,
+            "requestFilePath": "{files}/req.txt",
+            "responseFilePath": "{files}/resp"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: files: the client's roots",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). No --filesystemRoot: the client advertises roots and answers roots/list with the directory; the first tool call waits for that answer.",
+      "client_roots": true,
+      "calls": [
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => 6 * 7",
+            "filePath": "{files}/out"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "{files}/source.js"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "/etc/crane-mcp-diff/x.txt"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: history: back right after the first navigation",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). Chrome navigates its startup URL first; Firefox, Safari and Crane replace the first tab's initial about:blank.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "back"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: history: back and forward",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). navigate_page back and forward between documents, past the end, and across a pushState (a same-document traversal: no load to wait for).",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/second.html"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "back"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "forward"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "forward"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { history.pushState(null, '', '#pushed'); return location.href; }"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "back"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "forward"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: pages: resize",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). resize_page: the window restored to normal when it is not, then Browser.setContentsSize; the page's innerWidth and innerHeight follow.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "resize_page",
+          "args": {
+            "pageId": 1,
+            "width": 800,
+            "height": 600
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [innerWidth, innerHeight]"
+          }
+        },
+        {
+          "tool": "resize_page",
+          "args": {
+            "pageId": 1,
+            "width": 1024,
+            "height": 700
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [innerWidth, innerHeight]"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: emulate: user agent, media, viewport",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). emulate applies every setting on every call and clears what a call leaves out, and a page tool's answer lists the page's emulation (McpResponse); the color scheme a clear leaves is the host's own (headless Chrome follows the OS appearance), compared with what the page saw before.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { window.hostDark = matchMedia('(prefers-color-scheme: dark)').matches; return 1; }"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "userAgent": "Agent/1",
+            "colorScheme": "dark",
+            "prefersReducedMotion": "reduce",
+            "viewport": "400x300x2"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [navigator.userAgent, matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches, innerWidth, innerHeight, devicePixelRatio]"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "viewport": "500x400"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [navigator.userAgent === 'Agent/1', matchMedia('(prefers-color-scheme: dark)').matches === window.hostDark, innerWidth === 500]"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "networkConditions": "Slow 3G"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "cpuThrottlingRate": 4
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "geolocation": "52.5,13.4"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "viewport": "400x300,wide"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: emulate: extraHttpHeaders that are not a JSON object",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). emulate's extraHttpHeaders through headerStringTransform: JSON.parse's SyntaxError messages (V8's: a trailing comma, single quotes, a line and column on the second line, a context excerpt), JSON that is no object, and the empty string, which clears the headers (lane mcp4, queue 37).",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "extraHttpHeaders": "{\"x-a\":\"1\",}"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "extraHttpHeaders": "{'x-a':'1'}"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "extraHttpHeaders": "{\n\"x-a\": \"1\"\n\"x-b\": \"2\"}"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "extraHttpHeaders": "{\"x-aaaaaaaaaaaaaaaaaaaa\": 1 2}"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "extraHttpHeaders": "[\"x-a\"]"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "extraHttpHeaders": "null"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "extraHttpHeaders": ""
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: emulate: network conditions",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). emulate networkConditions: Offline flips navigator.onLine, fires trusted offline/online events, and fails fetch() with ERR_INTERNET_DISCONNECTED; Slow 3G, Fast 3G, Slow 4G, and Fast 4G set the expected default navigation timeout text and restore online; an emulate call without networkConditions clears it.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { window.__netEvents = []; window.addEventListener('offline', e => window.__netEvents.push([e.type, e.isTrusted, navigator.onLine])); window.addEventListener('online', e => window.__netEvents.push([e.type, e.isTrusted, navigator.onLine])); return navigator.onLine; }"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "networkConditions": "Offline"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => { let err = false; try { await fetch('/second.html', { cache: 'no-store' }); } catch (e) { err = true; } return [navigator.onLine, err, window.__netEvents]; }"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "networkConditions": "Slow 3G"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [navigator.onLine, window.__netEvents]"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "networkConditions": "Fast 3G"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "networkConditions": "Slow 4G"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "networkConditions": "Fast 4G"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => (await fetch('/second.html', { cache: 'no-store' })).status"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: logpoints: script URLs",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). set_logpoints on served scripts and an inline script (no source maps): binding, a line with no code moving to the next possible location, a column, the console output, replacing the set, surviving a reload, the parse, compile and lookup errors, a location with no code, an expression that throws, and the empty set.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/logpoints.html"
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "logpoints.js:4 'sum', sum",
+              "logpoints.html:7 'tripled', tripled",
+              "logpoints.js:6 'blank'",
+              "logpoints.js:3:9 'column', x"
+            ]
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [window.run(2), window.inline(3)]"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "logpoints.js:4 'sum again', sum"
+            ]
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "reload"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => window.run(5)"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "missing.js:1 x"
+            ]
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "logpoints.js:4 sum)"
+            ]
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "logpoints.js 1"
+            ]
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "logpoints.js:0 x"
+            ]
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "logpoints.js:4 'kept'",
+              "logpoints.js:30 'past the end'"
+            ]
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "logpoints.js:4 (() => { throw new Error('boom') })()"
+            ]
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => window.run(1)"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": []
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": []
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: logpoints: lookups, documents, pauses",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). set_logpoints' lookups: an ambiguous path suffix, no match with sources of the same file name, a document with no script, a script gone after a navigation; and a debugger statement that does not pause (the DevTools universe skips all pauses).",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/logpoints-dup.html"
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "same.js:1 'x'"
+            ]
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "c/same.js:1 'x'"
+            ]
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "lp-a/same.js:1 'a'"
+            ]
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { debugger; return window.a() + window.b(); }"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "title.html:1 'doc'"
+            ]
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "lp-a/same.js:1 'a'"
+            ]
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: logpoints: source maps",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). set_logpoints through external source maps: binding an original source file by path suffix, moving a generated script location to its original source, deduplicating generated and original locations that normalize to one line, reporting an unmapped original line, logging on execution, and surviving a reload.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/lp-sm/page.html"
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "src/calc.ts:4 'total', total",
+              "bundle.js:2:54 'out', out"
+            ]
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => window.calcRun(4)"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "src/calc.ts:4 'first', total",
+              "bundle.js:1:49 'second', total"
+            ]
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "src/calc.ts:4 'kept', total",
+              "src/calc.ts:1 'comment'"
+            ]
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "reload"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => window.calcRun(6)"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": []
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: logpoints: inline, same-url, indexed, and shared maps",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). set_logpoints with inline data: source maps, a transpiled file served at its original source URL (source map preferred), an XSSI-prefixed index map with sections and sourceRoot, one original source mapped across two bundles, and a script whose source map returns 404. The shared source's bundles are compared in any order: Chrome lists them as their source maps finished loading, which varies from run to run (16 of 20 runs chunk2 first, 4 chunk1 first).",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/lp-sm/page.html"
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "src/inline.ts:5 'res', res",
+              "same-url.js:6 'y', y",
+              "sec-a.ts:4 'a', r",
+              "sec-b.ts:5 'b', r",
+              "shared.ts:3 't', t",
+              "broken-map.js:1:46 'z', z"
+            ]
+          },
+          "bound_in_any_order": true
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [window.inlineMapped(5), window.viteFn(3), window.secA(10), window.secB(20), window.c1(7), window.c2(8), window.brokenMapFn(9)]"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "same-url.js:1 'unmapped-same-url'"
+            ]
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": []
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: logpoints: minified variable names",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). set_logpoints substituting original variable names in minified scripts: params and locals via V3 names, object shorthand expansion, non-shorthand keys and member properties untouched, template literals, arrow-param shadowing, closures with inner shadowing, destructuring and try/catch bindings, and findEntryRanges fallback without a names array.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/lp-min/page.html"
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": [
+              "src/cart.ts:3 'amt', finalAmount, cartTotal, discount, JSON.stringify({finalAmount, cartTotal: cartTotal + 1}), `t=${finalAmount}`, [1].map(finalAmount => finalAmount + discount)[0]",
+              "src/closure.ts:6 'closure', outerBase, factor, step, result",
+              "src/syntax.ts:10 'caught', total, price, item.price, err.message",
+              "src/nonames.ts:3 'tax', tax, subtotal"
+            ]
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [window.minCheckout(100, 15), window.minClosure(100)(7), window.minSyntax({price: 10, label: 'hat'}), window.minNoNames(25)]"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "set_logpoints",
+          "args": {
+            "pageId": 1,
+            "logpoints": []
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: css: get_css_styles",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). get_css_styles before snapshot, on styled element with inline/matched/inherited/wrappers/pseudo/keyframes/property, pagination, plain element, and unknown uid.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/styles.html"
+          }
+        },
+        {
+          "tool": "get_css_styles",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "get_css_styles",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1",
+            "pageSize": 50
+          }
+        },
+        {
+          "tool": "get_css_styles",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1",
+            "pageSize": 3,
+            "pageIdx": 0
+          }
+        },
+        {
+          "tool": "get_css_styles",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1",
+            "pageSize": 3,
+            "pageIdx": 1
+          }
+        },
+        {
+          "tool": "get_css_styles",
+          "args": {
+            "pageId": 1,
+            "uid": "1_3"
+          }
+        },
+        {
+          "tool": "get_css_styles",
+          "args": {
+            "pageId": 1,
+            "uid": "9_9"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: emulate: cpu throttling",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). emulate cpuThrottlingRate: sets 4x and 2.5x slowdown lines, multiplies navigation timeout with networkConditions, persists across navigation, resets on rate 1 or omission, and validates schema bounds (1..20).",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "cpuThrottlingRate": 4
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "cpuThrottlingRate": 2.5
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "networkConditions": "Slow 3G",
+            "userAgent": "Agent/2",
+            "cpuThrottlingRate": 4,
+            "colorScheme": "dark"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "cpuThrottlingRate": 1
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "cpuThrottlingRate": 4
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "cpuThrottlingRate": 0.5
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "cpuThrottlingRate": 21
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: input: click, hover, drag, dialog",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). Batch 5 element-targeted trusted input: click (single, double, includeSnapshot), hover, drag (HTML5 DnD), and click opening a JS dialog.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/input_elements.html"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "click",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1",
+            "includeSnapshot": true
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [ev.join(','), document.activeElement.id, document.getElementById('btn').matches(':hover')]"
+          }
+        },
+        {
+          "tool": "click",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1",
+            "dblClick": true
+          }
+        },
+        {
+          "tool": "hover",
+          "args": {
+            "pageId": 1,
+            "uid": "1_4"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [document.getElementById('btn').matches(':hover'), document.getElementById('dst').matches(':hover')]"
+          }
+        },
+        {
+          "tool": "drag",
+          "args": {
+            "pageId": 1,
+            "from_uid": "1_3",
+            "to_uid": "1_4"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => dnd.join(',')"
+          }
+        },
+        {
+          "tool": "click",
+          "args": {
+            "pageId": 1,
+            "uid": "1_2"
+          }
+        },
+        {
+          "tool": "handle_dialog",
+          "args": {
+            "pageId": 1,
+            "action": "accept"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: input: fill, fill_form, press_key snapshot, upload chooser",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). Batch 5 form filling (text, textarea, combobox by label, fill_form with checkbox/radio, refusals), press_key includeSnapshot, and upload_file file-chooser fallback.",
+      "files": true,
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/input_elements.html"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "fill",
+          "args": {
+            "pageId": 1,
+            "uid": "1_6",
+            "value": "Ada"
+          }
+        },
+        {
+          "tool": "fill",
+          "args": {
+            "pageId": 1,
+            "uid": "1_8",
+            "value": "Pioneer"
+          }
+        },
+        {
+          "tool": "fill",
+          "args": {
+            "pageId": 1,
+            "uid": "1_10",
+            "value": "Green"
+          }
+        },
+        {
+          "tool": "fill_form",
+          "args": {
+            "pageId": 1,
+            "elements": [
+              {
+                "uid": "1_6",
+                "value": "Grace"
+              },
+              {
+                "uid": "1_13",
+                "value": "true"
+              },
+              {
+                "uid": "1_14",
+                "value": "true"
+              }
+            ],
+            "includeSnapshot": true
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [document.getElementById('name').value, document.getElementById('bio').value, document.getElementById('col').value, document.getElementById('cb').checked, document.getElementById('rad').checked]"
+          }
+        },
+        {
+          "tool": "fill",
+          "args": {
+            "pageId": 1,
+            "uid": "1_10",
+            "value": "Purple"
+          }
+        },
+        {
+          "tool": "fill",
+          "args": {
+            "pageId": 1,
+            "uid": "1_13",
+            "value": "yes"
+          }
+        },
+        {
+          "tool": "press_key",
+          "args": {
+            "pageId": 1,
+            "key": "Tab",
+            "includeSnapshot": true
+          }
+        },
+        {
+          "tool": "upload_file",
+          "args": {
+            "pageId": 1,
+            "uid": "1_18",
+            "filePaths": [
+              "{files}/upload.txt"
+            ]
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => fileEv.join(',')"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: emulate: geolocation",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). emulate geolocation: sets latitude/longitude override, prints McpResponse line in Chrome order, persists on page tools, clears on empty string or omission, and validates format and [-90..90] / [-180..180] bounds.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "geolocation": "37.7749,-122.4194"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "networkConditions": "Slow 3G",
+            "geolocation": "52.5,13.4",
+            "viewport": "400x300",
+            "userAgent": "Agent/3"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "geolocation": ""
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "geolocation": "-90,180"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "geolocation": "not-a-coord"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "geolocation": "95,10"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "geolocation": "10,-200"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: console: source-mapped stack traces",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). Console stack traces resolved through Source Map V3 with ignoreList frames omitted in get_console_message and list_console_messages.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/console-sourcemap.html"
+          }
+        },
+        {
+          "sleep_ms": 500
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1,
+            "includeStackTraces": true
+          }
+        },
+        {
+          "tool": "get_console_message",
+          "args": {
+            "pageId": 1,
+            "msgid": 1
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: refusals: disabled experimental tools",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). Tools gated behind optional categories/flags (click_at, remove_network_mock, list_3p_developer_tools) report disabled with default flags.",
+      "calls": [
+        {
+          "tool": "click_at",
+          "args": {
+            "pageId": 1,
+            "x": 10,
+            "y": 20
+          }
+        },
+        {
+          "tool": "remove_network_mock",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "list_3p_developer_tools",
+          "args": {
+            "pageId": 1
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: network mocks: a body file, an upstream, inspection and removal",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). mock_network and remove_network_mock with --categoryNetworkMocks on both servers (audit M1: they were equal only on their 'disabled' refusals): one route answered from a local body file, one from an upstream URL, the inspection with hit counts, removing one route, then all.",
+      "category_network_mocks": true,
+      "files": true,
+      "copy_fixtures": [
+        "mock-body.json"
+      ],
+      "calls": [
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1,
+            "route": "{fixture}/data.json",
+            "body": "{files}/mock-body.json"
+          }
+        },
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1,
+            "route": "{fixture}/missing.json",
+            "upstream": "{fixture}/data.json"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => [(await (await fetch('data.json')).json()).from, (await (await fetch('missing.json')).json()).from]"
+          }
+        },
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "remove_network_mock",
+          "args": {
+            "pageId": 1,
+            "route": "{fixture}/data.json"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => (await (await fetch('data.json')).json()).from"
+          }
+        },
+        {
+          "tool": "remove_network_mock",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: third-party tools: discovery, list, execute",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). list_3p_developer_tools and execute_3p_developer_tool with --categoryExperimentalThirdParty on both servers (audit M1 and the untested execute_3p_developer_tool): a page's devtoolstooldiscovery tools listed and run - a result, a throw, undefined, an unknown tool, unparsable params; then params that are JSON but no object (an array, null), an empty string (no params: the tool's own schema check), and a context-excerpt syntax error (lane mcp4, queue 37: V8's JSON.parse messages).",
+      "category_experimental_third_party": true,
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/tools-3p.html"
+          }
+        },
+        {
+          "tool": "list_3p_developer_tools",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "sum",
+            "params": "{\"a\":1,\"b\":2}"
+          }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "fails"
+          }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "nothing"
+          }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "nope"
+          }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "sum",
+            "params": "{"
+          }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "sum",
+            "params": "[1]"
+          }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "sum",
+            "params": "null"
+          }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "sum",
+            "params": ""
+          }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "sum",
+            "params": "{\"a\":1,\"b\":2,\"c\":[1,2,3,x]}"
+          }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "sum",
+            "params": "{\"a\":\"1\",\"b\":2}"
+          }
+        },
+        {
+          "tool": "execute_3p_developer_tool",
+          "args": {
+            "pageId": 1,
+            "toolName": "sum",
+            "params": "{\"a\":1}"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: slim: navigate and evaluate",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). The slim tools with --slim on both servers (the untested navigate and evaluate): a navigation, a value, a throw, a refused URL.",
+      "slim": true,
+      "calls": [
+        {
+          "tool": "navigate",
+          "args": {
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "evaluate",
+          "args": {
+            "script": "document.title"
+          }
+        },
+        {
+          "tool": "evaluate",
+          "args": {
+            "script": "(() => { throw new Error('slim boom'); })()"
+          }
+        },
+        {
+          "tool": "navigate",
+          "args": {
+            "url": "devtools://devtools/bundled/inspector.html"
+          }
+        },
+        {
+          "tool": "evaluate",
+          "args": {
+            "script": "location.href"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: flags: --no-javascript-evaluation and --no-file-navigations",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). Audit M2: the schemas and refusals of javascriptEvaluation=false and fileNavigations=false (src/config/mcp-options.ts, src/utils/url.ts validateUrl).",
+      "flags": [
+        "--no-javascript-evaluation",
+        "--no-file-navigations"
+      ],
+      "calls": [
+        {
+          "list_tools": [
+            "evaluate_script",
+            "set_logpoints",
+            "navigate_page",
+            "new_page"
+          ]
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => 1"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "javascript:1"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "data:text/html,hi"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "file:///tmp/"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "view-source:file:///tmp/"
+          }
+        },
+        {
+          "tool": "new_page",
+          "args": {
+            "url": "vbscript:x"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html",
+            "initScript": "1"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: flags: --no-page-id-routing",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). Audit M2: page tools without pageId, acting on the selected page (src/tools/ToolDefinition.ts definePageTool, src/ToolHandler.ts routedPageId).",
+      "flags": [
+        "--no-page-id-routing"
+      ],
+      "calls": [
+        {
+          "list_tools": [
+            "click",
+            "take_snapshot",
+            "close_page",
+            "select_page",
+            "evaluate_script",
+            "list_console_messages"
+          ]
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "url": "{fixture}/console.html"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {}
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "function": "() => document.title"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: flags: --maxNavigationSaved=2 and --redactNetworkHeaders",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). Audit M2: the preserved-navigation count in the schemas and the collectors, and redacted header values (NetworkFormatter#redactNetworkHeaders, devtools-frontend sanitizeHeaders).",
+      "flags": [
+        "--maxNavigationSaved=2",
+        "--redactNetworkHeaders"
+      ],
+      "calls": [
+        {
+          "list_tools": [
+            "list_console_messages",
+            "list_network_requests"
+          ]
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html"
+          }
+        },
+        {
+          "tool": "get_network_request",
+          "args": {
+            "pageId": 1,
+            "reqid": 1
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/console.html"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/console.html"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1,
+            "includePreservedMessages": true
+          }
+        },
+        {
+          "tool": "list_network_requests",
+          "args": {
+            "pageId": 1,
+            "includePreservedRequests": true
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: flags: --no-source-maps",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). Audit M2: with DevTools' source maps off, a console stack trace keeps the generated locations (McpPage.syncSourceMaps).",
+      "flags": [
+        "--no-source-maps"
+      ],
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/console-sourcemap.html"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "get_console_message",
+          "args": {
+            "pageId": 1,
+            "msgid": 1
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: flags: --categoryEmulation=false and --no-category-memory",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). Lane mcpflags1: a default-on category turned off (src/config/category-options.ts; src/ToolHandler.ts getDisabledReason): its tools leave tools/list and a call to one is InvalidParams \"Tool <name> disabled\"; the yargs =false and --no- forms on both servers.",
+      "flags": [
+        "--categoryEmulation=false",
+        "--no-category-memory"
+      ],
+      "calls": [
+        {
+          "list_tools": [
+            "emulate",
+            "resize_page",
+            "take_heapsnapshot",
+            "click",
+            "list_pages",
+            "take_snapshot"
+          ]
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "colorScheme": "dark"
+          }
+        },
+        {
+          "tool": "resize_page",
+          "args": {
+            "pageId": 1,
+            "width": 300,
+            "height": 200
+          }
+        },
+        {
+          "tool": "take_heapsnapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "/tmp/x.heapsnapshot"
+          }
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: flags: --slim --no-category-debugging",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). Lane mcpflags1: the slim tools are filtered by their own categories after the mode check (getDisabledReason): evaluate and screenshot (debugging) go, navigate stays.",
+      "slim": true,
+      "flags": [
+        "--no-category-debugging"
+      ],
+      "calls": [
+        {
+          "list_tools": [
+            "navigate",
+            "evaluate",
+            "screenshot"
+          ]
+        },
+        {
+          "tool": "evaluate",
+          "args": {
+            "script": "1"
+          }
+        },
+        {
+          "tool": "navigate",
+          "args": {
+            "url": "{fixture}/title.html"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: input: covered, disabled, pointer-events none, read-only, far below",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). Audit M7: element input where the page does not cooperate - an overlay over the target (inert content is left out of the snapshot, so it has no uid), a disabled button, pointer-events:none, a read-only field, a target 3,000px down - with each click's target, clientX/Y, scroll offset and isTrusted logged (the user's element-input ruling, tmp/plans/mcp1-design.md 11: the element is the target, clientX/Y 0, nothing scrolls). Then what Puppeteer's locator waits for (main's ruling (a), 2026-11-27): a button enabled and the read-only field made writable 300 ms later, an input type=button (filled directly), a listbox with no such option (tried until the timeout), and a button hidden after the snapshot.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/input-noncoop.html"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "click",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1"
+          }
+        },
+        {
+          "tool": "click",
+          "args": {
+            "pageId": 1,
+            "uid": "1_2"
+          }
+        },
+        {
+          "tool": "click",
+          "args": {
+            "pageId": 1,
+            "uid": "1_3"
+          }
+        },
+        {
+          "tool": "fill",
+          "args": {
+            "pageId": 1,
+            "uid": "1_4",
+            "value": "changed"
+          }
+        },
+        {
+          "tool": "click",
+          "args": {
+            "pageId": 1,
+            "uid": "1_5"
+          }
+        },
+        {
+          "tool": "hover",
+          "args": {
+            "pageId": 1,
+            "uid": "1_1"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { window.after = []; document.addEventListener('click', e => after.push(e.target.id || e.target.tagName), true); setTimeout(() => { document.getElementById('late').disabled = false; document.getElementById('readonly').readOnly = false; }, 300); return 'armed'; }"
+          }
+        },
+        {
+          "tool": "click",
+          "args": {
+            "pageId": 1,
+            "uid": "1_6"
+          }
+        },
+        {
+          "tool": "fill",
+          "args": {
+            "pageId": 1,
+            "uid": "1_4",
+            "value": "changed"
+          }
+        },
+        {
+          "tool": "fill",
+          "args": {
+            "pageId": 1,
+            "uid": "1_7",
+            "value": "Pressed"
+          }
+        },
+        {
+          "tool": "fill",
+          "args": {
+            "pageId": 1,
+            "uid": "1_8",
+            "value": "zzz"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { document.getElementById('hideme').style.display = 'none'; return 'hidden'; }"
+          }
+        },
+        {
+          "tool": "click",
+          "args": {
+            "pageId": 1,
+            "uid": "1_10"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [after.join(','), document.getElementById('readonly').value, document.getElementById('btninput').value, document.getElementById('pick').value]"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: webauthn: an authenticator, a passkey, a replacement, u2f, disabling",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). configure_webauthn under --categoryWebauthn (lane mcp4, queue 51): the defaults, the page registering a passkey and signing in, isUserVerified changed in place, u2f's refusal and its unsupported transport, a replacing change, enabled=false twice, list_pages' webauthn label, and the schema's checks. The page is {fixture_localhost}: WebAuthn needs a valid domain.",
+      "flags": [
+        "--categoryWebauthn"
+      ],
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture_localhost}/webauthn.html"
+          }
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": true
+          }
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => await createPasskey()"
+          }
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": true,
+            "isUserVerified": false
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => await signIn()"
+          }
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": true,
+            "isUserVerified": true
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => await signIn()"
+          }
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": true,
+            "protocol": "u2f",
+            "hasResidentKey": true
+          }
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": true,
+            "protocol": "u2f"
+          }
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": true,
+            "transport": "hybrid"
+          }
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": true,
+            "protocol": "u2f",
+            "transport": "usb"
+          }
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": true,
+            "protocol": "ctap2",
+            "hasResidentKey": false
+          }
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": true,
+            "protocol": "ctap2",
+            "transport": "usb",
+            "hasUserVerification": false
+          }
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": false
+          }
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": false
+          }
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1,
+            "enabled": true,
+            "transport": "bluetooth"
+          }
+        },
+        {
+          "tool": "configure_webauthn",
+          "args": {
+            "pageId": 1
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: flags: --categoryWebauthn and the screenshot options",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). tools/list under --categoryWebauthn and take_screenshot's four tool options (lane mcp4, queues 51 and 37): configure_webauthn's definition, and take_screenshot's format default from --screenshotFormat; the capture itself needs a renderer.",
+      "flags": [
+        "--categoryWebauthn",
+        "--screenshotFormat=webp",
+        "--screenshotQuality=50",
+        "--screenshotMaxWidth=800",
+        "--screenshotMaxHeight=600"
+      ],
+      "calls": [
+        {
+          "list_tools": [
+            "configure_webauthn",
+            "take_screenshot"
+          ]
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: parameters: input snapshots, media features, navigation and page options",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). The documented parameters no other case gives (lane mcp4; design section 8, one case per parameter): hover, drag and fill with includeSnapshot; emulate's forcedColors and prefersContrast; evaluate_script's waitForStableDom; navigate_page's ignoreCache, timeout and handleBeforeUnload; new_page's background, isolatedContext and timeout; select_page's bringToFront; list_network_requests' pageIdx; list_console_messages' serviceWorkerId.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/input_elements.html"
+          }
+        },
+        {
+          "tool": "take_snapshot",
+          "args": {
+            "pageId": 1
+          }
+        },
+        {
+          "tool": "hover",
+          "args": {
+            "pageId": 1,
+            "uid": "1_4",
+            "includeSnapshot": true
+          }
+        },
+        {
+          "tool": "drag",
+          "args": {
+            "pageId": 1,
+            "from_uid": "1_3",
+            "to_uid": "1_4",
+            "includeSnapshot": true
+          }
+        },
+        {
+          "tool": "fill",
+          "args": {
+            "pageId": 1,
+            "uid": "1_6",
+            "value": "Ada",
+            "includeSnapshot": true
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "forcedColors": "active",
+            "prefersContrast": "more"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [matchMedia('(forced-colors: active)').matches, matchMedia('(prefers-contrast: more)').matches]"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "forcedColors": "auto",
+            "prefersContrast": "no-preference"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => [matchMedia('(forced-colors: active)').matches, matchMedia('(prefers-contrast: no-preference)').matches]"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => document.title",
+            "waitForStableDom": false
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "type": "reload",
+            "ignoreCache": true
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html",
+            "timeout": 10000
+          }
+        },
+        {
+          "tool": "list_network_requests",
+          "args": {
+            "pageId": 1,
+            "pageSize": 1,
+            "pageIdx": 1
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/title.html",
+            "handleBeforeUnload": "dismiss"
+          }
+        },
+        {
+          "tool": "list_console_messages",
+          "args": {
+            "pageId": 1,
+            "serviceWorkerId": "sw-1"
+          }
+        },
+        {
+          "tool": "new_page",
+          "args": {
+            "url": "{fixture}/second.html",
+            "background": true
+          }
+        },
+        {
+          "tool": "new_page",
+          "args": {
+            "url": "{fixture}/title.html",
+            "isolatedContext": "ctx1",
+            "timeout": 10000
+          }
+        },
+        {
+          "tool": "select_page",
+          "args": {
+            "pageId": 1,
+            "bringToFront": true
+          }
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: network mocks: by resource type",
+      "about": "The same calls with --experimentalStructuredContent on both servers: each answer's structuredContent (McpResponse.format) is compared after its text (lane mcp4 batch E1). mock_network and remove_network_mock's resourceType (lane mcp4; design section 8): a mock for fetch requests only, inspected and removed by type.",
+      "category_network_mocks": true,
+      "files": true,
+      "copy_fixtures": [
+        "mock-body.json"
+      ],
+      "calls": [
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1,
+            "route": "{fixture}/data.json",
+            "body": "{files}/mock-body.json",
+            "resourceType": "fetch"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => [(await (await fetch('data.json')).json()).from, await new Promise(r => { const x = new XMLHttpRequest(); x.open('GET', 'data.json'); x.onload = () => r(JSON.parse(x.responseText).from); x.send(); })]"
+          }
+        },
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1,
+            "resourceType": "xhr"
+          }
+        },
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1,
+            "resourceType": "fetch"
+          }
+        },
+        {
+          "tool": "remove_network_mock",
+          "args": {
+            "pageId": 1,
+            "route": "{fixture}/data.json",
+            "resourceType": "xhr"
+          }
+        },
+        {
+          "tool": "remove_network_mock",
+          "args": {
+            "pageId": 1,
+            "route": "{fixture}/data.json",
+            "resourceType": "fetch"
+          }
+        },
+        {
+          "tool": "mock_network",
+          "args": {
+            "pageId": 1
+          }
+        }
+      ],
+      "structured_content": true
     }
   ],
   "expected": [
@@ -3991,6 +7373,86 @@
     },
     {
       "case": "webauthn: an authenticator, a passkey, a replacement, u2f, disabling",
+      "call": 7,
+      "reason": "signCount after registration: Crane keeps 0, the WebAuthn L3 authenticatorMakeCredential step ('initialize the counter value as zero') and Firefox (mozilla-firefox/firefox 364f744e37ec dom/webauthn/authrs_bridge/src/test_token.rs make_credential: `let counter = 0`); Chrome 157 registers with 1 (device/fido/virtual_ctap2_device.cc OnMakeCredential, RegistrationData counter=1 and authData sign_counter 01ul); Safari leaves it uninitialised and never counts (WebKit 3c1a17b808f8 Source/WebKit/UIProcess/WebAuthentication/Virtual/VirtualHidConnection.cpp parseRequest, VirtualCredential.h `uint64_t signCount;`). The user's ruling [ruling mcp4-7], 8:21 AM ET 2026-12-01: keep 0. Only the signCount value is hidden.",
+      "masked_fields": [
+        "signCount="
+      ]
+    },
+    {
+      "case": "structured: network: list, filter, details",
+      "call": 5,
+      "reason": "Request headers: Chrome sends its UA client hints (sec-ch-ua*, Chromium only) and its own user-agent; Crane's user-agent is Crane/0.1 (ruling 2026-11-21); the order of requestWillBeSent's headers is Blink's hash order. The response headers' order is a CDP finding (Chrome's Headers are a sorted dictionary) for Crane's Network domain.",
+      "drop_line_prefixes": [
+        "- sec-ch-ua",
+        "- user-agent:",
+        "- date:"
+      ],
+      "unordered_sections": [
+        "### Request Headers"
+      ]
+    },
+    {
+      "case": "structured: wait_for: later text, names, timeouts",
+      "call": 6,
+      "reason": "visible: true asks whether the matched text is visible - a computed style and a non-empty bounding box (Puppeteer's checkVisibility) - and Crane has no layout (needs-renderer); Crane answers \"visible is not supported by Crane's MCP server: Crane has no layout to tell whether text is visible.\"",
+      "whole_call": true
+    },
+    {
+      "case": "structured: files: network bodies",
+      "call": 2,
+      "reason": "The request headers differ as in \"network: list, filter, details\" call 5 (Chrome's UA client hints and user-agent; Blink's header order), and the response's date header is the second it was served. The bodies' sections and the saved files are compared: the files listing must be equal.",
+      "drop_line_prefixes": [
+        "- sec-ch-ua",
+        "- user-agent:",
+        "- date:"
+      ],
+      "unordered_sections": [
+        "### Request Headers"
+      ]
+    },
+    {
+      "case": "structured: history: back right after the first navigation",
+      "call": 2,
+      "reason": "Chrome navigates its startup URL (Puppeteer starts it with about:blank: an auto_toplevel entry), so its first navigation pushes and back reaches about:blank; Firefox 159 and Safari 27.2 keep the first tab's initial about:blank, which the first navigation replaces (WebDriver probe, chat.local 2026-11-24, tmp/probes/mcp1-startup/run.sh: history.length stays 1, back() stays), as Crane and HTML do: the browser majority (main's ruling, 2026-11-24).",
+      "whole_call": true
+    },
+    {
+      "case": "structured: input: covered, disabled, pointer-events none, read-only, far below",
+      "call": 5,
+      "reason": "pointer-events: none takes the element out of hit testing: Chrome clicks the centre of its box, the body there gets the click, and the tool reports success. Crane's element input targets the element (the user's ruling 2026-11-23, option 2) and has no point to hit-test, so it refuses, naming why - as WebDriver Element Click answers \"element click intercepted\" when the element is not what its in-view centre point hits. It never dispatches to an ancestor instead (main's ruling (b), 2026-11-27). A real or approximate renderer (roadmap approx-layout, 0.2) is what would make it Chrome's.",
+      "whole_call": true
+    },
+    {
+      "case": "structured: input: covered, disabled, pointer-events none, read-only, far below",
+      "call": 9,
+      "reason": "Where the clicks land and at what coordinates: Chrome clicks the centre of each element's box - the overlay covers the covered button's centre, so the overlay gets the pointer events and the click, and the far button is scrolled into view first (scrollY 992) - while Crane's element input targets the element itself, with clientX/Y 0 and nothing scrolled (the user's ruling 2026-11-23, option 2; main's ruling (c), 2026-11-27). Geometry is approx-layout's (0.2).",
+      "whole_call": true
+    },
+    {
+      "case": "structured: flags: --maxNavigationSaved=2 and --redactNetworkHeaders",
+      "call": 3,
+      "reason": "The redaction is equal (sec-fetch-* and content-length read <redacted> on both servers); the navigation request's headers differ. Accept: Crane sends Fetch's document Accept, text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, as Firefox (mozilla-firefox/firefox 0a8b275f07ab netwerk/protocol/http/nsHttpHandler.cpp DocumentAcceptHeader, images off by default) and Safari (WebKit/WebKit 862e1827a0d4 Source/WebCore/loader/cache/CachedResourceRequest.cpp acceptHeaderValueFromType MainResource; probe, Safari 27.2 on chat.local 2026-11-28) do; Chrome alone adds image/jxl,avif,webp,apng and signed-exchange (main's ruling, 4:03 PM ET 2026-11-28). And as in \"network: list, filter, details\" call 5: Chrome's UA client hints and user-agent (Crane/0.1, ruling 2026-11-21) and Blink's header order. The response's date header is the second it was served.",
+      "drop_line_prefixes": [
+        "- sec-ch-ua",
+        "- user-agent:",
+        "- accept:",
+        "- date:"
+      ],
+      "unordered_sections": [
+        "### Request Headers"
+      ]
+    },
+    {
+      "case": "structured: webauthn: an authenticator, a passkey, a replacement, u2f, disabling",
+      "call": 5,
+      "reason": "signCount after registration: Crane keeps 0, the WebAuthn L3 authenticatorMakeCredential step ('initialize the counter value as zero') and Firefox (mozilla-firefox/firefox 364f744e37ec dom/webauthn/authrs_bridge/src/test_token.rs make_credential: `let counter = 0`); Chrome 157 registers with 1 (device/fido/virtual_ctap2_device.cc OnMakeCredential, RegistrationData counter=1 and authData sign_counter 01ul); Safari leaves it uninitialised and never counts (WebKit 3c1a17b808f8 Source/WebKit/UIProcess/WebAuthentication/Virtual/VirtualHidConnection.cpp parseRequest, VirtualCredential.h `uint64_t signCount;`). The user's ruling [ruling mcp4-7], 8:21 AM ET 2026-12-01: keep 0. Only the signCount value is hidden.",
+      "masked_fields": [
+        "signCount="
+      ]
+    },
+    {
+      "case": "structured: webauthn: an authenticator, a passkey, a replacement, u2f, disabling",
       "call": 7,
       "reason": "signCount after registration: Crane keeps 0, the WebAuthn L3 authenticatorMakeCredential step ('initialize the counter value as zero') and Firefox (mozilla-firefox/firefox 364f744e37ec dom/webauthn/authrs_bridge/src/test_token.rs make_credential: `let counter = 0`); Chrome 157 registers with 1 (device/fido/virtual_ctap2_device.cc OnMakeCredential, RegistrationData counter=1 and authData sign_counter 01ul); Safari leaves it uninitialised and never counts (WebKit 3c1a17b808f8 Source/WebKit/UIProcess/WebAuthentication/Virtual/VirtualHidConnection.cpp parseRequest, VirtualCredential.h `uint64_t signCount;`). The user's ruling [ruling mcp4-7], 8:21 AM ET 2026-12-01: keep 0. Only the signCount value is hidden.",
       "masked_fields": [

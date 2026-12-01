@@ -92,6 +92,9 @@ pub const Options = struct {
     screenshot_quality: ?u32 = null,
     screenshot_max_width: ?u32 = null,
     screenshot_max_height: ?u32 = null,
+    /// `--experimentalStructuredContent`: a tool result carries
+    /// McpResponse.format's structuredContent (src/ToolHandler.ts).
+    experimental_structured_content: bool = false,
 };
 
 /// MAX_NAVIGATION_SAVED_LIMIT (src/config/mcp-options.ts).

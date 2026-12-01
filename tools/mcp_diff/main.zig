@@ -91,6 +91,9 @@ pub const Case = struct {
     experimental_vision: bool = false,
     /// Pass --slim to both servers.
     slim: bool = false,
+    /// Pass --experimentalStructuredContent to both servers: each answer's
+    /// structuredContent is compared after its text (client.answerOf).
+    structured_content: bool = false,
     /// Fixture files (under --fixtures) copied into each server's `{files}` dir.
     copy_fixtures: []const []const u8 = &.{},
     /// More flags given to both servers, as chrome-devtools-mcp spells them
@@ -961,6 +964,10 @@ pub fn main(init: std.process.Init) !void {
         if (case.slim) {
             try chrome_argv.append(arena, "--slim");
             try crane_argv.append(arena, "--slim");
+        }
+        if (case.structured_content) {
+            try chrome_argv.append(arena, "--experimentalStructuredContent");
+            try crane_argv.append(arena, "--experimentalStructuredContent");
         }
         for (case.flags) |flag| {
             try chrome_argv.append(arena, flag);

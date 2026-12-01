@@ -139,6 +139,8 @@ pub const Options = struct {
     screenshot_quality: ?u32 = null,
     screenshot_max_width: ?u32 = null,
     screenshot_max_height: ?u32 = null,
+    /// chrome-devtools-mcp's `--experimentalStructuredContent`.
+    experimental_structured_content: bool = false,
 
     // The CLI's own (Mode.crane).
     /// `--version`, `-v`.
@@ -225,6 +227,7 @@ const McpOptions = if (devtools.enabled) devtools.mcp.server.Options else struct
     screenshot_quality: ?u32 = null,
     screenshot_max_width: ?u32 = null,
     screenshot_max_height: ?u32 = null,
+    experimental_structured_content: bool = false,
 };
 
 pub const OptionsError = error{
