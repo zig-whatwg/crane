@@ -219,6 +219,14 @@ pub fn nextStyleSerial(element: *runtime.Instance) u64 {
     return registry.style_serial;
 }
 
+/// Tests only: the last serial a style of `realm` took, set as if `serial`
+/// styles had been resolved there (tests/html/smalls3_style_serial_epoch_test.zig).
+pub fn setStyleSerialForTest(realm: runtime.Context, serial: u64) void {
+    if (!@import("builtin").is_test) @compileError("setStyleSerialForTest is for tests");
+    const registry = registry_mod.of(realm) orelse return;
+    registry.style_serial = serial;
+}
+
 /// The style-key component of (element, pseudo): 0 when no effect applies
 /// to it, else the values revision (which moves on every change that can
 /// move an effect value).

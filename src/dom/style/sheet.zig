@@ -722,6 +722,10 @@ pub const ElementKeys = struct {
     is_focused: bool = false,
     is_root: bool = false,
     is_link: bool = false,
+    /// The element matches :autofill (HTML 4.16.3: an input the user agent
+    /// autofilled), read through the same predicate selector matching uses
+    /// (dom.html_pseudo_classes `.autofill`).
+    is_autofilled: bool = false,
 };
 
 const Compiler = struct {
@@ -1059,6 +1063,11 @@ test "dedicated pseudo-class buckets keep :autofill, :focus/:focus-visible, :roo
     try testing.expectEqual(@as(usize, 2), out.items.len);
     out.clearRetainingCapacity();
     try contents.collectCandidates(.{ .id = "", .class_name = "", .local_name_lower = "a", .attribute_names = &.{"href"}, .is_link = true }, false, false, &out, testing.allocator);
+    try testing.expectEqual(@as(usize, 3), out.items.len);
+    // An autofilled input gets the 2 autofill bucket rules (lane smalls3
+    // item 1c: the bucket was filled and never read).
+    out.clearRetainingCapacity();
+    try contents.collectCandidates(.{ .id = "", .class_name = "field", .local_name_lower = "input", .attribute_names = &.{}, .is_autofilled = true }, false, false, &out, testing.allocator);
     try testing.expectEqual(@as(usize, 3), out.items.len);
 }
 

@@ -3545,6 +3545,15 @@ pub fn styleAttributeChanged(element: *runtime.Instance, local_name: []const u8,
     engine.noteAnimationDeclaration(document);
 }
 
+/// Tests only: the serial of `element`'s cached style, or null when it has
+/// none (tests/html/smalls3_style_serial_epoch_test.zig).
+pub fn cachedStyleSerialForTest(element: *runtime.Instance) ?u32 {
+    if (!builtin.is_test) @compileError("cachedStyleSerialForTest is for tests");
+    const state = element_style.of(element) orelse return null;
+    const cached = state.cached orelse return null;
+    return cached.serial;
+}
+
 /// Notify the style engine that `element`'s dynamic pseudo-class state
 /// changed without a DOM tree mutation (see StyleEngine.notifyDynamicStateChanged).
 pub fn dynamicStateChanged(element: *runtime.Instance) void {
