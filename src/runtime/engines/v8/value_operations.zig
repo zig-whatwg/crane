@@ -24,8 +24,10 @@ pub fn ownHandle(isolate: *ffi.Isolate, context: *ffi.Context, value: runtime.JS
         // Copied into a second, independently owned Global.
         .handle => ffi.v8_Global_Clone(handleOf(value).?) orelse EngineError.OperationFailed,
         // The wrapper cache owns the wrapper; the caller gets its own handle.
+        // A wrap its cache could not record is OutOfMemory, never a handle
+        // to undefined (lane traceerr1, ruling traceerr1-4).
         .instance => |instance| blk: {
-            const wrapper = conversions.instanceToV8(isolate, instance);
+            const wrapper = conversions.instanceToV8Checked(isolate, instance) catch return EngineError.OutOfMemory;
             break :blk ffi.v8_Global_Clone(wrapper) orelse EngineError.OperationFailed;
         },
         // A string is WTF-8 (conversions.fromV8Value writes a lone
@@ -200,7 +202,9 @@ pub fn createFrozenArrayOfPlatformObjects(realm: runtime.Context, instances: []c
     errdefer ffi.v8_Array_Dispose(array);
     for (instances, 0..) |instance, i| {
         // Borrowed: the wrapper cache owns the wrapper; Set keeps its own.
-        const wrapper = conversions.instanceToV8(isolate, instance);
+        // A wrap its cache could not record fails the conversion, never an
+        // undefined element (lane traceerr1, ruling traceerr1-4).
+        const wrapper = conversions.instanceToV8Checked(isolate, instance) catch return EngineError.OutOfMemory;
         if (!ffi.v8_Array_Set(array, context, @intCast(i), wrapper)) return EngineError.OperationFailed;
     }
     // 2. Perform ! SetIntegrityLevel(array, "frozen").

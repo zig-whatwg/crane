@@ -246,7 +246,8 @@ pub fn keyPathValue(owner: *runtime.Instance, path: ?storage.indexeddb.KeyPath) 
     defer owner.ctx.allocator.free(values);
     for (actual.array, 0..) |part, index| values[index] = runtime.JSValue.fromStringRef(part);
     const result = try engine.createSequenceOfValues(owner.ctx, values);
-    engine.traceValue(owner, result.value, slot);
+    errdefer result.release();
+    try engine.traceValueChecked(owner, result.value, slot);
     return result.take();
 }
 

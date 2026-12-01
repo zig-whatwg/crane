@@ -1,0 +1,16 @@
+# Spec Compliance: A failed conversion in an interceptor is an exception, not an absent property
+
+**Date**: 2026-11-30
+**Lesson**: A V8 property interceptor that answers "not intercepted" (`kNo`) when it cannot convert its value - a platform object whose wrapper could not be recorded - does not fail the lookup: V8 goes on to the ordinary lookup, and a supported index or name reads as `undefined`. A failed conversion must throw and answer `kYes`.
+
+**Why**: WebIDL's legacy platform object algorithms (3.9.1 [[GetOwnProperty]], 3.9.2 [[Get]]) say a supported index's value is the indexed property getter's result converted to a JavaScript value; a conversion that throws is the operation's abrupt completion. `kNo` means "this interceptor has nothing to say about the property", not "error": V8 then reads the holder's own properties and its prototype chain, where an index or a named-element name is not found. The answer looks like a missing property - `rules.length` is 2 and `rules[0]` is `undefined` - so the failure is invisible to script and to tests that check only for exceptions. Blink converts under the getter's ExceptionState and returns its exception (bindings/scripts/bind_gen/interface.py, make_indexed_property_getter_callback).
+
+**What Happened**: Lane traceerr1 (queue 90's wrong-value class) found three bindings that dropped a failed conversion: the indexed getter interceptor (`convertSpecialResult(...) catch return .kNo`, src/runtime/engines/v8/interface.zig), a collection entry's platform object (`collectionValueToV8`, which returned null as if absent) and the Window's named properties (window_properties.zig getNamed / describeNamed). tests/v8/traceerr1_wrong_value_test.zig made the realm cache's inserts fail and read a CSSRuleList index whose rule object was not wrapped yet: at the base, "rules[0], whose rule could not be wrapped, read as absent with rules.length 2". engine.sameValue had a cousin of the bug: it wrapped both platform objects to compare their handles, and a failed wrap answered false for an object compared with itself.
+
+**Fix**:
+1. In an interceptor, a value the binding could not make - OutOfMemory, a wrapper its cache could not record - throws (`throwSpecialOperationError` / `conv.throwWebIDLError`) and returns `.kYes`: the property was intercepted, and its [[Get]] threw.
+2. Only that: every other failure keeps the answer it had, through one predicate (`conv.isValueNotMade`, pinned in tests/v8/traceerr1_unchecked_wrap_test.zig). The first version made every getter error throw, and tests/html/rc8_registries_test.zig failed: a form's weak named-element link answers NotFoundError for a name a garbage tree no longer reaches, and that name must read as absent (ruling traceerr1-4's scope, main's review).
+3. A helper that returns `?*v8.Value` for "no value" must not use null for "could not make": return an error and let its callers throw it.
+4. Compare two platform objects by instance (`a.instance == b.instance`), never by making wrappers to compare.
+
+**Takeaway**: **In a V8 interceptor `kNo` means "not mine", never "could not make": a value the binding could not make throws and answers `kYes` - and only that; a getter's own failure keeps the answer the page has always seen.**

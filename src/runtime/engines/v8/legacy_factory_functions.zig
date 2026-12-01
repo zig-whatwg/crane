@@ -151,7 +151,17 @@ fn Callback(comptime factory: Factory) type {
             // (third_party/blink/renderer/bindings/scripts/bind_gen/interface.py
             // make_constructor_function_def, chromium main read 2026-11-29;
             // docs/lessons/architecture-a-borrowed-wrapper-is-droppable-read-it-before-the-next-allocation.md).
-            const borrowed = conv.instanceToV8(isolate, element);
+            // A wrap that failed - its agent's node wrappers ended - is the
+            // construction's error, thrown, never a construct call that
+            // answers nothing (lane traceerr1, ruling traceerr1-4); the
+            // element is still ours alone. No test makes it fail: a node's
+            // wrap uses no wrapper cache, and it fails only after
+            // engine.releaseNodeWrappers, when the agent runs no more script.
+            const borrowed = conv.instanceToV8Checked(isolate, element) catch |err| {
+                element.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(element));
+                conv.throwWebIDLErrorFromContext(isolate, context, @errorName(err));
+                return;
+            };
             if (v8.v8_Value_IsUndefined(borrowed)) {
                 // The element could not be wrapped: the undefined is the
                 // conversion's own, and the element is still ours alone.

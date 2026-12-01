@@ -79,9 +79,11 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     const trace = try materializeParsedFiles(instance, internal);
     defer if (trace) |value| value.release();
 
+    // The edge before the ownership transfer (lane traceerr1): a failure is
+    // the errdefer's alone, and the caller still owns the entry list.
+    try setFileTrace(instance, internal, trace);
     const state = instance.getState(State);
     state.own._internal = internal;
-    setFileTrace(instance, internal, trace);
 }
 
 /// FormData's own teardown.
@@ -210,7 +212,7 @@ pub fn call_append__1(instance: *runtime.Instance, name: runtime.USVString, blob
     try internal.form_data.appendBlobInstance(name, storedFile(file), null);
     const entry = &internal.form_data.entries.items[internal.form_data.entries.items.len - 1];
     @import("infra").string.replaceLoneSurrogatesWtf8(@constCast(entry.name));
-    setFileTrace(instance, internal, trace);
+    try setFileTrace(instance, internal, trace);
 }
 
 /// A File an entry keeps: with its slab generation and realm, and the check
@@ -273,13 +275,18 @@ fn prepareFileTrace(instance: *runtime.Instance, internal: *InternalState, exclu
     return try engine.createSequenceOfPlatformObjects(instance.ctx, files.items);
 }
 
-fn setFileTrace(instance: *runtime.Instance, internal: *InternalState, trace: ?engine.Owned) void {
+/// Fails when the array could not be kept (engine.traceValueChecked; lane
+/// traceerr1). Every caller but construction is a method script calls on
+/// this object, so the edge hangs from a wrapper that exists - a private
+/// property, whose failure ends the process; what can fail there is a realm
+/// whose engine went.
+fn setFileTrace(instance: *runtime.Instance, internal: *InternalState, trace: ?engine.Owned) engine.Error!void {
     const array = trace orelse {
         if (internal.files_traced) engine.forgetTracedChild(instance, .{ .name = "entryFiles" });
         internal.files_traced = false;
         return;
     };
-    engine.traceValue(instance, array.value, .{ .name = "entryFiles" });
+    try engine.traceValueChecked(instance, array.value, .{ .name = "entryFiles" });
     internal.files_traced = true;
 }
 
@@ -292,7 +299,7 @@ pub fn call_delete(instance: *runtime.Instance, name: runtime.USVString) anyerro
     const trace = try prepareFileTrace(instance, internal, name, null);
     defer if (trace) |value| value.release();
     internal.form_data.delete(name);
-    setFileTrace(instance, internal, trace);
+    try setFileTrace(instance, internal, trace);
 }
 
 /// Operation: get
@@ -351,7 +358,7 @@ pub fn call_set(instance: *runtime.Instance, name: runtime.USVString, value: run
     const trace = try prepareFileTrace(instance, internal, name, null);
     defer if (trace) |kept| kept.release();
     try internal.form_data.setString(name, value);
-    setFileTrace(instance, internal, trace);
+    try setFileTrace(instance, internal, trace);
 }
 
 pub fn call_set__1(instance: *runtime.Instance, name: runtime.USVString, blob: *runtime.Instance, filename: webidl.Opt(runtime.USVString)) anyerror!void {
@@ -362,7 +369,7 @@ pub fn call_set__1(instance: *runtime.Instance, name: runtime.USVString, blob: *
     const trace = try prepareFileTrace(instance, internal, name, file);
     defer if (trace) |value| value.release();
     try internal.form_data.setBlobInstance(name, storedFile(file), null);
-    setFileTrace(instance, internal, trace);
+    try setFileTrace(instance, internal, trace);
 }
 
 /// Get entries for iterable protocol (used by V8Interface)

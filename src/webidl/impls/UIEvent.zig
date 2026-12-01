@@ -92,6 +92,7 @@ fn setView(instance: *runtime.Instance, view: ?*runtime.Instance) void {
         break :blk made;
     };
     internal.view_window = runtime.window_holders.Link.of(window);
+    // traced-edges: leak-shape: view_window is a generation Link get_view falls back to when no edge is read, so a lost edge never reads a freed Window
     engine.traceValue(instance, .{ .instance = window }, view_slot);
 }
 

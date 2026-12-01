@@ -222,7 +222,7 @@ pub const RealmEnvironment = struct {
     fn keep(self: *RealmEnvironment, instance: *runtime.Instance) !void {
         const wrapper = try engine.retainValue(self.realm, runtime.JSValue.fromInstance(instance));
         wrapper.release();
-        engine.keepPlatformObjectAlive(instance);
+        try engine.keepPlatformObjectAliveChecked(instance);
     }
 
     // ------------------------------------------------------------------
@@ -699,8 +699,16 @@ pub const RealmEnvironment = struct {
 /// does, once the environment no longer keeps either.
 fn setSlot(registration: *runtime.Instance, data: *objects.RegistrationObject, which: registry_mod.Slot, worker: ?*runtime.Instance) void {
     const slot_name: engine.TracedSlot = .{ .name = @tagName(which) };
+    // A worker the registration could not keep is not its worker (lane
+    // traceerr1): the attribute reads null, never a worker a collection
+    // freed.
+    if (worker) |w| {
+        engine.traceChildChecked(registration, w, slot_name) catch {
+            data.slot(which).* = null;
+            return;
+        };
+    } else engine.forgetTracedChild(registration, slot_name);
     data.slot(which).* = worker;
-    if (worker) |w| engine.traceChild(registration, w, slot_name) else engine.forgetTracedChild(registration, slot_name);
 }
 
 fn held(instance: *runtime.Instance) RealmEnvironment.Held {

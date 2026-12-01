@@ -259,7 +259,7 @@ pub fn call_constructor(instance: *runtime.Instance, name: runtime.DOMString) !v
     // binding wraps the new instance as `this` once this returns, and the
     // wrapper takes the keep over (WrapperCache.set): the path every
     // constructor with pending activity takes (Worker, WebSocket).
-    engine.keepPlatformObjectAlive(instance);
+    try engine.keepPlatformObjectAliveChecked(instance);
     internal.kept = true;
 }
 

@@ -75,6 +75,7 @@ fn setView(instance: *runtime.Instance, internal: *InternalState, view: ?*runtim
     const window = view orelse return;
     if (window.ctx == instance.ctx) return;
     internal.view_window = runtime.window_holders.Link.of(window);
+    // traced-edges: leak-shape: view_window is a generation Link the getter falls back to when no edge is read (UIEvent's get_view rule), so a lost edge never reads a freed Window
     engine.traceValue(instance, .{ .instance = window }, view_slot);
 }
 

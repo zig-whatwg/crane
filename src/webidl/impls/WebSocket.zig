@@ -1122,7 +1122,7 @@ pub fn call_constructor(instance: *runtime.Instance, url: runtime.USVString, pro
     // and the socket was collected with its connection still pending - the
     // first ~20 of websockets/Create-blocked-port.any.js's sockets in a
     // worker.) Released by the close task, and by deinit.
-    engine.keepPlatformObjectAlive(instance);
+    try engine.keepPlatformObjectAliveChecked(instance);
     internal.kept_alive = true;
     // Its document's end makes it disappear (`makeDisappearIn`): its realm
     // keeps it on its list of sockets.

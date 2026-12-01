@@ -201,10 +201,12 @@ pub const Store = struct {
         const lowered = try std.ascii.allocLowerString(self.allocator, file_type.asSlice());
         errdefer self.allocator.free(lowered);
         const id = self.next_id;
+        // Kept, then listed (lane traceerr1): a failed edge adds no item.
+        var buffer: [32]u8 = undefined;
+        engine.traceChildChecked(self.owner, file, itemSlot(&buffer, id)) catch return error.OutOfMemory;
+        errdefer engine.forgetTracedChild(self.owner, itemSlot(&buffer, id));
         try self.items.append(self.allocator, .{ .id = id, .kind = .file, .type_string = lowered, .data = .{ .file = KeptInstance.of(file) } });
         self.next_id += 1;
-        var buffer: [32]u8 = undefined;
-        engine.traceChild(self.owner, file, itemSlot(&buffer, id));
         self.changed();
         return id;
     }

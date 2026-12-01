@@ -55,8 +55,8 @@ fn establishContents(instance: *runtime.Instance) !void {
     // has no wrapper yet (nothing here makes one: a wrapper made now would be
     // replaced when a constructor binds the template to NewTarget's object),
     // so the edge waits for it in the realm's wrapper cache.
-    engine.traceChild(instance, content, .{ .name = "content" });
-    engine.traceChild(content, owner, .{ .name = "template owner document" });
+    try engine.traceChildChecked(instance, content, .{ .name = "content" });
+    try engine.traceChildChecked(content, owner, .{ .name = "template owner document" });
 }
 
 fn adoptingSteps(instance: *runtime.Instance) !void {
@@ -67,7 +67,7 @@ fn adoptingSteps(instance: *runtime.Instance) !void {
     const content_base = dom.instance_bridge.getNodeBase(content) orelse return error.InvalidStateError;
     const owner_base = dom.instance_bridge.getNodeBase(owner) orelse return error.InvalidStateError;
     try dom.mutation.adopt(content_base, @as(*interfaces.Document, @ptrCast(@alignCast(owner_base))));
-    engine.traceChild(content, owner, .{ .name = "template owner document" });
+    try engine.traceChildChecked(content, owner, .{ .name = "template owner document" });
 }
 
 fn cloningSteps(node: *runtime.Instance, copy: *runtime.Instance, subtree: bool) !void {

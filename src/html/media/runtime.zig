@@ -273,11 +273,15 @@ pub const Activity = struct {
         const instance = self.instance orelse return;
         const active = self.fetching or self.playing or self.head != null or self.microtasks.items.len != 0 or self.running_stable != 0;
         if (active == self.kept_alive) return;
-        self.kept_alive = active;
         if (active) {
-            engine.keepPlatformObjectAlive(instance);
+            // A keep the engine could not record is not taken (lane
+            // traceerr1): `kept_alive` stays false, and the next sync tries
+            // again.
+            engine.keepPlatformObjectAliveChecked(instance) catch return;
+            self.kept_alive = true;
             self.activity_ref.take(instance, dom.instance_bridge.getNodeBase(instance));
         } else {
+            self.kept_alive = false;
             engine.releasePlatformObject(instance);
             self.activity_ref.release(instance);
         }

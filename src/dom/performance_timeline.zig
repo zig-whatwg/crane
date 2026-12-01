@@ -253,10 +253,13 @@ fn entrySlot(buffer: []u8, entry: *Instance) engine.TracedSlot {
 }
 
 /// `owner` keeps `entry` alive, for as long as `owner`'s wrapper lives or
-/// until `releaseEntry`: an edge, never a root.
-pub fn holdEntry(owner: *Instance, entry: *Instance) void {
+/// until `releaseEntry`: an edge, never a root. Fails when the edge could
+/// not be drawn (engine.traceChildChecked; lane traceerr1): the caller does
+/// not list the entry - a buffer that named it would read it after a
+/// collection freed it.
+pub fn holdEntry(owner: *Instance, entry: *Instance) engine.Error!void {
     var buffer: [48]u8 = undefined;
-    engine.traceChild(owner, entry, entrySlot(&buffer, entry));
+    try engine.traceChildChecked(owner, entry, entrySlot(&buffer, entry));
 }
 
 /// `owner` no longer keeps `entry`. Not from teardown, where the edge goes
@@ -429,8 +432,11 @@ pub fn queueEntryBuffered(timeline: *Timeline, entry: *Instance) !bool {
     for (timeline.observers.items) |observer| {
         const options = observer.optionsFor(entry_type) orelse continue;
         if (!shouldAddEntry(entry, entry_type, options)) continue;
-        try observer.buffer.append(observer.allocator, entry);
-        holdEntry(observer.instance, entry);
+        try holdEntry(observer.instance, entry);
+        observer.buffer.append(observer.allocator, entry) catch |err| {
+            releaseEntry(observer.instance, entry);
+            return err;
+        };
     }
     // 9-12. The buffer, unless it is full. A resource entry is added by
     // Resource Timing's own "add a PerformanceResourceTiming entry" (mark
@@ -442,8 +448,11 @@ pub fn queueEntryBuffered(timeline: *Timeline, entry: *Instance) !bool {
     const already_buffered = entry_type == .navigation and std.mem.indexOfScalar(*Instance, buffer.entries.items, entry) != null;
     var buffered = false;
     if (entry_type != .resource and !already_buffered and !isBufferFull(buffer) and shouldAddEntry(entry, entry_type, null)) {
-        try buffer.entries.append(timeline.allocator, entry);
-        holdEntry(timeline.owner, entry);
+        try holdEntry(timeline.owner, entry);
+        buffer.entries.append(timeline.allocator, entry) catch |err| {
+            releaseEntry(timeline.owner, entry);
+            return err;
+        };
         buffered = true;
     }
     // 13. Queue the PerformanceObserver task.
@@ -713,8 +722,11 @@ pub fn observe(timeline: *Timeline, observer: *Observer, request: ObserveRequest
         const buffer = timeline.buffers.getPtr(t);
         for (buffer.entries.items) |entry| {
             if (!shouldAddEntry(entry, t, &options)) continue;
-            try observer.buffer.append(observer.allocator, entry);
-            holdEntry(observer.instance, entry);
+            try holdEntry(observer.instance, entry);
+            observer.buffer.append(observer.allocator, entry) catch |err| {
+                releaseEntry(observer.instance, entry);
+                return err;
+            };
         }
         queueObserverTask(timeline);
     }
@@ -727,10 +739,14 @@ pub fn observe(timeline: *Timeline, observer: *Observer, request: ObserveRequest
 fn register(timeline: *Timeline, observer: *Observer, options: Options) !void {
     observer.options.clearRetainingCapacity();
     try observer.options.append(observer.allocator, options);
+    // Kept before it is registered (lane traceerr1): a registration nothing
+    // keeps would outlive its observer's wrapper.
+    if (!observer.kept_alive) {
+        try engine.keepPlatformObjectAliveChecked(observer.instance);
+        observer.kept_alive = true;
+    }
     try timeline.observers.append(timeline.allocator, observer);
     observer.registered_on = Link.to(timeline.owner);
-    if (!observer.kept_alive) engine.keepPlatformObjectAlive(observer.instance);
-    observer.kept_alive = true;
 }
 
 // ============================================================================
@@ -915,8 +931,11 @@ pub fn addResourceTimingEntry(timeline: *Timeline, entry: *Instance) !void {
     const state = &timeline.resource;
     // 1. Room, and no buffer full event pending: into the buffer.
     if (canAddResourceTimingEntry(timeline) and !state.full_event_pending) {
-        try timeline.buffers.getPtr(.resource).entries.append(timeline.allocator, entry);
-        holdEntry(timeline.owner, entry);
+        try holdEntry(timeline.owner, entry);
+        timeline.buffers.getPtr(.resource).entries.append(timeline.allocator, entry) catch |err| {
+            releaseEntry(timeline.owner, entry);
+            return err;
+        };
         state.current_size += 1;
         return;
     }
@@ -930,8 +949,11 @@ pub fn addResourceTimingEntry(timeline: *Timeline, entry: *Instance) !void {
         queueBufferFullTask(timeline);
     }
     // 3-4. Into the secondary buffer.
-    try state.secondary_buffer.append(timeline.allocator, entry);
-    holdEntry(timeline.owner, entry);
+    try holdEntry(timeline.owner, entry);
+    state.secondary_buffer.append(timeline.allocator, entry) catch |err| {
+        releaseEntry(timeline.owner, entry);
+        return err;
+    };
 }
 
 /// clearResourceTimings(): every PerformanceResourceTiming out of the
@@ -1719,8 +1741,11 @@ pub fn createNavigationTimingEntry(realm: runtime.Context, record: NavigationRec
     const generation = runtime.SlabAllocator.generationOf(entry);
     errdefer entry.releaseIfUnwrapped(generation);
     // 12. Add it to global's performance entry buffer.
-    try timeline.buffers.getPtr(.navigation).entries.append(timeline.allocator, entry);
-    holdEntry(timeline.owner, entry);
+    try holdEntry(timeline.owner, entry);
+    timeline.buffers.getPtr(.navigation).entries.append(timeline.allocator, entry) catch |err| {
+        releaseEntry(timeline.owner, entry);
+        return err;
+    };
     // 9. The document's navigation timing entry.
     timeline.navigation_entry = entry;
     if (timeline.navigation_timing) |*stale| stale.deinit();

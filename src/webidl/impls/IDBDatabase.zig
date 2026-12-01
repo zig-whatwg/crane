@@ -342,11 +342,20 @@ fn beginUpgrade(instance: *runtime.Instance) !*runtime.Instance {
     // it finishes (rolled back, if its agent ends).
     try transaction.register();
     const wrapper = try interfaces.IDBTransaction.init(internal.allocator, instance.ctx);
-    errdefer runtime.Instance.deinit(wrapper);
+    // The edge before the transaction's task is queued (lane traceerr1):
+    // nothing may fail after it. A failed edge left the wrapper unwrapped,
+    // and plainly freed; once wrapped, it goes with its wrapper.
+    engine.traceChildChecked(instance, wrapper, .{ .name = "idb.upgrade" }) catch |err| {
+        runtime.Instance.deinit(wrapper);
+        return err;
+    };
+    errdefer {
+        engine.forgetTracedChild(instance, .{ .name = "idb.upgrade" });
+        runtime.gc.releaseOwned(wrapper);
+    }
     try dom.indexeddb.attachTransaction(wrapper, transaction, instance);
     internal.database.version_change_transaction = transaction;
     internal.upgrade_transaction = wrapper;
-    engine.traceChild(instance, wrapper, .{ .name = "idb.upgrade" });
     return wrapper;
 }
 fn endUpgrade(instance: *runtime.Instance) void {
@@ -360,6 +369,7 @@ fn setFactory(instance: *runtime.Instance, factory: *runtime.Instance) void {
     const internal = instance.getState(State).own._internal orelse return;
     internal.factory = factory;
     internal.factory_generation = runtime.SlabAllocator.generationOf(factory);
+    // traced-edges: leak-shape: the factory is read only when its slab generation is still factory_generation, so a lost edge never reads a freed factory
     engine.traceChild(instance, factory, .{ .name = "idb.factory" });
 }
 

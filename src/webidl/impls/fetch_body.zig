@@ -325,8 +325,10 @@ fn bodyStreamReading(o: Owner, mode: blob_bytes.ReadMode) !?*runtime.Instance {
         break :blk try PipeStream.create(o.instance.ctx, pipe);
     };
 
+    // The edge first (lane traceerr1): a body that named a stream it does
+    // not keep would read it after a collection freed it.
+    try o.pin.hold(o.instance, stream);
     o.stream.* = stream;
-    o.pin.hold(o.instance, stream);
     if (o.kind.made) |made| made(o.instance, stream);
     return stream;
 }
@@ -388,10 +390,11 @@ pub fn cloneStream(o: Owner, clone: Owner) !void {
     // Fetch "clone a body" calls Streams' external-spec tee wrapper,
     // which passes cloneForBranch2 = true (unlike ReadableStream.tee()).
     const branches = try srd.tee(realm, stream, true);
+    // Each edge before its pointer (lane traceerr1).
+    try o.pin.hold(o.instance, branches[0]);
     o.stream.* = branches[0];
-    o.pin.hold(o.instance, branches[0]);
+    try clone.pin.hold(clone.instance, branches[1]);
     clone.stream.* = branches[1];
-    clone.pin.hold(clone.instance, branches[1]);
 }
 
 /// Streams "create a proxy" for `input`'s body, as `target`'s body's
@@ -416,8 +419,9 @@ pub fn proxyInto(input: Owner, target: Owner) !void {
     }
     const branches = try srd.tee(realm, stream, false);
     if (srd.streamOf(stream)) |slots| slots.disturbed = true;
+    // The edge before the pointer (lane traceerr1).
+    try target.pin.hold(target.instance, branches[0]);
     target.stream.* = branches[0];
-    target.pin.hold(target.instance, branches[0]);
     const reason = try realm.undefinedValue();
     defer js.dispose(reason);
     const cancelled = srd.cancel(realm, branches[1], reason) catch return;
@@ -467,8 +471,12 @@ pub const ReadAll = struct {
         failed: *const fn (context: *anyopaque, e: ?js.Value) void,
     ) !*ReadAll {
         const reader = try srd.acquireDefaultReader(realm, stream);
-        const self = try allocator.create(ReadAll);
-        self.* = .{ .allocator = allocator, .realm = realm, .reader = reader, .reader_hold = js.Hold.take(reader), .context = context, .done = done, .failed = failed };
+        const reader_hold = try js.Hold.take(reader);
+        const self = allocator.create(ReadAll) catch |err| {
+            reader_hold.give();
+            return err;
+        };
+        self.* = .{ .allocator = allocator, .realm = realm, .reader = reader, .reader_hold = reader_hold, .context = context, .done = done, .failed = failed };
         return self;
     }
 
@@ -601,6 +609,8 @@ pub const UploadPump = struct {
     /// reading starts at `begin`, once the caller holds both.
     pub fn start(allocator: std.mem.Allocator, realm: js.Realm, stream: *runtime.Instance, owner: Listener) !Started {
         const reader = try srd.acquireDefaultReader(realm, stream);
+        const reader_hold = try js.Hold.take(reader);
+        errdefer reader_hold.give();
         const self = try allocator.create(UploadPump);
         errdefer allocator.destroy(self);
         const source = try fetch.internal.PipeSource.create(allocator);
@@ -611,7 +621,7 @@ pub const UploadPump = struct {
         // No pause: the stream is read as fast as it gives chunks, as
         // ReadAll reads it.
         source.producer = .{ .context = self, .cancel = sourceGone };
-        self.* = .{ .allocator = allocator, .realm = realm, .reader = reader, .reader_hold = js.Hold.take(reader), .source = source, .owner = owner };
+        self.* = .{ .allocator = allocator, .realm = realm, .reader = reader, .reader_hold = reader_hold, .source = source, .owner = owner };
         return .{ .pump = self, .pipe = pipe };
     }
 
@@ -834,7 +844,10 @@ pub fn consume(o: Owner, method: Method) anyerror!runtime.JSValue {
     };
     // The object is what the method's own steps read - its headers, for a
     // blob's type - so it lives until they have run.
-    read.keep.hold(instance);
+    read.keep.hold(instance) catch |err| {
+        read.destroy();
+        return err;
+    };
     // Taken first: a stream already closed settles, and frees, the read
     // before readNext returns.
     const promise = js.clone(deferred.promise) catch |err| {
@@ -1185,7 +1198,9 @@ const LazyStream = struct {
             }
         }
         if (self.chunked) |read| {
-            // One chunk read in a task of its own; this pull waits for it.
+            // One chunk read in a task of its own; this pull waits for it -
+            // holding the controller (lane traceerr1: or the pull fails).
+            if (self.read_hold == null) self.read_hold = try js.Hold.take(controller);
             var d = try js.Deferred.init(realm);
             const promise = js.clone(d.promise) catch |err| {
                 d.deinit();
@@ -1193,7 +1208,6 @@ const LazyStream = struct {
             };
             d.handOver();
             self.pending_pull = d;
-            if (self.read_hold == null) self.read_hold = js.Hold.take(controller);
             read.next();
             return promise;
         }
@@ -1389,7 +1403,10 @@ const PipeStream = struct {
     fn syncHold(self: *PipeStream) void {
         const loading = !self.detached and self.controller != null and if (self.pipe) |p| p.state == .open else false;
         if (loading) {
-            if (self.network_hold == null) self.network_hold = js.Hold.take(self.controller.?);
+            // A hold the engine could not take is taken at the next change
+            // (lane traceerr1): until then the source's teardown, which a
+            // collection runs, detaches it from the pipe.
+            if (self.network_hold == null) self.network_hold = js.Hold.take(self.controller.?) catch null;
         } else if (self.network_hold) |hold| {
             self.network_hold = null;
             hold.give();

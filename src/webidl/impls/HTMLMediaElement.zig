@@ -333,9 +333,14 @@ pub const InternalState = struct {
                         self.cancel();
                         return;
                     };
+                    // Kept only once the edge is drawn (lane traceerr1).
+                    self.error_edge.hold(instance, error_object) catch {
+                        runtime.gc.releaseOwned(error_object);
+                        self.cancel();
+                        return;
+                    };
                     self.load.error_code = .source_not_supported;
                     self.error_object = error_object;
-                    self.error_edge.hold(instance, error_object);
                 }
                 self.activity.queuePlay(@backingInt(Kind.failure), self.load.generation, "error", &self.pending_play, "NotSupportedError") catch {
                     self.cancel();
@@ -1147,8 +1152,13 @@ fn documentAbortSteps(context: ?*anyopaque) void {
         self.cancel();
         return;
     };
+    // Kept only once the edge is drawn (lane traceerr1).
+    self.error_edge.hold(instance, object) catch {
+        runtime.gc.releaseOwned(object);
+        self.cancel();
+        return;
+    };
     self.error_object = object;
-    self.error_edge.hold(instance, object);
     self.event("abort") catch {
         self.cancel();
         return;
@@ -1269,7 +1279,9 @@ fn setCursor(self: *InternalState, before: ?*runtime.Instance, after: ?*runtime.
     self.before = if (before) |node| same_object.Link.to(node) else null;
     self.after = if (after) |node| same_object.Link.to(node) else null;
     const instance = self.activity.instance orelse return;
+    // traced-edges: leak-shape: the cursor's nodes are generation Links (same_object.Link answers gone once freed), so a lost edge never reads a freed source element
     if (before) |node| engine.traceChild(instance, node, .{ .name = "sourceBefore" }) else engine.forgetTracedChild(instance, .{ .name = "sourceBefore" });
+    // traced-edges: leak-shape: the cursor's nodes are generation Links (same_object.Link answers gone once freed), so a lost edge never reads a freed source element
     if (after) |node| engine.traceChild(instance, node, .{ .name = "sourceAfter" }) else engine.forgetTracedChild(instance, .{ .name = "sourceAfter" });
 }
 /// The <source> the search loop would take next - the first one after the
@@ -1468,8 +1480,8 @@ fn selection(self: *InternalState) !void {
         _ = try self.queue(.release_delay, null, null);
         return;
     };
+    try engine.traceChildChecked(instance, source, .{ .name = "sourceCandidate" });
     self.candidate = same_object.Link.to(source);
-    engine.traceChild(instance, source, .{ .name = "sourceCandidate" });
     try self.candidateResult(try self.load.candidate(generation, try candidateOf(instance, self.load.allocator, source)));
 }
 /// Children steps 2-9's inputs for the <source> `source` of the media
@@ -1553,8 +1565,13 @@ fn runTask(context: *anyopaque, task: *common.Task) void {
                 self.cancel();
                 return;
             };
+            // Kept only once the edge is drawn (lane traceerr1).
+            self.error_edge.hold(instance, object) catch {
+                runtime.gc.releaseOwned(object);
+                self.cancel();
+                return;
+            };
             self.error_object = object;
-            self.error_edge.hold(instance, object);
             if (task.event) |event| event.dispatch();
             self.finish(task.generation);
         },
@@ -1576,8 +1593,13 @@ fn runTask(context: *anyopaque, task: *common.Task) void {
                     self.cancel();
                     return;
                 };
+                // Kept only once the edge is drawn (lane traceerr1).
+                self.error_edge.hold(instance, error_object) catch {
+                    runtime.gc.releaseOwned(error_object);
+                    self.cancel();
+                    return;
+                };
                 self.error_object = error_object;
-                self.error_edge.hold(instance, error_object);
             }
             if (task.event) |event| event.dispatch();
             task.rejectPromises("NotSupportedError");
@@ -1872,13 +1894,15 @@ pub fn get_srcObject(instance: *runtime.Instance) anyerror!?typedefs.MediaProvid
 }
 pub fn set_srcObject(instance: *runtime.Instance, value: ?typedefs.MediaProvider) anyerror!void {
     const self = data(instance);
-    self.src_object = value;
+    // The edge first (lane traceerr1): a provider the element names with no
+    // edge would be freed by a collection once script let it go.
     if (value) |provider| {
         const object = switch (provider) {
             inline else => |object| object,
         };
-        self.object_edge.hold(instance, object);
+        try self.object_edge.hold(instance, object);
     } else self.object_edge.release(instance);
+    self.src_object = value;
     // "...and then invoke the element's media element load algorithm."
     try loadAlgorithm(instance);
 }
@@ -1925,7 +1949,7 @@ pub fn get_textTracks(instance: *runtime.Instance) anyerror!*runtime.Instance {
         self.tracks_keep.made(list);
     }
     const list = self.text_tracks.?;
-    self.tracks_keep.handOut(instance, list, .{ .name = "textTracks" });
+    try self.tracks_keep.handOut(instance, list, .{ .name = "textTracks" });
     return list;
 }
 

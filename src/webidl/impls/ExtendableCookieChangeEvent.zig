@@ -169,7 +169,8 @@ fn frozenAttribute(instance: *runtime.Instance, internal: *InternalState, slot: 
         if (engine.tracedValue(instance, slot)) |array| return array.take();
     }
     const array = try cookie_values.frozenList(instance.ctx, items, internal.allocator);
-    engine.traceValue(instance, array.value, slot);
+    errdefer array.release();
+    try engine.traceValueChecked(instance, array.value, slot);
     made.* = true;
     return array.take();
 }

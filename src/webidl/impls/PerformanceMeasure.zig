@@ -58,7 +58,7 @@ fn createMeasure(realm: runtime.Context, measure_name: []const u8, start_time: f
     const instance = try init(realm.allocator, State, &PerformanceMeasure.vtable, realm);
     errdefer runtime.Instance.deinit(instance);
     try performance_timeline.initializeEntry(instance, start_time, .measure, measure_name, end_time);
-    if (detail) |value| engine.traceValue(instance, value, detail_slot);
+    if (detail) |value| try engine.traceValueChecked(instance, value, detail_slot);
     return instance;
 }
 

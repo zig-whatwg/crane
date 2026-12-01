@@ -141,7 +141,9 @@ pub const Source = struct {
         /// values, `UnderlyingSource`), so they live as long as it does and
         /// no longer than that. Null for algorithms that close over nothing
         /// script can reach.
-        attach: ?*const fn (ctx: ?*anyopaque, controller: *runtime.Instance) void = null,
+        /// Fails when the controller could not keep what the source's
+        /// algorithms run on (lane traceerr1): the setup fails.
+        attach: ?*const fn (ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void = null,
     };
 };
 
@@ -480,7 +482,7 @@ pub const UnderlyingSource = struct {
         self.controller = null;
     }
 
-    fn attachErased(ctx: ?*anyopaque, controller: *runtime.Instance) void {
+    fn attachErased(ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void {
         const self: *UnderlyingSource = @ptrCast(@alignCast(ctx.?));
         self.controller = controller;
         // start has run: nothing keeps it.
@@ -1346,7 +1348,7 @@ pub fn setUpDefaultController(realm: Realm, stream_instance: *runtime.Instance, 
     // settles - a microtask at the soonest, so the new stream's maker has it
     // by then. Taken on the wrapper's own entry: a keep before the wrapper
     // existed would need an insert, which can fail.
-    const setup_hold = js.Hold.take(controller_instance);
+    const setup_hold = try js.Hold.take(controller_instance);
     defer setup_hold.give();
     c.size_algorithm.trace(controller_instance);
     // Step 9: Let startResult be the result of performing startAlgorithm.
@@ -1361,7 +1363,7 @@ pub fn setUpDefaultController(realm: Realm, stream_instance: *runtime.Instance, 
     defer js.dispose(start_value);
     // The controller takes the other algorithms over once start has run
     // (start may have cleared them: c.source is null then).
-    takeAlgorithms(c.source, controller_instance);
+    try takeAlgorithms(c.source, controller_instance);
     // Step 10: Let startPromise be a promise resolved with startResult.
     const start_promise = try realm.promiseResolvedWith(start_value);
     defer js.dispose(start_promise);
@@ -1370,9 +1372,9 @@ pub fn setUpDefaultController(realm: Realm, stream_instance: *runtime.Instance, 
 }
 
 /// The controller takes `source`'s algorithms over (Source.attach).
-fn takeAlgorithms(source: ?Source, controller_instance: *runtime.Instance) void {
+fn takeAlgorithms(source: ?Source, controller_instance: *runtime.Instance) error{OutOfMemory}!void {
     const s = source orelse return;
-    if (s.vtable.attach) |attach| attach(s.ctx, controller_instance);
+    if (s.vtable.attach) |attach| try attach(s.ctx, controller_instance);
 }
 
 fn onDefaultStartFulfilled(controller_instance: *runtime.Instance, _: Value) void {
@@ -1430,7 +1432,7 @@ pub fn setUpByteController(realm: Realm, stream_instance: *runtime.Instance, con
     // settles - a microtask at the soonest, so the new stream's maker has it
     // by then. Taken on the wrapper's own entry: a keep before the wrapper
     // existed would need an insert, which can fail.
-    const setup_hold = js.Hold.take(controller_instance);
+    const setup_hold = try js.Hold.take(controller_instance);
     defer setup_hold.give();
     // Step 14: Let startResult be the result of performing startAlgorithm.
     const s = c.source.?;
@@ -1443,7 +1445,7 @@ pub fn setUpByteController(realm: Realm, stream_instance: *runtime.Instance, con
     };
     defer js.dispose(start_value);
     // The controller takes the other algorithms over once start has run.
-    takeAlgorithms(c.source, controller_instance);
+    try takeAlgorithms(c.source, controller_instance);
     // Step 15: Let startPromise be a promise resolved with startResult.
     const start_promise = try realm.promiseResolvedWith(start_value);
     defer js.dispose(start_promise);
@@ -2271,7 +2273,14 @@ pub fn pipeTo(
     streamSlots(source).disturbed = true;
     // Steps 12-13
     const promise = try Deferred.init(realm);
+    // The pipe's objects are held for its length (lane traceerr1: or the pipe
+    // does not start).
+    const holds = js.Hold.takeAll(4, .{ source, dest, reader, writer }) catch |err| {
+        promise.deinit();
+        return err;
+    };
     const state = allocator.create(PipeState) catch |err| {
+        for (holds) |hold| hold.give();
         promise.deinit();
         return err;
     };
@@ -2285,7 +2294,7 @@ pub fn pipeTo(
         .prevent_abort = prevent_abort,
         .prevent_cancel = prevent_cancel,
         .signal = signal,
-        .holds = .{ js.Hold.take(source), js.Hold.take(dest), js.Hold.take(reader), js.Hold.take(writer) },
+        .holds = holds,
         .promise = promise,
     };
     const result = js.clone(state.promise.promise) catch |err| {
@@ -2856,10 +2865,10 @@ const TeeBranch = struct {
     /// The branch's controller keeps the tee's source stream, which its pull
     /// reads (Blink: a branch's algorithms trace the TeeEngine, which traces
     /// the stream); the source keeps the branches back (`teeBranches`).
-    fn attach(ctx: ?*anyopaque, controller: *runtime.Instance) void {
+    fn attach(ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void {
         const self: *TeeBranch = @ptrCast(@alignCast(ctx.?));
         const source = if (self.byte) @as(*ByteTee, @ptrCast(@alignCast(self.tee))).stream else @as(*DefaultTee, @ptrCast(@alignCast(self.tee))).stream;
-        engine.traceChild(controller, source, js.slot.source);
+        engine.traceChildChecked(controller, source, js.slot.source) catch return error.OutOfMemory;
     }
 
     const vtable = Source.VTable{ .start = start, .pull = pull, .cancel = cancelBranch, .deinit = deinitBranch, .attach = attach };
@@ -2891,12 +2900,12 @@ fn defaultTee(realm: Realm, stream_instance: *runtime.Instance, clone_for_branch
     // Steps 16-18: the branches.
     state.branch1 = try createReadableStream(realm, stream_instance.ctx, try teeSource(allocator, state, false, false), 1, .one);
     state.branch2 = try createReadableStream(realm, stream_instance.ctx, try teeSource(allocator, state, true, false), 1, .one);
-    teeBranches(stream_instance, state.branch1.?, state.branch2.?);
+    try teeBranches(stream_instance, state.branch1.?, state.branch2.?);
     // Step 19: upon rejection of reader.[[closedPromise]], error both branches.
     if (readerSlots(reader).closed_promise) |closed| {
         const closed_promise = closed.promiseOf() orelse return error.OutOfMemory;
         defer js.dispose(closed_promise);
-        state.closed_hold = js.Hold.take(stream_instance);
+        state.closed_hold = try js.Hold.take(stream_instance);
         realm.react(closed_promise, DefaultTee, state.retain(), defaultTeeClosedFulfilled, defaultTeeClosedRejected, defaultTeeDropped) catch |err| {
             giveClosedHold(state);
             state.release();
@@ -2911,9 +2920,10 @@ fn defaultTee(realm: Realm, stream_instance: *runtime.Instance, clone_for_branch
 /// branch_[0] and branch_[1]): the tee enqueues into them for as long as the
 /// source lives, and an unread branch lives as long as its source, as in
 /// Chrome. The branches keep the source back (`TeeBranch.attach`).
-fn teeBranches(source: *runtime.Instance, branch1: *runtime.Instance, branch2: *runtime.Instance) void {
-    engine.traceChild(source, branch1, js.slot.tee_branch1);
-    engine.traceChild(source, branch2, js.slot.tee_branch2);
+/// Fails when an edge could not be drawn (lane traceerr1): the tee fails.
+fn teeBranches(source: *runtime.Instance, branch1: *runtime.Instance, branch2: *runtime.Instance) error{OutOfMemory}!void {
+    engine.traceChildChecked(source, branch1, js.slot.tee_branch1) catch return error.OutOfMemory;
+    engine.traceChildChecked(source, branch2, js.slot.tee_branch2) catch return error.OutOfMemory;
 }
 
 /// End the closed reaction's hold on the source, once.
@@ -3004,11 +3014,18 @@ fn defaultTeeChunk(ctx: *anyopaque, realm: Realm, chunk: Value) void {
     const state: *DefaultTee = @ptrCast(@alignCast(ctx));
     // 1. Queue a microtask for the rest. The read's hold on the state passes
     // to the microtask.
-    const task = state.allocator.create(TeeChunk) catch return state.release();
+    // A chunk whose stream could not be held is dropped, as one with no
+    // memory for its task (lane traceerr1).
+    const hold = js.Hold.take(state.stream) catch return state.release();
+    const task = state.allocator.create(TeeChunk) catch {
+        hold.give();
+        return state.release();
+    };
     task.* = .{ .state = state, .chunk = js.clone(chunk) catch {
         state.allocator.destroy(task);
+        hold.give();
         return state.release();
-    }, .hold = js.Hold.take(state.stream) };
+    }, .hold = hold };
     js.queueMicrotask(realm, TeeChunk, task, defaultTeeChunkMicrotask, TeeChunk.dropped);
 }
 
@@ -3168,7 +3185,7 @@ fn byteTee(realm: Realm, stream_instance: *runtime.Instance) ![2]*runtime.Instan
     // Steps 21-23
     state.branch1 = try createReadableByteStream(realm, stream_instance.ctx, try teeSource(allocator, state, false, true));
     state.branch2 = try createReadableByteStream(realm, stream_instance.ctx, try teeSource(allocator, state, true, true));
-    teeBranches(stream_instance, state.branch1.?, state.branch2.?);
+    try teeBranches(stream_instance, state.branch1.?, state.branch2.?);
     // Step 24: Perform forwardReaderError, given reader.
     byteTeeForwardReaderError(realm, state, reader);
     // Step 25
@@ -3200,7 +3217,13 @@ fn byteTeeForwardReaderError(realm: Realm, state: *ByteTee, this_reader: *runtim
     const closed_promise = closed.promiseOf() orelse return;
     defer js.dispose(closed_promise);
     const ctx = state.allocator.create(ForwardError) catch return;
-    ctx.* = .{ .state = state.retain(), .this_reader = this_reader, .holds = .{ js.Hold.take(state.stream), js.Hold.take(this_reader) } };
+    // Not forwarded when its objects could not be held (lane traceerr1), as
+    // with no memory for its record.
+    const holds = js.Hold.takeAll(2, .{ state.stream, this_reader }) catch {
+        state.allocator.destroy(ctx);
+        return;
+    };
+    ctx.* = .{ .state = state.retain(), .this_reader = this_reader, .holds = holds };
     realm.react(closed_promise, ForwardError, ctx, forwardErrorFulfilled, forwardErrorRejected, forwardErrorDropped) catch ctx.finish();
 }
 
@@ -3301,12 +3324,18 @@ const ByteTeeChunk = struct {
 
 fn byteTeeDefaultChunk(ctx: *anyopaque, realm: Realm, chunk: Value) void {
     const state: *ByteTee = @ptrCast(@alignCast(ctx));
-    // The read's hold on the state passes to the microtask.
-    const task = state.allocator.create(ByteTeeChunk) catch return state.release();
+    // The read's hold on the state passes to the microtask. A chunk whose
+    // stream could not be held is dropped (lane traceerr1).
+    const hold = js.Hold.take(state.stream) catch return state.release();
+    const task = state.allocator.create(ByteTeeChunk) catch {
+        hold.give();
+        return state.release();
+    };
     task.* = .{ .state = state, .chunk = js.clone(chunk) catch {
         state.allocator.destroy(task);
+        hold.give();
         return state.release();
-    }, .hold = js.Hold.take(state.stream) };
+    }, .hold = hold };
     js.queueMicrotask(realm, ByteTeeChunk, task, byteTeeDefaultChunkMicrotask, ByteTeeChunk.dropped);
 }
 
@@ -3424,12 +3453,18 @@ fn byobTeeChunk(ctx: *anyopaque, realm: Realm, chunk: Value) void {
     const state = read.state;
     const for_branch2 = read.for_branch2;
     state.allocator.destroy(read);
-    // The read's hold on the state passes to the microtask.
-    const task = state.allocator.create(ByteTeeChunk) catch return state.release();
+    // The read's hold on the state passes to the microtask. A chunk whose
+    // stream could not be held is dropped (lane traceerr1).
+    const hold = js.Hold.take(state.stream) catch return state.release();
+    const task = state.allocator.create(ByteTeeChunk) catch {
+        hold.give();
+        return state.release();
+    };
     task.* = .{ .state = state, .chunk = js.clone(chunk) catch {
         state.allocator.destroy(task);
+        hold.give();
         return state.release();
-    }, .hold = js.Hold.take(state.stream), .for_branch2 = for_branch2, .byob = true };
+    }, .hold = hold, .for_branch2 = for_branch2, .byob = true };
     js.queueMicrotask(realm, ByteTeeChunk, task, byobTeeChunkMicrotask, ByteTeeChunk.dropped);
 }
 
@@ -3535,8 +3570,12 @@ pub fn values(realm: Realm, stream_instance: *runtime.Instance, prevent_cancel: 
     // Steps 1-2: Let reader be ? AcquireReadableStreamDefaultReader(stream).
     const reader = try acquireDefaultReader(realm, stream_instance);
     const it = try allocator.create(AsyncIterator);
+    const reader_hold = js.Hold.take(reader) catch |err| {
+        allocator.destroy(it);
+        return err;
+    };
     // Steps 3-4
-    it.* = .{ .allocator = allocator, .reader = reader, .reader_hold = js.Hold.take(reader), .prevent_cancel = prevent_cancel };
+    it.* = .{ .allocator = allocator, .reader = reader, .reader_hold = reader_hold, .prevent_cancel = prevent_cancel };
     const object = engine.createAsyncIterator(realm.ctx, &async_iterator_steps, it) catch |err| {
         it.reader_hold.give();
         allocator.destroy(it);

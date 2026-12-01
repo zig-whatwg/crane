@@ -136,6 +136,7 @@ fn setCurrent(instance: *runtime.Instance, internal: *InternalState, node: *runt
     const kept: ?*runtime.Instance = if (node == internal.root) null else node;
     if (kept == internal.traced_current) return;
     internal.traced_current = kept;
+    // traced-edges: leak-shape: the node is held natively by its counted hold (node_holds, refcount step 7: counts decide frees), so a lost edge only loses its wrapper's identity, never frees it
     if (kept) |n| engine.traceChild(instance, n, current_slot) else engine.forgetTracedChild(instance, current_slot);
 }
 
@@ -199,7 +200,7 @@ fn setUp(
     internal.root = root;
     internal.root_hold.set(root);
     setCurrent(instance, internal, root);
-    engine.traceChild(instance, root, root_slot);
+    try engine.traceChildChecked(instance, root, root_slot);
     internal.root_traced = true;
     // Step 3: Set walker's whatToShow to whatToShow.
     internal.what_to_show = what_to_show;

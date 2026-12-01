@@ -187,8 +187,13 @@ fn adoptRequest(request_object: *runtime.Instance, request: *anyopaque, guard: @
     const internal = state.own._internal orelse return error.InvalidStateError;
     // Its signal: a new AbortSignal (a dependent signal of no signals) -
     // made first, so a failure leaves `request` with the caller.
-    state.own.signal = try abort_algorithms.createDependent(request_object.ctx, &.{});
-    internal.signal_pin.hold(request_object, state.own.signal);
+    const signal = try abort_algorithms.createDependent(request_object.ctx, &.{});
+    // Kept only once the edge is drawn (lane traceerr1).
+    internal.signal_pin.hold(request_object, signal) catch |err| {
+        runtime.gc.releaseOwned(signal);
+        return err;
+    };
+    state.own.signal = signal;
     internal.request.deinit();
     internal.request = @ptrCast(@alignCast(request));
     internal.headers_guard = switch (guard) {
@@ -676,8 +681,13 @@ pub fn call_constructor(instance: *runtime.Instance, input: typedefs.RequestInfo
     if (init_opts.signal.wasPassed()) signal = init_opts.signal.getValue();
     const signals: []const *runtime.Instance = if (signal) |s| &.{s} else &.{};
     // Step 30: this's signal is a dependent abort signal from signals.
-    state.own.signal = try abort_algorithms.createDependent(ctx, signals);
-    internal.signal_pin.hold(instance, state.own.signal);
+    const dependent = try abort_algorithms.createDependent(ctx, signals);
+    // Kept only once the edge is drawn (lane traceerr1).
+    internal.signal_pin.hold(instance, dependent) catch |err| {
+        runtime.gc.releaseOwned(dependent);
+        return err;
+    };
+    state.own.signal = dependent;
 
     // Steps 36-37: If init["body"] exists and is non-null, initBody is the
     // body of extracting it, with keepalive set to request's keepalive, and
@@ -697,8 +707,9 @@ pub fn call_constructor(instance: *runtime.Instance, input: typedefs.RequestInfo
             if (internal.request.mode != .same_origin and internal.request.mode != .cors) return error.TypeError;
             internal.request.use_cors_preflight = true;
             // The body's stream is the object itself.
+            // The edge before the pointer (lane traceerr1).
+            try internal.body_pin.hold(instance, stream);
             state.own.body = stream;
-            internal.body_pin.hold(instance, stream);
         }
 
         // Step 42: Set this's request's body to finalBody. (Replacing the
@@ -1074,8 +1085,13 @@ pub fn call_clone(instance: *runtime.Instance) anyerror!*runtime.Instance {
 
     // Steps 3-4: clonedRequestObject's signal is a dependent abort signal
     // from « this's signal ».
-    cloned_state.own.signal = try abort_algorithms.createDependent(instance.ctx, &.{state.own.signal});
-    cloned_internal.signal_pin.hold(cloned_instance, cloned_state.own.signal);
+    const cloned_signal = try abort_algorithms.createDependent(instance.ctx, &.{state.own.signal});
+    // Kept only once the edge is drawn (lane traceerr1).
+    cloned_internal.signal_pin.hold(cloned_instance, cloned_signal) catch |err| {
+        runtime.gc.releaseOwned(cloned_signal);
+        return err;
+    };
+    cloned_state.own.signal = cloned_signal;
 
     // "Clone a request" step 2 - "clone a body": a body already in its
     // stream is teed, this request reading one branch and the clone the

@@ -143,7 +143,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
     if (dict.dataTransfer) |data_transfer| {
         internal.data_transfer = dom.same_object.Link.to(data_transfer);
         internal.data_transfer_realm = data_transfer.ctx;
-        engine.traceChild(instance, data_transfer, .{ .name = "dataTransfer" });
+        try engine.traceChildChecked(instance, data_transfer, .{ .name = "dataTransfer" });
     }
     // "When an InputEvent object is created, its target ranges are set to
     // the value of the targetRanges attribute of the InputEventInit
@@ -158,7 +158,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
             // list keeps it (its capacity was reserved, so it never moves).
             internal.target_ranges.appendAssumeCapacity(entry);
             const stored = &internal.target_ranges.items[internal.target_ranges.items.len - 1];
-            engine.traceChild(instance, range, stored.slot());
+            try engine.traceChildChecked(instance, range, stored.slot());
         }
     }
 }

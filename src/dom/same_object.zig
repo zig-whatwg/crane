@@ -73,15 +73,29 @@ pub const Pin = struct {
     ///
     /// Idempotent. Holds nothing when the realm has no engine to wrap in -
     /// which is also a world with no garbage collector to guard against.
-    pub fn hold(self: *Pin, instance: *runtime.Instance) void {
+    ///
+    /// Fails, holding nothing, when the wrapper or the keep could not be
+    /// recorded (engine.keepPlatformObjectAliveChecked; lane traceerr1): the
+    /// caller fails the step that needed the object kept. Both were dropped,
+    /// and an object script then dropped was collected under the work it had
+    /// started.
+    pub fn hold(self: *Pin, instance: *runtime.Instance) engine.Error!void {
         if (self.held != null) return;
         if (!engine.hasWrapper(instance)) {
+            // A realm with no engine wraps nothing and collects nothing: no
+            // keep to take (retainValue would refuse it).
+            if (!instance.ctx.hasEngine()) return;
             // Held for the keep's taking only: the keep is the wrapper's from
-            // then on.
-            const wrapper = engine.retainValue(instance.ctx, .{ .instance = instance }) catch return;
+            // then on. A wrap that fails for want of memory is the hold's
+            // failure; one refused for any other reason (a realm being torn
+            // down wraps nothing more) holds nothing, as before.
+            const wrapper = engine.retainValue(instance.ctx, .{ .instance = instance }) catch |err| {
+                if (err == error.OutOfMemory) return err;
+                return;
+            };
             defer wrapper.release();
-            engine.keepPlatformObjectAlive(instance);
-        } else engine.keepPlatformObjectAlive(instance);
+            try engine.keepPlatformObjectAliveChecked(instance);
+        } else try engine.keepPlatformObjectAliveChecked(instance);
         self.held = .{ .instance = instance, .generation = runtime.SlabAllocator.generationOf(instance) };
     }
 
@@ -132,9 +146,16 @@ pub const Traced = struct {
     /// Whether an edge is drawn (or waits for the owner's wrapper).
     drawn: bool = false,
 
-    /// `owner` keeps `child`, replacing the child this slot kept.
-    pub fn hold(self: *Traced, owner: *runtime.Instance, child: *runtime.Instance) void {
-        engine.traceChild(owner, child, self.slot);
+    /// `owner` keeps `child`, replacing the child this slot kept. Fails when
+    /// the edge could not be drawn (engine.traceChildChecked; lane
+    /// traceerr1), and then nothing changed: the slot keeps the child it
+    /// kept, `child` is not kept, and the owner must not keep a pointer to
+    /// it - it frees a child it made (runtime.gc.releaseOwned) and fails its
+    /// step. Marking the edge drawn regardless let a first read whose wrap
+    /// ran out of memory hand the child out on the next read with no edge,
+    /// for the next collection to free under its owner.
+    pub fn hold(self: *Traced, owner: *runtime.Instance, child: *runtime.Instance) engine.Error!void {
+        try engine.traceChildChecked(owner, child, self.slot);
         self.drawn = true;
     }
 
@@ -218,10 +239,15 @@ pub const KeptChild = struct {
     }
 
     /// `child` is going to script: `owner` keeps it, in its member `slot`,
-    /// for as long as `owner`'s wrapper lives. Once per child made.
-    pub fn handOut(self: *KeptChild, owner: *runtime.Instance, child: *runtime.Instance, slot: engine.TracedSlot) void {
+    /// for as long as `owner`'s wrapper lives. Once per child made - once per
+    /// SUCCESSFUL hand-out: when the edge could not be drawn
+    /// (engine.traceChildChecked; lane traceerr1) nothing changed, the
+    /// caller does not hand the child out (its getter throws), and the next
+    /// hand-out tries again. Marking it traced regardless let the next read
+    /// hand the child out with no edge.
+    pub fn handOut(self: *KeptChild, owner: *runtime.Instance, child: *runtime.Instance, slot: engine.TracedSlot) engine.Error!void {
         if (self.traced) return;
-        engine.traceChild(owner, child, slot);
+        try engine.traceChildChecked(owner, child, slot);
         self.traced = true;
     }
 

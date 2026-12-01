@@ -132,9 +132,16 @@ fn clear(list: *runtime.Instance) void {
 fn append(list: *runtime.Instance, file: *runtime.Instance) error{ OutOfMemory, InvalidState }!void {
     const internal = try ensureInternal(list);
     const index = internal.files.items.len;
-    try internal.files.append(internal.allocator, KeptInstance.of(file));
+    // Kept, then listed (lane traceerr1).
     var buffer: [32]u8 = undefined;
-    engine.traceChild(list, file, fileSlot(&buffer, index));
+    engine.traceChildChecked(list, file, fileSlot(&buffer, index)) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidState,
+    };
+    internal.files.append(internal.allocator, KeptInstance.of(file)) catch |err| {
+        engine.forgetTracedChild(list, fileSlot(&buffer, index));
+        return err;
+    };
 }
 
 /// Getter for length

@@ -233,8 +233,10 @@ pub fn call_objectStore(instance: *runtime.Instance, name: runtime.DOMString) an
     const store_instance = try interfaces.IDBObjectStore.init(internal.allocator, instance.ctx);
     errdefer runtime.Instance.deinit(store_instance);
     try dom.indexeddb.attachStore(store_instance, store, instance, false);
+    // Kept, then listed (lane traceerr1): a failed edge leaves the store
+    // unwrapped for the errdefers above, and nothing names it.
+    try engine.traceChildChecked(instance, store_instance, .{ .name = slot });
     internal.store_wrappers.appendAssumeCapacity(.{ .store = store, .instance = store_instance, .slot = slot });
-    engine.traceChild(instance, store_instance, .{ .name = slot });
     return store_instance;
 }
 
@@ -278,9 +280,11 @@ pub fn installHooks() void {
 fn associateUpgradeRequest(instance: *runtime.Instance, request: *runtime.Instance) void {
     const internal = instance.getState(State).own._internal orelse return;
     std.debug.assert(internal.upgrade_request == null);
+    // A request the transaction could not keep is not its request (lane
+    // traceerr1): it would read one a collection freed; it reads null.
+    engine.traceChildChecked(instance, request, .{ .name = "idb.upgradeRequest" }) catch return;
     internal.upgrade_request = request;
     internal.upgrade_request_realm = request.ctx;
-    engine.traceChild(instance, request, .{ .name = "idb.upgradeRequest" });
 }
 fn getParent(instance: *runtime.Instance) ?*runtime.Instance {
     const internal = instance.getState(State).own._internal orelse return null;
@@ -304,6 +308,10 @@ fn attachTransaction(instance: *runtime.Instance, transaction: *BackendTransacti
     const cleanup_list = if (transaction.mode == .versionchange) null else dom.indexeddb.agentCleanupList(instance.ctx);
     if (cleanup_list) |list| try list.add(instance);
     errdefer if (cleanup_list) |list| list.remove(instance);
+    // The database edge before the task is queued (lane traceerr1): nothing
+    // after schedule() may fail.
+    try engine.traceChildChecked(instance, database, .{ .name = "idb.database" });
+    errdefer engine.forgetTracedChild(instance, .{ .name = "idb.database" });
     const task = try TransactionTask.create(instance, transaction);
     // The task is the transaction's before it is queued: a closing worker's
     // loop drops it inside schedule(), and the drop's cancel unlinks it from
@@ -319,7 +327,6 @@ fn attachTransaction(instance: *runtime.Instance, transaction: *BackendTransacti
     internal.transaction = transaction;
     internal.database = database;
     internal.database_realm = database.ctx;
-    engine.traceChild(instance, database, .{ .name = "idb.database" });
 }
 /// The finish hook (dom.indexeddb.finishTransaction): the steps below, which
 /// cannot wait for a commit the storage sequence is still writing.
@@ -358,9 +365,11 @@ fn finishTransaction(instance: *runtime.Instance, abort: bool) !?bool {
                 aborted = true;
                 internal.aborted = true;
                 if (internal.exception == null) {
-                    internal.exception = try makeException(instance, @errorName(err));
-                    internal.exception_realm = realm;
-                    engine.traceChild(instance, internal.exception.?, .{ .name = "idb.error" });
+                    const exception = try makeException(instance, @errorName(err));
+                    keepException(instance, internal, exception, realm) catch |keep_err| {
+                        runtime.gc.releaseOwned(exception);
+                        return keep_err;
+                    };
                 }
             }
         }
@@ -409,9 +418,11 @@ fn endEvent(instance: *runtime.Instance, did_throw: bool) !bool {
     if (transaction.state == .active) {
         transaction.setInactive();
         if (did_throw) {
-            internal.exception = try interfaces.DOMException.call_constructor(instance.ctx, @import("webidl").Opt(runtime.DOMString).passed(runtime.DOMString.initInterned("An upgrade listener threw")), @import("webidl").Opt(runtime.DOMString).passed(runtime.DOMString.initInterned("AbortError")));
-            internal.exception_realm = instance.ctx;
-            engine.traceChild(instance, internal.exception.?, .{ .name = "idb.error" });
+            const exception = try interfaces.DOMException.call_constructor(instance.ctx, @import("webidl").Opt(runtime.DOMString).passed(runtime.DOMString.initInterned("An upgrade listener threw")), @import("webidl").Opt(runtime.DOMString).passed(runtime.DOMString.initInterned("AbortError")));
+            keepException(instance, internal, exception, instance.ctx) catch |err| {
+                runtime.gc.releaseOwned(exception);
+                return err;
+            };
             internal.aborted = true;
             try transaction.abort();
         }
@@ -698,9 +709,12 @@ const TransactionTask = struct {
             if (is_error and uncancelled) {
                 const exception = try interfaces.IDBRequest.get_error(request);
                 const internal = self.instance.getState(State).own._internal.?;
-                internal.exception = exception;
-                internal.exception_realm = if (exception) |child| child.ctx else null;
-                if (exception) |child| engine.traceChild(self.instance, child, .{ .name = "idb.error" });
+                if (exception) |child| {
+                    try keepException(self.instance, internal, child, child.ctx);
+                } else {
+                    internal.exception = null;
+                    internal.exception_realm = null;
+                }
                 internal.aborted = true;
                 try self.backend.abortForError(error.AbortError);
             }
@@ -710,9 +724,11 @@ const TransactionTask = struct {
     fn abortWithName(self: *TransactionTask, name: []const u8) !void {
         const internal = self.instance.getState(State).own._internal orelse return;
         if (self.backend.state == .finished) return;
-        internal.exception = try makeException(self.instance, name);
-        internal.exception_realm = self.realm;
-        engine.traceChild(self.instance, internal.exception.?, .{ .name = "idb.error" });
+        const exception = try makeException(self.instance, name);
+        keepException(self.instance, internal, exception, self.realm) catch |err| {
+            runtime.gc.releaseOwned(exception);
+            return err;
+        };
         internal.aborted = true;
         try self.backend.abortForError(error.AbortError);
     }
@@ -754,6 +770,14 @@ const TransactionTask = struct {
         self.allocator.destroy(self);
     }
 };
+
+/// The transaction's error is `exception`, kept by an edge first (lane
+/// traceerr1): fails, naming none, when the edge could not be drawn.
+fn keepException(instance: *runtime.Instance, internal: *InternalState, exception: *runtime.Instance, realm: ?runtime.Context) engine.Error!void {
+    try engine.traceChildChecked(instance, exception, .{ .name = "idb.error" });
+    internal.exception = exception;
+    internal.exception_realm = realm;
+}
 
 fn makeException(instance: *runtime.Instance, name: []const u8) !*runtime.Instance {
     return interfaces.DOMException.call_constructor(instance.ctx, @import("webidl").Opt(runtime.DOMString).passed(runtime.DOMString.initInterned(name)), @import("webidl").Opt(runtime.DOMString).passed(runtime.DOMString.initInterned(name)));

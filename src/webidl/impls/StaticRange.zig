@@ -180,17 +180,19 @@ pub fn call_constructor(instance: *runtime.Instance, init_data: dictionaries.Sta
 /// Set the start boundary point; the range keeps its container.
 pub fn setStart(instance: *runtime.Instance, node: *runtime.Instance, offset: u32) !void {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
+    // The edge first (lane traceerr1): a failed one changes nothing.
+    try internal.kept_start.hold(instance, node);
     internal.start_container = node;
     internal.start_offset = offset;
-    internal.kept_start.hold(instance, node);
     internal.start_hold.set(node);
 }
 
 /// Set the end boundary point; the range keeps its container.
 pub fn setEnd(instance: *runtime.Instance, node: *runtime.Instance, offset: u32) !void {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
+    // The edge first (lane traceerr1): a failed one changes nothing.
+    try internal.kept_end.hold(instance, node);
     internal.end_container = node;
     internal.end_offset = offset;
-    internal.kept_end.hold(instance, node);
     internal.end_hold.set(node);
 }

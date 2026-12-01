@@ -411,7 +411,7 @@ pub fn call_constructor(instance: *runtime.Instance, title: runtime.DOMString, o
     // The steps hold this until their task has run: a keep taken before the
     // object has a wrapper is the wrapper's when the binding makes it.
     if (notificationsPermissionState() != ._granted_) {
-        engine.keepPlatformObjectAlive(instance);
+        try engine.keepPlatformObjectAliveChecked(instance);
         notification.kept_alive = true;
         ErrorTask.queue(instance);
     }
@@ -506,8 +506,12 @@ pub fn get_badge(instance: *runtime.Instance) anyerror!runtime.USVString {
 /// A [SameObject] attribute's value made on this read: `slot` keeps it from
 /// now on, traced from this object's wrapper, and the binding gets a hold of
 /// its own (CookieChangeEvent's frozen lists do the same).
-fn keepSameObject(instance: *runtime.Instance, slot: engine.TracedSlot, made: *bool, value: engine.Owned) runtime.JSValue {
-    engine.traceValue(instance, value.value, slot);
+fn keepSameObject(instance: *runtime.Instance, slot: engine.TracedSlot, made: *bool, value: engine.Owned) engine.Error!runtime.JSValue {
+    // Fails, keeping nothing, when it could not be kept (lane traceerr1).
+    engine.traceValueChecked(instance, value.value, slot) catch |err| {
+        value.release();
+        return err;
+    };
     made.* = true;
     return value.take();
 }
@@ -526,7 +530,7 @@ pub fn get_vibrate(instance: *runtime.Instance) anyerror!runtime.JSValue {
     if (internal.has_vibrate) {
         if (engine.tracedValue(instance, vibrate_slot)) |value| return value.take();
     }
-    return keepSameObject(instance, vibrate_slot, &internal.has_vibrate, try frozenNumbers(instance.ctx, internal.vibration_pattern));
+    return try keepSameObject(instance, vibrate_slot, &internal.has_vibrate, try frozenNumbers(instance.ctx, internal.vibration_pattern));
 }
 
 /// The timestamp getter steps are to return this's notification's
@@ -566,7 +570,7 @@ pub fn get_data(instance: *runtime.Instance) anyerror!runtime.JSValue {
         if (engine.tracedValue(instance, data_slot)) |value| return value.take();
     }
     const value = engine.structuredDeserialize(instance.ctx, internal.data) catch return .null;
-    return keepSameObject(instance, data_slot, &internal.has_data, value);
+    return try keepSameObject(instance, data_slot, &internal.has_data, value);
 }
 
 /// The actions getter steps (3.4): a frozen array of a frozen
@@ -580,7 +584,7 @@ pub fn get_actions(instance: *runtime.Instance) anyerror!runtime.JSValue {
     if (internal.has_actions) {
         if (engine.tracedValue(instance, actions_slot)) |value| return value.take();
     }
-    return keepSameObject(instance, actions_slot, &internal.has_actions, try engine.createFrozenArray(instance.ctx, &.{}));
+    return try keepSameObject(instance, actions_slot, &internal.has_actions, try engine.createFrozenArray(instance.ctx, &.{}));
 }
 
 /// The close() method steps are to run the close steps for this's

@@ -105,6 +105,7 @@ fn keepReason(signal: *runtime.Instance, internal: *InternalState, reason: runti
         internal.has_reason = false;
         return;
     }
+    // traced-edges: leak-shape: the reason is read back only through the edge (tracedValue), never by a native pointer, so a lost edge reads as no reason
     engine.traceValue(signal, reason, reason_slot);
     internal.has_reason = true;
 }
@@ -282,18 +283,28 @@ pub fn call_static_timeout(instance: *runtime.Instance, milliseconds: u64) anyer
     const signal = try newSignal(instance.ctx);
     const timer = signal.ctx.timer orelse return signal;
     const internal = getInternal(signal).?;
-    const task = try internal.allocator.create(TimeoutTask);
+    // Before the binding wraps it: the hold is taken by the wrapper. Taken
+    // before the timer is armed (lane traceerr1): a keep the engine could
+    // not record arms no timer, whose fire would release it.
+    engine.keepPlatformObjectAliveChecked(signal) catch |err| {
+        signal.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(signal));
+        return err;
+    };
+    const task = internal.allocator.create(TimeoutTask) catch |err| {
+        releasePendingActivity(signal);
+        signal.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(signal));
+        return err;
+    };
     task.* = .{ .signal = SignalRef.of(signal), .allocator = internal.allocator, .timer = timer };
     // Owned by the timer (TimeoutTask's comment says who frees it on every path); 0 also when the timer
     // cannot promise the drop, and then the signal never times out, as with no timer at all.
     task.id = timer.setTimeoutOwned(milliseconds, &TimeoutTask.fire, task, &TimeoutTask.drop);
     if (task.id == 0) {
         internal.allocator.destroy(task);
+        releasePendingActivity(signal);
         return signal;
     }
     internal.timeout = task;
-    // Before the binding wraps it: the hold is taken by the wrapper.
-    engine.keepPlatformObjectAlive(signal);
     return signal;
 }
 

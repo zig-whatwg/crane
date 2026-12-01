@@ -60,6 +60,7 @@ fn exposed(cue: *runtime.Instance) void {
     const internal = (cue.stateAs(State) orelse return).own._internal orelse return;
     const link = internal.region orelse return;
     if (internal.region_traced or !link.isLive()) return;
+    // traced-edges: leak-shape: the region is a generation Link (same_object.Link answers gone once freed), so a lost edge never reads a freed region
     engine.traceChild(cue, link.instance, region_slot);
     internal.region_traced = true;
 }
@@ -124,7 +125,7 @@ pub fn set_region(instance: *runtime.Instance, value: ?*runtime.Instance) anyerr
         // A cue with no wrapper yet draws its edge when it gets one
         // (`exposed`).
         if (dom.media_elements.mayBeWrapped(instance)) {
-            engine.traceChild(instance, region, region_slot);
+            try engine.traceChildChecked(instance, region, region_slot);
             internal.region_traced = true;
         } else if (internal.region_traced) {
             engine.forgetTracedChild(instance, region_slot);

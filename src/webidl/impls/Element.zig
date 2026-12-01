@@ -62,10 +62,12 @@ fn attrSlot(buffer: []u8, attr: *runtime.Instance) engine.TracedSlot {
     return .{ .name = std.fmt.bufPrint(buffer, "attr:{x}", .{@intFromPtr(attr)}) catch "attr" };
 }
 
-/// `element` keeps `attr`, its node for one of its attributes.
-fn traceAttrNode(element: *runtime.Instance, attr: *runtime.Instance) void {
+/// `element` keeps `attr`, its node for one of its attributes. Fails when
+/// the edge could not be drawn (engine.traceChildChecked; lane traceerr1):
+/// the caller's step fails and the element does not keep the node.
+fn traceAttrNode(element: *runtime.Instance, attr: *runtime.Instance) engine.Error!void {
     var buffer: [48]u8 = undefined;
-    engine.traceChild(element, attr, attrSlot(&buffer, attr));
+    try engine.traceChildChecked(element, attr, attrSlot(&buffer, attr));
 }
 
 /// `element` no longer keeps `attr`. Not from teardown: there the edge goes
@@ -400,10 +402,10 @@ fn setCustomElementRegistry(instance: *runtime.Instance, registry: ?*runtime.Ins
     if (place == .rare) {
         // Made before anything changes, so a failure leaves the old value.
         const association = try rare_data.ensureOwn(rare_data.contextOf(instance), internal.rareHolder(), .custom_element_registry);
-        association.set(instance, registry);
+        try association.set(instance, registry);
     } else if (internal.bits().registry_place == .rare) {
         // Its association let go; its block stays until the element goes.
-        if (rare_data.get(internal.rareHolder().*, .custom_element_registry)) |association| association.set(instance, null);
+        if (rare_data.get(internal.rareHolder().*, .custom_element_registry)) |association| try association.set(instance, null);
     }
     internal.bits().registry_place = place;
 }
@@ -1920,7 +1922,7 @@ fn ensureAttrNode(instance: *runtime.Instance, internal: *InternalState, index: 
     errdefer _ = list.take(allocator, name);
     if (old) |dead| forgetAttrNode(instance, dead.instance);
     try dom.attr_nodes.attach(attr, instance);
-    traceAttrNode(instance, attr);
+    try traceAttrNode(instance, attr);
     return attr;
 }
 
@@ -1945,7 +1947,7 @@ fn adoptAttrNode(instance: *runtime.Instance, internal: *InternalState, index: u
     try dom.attr_nodes.attach(attr, instance);
     const old = try list.put(runtime.allocatorOf(instance), name, dom.element_data.AttrNodeLink.to(attr));
     if (old) |previous| forgetAttrNode(instance, previous.instance);
-    traceAttrNode(instance, attr);
+    try traceAttrNode(instance, attr);
 }
 
 /// Operation: setAttributeNS
@@ -2983,7 +2985,9 @@ fn attachShadowRootSteps(instance: *runtime.Instance, internal: *InternalState, 
     // Here, in the step itself, so every attach - scripted and declarative -
     // runs it.
     dom.shadow_hosts.attached(instance, shadow_root);
-    rare_data.keptHandOut(internal.rareHolder(), .shadow_root, instance, shadow_root);
+    // Fails with the attach done (lane traceerr1): the shadow root is the
+    // element's, and the walk keeps its wrapper with its host's tree.
+    try rare_data.keptHandOut(internal.rareHolder(), .shadow_root, instance, shadow_root);
     // And the shadow root keeps its host, whose `host` it answers for its
     // whole life: script routinely holds only the shadow root
     // (`document.createElement("div").attachShadow(...)`). Blink traces it
@@ -2992,7 +2996,7 @@ fn attachShadowRootSteps(instance: *runtime.Instance, internal: *InternalState, 
     // script holds either and go together once it holds neither. Drawn
     // second: until the host's edge above, nothing kept the shadow root's
     // new wrapper.
-    engine.traceChild(shadow_root, instance, .{ .name = "host" });
+    try engine.traceChildChecked(shadow_root, instance, .{ .name = "host" });
 
     return shadow_root;
 }

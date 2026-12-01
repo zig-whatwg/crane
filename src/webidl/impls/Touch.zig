@@ -124,7 +124,7 @@ pub fn call_constructor(instance: *runtime.Instance, touchInitDict: dictionaries
         .touch_type = d.touchType orelse ._direct_,
     };
     state.own._internal = internal;
-    engine.traceChild(instance, d.target, target_slot);
+    try engine.traceChildChecked(instance, d.target, target_slot);
     internal.target_drawn = true;
 }
 

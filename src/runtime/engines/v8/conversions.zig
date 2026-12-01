@@ -3276,7 +3276,7 @@ pub fn toV8Sequence(
         // and released a sequence<any> element's handle, the impl's.
         defer if (memberValueIsOwned(T, item)) v8.v8_Value_Dispose(v8_value);
         // Another world's object as this world's (`memberAcrossWorlds`).
-        const across = memberAcrossWorlds(T, item, isolate, context, v8_value);
+        const across = try memberAcrossWorlds(T, item, isolate, context, v8_value);
         defer if (across) |made| v8.v8_Value_Dispose(made);
         _ = v8.v8_Array_Set(array, context, @intCast(i), across orelse v8_value);
     }
@@ -3294,6 +3294,7 @@ pub fn toV8Record(
 ) ConversionError!*v8.Object {
     // CROSS-REALM SUPPORT: Create object in specified context for correct prototype chain
     const object = v8.v8_Object_NewInContext(context) orelse return ConversionError.OutOfMemory;
+    errdefer v8.v8_Object_Dispose(object);
 
     for (rec.entries) |entry| {
         const key_str = if (K == runtime.DOMString)
@@ -3310,7 +3311,7 @@ pub fn toV8Record(
 
         const value_v8 = try toV8Value(V, isolate, context, entry.value);
         // Another world's object as this world's (`memberAcrossWorlds`).
-        const across = memberAcrossWorlds(V, entry.value, isolate, context, value_v8);
+        const across = try memberAcrossWorlds(V, entry.value, isolate, context, value_v8);
         defer if (across) |made| v8.v8_Value_Dispose(made);
         _ = v8.v8_Object_Set(object, context, @ptrCast(key_str), across orelse value_v8);
     }
@@ -3745,8 +3746,9 @@ fn memberDefaultToV8(comptime M: type, comptime default: anytype, isolate: *v8.I
 /// (protocol_worlds.agentHasWorlds: one call, no lock). THE FAST PATH: every
 /// other member pays nothing, and a held value of an agent with no world
 /// one predictable branch. OWNED by the caller when not null - released once
-/// the object holds it; null: `converted` itself goes in.
-pub fn memberAcrossWorlds(comptime M: type, value: M, isolate: *v8.Isolate, context: *v8.Context, converted: *v8.Value) ?*v8.Value {
+/// the object holds it; null: `converted` itself goes in. OutOfMemory as
+/// protocol_worlds.acrossWorlds's: the conversion fails (lane traceerr1).
+pub fn memberAcrossWorlds(comptime M: type, value: M, isolate: *v8.Isolate, context: *v8.Context, converted: *v8.Value) error{OutOfMemory}!?*v8.Value {
     if (comptime !holdsEngineValue(M)) return null;
     if (!isHeldHandle(M, value)) return null;
     const protocol_worlds = @import("protocol_worlds.zig");
@@ -3828,7 +3830,7 @@ fn writeDictionaryMembers(comptime T: type, isolate: *v8.Isolate, context: *v8.C
                 // an Opt by its inner value, an `any` by its arm).
                 defer if (memberValueIsOwned(field.type, field_value)) v8.v8_Value_Dispose(field_v8);
                 // Another world's object as this world's (`memberAcrossWorlds`).
-                const across = memberAcrossWorlds(field.type, field_value, isolate, context, field_v8);
+                const across = try memberAcrossWorlds(field.type, field_value, isolate, context, field_v8);
                 defer if (across) |made| v8.v8_Value_Dispose(made);
                 defineMember(context, obj, key_v8, across orelse field_v8);
             } else if (comptime default_index != null) {
@@ -3859,7 +3861,7 @@ fn writeDefaultToJsonMembers(comptime T: type, isolate: *v8.Isolate, context: *v
         const field_v8 = try toV8Value(field_type, isolate, context, field_value);
         // A null is the Null toV8Null made (`memberValueIsOwned`).
         defer if (memberValueIsOwned(field_type, field_value)) v8.v8_Value_Dispose(field_v8);
-        const across = memberAcrossWorlds(field_type, field_value, isolate, context, field_v8);
+        const across = try memberAcrossWorlds(field_type, field_value, isolate, context, field_v8);
         defer if (across) |made| v8.v8_Value_Dispose(made);
         defineMember(context, obj, key_v8, across orelse field_v8);
     }
@@ -3983,7 +3985,10 @@ pub fn toV8Value(
                 // pointer is valid and handles conversion appropriately.
                 break :blk @ptrCast(h.ptr);
             },
-            .instance => |i| instanceToV8(isolate, @ptrCast(@alignCast(i))),
+            // A wrap its cache could not record is the conversion's
+            // OutOfMemory, never undefined (lane traceerr1, ruling
+            // traceerr1-4).
+            .instance => |i| try instanceToV8Checked(isolate, @ptrCast(@alignCast(i))),
         };
     }
     if (T == runtime.OptionalJSValue) {
@@ -4097,7 +4102,7 @@ pub fn toV8Value(
                     // copied them into the object.
                     defer if (is_string_pointer or memberValueIsOwned(ValueType, entry.value)) v8.v8_Value_Dispose(val_v8);
                     // Another world's object as this world's (`memberAcrossWorlds`).
-                    const across = memberAcrossWorlds(ValueType, entry.value, isolate, context, val_v8);
+                    const across = try memberAcrossWorlds(ValueType, entry.value, isolate, context, val_v8);
                     defer if (across) |made| v8.v8_Value_Dispose(made);
                     _ = v8.v8_Object_CreateDataProperty(obj, context, @ptrCast(key_v8), across orelse val_v8);
                 }
@@ -4166,7 +4171,7 @@ pub fn toV8Value(
                 if (field.type == *const anyopaque or field.type == *anyopaque) {
                     // The anyopaque pointer is actually a *runtime.Instance
                     const instance: *runtime.Instance = @ptrCast(@alignCast(@constCast(field_value)));
-                    return instanceToV8(isolate, instance);
+                    return instanceToV8Checked(isolate, instance);
                 }
 
                 // For other types, recursively convert
@@ -4186,11 +4191,15 @@ pub fn toV8Value(
     // Handle *runtime.Instance pointers - these need to be wrapped as V8 objects
     // This enables toV8Sequence to work with []const *runtime.Instance
     // Use comptime type check to handle both direct type and type aliases (like WindowProxy)
+    //
+    // A wrap its cache could not record is the conversion's OutOfMemory - the
+    // operation's or attribute's exception - never undefined handed to
+    // script (lane traceerr1, ruling traceerr1-4).
     if (T == *runtime.Instance) {
-        return instanceToV8(isolate, value);
+        return instanceToV8Checked(isolate, value);
     }
     if (T == *const runtime.Instance) {
-        return instanceToV8(isolate, @constCast(value));
+        return instanceToV8Checked(isolate, @constCast(value));
     }
 
     // Handle pointers - Check if pointer child is runtime.Instance to handle type aliases
@@ -4199,7 +4208,7 @@ pub fn toV8Value(
         // Check if this is a pointer to runtime.Instance (handles type aliases like WindowProxy)
         if (child_type == runtime.Instance) {
             const instance: *runtime.Instance = @ptrCast(@alignCast(@constCast(value)));
-            return instanceToV8(isolate, instance);
+            return instanceToV8Checked(isolate, instance);
         }
         // Return undefined for unknown pointer types to prevent crashes
         return toV8Undefined(isolate);
@@ -4614,7 +4623,13 @@ fn newQuotaExceededError(isolate: *v8.Isolate, context: *v8.Context, message: []
     const instance = QuotaExceededError.call_constructor(realm, Message.passed(runtime.DOMString.initInterned(message)), Options.notPassed()) catch return null;
     v8.v8_Context_Enter(context);
     defer v8.v8_Context_Exit(context);
-    const wrapper = instanceToV8(isolate, instance);
+    // A wrap its cache could not record left the exception unwrapped: it is
+    // ours to free, as a failed construction is (lane traceerr1) - left, it
+    // was owned by nothing.
+    const wrapper = instanceToV8Checked(isolate, instance) catch {
+        runtime.gc.releaseFailedConstruction(instance);
+        return null;
+    };
     if (v8.v8_Value_IsUndefined(wrapper)) return null;
     return v8.v8_Global_Clone(wrapper);
 }
@@ -4918,11 +4933,30 @@ pub fn instanceToV8Object(
     return obj;
 }
 
+/// Ruling traceerr1-4's scope (lane traceerr1): of the errors a binding step
+/// meets while it makes a value for script - a getter's steps, the
+/// conversion of their result, a value crossing isolated worlds - only
+/// OutOfMemory, a value it could not make (a wrapper its cache could not
+/// record), newly throws. Every other error keeps the answer it had before
+/// the lane: a property read as absent, an undefined, the step's own
+/// TypeError (ruling traceerr1-5's note: a weak named element a garbage
+/// tree no longer reaches answers NotFoundError, and reads as absent).
+/// Pinned by tests/v8/traceerr1_unchecked_wrap_test.zig.
+pub fn isValueNotMade(err: anyerror) bool {
+    return err == error.OutOfMemory;
+}
+
 /// Convert runtime.Instance to V8 Value with correct prototype chain
 ///
-/// This is the preferred function for returning interface instances from
-/// property getters and methods. It uses the template registry to wrap
-/// the instance with the correct V8 prototype chain.
+/// A wrap its cache could not record answers UNDEFINED here: the binding
+/// never calls this form, only tests that wrap with memory do. Every
+/// conversion that hands script a platform object uses
+/// `instanceToV8Checked`, whose OutOfMemory is the step's exception (lane
+/// traceerr1, ruling traceerr1-4) - an undefined in its place was a wrong
+/// value script could not tell from a real one.
+///
+/// It uses the template registry to wrap the instance with the correct V8
+/// prototype chain.
 ///
 /// Unlike instanceToV8Object (which creates a plain object), this function:
 /// 1. Looks up the interface name from the instance's vtable
