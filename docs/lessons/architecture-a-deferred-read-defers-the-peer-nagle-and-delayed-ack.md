@@ -1,6 +1,7 @@
 # Architecture: A deferred read defers the peer too - Nagle and the delayed ACK
 
 **Date**: 2026-09-30
+**Status** (2026-11-30, lane netthread1): the cause is gone - the Browser's network thread reads every response as it arrives, whatever the page's script does, so the peer's next segment is acknowledged on time. AgentFetches.catchUp only delivers what the thread has published now; it goes with XMLHttpRequest's call to it.
 **Lesson**: A single-threaded engine that reads its sockets only between tasks
 does not just learn late what has arrived: it can make the rest arrive late. A
 peer behind Nagle holds its next small segment until the first is

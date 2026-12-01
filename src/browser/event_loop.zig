@@ -172,6 +172,8 @@ pub const EventLoop = struct {
     /// pumps each turn - every fetch the agent's realms started, and no
     /// other agent's. Null for a loop whose agent has none.
     fetches: ?*AgentFetches = null,
+    /// The fetches whose network wakes this loop's sink (`wireFetches`).
+    wired_fetches: ?*AgentFetches = null,
 
     /// The documents the back/forward cache holds, each with the tasks that
     /// wait for it (`suspendDocument`), in the order they were suspended.
@@ -722,6 +724,26 @@ pub const EventLoop = struct {
         if (std.debug.runtime_safety) std.debug.assert(std.Thread.getCurrentId() == self.owner_thread);
     }
 
+    /// The network thread's news for `fetches` wakes this loop's wait (its
+    /// TaskSink), from now on: set once per fetches, on its first turn. The
+    /// target holds a reference to the sink, which the fetches' scheduler
+    /// lets go at its end.
+    fn wireFetches(self: *Self, fetches: *AgentFetches) void {
+        if (self.wired_fetches == fetches) return;
+        self.wired_fetches = fetches;
+        fetches.scheduler.setWake(.{ .context = self.sink.retain(), .wake = wakeSink, .release = releaseSink });
+    }
+
+    fn wakeSink(context: *anyopaque) void {
+        const sink: *runtime.TaskSink = @ptrCast(@alignCast(context));
+        sink.notify();
+    }
+
+    fn releaseSink(context: *anyopaque) void {
+        const sink: *runtime.TaskSink = @ptrCast(@alignCast(context));
+        sink.release();
+    }
+
     // ========================================================================
     // A turn
     // ========================================================================
@@ -771,11 +793,14 @@ pub const EventLoop = struct {
         // between tasks, never inside script (runtime.gc.DeferredTeardown).
         if (self.runDeferredTeardown()) did_work = true;
 
-        // Step 2c: move the fetches in flight along. A fetch that ended
-        // queues its task for the next turn. The wait below is sliced at 1ms
-        // (native_timer.zig), and a fetch in flight is pending work, so the
-        // loop never sleeps through a response.
+        // Step 2c: hand the fetches what the Browser's network thread
+        // received for them (fetch.network.NetworkThread: transfers run there
+        // while script runs). A fetch that ended queues its task for the next
+        // turn. The thread's news wakes the wait below (`wireFetches`), so a
+        // response is delivered when it arrives, not at the end of a slice
+        // (queue item 86).
         if (self.fetches) |fetches| {
+            self.wireFetches(fetches);
             if (fetches.pump()) did_work = true;
         }
 

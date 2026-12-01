@@ -71,6 +71,8 @@ pub const WorkerEventLoop = struct {
     /// The worker agent's fetches (its AgentHost's), set with `agent`: every
     /// fetch the worker's realm started, pumped here each turn.
     fetches: ?*AgentFetches = null,
+    /// The fetches whose network wakes this loop's sink (`wireFetches`).
+    wired_fetches: ?*AgentFetches = null,
     /// The worker's inbox (the link's worker_sink). A reference.
     sink: *runtime.TaskSink,
     timers: *TimerManager,
@@ -214,8 +216,10 @@ pub const WorkerEventLoop = struct {
             }
         }
 
-        // 4. The worker agent's fetches.
+        // 4. The worker agent's fetches: what the Browser's network thread
+        // received for them. Its news wakes the wait below (`wireFetches`).
         if (self.fetches) |fetches| {
+            self.wireFetches(fetches);
             if (fetches.pump()) did_work = true;
         }
 
@@ -268,6 +272,26 @@ pub const WorkerEventLoop = struct {
     }
 
     /// How long a turn may wait (ns): 0 not at all, null with no limit.
+    /// The network thread's news for `fetches` wakes this loop's wait (its
+    /// TaskSink), from now on: set once per fetches, on its first turn. The
+    /// target holds a reference to the sink, which the fetches' scheduler
+    /// lets go at its end.
+    fn wireFetches(self: *WorkerEventLoop, fetches: *AgentFetches) void {
+        if (self.wired_fetches == fetches) return;
+        self.wired_fetches = fetches;
+        fetches.scheduler.setWake(.{ .context = self.sink.retain(), .wake = wakeSink, .release = releaseSink });
+    }
+
+    fn wakeSink(context: *anyopaque) void {
+        const sink: *runtime.TaskSink = @ptrCast(@alignCast(context));
+        sink.notify();
+    }
+
+    fn releaseSink(context: *anyopaque) void {
+        const sink: *runtime.TaskSink = @ptrCast(@alignCast(context));
+        sink.release();
+    }
+
     fn waitBound(self: *WorkerEventLoop) ?u64 {
         if (self.sink.hasPosted()) return 0;
         // A tree still waiting for its teardown: the next turn frees more.
