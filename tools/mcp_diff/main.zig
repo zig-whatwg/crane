@@ -395,7 +395,26 @@ pub const Expected = struct {
     /// The tool call's number in its case, from 1 (sleeps not counted).
     call: u32,
     reason: []const u8,
+    /// Lines (both answers') that start with one of these are left out of
+    /// the comparison: the difference the reason explains, and only it
+    /// (audit report C L4).
+    drop_line_prefixes: []const []const u8 = &.{},
+    /// Sections (a heading line and the lines up to the next line that
+    /// starts with '#') whose lines compare in any order.
+    unordered_sections: []const []const u8 = &.{},
+    /// The whole call differs and the reason says why: a behaviour, not a
+    /// line, differs (a refusal where the other side answers).
+    whole_call: bool = false,
 };
+
+/// A call's verdict (lane mcp4, audit report C L4).
+pub const Verdict = enum { equal, expected, stale, differs };
+
+/// TODO(mcp4): red stub - the masked comparison lands next.
+pub fn callVerdict(arena: Allocator, cases: Cases, case: []const u8, call: usize, a: client.Answer, b: client.Answer) !Verdict {
+    _ = .{ arena, cases, case, call };
+    return if (sameAnswer(a, b)) .equal else .differs;
+}
 
 pub const Cases = struct {
     cases: []const Case,
@@ -1019,7 +1038,7 @@ test "cases: a tools/list call and a case's flags; the list call has an answer a
     const arena = arena_state.allocator();
     const cases = try parseCases(arena,
         \\{"cases":[{"name":"l","flags":["--no-page-id-routing"],"calls":[{"list_tools":["click","nope"]},{"tool":"list_pages"}]}],
-        \\ "expected":[{"case":"l","call":2,"reason":"r"}]}
+        \\ "expected":[{"case":"l","call":2,"reason":"r","whole_call":true}]}
     );
     try std.testing.expectEqualStrings("", try checkCases(cases));
     try std.testing.expectEqualStrings("--no-page-id-routing", cases.cases[0].flags[0]);
@@ -1035,7 +1054,7 @@ test "cases: a tools/list call and a case's flags; the list call has an answer a
     // A Chrome-only call has no compared answer; another side is refused.
     const one_side = try parseCases(arena,
         \\{"cases":[{"name":"s","files":true,"copy_to_crane":["x.heapsnapshot"],"calls":[{"tool":"take_heapsnapshot","side":"chrome","args":{"pageId":1,"filePath":"{files}/x.heapsnapshot"}},{"tool":"get_heapsnapshot_summary","args":{"filePath":"{files}/x.heapsnapshot"}}]}],
-        \\ "expected":[{"case":"s","call":1,"reason":"r"}]}
+        \\ "expected":[{"case":"s","call":1,"reason":"r","whole_call":true}]}
     );
     try std.testing.expectEqualStrings("", try checkCases(one_side));
     try std.testing.expect(!one_side.cases[0].calls[0].answered());
@@ -1076,9 +1095,9 @@ test "classifyTools and writeResultsJson produce valid structured summary JSON" 
     try std.testing.expectEqual(@as(usize, 0), res.summary.tools_differs);
     try std.testing.expectEqual(@as(usize, 8), res.summary.tools_needs_renderer);
     try std.testing.expectEqual(@as(usize, 10), res.summary.tools_chrome_only);
-    // configure_webauthn and the two WebMCP tools wait for lanes webauthn1
-    // and webmcp1.
-    try std.testing.expectEqual(@as(usize, 3), res.summary.tools_not_implemented);
+    // The two WebMCP tools wait for lane webmcp1 (queue 0c);
+    // configure_webauthn is lane mcp4's.
+    try std.testing.expectEqual(@as(usize, 2), res.summary.tools_not_implemented);
 
     var out: Io.Writer.Allocating = .init(arena);
     try writeResultsJson(&out.writer, res.summary, res.tools, &recs);
@@ -1086,10 +1105,61 @@ test "classifyTools and writeResultsJson produce valid structured summary JSON" 
     try std.testing.expectEqual(@as(i64, 1), parsed.object.get("version").?.integer);
     try std.testing.expectEqual(@as(usize, 66), parsed.object.get("tools").?.array.items.len);
     try std.testing.expectEqual(@as(usize, 1), parsed.object.get("cases").?.array.items.len);
-    try std.testing.expectEqual(@as(i64, 3), parsed.object.get("summary").?.object.get("toolsNotImplemented").?.integer);
+    try std.testing.expectEqual(@as(i64, 2), parsed.object.get("summary").?.object.get("toolsNotImplemented").?.integer);
 }
 
 test {
     _ = client;
     _ = user_agent;
+}
+
+test "an expected difference hides only the lines it names; the rest must be equal; one with nothing left to hide is stale" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const cases = try parseCases(arena,
+        \\{"cases":[{"name":"n","calls":[{"tool":"get_network_request","args":{}},{"tool":"wait_for","args":{}}]}],
+        \\ "expected":[{"case":"n","call":1,"reason":"r","drop_line_prefixes":["- sec-ch-ua","- user-agent:"],"unordered_sections":["### Request Headers"]},
+        \\             {"case":"n","call":2,"reason":"r","whole_call":true}]}
+    );
+    try std.testing.expectEqualStrings("", try checkCases(cases));
+    const chrome: client.Answer = .{ .text = "## Request\n### Request Headers\n- sec-ch-ua:\"x\"\n- user-agent:Chrome\n- b:2\n- a:1\n### Response Body\nok", .is_error = false };
+    const crane: client.Answer = .{ .text = "## Request\n### Request Headers\n- a:1\n- b:2\n- user-agent:Crane\n### Response Body\nok", .is_error = false };
+    const crane_body: client.Answer = .{ .text = "## Request\n### Request Headers\n- a:1\n- b:2\n- user-agent:Crane\n### Response Body\nnot ok", .is_error = false };
+    const crane_header: client.Answer = .{ .text = "## Request\n### Request Headers\n- a:1\n- b:3\n- user-agent:Crane\n### Response Body\nok", .is_error = false };
+    try std.testing.expectEqual(Verdict.expected, try callVerdict(arena, cases, "n", 1, chrome, crane));
+    // What the mask does not name still differs.
+    try std.testing.expectEqual(Verdict.differs, try callVerdict(arena, cases, "n", 1, chrome, crane_body));
+    try std.testing.expectEqual(Verdict.differs, try callVerdict(arena, cases, "n", 1, chrome, crane_header));
+    // Equal answers under an entry: the entry is stale.
+    try std.testing.expectEqual(Verdict.stale, try callVerdict(arena, cases, "n", 1, chrome, chrome));
+    // A whole-call entry says so; it too is stale once equal.
+    try std.testing.expectEqual(Verdict.expected, try callVerdict(arena, cases, "n", 2, chrome, crane_body));
+    try std.testing.expectEqual(Verdict.stale, try callVerdict(arena, cases, "n", 2, crane, crane));
+    // No entry.
+    const plain = try parseCases(arena,
+        \\{"cases":[{"name":"p","calls":[{"tool":"list_pages","args":{}}]}]}
+    );
+    try std.testing.expectEqual(Verdict.equal, try callVerdict(arena, plain, "p", 1, crane, crane));
+    try std.testing.expectEqual(Verdict.differs, try callVerdict(arena, plain, "p", 1, chrome, crane));
+    // An entry must name its lines or say it hides the whole call.
+    const unsaid = try parseCases(arena,
+        \\{"cases":[{"name":"u","calls":[{"tool":"list_pages","args":{}}]}],"expected":[{"case":"u","call":1,"reason":"r"}]}
+    );
+    try std.testing.expectEqualStrings("an expected difference names no lines to hide (drop_line_prefixes, unordered_sections) and does not say it hides its whole call (whole_call)", try checkCases(unsaid));
+}
+
+test "normalised: a WebAuthn credential id keeps only its length; the localhost fixture origin" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const places: Places = .{ .origin = "http://127.0.0.1:9" };
+    try std.testing.expectEqualStrings(
+        "- credentialId={credentialId:4}, rpId=localhost\nnavigated to {fixture_localhost}/w.html and {fixture}/x.html",
+        try normalize(arena, "- credentialId=a-_9, rpId=localhost\nnavigated to http://localhost:9/w.html and http://127.0.0.1:9/x.html", places),
+    );
+    const cases = try parseCases(arena,
+        \\{"cases":[{"name":"w","calls":[{"tool":"navigate_page","args":{"url":"{fixture_localhost}/w.html"}}]}]}
+    );
+    try std.testing.expectEqualStrings("{\"url\":\"http://localhost:9/w.html\"}", try argsJson(arena, cases.cases[0].calls[0].args, places));
 }
