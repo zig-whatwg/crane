@@ -65,11 +65,28 @@ pub const Usage = struct {
     resident: u64,
     /// When the process started (the host's unit: `absoluteNow`).
     start_abs: u64 = 0,
+    /// macOS: the kernel's high-water mark of `footprint` since the
+    /// process's interval was last started (`resetPeak`) - every transient
+    /// peak between two samples included - and since the process started;
+    /// 0 where the host keeps none ([ruling tools3-2], queue 81).
+    peak_interval: u64 = 0,
+    peak_lifetime: u64 = 0,
 };
 
 pub fn usageOf(pid: i32) ?Usage {
     if (!supported) return null;
     return os.usageOf(pid);
+}
+
+/// Whether the host keeps a footprint high-water mark per process
+/// (`Usage.peak_interval`, `Usage.peak_lifetime`): macOS's ledger. Linux's
+/// VmHWM is the resident size's, not the footprint this tool reads there.
+pub const tracks_peak = builtin.os.tag == .macos;
+
+/// Starts `pid`'s high-water interval again (macOS); false where it cannot.
+pub fn resetPeak(pid: i32) bool {
+    if (!tracks_peak) return false;
+    return os.resetPeak(pid);
 }
 
 /// The most processes one set holds; more are ignored (and the count says
@@ -185,6 +202,28 @@ pub const Reading = struct {
         return t;
     }
 
+    /// The set's high-water marks: each process's summed - exact for one
+    /// process (Crane's console), an upper bound for several, whose peaks
+    /// need not coincide. Null when a member has none.
+    pub fn peakInterval(r: *const Reading) ?u64 {
+        return r.sumPeak(.peak_interval);
+    }
+
+    pub fn peakLifetime(r: *const Reading) ?u64 {
+        return r.sumPeak(.peak_lifetime);
+    }
+
+    fn sumPeak(r: *const Reading, comptime field: std.meta.FieldEnum(Usage)) ?u64 {
+        if (r.count == 0) return null;
+        var t: u64 = 0;
+        for (r.all()) |u| {
+            const v = @field(u, @tagName(field));
+            if (v == 0) return null;
+            t += v;
+        }
+        return t;
+    }
+
     /// CPU and instructions used from `before` to `r`: per pid, a process
     /// new since `before` counting from zero.
     pub fn since(r: *const Reading, before: *const Reading) Delta {
@@ -290,6 +329,39 @@ test "this process reads: CPU and a footprint, and instructions where the host c
         b = usageOf(me) orelse return error.TestUnexpectedResult;
     }
     try testing.expect(b.cpu_ns > a.cpu_ns);
+}
+
+test "the kernel's high-water mark of this process's footprint: a spike between two readings is in it, and a reset starts it at the footprint now ([ruling tools3-2])" {
+    if (!tracks_peak) return error.SkipZigTest;
+    const me: i32 = @intCast(std.c.getpid());
+    // The reset is found at run time; a system without it reads no mark.
+    if (!resetPeak(me)) return error.SkipZigTest;
+    const before = usageOf(me) orelse return error.TestUnexpectedResult;
+    try testing.expect(before.peak_interval > 0 and before.peak_lifetime >= before.peak_interval);
+    // A 64 MiB spike, written (so it is in the footprint) and given back:
+    // no reading is taken while it is there.
+    const size = 64 << 20;
+    // The page allocator maps it whole and unmaps it on free.
+    const mem = try std.heap.page_allocator.alloc(u8, size);
+    @memset(mem, 0xa5);
+    std.mem.doNotOptimizeAway(mem[size - 1]);
+    std.heap.page_allocator.free(mem);
+    const after = usageOf(me) orelse return error.TestUnexpectedResult;
+    try testing.expect(after.peak_interval >= before.footprint + size - (4 << 20));
+    try testing.expect(after.footprint < after.peak_interval - (32 << 20));
+    try testing.expect(after.peak_lifetime >= after.peak_interval);
+    // Started again: the spike is behind it.
+    try testing.expect(resetPeak(me));
+    const again = usageOf(me) orelse return error.TestUnexpectedResult;
+    try testing.expect(again.peak_interval < after.peak_interval - (32 << 20));
+    try testing.expect(again.peak_lifetime >= after.peak_interval);
+    // A set of one process: its mark is the set's.
+    var r: Reading = .{};
+    r.usages[0] = again;
+    r.count = 1;
+    try testing.expectEqual(@as(?u64, again.peak_interval), r.peakInterval());
+    r.usages[0].peak_interval = 0;
+    try testing.expectEqual(@as(?u64, null), r.peakInterval());
 }
 
 test "a set: the root and its descendants, with no pid twice" {
