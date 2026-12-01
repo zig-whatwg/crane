@@ -1158,9 +1158,17 @@ pub const NetworkThread = struct {
                     // goes on in one the agent has handed on (or a new one).
                     var next = ex.spare.pop() orelse Exchange.Bytes.empty;
                     ex.spare_capacity -= next.capacity;
-                    // A new one starts at a piece's size, what a perform brings
-                    // mostly, so that it seldom grows (each growth a copy).
-                    if (next.capacity == 0) next.ensureTotalCapacityPrecise(ex.allocator, NetworkScheduler.delivery_piece) catch {};
+                    // A new one, for a body still arriving, starts at the size of
+                    // what the last perform brought (at most a piece), so that a
+                    // stream's seldom grows (each growth a copy) and a small
+                    // body's costs a small block: a 64 KiB block for every small
+                    // response read fetch.loopback-small's instructions 1.065
+                    // (costpair-be6cf4db0-fetch) against 1.044 without one. A
+                    // transfer that is over needs none.
+                    if (next.capacity == 0 and ex.ended == null) {
+                        const want = std.math.ceilPowerOfTwo(usize, t.bodyReceived().len) catch NetworkScheduler.delivery_piece;
+                        next.ensureTotalCapacityPrecise(ex.allocator, @min(want, NetworkScheduler.delivery_piece)) catch {};
+                    }
                     const filled = t.takeBody(next);
                     ex.body.appendAssumeCapacity(filled);
                     ex.body_len += filled.items.len;
