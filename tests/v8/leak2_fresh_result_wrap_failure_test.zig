@@ -1,0 +1,286 @@
+//! A fresh platform object an operation or a getter returns, whose wrap
+//! fails, is freed by the binding - it is the binding's alone (lane leak2,
+//! queue 107; [ruling leak2-5]: freshness is DECLARED, never inferred - an
+//! allowlist whose default is keep).
+//!
+//! traceerr1 made a wrap its realm's cache could not record the member's
+//! OutOfMemory (ruling traceerr1-4), never undefined. What the member made
+//! for that result was then owned by no one: not wrapped, kept by nothing,
+//! freed by nothing - a leak, one instance per failed call, until its
+//! Browser ended. It cannot be inferred from the wrap state:
+//! engine.provablyUnwrapped is just as true of a child its owner keeps and
+//! script has not read yet (a [SameObject] attribute's first read), and
+//! freeing that would free it under its owner. The binding frees a result
+//! only when the member is declared to return a new object: WebIDL's
+//! [NewObject] ("a reference to a newly created object must always be
+//! returned"), or an attribute in codegen's fresh-results list (IDL cannot
+//! mark an attribute [NewObject]).
+//!
+//! The cache's inserts are made to fail as traceerr1_unchecked_wrap_test.zig
+//! makes them: every allocation of the realm cache's allocator, its free
+//! records set aside. The sweep at the end reads every accessor of a set of
+//! constructible objects with its wraps failing and names each one that left
+//! a platform object owned by nothing.
+
+const std = @import("std");
+const test_process = @import("test_process.zig");
+const testing = std.testing;
+const runtime = @import("runtime");
+const v8 = @import("v8");
+const protocol = @import("engine");
+const interfaces = @import("interfaces");
+
+const WindowHost = struct {
+    fn createGlobalObject(r: runtime.Context, global_this: runtime.JSValue, host: ?*anyopaque) ?*runtime.Instance {
+        _ = global_this;
+        _ = host;
+        return interfaces.Window.init(std.heap.c_allocator, r) catch null;
+    }
+};
+
+/// Counts what the realm reports. The sweep calls into objects it does not
+/// know, so a report there is counted, not failed on.
+const Reports = struct {
+    count: usize = 0,
+
+    fn report(host: ?*anyopaque, info: *const protocol.ErrorInfo) void {
+        const self: *Reports = @ptrCast(@alignCast(host.?));
+        self.count += 1;
+        _ = info;
+    }
+
+    fn reporter(self: *Reports) protocol.Reporter {
+        return .{ .report = report, .host = self };
+    }
+};
+
+const Page = struct {
+    agent: *protocol.Agent,
+    realm: runtime.Context,
+
+    fn open() !Page {
+        test_process.start();
+        const no_hooks: protocol.HostHooks = .{};
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        errdefer protocol.destroyAgent(agent);
+        const realm = try protocol.createWindowRealm(&.{
+            .agent_cluster_cross_origin_isolated = true,
+            .agent = agent,
+            .allocator = std.heap.c_allocator,
+            .from_snapshot = false,
+            .timer = null,
+            .origin = "https://example.test",
+            .create_global_object = WindowHost.createGlobalObject,
+        });
+        return .{ .agent = agent, .realm = realm };
+    }
+
+    fn close(self: Page) void {
+        protocol.destroyWindowRealm(self.realm, .global_detached);
+        protocol.destroyAgent(self.agent);
+    }
+
+    /// The string `source` completes with, OWNED by testing.allocator.
+    fn string(self: Page, source: []const u8) ![]u8 {
+        var reports: Reports = .{};
+        return protocol.evaluateClassicScriptToString(self.realm, .{ .utf8 = source }, "", null, testing.allocator, reports.reporter());
+    }
+
+    fn expect(self: Page, source: []const u8, expected: []const u8) !void {
+        const got = try self.string(source);
+        defer testing.allocator.free(got);
+        try testing.expectEqualStrings(expected, got);
+    }
+
+    /// `source` run with the realm cache's inserts failing; what it
+    /// completes with, OWNED.
+    fn underFailure(self: Page, source: []const u8) ![]u8 {
+        var inserts: FailingInserts = undefined;
+        inserts.start(self);
+        defer inserts.restore();
+        return self.string(source);
+    }
+
+    /// A full collection, twice: every wrapper script dropped is finalized,
+    /// and with it what only its object held.
+    fn collect(self: Page) !void {
+        try protocol.performMicrotaskCheckpoint(self.agent);
+        const Collect = struct {
+            fn steps(data: ?*anyopaque) void {
+                protocol.requestGarbageCollection(@ptrCast(@alignCast(data.?)));
+            }
+        };
+        try protocol.runInRealm(self.realm, Collect.steps, self.agent);
+        try protocol.runInRealm(self.realm, Collect.steps, self.agent);
+    }
+
+    fn cache(self: Page) *v8.wrapper_cache_mod.WrapperCache {
+        return @ptrCast(@alignCast(self.realm.getV8WrapperCacheStorage().?));
+    }
+};
+
+/// The realm cache's inserts fail until `restore` (traceerr1's method): its
+/// allocator fails every allocation, and its free records are set aside so
+/// an insert must allocate a chunk.
+const FailingInserts = struct {
+    cache: *v8.wrapper_cache_mod.WrapperCache,
+    failing: std.testing.FailingAllocator,
+    saved: std.mem.Allocator,
+    spare: bool,
+
+    fn start(self: *FailingInserts, page: Page) void {
+        self.cache = page.cache();
+        self.saved = self.cache.allocator;
+        self.failing = std.testing.FailingAllocator.init(self.saved, .{ .fail_index = 0 });
+        self.cache.allocator = self.failing.allocator();
+        self.spare = self.cache.takeFreeRecordsForTest();
+    }
+
+    fn restore(self: *FailingInserts) void {
+        self.cache.allocator = self.saved;
+        self.cache.giveFreeRecordsForTest(self.spare);
+    }
+};
+
+/// The platform objects in the standalone runtime's slab, which the test's
+/// realm (no Browser) makes its objects in.
+fn liveSlots() usize {
+    const scope = runtime.BrowserScope.standalone() orelse return 0;
+    return scope.slab.stats().currently_allocated;
+}
+
+const rounds = 16;
+
+/// Three [NewObject] operations of DOMMatrixReadOnly, each called `rounds`
+/// times with every wrap failing: each call makes a DOMMatrix and throws.
+const matrix_calls = std.fmt.comptimePrint(
+    \\(() => {{
+    \\  let thrown = 0;
+    \\  for (let i = 0; i < {d}; i++) {{
+    \\    try {{ m.multiply(m); }} catch (e) {{ thrown++; }}
+    \\    try {{ m.flipX(); }} catch (e) {{ thrown++; }}
+    \\    try {{ DOMMatrix.fromMatrix(m); }} catch (e) {{ thrown++; }}
+    \\  }}
+    \\  return String(thrown);
+    \\}})()
+, .{rounds});
+
+test "a [NewObject] operation's result whose wrap failed is freed, not left owned by nothing" {
+    const page = try Page.open();
+    defer page.close();
+    try page.expect("globalThis.m = new DOMMatrix([1, 2, 3, 4, 5, 6]); 'made'", "made");
+    // Once to warm up (what a first call makes for good), then measured.
+    const warm = try page.underFailure(matrix_calls);
+    testing.allocator.free(warm);
+    try page.collect();
+    const before = liveSlots();
+    const got = try page.underFailure(matrix_calls);
+    defer testing.allocator.free(got);
+    // Every call threw: no wrapper could be recorded for its result.
+    try testing.expectEqualStrings(std.fmt.comptimePrint("{d}", .{3 * rounds}), got);
+    try page.collect();
+    const after = liveSlots();
+    if (after != before) std.debug.print("{d} failed [NewObject] results: platform objects {d} -> {d}\n", .{ 3 * rounds, before, after });
+    try testing.expectEqual(before, after);
+    // And the operations work again with memory.
+    try page.expect("m.multiply(m).flipX() instanceof DOMMatrix && DOMMatrix.fromMatrix(m).a === 1 ? 'ok' : 'no'", "ok");
+}
+
+test "a kept child its getter returns unwrapped is not the binding's to free: after a failed read it is still its owner's" {
+    const page = try Page.open();
+    defer page.close();
+    // A rule script holds; its `style` ([SameObject]) is made on its first
+    // read and kept by the rule - as unwrapped, when its wrap fails, as a
+    // fresh result is.
+    try page.expect(
+        \\const doc = new Document().implementation.createHTMLDocument("");
+        \\const style = doc.createElement("style");
+        \\style.textContent = "a { color: red }";
+        \\doc.head.appendChild(style);
+        \\globalThis.rule = style.sheet.cssRules[0];
+        \\rule.constructor.name
+    , "CSSStyleRule");
+    const read = try page.underFailure("(() => { try { rule.style; return 'read'; } catch (e) { return 'threw'; } })()");
+    defer testing.allocator.free(read);
+    try testing.expectEqualStrings("threw", read);
+    try page.collect();
+    // The rule's own object, wrapped now: the same on every read.
+    try page.expect("rule.style === rule.style && rule.style.color === 'red' ? 'same' : 'not same'", "same");
+}
+
+/// Constructible objects the sweep reads every accessor of.
+const fixtures =
+    \\[() => new DOMMatrix([1, 2, 3, 4, 5, 6]), () => new DOMPoint(1, 2), () => new DOMRect(1, 2, 3, 4),
+    \\ () => new DOMQuad(), () => new Headers({ a: '1' }), () => new URLSearchParams('a=1'),
+    \\ () => new URL('https://example.test/p?a=1#h'), () => new AbortController(), () => new TextEncoder(),
+    \\ () => new TextDecoder(), () => new Blob(['x']), () => new FormData(), () => new Request('https://example.test/'),
+    \\ () => new Response('x'), () => new ReadableStream(), () => new WritableStream(), () => new TransformStream(),
+    \\ () => new CompressionStream('gzip'), () => new TextDecoderStream(), () => new Event('x'),
+    \\ () => new CustomEvent('x', { detail: 1 }), () => new MessageChannel(), () => new EventTarget(),
+    \\ () => new DOMException('m', 'AbortError'), () => new ByteLengthQueuingStrategy({ highWaterMark: 1 }),
+    \\ () => new CountQueuingStrategy({ highWaterMark: 1 }), () => AbortSignal.abort(),
+    \\ () => new File(['x'], 'f'), () => new ProgressEvent('x'), () => new MessageEvent('x', { data: 1 }),
+    \\ () => new ErrorEvent('x'), () => new PromiseRejectionEvent('x', { promise: Promise.resolve() }),
+    \\ () => new TextEncoderStream(), () => new DecompressionStream('gzip'),
+    \\ () => new Document().implementation.createHTMLDocument('t'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElement('input'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElement('form'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElement('select'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElement('table'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createRange(),
+    \\ () => new Range(), () => ((d) => new StaticRange({ startContainer: d, startOffset: 0, endContainer: d, endOffset: 0 }))(new Document())]
+;
+
+test "the sweep: every accessor of a constructible object, read with its wraps failing, leaves no platform object owned by nothing" {
+    const page = try Page.open();
+    defer page.close();
+    // "<fixture>:<name>" for every accessor on each fixture's prototype chain.
+    const list = try page.string("globalThis.fixtures = " ++ fixtures ++
+        \\;
+        \\(() => {
+        \\  const out = [];
+        \\  fixtures.forEach((make, i) => {
+        \\    let o;
+        \\    try { o = make(); } catch (e) { return; }
+        \\    for (let p = o; p && p !== Object.prototype; p = Object.getPrototypeOf(p))
+        \\      for (const name of Object.getOwnPropertyNames(p)) {
+        \\        const d = Object.getOwnPropertyDescriptor(p, name);
+        \\        if (d && d.get && name !== '__proto__') out.push(i + ':' + name);
+        \\      }
+        \\  });
+        \\  return [...new Set(out)].join('\n');
+        \\})()
+    );
+    defer testing.allocator.free(list);
+    var leaked: usize = 0;
+    var members: usize = 0;
+    var lines = std.mem.tokenizeScalar(u8, list, '\n');
+    while (lines.next()) |entry| {
+        const colon = std.mem.indexOfScalar(u8, entry, ':') orelse continue;
+        members += 1;
+        // A fixture of its own, made, read with its wraps failing, dropped
+        // and collected: what its owner keeps goes with it, what nobody owns
+        // stays. Once to warm up, then measured from before it was made.
+        const make = try std.fmt.allocPrint(testing.allocator, "globalThis.fx = fixtures[{s}](); 'made'", .{entry[0..colon]});
+        defer testing.allocator.free(make);
+        const read = try std.fmt.allocPrint(testing.allocator, "(() => {{ try {{ void fx['{s}']; }} catch (e) {{}} return 'read'; }})()", .{entry[colon + 1 ..]});
+        defer testing.allocator.free(read);
+        var before: usize = 0;
+        for (0..2) |pass| {
+            if (pass == 1) before = liveSlots();
+            try page.expect(make, "made");
+            const got = try page.underFailure(read);
+            testing.allocator.free(got);
+            try page.expect("globalThis.fx = null; 'dropped'", "dropped");
+            try page.collect();
+        }
+        const after = liveSlots();
+        if (after > before) {
+            leaked += 1;
+            std.debug.print("sweep: fixture {s} .{s} left {d} platform object(s) owned by nothing\n", .{ entry[0..colon], entry[colon + 1 ..], after - before });
+        }
+    }
+    std.debug.print("sweep: {d} accessors read with their wraps failing, {d} left objects owned by nothing\n", .{ members, leaked });
+    try testing.expect(members > 100);
+    try testing.expectEqual(@as(usize, 0), leaked);
+}
