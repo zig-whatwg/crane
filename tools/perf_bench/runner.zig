@@ -5,7 +5,11 @@
 //!
 //! Order (the user's rule: alternating pairs): for run r, the engines go in
 //! the order given rotated by r, page by page, so no engine always runs
-//! first or last, nor always just after the same other engine.
+//! first or last. Rotation keeps the order's cycle - with three engines the
+//! third always runs right after the second unless it is first - so a shared
+//! cost window ([ruling tools3-1]), whose tips must not steer one another,
+//! runs a balanced order instead (`Order.balanced`, a Williams design): every
+//! engine in every position, and right after every other, equally often.
 //!
 //! A STOP file (`--stop-file`), checked before every launch, ends the run
 //! between launches; the window watcher creates it on a CLOSING NOTICE.
@@ -81,7 +85,61 @@ pub const Config = struct {
     /// engine IN A ROW ended without the page finishing - the time ran out,
     /// or the engine exited first (`FailureGuard`). 0: never.
     max_failed_in_a_row: u32 = 3,
+    /// `--order`: how each run orders the engines (`launchOrder`).
+    order: Order = .rotate,
 };
+
+/// The order of a run's launches on a page (`launchOrder`).
+pub const Order = enum {
+    /// The order given, rotated by the run: what every run has done.
+    rotate,
+    /// A Williams design ([ruling tools3-1], lane tools3): run r of page p
+    /// takes row (r + p) mod R; row 0 is 0, 1, n-1, 2, n-2, ..., row i adds
+    /// i to each place mod n, and for an odd n the rows reversed follow
+    /// (R = 2n; R = n for an even n). Over R runs every engine is in every
+    /// position equally often and runs right after every other equally
+    /// often - first-order carryover balanced. For two engines it is the
+    /// rotation itself.
+    balanced,
+};
+
+/// The most engines one run pins (a shared window's base and its tips, or a
+/// round's browsers).
+pub const max_pins = 16;
+
+/// Run `run`'s order of `out.len` engines (indices into the pins) on the page
+/// at `page` of the suite.
+pub fn launchOrder(order: Order, run: u32, page: u32, out: []usize) void {
+    const n = out.len;
+    if (n == 0) return;
+    if (order == .rotate or n <= 2) {
+        for (out, 0..) |*o, k| o.* = (k + run) % n;
+        return;
+    }
+    const rows: u64 = if (n % 2 == 0) n else 2 * n;
+    const row: usize = @intCast((@as(u64, run) + page) % rows);
+    const shift = row % n;
+    for (out, 0..) |*o, k| {
+        // Row 0's place k: 0, 1, n-1, 2, n-2, ...
+        const first = if (k == 0) 0 else if (k % 2 == 1) (k + 1) / 2 else n - k / 2;
+        o.* = (first + shift) % n;
+    }
+    if (row >= n) std.mem.reverse(usize, out);
+}
+
+/// The pin a record is of: by its engine where the set has one pin of it,
+/// and by its binary where a shared set has several (the tips).
+pub fn pinOf(pins: []const engines.Pin, r: journal.Record) ?usize {
+    var found: ?usize = null;
+    var named: usize = 0;
+    for (pins, 0..) |p, i| if (p.name == r.engine.name) {
+        named += 1;
+        if (found == null) found = i;
+    };
+    if (named <= 1) return found;
+    for (pins, 0..) |p, i| if (p.name == r.engine.name and std.mem.eql(u8, p.binary, r.engine.binary)) return i;
+    return null;
+}
 
 /// How one launch ended, as the run's guard reads it.
 pub const LaunchEnd = enum {
@@ -108,7 +166,8 @@ pub const LaunchEnd = enum {
     }
 };
 
-/// Launches in a row, per engine, that ended in a timeout or a crash
+/// Launches in a row, per pinned engine (a shared window's tips each their
+/// own), that ended in a timeout or a crash
 /// (perf1-guard, 2026-11-24: a release console whose every script threw
 /// made perf_bench record "no result in 600 s" on every workload of both
 /// sides, and two windows ran 7 h and 5 h before anyone looked). A launch
@@ -116,7 +175,8 @@ pub const LaunchEnd = enum {
 pub const FailureGuard = struct {
     /// 0: the guard never stops a run.
     max: u32,
-    in_a_row: std.EnumArray(journal.EngineName, Streak) = .initFill(.{}),
+    /// By the pin's index in the run.
+    in_a_row: [max_pins]Streak = @splat(.{}),
 
     /// One engine's failed launches since its last finished page.
     pub const Streak = struct {
@@ -128,10 +188,10 @@ pub const FailureGuard = struct {
         }
     };
 
-    /// Notes one launch of `engine`; its streak when that reached `max`
-    /// (the run stops), else null.
-    pub fn note(g: *FailureGuard, engine: journal.EngineName, end: LaunchEnd) ?Streak {
-        const s = g.in_a_row.getPtr(engine);
+    /// Notes one launch of the pin at `pin`; its streak when that reached
+    /// `max` (the run stops), else null.
+    pub fn note(g: *FailureGuard, pin: usize, end: LaunchEnd) ?Streak {
+        const s = &g.in_a_row[pin];
         switch (end) {
             .done => s.* = .{},
             .timeout => s.timeouts += 1,
@@ -155,15 +215,16 @@ pub const check_page: suite_mod.Page = .{ .page = "workloads/overhead.html", .ki
 /// answered).
 pub fn checkProblems(arena: Allocator, records: []const journal.Record, pins: []const engines.Pin) Allocator.Error![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
-    for (pins) |pin| {
+    for (pins, 0..) |_, i| {
+        const label = try engines.pinLabel(arena, pins, i);
         const rec = for (records) |r| {
-            if (r.engine.name == pin.name and std.mem.eql(u8, r.workload, check_page.workloads[0])) break r;
+            if (pinOf(pins, r) == i and std.mem.eql(u8, r.workload, check_page.workloads[0])) break r;
         } else {
-            try out.append(arena, try std.fmt.allocPrint(arena, "{s}: no record of {s} (the launch made none)", .{ @tagName(pin.name), check_page.workloads[0] }));
+            try out.append(arena, try std.fmt.allocPrint(arena, "{s}: no record of {s} (the launch made none)", .{ label, check_page.workloads[0] }));
             continue;
         };
         if (rec.status == .ok) continue;
-        try out.append(arena, try std.fmt.allocPrint(arena, "{s}: {s} on {s}: {s}", .{ @tagName(pin.name), @tagName(rec.status), check_page.page, rec.message orelse "(no message)" }));
+        try out.append(arena, try std.fmt.allocPrint(arena, "{s}: {s} on {s}: {s}", .{ label, @tagName(rec.status), check_page.page, rec.message orelse "(no message)" }));
     }
     return out.items;
 }
@@ -174,7 +235,9 @@ pub const Outcome = union(enum) {
     stopped,
     /// `streak` launches of `engine` in a row ended in a timeout or a
     /// crash; the last was `last` (its page, run and ending, as text).
-    failing: struct { engine: journal.EngineName, streak: FailureGuard.Streak, last: []const u8 },
+    /// `label`: the pin's (`engines.pinLabel`), "crane-2" for a shared
+    /// window's second tip.
+    failing: struct { engine: journal.EngineName, label: []const u8, streak: FailureGuard.Streak, last: []const u8 },
 
     /// The process's exit status for it: 0, 3 (a STOP file: the journal
     /// is not the whole run) or 4 (the guard).
@@ -191,7 +254,7 @@ pub const Outcome = union(enum) {
         switch (o) {
             .complete => try w.writeAll("perf_bench: run complete\n"),
             .stopped => try w.writeAll("perf_bench: STOPPED by a STOP file: the journal is not the whole run\n"),
-            .failing => |f| try w.print("perf_bench: STOPPED: {d} launches of {s} in a row ended without the page finishing ({d} timed out, {d} crashed); the last: {s}\n", .{ f.streak.count(), @tagName(f.engine), f.streak.timeouts, f.streak.crashes, f.last }),
+            .failing => |f| try w.print("perf_bench: STOPPED: {d} launches of {s} in a row ended without the page finishing ({d} timed out, {d} crashed); the last: {s}\n", .{ f.streak.count(), f.label, f.streak.timeouts, f.streak.crashes, f.last }),
         }
     }
 };
@@ -266,6 +329,10 @@ const Live = struct {
         if (t.len <= self.token.len or !std.mem.startsWith(u8, t, self.token) or t[self.token.len] != '.') return;
         if (std.mem.eql(u8, mark.type, "pressure")) return self.onPressure(c, mark.workload);
         const r = self.reading();
+        // A timed workload begins: each process's footprint high-water
+        // interval starts again here, so the end mark reads this workload's
+        // own mark ([ruling tools3-2]). The page waits for this answer.
+        if (std.mem.eql(u8, mark.type, "begin")) c.hw_armed = resetPeaks(&r);
         c.onMark(mark, self.sinceStart(), &r) catch {};
     }
 
@@ -308,6 +375,18 @@ const Live = struct {
 };
 
 pub const max_instances = 8;
+
+/// Starts the high-water interval of every process `r` read again; whether
+/// each one's did (false where the host keeps no such mark: macOS's call
+/// missing, or Linux).
+pub fn resetPeaks(r: *const proc.Reading) bool {
+    if (!proc.tracks_peak or r.count == 0) return false;
+    var all = true;
+    for (r.all()) |u| {
+        if (!proc.resetPeak(u.pid)) all = false;
+    }
+    return all;
+}
 
 /// A collected pass's CDP link to a Crane console's browser target ([ruling
 /// perf-2]): opened at the page's first `pressure` mark, on the server's
@@ -460,6 +539,9 @@ pub const Runner = struct {
     /// How the last launch ended, as text (`noteEnd`).
     last_end_buf: [256]u8 = undefined,
     last_end_len: usize = 0,
+    /// Each pin's label (`engines.pinLabel`), held as long as the Runner:
+    /// an Outcome names it.
+    label_bufs: [max_pins][32]u8 = undefined,
 
     pub fn init(gpa: Allocator, io: Io, config: Config) Runner {
         return .{ .gpa = gpa, .io = io, .config = config, .live = .{ .io = io } };
@@ -494,25 +576,35 @@ pub const Runner = struct {
         std.debug.print("perf_bench: serving {s} on http://127.0.0.1:{d}/\n", .{ self.config.root, self.server.port() });
 
         const pins = self.config.pins;
+        if (pins.len > max_pins) return error.TooManyPins;
+        var labels: [max_pins][]const u8 = undefined;
+        for (pins, 0..) |_, i| {
+            var w: Io.Writer = .fixed(&self.label_bufs[i]);
+            try engines.writePinLabel(&w, pins, i);
+            labels[i] = w.buffered();
+        }
         var guard: FailureGuard = .{ .max = self.config.max_failed_in_a_row };
         var outcome: Outcome = .complete;
+        var order_buf: [max_pins]usize = undefined;
+        const order = order_buf[0..pins.len];
         var r: u32 = 0;
         outer: while (r < self.config.runs) : (r += 1) {
             for (self.config.suite.pages, 0..) |page, pi| {
                 if (!self.selected(page)) continue;
-                for (0..pins.len) |k| {
-                    const pin = pins[(k + r) % pins.len];
+                launchOrder(self.config.order, r, @intCast(pi), order);
+                for (order) |k| {
+                    const pin = pins[k];
                     if (self.stopped()) {
                         outcome = .stopped;
                         break :outer;
                     }
-                    const end = try self.launchOne(pin, page, @intCast(pi), r);
+                    const end = try self.launchOne(pin, labels[k], page, @intCast(pi), r);
                     if (end == .stopped) {
                         outcome = .stopped;
                         break :outer;
                     }
-                    if (guard.note(pin.name, end)) |streak| {
-                        outcome = .{ .failing = .{ .engine = pin.name, .streak = streak, .last = self.last_end_buf[0..self.last_end_len] } };
+                    if (guard.note(k, end)) |streak| {
+                        outcome = .{ .failing = .{ .engine = pin.name, .label = labels[k], .streak = streak, .last = self.last_end_buf[0..self.last_end_len] } };
                         break :outer;
                     }
                 }
@@ -561,7 +653,7 @@ pub const Runner = struct {
         });
     }
 
-    fn launchOne(self: *Runner, pin: engines.Pin, page: suite_mod.Page, page_index: u32, run_index: u32) !LaunchEnd {
+    fn launchOne(self: *Runner, pin: engines.Pin, label: []const u8, page: suite_mod.Page, page_index: u32, run_index: u32) !LaunchEnd {
         // Two arenas: the collector's, used only under the live mutex (the
         // server's threads add marks to it), and this thread's own.
         var arena_state: std.heap.ArenaAllocator = .init(self.gpa);
@@ -571,7 +663,7 @@ pub const Runner = struct {
         defer collector_arena.deinit();
         self.launches += 1;
 
-        const token = try std.fmt.allocPrint(arena, "{s}.{d}.{d}", .{ @tagName(pin.name), page_index, run_index });
+        const token = try std.fmt.allocPrint(arena, "{s}.{d}.{d}", .{ label, page_index, run_index });
         const time = try self.nowRfc3339(arena);
         const n_instances: u32 = if (page.kind == .instances) @min(page.instances, max_instances) else 1;
 
@@ -1147,31 +1239,31 @@ test "a run's guard: N launches of one engine in a row that time out or crash st
     const none: ?FailureGuard.Streak = null;
     var g: FailureGuard = .{ .max = 3 };
     // The two sides alternate; only one of them is failing.
-    try testing.expectEqual(none, g.note(.crane, .timeout));
-    try testing.expectEqual(none, g.note(.crane_base, .done));
-    try testing.expectEqual(none, g.note(.crane, .crash));
+    try testing.expectEqual(none, g.note(0, .timeout));
+    try testing.expectEqual(none, g.note(1, .done));
+    try testing.expectEqual(none, g.note(0, .crash));
     // A finished page starts the count again.
-    try testing.expectEqual(none, g.note(.crane, .done));
-    try testing.expectEqual(none, g.note(.crane, .timeout));
-    try testing.expectEqual(none, g.note(.crane, .timeout));
+    try testing.expectEqual(none, g.note(0, .done));
+    try testing.expectEqual(none, g.note(0, .timeout));
+    try testing.expectEqual(none, g.note(0, .timeout));
     // A launch that could not be driven is neither: the count stands.
-    try testing.expectEqual(none, g.note(.crane, .other));
-    const streak = g.note(.crane, .crash).?;
+    try testing.expectEqual(none, g.note(0, .other));
+    const streak = g.note(0, .crash).?;
     try testing.expectEqual(@as(u32, 2), streak.timeouts);
     try testing.expectEqual(@as(u32, 1), streak.crashes);
     // The other side's count is its own.
-    try testing.expectEqual(none, g.note(.crane_base, .timeout));
-    try testing.expectEqual(none, g.note(.crane_base, .timeout));
-    try testing.expectEqual(@as(u32, 3), g.note(.crane_base, .timeout).?.timeouts);
+    try testing.expectEqual(none, g.note(1, .timeout));
+    try testing.expectEqual(none, g.note(1, .timeout));
+    try testing.expectEqual(@as(u32, 3), g.note(1, .timeout).?.timeouts);
     // 0: never.
     var off: FailureGuard = .{ .max = 0 };
-    for (0..10) |_| try testing.expectEqual(none, off.note(.crane, .timeout));
+    for (0..10) |_| try testing.expectEqual(none, off.note(0, .timeout));
 
     // The line a stopped run ends with names the engine, the crashes and the
     // last launch; the exit status says which ending it was.
     var buf: [512]u8 = undefined;
     var w: Io.Writer = .fixed(&buf);
-    const failing: Outcome = .{ .failing = .{ .engine = .crane, .streak = streak, .last = "workloads/attributes.html run 0: the engine exited before the page finished: signal 6" } };
+    const failing: Outcome = .{ .failing = .{ .engine = .crane, .label = "crane", .streak = streak, .last = "workloads/attributes.html run 0: the engine exited before the page finished: signal 6" } };
     try failing.line(&w);
     try testing.expectEqualStrings("perf_bench: STOPPED: 3 launches of crane in a row ended without the page finishing (2 timed out, 1 crashed); the last: workloads/attributes.html run 0: the engine exited before the page finished: signal 6\n", w.buffered());
     try testing.expectEqual(@as(u8, 4), failing.exitCode());
@@ -1226,6 +1318,130 @@ test "perf_bench check's launches: every pinned engine needs an ok record of the
     var base_ok = record;
     base_ok.engine.name = .crane_base;
     try testing.expectEqual(@as(usize, 0), (try checkProblems(a, &.{ record, base_ok, chrome_ok }, &pins)).len);
+}
+
+test "a shared run's check: each tip is its own console, found by its binary ([ruling tools3-1])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sha = "abababababababababababababababababababababababababababababababab";
+    const pins = [_]engines.Pin{
+        .{ .name = .crane_base, .version = "main", .build = "release", .binary = "/m/repl", .sha256 = sha },
+        .{ .name = .crane, .version = "tip1", .build = "release", .binary = "/t1/repl", .sha256 = sha },
+        .{ .name = .crane, .version = "tip2", .build = "release", .binary = "/t2/repl", .sha256 = sha },
+    };
+    const ok: journal.Record = .{
+        .format = journal.format_name,
+        .round = 0,
+        .time = "2026-11-30T22:00:00Z",
+        .host = .{ .name = "h", .os = "macOS", .arch = "aarch64", .cpu = "M", .cores = 8, .memory_bytes = 1 },
+        .engine = .{ .name = .crane_base, .version = "main", .build = "release", .binary = "/m/repl", .binary_sha256 = sha, .flags = &.{} },
+        .page = check_page.page,
+        .workload = "overhead.empty",
+        .kind = .timed,
+        .run = 0,
+        .status = .ok,
+    };
+    var tip1 = ok;
+    tip1.engine.name = .crane;
+    tip1.engine.binary = "/t1/repl";
+    // The second tip's console made no record: the first tip's does not
+    // stand for it.
+    const problems = try checkProblems(a, &.{ ok, tip1 }, &pins);
+    try testing.expectEqual(@as(usize, 1), problems.len);
+    try testing.expectEqualStrings("crane-2: no record of overhead.empty (the launch made none)", problems[0]);
+    var tip2 = tip1;
+    tip2.engine.binary = "/t2/repl";
+    try testing.expectEqual(@as(usize, 0), (try checkProblems(a, &.{ ok, tip1, tip2 }, &pins)).len);
+    // A record's pin: by name where the name is the set's only one, by
+    // binary where a shared set repeats it.
+    try testing.expectEqual(@as(?usize, 0), pinOf(&pins, ok));
+    try testing.expectEqual(@as(?usize, 1), pinOf(&pins, tip1));
+    try testing.expectEqual(@as(?usize, 2), pinOf(&pins, tip2));
+    var stray = tip1;
+    stray.engine.binary = "/t3/repl";
+    try testing.expectEqual(@as(?usize, null), pinOf(&pins, stray));
+}
+
+test "a shared run's guard counts each console's failed launches apart: a broken tip between working ones still stops the run" {
+    const none: ?FailureGuard.Streak = null;
+    var g: FailureGuard = .{ .max = 3 };
+    // Base, tip 1 (broken), tip 2, interleaved.
+    for (0..2) |_| {
+        try testing.expectEqual(none, g.note(0, .done));
+        try testing.expectEqual(none, g.note(1, .timeout));
+        try testing.expectEqual(none, g.note(2, .done));
+    }
+    try testing.expectEqual(none, g.note(0, .done));
+    try testing.expectEqual(@as(u32, 3), g.note(1, .timeout).?.timeouts);
+}
+
+/// Every ordered pair of different consoles that run one right after the
+/// other in `rows` runs of one page, counted; and each console's count in
+/// each position.
+fn orderCounts(order: Order, n: usize, rows: usize, page: u32, adjacent: []u32, position: []u32) void {
+    @memset(adjacent, 0);
+    @memset(position, 0);
+    var buf: [16]usize = undefined;
+    for (0..rows) |r| {
+        const row = buf[0..n];
+        launchOrder(order, @intCast(r), page, row);
+        for (row, 0..) |c, pos| position[c * n + pos] += 1;
+        for (row[0 .. n - 1], row[1..]) |x, y| adjacent[x * n + y] += 1;
+    }
+}
+
+test "the launch order: rotation for a run, and a balanced (Williams) order for a shared window - every position and every predecessor equally often; for two consoles, the rotation itself" {
+    var buf: [16]usize = undefined;
+    var rot: [16]usize = undefined;
+    // Rotation: the order given, rotated by the run, whatever the page.
+    for (0..7) |r| for (0..3) |p| {
+        launchOrder(.rotate, @intCast(r), @intCast(p), buf[0..3]);
+        for (0..3) |k| try testing.expectEqual((k + r) % 3, buf[k]);
+    };
+    // Two consoles: the balanced order IS the rotation, so a pair runs as
+    // it always has.
+    for (0..9) |r| for (0..40) |p| {
+        launchOrder(.rotate, @intCast(r), @intCast(p), rot[0..2]);
+        launchOrder(.balanced, @intCast(r), @intCast(p), buf[0..2]);
+        try testing.expectEqualSlices(usize, rot[0..2], buf[0..2]);
+    };
+    // Rotation keeps the cycle: with three consoles, console 2 runs right
+    // after console 1 in every run but those where it is first - the
+    // carryover a shared window must not have.
+    var adjacent: [256]u32 = undefined;
+    var position: [256]u32 = undefined;
+    orderCounts(.rotate, 3, 6, 0, adjacent[0..9], position[0..9]);
+    try testing.expectEqual(@as(u32, 4), adjacent[1 * 3 + 2]);
+    try testing.expectEqual(@as(u32, 0), adjacent[2 * 3 + 1]);
+    // Balanced: over R runs (n for an even n, 2n for an odd one), every
+    // console in every position R/n times, and every ordered pair of
+    // consoles adjacent R/n times... once (even n) or twice (odd n).
+    for ([_]usize{ 3, 4, 5, 6, 7 }) |n| {
+        const rows = if (n % 2 == 0) n else 2 * n;
+        for ([_]u32{ 0, 1, 5 }) |page| {
+            orderCounts(.balanced, n, rows, page, adjacent[0 .. n * n], position[0 .. n * n]);
+            for (0..n) |c| for (0..n) |pos| try testing.expectEqual(@as(u32, @intCast(rows / n)), position[c * n + pos]);
+            for (0..n) |x| for (0..n) |y| {
+                const want: u32 = if (x == y) 0 else if (n % 2 == 0) 1 else 2;
+                try testing.expectEqual(want, adjacent[x * n + y]);
+            };
+        }
+        // Each run's order is a permutation of the consoles.
+        for (0..rows) |r| {
+            launchOrder(.balanced, @intCast(r), 0, buf[0..n]);
+            var seen: [16]bool = @splat(false);
+            for (buf[0..n]) |c| {
+                try testing.expect(!seen[c]);
+                seen[c] = true;
+            }
+        }
+    }
+    // The page moves the row, so the runs left over past a multiple of R
+    // fall on different rows on different pages.
+    launchOrder(.balanced, 6, 0, buf[0..3]);
+    launchOrder(.balanced, 6, 1, rot[0..3]);
+    try testing.expect(!std.mem.eql(usize, buf[0..3], rot[0..3]));
 }
 
 test "a page's URL: a retained page's count and settle time; every other page's as it was" {

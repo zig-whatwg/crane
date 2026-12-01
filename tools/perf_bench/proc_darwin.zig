@@ -89,7 +89,30 @@ pub fn usageOf(pid: i32) ?Usage {
         .footprint = info.phys_footprint,
         .resident = info.resident_size,
         .start_abs = info.proc_start_abstime,
+        .peak_interval = info.interval_max_phys_footprint,
+        .peak_lifetime = info.lifetime_max_phys_footprint,
     };
+}
+
+/// RTLD_DEFAULT (<dlfcn.h>: `((void *) -2)`): every image the process loaded.
+const rtld_default: ?*anyopaque = @ptrFromInt(@as(usize, @bitCast(@as(isize, -2))));
+
+/// Starts `pid`'s phys_footprint interval again: its high-water mark, which
+/// RUSAGE_INFO_V4's `ri_interval_max_phys_footprint` reads, becomes its
+/// footprint now ([ruling tools3-2], queue 81). The call is libproc's
+/// `proc_reset_footprint_interval`, exported by libsystem_kernel but not
+/// declared in the SDK's public libproc.h, so it is found at run time
+/// (dlsym): a system without it reads no high-water mark, and the sampler's
+/// peak stands alone. XNU (apple-oss-distributions/xnu main, read
+/// 2026-11-30): libsyscall/wrappers/libproc/libproc.c makes it
+/// `proc_rlimit_control(pid, RLIMIT_FOOTPRINT_INTERVAL,
+/// FOOTPRINT_INTERVAL_RESET)`; bsd/kern/kern_resource.c allows it for a
+/// process of the caller's uid (or root), no entitlement; gather_rusage_info
+/// reads the mark without resetting it. False when it cannot.
+pub fn resetPeak(pid: i32) bool {
+    const sym = std.c.dlsym(rtld_default, "proc_reset_footprint_interval") orelse return false;
+    const reset: *const fn (c_int) callconv(.c) c_int = @ptrCast(@alignCast(sym));
+    return reset(pid) == 0;
 }
 
 /// The pids of `pid`'s children, into `out`; how many.
