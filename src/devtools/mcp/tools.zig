@@ -19,6 +19,7 @@ const Response = @import("response.zig").Response;
 const url_check = @import("url_check.zig");
 const validate = @import("validate.zig");
 const collectors = @import("collectors.zig");
+const snapshot_mod = @import("snapshot.zig");
 
 /// A tool's run: `page` is the one `pageId` named (null for a browser-wide
 /// tool). It writes its answer into `response`, or fails with `ctx.fail`.
@@ -227,6 +228,9 @@ pub const Context = struct {
     url_options: url_check.Options = .{},
     /// The message `fail` set.
     failure: ?[]const u8 = null,
+    /// The tree of the call's last snapshot (tools/snapshot.zig capture):
+    /// structuredContent's `snapshot` (SnapshotFormatter.toJSON).
+    snapshot_root: ?*const snapshot_mod.Node = null,
     /// `failPlain`: the failure is McpResponse.handle's own (a lookup it
     /// makes, as of an attached message or request), which ToolHandler
     /// answers as the message alone; a tool's own error is the response with
@@ -521,17 +525,18 @@ pub fn call(context: *anyopaque, arena: Allocator, name: []const u8, arguments: 
     // McpResponse.handle's #handleThirdPartyDeveloperTools: the category
     // on, the tool asked, and the response has a page.
     if (session.category_experimental_third_party and response.list_third_party_tools) if (response.routed_page) |routed| if (!routed.closed) {
-        response.third_party_tools = third_party_tools.section(&ctx, routed) catch |err| switch (err) {
-            error.ToolFailed => blk: {
-                response.error_message = ctx.failure orelse "Error";
-                break :blk null;
-            },
+        if (third_party_tools.section(&ctx, routed)) |section| {
+            response.third_party_tools = section.lines;
+            response.third_party_json = section.json;
+        } else |err| switch (err) {
+            error.ToolFailed => response.error_message = ctx.failure orelse "Error",
             error.OutOfMemory => return error.OutOfMemory,
-            else => blk: {
-                response.error_message = try std.fmt.allocPrint(arena, "{t}", .{err});
-                break :blk null;
-            },
-        };
+            else => response.error_message = try std.fmt.allocPrint(arena, "{t}", .{err}),
+        }
+    };
+    // structuredContent's snapshot: the tree of the call's last capture.
+    if (response.snapshot != null) if (ctx.snapshot_root) |root| {
+        response.snapshot_json = try snapshot_mod.toJson(arena, root);
     };
     try session.initPages();
     return try response.finish(session);

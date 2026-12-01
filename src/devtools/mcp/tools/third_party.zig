@@ -52,8 +52,36 @@ fn listThirdPartyDeveloperTools(ctx: *Context, args: std.json.ObjectMap, page: ?
 
 /// McpResponse.format's "## Third-party developer tools" section for
 /// `page` (#handleThirdPartyDeveloperTools: McpPage.discoverThirdPartyDeveloperTools).
-pub fn section(ctx: *Context, page: *Page) ![]const []const u8 {
+pub fn section(ctx: *Context, page: *Page) !struct { lines: []const []const u8, json: std.json.Value } {
     const groups = try discover(ctx, page);
+    return .{ .lines = try sectionLines(ctx, groups), .json = try groupsJson(ctx.arena, groups) };
+}
+
+/// structuredContent.thirdPartyDeveloperTools: the discovered groups as
+/// McpPage.discoverThirdPartyDeveloperTools returns them - `{name,
+/// description, tools: [{name, description, inputSchema}]}`, an undefined
+/// description left out.
+fn groupsJson(arena: Allocator, groups: []const DiscoveredGroup) !std.json.Value {
+    var list: std.json.Array = .init(arena);
+    for (groups) |group| {
+        var g: std.json.ObjectMap = .empty;
+        try g.put(arena, "name", .{ .string = group.name });
+        if (group.description) |d| try g.put(arena, "description", .{ .string = d });
+        var tools: std.json.Array = .init(arena);
+        for (group.tools) |tool| {
+            var t: std.json.ObjectMap = .empty;
+            try t.put(arena, "name", .{ .string = tool.name });
+            try t.put(arena, "description", .{ .string = tool.description });
+            try t.put(arena, "inputSchema", tool.input_schema);
+            try tools.append(.{ .object = t });
+        }
+        try g.put(arena, "tools", .{ .array = tools });
+        try list.append(.{ .object = g });
+    }
+    return .{ .array = list };
+}
+
+fn sectionLines(ctx: *Context, groups: []const DiscoveredGroup) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     try out.append(ctx.arena, "## Third-party developer tools");
     if (groups.len == 0) {

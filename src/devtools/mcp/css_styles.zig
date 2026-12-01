@@ -477,6 +477,136 @@ pub fn collectRules(ctx: *const CollectContext, payload: std.json.ObjectMap) All
     return rules_out.items;
 }
 
+/// CssFormatter.toJSON (src/formatters/CssFormatter.ts at
+/// chrome-devtools-mcp-v1.13.0, Copyright 2025 Google LLC, Apache-2.0;
+/// THIRD_PARTY_NOTICES.md): `{element: {uid, selector}, rules}`, each rule
+/// as collectRules pushes it - its type, selector, the metadata
+/// (ancestors, source), the node and pseudo type where it has them, and
+/// #formatStructuredProperty's `{name, value, status, important?}` (the
+/// value without its !important).
+pub fn toJson(arena: Allocator, target: NodeInfo, rules: []const CascadeRule) Allocator.Error!std.json.Value {
+    var root: std.json.ObjectMap = .empty;
+    var element: std.json.ObjectMap = .empty;
+    if (target.uid) |uid| try element.put(arena, "uid", .{ .string = uid });
+    try element.put(arena, "selector", .{ .string = target.selector });
+    try root.put(arena, "element", .{ .object = element });
+    var list: std.json.Array = .init(arena);
+    for (rules) |rule| try list.append(try ruleJson(arena, rule));
+    try root.put(arena, "rules", .{ .array = list });
+    return .{ .object = root };
+}
+
+fn ruleJson(arena: Allocator, rule: CascadeRule) Allocator.Error!std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    const kind: []const u8 = switch (rule.kind) {
+        .inline_style => "inline",
+        .attributes => "attributes",
+        .matched => "matched",
+        .inherited => "inherited",
+        .pseudo => "pseudo",
+        .keyframes => "keyframes",
+        .property => "property",
+        .position_try => "position-try",
+    };
+    try o.put(arena, "type", .{ .string = kind });
+    switch (rule.kind) {
+        .pseudo => {
+            if (rule.pseudo_type) |p| try o.put(arena, "pseudoType", .{ .string = p });
+            if (rule.node) |n| try o.put(arena, "node", try nodeJson(arena, n));
+        },
+        .inherited => if (rule.node) |n| try o.put(arena, "node", try nodeJson(arena, n)),
+        .keyframes, .property, .position_try => {
+            const prefix: []const u8 = switch (rule.kind) {
+                .keyframes => "@keyframes ",
+                .property => "@property ",
+                else => "@position-try ",
+            };
+            if (std.mem.startsWith(u8, rule.selector, prefix)) try o.put(arena, "name", .{ .string = rule.selector[prefix.len..] });
+            if (rule.kind == .position_try) try o.put(arena, "active", .{ .bool = rule.active });
+        },
+        else => {},
+    }
+    if (rule.selector.len != 0) try o.put(arena, "selector", .{ .string = rule.selector });
+    if (rule.ancestors.len > 0) {
+        var ancestors: std.json.Array = .init(arena);
+        for (rule.ancestors) |a| try ancestors.append(try ancestorJson(arena, a));
+        try o.put(arena, "ancestors", .{ .array = ancestors });
+    }
+    if (rule.source) |src| try o.put(arena, "source", .{ .string = src });
+    if (rule.kind == .keyframes) {
+        var steps: std.json.Array = .init(arena);
+        for (rule.keyframes) |step| {
+            var s: std.json.ObjectMap = .empty;
+            try s.put(arena, "keyText", .{ .string = step.key_text });
+            try s.put(arena, "properties", try propertiesJson(arena, step.properties));
+            try steps.append(.{ .object = s });
+        }
+        try o.put(arena, "keyframes", .{ .array = steps });
+    } else try o.put(arena, "properties", try propertiesJson(arena, rule.properties));
+    return .{ .object = o };
+}
+
+/// getParentNodeInfo's `{uid?, selector}`.
+fn nodeJson(arena: Allocator, node: NodeInfo) Allocator.Error!std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    if (node.uid) |uid| try o.put(arena, "uid", .{ .string = uid });
+    try o.put(arena, "selector", .{ .string = node.selector });
+    return .{ .object = o };
+}
+
+/// collectAncestorRules' items (createLayerAncestor,
+/// createQueryAncestor, createContainerQueryAncestor and the rest).
+fn ancestorJson(arena: Allocator, ancestor: Ancestor) Allocator.Error!std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    switch (ancestor) {
+        .layer => |name| {
+            try o.put(arena, "type", .{ .string = "layer" });
+            if (name) |n| if (n.len != 0) try o.put(arena, "name", .{ .string = n });
+        },
+        .media => |q| {
+            try o.put(arena, "type", .{ .string = "media" });
+            try o.put(arena, "query", .{ .string = q });
+        },
+        .container => |c| {
+            try o.put(arena, "type", .{ .string = "container" });
+            try o.put(arena, "query", .{ .string = c.query });
+            if (c.name) |n| if (n.len != 0) try o.put(arena, "name", .{ .string = n });
+            if (c.container) |n| try o.put(arena, "container", try nodeJson(arena, n));
+        },
+        .scope => |q| {
+            try o.put(arena, "type", .{ .string = "scope" });
+            if (q) |text| if (text.len != 0) try o.put(arena, "query", .{ .string = text });
+        },
+        .supports => |q| {
+            try o.put(arena, "type", .{ .string = "supports" });
+            try o.put(arena, "query", .{ .string = q });
+        },
+        .starting_style => try o.put(arena, "type", .{ .string = "starting-style" }),
+        .nesting => |sel| {
+            try o.put(arena, "type", .{ .string = "nesting" });
+            try o.put(arena, "selector", .{ .string = sel });
+        },
+        .navigation => |q| {
+            try o.put(arena, "type", .{ .string = "navigation" });
+            try o.put(arena, "query", .{ .string = q });
+        },
+    }
+    return .{ .object = o };
+}
+
+fn propertiesJson(arena: Allocator, props: []const FormattedProperty) Allocator.Error!std.json.Value {
+    var list: std.json.Array = .init(arena);
+    for (props) |p| {
+        var o: std.json.ObjectMap = .empty;
+        try o.put(arena, "name", .{ .string = p.name });
+        try o.put(arena, "value", .{ .string = p.value });
+        try o.put(arena, "status", .{ .string = @tagName(p.status) });
+        if (p.important) try o.put(arena, "important", .{ .bool = true });
+        try list.append(.{ .object = o });
+    }
+    return .{ .array = list };
+}
+
 /// Formats the paginated slice of `CascadeRule`s exactly like `CssFormatter.toString()`.
 pub fn formatToString(
     arena: Allocator,
