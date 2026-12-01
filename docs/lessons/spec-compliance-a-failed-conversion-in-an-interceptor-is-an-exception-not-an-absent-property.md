@@ -8,8 +8,9 @@
 **What Happened**: Lane traceerr1 (queue 90's wrong-value class) found three bindings that dropped a failed conversion: the indexed getter interceptor (`convertSpecialResult(...) catch return .kNo`, src/runtime/engines/v8/interface.zig), a collection entry's platform object (`collectionValueToV8`, which returned null as if absent) and the Window's named properties (window_properties.zig getNamed / describeNamed). tests/v8/traceerr1_wrong_value_test.zig made the realm cache's inserts fail and read a CSSRuleList index whose rule object was not wrapped yet: at the base, "rules[0], whose rule could not be wrapped, read as absent with rules.length 2". engine.sameValue had a cousin of the bug: it wrapped both platform objects to compare their handles, and a failed wrap answered false for an object compared with itself.
 
 **Fix**:
-1. In an interceptor, a conversion's failure throws its error (`throwSpecialOperationError` / `conv.throwWebIDLError` unless the exception is already pending) and returns `.kYes`: the property was intercepted, and its [[Get]] threw.
-2. A helper that returns `?*v8.Value` for "no value" must not use null for "failed": throw and let its callers return with the exception pending, or return an error.
-3. Compare two platform objects by instance (`a.instance == b.instance`), never by making wrappers to compare.
+1. In an interceptor, a value the binding could not make - OutOfMemory, a wrapper its cache could not record - throws (`throwSpecialOperationError` / `conv.throwWebIDLError`) and returns `.kYes`: the property was intercepted, and its [[Get]] threw.
+2. Only that: every other failure keeps the answer it had, through one predicate (`conv.isValueNotMade`, pinned in tests/v8/traceerr1_unchecked_wrap_test.zig). The first version made every getter error throw, and tests/html/rc8_registries_test.zig failed: a form's weak named-element link answers NotFoundError for a name a garbage tree no longer reaches, and that name must read as absent (ruling traceerr1-4's scope, main's review).
+3. A helper that returns `?*v8.Value` for "no value" must not use null for "could not make": return an error and let its callers throw it.
+4. Compare two platform objects by instance (`a.instance == b.instance`), never by making wrappers to compare.
 
-**Takeaway**: **In a V8 interceptor `kNo` means "not mine", never "failed": a failed conversion throws and answers `kYes`, or script reads a supported property as absent.**
+**Takeaway**: **In a V8 interceptor `kNo` means "not mine", never "could not make": a value the binding could not make throws and answers `kYes` - and only that; a getter's own failure keeps the answer the page has always seen.**
