@@ -3046,14 +3046,27 @@ fn workerCrossOriginIsolated(start: *const WorkerStart) bool {
 ///   mode "run a worker" onComplete step 5 sets to "concrete" when its
 ///   embedder policy is compatible with cross-origin isolation (the spec notes
 ///   "This really ought to be set when the agent cluster is created", i.e.
-///   before "create a new realm" step 5). Under golden rule 2 (newer spec
-///   shipped by at least one browser), Safari 27.2 ships cross-origin isolated
-///   COEP SharedWorkers (wpt.fyi 2358bd4835: `cross-origin-isolated-permission-
-///   worker.https.window.js` `shared_worker (withCoopCoep: true)` S PASS,
-///   `window-sharedworker-failure.https.html` S OK 1/1; Chrome 157 crbug
-///   1131403 and Firefox 160 lag, both TIMEOUT 0/1). Matching
-///   `workerCrossOriginIsolated` keeps `self.crossOriginIsolated` and
-///   `SharedArrayBuffer` exposure consistent for COEP SharedWorkers;
+///   before "create a new realm" step 5). Golden rule 2, "the spec was
+///   updated and at least one browser ships it": the step came with
+///   whatwg/html PR #4734 ("Raise the bar for SharedArrayBuffer via
+///   postMessage()", merged 2020-07-08 as c9d8983a8b, "Add the cross-origin
+///   isolated primitive"; then "require-corp", now "compatible with
+///   cross-origin isolation"), and Safari 27.2 ships cross-origin isolated
+///   COEP SharedWorkers (wpt.fyi 2358bd4835: `cross-origin-isolated-
+///   permission-worker.https.window.js` `shared_worker (withCoopCoep: true)`
+///   S PASS, `window-sharedworker-failure.https.html` S OK 1/1). Chrome 157
+///   and Firefox 160 (both TIMEOUT 0/1 there) lag rather than decline:
+///   Chromium 1a444eb868a0 content/browser/worker_host/
+///   shared_worker_service_impl.cc SharedWorkerServiceImpl::CreateWorker
+///   assumes a worker of an isolated creator "is non-isolated because we
+///   don't know its COEP header", with a TODO (crbug.com/40122193) to place
+///   it once its script is loaded; Gecko 364f744e37ec
+///   dom/workers/remoteworkers/RemoteWorkerManager.cpp MatchRemoteType keeps
+///   shared and service workers out of COOP+COEP processes as "an
+///   intermediary step", "the ultimate goal" being their script's headers
+///   (bug 1595206). Matching `workerCrossOriginIsolated` keeps
+///   `self.crossOriginIsolated` and `SharedArrayBuffer` exposure consistent
+///   for COEP SharedWorkers (lane smalls3 item 5a, ruling smalls3-7);
 /// - a dedicated worker's agent is in its owner's cluster ("obtain a
 ///   worker/worklet agent" step 3), whose mode it shares - a data: URL's too:
 ///   step 9 takes only its capability away.
