@@ -257,28 +257,3 @@ pub fn get_scripts(instance: *runtime.Instance) anyerror!runtime.JSValue {
     const kept = engine.tracedValue(instance, scripts_slot) orelse return error.InvalidStateError;
     return kept.take();
 }
-
-/// Operation: toJSON - WebIDL's default toJSON steps over this interface's
-/// attributes and its PerformanceEntry part's.
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceLongAnimationFrameTiming.PerformanceLongAnimationFrameTimingToJSON {
-    const state = try stateOf(instance);
-    const data = performance_timeline.dataOf(instance) orelse return error.InvalidStateError;
-    return .{
-        .id = data.id,
-        .name = runtime.DOMString.initInterned("long-animation-frame"),
-        .entryType = runtime.DOMString.initInterned("long-animation-frame"),
-        .startTime = state.start_time,
-        .duration = state.duration,
-        .navigationId = data.navigation_id,
-        .renderStart = state.render_start,
-        .styleAndLayoutStart = state.style_and_layout_start,
-        .styleDuration = state.style_duration,
-        .layoutDuration = state.layout_duration,
-        .blockingDuration = state.blocking_duration,
-        .firstUIEventTimestamp = state.first_ui_event_timestamp,
-        // The scripts array: a hold of its own, which the binding releases.
-        .scripts = try get_scripts(instance),
-        .paintTime = state.paint_time,
-        .presentationTime = state.presentation_time,
-    };
-}

@@ -97,17 +97,11 @@ pub const PerformanceNavigation = struct {
         return 255;
     }
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for PerformanceNavigation
-    /// Generated from [Default] toJSON extended attribute
-    pub const PerformanceNavigationToJSON = struct {
-        type: u16,
-        redirectCount: u16,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "type", @import("interfaces").PerformanceNavigation, "get_type" },
+        .{ "redirectCount", @import("interfaces").PerformanceNavigation, "get_redirectCount" },
     };
 
     const delegates = .{
@@ -117,8 +111,6 @@ pub const PerformanceNavigation = struct {
         .get_TYPE_RESERVED = &get_TYPE_RESERVED,
         .get_redirectCount = &get_redirectCount,
         .get_type = &get_type,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -214,10 +206,5 @@ pub const PerformanceNavigation = struct {
 
     pub fn get_redirectCount(instance: *runtime.Instance) anyerror!u16 {
         return try PerformanceNavigationImpl.get_redirectCount(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PerformanceNavigationToJSON {
-        return try PerformanceNavigationImpl.call_toJSON(instance);
     }
 };

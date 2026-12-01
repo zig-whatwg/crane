@@ -127,25 +127,11 @@ test "a value converts to the string the IDL spells, through both output paths" 
 }
 
 // ===========================================================================
-// A [Default] toJSON result keeps its null members; a dictionary does not.
-//
-// WebIDL 3.7.4.1's default toJSON steps put every JSON-typed attribute's
-// value in the map - null included - and create a data property for each
-// entry. A dictionary converted to JavaScript (3.2.18) defines only the
-// members that are present. Both are Zig structs with optional fields, so
-// codegen marks the toJSON one `default_to_json` and the conversion reads
-// it: PerformanceNavigationTiming.toJSON() must have
-// `notRestoredReasons: null`.
+// A dictionary converted to JavaScript (WebIDL 3.2.18) defines only the
+// members that are present. (A [Default] toJSON's null attribute is a
+// property whose value is null: since lane codegen1 the binding reads it
+// through its getter - tests/v8/codegen1_default_tojson_test.zig.)
 // ===========================================================================
-/// As writer.writeToJSONStruct emits one.
-const TimingToJSON = struct {
-    start: f64,
-    notRestoredReasons: ?*runtime.Instance,
-    label: ?runtime.DOMString,
-
-    pub const default_to_json = true;
-};
-
 /// A dictionary with the same members.
 const TimingDict = struct {
     pub const webidl_dictionary = true;
@@ -172,16 +158,6 @@ fn stringify(value: *ffi.Value) ![]const u8 {
     var s = try conv.fromV8Value(runtime.DOMString, testing.allocator, e.isolate, e.context, result);
     defer s.deinit(testing.allocator);
     return testing.allocator.dupe(u8, s.asSlice());
-}
-
-test "a default toJSON result defines a null attribute as null" {
-    defer test_agent.close();
-    const e = try env();
-    const object = try conv.toV8Value(TimingToJSON, e.isolate, e.context, .{ .start = 1.5, .notRestoredReasons = null, .label = null });
-    defer ffi.v8_Value_Dispose(object);
-    const json = try stringify(object);
-    defer testing.allocator.free(json);
-    try testing.expectEqualStrings("{\"start\":1.5,\"notRestoredReasons\":null,\"label\":null}", json);
 }
 
 test "a dictionary leaves an absent member out" {

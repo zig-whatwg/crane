@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 
 pub const XRRenderStateInit = struct {
     /// A WebIDL dictionary (the binding's dictionary rules read this marker).
@@ -11,8 +12,8 @@ pub const XRRenderStateInit = struct {
     depthFar: ?f64 = null,
     passthroughFullyObscured: ?bool = null,
     inlineVerticalFieldOfView: ?f64 = null,
-    baseLayer: ?*runtime.Instance = null,
-    layers: ?[]const *runtime.Instance = null,
+    baseLayer: webidl.Opt(?*runtime.Instance) = .notPassed(),
+    layers: webidl.Opt(?[]const *runtime.Instance) = .notPassed(),
 
     /// WebIDL `double` and `float` members (not `unrestricted`): NaN and the
     /// infinities throw a TypeError when the dictionary is converted.

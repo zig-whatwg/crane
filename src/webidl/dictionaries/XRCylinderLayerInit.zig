@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const XRLayerInit = @import("XRLayerInit.zig").XRLayerInit;
 
 pub const XRCylinderLayerInit = struct {
@@ -11,7 +12,7 @@ pub const XRCylinderLayerInit = struct {
     // Inherited from XRLayerInit
     base: XRLayerInit,
 
-    transform: ?*runtime.Instance = null,
+    transform: webidl.Opt(?*runtime.Instance) = .notPassed(),
     radius: ?f32 = null,
     centralAngle: ?f32 = null,
     aspectRatio: ?f32 = null,

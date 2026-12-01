@@ -1,0 +1,64 @@
+// Lane codegen1: WebIDL 3.7.7.1.1's default toJSON steps, generated.
+// Shapes from the real IDL: DigitalCredential (a [Default] toJSON under a
+// parent that declares none), LargestContentfulPaint (an inherited [Default]
+// toJSON, a redeclared attribute, a non-JSON attribute, a mixin's members),
+// Performance (a member exposed in fewer globals than its interface) and
+// PerformanceMark (no toJSON of its own).
+typedef double DOMHighResTimeStamp;
+
+[Exposed=Window]
+interface Element {};
+
+[Exposed=(Window,Worker)]
+interface Credential {
+  readonly attribute USVString id;
+  readonly attribute DOMString type;
+};
+
+[Exposed=Window]
+interface DigitalCredential : Credential {
+  readonly attribute DOMString protocol;
+  readonly attribute object data;
+  [Default] object toJSON();
+};
+
+[Exposed=(Window,Worker)]
+interface PerformanceEntry {
+  readonly attribute unsigned long long id;
+  readonly attribute DOMString name;
+  readonly attribute DOMHighResTimeStamp startTime;
+  [Default] object toJSON();
+};
+
+[Exposed=(Window,Worker)]
+interface PerformanceMark : PerformanceEntry {
+  readonly attribute any detail;
+};
+
+interface mixin PaintTimingMixin {
+  readonly attribute DOMHighResTimeStamp paintTime;
+  readonly attribute DOMHighResTimeStamp? presentationTime;
+};
+
+[Exposed=Window]
+interface LargestContentfulPaint : PerformanceEntry {
+  readonly attribute DOMString id;
+  readonly attribute DOMHighResTimeStamp renderTime;
+  readonly attribute Element? element;
+  readonly attribute any detail;
+  [Default] object toJSON();
+};
+LargestContentfulPaint includes PaintTimingMixin;
+
+[Exposed=Window]
+interface PerformanceTiming {
+  readonly attribute unsigned long long navigationStart;
+  [Default] object toJSON();
+};
+
+[Exposed=(Window,Worker)]
+interface Performance {
+  readonly attribute DOMHighResTimeStamp timeOrigin;
+  [SameObject, Exposed=Window] readonly attribute PerformanceTiming timing;
+  [Default] object toJSON();
+};

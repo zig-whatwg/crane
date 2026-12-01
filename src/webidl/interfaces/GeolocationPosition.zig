@@ -68,24 +68,16 @@ pub const GeolocationPosition = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for GeolocationPosition
-    /// Generated from [Default] toJSON extended attribute
-    pub const GeolocationPositionToJSON = struct {
-        coords: *runtime.Instance,
-        timestamp: EpochTimeStamp,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "coords", @import("interfaces").GeolocationPosition, "get_coords" },
+        .{ "timestamp", @import("interfaces").GeolocationPosition, "get_timestamp" },
     };
 
     const delegates = .{
         .get_coords = &get_coords,
         .get_timestamp = &get_timestamp,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -181,10 +173,5 @@ pub const GeolocationPosition = struct {
 
     pub fn get_timestamp(instance: *runtime.Instance) anyerror!EpochTimeStamp {
         return try GeolocationPositionImpl.get_timestamp(instance);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!GeolocationPositionToJSON {
-        return try GeolocationPositionImpl.call_toJSON(instance);
     }
 };

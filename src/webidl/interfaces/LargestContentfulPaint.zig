@@ -90,27 +90,22 @@ pub const LargestContentfulPaint = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for LargestContentfulPaint
-    /// Generated from [Default] toJSON extended attribute
-    pub const LargestContentfulPaintToJSON = struct {
-        id: runtime.DOMString,
-        name: runtime.DOMString,
-        entryType: runtime.DOMString,
-        startTime: DOMHighResTimeStamp,
-        duration: DOMHighResTimeStamp,
-        navigationId: u64,
-        loadTime: DOMHighResTimeStamp,
-        renderTime: DOMHighResTimeStamp,
-        size: u32,
-        url: runtime.DOMString,
-        paintTime: DOMHighResTimeStamp,
-        presentationTime: ?DOMHighResTimeStamp,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
+        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
+        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
+        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
+        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
+        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
+        .{ "loadTime", @import("interfaces").LargestContentfulPaint, "get_loadTime" },
+        .{ "renderTime", @import("interfaces").LargestContentfulPaint, "get_renderTime" },
+        .{ "size", @import("interfaces").LargestContentfulPaint, "get_size" },
+        .{ "id", @import("interfaces").LargestContentfulPaint, "get_id" },
+        .{ "url", @import("interfaces").LargestContentfulPaint, "get_url" },
+        .{ "paintTime", @import("interfaces").LargestContentfulPaint, "get_paintTime" },
+        .{ "presentationTime", @import("interfaces").LargestContentfulPaint, "get_presentationTime" },
     };
 
     const delegates = .{
@@ -122,8 +117,6 @@ pub const LargestContentfulPaint = struct {
         .get_renderTime = &get_renderTime,
         .get_size = &get_size,
         .get_url = &get_url,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -244,9 +237,4 @@ pub const LargestContentfulPaint = struct {
 
     /// Extended attributes: [Exposed=Window]
     pub const get_presentationTime = mixins.PaintTimingMixin.get_presentationTime;
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!LargestContentfulPaintToJSON {
-        return try LargestContentfulPaintImpl.call_toJSON(instance);
-    }
 };

@@ -68,9 +68,3 @@ pub fn get_attribution(instance: *runtime.Instance) anyerror!runtime.JSValue {
     _ = instance;
     return error.NotImplemented;
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceLongTaskTiming.PerformanceLongTaskTimingToJSON {
-    _ = instance;
-    return error.NotImplemented;
-}

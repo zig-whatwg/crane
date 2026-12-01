@@ -56,9 +56,3 @@ pub fn get_time(instance: *runtime.Instance) anyerror!typedefs.DOMHighResTimeSta
     _ = instance;
     return error.NotImplemented;
 }
-
-/// Operation: toJSON
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PressureRecord.PressureRecordToJSON {
-    _ = instance;
-    return error.NotImplemented;
-}

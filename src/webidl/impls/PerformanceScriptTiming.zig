@@ -258,33 +258,3 @@ pub fn get_window(instance: *runtime.Instance) anyerror!?*runtime.Instance {
 pub fn get_windowAttribution(instance: *runtime.Instance) anyerror!enums.ScriptWindowAttribution {
     return (try stateOf(instance)).window_attribution;
 }
-
-/// Operation: toJSON - WebIDL's default toJSON steps over this interface's
-/// attributes and its PerformanceEntry part's. `window` is no JSON type (an
-/// interface with no toJSON), so it is not among them (3.7.7.1.1 "collect
-/// attribute values" step 1.3), nor in the generated record.
-pub fn call_toJSON(instance: *runtime.Instance) anyerror!interfaces.PerformanceScriptTiming.PerformanceScriptTimingToJSON {
-    const state = try stateOf(instance);
-    const data = performance_timeline.dataOf(instance) orelse return error.InvalidStateError;
-    return .{
-        .id = data.id,
-        .name = runtime.DOMString.initInterned("script"),
-        .entryType = runtime.DOMString.initInterned("script"),
-        .startTime = state.start_time,
-        .duration = state.duration,
-        .navigationId = data.navigation_id,
-        .invokerType = try get_invokerType(instance),
-        .invoker = runtime.DOMString.initInterned(state.invoker),
-        .executionStart = state.execution_start,
-        .sourceURL = runtime.DOMString.initInterned(state.info.attribution.source_url),
-        .sourceFunctionName = runtime.DOMString.initInterned(state.info.attribution.source_function_name),
-        .sourceCharPosition = state.info.attribution.source_char_position,
-        .sourceLine = state.info.attribution.source_line,
-        .sourceColumn = state.info.attribution.source_column,
-        .pauseDuration = state.info.pause_duration_ms,
-        .forcedStyleAndLayoutDuration = state.info.forced_style_duration_ms + state.info.forced_layout_duration_ms,
-        .forcedStyleDuration = state.info.forced_style_duration_ms,
-        .forcedLayoutDuration = state.info.forced_layout_duration_ms,
-        .windowAttribution = state.window_attribution,
-    };
-}

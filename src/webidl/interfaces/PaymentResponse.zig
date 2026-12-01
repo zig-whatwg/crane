@@ -103,23 +103,17 @@ pub const PaymentResponse = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for PaymentResponse
-    /// Generated from [Default] toJSON extended attribute
-    pub const PaymentResponseToJSON = struct {
-        requestId: runtime.DOMString,
-        methodName: runtime.DOMString,
-        details: runtime.JSValue,
-        shippingAddress: ?*runtime.Instance,
-        shippingOption: ?runtime.DOMString,
-        payerName: ?runtime.DOMString,
-        payerEmail: ?runtime.DOMString,
-        payerPhone: ?runtime.DOMString,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "requestId", @import("interfaces").PaymentResponse, "get_requestId" },
+        .{ "methodName", @import("interfaces").PaymentResponse, "get_methodName" },
+        .{ "details", @import("interfaces").PaymentResponse, "get_details" },
+        .{ "shippingAddress", @import("interfaces").PaymentResponse, "get_shippingAddress" },
+        .{ "shippingOption", @import("interfaces").PaymentResponse, "get_shippingOption" },
+        .{ "payerName", @import("interfaces").PaymentResponse, "get_payerName" },
+        .{ "payerEmail", @import("interfaces").PaymentResponse, "get_payerEmail" },
+        .{ "payerPhone", @import("interfaces").PaymentResponse, "get_payerPhone" },
     };
 
     const delegates = .{
@@ -137,7 +131,6 @@ pub const PaymentResponse = struct {
 
         .call_complete = &call_complete,
         .call_retry = &call_retry,
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -271,11 +264,6 @@ pub const PaymentResponse = struct {
     pub fn set_onpayerdetailchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
         if (comptime @hasDecl(PaymentResponseImpl, "set_onpayerdetailchange")) return try PaymentResponseImpl.set_onpayerdetailchange(instance, value);
         try event_handlers.setValue(EventHandler, instance, "onpayerdetailchange", value);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!PaymentResponseToJSON {
-        return try PaymentResponseImpl.call_toJSON(instance);
     }
 
     /// Extended attributes: [NewObject]
