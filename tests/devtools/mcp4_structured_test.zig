@@ -98,10 +98,16 @@ test "pages, message, emulation, console messages with their pagination, a detai
     try testing.expectEqualStrings("T", str(snapshot, "name"));
     try testing.expect(snapshot.get("id") != null and snapshot.get("children") != null);
 
-    // A tool's own error: the response's errorMessage, with isError.
-    const failed = try call(&h, "get_console_message", "{\"pageId\":1,\"msgid\":99}");
+    // A tool's own error (closing the last page): the response's
+    // errorMessage, with isError.
+    const failed = try call(&h, "close_page", "{\"pageId\":1}");
     try testing.expect(failed.get("isError").?.bool);
     try testing.expect(str(failed.get("structuredContent").?.object, "errorMessage").len != 0);
+    // A failure of McpResponse.handle's own lookup is ToolHandler's
+    // errorResult: the message alone, no structuredContent.
+    const lookup = try call(&h, "get_console_message", "{\"pageId\":1,\"msgid\":99}");
+    try testing.expect(lookup.get("isError").?.bool);
+    try testing.expect(lookup.get("structuredContent") == null);
 }
 
 test "a slim tool's structuredContent is its text content item" {
