@@ -151,14 +151,17 @@ fn liveSlots() usize {
 
 const rounds = 16;
 
-/// Three [NewObject] operations of DOMMatrixReadOnly, each called `rounds`
-/// times with every wrap failing: each call makes a DOMMatrix and throws.
-const matrix_calls = std.fmt.comptimePrint(
+/// Three [NewObject] operations, each called `rounds` times with every wrap
+/// failing: each call makes a new platform object and throws. An instance
+/// operation of each kind of owner and a static one: DOMMatrixReadOnly's
+/// transformPoint (a DOMPoint), DOMQuad's getBounds (a DOMRect), DOMMatrix's
+/// static fromMatrix (a DOMMatrix).
+const new_object_calls = std.fmt.comptimePrint(
     \\(() => {{
     \\  let thrown = 0;
     \\  for (let i = 0; i < {d}; i++) {{
-    \\    try {{ m.multiply(m); }} catch (e) {{ thrown++; }}
-    \\    try {{ m.flipX(); }} catch (e) {{ thrown++; }}
+    \\    try {{ m.transformPoint({{ x: i }}); }} catch (e) {{ thrown++; }}
+    \\    try {{ q.getBounds(); }} catch (e) {{ thrown++; }}
     \\    try {{ DOMMatrix.fromMatrix(m); }} catch (e) {{ thrown++; }}
     \\  }}
     \\  return String(thrown);
@@ -168,13 +171,13 @@ const matrix_calls = std.fmt.comptimePrint(
 test "a [NewObject] operation's result whose wrap failed is freed, not left owned by nothing" {
     const page = try Page.open();
     defer page.close();
-    try page.expect("globalThis.m = new DOMMatrix([1, 2, 3, 4, 5, 6]); 'made'", "made");
+    try page.expect("globalThis.m = new DOMMatrix([1, 2, 3, 4, 5, 6]); globalThis.q = new DOMQuad({ x: 1 }, { x: 2 }, { y: 3 }, { y: 4 }); 'made'", "made");
     // Once to warm up (what a first call makes for good), then measured.
-    const warm = try page.underFailure(matrix_calls);
+    const warm = try page.underFailure(new_object_calls);
     testing.allocator.free(warm);
     try page.collect();
     const before = liveSlots();
-    const got = try page.underFailure(matrix_calls);
+    const got = try page.underFailure(new_object_calls);
     defer testing.allocator.free(got);
     // Every call threw: no wrapper could be recorded for its result.
     try testing.expectEqualStrings(std.fmt.comptimePrint("{d}", .{3 * rounds}), got);
@@ -183,7 +186,7 @@ test "a [NewObject] operation's result whose wrap failed is freed, not left owne
     if (after != before) std.debug.print("{d} failed [NewObject] results: platform objects {d} -> {d}\n", .{ 3 * rounds, before, after });
     try testing.expectEqual(before, after);
     // And the operations work again with memory.
-    try page.expect("m.multiply(m).flipX() instanceof DOMMatrix && DOMMatrix.fromMatrix(m).a === 1 ? 'ok' : 'no'", "ok");
+    try page.expect("m.transformPoint({ x: 1 }) instanceof DOMPoint && q.getBounds() instanceof DOMRect && DOMMatrix.fromMatrix(m).a === 1 ? 'ok' : 'no'", "ok");
 }
 
 test "a kept child its getter returns unwrapped is not the binding's to free: after a failed read it is still its owner's" {
