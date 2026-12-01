@@ -60,7 +60,14 @@ const Page = struct {
     agent: *protocol.Agent,
     realm: runtime.Context,
 
+    /// A page in the standalone runtime's scope.
     fn open() !Page {
+        return openIn(null);
+    }
+
+    /// A page whose platform objects are `scope`'s (null: the standalone
+    /// runtime's).
+    fn openIn(scope: ?*runtime.BrowserScope) !Page {
         test_process.start();
         const no_hooks: protocol.HostHooks = .{};
         const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
@@ -72,6 +79,7 @@ const Page = struct {
             .from_snapshot = false,
             .timer = null,
             .origin = "https://example.test",
+            .browser_scope = scope,
             .create_global_object = WindowHost.createGlobalObject,
         });
         return .{ .agent = agent, .realm = realm };
@@ -305,8 +313,25 @@ fn knownKeptChildLeak(key: []const u8) ?usize {
 }
 
 test "the sweep: every accessor of a constructible object, read with its wraps failing, leaves nothing owned by nobody but the known kept children" {
-    const page = try Page.open();
+    // The known kept children leave objects behind by definition: in a
+    // scope of the test's own, which takes their heap blocks' count at its
+    // end instead of reporting them (`heap_leak_count_out`), so the process
+    // the next test inherits is as this one found it.
+    var leaked_heap_blocks: usize = 0;
+    const scope = try std.heap.c_allocator.create(runtime.BrowserScope);
+    scope.* = runtime.BrowserScope.init(std.heap.c_allocator);
+    scope.heap_leak_count_out = &leaked_heap_blocks;
+    defer {
+        scope.deinit();
+        std.heap.c_allocator.destroy(scope);
+    }
+    const page = try Page.openIn(scope);
     defer page.close();
+    const live = struct {
+        fn slots(of: *runtime.BrowserScope) usize {
+            return of.slab.stats().currently_allocated;
+        }
+    }.slots;
     // "<fixture>:<its constructor>.<name>" for every accessor on each
     // fixture's prototype chain.
     const list = try page.string("globalThis.fixtures = " ++ fixtures ++
@@ -345,14 +370,14 @@ test "the sweep: every accessor of a constructible object, read with its wraps f
         defer testing.allocator.free(read);
         var before: usize = 0;
         for (0..2) |pass| {
-            if (pass == 1) before = liveSlots();
+            if (pass == 1) before = live(scope);
             try page.expect(make, "made");
             const got = try page.underFailure(read);
             testing.allocator.free(got);
             try page.expect("globalThis.fx = null; 'dropped'", "dropped");
             try page.collect();
         }
-        const after = liveSlots();
+        const after = live(scope);
         if (after <= before) continue;
         const left = after - before;
         const known = knownKeptChildLeak(key) orelse {
