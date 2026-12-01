@@ -634,6 +634,18 @@ crane-pool.sh queue chat.local <mirror> cost --share --est <min> \
   members") for a row over in two members or more. Each verdict is still exactly the pair rule.
 - **Time.** A shared window of N tips takes about (N + 1) / 2 times a pair window, against N pair windows and
   N drains.
+- **The proof** ([ruling tools3-1], [ruling tools3-7]; chat.local, 2026-12-01, wpt-results/lanes/tools3/proof/,
+  scoring-f598cee2b.txt with its pre-registered bars). One release console was copied into three files: base
+  bvb0, members bvb1 and bvb2, `--same-commit`, the whole suite, 7 + 9 launches, 89 minutes. Every pair read
+  within the bar: bvb1/bvb0, bvb2/bvb0, and bvb1/bvb2 from the same journals. Each launch's figure over its
+  row's median showed no order effect: by position 0.9998 / 1.0009 / 1.0012 (time) and 1.0010 / 0.9989 /
+  0.9995 (steady), and by the console before it within 0.1%. Against W1 (gatefix2's base-vs-base, ONE file
+  against itself), the base pairs' memory spread was wider: steady mean |r-1| .0041 against .0012. A CONTROL
+  then ran: a plain pair window of two of those files, at the same counts. It read steady .0043 (p90 .0090)
+  and peak .0029 (.0050), as wide as the shared window's base pairs (steady .0041, p90 .0080; peak .0035,
+  .0060), and wider on time (.0113 against .0074-.0091). So the shared window adds no noise beyond a pair's.
+  **A base-vs-base reference for the bar is two files of one commit, never one file against itself**, which
+  read narrower than any real pair can.
 
 **Bimodal collected launches are judged mode against mode** (the user, 2026-11-25, lane tool1): when
 the collected launches of both sides form two modes — split at the widest gap, the gap at least 3%
