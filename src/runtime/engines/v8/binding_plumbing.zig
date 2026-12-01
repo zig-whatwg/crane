@@ -1293,6 +1293,37 @@ fn jsValueGetterResult(comptime frozen_array: bool, isolate: *v8.Isolate, value:
     return v8_converted;
 }
 
+/// A fresh result whose wrap failed (lane leak2, queue 107; [ruling
+/// leak2-5]): `instance` was made for this call by a member DECLARED to
+/// return a new object - an operation marked [NewObject] (codegen's
+/// `new_object_operations`), an attribute in codegen's fresh-results list
+/// (`Meta.fresh_result_attributes`) - and the binding, its one recipient,
+/// could not hand it to script: recording its wrapper ran out of memory
+/// (ruling traceerr1-4), and the member throws. Nothing else would free it.
+///
+/// Freshness is declared, never inferred from the wrap state: a child its
+/// owner keeps and script has not read yet is as unwrapped as a fresh
+/// result. Even a declared one is left when something else may own it:
+/// - a pending-activity keep taken before its wrap (an IndexedDB request's,
+///   AbortSignal.timeout's): its keeper ends it, and the wrapper to come is
+///   that keep's. The count is its own realm cache's, the canonical one
+///   (WrapperCache.pendingActivityCount);
+/// - no realm cache to ask, or one tearing down: nothing is known, so it
+///   is kept;
+/// - the rest is gc.releaseFreshResult's: a node, or an instance an engine
+///   object reaches (what an owner keeps by a traced edge was wrapped to
+///   draw it), is left.
+/// What goes, goes as a successful wrap's result script dropped at once
+/// would at the next collection (gc.releaseFreshResult says why that is
+/// the bound).
+pub fn releaseFailedFreshResult(instance: *runtime.Instance) void {
+    const storage = instance.ctx.getV8WrapperCacheStorage() orelse return;
+    const cache: *WrapperCache = @ptrCast(@alignCast(storage));
+    if (cache.is_tearing_down) return;
+    if (cache.pendingActivityCount(instance, runtime.SlabAllocator.generationOf(instance)) != 0) return;
+    runtime.gc.releaseFreshResult(instance);
+}
+
 pub fn finishGetter(
     comptime PayloadType: type,
     comptime byte_string: bool,
@@ -1307,6 +1338,11 @@ pub fn finishGetter(
     /// `Meta.frozen_array_attributes`): another world reads it as a frozen
     /// array of its own (`jsValueGetterResult`).
     comptime frozen_array: bool,
+    /// The attribute is in codegen's fresh-results list
+    /// (`Meta.fresh_result_attributes`): its getter makes a new object per
+    /// read, which a failed wrap leaves the binding's to free
+    /// (`releaseFailedFreshResult`).
+    comptime fresh: bool,
 ) void {
     const isolate_inner = info.getIsolate();
     defer freeGetterResult(PayloadType, result, cleanup_allocator);
@@ -1339,7 +1375,7 @@ pub fn finishGetter(
         }
     }
 
-    const v8_value = getterResultValue(PayloadType, byte_string, isolate_inner, result, gate_realm, frozen_array) orelse return;
+    const v8_value = getterResultValue(PayloadType, byte_string, isolate_inner, result, gate_realm, frozen_array, fresh) orelse return;
 
     // [SameObject]: the owner hands out one child for its
     // whole life, and caches it as a bare pointer (the
@@ -1416,7 +1452,9 @@ pub fn freeGetterResult(comptime PayloadType: type, result: PayloadType, cleanup
 /// `PayloadType` shares (`finishGetter` once its fast paths are passed, and
 /// the [Default] toJSON steps). Null when the conversion threw: the exception
 /// is pending and nothing was made. What the caller owns of the value is
-/// `releaseGetterResultValue`'s to release once it is set.
+/// `releaseGetterResultValue`'s to release once it is set. `fresh`: the
+/// attribute is a fresh-results one (`finishGetter`), so a platform object
+/// whose wrap failed is the binding's to free (`releaseFailedFreshResult`).
 pub fn getterResultValue(
     comptime PayloadType: type,
     comptime byte_string: bool,
@@ -1424,7 +1462,15 @@ pub fn getterResultValue(
     result: PayloadType,
     gate_realm: ?runtime.Context,
     comptime frozen_array: bool,
+    comptime fresh: bool,
 ) ?*v8.Value {
+    // Codegen lists only attributes whose getter returns a platform object
+    // (fresh_results.zig checks it).
+    comptime {
+        if (fresh and !(PayloadType == *runtime.Instance or isRuntimeInstancePtr(PayloadType) or
+            PayloadType == ?*runtime.Instance or isOptionalRuntimeInstancePtr(PayloadType)))
+            @compileError("a fresh-results attribute's getter returns a platform object, not " ++ @typeName(PayloadType));
+    }
     // Convert to V8 using comptime type dispatch
     const v8_value: *v8.Value = comptime_convert: {
         if (comptime byte_string) {
@@ -1502,16 +1548,19 @@ pub fn getterResultValue(
             // This handles both *runtime.Instance directly and typedefs like WindowProxy
             // A wrap its cache could not record is the getter's exception,
             // never undefined handed to script (lane traceerr1, ruling
-            // traceerr1-4).
+            // traceerr1-4). A fresh result is then the binding's to free
+            // (lane leak2).
             break :comptime_convert @ptrCast(conv.instanceToV8Checked(isolate_inner, result) catch |err| {
+                if (comptime fresh) releaseFailedFreshResult(result);
                 conv.throwWebIDLError(isolate_inner, @errorName(err));
                 return null;
             });
         } else if (PayloadType == ?*runtime.Instance or comptime isOptionalRuntimeInstancePtr(PayloadType)) {
             // Optional Instance pointer - null or wrap
             if (result) |inst| {
-                // As the non-optional case (lane traceerr1).
+                // As the non-optional case (lanes traceerr1, leak2).
                 break :comptime_convert @ptrCast(conv.instanceToV8Checked(isolate_inner, inst) catch |err| {
+                    if (comptime fresh) releaseFailedFreshResult(inst);
                     conv.throwWebIDLError(isolate_inner, @errorName(err));
                     return null;
                 });
@@ -2130,6 +2179,10 @@ pub fn finishOperation(
     isolate: *v8.Isolate,
     frame: *CallFrame,
     result_owned: *bool,
+    /// The operation is [NewObject] (codegen's `new_object_operations`): a
+    /// platform object it returns whose wrap fails is the binding's to free
+    /// (`releaseFailedFreshResult`).
+    comptime fresh: bool,
 ) !?*v8.Value {
     // Determine the payload type (unwrap error union if needed) for cleanup
     // Determine the payload type (unwrap error union and optional if needed) for cleanup
@@ -2267,7 +2320,7 @@ pub fn finishOperation(
     // for object creation - asked of the frame only by the results made in
     // it (a union's or a dictionary's object): a void, a wrapper or a handle
     // makes no context (perf3 phase 1b: every void operation made one).
-    return try convertReturnValue(ReturnType, byte_string, zig_result, allocator, isolate, frame, result_owned, instance.ctx);
+    return try convertReturnValue(ReturnType, byte_string, zig_result, allocator, isolate, frame, result_owned, instance.ctx, fresh);
 }
 
 /// Convert Zig return value to V8 Value
@@ -2282,6 +2335,8 @@ pub fn convertReturnValue(
     /// The realm of the object whose operation this is: its Browser's
     /// isolated-world flag gates the conversion across worlds (two loads).
     gate_realm: ?runtime.Context,
+    /// The operation is [NewObject] (`finishOperation`).
+    comptime fresh: bool,
 ) !?*v8.Value {
     // `allocator` is only passed on, to the recursive calls below.
 
@@ -2300,7 +2355,7 @@ pub fn convertReturnValue(
     // Handle error union - unwrap it
     if (type_info == .error_union) {
         const PayloadType = type_info.error_union.payload;
-        return convertReturnValue(PayloadType, byte_string, result, allocator, isolate, frame, owned, gate_realm);
+        return convertReturnValue(PayloadType, byte_string, result, allocator, isolate, frame, owned, gate_realm, fresh);
     }
 
     // Handle void return
@@ -2317,7 +2372,7 @@ pub fn convertReturnValue(
     if (type_info == .optional) {
         if (result) |value| {
             const ChildType = type_info.optional.child;
-            return convertReturnValue(ChildType, false, value, allocator, isolate, frame, owned, gate_realm);
+            return convertReturnValue(ChildType, false, value, allocator, isolate, frame, owned, gate_realm, fresh);
         } else {
             owned.* = true;
             return @ptrCast(v8.v8_Null(isolate));
@@ -2334,8 +2389,13 @@ pub fn convertReturnValue(
     // wrapped is this call's. A wrap its cache could not record is the
     // operation's OutOfMemory, never undefined (lane traceerr1, ruling
     // traceerr1-4).
+    // A [NewObject] operation's result whose wrap failed is then the
+    // binding's to free (lane leak2; `releaseFailedFreshResult`).
     if (ReturnType == *runtime.Instance) {
-        const wrapper = try conv.instanceToV8Checked(isolate, result);
+        const wrapper = conv.instanceToV8Checked(isolate, result) catch |err| {
+            if (comptime fresh) releaseFailedFreshResult(result);
+            return err;
+        };
         owned.* = v8.v8_Value_IsUndefined(wrapper);
         return wrapper;
     }
@@ -2422,7 +2482,10 @@ pub fn convertReturnValue(
             },
             // Its wrapper in its relevant realm, as above.
             .instance => |i| blk: {
-                const wrapper = try conv.instanceToV8Checked(isolate, @ptrCast(@alignCast(i)));
+                const wrapper = conv.instanceToV8Checked(isolate, @ptrCast(@alignCast(i))) catch |err| {
+                    if (comptime fresh) releaseFailedFreshResult(@ptrCast(@alignCast(i)));
+                    return err;
+                };
                 owned.* = v8.v8_Value_IsUndefined(wrapper);
                 break :blk wrapper;
             },

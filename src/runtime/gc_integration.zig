@@ -162,6 +162,37 @@ pub fn releaseFailedConstruction(instance: *Instance) void {
     releaseOwned(instance);
 }
 
+/// A fresh result - the platform object a member DECLARED to return a new
+/// object made for this call (WebIDL [NewObject], or codegen's
+/// fresh-results list for an attribute) - that the binding could not hand
+/// to script: its wrap failed (OutOfMemory recording the wrapper, ruling
+/// traceerr1-4), and the member threw. The binding was its one recipient,
+/// so nothing else will free it (lane leak2, queue 107; [ruling leak2-5]).
+///
+/// It goes WHOLE, by releaseOwned's rules, when no engine object can reach
+/// it (instance_lifecycle.provablyUnwrapped): what an owner keeps by a
+/// traced edge was wrapped to draw the edge, so it is left to that wrapper.
+/// The caller - the engine adapter's binding, which can read it - has
+/// already left an instance with a pending-activity keep alone. Under those
+/// two this is the end a successful wrap would have given it had script
+/// dropped the result at once: its wrapper's finalizer (`onObjectFreed`)
+/// runs the same destructor and frees the same storage at the next
+/// collection, so no implementation can count on the result living longer.
+///
+/// A node is not this function's: it holds its creator's reference, which
+/// only Node's own teardown ends (as `releaseFailedConstruction` says), and
+/// a node's wrap records no wrapper in a cache - it fails only after
+/// engine.releaseNodeWrappers, when no script runs. An engine that does not
+/// track wraps cannot prove the instance unwrapped; it is left, as
+/// releaseOwned leaves storage. Makes no engine call.
+pub fn releaseFreshResult(instance: *Instance) void {
+    if (instance.vtable.counted != null) return;
+    const instance_lifecycle = @import("instance_lifecycle.zig");
+    const tracked = @import("engine").capabilities.wrap_tracking != .unsupported;
+    if (!instance_lifecycle.provablyUnwrapped(tracked, instance)) return;
+    releaseOwned(instance);
+}
+
 /// A realm's global object - a Window - whose realm has ended: its
 /// destructor chain ran (its cleanup is marked complete) and its owner, the
 /// realm's end, severed every engine object that named it (the WindowProxy,

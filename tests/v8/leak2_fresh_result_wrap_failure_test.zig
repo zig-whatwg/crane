@@ -284,3 +284,32 @@ test "the sweep: every accessor of a constructible object, read with its wraps f
     try testing.expect(members > 100);
     try testing.expectEqual(@as(usize, 0), leaked);
 }
+
+test "the binding frees a fresh result only when nothing else may own it: a pending-activity keep or a wrapper leaves it" {
+    const page = try Page.open();
+    defer page.close();
+    // DOMMatrix's interface built, so only the instances below move the count.
+    try page.expect("new DOMMatrix(); 'ready'", "ready");
+    try page.collect();
+    const before = liveSlots();
+
+    // Kept for a pending activity before any wrap (an IndexedDB request's
+    // keep, AbortSignal.timeout's): its keeper's, not the binding's.
+    const kept = try interfaces.DOMMatrix.init(page.realm.allocator, page.realm);
+    try protocol.keepPlatformObjectAliveChecked(kept);
+    v8.interface_mod.releaseFailedFreshResult(kept);
+    try testing.expectEqual(before + 1, liveSlots());
+    // The keep ended, nothing else owns it: freed whole.
+    protocol.releasePlatformObject(kept);
+    v8.interface_mod.releaseFailedFreshResult(kept);
+    try testing.expectEqual(before, liveSlots());
+
+    // Wrapped: its wrapper's, freed by its finalizer once script lets go.
+    const wrapped = try interfaces.DOMMatrix.init(page.realm.allocator, page.realm);
+    const held = try protocol.retainValue(page.realm, .{ .instance = wrapped });
+    held.release();
+    v8.interface_mod.releaseFailedFreshResult(wrapped);
+    try testing.expectEqual(before + 1, liveSlots());
+    try page.collect();
+    try testing.expectEqual(before, liveSlots());
+}
