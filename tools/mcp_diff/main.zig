@@ -560,7 +560,13 @@ fn localhostOrigin(arena: Allocator, origin: []const u8) ![]const u8 {
 /// Each "credentialId=<base64url>" with its random id as its length:
 /// both browsers' virtual authenticators make random credential ids.
 fn normalizeCredentialIds(arena: Allocator, text: []const u8) ![]const u8 {
-    const key = "credentialId=";
+    // The text's "credentialId=<id>" and structuredContent's
+    // "credentialId": "<id>".
+    const text_form = try normalizeCredentialIdsAfter(arena, text, "credentialId=");
+    return normalizeCredentialIdsAfter(arena, text_form, "\"credentialId\": \"");
+}
+
+fn normalizeCredentialIdsAfter(arena: Allocator, text: []const u8, key: []const u8) ![]const u8 {
     if (std.mem.indexOf(u8, text, key) == null) return text;
     var out: std.ArrayList(u8) = .empty;
     var rest = text;
@@ -1288,8 +1294,8 @@ test "normalised: a WebAuthn credential id keeps only its length; the localhost 
     const arena = arena_state.allocator();
     const places: Places = .{ .origin = "http://127.0.0.1:9" };
     try std.testing.expectEqualStrings(
-        "- credentialId={credentialId:4}, rpId=localhost\nnavigated to {fixture_localhost}/w.html and {fixture}/x.html",
-        try normalize(arena, "- credentialId=a-_9, rpId=localhost\nnavigated to http://localhost:9/w.html and http://127.0.0.1:9/x.html", places),
+        "- credentialId={credentialId:4}, rpId=localhost\nnavigated to {fixture_localhost}/w.html and {fixture}/x.html\n\"credentialId\": \"{credentialId:3}\",",
+        try normalize(arena, "- credentialId=a-_9, rpId=localhost\nnavigated to http://localhost:9/w.html and http://127.0.0.1:9/x.html\n\"credentialId\": \"x_y\",", places),
     );
     const cases = try parseCases(arena,
         \\{"cases":[{"name":"w","calls":[{"tool":"navigate_page","args":{"url":"{fixture_localhost}/w.html"}}]}]}
