@@ -1408,6 +1408,11 @@ pub const WrapperCache = struct {
     /// insert after the walk does it.
     walks: u32 = 0,
 
+    /// How many times `shrinkMapIfSparse` rebuilt the map smaller: a
+    /// make-and-drop loop must not rebuild it at each young collection
+    /// (tests/v8/retain1_wrapper_map_test.zig).
+    map_shrinks: u32 = 0,
+
     /// Allocator for cache entries
     allocator: std.mem.Allocator,
 
@@ -1848,6 +1853,7 @@ pub const WrapperCache = struct {
         self.cache = smaller;
         // A new table has no tombstones.
         self.guard.reset();
+        self.map_shrinks +%= 1;
     }
 
     /// At or below this many slots the map is never rebuilt smaller
