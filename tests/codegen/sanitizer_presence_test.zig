@@ -3,7 +3,7 @@ const std = @import("std");
 const codegen = @import("codegen");
 const testing = std.testing;
 
-test "dictionary presence rule preserves only nullable non-null defaults and the existing registry exception" {
+test "dictionary presence rule: a nullable member keeps its presence unless its default is null (WebIDL 3.2.18; lane codegen1 N2)" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const root = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
@@ -14,7 +14,7 @@ test "dictionary presence rule preserves only nullable non-null defaults and the
     const expected = .{
         .{ "PresenceRule", "const webidl = @import(\"webidl\");" },
         .{ "PresenceRule", "withDefault: webidl.Opt(?runtime.DOMString) = .notPassed()," },
-        .{ "PresenceRule", "withoutDefault: ?runtime.DOMString = null," },
+        .{ "PresenceRule", "withoutDefault: webidl.Opt(?runtime.DOMString) = .notPassed()," },
         .{ "PresenceRule", "nullDefault: ?runtime.DOMString = null," },
         .{ "PresenceRule", "nonnullableDefault: ?runtime.DOMString = null," },
         .{ "PresenceRule", "requiredNullable: runtime.DOMString," },

@@ -3,6 +3,7 @@
 //! This file is AUTO-GENERATED. Do not edit manually.
 
 const runtime = @import("runtime");
+const webidl = @import("webidl");
 const XRLayerInit = @import("XRLayerInit.zig").XRLayerInit;
 
 pub const XRQuadLayerInit = struct {
@@ -11,7 +12,7 @@ pub const XRQuadLayerInit = struct {
     // Inherited from XRLayerInit
     base: XRLayerInit,
 
-    transform: ?*runtime.Instance = null,
+    transform: webidl.Opt(?*runtime.Instance) = .notPassed(),
     width: ?f32 = null,
     height: ?f32 = null,
 

@@ -1309,6 +1309,56 @@ pub fn finishGetter(
     comptime frozen_array: bool,
 ) void {
     const isolate_inner = info.getIsolate();
+    defer freeGetterResult(PayloadType, result, cleanup_allocator);
+
+    // A number or boolean goes straight into the return
+    // slot: no Global to make and release per read (200,000
+    // v8_Number_New for 200,000 `list.length` reads). The
+    // value is the one the conversions below give: a WebIDL
+    // integer type up to 32 bits as that integer, a 64-bit
+    // one or a float as the double it converts to, a
+    // boolean as itself (WebIDL 3.2.x, "converted to an
+    // ECMAScript value").
+    if (comptime interface.primitiveGetterResult(PayloadType)) {
+        interface.setPrimitiveReturn(info, PayloadType, result);
+        return;
+    }
+
+    // A string, an enumeration value or a null result goes straight into the
+    // return slot as well: made in V8's callback scope, no Global to make and
+    // release per read (perf3 phase 1b: `el.id` made one Global per read,
+    // and its release took two process-wide locks). The values are the ones
+    // the conversions below give (WebIDL 3.2.10/3.2.12 "converted to an
+    // ECMAScript value": the String of the same code units; 3.2.24 an
+    // enumeration value's String; null). A [SameObject] getter keeps the
+    // path below: its edge needs the value.
+    if (comptime !byte_string and directGetterResult(PayloadType)) {
+        if (same_object == null) {
+            setDirectResult(info, PayloadType, result);
+            return;
+        }
+    }
+
+    const v8_value = getterResultValue(PayloadType, byte_string, isolate_inner, result, gate_realm, frozen_array) orelse return;
+
+    // [SameObject]: the owner hands out one child for its
+    // whole life, and caches it as a bare pointer (the
+    // generated `cached_<name>`). Nothing in script need
+    // hold the child, so tie its wrapper to the owner's -
+    // Blink traces the same edge - or a collection frees it
+    // under the cache.
+    if (same_object) |edge| {
+        recordSameObjectEdge(isolate_inner, edge.owner, edge.prop_name, v8_value);
+    }
+
+    info.setReturnValue(v8_value);
+    releaseGetterResultValue(PayloadType, v8_value, result, cleanup_allocator);
+}
+
+/// Free what a getter's `result` holds that the impl allocated for it - a
+/// string - once its V8 value is made (`finishGetter`, and the [Default]
+/// toJSON steps, which read each attribute through its getter).
+pub fn freeGetterResult(comptime PayloadType: type, result: PayloadType, cleanup_allocator: std.mem.Allocator) void {
     // For string types that allocate memory, free after V8 conversion.
     // IMPORTANT: Impls MUST use instance.ctx.allocator for returned strings,
     // not internal.allocator, so this cleanup uses the correct allocator.
@@ -1327,7 +1377,7 @@ pub fn finishGetter(
     const inner_type = comptime if (is_optional_type) @typeInfo(PayloadType).optional.child else PayloadType;
     const needs_cleanup = comptime (inner_type == runtime.USVString or inner_type == []const u8 or inner_type == runtime.DOMString);
 
-    defer if (needs_cleanup) {
+    if (needs_cleanup) {
         // Re-validate allocator before cleanup - it could have been invalidated
         const cleanup_vtable_int = @intFromPtr(cleanup_allocator.vtable);
         const is_poisoned = (isPoisoned(cleanup_vtable_int) or cleanup_vtable_int == 0);
@@ -1358,36 +1408,23 @@ pub fn finishGetter(
         // else: Allocator was freed during V8 operations - skip cleanup
         // This leaks memory but prevents crash. The memory will be
         // reclaimed when the context/isolate is disposed.
-    };
-
-    // A number or boolean goes straight into the return
-    // slot: no Global to make and release per read (200,000
-    // v8_Number_New for 200,000 `list.length` reads). The
-    // value is the one the conversions below give: a WebIDL
-    // integer type up to 32 bits as that integer, a 64-bit
-    // one or a float as the double it converts to, a
-    // boolean as itself (WebIDL 3.2.x, "converted to an
-    // ECMAScript value").
-    if (comptime interface.primitiveGetterResult(PayloadType)) {
-        interface.setPrimitiveReturn(info, PayloadType, result);
-        return;
     }
+}
 
-    // A string, an enumeration value or a null result goes straight into the
-    // return slot as well: made in V8's callback scope, no Global to make and
-    // release per read (perf3 phase 1b: `el.id` made one Global per read,
-    // and its release took two process-wide locks). The values are the ones
-    // the conversions below give (WebIDL 3.2.10/3.2.12 "converted to an
-    // ECMAScript value": the String of the same code units; 3.2.24 an
-    // enumeration value's String; null). A [SameObject] getter keeps the
-    // path below: its edge needs the value.
-    if (comptime !byte_string and directGetterResult(PayloadType)) {
-        if (same_object == null) {
-            setDirectResult(info, PayloadType, result);
-            return;
-        }
-    }
-
+/// A getter's `result` converted to the V8 value its attribute reads as, in
+/// the current context - the conversion every attribute whose result is a
+/// `PayloadType` shares (`finishGetter` once its fast paths are passed, and
+/// the [Default] toJSON steps). Null when the conversion threw: the exception
+/// is pending and nothing was made. What the caller owns of the value is
+/// `releaseGetterResultValue`'s to release once it is set.
+pub fn getterResultValue(
+    comptime PayloadType: type,
+    comptime byte_string: bool,
+    isolate_inner: *v8.Isolate,
+    result: PayloadType,
+    gate_realm: ?runtime.Context,
+    comptime frozen_array: bool,
+) ?*v8.Value {
     // Convert to V8 using comptime type dispatch
     const v8_value: *v8.Value = comptime_convert: {
         if (comptime byte_string) {
@@ -1468,7 +1505,7 @@ pub fn finishGetter(
             // traceerr1-4).
             break :comptime_convert @ptrCast(conv.instanceToV8Checked(isolate_inner, result) catch |err| {
                 conv.throwWebIDLError(isolate_inner, @errorName(err));
-                return;
+                return null;
             });
         } else if (PayloadType == ?*runtime.Instance or comptime isOptionalRuntimeInstancePtr(PayloadType)) {
             // Optional Instance pointer - null or wrap
@@ -1476,7 +1513,7 @@ pub fn finishGetter(
                 // As the non-optional case (lane traceerr1).
                 break :comptime_convert @ptrCast(conv.instanceToV8Checked(isolate_inner, inst) catch |err| {
                     conv.throwWebIDLError(isolate_inner, @errorName(err));
-                    return;
+                    return null;
                 });
             } else {
                 break :comptime_convert v8.v8_Null(isolate_inner) orelse unreachable;
@@ -1491,7 +1528,7 @@ pub fn finishGetter(
         } else if (PayloadType == runtime.JSValue) {
             break :comptime_convert jsValueGetterResult(frozen_array, isolate_inner, result, gate_realm) catch |err| {
                 if (err != conv.ConversionError.ExceptionPending) conv.throwWebIDLError(isolate_inner, @errorName(err));
-                return;
+                return null;
             };
         } else if (PayloadType == ?runtime.JSValue) {
             // A nullable any, object or FrozenArray: null, or the value as
@@ -1499,7 +1536,7 @@ pub fn finishGetter(
             const value = result orelse break :comptime_convert (v8.v8_Null(isolate_inner) orelse unreachable);
             break :comptime_convert jsValueGetterResult(frozen_array, isolate_inner, value, gate_realm) catch |err| {
                 if (err != conv.ConversionError.ExceptionPending) conv.throwWebIDLError(isolate_inner, @errorName(err));
-                return;
+                return null;
             };
         } else if (comptime isOptionalCallbackType(PayloadType)) {
             // An optional callback function type (EventHandler is
@@ -1528,18 +1565,13 @@ pub fn finishGetter(
             break :comptime_convert v8_converted;
         }
     };
+    return v8_value;
+}
 
-    // [SameObject]: the owner hands out one child for its
-    // whole life, and caches it as a bare pointer (the
-    // generated `cached_<name>`). Nothing in script need
-    // hold the child, so tie its wrapper to the owner's -
-    // Blink traces the same edge - or a collection frees it
-    // under the cache.
-    if (same_object) |edge| {
-        recordSameObjectEdge(isolate_inner, edge.owner, edge.prop_name, v8_value);
-    }
-
-    info.setReturnValue(v8_value);
+/// Release what the binding owns of `v8_value`, a getter's `result` as
+/// `getterResultValue` made it, once it is set (as the return value, or as a
+/// [Default] toJSON property).
+pub fn releaseGetterResultValue(comptime PayloadType: type, v8_value: *v8.Value, result: PayloadType, cleanup_allocator: std.mem.Allocator) void {
     // setReturnValue reads the handle into a Local. A value the
     // conversion above made is ours: every number, boolean,
     // string and enum read leaked a Global - 200,000

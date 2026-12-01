@@ -154,7 +154,7 @@ test "a sequence element's nullability names another union; a member's makes the
     try expectIn(nullable, "dictionaries/ElementsNullable.zig", "typedefs.DoubleOrSequenceOfNullableDouble");
     const member = try out.read("dictionaries/MemberNullable.zig");
     defer testing.allocator.free(member);
-    try expectIn(member, "dictionaries/MemberNullable.zig", "value: ?typedefs.DoubleOrSequenceOfDouble");
+    try expectIn(member, "dictionaries/MemberNullable.zig", "value: webidl.Opt(?typedefs.DoubleOrSequenceOfDouble)");
     try expectIn(member, "dictionaries/MemberNullable.zig", "pub const nullable_members = .{\"value\"};");
     const typedef = try out.read("typedefs/DoubleOrSequenceOfDouble.zig");
     defer testing.allocator.free(typedef);

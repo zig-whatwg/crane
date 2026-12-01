@@ -80,26 +80,16 @@ pub const DigitalCredential = struct {
         },
     );
 
-    // ========================================
-    // ToJSON Struct ([Default] toJSON result)
-    // ========================================
-
-    /// ToJSON result struct for DigitalCredential
-    /// Generated from [Default] toJSON extended attribute
-    pub const DigitalCredentialToJSON = struct {
-        id: runtime.USVString,
-        type: runtime.DOMString,
-        protocol: DigitalCredentialProtocol,
-        data: runtime.JSValue,
-
-        pub const default_to_json = true;
+    /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
+    /// identifier, the interface whose getter runs, its getter. The binding runs them.
+    pub const default_to_json = .{
+        .{ "protocol", @import("interfaces").DigitalCredential, "get_protocol" },
+        .{ "data", @import("interfaces").DigitalCredential, "get_data" },
     };
 
     const delegates = .{
         .get_data = &get_data,
         .get_protocol = &get_protocol,
-
-        .call_toJSON = &call_toJSON,
 
         .deinit = &deinit,
     };
@@ -203,10 +193,5 @@ pub const DigitalCredential = struct {
 
     pub fn call_static_userAgentAllowsProtocol(instance: *runtime.Instance, protocol: runtime.DOMString) anyerror!bool {
         return try DigitalCredentialImpl.call_static_userAgentAllowsProtocol(instance, protocol);
-    }
-
-    /// Extended attributes: [Default]
-    pub fn call_toJSON(instance: *runtime.Instance) anyerror!DigitalCredentialToJSON {
-        return try DigitalCredentialImpl.call_toJSON(instance);
     }
 };

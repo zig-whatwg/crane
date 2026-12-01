@@ -2,9 +2,9 @@
 //! and localTime explicitly, null included (Web Animations 1 6.5.5): the
 //! returned object must carry a present null as a null property (WebIDL
 //! 3.2.18, dictionary to an ECMAScript value), so those members keep their
-//! presence (`webidl.Opt(?T)`) apart from their value. A nullable member of
-//! any other dictionary keeps the plain `?T` (TODO(anim1): the general rule,
-//! queued in tmp/plans/lane-anim1-handoff.md).
+//! presence (`webidl.Opt(?T)`) apart from their value. Since lane codegen1
+//! (queue 44 N2) every nullable member with no default does
+//! (tests/codegen/codegen1_presence_test.zig).
 const std = @import("std");
 const codegen = @import("codegen");
 const testing = std.testing;
@@ -32,8 +32,8 @@ test "anim1 codegen: ComputedEffectTiming's nullable members keep their presence
     try testing.expect(std.mem.indexOf(u8, output, "localTime: webidl.Opt(?f64) = .notPassed()") != null);
 }
 
-test "anim1 codegen: another dictionary's nullable member stays a plain optional" {
+test "anim1 codegen: another dictionary's nullable member keeps its presence too" {
     const output = try generated(testing.allocator, "OtherNullable");
     defer testing.allocator.free(output);
-    try testing.expect(std.mem.indexOf(u8, output, "value: ?f64 = null") != null);
+    try testing.expect(std.mem.indexOf(u8, output, "value: webidl.Opt(?f64) = .notPassed()") != null);
 }
