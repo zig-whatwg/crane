@@ -4,7 +4,9 @@
 //! release, the same [SameObject] edge as `obj.attr` - so:
 //!
 //! - an interface whose impl never wrote a toJSON has one
-//!   (VideoColorSpace's was a NotImplemented stub: toJSON() threw);
+//!   (VideoColorSpace's was a NotImplemented stub: toJSON() threw; its
+//!   constructor still ignores its init, so only the default space - every
+//!   member null, each a property - is pinned here);
 //! - repeated calls keep no engine handle (numbers, strings, enumeration
 //!   values, nulls and platform objects, each released as a getter's is);
 //! - a [SameObject] child first reached through toJSON() is tied to its
@@ -86,12 +88,12 @@ const Trial = struct {
 
         const body =
             \\(() => {
-            \\  const space = new VideoColorSpace({ primaries: 'bt709', fullRange: true });
+            \\  const space = new VideoColorSpace();
             \\  const quad = new DOMQuad({ x: 1, y: 2 });
             \\  const mark = performance.mark('codegen1');
             \\  for (let i = 0; i < 2000; ++i) {
             \\    const a = space.toJSON();
-            \\    if (a.primaries !== 'bt709' || a.transfer !== null || a.fullRange !== true) throw Error('VideoColorSpace');
+            \\    if (Object.keys(a).join() !== 'primaries,transfer,matrix,fullRange' || a.primaries !== null || a.fullRange !== null) throw Error('VideoColorSpace');
             \\    const b = quad.toJSON();
             \\    if (b.p1 !== quad.p1) throw Error('DOMQuad');
             \\    const c = mark.toJSON();

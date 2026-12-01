@@ -4582,6 +4582,10 @@ pub fn V8Interface(comptime Interface: type) type {
         /// the two filters a realm's prototype gets (createInterfaceObject).
         fn attributeIsExposed(comptime Owner: type, comptime attribute: []const u8, scope: webidl.helpers.GlobalScope, secure: bool) bool {
             if (!memberIsExposed(Owner, attribute, false, scope)) return false;
+            // hasdecl: codegen writes `secure_context_members` into a generated
+            // interface's Meta only when a member is [SecureContext]
+            // (writer.writeMetadata); Owner is a generated interface named by
+            // codegen's `default_to_json`.
             if (comptime @hasDecl(Owner.Meta, "secure_context_members")) {
                 const secure_only = comptime blk: {
                     for (Owner.Meta.secure_context_members) |member| {
