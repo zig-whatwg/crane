@@ -174,7 +174,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
         }
 
         // error defaults to undefined: no value kept
-        if (init_dict.@"error") |err| keepError(instance, err);
+        if (init_dict.@"error") |err| try keepError(instance, err);
     }
 
     // Create the INHERITED Event internal state and set the initialized flag.
@@ -242,7 +242,8 @@ const error_slot: engine.TracedSlot = .{ .name = "error" };
 
 /// Keep `value` (borrowed) as `event`'s error; undefined keeps nothing. A
 /// platform object is kept as its wrapper in its relevant realm.
-fn keepError(event: *runtime.Instance, value: runtime.JSValue) void {
+/// Fails, keeping nothing, when it could not be kept (lane traceerr1).
+fn keepError(event: *runtime.Instance, value: runtime.JSValue) engine.Error!void {
     if (value == .undefined) return;
-    engine.traceValue(event, value, error_slot);
+    try engine.traceValueChecked(event, value, error_slot);
 }

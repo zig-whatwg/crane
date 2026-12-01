@@ -183,12 +183,13 @@ fn flagsAreValid(flags: ce.ValidityFlags) bool {
 
 fn setTarget(instance: *runtime.Instance, target: *runtime.Instance) !void {
     const internal = try getInternal(instance);
-    internal.target = target;
-    internal.target_generation = runtime.SlabAllocator.generationOf(target);
+    // The edge first (lane traceerr1): a failed one changes nothing.
     if (instance.ctx.hasEngine()) {
-        engine.traceChild(instance, target, .{ .name = "targetElement" });
+        try engine.traceChildChecked(instance, target, .{ .name = "targetElement" });
         internal.target_traced = true;
     }
+    internal.target = target;
+    internal.target_generation = runtime.SlabAllocator.generationOf(target);
 }
 
 /// Initialize instance (creates the instance)
@@ -281,7 +282,7 @@ pub fn get_validity(instance: *runtime.Instance) anyerror!*runtime.Instance {
     errdefer runtime.Instance.deinit(validity);
     try ce.setValidityInternals(validity, instance);
     if (instance.ctx.hasEngine()) {
-        engine.traceChild(instance, validity, .{ .name = "validity" });
+        try engine.traceChildChecked(instance, validity, .{ .name = "validity" });
         internal.validity_traced = true;
     }
     internal.validity = validity;
@@ -304,7 +305,7 @@ pub fn get_labels(instance: *runtime.Instance) anyerror!*runtime.Instance {
     errdefer runtime.Instance.deinit(list);
     try @import("dom").node_lists.labels(list, target);
     if (instance.ctx.hasEngine()) {
-        engine.traceChild(instance, list, .{ .name = "labels" });
+        try engine.traceChildChecked(instance, list, .{ .name = "labels" });
         internal.labels_traced = true;
     }
     internal.labels = list;
@@ -321,7 +322,7 @@ pub fn get_states(instance: *runtime.Instance) anyerror!*runtime.Instance {
     errdefer runtime.Instance.deinit(states);
     try ce.setCustomStatesTarget(states, try targetElement(instance));
     if (instance.ctx.hasEngine()) {
-        engine.traceChild(instance, states, .{ .name = "states" });
+        try engine.traceChildChecked(instance, states, .{ .name = "states" });
         internal.states_traced = true;
     }
     internal.states = states;
@@ -478,7 +479,8 @@ fn getAriaElements(instance: *runtime.Instance, array_index: usize) anyerror!?ru
     // and transfer a separate owned result to the getter's caller.
     const realm = engine.currentRealm() orelse instance.ctx;
     const array = try engine.createFrozenArray(realm, values);
-    engine.traceValue(instance, array.borrow(), slot);
+    errdefer array.release();
+    try engine.traceValueChecked(instance, array.borrow(), slot);
     if (state.cached) |previous| internal.allocator.free(previous);
     state.cached = cached;
     return array.take();
@@ -542,7 +544,7 @@ fn setAriaElements(instance: *runtime.Instance, array_index: usize, value: ?runt
     for (collect.values.toSlice(), values) |owned, *out| out.* = owned.borrow();
     const array = try engine.createFrozenArray(realm, values);
     defer array.release();
-    engine.traceValue(instance, array.borrow(), slot);
+    try engine.traceValueChecked(instance, array.borrow(), slot);
     if (state.explicit) |previous| allocator.free(previous);
     state.explicit = nodes;
 }
@@ -584,7 +586,7 @@ pub fn call_setValidity(instance: *runtime.Instance, flags: webidl.Opt(dictionar
         if (ancestor == null and node.stateAs(interfaces.ShadowRoot.State) != null) ancestor = try interfaces.ShadowRoot.get_host(node);
     } else return error.NotFoundError;
     if (instance.ctx.hasEngine()) {
-        engine.traceChild(instance, selected_anchor, .{ .name = "validationAnchor" });
+        try engine.traceChildChecked(instance, selected_anchor, .{ .name = "validationAnchor" });
         internal.validation_anchor_traced = true;
     }
 }
@@ -634,18 +636,25 @@ pub fn call_setFormValue(instance: *runtime.Instance, value: ?typedefs.FileOrUSV
     var saved_state = try copyControlValue(instance, if (state.was_passed) converted_state else value);
     defer saved_state.releaseRoot();
     errdefer saved_state.value.deinit(allocator);
-    setValueEdge(instance, submission.value, "submissionValue", &internal.submission_traced);
-    setValueEdge(instance, saved_state.value, "formState", &internal.form_state_traced);
+    try setValueEdge(instance, submission.value, "submissionValue", &internal.submission_traced);
+    // The second edge failing puts the first back on the value it kept (lane
+    // traceerr1), which cannot fail: that value's object is wrapped already
+    // (its edge made its wrapper), and its slot exists - a private property
+    // set on the owner's wrapper, or a waiting edge replaced in place.
+    errdefer setValueEdge(instance, internal.submission, "submissionValue", &internal.submission_traced) catch {};
+    try setValueEdge(instance, saved_state.value, "formState", &internal.form_state_traced);
     internal.submission.deinit(internal.allocator);
     internal.form_state.deinit(internal.allocator);
     internal.submission = submission.value;
     internal.form_state = saved_state.value;
 }
 
-fn setValueEdge(instance: *runtime.Instance, value: ControlValue, comptime slot: []const u8, traced: *bool) void {
+/// Fails, changing nothing, when the edge could not be drawn
+/// (engine.traceChildChecked; lane traceerr1).
+fn setValueEdge(instance: *runtime.Instance, value: ControlValue, comptime slot: []const u8, traced: *bool) engine.Error!void {
     if (instance.ctx.hasEngine()) {
         if (value.object()) |object| {
-            engine.traceChild(instance, object, .{ .name = slot });
+            try engine.traceChildChecked(instance, object, .{ .name = slot });
             traced.* = true;
             return;
         }

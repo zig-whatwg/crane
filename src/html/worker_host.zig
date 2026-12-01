@@ -2334,8 +2334,11 @@ pub fn connectSharedWorker(request: SharedWorkerRequest) !void {
     // SharedWorker is there for its `error` event. Taken before the task is
     // queued, with nothing fallible after it: a loop can drop the task before
     // queueTask returns (it cannot allocate the entry), and the drop's
-    // `finish` releases this hold - taken after, it was never released.
-    engine.keepPlatformObjectAlive(request.worker);
+    // `finish` releases this hold - taken after, it was never released. A
+    // keep its realm could not record fails the connect here, before the
+    // task is queued (the errdefers above free what was made): left to
+    // `finish`, the release ended a keep nobody took (lane traceerr1).
+    try engine.keepPlatformObjectAliveChecked(request.worker);
     // A loop that will not run the task drops it: `drop` frees it. It is a
     // global task of the constructor's Window: a page the back/forward
     // cache keeps before it runs connects once it is shown again - its

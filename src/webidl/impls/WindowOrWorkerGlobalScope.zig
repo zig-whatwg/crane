@@ -1553,9 +1553,16 @@ pub fn call_fetch(instance: *runtime.Instance, input: typedefs.RequestInfo, init
     // Step 11: Add the abort steps to requestObject's signal. Without them
     // the call still settles; it just cannot be aborted.
     if (abort_algorithms.add(signal, .{ .ctx = call, .run = Call.aborted })) {
-        call.signal = signal;
-        call.signal_generation = runtime.SlabAllocator.generationOf(signal);
-        call.signal_pin.hold(signal);
+        // A signal the call could not keep is not followed (lane traceerr1),
+        // as one whose abort steps could not be added: the call settles, and
+        // cannot be aborted.
+        if (call.signal_pin.hold(signal)) |_| {
+            call.signal = signal;
+            call.signal_generation = runtime.SlabAllocator.generationOf(signal);
+        } else |err| {
+            abort_algorithms.remove(signal, call);
+            std.log.scoped(.fetch).warn("fetch(): the signal not kept: {s}", .{@errorName(err)});
+        }
     } else |err| {
         std.log.scoped(.fetch).warn("fetch(): abort steps not added: {s}", .{@errorName(err)});
     }

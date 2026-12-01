@@ -533,7 +533,9 @@ fn closeTheConnection(connection: *runtime.Instance) void {
 fn keepWhileOpen(connection: *runtime.Instance) void {
     const internal = getInternal(connection) orelse return;
     if (internal.is_closed or internal.kept_alive) return;
-    engine.keepPlatformObjectAlive(connection);
+    // A keep the engine could not record is not taken (lane traceerr1):
+    // `kept_alive` stays false, and the next call tries again.
+    engine.keepPlatformObjectAliveChecked(connection) catch return;
     internal.kept_alive = true;
 }
 

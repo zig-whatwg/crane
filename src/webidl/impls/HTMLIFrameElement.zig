@@ -5278,6 +5278,16 @@ fn commitNavigation(integration: *IFrameIntegration, record: *Navigation, respon
     if (!inRealm(ctx, commitInRealm, .{ integration, record, response })) endLoadDelay(integration);
 }
 
+/// navigationParams's navigation timing type for the document `record`
+/// commits: a traversal to the entry it leaves is a reload (as the
+/// navigation API's activation reads it), any other is back_forward; a push
+/// or replace navigates.
+fn navigationTimingTypeOf(record: *const Navigation) dom_module.performance_timeline.NavigationType {
+    if (record.traversal_entry == 0) return .navigate;
+    if (record.traversal_entry == record.traversal_from) return .reload;
+    return .back_forward;
+}
+
 fn commitInRealm(integration: *IFrameIntegration, record: *Navigation, response: *navigation_fetch.NavigationFetchResult) void {
     // The entry is in the traversable's history before the new document's
     // parser runs, as "finalize a cross-document navigation" puts it there
@@ -5318,20 +5328,36 @@ fn commitInRealm(integration: *IFrameIntegration, record: *Navigation, response:
     // the navigation timing entry" for the document about to be made in the
     // navigable's realm (realmForDocument made or chose it) - which also
     // makes the navigation's start time its time origin - before the
-    // document's parser, and any of its script, runs.
+    // document's parser, and any of its script, runs. A response with no
+    // fetch timing info - about:srcdoc, about:blank (whose fetch Crane does
+    // not make), the embedder's markup, a network error's document - gets
+    // the entry of a document with no fetch (whatwg/html 30f7046075: the
+    // fallback timing info; ruling frames1-1 for about:blank).
+    if (response.timing == null) {
+        if (navigableContext(integration)) |realm| {
+            dom_module.performance_timeline.createNoFetchNavigationTimingEntry(realm, final_url, record.navigation_start, navigationTimingTypeOf(record)) catch |err|
+                log.debug("[navigation] no navigation timing entry for {s}: {s}", .{ record.url, @errorName(err) });
+        }
+    }
     if (response.timing) |*timing| {
         if (navigableContext(integration)) |realm| {
+            // A response no network carried (blob:, data:, file:) reports
+            // what dom.performance_timeline.no_network_entry_values says:
+            // its response body info as Fetch left it, and no transfer size.
+            const no_network = !timing.from_network;
+            const sizes_from_fetch = no_network and dom_module.performance_timeline.no_network_entry_values.body_sizes_from_fetch;
             const report: fetch_mod.internal.TimingReport = .{
                 .timing_info = &timing.timing_info,
                 .url = final_url,
                 .initiator_type = .other,
                 .cache_state = timing.cache_state,
                 .body_info = .{
-                    .encoded_size = if (response.body) |b| b.len else 0,
-                    .decoded_size = if (response.body) |b| b.len else 0,
+                    .encoded_size = if (sizes_from_fetch) timing.encoded_body_size else if (response.body) |b| b.len else 0,
+                    .decoded_size = if (sizes_from_fetch) timing.decoded_body_size else if (response.body) |b| b.len else 0,
                     .content_encoding = timing.content_encoding,
                 },
                 .response_status = timing.response_status,
+                .timing_allow_passed = !no_network or dom_module.performance_timeline.no_network_entry_values.expose_transfer_size,
             };
             dom_module.performance_timeline.createNavigationTimingEntry(realm, .{
                 .report = &report,
@@ -5360,15 +5386,7 @@ fn commitInRealm(integration: *IFrameIntegration, record: *Navigation, response:
                 // nothing of it): not-restored-reasons/
                 // redirect-on-history.window.js, which Chrome 157 passes.
                 .not_restored_reasons = if (timing.redirect_count > 0 or response.has_cross_origin_redirects) null else notRestoredReasonsOf(integration, record),
-                // A traversal to the entry it leaves is a reload (as the
-                // navigation API's activation reads it), any other is
-                // back_forward; a push or replace navigates.
-                .navigation_type = if (record.traversal_entry == 0)
-                    .navigate
-                else if (record.traversal_entry == record.traversal_from)
-                    .reload
-                else
-                    .back_forward,
+                .navigation_type = navigationTimingTypeOf(record),
             }) catch |err| log.debug("[navigation] no navigation timing entry for {s}: {s}", .{ record.url, @errorName(err) });
         }
     }
@@ -6516,6 +6534,16 @@ fn commitJavascriptResult(integration: *IFrameIntegration, record: *Navigation, 
         if (integration.committed_navigation_id == record.id) record.committed_reported = true;
         integration.committing_navigation_id = 0;
         integration.committing_kind = .regular;
+    }
+    // "Create and initialize a Document object" for a navigationParams with
+    // no fetch controller: the entry of a document with no fetch - the
+    // fallback timing info from the navigation's start - before the String's
+    // parser, and any of its script, runs (whatwg/html 30f7046075; Chrome
+    // and Firefox make one, navigation-timing/not-fetched-documents.html).
+    // Its navigation timing type is navigationParams's: "navigate".
+    if (navigableContext(integration)) |realm| {
+        dom_module.performance_timeline.createNoFetchNavigationTimingEntry(realm, url, record.navigation_start, .navigate) catch |err|
+            log.debug("[navigation] no navigation timing entry for {s}: {s}", .{ url, @errorName(err) });
     }
     integration.commitHtmlAt(url, html, if (record.final_sandboxing_flags.origin) Origin.createOpaque() else integration.container_origin) catch return endLoadDelay(integration);
     attachDocument(integration, document_state, false);
@@ -8019,6 +8047,18 @@ fn makeInitialAboutBlank(
             // Step 19.3: the creator's top-level document's opener policy.
             inheritOpenerPolicy(document, creator_document, browsing_context);
         }
+        // The initial about:blank document's navigation timing entry: the
+        // user's ruling frames1-3 - Chrome 157/158 and Firefox 161 make one
+        // (Blink's DocumentLoader::CommitNavigation commits the initial empty
+        // document too; Gecko's PerformanceMainThread makes one per window),
+        // Safari 27.0.1 (WebKit's DocumentLoader::commitData: none without a
+        // main resource) and the spec none (it is never made by "create and
+        // initialize a Document object"; w3c/navigation-timing#155) - from a
+        // fallback timing info whose start time is step 14's navigation
+        // start time, the window's time origin (step 2's creation time),
+        // which it keeps.
+        dom_module.performance_timeline.createNoFetchNavigationTimingEntry(realm, "about:blank", 0, .navigate) catch |err|
+            log.debug("[navigation] no navigation timing entry for the initial about:blank: {s}", .{@errorName(err)});
     }
     // Service Workers 2.5.1: the browsing context's initial window client,
     // its active service worker its creator's - none for an opaque origin.

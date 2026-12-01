@@ -150,7 +150,9 @@ pub const Sink = struct {
         /// traces what they close over (the dictionary's values; a
         /// TransformStream). Null for algorithms that close over nothing
         /// script can reach.
-        attach: ?*const fn (ctx: ?*anyopaque, controller: *runtime.Instance) void = null,
+        /// Fails when the controller could not keep what the sink's
+        /// algorithms run on (lane traceerr1): the setup fails.
+        attach: ?*const fn (ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void = null,
     };
 };
 
@@ -338,7 +340,7 @@ pub const UnderlyingSink = struct {
         self.controller = null;
     }
 
-    fn attachErased(ctx: ?*anyopaque, controller: *runtime.Instance) void {
+    fn attachErased(ctx: ?*anyopaque, controller: *runtime.Instance) error{OutOfMemory}!void {
         const self: *UnderlyingSink = @ptrCast(@alignCast(ctx.?));
         self.controller = controller;
         // start has run: nothing keeps it.
@@ -744,7 +746,14 @@ fn finishErroring(realm: Realm, stream_instance: *runtime.Instance) void {
         abort_request.promise.deinit();
         return;
     };
-    reaction.* = .{ .hold = js.Hold.take(stream_instance), .request = abort_request.promise, .allocator = stream.allocator };
+    // A stream that could not be held is not reacted for (lane traceerr1),
+    // as with no memory for the reaction.
+    const hold = js.Hold.take(stream_instance) catch {
+        stream.allocator.destroy(reaction);
+        abort_request.promise.deinit();
+        return;
+    };
+    reaction.* = .{ .hold = hold, .request = abort_request.promise, .allocator = stream.allocator };
     realm.react(promise, AbortReaction, reaction, AbortReaction.onFulfilled, AbortReaction.onRejected, AbortReaction.dropped) catch reaction.dropped();
 }
 
@@ -1085,7 +1094,7 @@ pub fn setUpController(realm: Realm, stream_instance: *runtime.Instance, control
     // settles - a microtask at the soonest, so the new stream's maker has it
     // by then. Taken on the wrapper's own entry: a keep before the wrapper
     // existed would need an insert, which can fail.
-    const setup_hold = js.Hold.take(controller_instance);
+    const setup_hold = try js.Hold.take(controller_instance);
     defer setup_hold.give();
     controller.size_algorithm.trace(controller_instance);
     // Step 5: Perform ! ResetQueue(controller).
@@ -1098,8 +1107,9 @@ pub fn setUpController(realm: Realm, stream_instance: *runtime.Instance, control
     controller.abort_controller = interfaces.AbortController.call_constructor(controller_instance.ctx) catch null;
     if (controller.abort_controller) |ac| {
         const ac_generation = runtime.SlabAllocator.generationOf(ac);
-        engine.traceChild(controller_instance, ac, js.slot.abort_controller);
-        if (!engine.hasWrapper(ac)) {
+        // An edge that could not be drawn is no edge (lane traceerr1).
+        const kept = if (engine.traceChildChecked(controller_instance, ac, js.slot.abort_controller)) |_| engine.hasWrapper(ac) else |_| false;
+        if (!kept) {
             // No edge without a wrapper (a realm with no engine left): it
             // cannot stay this controller's, and nothing else frees it.
             controller.abort_controller = null;
@@ -1125,7 +1135,7 @@ pub fn setUpController(realm: Realm, stream_instance: *runtime.Instance, control
     defer js.dispose(start_value);
     // The controller takes the other algorithms over once start has run
     // (start may have cleared them: controller.sink is null then).
-    if (controller.sink) |s| if (s.vtable.attach) |attach| attach(s.ctx, controller_instance);
+    if (controller.sink) |s| if (s.vtable.attach) |attach| try attach(s.ctx, controller_instance);
     // Step 16: Let startPromise be a promise resolved with startResult.
     const start_promise = try realm.promiseResolvedWith(start_value);
     defer js.dispose(start_promise);

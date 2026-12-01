@@ -431,6 +431,10 @@ fn templateOwnerDocument(document: *runtime.Instance) !*runtime.Instance {
     owner_internal.is_template_owner_document = true;
     owner_internal.doc_type = internal.doc_type;
     owner_internal.scripting_enabled = false;
+    // The document keeps it from its wrapper - the edge first (lane
+    // traceerr1): a failed one is undone by the errdefer above, before the
+    // document names it.
+    try engine.traceChildChecked(document, owner, .{ .name = "template owner document" });
     rare.template_owner_document = owner;
     rare.template_owner_generation = runtime.SlabAllocator.generationOf(owner);
     // The document holds its template contents owner document counted
@@ -441,7 +445,6 @@ fn templateOwnerDocument(document: *runtime.Instance) !*runtime.Instance {
         @import("dom").refcount.holderRef(base);
         @import("dom").refcount.takeOverCreatorReference(base);
     }
-    engine.traceChild(document, owner, .{ .name = "template owner document" });
     return owner;
 }
 
@@ -749,7 +752,9 @@ fn selectSequentialStart(document: *runtime.Instance, element: *runtime.Instance
         rare.sequential_start.made(made);
         break :blk made;
     };
-    rare.sequential_start.handOut(document, range, .{ .name = "sequentialFocusStart" });
+    // Out of memory for its edge, likewise (lane traceerr1): the range stays
+    // the document's, unwrapped, and the next start draws the edge again.
+    rare.sequential_start.handOut(document, range, .{ .name = "sequentialFocusStart" }) catch return;
     interfaces.Range.call_selectNodeContents(range, element) catch {};
     rare.sequential_start_unset = false;
 }
@@ -1708,6 +1713,7 @@ pub fn get_defaultView(instance: *runtime.Instance) anyerror!?typedefs.WindowPro
 pub fn setDefaultView(instance: *runtime.Instance, window: *runtime.Instance) void {
     const internal = getInternal(instance) orelse return;
     internal.default_view = window;
+    // traced-edges: leak-shape: a document with a default view is never freed by its wrapper (wrapper_cache engineHoldsWrapper, document_internals.hasDefaultView), and the default-view rule holds the wrapper, so a lost edge frees nothing
     engine.traceChild(window, instance, .{ .name = "document" });
     // The window keeps the document's wrapper for as long as it is the
     // document's view (refcount step 5i: one counted keep, `window_kept`) -
@@ -1716,9 +1722,13 @@ pub fn setDefaultView(instance: *runtime.Instance, window: *runtime.Instance) vo
     // under memory pressure, no engine realm) is not taken, so its release
     // ends nothing it did not take. The default-view rule holds the
     // wrapper meanwhile, until step 9(d) makes this keep the only reason.
+    // A node's keep is its agent's keep table, which can fail to take it
+    // (lane traceerr1): then none is taken, and the default-view rule alone
+    // holds the wrapper.
     if (!internal.window_kept and engine.hasWrapper(instance)) {
-        internal.window_kept = true;
-        engine.keepPlatformObjectAlive(instance);
+        if (engine.keepPlatformObjectAliveChecked(instance)) |_| {
+            internal.window_kept = true;
+        } else |_| {}
     }
 }
 
@@ -1740,8 +1750,13 @@ fn clearDefaultView(instance: *runtime.Instance) void {
     // never had the keep re-reads it with a keep and its release.
     if (internal.window_kept) {
         internal.window_kept = false;
-    } else engine.keepPlatformObjectAlive(instance);
-    engine.releasePlatformObject(instance);
+        engine.releasePlatformObject(instance);
+    } else if (engine.keepPlatformObjectAliveChecked(instance)) |_| {
+        engine.releasePlatformObject(instance);
+    } else |_| {
+        // No keep to end (lane traceerr1): the release would end another
+        // owner's. The wrapper's strength is read again at its next keep.
+    }
 }
 
 /// Getter for designMode
@@ -1870,7 +1885,7 @@ pub fn get_all(instance: *runtime.Instance) anyerror!*runtime.Instance {
         internal.all_collection_kept.made(made);
         break :blk made;
     };
-    internal.all_collection_kept.handOut(instance, all, .{ .name = "all" });
+    try internal.all_collection_kept.handOut(instance, all, .{ .name = "all" });
     return all;
 }
 
@@ -1937,8 +1952,15 @@ pub fn get_permissionsPolicy(instance: *runtime.Instance) anyerror!*runtime.Inst
 
 fn setCustomElementRegistry(instance: *runtime.Instance, registry: ?*runtime.Instance) !void {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
-    if (internal.custom_element_registry.get() != registry) releaseNativeGlobalRegistry(internal);
-    internal.custom_element_registry.set(instance, registry);
+    // The new association first (lane traceerr1): a failed edge leaves the
+    // old one, and the native registry it may own, as they were.
+    const previous = internal.custom_element_registry.get();
+    const native = if (previous != registry and internal.owns_native_global_registry and !internal.custom_element_registry.traced) previous else null;
+    try internal.custom_element_registry.set(instance, registry);
+    if (previous != registry) {
+        if (native) |old| runtime.Instance.deinit(old);
+        internal.owns_native_global_registry = false;
+    }
 }
 
 fn releaseNativeGlobalRegistry(internal: *InternalState) void {
@@ -1953,11 +1975,17 @@ fn releaseNativeGlobalRegistry(internal: *InternalState) void {
 fn ensureGlobalRegistry(instance: *runtime.Instance) !*runtime.Instance {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     if (internal.custom_element_registry.get()) |registry| {
-        if (!internal.custom_element_registry.traced) internal.custom_element_registry.set(instance, registry);
+        if (!internal.custom_element_registry.traced) try internal.custom_element_registry.set(instance, registry);
         return registry;
     }
     const registry = try interfaces.CustomElementRegistry.init(instance.ctx.allocator, instance.ctx);
-    internal.custom_element_registry.set(instance, registry);
+    // Kept only once the edge is drawn (lane traceerr1): the eager registry
+    // of a new window's document (Window.setDocument) was otherwise left
+    // alive with nothing to free it.
+    internal.custom_element_registry.set(instance, registry) catch |err| {
+        runtime.gc.releaseOwned(registry);
+        return err;
+    };
     internal.owns_native_global_registry = !instance.ctx.hasEngine();
     return registry;
 }
@@ -3899,7 +3927,7 @@ pub fn call_getSelection(instance: *runtime.Instance) anyerror!?*runtime.Instanc
     };
     // It is this document's for the document's whole life, whatever script
     // keeps of it (`KeptChild`).
-    internal.selection_kept.handOut(instance, selection, .{ .name = "selection" });
+    try internal.selection_kept.handOut(instance, selection, .{ .name = "selection" });
     @import("dom").selection.bindDocument(selection, instance);
     return selection;
 }

@@ -1,0 +1,46 @@
+# The void edge and keep helpers' call sites in src/ - each drops the failure of its
+# checked operation (engine.traceChildChecked, traceValueChecked,
+# keepPlatformObjectAliveChecked; lane traceerr1, rulings traceerr1-1, -2, -3):
+# path Qualified.function op count | reasons (tools/lint_traced_edges.zig). Only
+# leak-shape sites wait here - a dropped failure that at worst leaks, never a child
+# wrapped or reachable with no edge or a teardown inside a hold - each saying why on a
+# `// traced-edges: leak-shape: <why>` line above it; the reasons below are copied
+# from those lines. A ratchet - `zig build lint-traced-edges`, part of
+# `zig build test`, fails if a count rises or a new key appears. After converting some
+# to the checked operations, lower it with `zig build lint-traced-edges -- --update`.
+# Never edit it by hand. At 0 the void helpers go (ruling traceerr1-3).
+src/dom/animations/model.zig Animation.setEffect traceChild 1 | the effect is a generation Link (Link.get answers null once it is freed), so a lost edge never reads a freed effect
+src/dom/animations/model.zig Animation.setTimeline traceChild 1 | the timeline is a generation Link (Link.get answers null once it is freed), so a lost edge never reads a freed timeline
+src/dom/animations/model.zig Effect.setTarget traceChild 1 | the target is a generation Link (Link.get answers null once it is freed), so a lost edge never reads a freed element
+src/dom/event_dispatch.zig EventState.keepRelatedTargetWith traceChild 2 | the related target is named by a generation KeptInstance (read as gone once it is freed), so a lost edge never reads a freed node
+src/dom/node_holds.zig keepMemberOf keepOpaqueRoot 1 | a member that is not a node is named with its slab generation (MemberHold.get answers null once it is freed), and a node member is held and walked, so a lost edge never reads a freed member
+src/dom/same_object_cache.zig made traceChild 1 | every script read of a [SameObject] attribute draws the binding's own edge after its conversion (binding_plumbing.recordSameObjectEdge), so a child wrapped later is kept; one only native reads touched stays unwrapped, and nothing frees it (agreed by main, lane traceerr1)
+src/dom/streams_js.zig keepTraced traceValue 1 | what it keeps are JavaScript values (a source's or sink's algorithms, a stored error, a view, a size) that no native pointer names, so a lost edge reads as no value, never freed memory
+src/dom/style/objects.zig keepFrom traceChild 1 | CSSOM and Typed OM objects are named by their models and by each other only through generation links (ObjectLink, InstanceLink), so a lost edge loses identity, never reads a freed object
+src/dom/style/objects.zig listRuleObject traceChild 1 | a rule's object is named by its rule only through a generation ObjectLink (the file comment), so a lost edge loses identity, never reads a freed object
+src/dom/style/objects.zig ruleList traceChild 1 | a rule list reads its rules through its model (RulesOf), never through its owner object, so a lost edge loses the owner's identity, never reads a freed object
+src/dom/style/objects.zig ruleObject traceChild 1 | CSSOM objects are named by their models only through generation ObjectLinks, for identity (the file comment), so a lost edge loses identity, never reads a freed object
+src/dom/view_transitions.zig Reaction.rejected traceValue 1 | the reason is a JavaScript value no native pointer names, so a lost edge leaves it unread (tracedValue answers null), never freed memory read
+src/dom/view_transitions.zig setActive traceChild 1 | state.active is a generation Link (Link.get answers null once the transition is freed), so a lost edge loses the active transition, never reads freed memory
+src/html/geolocation.zig GeolocationSlot.setCache traceChild 1 | the cached position is read only while its slab generation is cached_position_generation, so a lost edge never reads a freed position
+src/runtime/engines/v8/wrapper_cache.zig keepOpaqueRoot traceChild 1 | engine.keepOpaqueRoot's one caller, node_holds.keepMemberOf, names a member that is not a node only by its slab generation (MemberHold.get answers null once it is freed), so a lost edge never reads a freed member
+src/webidl/impls/AbortSignal.zig keepReason traceValue 1 | the reason is read back only through the edge (tracedValue), never by a native pointer, so a lost edge reads as no reason
+src/webidl/impls/Attr.zig keepElement traceChild 1 | the element is read only through liveElement, which checks its slab generation, so a lost edge reads as no element, never a freed one
+src/webidl/impls/Document.zig setDefaultView traceChild 1 | a document with a default view is never freed by its wrapper (wrapper_cache engineHoldsWrapper, document_internals.hasDefaultView), and the default-view rule holds the wrapper, so a lost edge frees nothing
+src/webidl/impls/HTMLMediaElement.zig setCursor traceChild 2 | the cursor's nodes are generation Links (same_object.Link answers gone once freed), so a lost edge never reads a freed source element
+src/webidl/impls/IDBDatabase.zig setFactory traceChild 1 | the factory is read only when its slab generation is still factory_generation, so a lost edge never reads a freed factory
+src/webidl/impls/IDBRequest.zig setSource traceValue 1 | the source is read back only through the edge (tracedValue), never by a native pointer, so a lost edge reads as no source
+src/webidl/impls/NodeIterator.zig setCandidate traceChild 1 | the node is held natively by its counted hold (node_holds, refcount step 7: counts decide frees), so a lost edge only loses its wrapper's identity, never frees it
+src/webidl/impls/NodeIterator.zig setReference traceChild 1 | the node is held natively by its counted hold (node_holds, refcount step 7: counts decide frees), so a lost edge only loses its wrapper's identity, never frees it
+src/webidl/impls/Range.zig keepContainers traceChild 2 | the node is held natively by its counted hold (node_holds, refcount step 7: counts decide frees), so a lost edge only loses its wrapper's identity, never frees it
+src/webidl/impls/Selection.zig InternalState.setRange traceChild 1 | the range is read only while its slab generation is range_generation, so a lost edge never reads a freed range
+src/webidl/impls/Selection.zig bindDocument traceChild 1 | the document is held natively (document_hold, a counted hold) and named by a generation Link, so a lost edge never frees it
+src/webidl/impls/TextTrack.zig keepRegion traceChild 1 | the track names its regions by generation Links, so a lost edge never reads a freed region; one never wrapped stays its maker's
+src/webidl/impls/TextTrack.zig linkElement traceChild 1 | the element is a generation Link (same_object.Link answers gone once freed), so a lost edge never reads a freed element
+src/webidl/impls/TextTrackCue.zig exposed traceChild 1 | the track is a generation Link (liveTrack checks it), so a lost edge never reads a freed track
+src/webidl/impls/TextTrackCue.zig setTrack traceChild 1 | the track is a generation Link (same_object.Link answers gone once freed), so a lost edge never reads a freed track
+src/webidl/impls/TextTrackCueList.zig exposeAt traceChild 1 | the list names its cues by generation Links (entry.link), so a cue a lost edge let go is read as gone, never freed memory
+src/webidl/impls/TimeEvent.zig setView traceValue 1 | view_window is a generation Link the getter falls back to when no edge is read (UIEvent's get_view rule), so a lost edge never reads a freed Window
+src/webidl/impls/TreeWalker.zig setCurrent traceChild 1 | the node is held natively by its counted hold (node_holds, refcount step 7: counts decide frees), so a lost edge only loses its wrapper's identity, never frees it
+src/webidl/impls/UIEvent.zig setView traceValue 1 | view_window is a generation Link get_view falls back to when no edge is read, so a lost edge never reads a freed Window
+src/webidl/impls/VTTCue.zig exposed traceChild 1 | the region is a generation Link (same_object.Link answers gone once freed), so a lost edge never reads a freed region

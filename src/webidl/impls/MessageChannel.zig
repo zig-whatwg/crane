@@ -175,8 +175,9 @@ pub fn get_port1(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const state = instance.getState(State);
     // Mark port1 as exposed to JavaScript - GC now owns its lifetime
     if (state.own._internal) |internal| {
+        // Exposed only once the edge is drawn (lane traceerr1).
+        if (!internal.port1_edge.drawn) try internal.port1_edge.hold(instance, state.own.port1);
         internal.port1_exposed = true;
-        if (!internal.port1_edge.drawn) internal.port1_edge.hold(instance, state.own.port1);
     }
     return state.own.port1;
 }
@@ -187,8 +188,9 @@ pub fn get_port2(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const state = instance.getState(State);
     // Mark port2 as exposed to JavaScript - GC now owns its lifetime
     if (state.own._internal) |internal| {
+        // Exposed only once the edge is drawn (lane traceerr1).
+        if (!internal.port2_edge.drawn) try internal.port2_edge.hold(instance, state.own.port2);
         internal.port2_exposed = true;
-        if (!internal.port2_edge.drawn) internal.port2_edge.hold(instance, state.own.port2);
     }
     return state.own.port2;
 }

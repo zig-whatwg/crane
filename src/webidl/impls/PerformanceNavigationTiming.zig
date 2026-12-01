@@ -206,7 +206,11 @@ pub fn get_notRestoredReasons(instance: *runtime.Instance) anyerror!?*runtime.In
         if (runtime.SlabAllocator.generationOf(object) == internal.reasons_object_generation) return object;
     }
     const object = try interfaces.NotRestoredReasons.initWith(instance.ctx.allocator, instance.ctx, .{ .backing = @as(*const performance_timeline.NotRestoredReasons, reasons) });
-    engine.traceChild(instance, object, reasons_object_slot);
+    // Kept only once the edge is drawn (lane traceerr1).
+    engine.traceChildChecked(instance, object, reasons_object_slot) catch |err| {
+        runtime.gc.releaseOwned(object);
+        return err;
+    };
     internal.reasons_object = object;
     internal.reasons_object_generation = runtime.SlabAllocator.generationOf(object);
     return object;
@@ -249,7 +253,11 @@ pub fn get_confidence(instance: *runtime.Instance) anyerror!*runtime.Instance {
         .randomized_trigger_rate = randomized_trigger_rate,
         .value = value,
     });
-    engine.traceChild(instance, object, confidence_object_slot);
+    // Kept only once the edge is drawn (lane traceerr1).
+    engine.traceChildChecked(instance, object, confidence_object_slot) catch |err| {
+        runtime.gc.releaseOwned(object);
+        return err;
+    };
     internal.confidence_object = object;
     internal.confidence_object_generation = runtime.SlabAllocator.generationOf(object);
     // 6.

@@ -168,7 +168,9 @@ pub fn call_constructor(instance: *runtime.Instance, scriptURL: typedefs.Trusted
     internal.* = .{ .port = outside_port, .allocator = allocator };
     instance.getState(State).own._internal = internal;
     outside_port_owned = false;
-    internal.port_edge.hold(instance, outside_port);
+    // A failed edge fails the construction (lane traceerr1); the port is
+    // the instance's already, and its teardown frees it.
+    try internal.port_edge.hold(instance, outside_port);
 
     // The constructor origin: the outside settings' origin, serialized.
     const origin = try outsideSettingsOrigin(instance, allocator, base_url);

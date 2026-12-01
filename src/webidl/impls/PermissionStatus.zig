@@ -114,7 +114,9 @@ fn listenersChanged(target: *runtime.Instance) void {
         // architecture-a-keep-on-an-unwrapped-object-can-fail-silently.md),
         // and nothing collects an unwrapped one.
         if (!engine.hasWrapper(target)) return;
-        engine.keepPlatformObjectAlive(target);
+        // A keep the engine could not record is not taken (lane traceerr1):
+        // `kept` stays false, and the next change tries again.
+        engine.keepPlatformObjectAliveChecked(target) catch return;
         internal.kept = true;
     } else {
         internal.kept = false;
@@ -204,8 +206,13 @@ const Change = struct {
         // (ActiveDOMObjectEventDispatchTask) holds the object and counts a
         // pending activity until the task is done. An independent counted
         // keep: it never ends the listeners' one.
+        // A status the engine could not keep is not dispatched at (lane
+        // traceerr1): a collection inside the dispatch would free it.
         const hold = engine.hasWrapper(instance);
-        if (hold) engine.keepPlatformObjectAlive(instance);
+        if (hold) engine.keepPlatformObjectAliveChecked(instance) catch {
+            event.releaseIfUnwrapped(generation);
+            return;
+        };
         defer if (hold) engine.releasePlatformObject(instance);
         _ = dom.fire_event.dispatchTrusted(instance, event) catch {};
         event.releaseIfUnwrapped(generation);

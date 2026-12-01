@@ -131,7 +131,11 @@ const FromSource = struct {
         const step = try allocator.create(PullStep);
         errdefer allocator.destroy(step);
         const deferred = try js.Deferred.init(realm);
-        step.* = .{ .deferred = deferred, .controller = controller, .hold = js.Hold.take(controller), .allocator = allocator, .realm = realm, .ctx = source_realm };
+        const hold = js.Hold.take(controller) catch |err| {
+            deferred.deinit();
+            return err;
+        };
+        step.* = .{ .deferred = deferred, .controller = controller, .hold = hold, .allocator = allocator, .realm = realm, .ctx = source_realm };
         const result = js.clone(step.deferred.promise) catch |err| {
             step.deferred.deinit();
             step.hold.give();

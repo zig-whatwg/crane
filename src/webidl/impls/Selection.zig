@@ -140,6 +140,7 @@ pub const InternalState = struct {
             self.range = range;
             if (range) |r| {
                 self.range_generation = runtime.SlabAllocator.generationOf(r);
+                // traced-edges: leak-shape: the range is read only while its slab generation is range_generation, so a lost edge never reads a freed range
                 engine.traceChild(selection, r, range_slot);
                 dom.selection.associateRange(r, selection, true);
             } else {
@@ -252,6 +253,7 @@ fn bindDocument(selection: *runtime.Instance, document: *runtime.Instance) void 
     if (internal.document) |link| if (link.isLive() and link.instance == document) return;
     // Document has wrapped the Selection through KeptChild.handOut first.
     // Two traced edges permit the document/selection cycle to collect.
+    // traced-edges: leak-shape: the document is held natively (document_hold, a counted hold) and named by a generation Link, so a lost edge never frees it
     engine.traceChild(selection, document, .{ .name = "document" });
     internal.document = Link.to(document);
     internal.document_hold.set(document);

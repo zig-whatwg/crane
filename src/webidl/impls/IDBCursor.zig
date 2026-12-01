@@ -50,6 +50,12 @@ fn attachCursor(instance: *runtime.Instance, cursor: *storage.indexeddb.IDBCurso
         .object_store => |store| store,
         .index => |index| index.object_store,
     };
+    // The edges first (lane traceerr1): a cursor that names a source or a
+    // request it does not keep would read them after a collection freed
+    // them; a failed edge leaves the cursor unattached.
+    try engine.traceValueChecked(instance, .{ .instance = source }, .{ .name = "idb.source" });
+    errdefer engine.forgetTracedChild(instance, .{ .name = "idb.source" });
+    try engine.traceChildChecked(instance, request, .{ .name = "idb.request" });
     store.retain();
     store.transaction.retain();
     internal.cursor = cursor;
@@ -60,8 +66,6 @@ fn attachCursor(instance: *runtime.Instance, cursor: *storage.indexeddb.IDBCurso
     // ED 4.5/4.6 openCursor step 7: the first iteration captured the same
     // current realm as the request, independently of this cursor's realm.
     internal.value_realm = request.ctx;
-    engine.traceValue(instance, .{ .instance = source }, .{ .name = "idb.source" });
-    engine.traceChild(instance, request, .{ .name = "idb.request" });
 }
 
 /// Initialize instance (creates the instance)
@@ -138,7 +142,8 @@ pub fn get_key(instance: *runtime.Instance) anyerror!runtime.JSValue {
     const realm = engine.currentRealm() orelse instance.ctx;
     if (!realm.hasEngine()) return error.InvalidStateError;
     const value = try dom.indexeddb_keys.toValue(realm, key);
-    engine.traceValue(instance, value.value, .{ .name = "idb.cursor.key" });
+    errdefer value.release();
+    try engine.traceValueChecked(instance, value.value, .{ .name = "idb.cursor.key" });
     internal.key_realm = realm;
     return value.take();
 }
@@ -155,7 +160,8 @@ pub fn get_primaryKey(instance: *runtime.Instance) anyerror!runtime.JSValue {
     const realm = engine.currentRealm() orelse instance.ctx;
     if (!realm.hasEngine()) return error.InvalidStateError;
     const value = try dom.indexeddb_keys.toValue(realm, key);
-    engine.traceValue(instance, value.value, .{ .name = "idb.cursor.primaryKey" });
+    errdefer value.release();
+    try engine.traceValueChecked(instance, value.value, .{ .name = "idb.cursor.primaryKey" });
     internal.primary_key_realm = realm;
     return value.take();
 }

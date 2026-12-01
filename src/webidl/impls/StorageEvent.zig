@@ -60,6 +60,12 @@ pub const InternalState = struct {
     /// `event`: the event this state is, whose edge goes - from teardown
     /// too (same_object.Traced.release).
     fn clear(self: *InternalState, event: *runtime.Instance) void {
+        self.clearStrings();
+        self.storage_area_edge.release(event);
+        self.storage_area = null;
+    }
+
+    fn clearStrings(self: *InternalState) void {
         if (self.key) |v| self.allocator.free(v);
         if (self.old_value) |v| self.allocator.free(v);
         if (self.new_value) |v| self.allocator.free(v);
@@ -68,8 +74,6 @@ pub const InternalState = struct {
         self.old_value = null;
         self.new_value = null;
         self.url = &.{};
-        self.storage_area_edge.release(event);
-        self.storage_area = null;
     }
 
     /// Set every attribute, copying the strings (BORROWED here). Nothing
@@ -91,15 +95,16 @@ pub const InternalState = struct {
         const new_copy = if (new_value) |v| try allocator.dupe(u8, v) else null;
         errdefer if (new_copy) |v| allocator.free(v);
         const url_copy = try allocator.dupe(u8, url);
-        self.clear(event);
+        errdefer allocator.free(url_copy);
+        // The edge too, before anything changes (lane traceerr1): it
+        // replaces the slot's old one, so only a null area ends it.
+        if (storage_area) |area| try self.storage_area_edge.hold(event, area) else self.storage_area_edge.release(event);
+        self.clearStrings();
         self.key = key_copy;
         self.old_value = old_copy;
         self.new_value = new_copy;
         self.url = url_copy;
-        if (storage_area) |area| {
-            self.storage_area = area;
-            self.storage_area_edge.hold(event, area);
-        }
+        self.storage_area = storage_area;
     }
 };
 

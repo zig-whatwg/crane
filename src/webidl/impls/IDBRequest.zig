@@ -55,27 +55,32 @@ fn completeRequest(instance: *runtime.Instance, result: runtime.JSValue, excepti
     engine.forgetTracedChild(instance, .{ .name = "idb.result" });
     // 5.6.5.6: keep the operation's result itself, including arrays containing
     // IDBRecords. Serializing it again would discard identity or reject records.
+    // The edges first (lane traceerr1): a result or an error the request
+    // could not keep fails the step before the request names it.
+    switch (result) {
+        .instance => |child| try engine.traceChildChecked(instance, child, .{ .name = "idb.result" }),
+        .undefined, .null, .number, .boolean => {},
+        else => try engine.traceValueChecked(instance, result, .{ .name = "idb.result" }),
+    }
+    if (exception) |child| {
+        try engine.traceChildChecked(instance, child, .{ .name = "idb.error" });
+    } else engine.forgetTracedChild(instance, .{ .name = "idb.error" });
     internal.result = switch (result) {
         .undefined, .null, .number, .boolean, .instance => result,
         else => .jsUndefined,
     };
-    switch (result) {
-        .instance => |child| engine.traceChild(instance, child, .{ .name = "idb.result" }),
-        .undefined, .null, .number, .boolean => {},
-        else => engine.traceValue(instance, result, .{ .name = "idb.result" }),
-    }
     internal.exception = exception;
-    engine.forgetTracedChild(instance, .{ .name = "idb.error" });
-    if (exception) |child| engine.traceChild(instance, child, .{ .name = "idb.error" });
     internal.done = true;
 }
 
 fn setTransaction(instance: *runtime.Instance, transaction: ?*runtime.Instance) void {
     const internal = instance.getState(State).own._internal orelse return;
-    internal.transaction = transaction;
-    internal.transaction_realm = if (transaction) |child| child.ctx else null;
     engine.forgetTracedChild(instance, .{ .name = "idb.transaction" });
-    if (transaction) |child| engine.traceChild(instance, child, .{ .name = "idb.transaction" });
+    // A transaction the request could not keep is not its transaction (lane
+    // traceerr1): it would read one a collection freed; it reads null.
+    const kept: ?*runtime.Instance = if (transaction) |child| (if (engine.traceChildChecked(instance, child, .{ .name = "idb.transaction" })) |_| child else |_| null) else null;
+    internal.transaction = kept;
+    internal.transaction_realm = if (kept) |child| child.ctx else null;
 }
 
 pub fn get_result(instance: *runtime.Instance) anyerror!runtime.JSValue {
@@ -125,7 +130,8 @@ fn readResult(instance: *runtime.Instance, internal: *InternalState) !runtime.JS
     if (engine.tracedValue(instance, .{ .name = "idb.result" })) |value| return value.take();
     if (internal.serialized_result) |bytes| {
         const value = try engine.structuredDeserialize(instance.ctx, bytes);
-        engine.traceValue(instance, value.value, .{ .name = "idb.result" });
+        errdefer value.release();
+        try engine.traceValueChecked(instance, value.value, .{ .name = "idb.result" });
         return value.take();
     }
     return (try engine.retainValue(instance.ctx, internal.result)).take();
@@ -137,6 +143,7 @@ fn setPending(instance: *runtime.Instance) void {
 fn setSource(instance: *runtime.Instance, source: ?*runtime.Instance) void {
     if (instance.getState(State).own._internal == null) return;
     engine.forgetTracedChild(instance, .{ .name = "idb.source" });
+    // traced-edges: leak-shape: the source is read back only through the edge (tracedValue), never by a native pointer, so a lost edge reads as no source
     if (source) |child| engine.traceValue(instance, .{ .instance = child }, .{ .name = "idb.source" });
 }
 fn completeSerialized(instance: *runtime.Instance, bytes: []const u8) !void {

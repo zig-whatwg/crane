@@ -802,7 +802,8 @@ pub fn hasWrapper(_: *Instance) bool {
 /// platform objects, a keep is a `JSValueProtect` of the wrapper, which is
 /// counted as the protocol is ("must be unprotected an equal number of times",
 /// JSValueRef.h; refcount design 2.5 item 4).
-pub fn keepPlatformObjectAlive(_: *Instance) void {}
+/// Nothing to record, so nothing can fail (engine.keepPlatformObjectAliveChecked).
+pub fn keepPlatformObjectAliveChecked(_: *Instance) Error!void {}
 pub fn releasePlatformObject(_: *Instance) void {}
 pub fn platformObjectDestroyed(_: *Instance) void {}
 /// Nothing is wrapped, so no collection tears anything down: nothing to hold.
@@ -816,10 +817,12 @@ pub fn resumeTeardowns(_: Context) void {}
 /// reference (`-[JSVirtualMachine addManagedReference:withOwner:]`, the public
 /// API built for exactly this: the value lives while its owner's wrapper is
 /// reachable).
-pub fn traceChild(_: *Instance, _: *Instance, _: engine.TracedSlot) void {}
+/// Nothing to record, so nothing can fail (engine.traceChildChecked).
+pub fn traceChildChecked(_: *Instance, _: *Instance, _: engine.TracedSlot) Error!void {}
 pub fn forgetTracedChild(_: *Instance, _: engine.TracedSlot) void {}
 /// No traced values kept (the protocol's contract): the slot reads empty.
-pub fn traceValue(_: *Instance, _: JSValue, _: engine.TracedSlot) void {}
+/// Nothing to record, so nothing can fail (engine.traceValueChecked).
+pub fn traceValueChecked(_: *Instance, _: JSValue, _: engine.TracedSlot) Error!void {}
 pub fn tracedValue(_: *Instance, _: engine.TracedSlot) ?Owned {
     return null;
 }

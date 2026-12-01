@@ -53,7 +53,7 @@ pub fn get_styleSheet(instance: *runtime.Instance) anyerror!?*runtime.Instance {
     const import = importOf(instance) orelse return null;
     const child = import.child orelse return null;
     const sheet = try dom.style.objects.sheetObject(child, instance.ctx);
-    engine.traceChild(instance, sheet, dom.style.objects.slots.style_sheet);
+    try engine.traceChildChecked(instance, sheet, dom.style.objects.slots.style_sheet);
     return sheet;
 }
 

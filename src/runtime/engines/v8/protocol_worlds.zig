@@ -715,12 +715,15 @@ fn jsNull(isolate: *ffi.Isolate) *ffi.Value {
 ///   Blink's serialization swallows the exception and answers null (`Clone`).
 /// The worlds are compared - the value's creation context's against the
 /// target context's - before any conversion work. OWNED: a new handle; null
-/// when `value` is kept as it is.
+/// when `value` is kept as it is. OutOfMemory when a platform object's
+/// wrapper in the target world could not be recorded in its world realm's
+/// wrapper cache: the caller's step fails, never a null in its place (lane
+/// traceerr1, ruling traceerr1-4; Blink's world wrapper cannot fail).
 ///
 /// THE FAST PATH is the callers': they ask only for a `.handle` value of a
 /// realm whose Browser made an isolated world (`realmMayHaveWorlds`: two
 /// loads, no lookup), so a page with no world pays one predictable branch.
-pub fn acrossWorlds(isolate: *ffi.Isolate, value: *ffi.Value, context: *ffi.Context) ?*ffi.Value {
+pub fn acrossWorlds(isolate: *ffi.Isolate, value: *ffi.Value, context: *ffi.Context) error{OutOfMemory}!?*ffi.Value {
     if (!ffi.v8_Value_IsObject(value)) return null;
     // The worlds first: the common case - the value is the target world's
     // own - does no conversion work.
@@ -733,7 +736,7 @@ pub fn acrossWorlds(isolate: *ffi.Isolate, value: *ffi.Value, context: *ffi.Cont
     // A platform object: its wrapper in the target world.
     if (@import("platform_anchor.zig").instanceOf(@ptrCast(value))) |raw| {
         const instance: *engine.Instance = @ptrCast(@alignCast(raw));
-        const wrapper = @import("conversions.zig").instanceToV8InWorld(isolate, instance, target_world) catch return jsNull(isolate);
+        const wrapper = try @import("conversions.zig").instanceToV8InWorld(isolate, instance, target_world);
         // An undefined is the conversion's own (no wrapper there): owned.
         if (ffi.v8_Value_IsUndefined(wrapper)) return wrapper;
         return ffi.v8_Global_Clone(wrapper) orelse jsNull(isolate);
@@ -772,7 +775,8 @@ pub fn acrossWorlds(isolate: *ffi.Isolate, value: *ffi.Value, context: *ffi.Cont
 /// the world reads one array until the attribute's value changes - the
 /// impl hands out a new array - as the page does. A value that is no array
 /// goes as `acrossWorlds` takes it. OWNED; null when `value` is kept as it is.
-pub fn frozenArrayAcrossWorlds(isolate: *ffi.Isolate, value: *ffi.Value, context: *ffi.Context) ?*ffi.Value {
+/// OutOfMemory as `acrossWorlds`'s, for any element.
+pub fn frozenArrayAcrossWorlds(isolate: *ffi.Isolate, value: *ffi.Value, context: *ffi.Context) error{OutOfMemory}!?*ffi.Value {
     if (!ffi.v8_Value_IsArray(value)) return acrossWorlds(isolate, value, context);
     const target_world = worldOfContext(context);
     const creation = ffi.v8_Object_GetCreationContext(@ptrCast(value)) orelse return null;
@@ -784,7 +788,7 @@ pub fn frozenArrayAcrossWorlds(isolate: *ffi.Isolate, value: *ffi.Value, context
 /// `frozenArrayAcrossWorlds`'s array for `context`'s realm: kept (a world
 /// realm's), or made - each element of `source` across worlds, then frozen
 /// (WebIDL 3.2.36: "SetIntegrityLevel(array, "frozen")").
-fn mirrorFrozenArray(isolate: *ffi.Isolate, source: *ffi.Value, source_context: *ffi.Context, context: *ffi.Context) *ffi.Value {
+fn mirrorFrozenArray(isolate: *ffi.Isolate, source: *ffi.Value, source_context: *ffi.Context, context: *ffi.Context) error{OutOfMemory}!*ffi.Value {
     const target_realm = context_manager.get(context) orelse return jsNull(isolate);
     const state = stateOf(target_realm);
     var key_buffer: [48]u8 = undefined;
@@ -803,7 +807,10 @@ fn mirrorFrozenArray(isolate: *ffi.Isolate, source: *ffi.Value, source_context: 
             return jsNull(isolate);
         };
         defer ffi.v8_Global_Dispose(element);
-        const across = acrossWorlds(isolate, element, context);
+        const across = acrossWorlds(isolate, element, context) catch |err| {
+            ffi.v8_Global_Dispose(made);
+            return err;
+        };
         defer if (across) |converted| ffi.v8_Global_Dispose(converted);
         if (!ffi.v8_Array_Set(array, context, index, across orelse element)) {
             ffi.v8_Global_Dispose(made);
@@ -1019,8 +1026,19 @@ const Mirror = struct {
         const context = entered.context();
         const raw = @import("realm_entry.zig").EngineValue.of(entered.isolate, context, value) catch return;
         defer raw.release();
-        // The value as the target world sees it.
-        const across = acrossWorlds(entered.isolate, raw.ptr, context);
+        // The value as the target world sees it. A platform object whose
+        // wrapper there could not be recorded rejects the world's promise
+        // with an Error of its own - never settles it with a null in the
+        // object's place (lane traceerr1, ruling traceerr1-4).
+        const across = acrossWorlds(entered.isolate, raw.ptr, context) catch {
+            const text = "Out of memory mirroring the promise's value into this world";
+            const message = ffi.v8_String_NewFromUtf8(entered.isolate, text, text.len) orelse return;
+            defer ffi.v8_String_Dispose(message);
+            const failure = ffi.v8_Exception_ErrorInContext(context, message) orelse return;
+            defer ffi.v8_Value_Dispose(failure);
+            _ = ffi.v8_PromiseResolver_Reject(resolver, context, failure);
+            return;
+        };
         defer if (across) |converted| ffi.v8_Global_Dispose(converted);
         const settled = across orelse raw.ptr;
         _ = if (is_rejection)

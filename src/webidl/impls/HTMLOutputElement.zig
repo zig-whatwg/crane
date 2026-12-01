@@ -152,7 +152,7 @@ pub fn get_validity(instance: *runtime.Instance) anyerror!*runtime.Instance {
     errdefer runtime.Instance.deinit(validity);
     try @import("dom").custom_elements.setValidityControl(validity, instance);
     if (instance.ctx.hasEngine()) {
-        @import("engine").traceChild(instance, validity, .{ .name = "validity" });
+        try @import("engine").traceChildChecked(instance, validity, .{ .name = "validity" });
         internal.validity_traced = true;
     }
     internal.validity = validity;

@@ -124,7 +124,8 @@ pub fn get_algorithm(instance: *runtime.Instance) anyerror!runtime.JSValue {
         count += 1;
     }
     const cached = try engine.createDictionaryObject(instance.ctx, members[0..count]);
-    engine.traceValue(instance, cached.borrow(), slot);
+    errdefer cached.release();
+    try engine.traceValueChecked(instance, cached.borrow(), slot);
     return cached.take();
 }
 
@@ -142,7 +143,8 @@ pub fn get_usages(instance: *runtime.Instance) anyerror!runtime.JSValue {
         count += 1;
     }
     const cached = try engine.createSequenceOfValues(instance.ctx, values[0..count]);
-    engine.traceValue(instance, cached.borrow(), slot);
+    errdefer cached.release();
+    try engine.traceValueChecked(instance, cached.borrow(), slot);
     return cached.take();
 }
 

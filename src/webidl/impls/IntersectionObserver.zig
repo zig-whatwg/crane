@@ -408,7 +408,8 @@ pub fn get_thresholds(instance: *runtime.Instance) anyerror!runtime.JSValue {
     defer internal.allocator.free(values);
     for (internal.thresholds.items, values) |threshold, *value| value.* = runtime.JSValue.fromNumber(threshold);
     const array = try engine.createFrozenArray(instance.ctx, values);
-    engine.traceValue(instance, array.value, thresholds_slot);
+    errdefer array.release();
+    try engine.traceValueChecked(instance, array.value, thresholds_slot);
     internal.has_thresholds_array = true;
     return array.take();
 }
@@ -454,7 +455,13 @@ pub fn call_observe(instance: *runtime.Instance, target: *runtime.Instance) anye
         .previous_threshold_index = -1,
         .previous_is_intersecting = false,
     });
-    holdWhileObserving(instance, internal);
+    // An observer that could not be kept observes nothing (lane traceerr1):
+    // its registrations would outlive its wrapper's collection.
+    keepWhileObserving(instance, internal) catch |err| {
+        _ = internal.observations.pop();
+        holdWhileObserving(instance, internal);
+        return err;
+    };
 
     // The new registration is processed by the next "run the update
     // intersection observations steps" (HTML "update the rendering" step
@@ -551,11 +558,21 @@ pub fn call_takeRecords(instance: *runtime.Instance) anyerror!runtime.JSValue {
 /// observer holds its own wrapper while it observes anything - pending
 /// activity, as Blink's IntersectionObserver is ActiveScriptWrappable while it
 /// has observations - and lets it go when it observes nothing.
-fn holdWhileObserving(instance: *runtime.Instance, internal: *InternalState) void {
-    if (internal.observations.items.len > 0) {
-        if (!internal.kept_alive) engine.keepPlatformObjectAlive(instance);
+///
+/// `keepWhileObserving` takes the hold when observing begins (observe), and
+/// fails - taking none - when the engine could not record it (lane
+/// traceerr1); `holdWhileObserving` lets it go when the observer observes
+/// nothing, after any step that only removed observations.
+fn keepWhileObserving(instance: *runtime.Instance, internal: *InternalState) engine.Error!void {
+    if (internal.observations.items.len > 0 and !internal.kept_alive) {
+        try engine.keepPlatformObjectAliveChecked(instance);
         internal.kept_alive = true;
-    } else {
+    }
+    holdWhileObserving(instance, internal);
+}
+
+fn holdWhileObserving(instance: *runtime.Instance, internal: *InternalState) void {
+    if (internal.observations.items.len == 0) {
         if (internal.kept_alive) engine.releasePlatformObject(instance);
         internal.kept_alive = false;
     }

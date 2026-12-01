@@ -138,22 +138,22 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
 
     state.own.navigationType = init_dict.navigationType orelse ._push_;
     state.own.destination = init_dict.destination;
-    internal.destination_edge.hold(instance, init_dict.destination);
+    try internal.destination_edge.hold(instance, init_dict.destination);
     state.own.canIntercept = init_dict.canIntercept orelse false;
     state.own.userInitiated = init_dict.userInitiated orelse false;
     state.own.hashChange = init_dict.hashChange orelse false;
     state.own.signal = init_dict.signal;
-    internal.signal_edge.hold(instance, init_dict.signal);
+    try internal.signal_edge.hold(instance, init_dict.signal);
     state.own.formData = init_dict.formData;
-    if (init_dict.formData) |form_data| internal.form_data_edge.hold(instance, form_data);
+    if (init_dict.formData) |form_data| try internal.form_data_edge.hold(instance, form_data);
     if (init_dict.downloadRequest) |request| state.own.downloadRequest = try request.clone(ctx.allocator);
     // `info` defaults to undefined: an absent member, and one present as
     // undefined, are the same for `any`.
-    if (init_dict.info) |value| keepInfo(instance, internal, value);
+    if (init_dict.info) |value| try keepInfo(instance, internal, value);
     state.own.hasUAVisualTransition = init_dict.hasUAVisualTransition orelse false;
     state.own.sourceElement = init_dict.sourceElement;
     if (init_dict.sourceElement) |element| {
-        internal.source_element_edge.hold(instance, element);
+        try internal.source_element_edge.hold(instance, element);
         internal.source_element_hold.set(element);
     }
 
@@ -210,9 +210,10 @@ pub fn get_info(instance: *runtime.Instance) anyerror!runtime.JSValue {
 }
 
 /// Keep `value` (borrowed) as `event`'s info: a platform object as its
-/// wrapper in its relevant realm.
-fn keepInfo(event: *runtime.Instance, internal: *InternalState, value: runtime.JSValue) void {
-    engine.traceValue(event, value, info_slot);
+/// wrapper in its relevant realm. Fails, keeping nothing, when it could not
+/// be kept (engine.traceValueChecked; lane traceerr1).
+fn keepInfo(event: *runtime.Instance, internal: *InternalState, value: runtime.JSValue) engine.Error!void {
+    try engine.traceValueChecked(event, value, info_slot);
     internal.has_info = true;
 }
 
@@ -304,5 +305,5 @@ fn setNavigationType(instance: *runtime.Instance, kind: dom.navigation_api.Kind)
 
 fn setInfo(instance: *runtime.Instance, info: runtime.JSValue) anyerror!void {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
-    keepInfo(instance, internal, info);
+    try keepInfo(instance, internal, info);
 }

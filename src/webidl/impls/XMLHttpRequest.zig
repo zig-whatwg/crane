@@ -227,7 +227,11 @@ pub fn get_upload(instance: *runtime.Instance) anyerror!*runtime.Instance {
     // between `xhr.upload.onloadend = f` and `send()` freed the upload object
     // and `send()` fired `upload.loadstart` into the slab
     // (xhr/send-timeout-events.htm, SEGV in v8_Value_IsFunction).
-    internal.upload_edge.hold(instance, upload);
+    // Kept only once the edge is drawn (lane traceerr1).
+    internal.upload_edge.hold(instance, upload) catch |err| {
+        runtime.gc.releaseOwned(upload);
+        return err;
+    };
 
     return upload;
 }
@@ -390,8 +394,13 @@ pub fn get_response(instance: *runtime.Instance) anyerror!runtime.JSValue {
         .empty, .text => unreachable, // handled by step 1
     }
 
-    // This's response object is kept by the XHR's wrapper from here.
-    engine.traceValue(instance, made.value, response_slot);
+    // This's response object is kept by the XHR's wrapper from here - once
+    // the edge is drawn (lane traceerr1): a value it could not keep is not
+    // its response object, and the getter throws.
+    engine.traceValueChecked(instance, made.value, response_slot) catch |err| {
+        made.release();
+        return err;
+    };
     internal.has_response_value = true;
     // Step 9: Return this's response object (the hold made above, now the
     // binding's own).
@@ -563,7 +572,7 @@ fn setDocumentResponse(instance: *runtime.Instance) !void {
     dom_mod.refcount.offerDocument(document);
     const made = try engine.retainValue(instance.ctx, .{ .instance = document });
     defer made.release();
-    engine.traceValue(instance, made.value, response_slot);
+    try engine.traceValueChecked(instance, made.value, response_slot);
     internal.has_response_value = true;
 }
 
@@ -1112,8 +1121,13 @@ pub fn call_send(instance: *runtime.Instance, body: webidl.Opt(?typedefs.Documen
             .outcome = error.NetworkError,
             .started_ms = 0,
         };
+        // The XHR is kept for the fetch's length (lane traceerr1: before the
+        // fetch is its, so a keep that fails leaves nothing to undo).
+        pending.keep_alive.hold(instance) catch |err| {
+            allocator.destroy(pending);
+            return err;
+        };
         internal.pending_fetch = pending;
-        pending.keep_alive.hold(instance);
         pending.context.addObject(.xhr_fetches, pending) catch {};
         pending.queueTask();
         return;
@@ -1191,6 +1205,13 @@ pub fn call_send(instance: *runtime.Instance, body: webidl.Opt(?typedefs.Documen
         .body = if (effective_body != null) owned_body else null,
         .started_ms = clock.monotonicMillis(),
     };
+    // The XHR is kept for the fetch's length (lane traceerr1: taken before
+    // the fetch starts, so a keep that fails leaves no fetch to undo).
+    pending.keep_alive.hold(instance) catch |err| {
+        allocator.destroy(pending);
+        request.deinit();
+        return err;
+    };
     pending.fetch = fetch_mod.algorithms.AsyncFetch.startStreaming(
         allocator,
         request,
@@ -1199,6 +1220,7 @@ pub fn call_send(instance: *runtime.Instance, body: webidl.Opt(?typedefs.Documen
         pending.client(),
     ) catch |err| {
         // The fetch owned the request, and freed it.
+        pending.keep_alive.release();
         allocator.destroy(pending);
         return err;
     };
@@ -1206,7 +1228,6 @@ pub fn call_send(instance: *runtime.Instance, body: webidl.Opt(?typedefs.Documen
     // them for as long as the fetch can read them.
     if (pending.body != null) body_taken = true;
     internal.pending_fetch = pending;
-    pending.keep_alive.hold(instance);
     // "Abort a document" reaches it through its realm's list of XHR
     // fetches (`abortFetchesIn`).
     pending.context.addObject(.xhr_fetches, pending) catch {};

@@ -76,6 +76,7 @@ pub fn get_languages(instance: *runtime.Instance) anyerror!runtime.JSValue {
     defer allocator.free(values);
     for (list.tags, values) |tag, *value| value.* = .{ .string = .{ .data = tag, .owned = false } };
     const array = try engine.createFrozenArray(instance.ctx, values);
-    engine.traceValue(instance, array.value, languages_slot);
+    errdefer array.release();
+    try engine.traceValueChecked(instance, array.value, languages_slot);
     return array.take();
 }
