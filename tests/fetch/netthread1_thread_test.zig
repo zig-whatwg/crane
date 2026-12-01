@@ -235,11 +235,14 @@ test "a body its agent does not take stops at the bound, and goes on when the ag
     var scheduler = NetworkScheduler.init(testing.allocator);
     defer scheduler.deinit();
 
-    var big_buf: [64]u8 = undefined;
-    var big = get(try server.url(&big_buf, "/big"));
-    big.network = &context;
+    // A body far past what the bound and the two sockets' buffers can hold
+    // together (macOS lets a loopback connection's buffers grow to several
+    // MiB each): what the server has written then shows the bound holding.
+    var huge_buf: [64]u8 = undefined;
+    var huge = get(try server.url(&huge_buf, "/huge"));
+    huge.network = &context;
     var collect: Collect = .{};
-    const job = try scheduler.startStreaming(testing.allocator, &big, collect.client());
+    const job = try scheduler.startStreaming(testing.allocator, &huge, collect.client());
     // The agent takes nothing: the thread stops reading at the bound.
     try testing.expect(waitFor(job.exchange, struct {
         fn f(ex: *network.scheduler.Exchange) bool {
@@ -256,16 +259,16 @@ test "a body its agent does not take stops at the bound, and goes on when the ag
         try testing.expect(job.exchange.body_len < network.scheduler.max_buffered + 1024 * 1024);
     }
     // Less than the whole body has left the server: TCP holds the rest.
-    try testing.expect(server.written.load(.acquire) < Server.big_len);
+    try testing.expect(server.written.load(.acquire) < Server.huge_len);
     // Taking it lets the thread go on, to the end.
-    const deadline = clock.monotonicMillis() + 20_000;
+    const deadline = clock.monotonicMillis() + 60_000;
     while (!collect.ended and clock.monotonicMillis() < deadline) {
         _ = scheduler.pump();
         scheduler.waitForSockets(5);
     }
     try testing.expect(collect.ended);
     try testing.expectEqual(@as(?NetworkError, null), collect.err);
-    try testing.expectEqual(Server.big_len, collect.bytes);
+    try testing.expectEqual(Server.huge_len, collect.bytes);
 }
 
 /// An allocator that counts what goes through it, from any thread: the

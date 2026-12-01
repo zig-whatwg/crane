@@ -442,6 +442,11 @@ pub const NetworkScheduler = struct {
     fn deliverOne(self: *NetworkScheduler, job: *Job, ex: *Exchange) bool {
         switch (job.client) {
             .stream => |client| {
+                // The buffers handed on before this call are done with: in the
+                // outermost pump the callback that read the last piece of each
+                // has returned. They go back to the thread at once, so a body
+                // that keeps arriving while one pump delivers it reuses them.
+                if (self.pump_depth == 1) ex.recycle();
                 // The body taken from the exchange, a piece at a time: a reader
                 // that falls behind pauses between pieces (its pipe's high-water
                 // mark), not a whole take later.
@@ -464,11 +469,6 @@ pub const NetworkScheduler = struct {
                     client.data(client.context, piece);
                     return true;
                 }
-                // All handed on. In the outermost pump no callback is still
-                // reading a piece, so the delivered buffers go back to the
-                // thread now, before more is taken: a body that keeps arriving
-                // while one pump delivers it reuses them.
-                if (self.pump_depth == 1) ex.recycle();
                 lock(&ex.mutex);
                 if (ex.head) |head| {
                     ex.head = null;
@@ -1156,8 +1156,11 @@ pub const NetworkThread = struct {
                 } else if (ex.body.ensureUnusedCapacity(ex.allocator, 1)) |_| {
                     // The transfer's buffer moves here whole, and the transfer
                     // goes on in one the agent has handed on (or a new one).
-                    const next = ex.spare.pop() orelse Exchange.Bytes.empty;
+                    var next = ex.spare.pop() orelse Exchange.Bytes.empty;
                     ex.spare_capacity -= next.capacity;
+                    // A new one starts at a piece's size, what a perform brings
+                    // mostly, so that it seldom grows (each growth a copy).
+                    if (next.capacity == 0) next.ensureTotalCapacityPrecise(ex.allocator, NetworkScheduler.delivery_piece) catch {};
                     const filled = t.takeBody(next);
                     ex.body.appendAssumeCapacity(filled);
                     ex.body_len += filled.items.len;
