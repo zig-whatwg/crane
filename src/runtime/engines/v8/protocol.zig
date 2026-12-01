@@ -1052,7 +1052,7 @@ pub fn releasePromiseCapability(capability: *engine.PromiseCapability) void {
     // v8_Global_Dispose drops the realm tag createPromise put on it. A traced
     // capability has no promise Global: its one hold cell is the resolver's
     // too, ended by v8DestroyPromiseHandle.
-    if (!handle.traced) ffi.v8_Global_Dispose(@ptrCast(handle.promise));
+    if (!handle.traced and !handle.one_global) ffi.v8_Global_Dispose(@ptrCast(handle.promise));
     v8_engine.v8DestroyPromiseHandle(capability.state, handle.allocator);
 }
 
@@ -1081,10 +1081,11 @@ pub fn keepPromiseCapabilityTraced(owner: *Instance, capability: *engine.Promise
         return err;
     };
     ffi.v8_Global_Dispose(@ptrCast(handle.resolver));
-    ffi.v8_Global_Dispose(@ptrCast(handle.promise));
+    if (!handle.one_global) ffi.v8_Global_Dispose(@ptrCast(handle.promise));
     handle.resolver = @ptrCast(cell);
     handle.promise = @ptrCast(cell);
     handle.traced = true;
+    handle.one_global = false;
 }
 
 /// engine.tracePromiseCapability on V8: the hold cell traced and stamped, as
@@ -1095,7 +1096,8 @@ pub fn tracePromiseCapability(tracer: *Tracer, capability: *const engine.Promise
     ffi.v8_Tracer_TraceHeld(tracer.visitor, @ptrCast(handle.resolver));
 }
 
-/// engine.keepPromiseCapabilityStrong on V8: two realm-tagged Globals again,
+/// engine.keepPromiseCapabilityStrong on V8: one realm-tagged Global again
+/// - the resolver is the promise, so one serves as both (`one_global`) -
 /// made from the cell (a Global is made in the isolate's global handle
 /// blocks: no JavaScript heap allocation, so no collection), then the cell
 /// ended. A cell the collector already emptied is left as it is - its
@@ -1105,19 +1107,13 @@ pub fn keepPromiseCapabilityStrong(capability: *engine.PromiseCapability) Error!
     if (!handle.traced or v8_engine.promiseCollected(handle)) return;
     const scope = @import("js_scope.zig").JsScope.initFromV8Context(handle.context) orelse return error.OperationFailed;
     defer scope.deinit();
-    const resolver = ffi.v8_Global_Clone(@ptrCast(handle.resolver)) orelse return error.OutOfMemory;
-    const promise = ffi.v8_Global_Clone(@ptrCast(handle.resolver)) orelse {
-        ffi.v8_Global_Dispose(resolver);
-        return error.OutOfMemory;
-    };
-    if (context_manager.keyOf(handle.context)) |key| {
-        ffi.v8_Global_TagRealm(resolver, key);
-        ffi.v8_Global_TagRealm(promise, key);
-    }
+    const global = ffi.v8_Global_Clone(@ptrCast(handle.resolver)) orelse return error.OutOfMemory;
+    if (context_manager.keyOf(handle.context)) |key| ffi.v8_Global_TagRealm(global, key);
     ffi.v8_TracedHold_Dispose(@ptrCast(handle.resolver));
-    handle.resolver = @ptrCast(resolver);
-    handle.promise = @ptrCast(promise);
+    handle.resolver = @ptrCast(global);
+    handle.promise = @ptrCast(global);
     handle.traced = false;
+    handle.one_global = true;
 }
 
 pub fn createResolvedPromise(realm: Context, value: JSValue) Error!Owned {

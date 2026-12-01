@@ -43,6 +43,10 @@ pub const V8PromiseHandle = struct {
     /// The promise is held by one traced hold cell its owner traces
     /// (protocol.keepPromiseCapabilityTraced), not by the two Globals.
     traced: bool = false,
+    /// `resolver` and `promise` are ONE Global (the capability was made
+    /// strong again from its cell: protocol.keepPromiseCapabilityStrong),
+    /// ended once, as the resolver's.
+    one_global: bool = false,
 };
 
 /// Create a V8 Promise that can be resolved/rejected from Zig
@@ -156,6 +160,7 @@ pub fn v8DestroyPromiseHandle(promise_handle: *anyopaque, _: std.mem.Allocator) 
     } else {
         ffi.v8_Global_Dispose(@ptrCast(handle.resolver));
     }
+    handle.one_global = false;
     @import("protocol_agents.zig").releasePromiseHandle(handle);
 }
 

@@ -233,6 +233,10 @@ pub const DefaultController = struct {
     close_requested: bool = false,
     pull_again: bool = false,
     pulling: bool = false,
+    /// The chunks [[PullSteps]] has dequeued and has yet to hand to their
+    /// read request - its pull runs script between the two - a stack of the
+    /// steps' own frames, newest first, traced as the queue is (`Dequeued`).
+    dequeued: ?*Dequeued = null,
 
     pub fn deinit(self: *DefaultController) void {
         defaultClearAlgorithms(self);
@@ -249,8 +253,25 @@ pub const DefaultController = struct {
     pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
         const self = defaultControllerOf(instance) orelse return;
         for (self.queue.items) |item| item.value.trace(tracer);
+        var dequeued = self.dequeued;
+        while (dequeued) |d| : (dequeued = d.next) d.value.trace(tracer);
         if (self.source) |source| if (source.vtable.trace) |trace| trace(source.ctx, tracer);
     }
+};
+
+/// A chunk [[PullSteps]] took out of [[queue]] (DequeueValue, step 2.1),
+/// kept traced from its controller - on a frame of the steps' own stack,
+/// linked from `DefaultController.dequeued` - until step 2.4 hands it to the
+/// read request: the pull of step 2.3 runs script in between, which can
+/// collect, and a chunk out of the queue would be traced by nothing (lesson
+/// architecture-a-traced-hold-no-trace-reaches-is-emptied-though-script-
+/// holds-its-value). A strong hold for those steps instead cost a handle
+/// made and ended per chunk read (lane leak2's cost pair:
+/// streams.enqueue-read +5.4% instructions). Nested steps (a pull that
+/// reads) push and pop in turn.
+pub const Dequeued = struct {
+    value: js.ListValue,
+    next: ?*Dequeued,
 };
 
 pub const ReaderType = enum { default, byob, none };
@@ -1217,17 +1238,15 @@ fn defaultPullSteps(realm: Realm, controller_instance: *runtime.Instance, c: *De
     // Step 2: take a queued chunk if there is one.
     if (c.queue.items.len > 0) {
         // 2.1 Let chunk be ! DequeueValue(this). Out of [[queue]] the chunk
-        // is traced by nothing, and the pull below runs script: the steps
-        // hold it strongly until its chunk steps have it (js.ListValue).
-        // With no memory for that hold the read waits, the chunk queued -
-        // as a read request whose result could not be made never settles.
-        const chunk = c.queue.items[0].value.holdStrongly() catch {
-            request.vtable.drop(request.ctx);
-            return;
-        };
-        defer js.dispose(chunk);
+        // stays traced from the controller, on this frame (`Dequeued`),
+        // until its chunk steps have it: the pull below runs script.
         const item = c.queue.orderedRemove(0);
-        item.value.release();
+        var dequeued: Dequeued = .{ .value = item.value, .next = c.dequeued };
+        c.dequeued = &dequeued;
+        defer {
+            c.dequeued = dequeued.next;
+            dequeued.value.release();
+        }
         c.queue_total_size -= item.size;
         if (c.queue_total_size < 0) c.queue_total_size = 0;
         // 2.2-2.3: close once drained after a close request, else pull.
@@ -1238,7 +1257,7 @@ fn defaultPullSteps(realm: Realm, controller_instance: *runtime.Instance, c: *De
             defaultCallPullIfNeeded(realm, controller_instance);
         }
         // 2.4 Perform readRequest's chunk steps, given chunk.
-        request.vtable.chunk(request.ctx, realm, chunk);
+        request.vtable.chunk(request.ctx, realm, dequeued.value.get());
         return;
     }
     // Step 3: otherwise wait for one.
