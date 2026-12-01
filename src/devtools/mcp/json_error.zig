@@ -96,8 +96,9 @@ const Template = enum {
     bad_unicode_escape,
     no_number_after_minus_sign,
 
-    /// The template's text before " in JSON at position ..." (every one of
-    /// these templates but kJsonParseUnexpectedEOS ends so).
+    /// The template's text before " in JSON at position ..." (" at
+    /// position ..." for the non-whitespace one; kJsonParseUnexpectedEOS
+    /// has no position).
     fn lead(self: Template) []const u8 {
         return switch (self) {
             .unexpected_eos => "Unexpected end of JSON input",
@@ -425,7 +426,15 @@ const Parser = struct {
         self.message = if (template == .unexpected_eos)
             template.lead()
         else
-            try std.fmt.allocPrint(self.arena, "{s} in JSON at position {d} (line {d} column {d})", .{ template.lead(), pos, location.line, location.column });
+            try std.fmt.allocPrint(self.arena, "{s}{s} at position {d} (line {d} column {d})", .{
+                template.lead(),
+                // kJsonParseUnexpectedNonWhiteSpaceCharacter alone ends
+                // "after JSON at position %".
+                if (template == .unexpected_non_white_space_character) "" else " in JSON",
+                pos,
+                location.line,
+                location.column,
+            });
     }
 
     /// LookUpErrorMessageForJsonToken's default case: IsSpecialString, else

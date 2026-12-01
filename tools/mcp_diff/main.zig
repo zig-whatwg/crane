@@ -1159,7 +1159,7 @@ test "classifyTools and writeResultsJson produce valid structured summary JSON" 
     const arena = arena_state.allocator();
 
     const cases = try parseCases(arena,
-        \\{"cases":[{"name":"c1","about":"test","calls":[{"tool":"list_pages"},{"tool":"wait_for"}]}],"expected":[{"case":"c1","call":2,"reason":"visible needs layout"}]}
+        \\{"cases":[{"name":"c1","about":"test","calls":[{"tool":"list_pages"},{"tool":"wait_for"}]}],"expected":[{"case":"c1","call":2,"reason":"visible needs layout","whole_call":true}]}
     );
     var a1 = [_]client.Answer{ .{ .text = "ok", .is_error = false }, .{ .text = "chrome", .is_error = false } };
     var b1 = [_]client.Answer{ .{ .text = "ok", .is_error = false }, .{ .text = "crane", .is_error = true } };
