@@ -16,5 +16,6 @@
 - Emptied buffers go back to the thread (`Exchange.spare`, at most 2 MiB of capacity), and only from the outermost pump, because a nested wait may still be reading a piece.
 - The workload's own loop, minus a control page, went from 820 M instructions (base 564 M) to 576-675 M (base 633-678 M). Wall time stayed at 37-51 ms against 93-98 ms.
 - The red test counts allocations: a 32 MiB body cost the agent 525 blocks, and now costs it none.
+- Two follow-ups mattered. First, give a buffer back as soon as the callback that read its last piece has returned, not when a whole take has been handed on. Otherwise the thread finds no spare, grows new buffers from empty, and on macOS the thread's allocations reached half the body (be6cf4db0). Second, size a new buffer by what the last read brought. A fixed 64 KiB block for every small response read fetch.loopback-small 1.065 instead of 1.044 (572fec4f9).
 
 **Takeaway**: **Across a thread boundary, move ownership of the buffer and recycle it. A body crossing threads should cost the same copies it cost on one thread. Every staging copy and every grow-as-it-comes buffer is a full extra pass that shows up as instructions even when wall time improves.**
