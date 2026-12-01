@@ -745,9 +745,18 @@ INCLUDE = [
     # Crane fails 4: the two accuracyMode "approximate" subtests (getCurrent-
     # and watchPosition-accuracyMode) - accuracyMode is in no merged spec
     # (w3c/geolocation PR #195 closed unmerged, PR #233 open; absent from the
-    # 2026-11-18 Editor's Draft) and no browser passes them - and two subtests
-    # of non-fully-active.https.html whose error path ends in
-    # assert_false(result.success) with `success` undefined.
+    # 2026-11-18 Editor's Draft) and no browser passes them on wpt.fyi, whose
+    # runs are desktop builds - and two subtests of non-fully-active.https.html
+    # whose error path ends in assert_false(result.success) with `success`
+    # undefined. The three accuracyMode files stay (ruling smalls3-9): Chrome
+    # ships accuracyMode on Android since 153 (chromestatus 5143609755828224,
+    # desktop planned for 165; Chromium 85c0fa332560
+    # components/content_settings/core/common/features.cc
+    # kApproximateGeolocationPermission enabled by default on Android, and
+    # runtime_enabled_features.json5 ApproximateGeolocationWebVisibleAPI
+    # "stable" there), while Gecko and WebKit have no accuracyMode in
+    # PositionOptions (Firefox's standards position: negative; WebKit's:
+    # support). Same results at fe0710b861 (2026-11-30).
     ('geolocation/',               'W3C Geolocation API (CR 2026-03-26) and §12 emulation'),
     # Lane rc9 Part C survey (2026-11-26): the 6 non-geometry IntersectionObserver
     # API testharness files (35/35 PASS, 0 blockers on server1; the other 144 files
