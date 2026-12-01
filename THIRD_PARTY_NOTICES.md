@@ -131,6 +131,14 @@ Crane is MIT-licensed (see `LICENSE`). The following files contain code derived 
 - What was derived: where JSON.parse finds a syntax error and the SyntaxError message V8 writes for it (lane mcp4, queue item 37), translated into Zig with the value building left out.
 - License: BSD-3-Clause, V8's `LICENSE`, text E below. Copyright line: Copyright 2016 the V8 project authors. All rights reserved.
 
+### `src/devtools/mcp/ajv.zig` (translated)
+
+- Upstream project: ajv, https://github.com/ajv-validator/ajv
+- Revision: tag `v6.15.0` (the ajv chrome-devtools-mcp v1.13.0 bundles, per its `third_party/THIRD_PARTY_NOTICES`)
+- Upstream files: `lib/compile/rules.js`, `lib/compile/util.js` (`checkDataType`, `getProperty`, `escapeQuotes`, `schemaHasRules`, `ucs2length`), `lib/ajv.js` (`errorsText`), and the keyword templates `lib/dotjs/validate.jst`, `_limit.jst`, `_limitItems.jst`, `_limitLength.jst`, `_limitProperties.jst`, `multipleOf.jst`, `items.jst`, `contains.jst`, `uniqueItems.jst`, `required.jst`, `dependencies.jst`, `properties.jst`, `const.jst`, `enum.jst`, `not.jst`, `anyOf.jst`, `oneOf.jst`, `allOf.jst`, `if.jst`, `ref.jst`
+- What was derived: the order ajv checks a JSON Schema's keywords in, where it stops, the data paths and the English messages of its errors (lane mcp4, [ruling mcp4-4]), translated into Zig.
+- License: MIT, text F below. Copyright line: Copyright (c) 2015-2017 Evgeny Poberezkin.
+
 ## Vendored and pinned dependencies
 
 These are listed here by reference. Their license texts are kept beside them:
@@ -288,4 +296,30 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### F. MIT (ajv), ajv's `LICENSE`
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2015-2017 Evgeny Poberezkin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

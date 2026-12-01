@@ -19,7 +19,7 @@ const str = session_mod.str;
 const Response = @import("../response.zig").Response;
 const elements = @import("../elements.zig");
 const json_error = @import("../json_error.zig");
-const validate = @import("../validate.zig");
+const ajv = @import("../ajv.zig");
 const snapshot_tools = @import("snapshot.zig");
 const script_tools = @import("script.zig");
 
@@ -117,11 +117,12 @@ fn executeThirdPartyDeveloperTool(ctx: *Context, args: std.json.ObjectMap, page:
     }
     const tool = found_tool orelse return ctx.fail("Tool {s} not found", .{tool_name});
 
-    // Validate params against the tool's rewritten inputSchema.
-    if (tool.input_schema == .object) {
-        if (try validate.check(ctx.arena, tool_name, tool.input_schema.object, params_val)) |err_msg| {
-            return ctx.fail("Invalid parameters for tool {s}: {s}", .{ tool_name, err_msg });
-        }
+    // The page tool's inputSchema, checked as the reference does: `new
+    // ajv().compile(tool.inputSchema)`, then `ajvInstance.errorsText(
+    // validate.errors)` (src/tools/thirdPartyDeveloper.ts; ajv 6.15.0,
+    // ajv.zig).
+    if (try ajv.errorsText(ctx.arena, tool.input_schema, params_val)) |err_msg| {
+        return ctx.fail("Invalid parameters for tool {s}: {s}", .{ tool_name, err_msg });
     }
 
     // Resolve top-level `{ uid: "<string>" }` parameters to Element handles
