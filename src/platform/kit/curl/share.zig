@@ -26,6 +26,9 @@ const Allocator = std.mem.Allocator;
 /// TLS verification (options.zig).
 pub const options = @import("options.zig");
 
+/// curl's multi interface for a Browser's network thread (multi.zig).
+pub const multi = @import("multi.zig");
+
 /// The certificates TLS connections verify against: the system roots,
 /// parsed once per process, with a Browser's extra anchors (trust.zig).
 pub const trust = @import("trust.zig");

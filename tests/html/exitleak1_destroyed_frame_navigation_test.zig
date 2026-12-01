@@ -30,6 +30,8 @@ const host_url = "http://exitleak1.test/host.html";
 
 const routes = [_]http.Route{
     .{ .path = "/late.html", .content_type = "text/html", .body = "<!doctype html><p>late<script>var ran = true;</script>", .delay_ms = 200 },
+    // Answered only when the test releases it: after the frame is gone.
+    .{ .path = "/held-late.html", .content_type = "text/html", .body = "<!doctype html><p>late<script>var ran = true;</script>", .held = true },
 };
 
 fn answer(browser: *Browser, script: []const u8) ![]u8 {
@@ -37,16 +39,16 @@ fn answer(browser: *Browser, script: []const u8) ![]u8 {
     return page.evaluateScriptToString(script, testing.allocator);
 }
 
-test "removing a frame ends the navigation in flight in the frame inside it: nothing it would commit is left behind" {
-    const server = try http.Server.start(testing.allocator, &routes);
-    defer server.stop();
+/// A Browser on `server`'s proxy whose page has an outer frame with an inner
+/// frame in it (the globals `outer` and `inner`).
+fn openNested(server: *http.Server) !*Browser {
     var proxy_buf: [64]u8 = undefined;
     const proxy = try server.proxyUrl(&proxy_buf);
     const browser = try Browser.init(testing.allocator, .{
         .snapshot_path = "",
         .proxy = .{ .manual = .{ .http = proxy, .no_proxy = "" } },
     });
-    defer browser.deinit();
+    errdefer browser.deinit();
     try browser.navigateWithOptions(host_url, .window, .{ .skip_load = true });
     const page = browser.current_context orelse return error.NoPage;
     try page.loadHTML(
@@ -58,21 +60,53 @@ test "removing a frame ends the navigation in flight in the frame inside it: not
         \\</script>
     , .{ .base_url = host_url });
     _ = try browser.runEventLoopBlocking(20);
-    {
-        const before = try answer(browser, "inner.contentDocument ? inner.contentDocument.URL : 'none'");
-        defer testing.allocator.free(before);
-        try testing.expectEqualStrings("about:blank", before);
-    }
-    // The inner frame's navigation starts; its container's container goes
-    // before the response arrives.
-    try page.runScript("inner.src = '/late.html'; outer.remove();");
+    const before = try answer(browser, "inner.contentDocument ? inner.contentDocument.URL : 'none'");
+    defer testing.allocator.free(before);
+    try testing.expectEqualStrings("about:blank", before);
+    return browser;
+}
+
+test "removing a frame ends the navigation in flight in the frame inside it: nothing it would commit is left behind" {
+    const server = try http.Server.start(testing.allocator, &routes);
+    defer server.stop();
+    const browser = try openNested(server);
+    defer browser.deinit();
+    const page = browser.current_context orelse return error.NoPage;
+    // The inner frame's navigation starts, and its request reaches the
+    // server (a state awaited: the request goes out from the Browser's
+    // network thread); its container's container goes, and only then does
+    // the server answer.
+    try page.runScript("inner.src = '/held-late.html';");
     var turns: usize = 0;
-    while (turns < 100 and server.count("/late.html") == 0) : (turns += 1) _ = try browser.runEventLoopBlocking(10);
-    try testing.expectEqual(@as(u32, 1), server.count("/late.html"));
+    while (turns < 100 and server.count("/held-late.html") == 0) : (turns += 1) _ = try browser.runEventLoopBlocking(10);
+    try testing.expectEqual(@as(u32, 1), server.count("/held-late.html"));
+    try page.runScript("outer.remove();");
+    // The removed frame's realm-end task runs.
+    turns = 0;
+    while (turns < 10) : (turns += 1) _ = try browser.runEventLoopBlocking(10);
+    server.release("/held-late.html");
     // Time for the response to arrive and, before the fix, to commit: the
     // committed document's service worker client is what testing.allocator
     // reports when the Browser ends (5 blocks: the client, its origin,
     // storage key and creation URL, and the task sink it retains).
     turns = 0;
     while (turns < 40) : (turns += 1) _ = try browser.runEventLoopBlocking(10);
+}
+
+test "a frame removed in the same task that set its inner frame's src: nothing is left behind, whether or not the request was sent" {
+    // The request is cancelled before or while the network thread sends it
+    // (lane netthread1: a transfer handed over and cancelled in one task
+    // races the thread, as Chrome's CreateLoaderAndStart races the loader's
+    // closed pipe in its network service). Either way the frame's navigation
+    // ends with it: no crash, and testing.allocator finds nothing when the
+    // Browser ends.
+    const server = try http.Server.start(testing.allocator, &routes);
+    defer server.stop();
+    const browser = try openNested(server);
+    defer browser.deinit();
+    const page = browser.current_context orelse return error.NoPage;
+    try page.runScript("inner.src = '/late.html'; outer.remove();");
+    var turns: usize = 0;
+    while (turns < 40) : (turns += 1) _ = try browser.runEventLoopBlocking(10);
+    try testing.expect(server.count("/late.html") <= 1);
 }

@@ -488,9 +488,7 @@ pub const AsyncFetch = struct {
         const job = self.transfer orelse return false;
         if (job.paused) return false;
         if (!self.awaiting_head) return self.source != null;
-        var header_bytes: c_long = 0;
-        _ = network.curl_ffi.easy_getinfo(job.transfer.handle, network.curl_ffi.c.CURLINFO_HEADER_SIZE, &header_bytes);
-        return header_bytes > 0;
+        return job.headStarted();
     }
 
     /// Whether the fetch is over: its response delivered, and no body left
@@ -622,10 +620,13 @@ pub const AsyncFetch = struct {
     fn startTransfer(self: *AsyncFetch, request: *const network.NetworkRequest) NetworkError!void {
         self.job.observeRequestSent();
         self.awaiting_head = true;
+        // A new transfer: an earlier one's end (a redirect's) is not this
+        // response's.
+        self.job.network_end_ms = null;
         self.transfer = self.fetches.scheduler.startStreaming(
             self.allocator,
             request,
-            .{ .context = self, .head = networkHead, .data = networkData, .end = networkEnd, .encoded = networkEncoded },
+            .{ .context = self, .head = networkHead, .data = networkData, .end = networkEnd, .encoded = networkEncoded, .ended_at = networkEndedAt },
         ) catch |err| {
             self.awaiting_head = false;
             return err;
@@ -951,6 +952,13 @@ pub const AsyncFetch = struct {
     fn networkEncoded(context: ?*anyopaque, total: u64) void {
         const self: *AsyncFetch = @ptrCast(@alignCast(context.?));
         self.encoded_bytes = total;
+    }
+
+    /// The network thread read the transfer's end at `at_ns`: the fetch's
+    /// end time (FetchJob.network_end_ms).
+    fn networkEndedAt(context: ?*anyopaque, at_ns: u64) void {
+        const self: *AsyncFetch = @ptrCast(@alignCast(context.?));
+        self.job.network_end_ms = @as(f64, @floatFromInt(at_ns)) / std.time.ns_per_ms;
     }
 
     fn networkEnd(context: ?*anyopaque, result: NetworkError!void) void {
@@ -1563,29 +1571,27 @@ pub const AgentFetches = struct {
         return progressed;
     }
 
-    /// INTERIM - let the network catch up with a response that is arriving,
-    /// for at most `budget_ms`, before a deadline is judged. It emulates the
-    /// socket reads a browser's network thread makes during a long task:
-    /// Crane's networking advances only between tasks, so a response that
-    /// started arriving while script held the loop sits half-read until the
-    /// next pump - and a peer that holds the rest until its first segment is
+    /// INTERIM - let a response that has started arriving be delivered, for
+    /// at most `budget_ms`, before a deadline is judged. Before lane
+    /// netthread1 Crane's networking advanced only between tasks, so a
+    /// response that started arriving while script held the loop sat
+    /// half-read - and a peer that holds the rest until its first segment is
     /// acknowledged (Nagle; wptserve writes a header block line by line)
-    /// releases it only after that read, one round trip later.
-    /// xhr/xhr-timeout-longtask.any.js timed out when the 150 ms timer's
-    /// single network step found the header block incomplete, its rest ~1 ms
-    /// away
-    /// (docs/lessons/architecture-single-threaded-networking-must-send-the-request.md
-    /// - "read the socket before declaring a timeout"). The real fix is
-    /// networking that progresses while script runs; this goes when that
-    /// lands.
+    /// released it only after Crane's first read, one round trip later
+    /// (xhr/xhr-timeout-longtask.any.js; docs/lessons/architecture-a-
+    /// deferred-read-defers-the-peer-nagle-and-delayed-ack.md). The Browser's
+    /// network thread now reads it while script runs, so this only pumps in
+    /// what the thread has published and waits for news while the rest is
+    /// still on its way. It goes, with XMLHttpRequest's call, as a follow-up
+    /// once that file is free (queue: traceerr1 holds it).
     ///
-    /// Bounded and inert: it pumps the network and waits on its sockets -
-    /// never runs script, never dispatches an event, never past the budget -
-    /// and only while `fetch_slot`'s fetch is arriving
-    /// (`AsyncFetch.isArriving`). A response that has not started arriving
-    /// returns at once, and is judged as it always was. `fetch_slot` is the
-    /// caller's handle, which the fetch's `finished`/`gone` callbacks clear:
-    /// a pump may end and free the fetch.
+    /// Bounded and inert: it pumps and waits for the network's news - never
+    /// runs script, never dispatches an event, never past the budget - and
+    /// only while `fetch_slot`'s fetch is arriving (`AsyncFetch.isArriving`).
+    /// A response that has not started arriving returns at once, and is
+    /// judged as it always was. `fetch_slot` is the caller's handle, which
+    /// the fetch's `finished`/`gone` callbacks clear: a pump may end and free
+    /// the fetch.
     pub fn catchUp(self: *AgentFetches, fetch_slot: *const ?*AsyncFetch, budget_ms: u32) void {
         const deadline = clock.monotonicMillis() + budget_ms;
         while (fetch_slot.*) |f| {

@@ -892,6 +892,12 @@ pub const Transfer = struct {
         return self.ctx.response_body.items;
     }
 
+    /// How many bytes of header blocks have arrived (interim responses'
+    /// included): whether the response has started arriving.
+    pub fn headerBytesReceived(self: *const Transfer) usize {
+        return self.ctx.raw_headers.items.len;
+    }
+
     /// How many times the response's header blocks were scanned for the
     /// final one (`CallbackContext.finalHeaderBlock`): one per attempt.
     pub fn headerBlockScans(self: *const Transfer) u32 {
@@ -901,6 +907,19 @@ pub const Transfer = struct {
     /// Drop the body bytes `bodyReceived` returned; they have been handed on.
     pub fn consumeBody(self: *Transfer) void {
         self.ctx.response_body.clearRetainingCapacity();
+    }
+
+    /// The body bytes received and not yet taken, handed over whole - the
+    /// buffer itself, made with this transfer's allocator, now the caller's -
+    /// and the body goes on arriving into `replacement`, which must be this
+    /// allocator's too (emptied here; its capacity kept). A streamed
+    /// transfer's network thread hands its agent the bytes curl wrote
+    /// without copying them (fetch.network.scheduler, Exchange.spare).
+    pub fn takeBody(self: *Transfer, replacement: std.ArrayList(u8)) std.ArrayList(u8) {
+        const taken = self.ctx.response_body;
+        self.ctx.response_body = replacement;
+        self.ctx.response_body.clearRetainingCapacity();
+        return taken;
     }
 
     /// How many bytes of the body have arrived, before their content
