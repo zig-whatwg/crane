@@ -2618,22 +2618,26 @@ const Builder = struct {
             const bg_image = s.get(.background_image);
             if (!bg_image.isKeyword(.none) and bg_image.resourceUrls().len == 0) try s.set(.background_image, Value.kw(.none));
             if (!s.get(.scrollbar_color).isKeyword(.auto)) try s.set(.scrollbar_color, Value.kw(.auto));
-            // accent-color: CSS Color Adjustment 1 §3.1 says it "computes to
-            // auto"; Crane keeps a system color, as Blink does. The two
-            // browsers that ship a forced colors mode split (lane smalls3
-            // item 5b, read 2026-12-01; sent to main as a golden-rule-2
-            // split, the user's call): Chromium 1a444eb868a0
-            // core/css/resolver/style_adjuster.cc AdjustForForcedColorsMode
-            // resets it only when ShouldForceColor (core/style/
-            // computed_style.h: not IsSystemColorIncludingDeprecated); Gecko
-            // 364f744e37ec reverts every author accent-color
+            // accent-color: CSS Color Adjustment 1 §3.1 ("Additionally") says
+            // it "computes to auto", unconditionally (the Editor's Draft of
+            // 2026-10-30 too). Crane keeps a system color, as Chromium does,
+            // because WPT forced-colors-mode/forced-colors-mode-50.html (in
+            // the worklist) asserts that exception - the user's ruling
+            // smalls3-12 (GitHub #72, 2026-12-01), which replaced smalls3-11
+            // ("auto", the spec) once it showed that file would fail and
+            // block. The two browsers that ship a forced colors mode split:
+            // Chromium 1a444eb868a0 core/css/resolver/style_adjuster.cc
+            // AdjustForForcedColorsMode resets it only when ShouldForceColor
+            // (core/style/computed_style.h: not
+            // IsSystemColorIncludingDeprecated); Gecko 364f744e37ec follows
+            // the spec, reverting every author accent-color
             // (servo/components/style/properties/longhands.toml
             // `ignored_when_colors_disabled`, cascade.rs
-            // tweak_when_ignoring_colors, which honors system colors only
-            // for plain <color> values - "we ignore accent-color in
+            // tweak_when_ignoring_colors - "we ignore accent-color in
             // high-contrast-mode anyways"). WebKit has no forced colors mode
             // (c5a00e68aeab css/query/MediaQueryFeatures.cpp: forced-colors
-            // always matches none), so it counts for neither.
+            // always matches none). wpt.fyi runs do not turn forced colors
+            // on, so all three show 0/1 there (2358bd4835, fe0710b861).
             const accent = s.get(.accent_color);
             if (accent == .color and !accent.color.isSystemColor()) try s.set(.accent_color, Value.kw(.auto));
             const fve = s.get(.font_variant_emoji);
