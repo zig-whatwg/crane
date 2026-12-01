@@ -909,6 +909,19 @@ pub const Transfer = struct {
         self.ctx.response_body.clearRetainingCapacity();
     }
 
+    /// The body bytes received and not yet taken, handed over whole - the
+    /// buffer itself, made with this transfer's allocator, now the caller's -
+    /// and the body goes on arriving into `replacement`, which must be this
+    /// allocator's too (emptied here; its capacity kept). A streamed
+    /// transfer's network thread hands its agent the bytes curl wrote
+    /// without copying them (fetch.network.scheduler, Exchange.spare).
+    pub fn takeBody(self: *Transfer, replacement: std.ArrayList(u8)) std.ArrayList(u8) {
+        const taken = self.ctx.response_body;
+        self.ctx.response_body = replacement;
+        self.ctx.response_body.clearRetainingCapacity();
+        return taken;
+    }
+
     /// How many bytes of the body have arrived, before their content
     /// codings were undone: the body info's encoded size so far.
     pub fn encodedBodyBytes(self: *const Transfer) u64 {

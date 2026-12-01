@@ -79,6 +79,19 @@
 //! waits while it is full (services/network/url_loader.cc,
 //! URLLoader::ContinueOnResponseStarted, GetDataPipeDefaultAllocationSize(
 //! kLargerSizeIfPossible); URLLoader::ReadMore, MOJO_RESULT_SHOULD_WAIT).
+//!
+//! A body crosses without a copy of its own. Chromium's network service reads
+//! straight into the data pipe's shared buffer and the renderer reads straight
+//! out of it (mojo's two-phase BeginWriteData / BeginReadData,
+//! URLLoader::ReadMore, ResponseBodyLoader); here the buffer curl's writes
+//! fill (the transfer's) moves to the exchange whole, the agent hands its
+//! client slices of it, and the emptied buffer goes back to the thread to be
+//! filled again (`Exchange.spare`). A body's bytes are copied once on each
+//! side - into the transfer by curl's write, out by the agent's client - as
+//! when the agent drove curl itself, and a steady stream allocates nothing
+//! (cost pair costpair-b14b57373: fetch.loopback-stream's instructions 1.292
+//! when the exchange copied the body into buffers of its own, grown as it
+//! came, and the agent copied each piece again; [ruling netthread1-2]).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -149,6 +162,9 @@ pub const NetworkScheduler = struct {
     /// The network thread of the requests that carry no network context (a
     /// unit test's): this scheduler's own, made on first use.
     private_thread: ?*NetworkThread = null,
+    /// How many `pump`s are running: a client's callback may pump again
+    /// (a nested wait). Only the outermost gives delivered buffers back.
+    pump_depth: u32 = 0,
 
     /// A wake target: the agent's event loop, whose wait the network ends
     /// when it has something for the agent (`WakeTarget`).
@@ -169,12 +185,6 @@ pub const NetworkScheduler = struct {
         head_delivered: bool = false,
         /// Its reader asked the network to stop (`pause`).
         paused: bool = false,
-        /// Body bytes taken from the exchange and not yet handed on, from
-        /// `pending_off` (the exchange's allocator's), and their encoded
-        /// size so far.
-        pending: std.ArrayListUnmanaged(u8) = .empty,
-        pending_off: usize = 0,
-        pending_encoded: u64 = 0,
 
         /// Whether this transfer's response has started arriving: a byte of
         /// its header block is in, or its head is.
@@ -370,7 +380,7 @@ pub const NetworkScheduler = struct {
         const ex = job.exchange;
         lock(&ex.mutex);
         ex.reader_paused = false;
-        const waiting = job.pending_off < job.pending.items.len or ex.body.items.len > 0 or ex.end != null;
+        const waiting = ex.taken_head < ex.taken.items.len or ex.body.items.len > 0 or ex.end != null;
         unlock(&ex.mutex);
         if (waiting) ex.port.post(ex);
         ex.thread.poke();
@@ -409,16 +419,20 @@ pub const NetworkScheduler = struct {
         defer news.deinit(self.allocator);
         // Out of memory: the news stays listed for the next pump.
         port.take(&news, self.allocator) catch return false;
+        self.pump_depth += 1;
+        defer self.pump_depth -= 1;
         var delivered = false;
         for (news.items) |ex| {
             // A callback may cancel the job, or any other: the job is looked
             // up afresh before each delivery, and the list's reference keeps
-            // the exchange.
+            // the exchange - and the buffer a piece was handed from.
             while (ex.job) |opaque_job| {
                 const job: *Job = @ptrCast(@alignCast(opaque_job));
                 if (!self.deliverOne(job, ex)) break;
                 delivered = true;
             }
+            // Every callback that was handed a piece has returned.
+            if (self.pump_depth == 1) ex.recycle();
             ex.release();
         }
         return delivered;
@@ -431,26 +445,30 @@ pub const NetworkScheduler = struct {
                 // The body taken from the exchange, a piece at a time: a reader
                 // that falls behind pauses between pieces (its pipe's high-water
                 // mark), not a whole take later.
-                if (job.pending_off < job.pending.items.len) {
+                if (ex.taken_head < ex.taken.items.len) {
                     if (job.paused) return false;
-                    const rest = job.pending.items[job.pending_off..];
-                    const n = @min(rest.len, delivery_piece);
-                    // Copied out first: the callback may cancel this very job,
-                    // which frees what it took.
-                    const bytes = job.allocator.dupe(u8, rest[0..n]) catch return false;
-                    const allocator = job.allocator;
-                    defer allocator.free(bytes);
-                    const encoded = job.pending_encoded;
-                    job.pending_off += n;
-                    if (job.pending_off == job.pending.items.len) {
-                        job.pending.deinit(ex.allocator);
-                        job.pending = .empty;
-                        job.pending_off = 0;
+                    // A slice of the buffer the thread filled, not a copy: the
+                    // buffer is the exchange's, which outlives a callback that
+                    // cancels this very job (the pump holds the exchange), and
+                    // it goes back to the thread only once every callback
+                    // handed a piece of it has returned (`Exchange.recycle`).
+                    const buffer = ex.taken.items[ex.taken_head].items;
+                    const n = @min(buffer.len - ex.taken_off, delivery_piece);
+                    const piece = buffer[ex.taken_off..][0..n];
+                    ex.taken_off += n;
+                    if (ex.taken_off == buffer.len) {
+                        ex.taken_head += 1;
+                        ex.taken_off = 0;
                     }
-                    if (client.encoded) |report| report(client.context, encoded);
-                    client.data(client.context, bytes);
+                    if (client.encoded) |report| report(client.context, ex.taken_encoded);
+                    client.data(client.context, piece);
                     return true;
                 }
+                // All handed on. In the outermost pump no callback is still
+                // reading a piece, so the delivered buffers go back to the
+                // thread now, before more is taken: a body that keeps arriving
+                // while one pump delivers it reuses them.
+                if (self.pump_depth == 1) ex.recycle();
                 lock(&ex.mutex);
                 if (ex.head) |head| {
                     ex.head = null;
@@ -468,11 +486,15 @@ pub const NetworkScheduler = struct {
                     return false;
                 }
                 if (ex.body.items.len > 0) {
-                    job.pending.deinit(ex.allocator);
-                    job.pending = ex.body;
-                    job.pending_off = 0;
-                    job.pending_encoded = ex.encoded;
-                    ex.body = .empty;
+                    // Out of memory: the body stays published, for the next
+                    // pump.
+                    ex.taken.appendSlice(ex.allocator, ex.body.items) catch {
+                        unlock(&ex.mutex);
+                        return false;
+                    };
+                    ex.body.clearRetainingCapacity();
+                    ex.body_len = 0;
+                    ex.taken_encoded = ex.encoded;
                     const drained = ex.buffer_full;
                     ex.buffer_full = false;
                     unlock(&ex.mutex);
@@ -517,7 +539,6 @@ pub const NetworkScheduler = struct {
         const index = self.indexOf(job).?;
         _ = self.jobs.orderedRemove(index);
         const ex = job.exchange;
-        job.pending.deinit(ex.allocator);
         ex.job = null;
         ex.release();
         job.allocator.destroy(job);
@@ -568,6 +589,10 @@ pub const Port = struct {
     closed: bool = false,
     /// Bumped by every news: the word `waitForNews` waits on.
     seq: std.atomic.Value(u32) = .init(0),
+    /// How many `waitForNews` are waiting: news wakes the word only then.
+    /// The event loop waits in its TaskSink, not here, so most news needs
+    /// no futex call at all.
+    waiters: std.atomic.Value(u32) = .init(0),
 
     pub fn create(allocator: Allocator) Allocator.Error!*Port {
         const self = try allocator.create(Port);
@@ -638,6 +663,10 @@ pub const Port = struct {
 
     fn bump(self: *Port) void {
         _ = self.seq.fetchAdd(1, .release);
+        // A waiter counts itself before it looks for news (under the mutex
+        // the news was listed under): one that counted itself after this
+        // read finds the news and does not wait.
+        if (self.waiters.load(.seq_cst) == 0) return;
         futexIo().futexWake(u32, &self.seq.raw, std.math.maxInt(u32));
     }
 
@@ -663,6 +692,8 @@ pub const Port = struct {
     /// Spurious returns are allowed.
     pub fn waitForNews(self: *Port, ms: u32) void {
         const seen = self.seq.load(.acquire);
+        _ = self.waiters.fetchAdd(1, .seq_cst);
+        defer _ = self.waiters.fetchSub(1, .release);
         if (self.hasNews()) return;
         const timeout: std.Io.Timeout = .{ .duration = .{
             .raw = .fromNanoseconds(@as(u64, ms) * std.time.ns_per_ms),
@@ -694,8 +725,18 @@ pub const Exchange = struct {
     mutex: std.Io.Mutex = .init,
     /// The head, published, not taken yet (a streamed transfer's).
     head: ?NetworkResponse = null,
-    /// Decoded body bytes published and not taken (a streamed transfer's).
-    body: std.ArrayListUnmanaged(u8) = .empty,
+    /// Decoded body bytes published and not taken (a streamed transfer's),
+    /// in order: each a buffer the transfer filled, moved here whole
+    /// (Transfer.takeBody).
+    body: std.ArrayListUnmanaged(Bytes) = .empty,
+    /// The bytes in `body`: what `max_buffered` bounds.
+    body_len: usize = 0,
+    /// Buffers the agent has handed on, emptied with their capacity kept:
+    /// the thread gives the transfer the next one to fill. At most
+    /// `max_buffered` bytes of capacity wait here; past that a buffer is
+    /// freed.
+    spare: std.ArrayListUnmanaged(Bytes) = .empty,
+    spare_capacity: usize = 0,
     /// The body's encoded size so far (HTTP-network fetch 18.1.1.1.8).
     encoded: u64 = 0,
     /// The end, published, not taken yet.
@@ -732,6 +773,19 @@ pub const Exchange = struct {
     // -- The agent's alone ---------------------------------------------------
     /// The agent's record of it (NetworkScheduler.Job); null once cancelled.
     job: ?*anyopaque = null,
+    /// Buffers taken from `body`: `taken.items[taken_head]` is being handed
+    /// on from `taken_off`; those before it are handed on, kept until
+    /// `recycle`. Here, not on the job, so that a piece handed to a callback
+    /// that ends its job stays valid until the callback returns.
+    taken: std.ArrayListUnmanaged(Bytes) = .empty,
+    taken_head: usize = 0,
+    taken_off: usize = 0,
+    /// The encoded size when the agent last took the body.
+    taken_encoded: u64 = 0,
+
+    /// A body buffer: the transfer's `response_body` (curl_backend), with the
+    /// thread's allocator.
+    pub const Bytes = std.ArrayList(u8);
 
     pub const End = struct {
         result: union(enum) {
@@ -757,13 +811,41 @@ pub const Exchange = struct {
         // one never handed over is destroyed here.
         if (self.transfer) |t| t.destroy();
         if (self.head) |*h| h.deinit();
-        self.body.deinit(self.allocator);
+        for ([_]*std.ArrayListUnmanaged(Bytes){ &self.body, &self.spare, &self.taken }) |list| {
+            for (list.items) |*b| b.deinit(self.allocator);
+            list.deinit(self.allocator);
+        }
         if (self.end) |*e| switch (e.result) {
             .complete => |*r| if (r.*) |*response| response.deinit() else |_| {},
             .stream => {},
         };
         self.port.release();
         self.allocator.destroy(self);
+    }
+
+    /// The agent: give the buffers it has handed on back to the thread, to
+    /// be filled again (`spare`), and keep the rest. Only where no callback
+    /// handed a piece of them can still be running (NetworkScheduler.pump).
+    fn recycle(self: *Exchange) void {
+        const done = self.taken_head;
+        if (done == 0) return;
+        const delivered = self.taken.items[0..done];
+        var kept: usize = 0;
+        lock(&self.mutex);
+        for (delivered) |*b| {
+            if (self.spare_capacity + b.capacity > max_buffered) break;
+            b.clearRetainingCapacity();
+            self.spare.append(self.allocator, b.*) catch break;
+            self.spare_capacity += b.capacity;
+            b.* = .empty;
+            kept += 1;
+        }
+        unlock(&self.mutex);
+        for (delivered[kept..]) |*b| b.deinit(self.allocator);
+        const rest = self.taken.items.len - done;
+        std.mem.copyForwards(Bytes, self.taken.items[0..rest], self.taken.items[done..]);
+        self.taken.shrinkRetainingCapacity(rest);
+        self.taken_head = 0;
     }
 
     fn destination(self: *const Exchange) []const u8 {
@@ -1069,17 +1151,25 @@ pub const NetworkThread = struct {
                 // body.
                 var full = false;
                 lock(&ex.mutex);
-                const appended = if (ex.cancelled) true else if (ex.body.appendSlice(ex.allocator, t.bodyReceived())) true else |_| false;
-                if (appended) {
+                if (ex.cancelled) {
+                    t.consumeBody();
+                } else if (ex.body.ensureUnusedCapacity(ex.allocator, 1)) |_| {
+                    // The transfer's buffer moves here whole, and the transfer
+                    // goes on in one the agent has handed on (or a new one).
+                    const next = ex.spare.pop() orelse Exchange.Bytes.empty;
+                    ex.spare_capacity -= next.capacity;
+                    const filled = t.takeBody(next);
+                    ex.body.appendAssumeCapacity(filled);
+                    ex.body_len += filled.items.len;
                     ex.encoded = t.encodedBodyBytes();
-                    if (ex.body.items.len >= max_buffered) ex.buffer_full = true;
+                    if (ex.body_len >= max_buffered) ex.buffer_full = true;
                     full = ex.buffer_full;
-                } else if (!ex.cancelled) {
+                } else |_| {
+                    t.consumeBody();
                     ex.end = .{ .result = .{ .stream = NetworkError.OutOfMemory }, .at_ns = nowNs() };
                     over = true;
                 }
                 unlock(&ex.mutex);
-                t.consumeBody();
                 news = true;
                 // Past the bound: stop reading now, before the next perform.
                 if (full and ex.receiving and ex.in_multi) {

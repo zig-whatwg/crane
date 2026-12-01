@@ -1,7 +1,8 @@
 //! The Browser's network thread's own contract (lane netthread1,
 //! [ruling netthread1-1] conditions (b) and the seam): an idle thread does
 //! not spin; a body its agent does not take stops at the bound, and goes on
-//! when taken; news reaches the agent in the order it came; an agent that
+//! when taken; a body crosses to its agent without a copy of its own; news
+//! reaches the agent in the order it came; an agent that
 //! ends with transfers in flight, and then its Browser's network, leave
 //! nothing (std.testing.allocator). Every wait is for a state - a server's
 //! count, a published exchange - with a 10 s net.
@@ -21,6 +22,7 @@ const LoopbackListener = @import("loopback_listener").LoopbackListener;
 /// - `/a`, `/b`: held until the test lets that one go (`go_a`, `go_b`);
 /// - `/big`: `big_len` bytes, written as fast as the client reads, counted
 ///   in `written`;
+/// - `/huge`: `huge_len` bytes, the same way;
 /// - anything else: "ok".
 const Server = struct {
     listener: LoopbackListener,
@@ -33,6 +35,7 @@ const Server = struct {
     stopping: std.atomic.Value(bool) = .init(false),
 
     const big_len: u64 = 8 * 1024 * 1024;
+    const huge_len: u64 = 32 * 1024 * 1024;
 
     fn start(self: *Server) !void {
         self.* = .{ .listener = try LoopbackListener.open(.{}) };
@@ -87,17 +90,19 @@ const Server = struct {
             const is_a = std.mem.eql(u8, path, "/a");
             const is_b = std.mem.eql(u8, path, "/b");
             const is_big = std.mem.eql(u8, path, "/big");
+            const is_huge = std.mem.eql(u8, path, "/huge");
             reader.interface.toss(end);
             _ = self.arrived.fetchAdd(1, .acq_rel);
             if (is_a) while (!self.go_a.load(.acquire)) clock.sleep(std.time.ns_per_ms / 2);
             if (is_b) while (!self.go_b.load(.acquire)) clock.sleep(std.time.ns_per_ms / 2);
-            if (is_big) {
+            if (is_big or is_huge) {
+                const len = if (is_huge) huge_len else big_len;
                 var head_buf: [128]u8 = undefined;
-                const h = std.fmt.bufPrint(&head_buf, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {d}\r\n\r\n", .{big_len}) catch return;
+                const h = std.fmt.bufPrint(&head_buf, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {d}\r\n\r\n", .{len}) catch return;
                 writer.interface.writeAll(h) catch return;
                 var piece: [64 * 1024]u8 = undefined;
                 @memset(&piece, 'b');
-                var left = big_len;
+                var left = len;
                 while (left > 0) {
                     if (self.stopping.load(.acquire)) return;
                     const n: usize = @intCast(@min(left, piece.len));
@@ -247,8 +252,8 @@ test "a body its agent does not take stops at the bound, and goes on when the ag
         std.Io.Threaded.mutexLockUncancelable(&job.exchange.mutex);
         defer std.Io.Threaded.mutexUnlock(&job.exchange.mutex);
         // One write of curl's past the bound at most.
-        try testing.expect(job.exchange.body.items.len >= network.scheduler.max_buffered);
-        try testing.expect(job.exchange.body.items.len < network.scheduler.max_buffered + 1024 * 1024);
+        try testing.expect(job.exchange.body_len >= network.scheduler.max_buffered);
+        try testing.expect(job.exchange.body_len < network.scheduler.max_buffered + 1024 * 1024);
     }
     // Less than the whole body has left the server: TCP holds the rest.
     try testing.expect(server.written.load(.acquire) < Server.big_len);
@@ -261,6 +266,91 @@ test "a body its agent does not take stops at the bound, and goes on when the ag
     try testing.expect(collect.ended);
     try testing.expectEqual(@as(?NetworkError, null), collect.err);
     try testing.expectEqual(Server.big_len, collect.bytes);
+}
+
+/// An allocator that counts what goes through it, from any thread: the
+/// blocks made, and the bytes asked for (a growth counts its new bytes).
+const Counting = struct {
+    parent: std.mem.Allocator,
+    blocks: std.atomic.Value(u64) = .init(0),
+    bytes: std.atomic.Value(u64) = .init(0),
+
+    fn allocator(self: *Counting) std.mem.Allocator {
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    const vtable: std.mem.Allocator.VTable = .{ .alloc = alloc, .resize = resize, .remap = remap, .free = free };
+
+    fn alloc(context: *anyopaque, len: usize, alignment: std.mem.Alignment, ret: usize) ?[*]u8 {
+        const self: *Counting = @ptrCast(@alignCast(context));
+        const made = self.parent.vtable.alloc(self.parent.ptr, len, alignment, ret) orelse return null;
+        _ = self.blocks.fetchAdd(1, .monotonic);
+        _ = self.bytes.fetchAdd(len, .monotonic);
+        return made;
+    }
+    fn resize(context: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret: usize) bool {
+        const self: *Counting = @ptrCast(@alignCast(context));
+        if (!self.parent.vtable.resize(self.parent.ptr, memory, alignment, new_len, ret)) return false;
+        if (new_len > memory.len) _ = self.bytes.fetchAdd(new_len - memory.len, .monotonic);
+        return true;
+    }
+    fn remap(context: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret: usize) ?[*]u8 {
+        const self: *Counting = @ptrCast(@alignCast(context));
+        const moved = self.parent.vtable.remap(self.parent.ptr, memory, alignment, new_len, ret) orelse return null;
+        if (new_len > memory.len) _ = self.bytes.fetchAdd(new_len - memory.len, .monotonic);
+        return moved;
+    }
+    fn free(context: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret: usize) void {
+        const self: *Counting = @ptrCast(@alignCast(context));
+        self.parent.vtable.free(self.parent.ptr, memory, alignment, ret);
+    }
+};
+
+test "a streamed body crosses from the network thread to its agent without a copy of its own: the agent allocates nothing per piece, and the thread's buffers go round" {
+    // A browser's body crosses from its network stack to its page through a
+    // fixed buffer both sides share (Chromium's mojo data pipe: the network
+    // service writes into it, the renderer reads from it). Here the buffer
+    // curl's writes fill is handed to the agent whole, the agent's client
+    // copies what it is handed (as it would from curl directly), and the
+    // emptied buffer goes back to the thread to be filled again: a long
+    // body costs no allocation per piece on the agent's side, and the
+    // thread's buffers stay a few, however long the body.
+    try network.globalInit();
+    defer network.globalCleanup();
+    var server: Server = undefined;
+    try server.start();
+    defer server.stop();
+    var thread_side: Counting = .{ .parent = testing.allocator };
+    var context = network.NetworkContext.init(thread_side.allocator());
+    defer context.deinit();
+    var scheduler = NetworkScheduler.init(testing.allocator);
+    defer scheduler.deinit();
+    var agent_side: Counting = .{ .parent = testing.allocator };
+
+    var huge_buf: [64]u8 = undefined;
+    var huge = get(try server.url(&huge_buf, "/huge"));
+    huge.network = &context;
+    var collect: Collect = .{};
+    _ = try scheduler.startStreaming(agent_side.allocator(), &huge, collect.client());
+    // The job is made; from here on the agent's allocator sees nothing more.
+    const agent_blocks = agent_side.blocks.load(.acquire);
+    const thread_bytes = thread_side.bytes.load(.acquire);
+    const deadline = clock.monotonicMillis() + 60_000;
+    while (!collect.ended and clock.monotonicMillis() < deadline) {
+        _ = scheduler.pump();
+        scheduler.waitForSockets(5);
+    }
+    try testing.expect(collect.ended);
+    try testing.expectEqual(@as(?NetworkError, null), collect.err);
+    try testing.expectEqual(Server.huge_len, collect.bytes);
+    // No copy made for the agent: each piece is a slice of a buffer the
+    // thread filled.
+    try testing.expectEqual(agent_blocks, agent_side.blocks.load(.acquire));
+    // The thread's buffers go round: all the bytes it allocated for this
+    // transfer are a fraction of the body (a copy of the body into buffers
+    // of the exchange's own would be the whole body, and more).
+    const allocated = thread_side.bytes.load(.acquire) - thread_bytes;
+    try testing.expect(allocated < Server.huge_len / 2);
 }
 
 const Done = struct {
