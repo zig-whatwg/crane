@@ -134,11 +134,14 @@ fn enumArg(comptime E: type, args: std.json.ObjectMap, key: []const u8) ?E {
 }
 
 /// One WebAuthn command on the universe session; a CDP error is
-/// devtools-frontend's throwIfError (its message).
+/// devtools-frontend's throwIfError of Puppeteer's protocol error.
 fn send(ctx: *Context, universe: []const u8, method: []const u8, params: []const u8, message: *[]const u8) !client.Response {
     var r = try ctx.session.client.call(method, params, universe, session_mod.command_timeout_ms);
     if (r.errorMessage()) |text| {
-        message.* = try ctx.arena.dupe(u8, text);
+        // The universe's session is Puppeteer's: CallbackRegistry rejects
+        // with "Protocol error (<method>): <message>", which
+        // WebAuthnModel's throwIfError rethrows.
+        message.* = try std.fmt.allocPrint(ctx.arena, "Protocol error ({s}): {s}", .{ method, text });
         r.deinit();
         return error.CdpFailed;
     }

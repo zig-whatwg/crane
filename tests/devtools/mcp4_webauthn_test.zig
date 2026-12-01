@@ -116,7 +116,7 @@ test "configure_webauthn: an authenticator, the page's passkey, a replacement, u
     // is left with no authenticator.
     const u2f_hybrid = try h.tool("configure_webauthn", "{\"pageId\":1,\"enabled\":true,\"transport\":\"hybrid\"}");
     try testing.expect(u2f_hybrid.is_error);
-    try expectHas(u2f_hybrid.text, "Error: Failed to configure WebAuthn for page 1: U2F only supports the \"usb\", \"ble\" and \"nfc\" transports");
+    try expectHas(u2f_hybrid.text, "Error: Failed to configure WebAuthn for page 1: Protocol error (WebAuthn.addVirtualAuthenticator): U2F only supports the \"usb\", \"ble\" and \"nfc\" transports");
     try testing.expect(!has((try h.tool("list_pages", "{}")).text, "webauthn="));
     // A u2f security key: no resident keys, no user verification; with no
     // current authenticator, isUserVerified is the default again.

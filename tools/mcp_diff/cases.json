@@ -3970,12 +3970,12 @@
     {
       "case": "flags: --maxNavigationSaved=2 and --redactNetworkHeaders",
       "call": 3,
-      "reason": "The redaction is equal (sec-fetch-* and content-length read <redacted> on both servers); the navigation request's headers differ. Accept: Crane sends Fetch's document Accept, text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, as Firefox (mozilla-firefox/firefox 0a8b275f07ab netwerk/protocol/http/nsHttpHandler.cpp DocumentAcceptHeader, images off by default) and Safari (WebKit/WebKit 862e1827a0d4 Source/WebCore/loader/cache/CachedResourceRequest.cpp acceptHeaderValueFromType MainResource; probe, Safari 27.2 on chat.local 2026-11-28) do; Chrome alone adds image/jxl,avif,webp,apng and signed-exchange (main's ruling, 4:03 PM ET 2026-11-28). Sec-Fetch-User: Chrome sends it on a browser-UI navigation and Crane does not - a known gap, queue item 46 secfetchuser1 (HTML: a browser-UI navigation's source snapshot params have transient activation, so the request's user-activation is set; Crane's navigate leaves it false with no source document); this part comes off when it lands. And as in \"network: list, filter, details\" call 5: Chrome's UA client hints and user-agent (Crane/0.1, ruling 2026-11-21) and Blink's header order.",
+      "reason": "The redaction is equal (sec-fetch-* and content-length read <redacted> on both servers); the navigation request's headers differ. Accept: Crane sends Fetch's document Accept, text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, as Firefox (mozilla-firefox/firefox 0a8b275f07ab netwerk/protocol/http/nsHttpHandler.cpp DocumentAcceptHeader, images off by default) and Safari (WebKit/WebKit 862e1827a0d4 Source/WebCore/loader/cache/CachedResourceRequest.cpp acceptHeaderValueFromType MainResource; probe, Safari 27.2 on chat.local 2026-11-28) do; Chrome alone adds image/jxl,avif,webp,apng and signed-exchange (main's ruling, 4:03 PM ET 2026-11-28). And as in \"network: list, filter, details\" call 5: Chrome's UA client hints and user-agent (Crane/0.1, ruling 2026-11-21) and Blink's header order. The response's date header is the second it was served.",
       "drop_line_prefixes": [
         "- sec-ch-ua",
         "- user-agent:",
         "- accept:",
-        "- sec-fetch-user:"
+        "- date:"
       ],
       "unordered_sections": [
         "### Request Headers"
