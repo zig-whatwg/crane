@@ -10,6 +10,18 @@
 //! back to its stream - an object script tagged with its stream, a closure -
 //! kept the stream, and everything it reaches, for its realm's life.
 //!
+//! Batch 2: a stream's PENDING promises and ReadableStream.from's iterator
+//! record. A pending promise's capability (its resolver and promise) was a
+//! strong engine handle - realm-tagged, so weakened when its realm detaches,
+//! but a root while the realm is attached - and so was the iterator record:
+//! a reaction script hangs on a pending read, write, ready or closed promise
+//! that reaches its reader or writer (`r.read().then(() => r)` on a stream
+//! that never enqueues), or an iterator whose next() reaches its stream, kept
+//! the whole stream for its realm's life. Blink traces the resolver from its
+//! owner (ScriptPromiseResolverBase::Trace visits resolver_; the reader's
+//! read_requests_, WritableStream's write_requests_ and the writer's
+//! resolvers are Members); Gecko traces the from() iterator record.
+//!
 //! Red side: each cycle, built 200 times and dropped, must collect.
 //! Green side: a value only its stream keeps survives collections while the
 //! stream is reachable, and reaches script as it was.
@@ -146,4 +158,104 @@ fn valuesSurvive() !void {
 
 test "queued chunks and a pending abort's reason live as long as their streams" {
     try probe.onFreshThread(valuesSurvive);
+}
+
+// ============================================================================
+// Batch 2: pending promises and the from() iterator record
+// ============================================================================
+
+fn cycleOf(comptime source: []const u8, comptime label: []const u8) fn () anyerror!void {
+    return struct {
+        fn body() !void {
+            const page = try Page.open("");
+            defer page.close();
+            try page.run(source);
+            try expectCollected(page, label);
+        }
+    }.body;
+}
+
+test "a reader whose pending read's reaction reaches it collects" {
+    try probe.onFreshThread(cycleOf(
+        \\for (let i = 0; i < 200; i++) {
+        \\  const reader = new ReadableStream().getReader();
+        \\  reader.read().then(() => reader);
+        \\}
+    , "pending read promise"));
+}
+
+test "a reader whose pending closed promise's reaction reaches it collects" {
+    try probe.onFreshThread(cycleOf(
+        \\for (let i = 0; i < 200; i++) {
+        \\  const reader = new ReadableStream().getReader();
+        \\  reader.closed.then(() => reader);
+        \\}
+    , "pending [[closedPromise]]"));
+}
+
+test "a writer whose pending write's reaction reaches it collects" {
+    try probe.onFreshThread(cycleOf(
+        \\for (let i = 0; i < 200; i++) {
+        \\  const writer = new WritableStream({ write() { return new Promise(() => {}); } }).getWriter();
+        \\  writer.write(i).then(() => writer);
+        \\  writer.write(i).then(() => writer);
+        \\}
+    , "pending write requests"));
+}
+
+test "a writer whose pending ready promise's reaction reaches it collects" {
+    try probe.onFreshThread(cycleOf(
+        \\for (let i = 0; i < 200; i++) {
+        \\  const writer = new WritableStream({}, { highWaterMark: 0 }).getWriter();
+        \\  writer.ready.then(() => writer);
+        \\}
+    , "pending [[readyPromise]]"));
+}
+
+test "a ReadableStream.from stream whose iterator reaches it collects" {
+    try probe.onFreshThread(cycleOf(
+        \\for (let i = 0; i < 200; i++) {
+        \\  let stream;
+        \\  const iterator = { next() { return { value: stream, done: false }; } };
+        \\  stream = ReadableStream.from({ [Symbol.asyncIterator]() { return iterator; } });
+        \\}
+    , "from() iterator record"));
+}
+
+fn pendingPromisesSurvive() !void {
+    const page = try Page.open("");
+    defer page.close();
+    // Script keeps each promise and what will settle it - never the reader,
+    // the writer or the stream, which only their promises' owners keep.
+    try page.run(
+        \\globalThis.results = [];
+        \\{
+        \\  let readable;
+        \\  const reader = new ReadableStream({ start(c) { readable = c; } }).getReader();
+        \\  globalThis.readable = readable;
+        \\  reader.read().then(r => results.push('read:' + r.value));
+        \\  reader.closed.then(() => results.push('closed'));
+        \\  let release;
+        \\  const writer = new WritableStream({ write() { return new Promise(r => { release = r; }); } }, { highWaterMark: 1 }).getWriter();
+        \\  writer.write('a').then(() => results.push('wrote:a'));
+        \\  writer.write('b').then(() => results.push('wrote:b'));
+        \\  writer.ready.then(() => results.push('ready'));
+        \\  globalThis.releaseWrite = () => release();
+        \\  globalThis.fromStream = ReadableStream.from((function* () { yield 'x'; yield 'y'; })());
+        \\}
+    );
+    try page.settle();
+    try page.run(
+        \\readable.enqueue('chunk'); readable.close();
+        \\releaseWrite();
+        \\(async () => { for await (const v of fromStream) results.push('from:' + v); })();
+    );
+    try page.settle();
+    try page.run("releaseWrite();");
+    try page.settle();
+    try page.expect("results.sort().join('|')", "closed|from:x|from:y|read:chunk|ready|wrote:a|wrote:b");
+}
+
+test "pending promises and a from() iterator live as long as what will settle or read them" {
+    try probe.onFreshThread(pendingPromisesSurvive);
 }

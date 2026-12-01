@@ -218,6 +218,15 @@ const transfer_write: Activity = .{
     .then = "0",
 };
 
+/// ReadableStream.from with an iterator whose next() never settles, a read
+/// pending (A15: the pull's promise; batch 2: the iterator record, which
+/// the engine held by strong handles).
+const from_pending: Activity = .{ .setup =
+    \\globalThis.never = new Promise(() => {});
+    \\globalThis.rs = ReadableStream.from({ [Symbol.asyncIterator]() { return { next() { return never; } }; } });
+    \\rs.getReader().read(); 0
+};
+
 /// A transferred WritableStream whose writes all finished, its writer left
 /// open: the original's side still pipes the transfer's readable end into
 /// the original, and that pipe waits for a chunk that never comes (A3: the
@@ -407,4 +416,8 @@ test "popups closed with a transferred WritableStream left open, its pipe waitin
 
 test "popups closed with a transferred WritableStream's writes waiting for backpressure leave no record and no native context" {
     try onFreshThread(closedPopupsTest(transfer_write, .by_host, "transfer write"));
+}
+
+test "popups closed with a ReadableStream.from read waiting on its iterator leave no record and no native context" {
+    try onFreshThread(closedPopupsTest(from_pending, .by_host, "from pending"));
 }
