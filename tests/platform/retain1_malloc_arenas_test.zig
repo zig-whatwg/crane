@@ -1,6 +1,7 @@
-//! glibc's malloc arenas after the platform's start (platform.initializePlatform,
-//! docs/platform-protocol.md 6.1, which crane.Process.init calls): every thread
-//! allocates from the one arena, as every browser's threads do.
+//! glibc's malloc arenas after the platform's part of the process start before
+//! any thread (platform.initializeBeforeThreadCreation, docs/platform-protocol.md
+//! 6.1, which every host's main calls first, and the test runner too): every
+//! thread allocates from the one arena, as every browser's threads do.
 //!
 //! glibc gives a thread that first calls malloc an arena of its own while the
 //! process has fewer than 8 per CPU (malloc/arena.c arena_get2, glibc 2.43), a
@@ -20,10 +21,11 @@
 //! mallopt(M_ARENA_MAX, 1) at the platform's start.
 //!
 //! glibc fixes its arena limit when its ninth arena is made (arena_get2's
-//! narenas_limit, arena_test 8 on 64-bit), so the cap holds for a process that
-//! sets it before then - a host's process start, before the engine's workers
-//! allocate. A test process that had already made more than 8 is not that, and
-//! the test says so and skips.
+//! narenas_limit, arena_test 8 on 64-bit), and a thread takes its arena at its
+//! first malloc, so the cap holds only where it comes before the threads: the
+//! process start (tests/v8/retain1_engine_workers_arena_test.zig checks it
+//! against the engine's workers). A test process that had already made more
+//! than 8 is not that, and the test says so and skips.
 //!
 //! Not under ThreadSanitizer: its own allocator serves malloc there, so the
 //! threads below never reach glibc's arenas, capped or not.
@@ -81,7 +83,9 @@ const Run = struct {
 
 test "platform start: threads that first allocate after it share glibc's one arena; no arena of their own is made" {
     if (comptime !glibc or builtin.sanitize_thread) return error.SkipZigTest;
-    try platform.initializePlatform(&.{});
+    // The process start already made it (the test runner, as a host's main);
+    // a second call changes nothing.
+    platform.initializeBeforeThreadCreation();
 
     const before = try arenaCount();
     // A process that made a ninth arena before the platform's start has its

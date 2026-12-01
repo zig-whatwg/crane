@@ -772,6 +772,10 @@ fn addGroupArgs(b: *std.Build, run: *std.Build.Step.Run, launch: *const TestLaun
 /// build's configurations).
 const suite_engine_line = "pub const engine: ?type = @import(\"engine\");";
 const suite_browser_line = "pub const browser: ?type = @import(\"browser\");";
+/// suite.zig's line for a test executable that imports the platform: the
+/// runner makes the platform's part of the process start before any thread,
+/// as every host's main does (platform.initializeBeforeThreadCreation).
+const suite_platform_line = "pub const platform: ?type = @import(\"platform\");";
 
 /// One configure of this build root with `flags` and this build's engine -
 /// nothing is built: the file the path of its binary configuration is printed
@@ -908,6 +912,8 @@ fn useCraneTestRunner(b: *std.Build, test_exe: *std.Build.Step.Compile, engine: 
     w.print("pub const runtime: ?type = {s};\n", .{if (has_runtime) "@import(\"runtime\")" else "null"}) catch @panic("OOM");
     const has_engine = root.import_table.get("engine") != null and engine.isLinkedInto(root);
     w.print("/// The engine, where the executable links it.\n{s}\n", .{if (has_engine) suite_engine_line else "pub const engine: ?type = null;"}) catch @panic("OOM");
+    const has_platform = root.import_table.get("platform") != null;
+    w.print("/// The platform, where the executable imports it.\n{s}\n", .{if (has_platform) suite_platform_line else "pub const platform: ?type = null;"}) catch @panic("OOM");
     const has_browser = many_browsers and root.import_table.get("browser") != null and engine.isLinkedInto(root);
     w.print("/// The browser module, for the many-Browsers variant's busy Browser\n/// (-Dmany-browsers, where the executable links the engine).\n{s}\n", .{if (has_browser) suite_browser_line else "pub const browser: ?type = null;"}) catch @panic("OOM");
     _ = wf.add("suite.zig", suite.written());

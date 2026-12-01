@@ -58,6 +58,11 @@ const Error = platform.Error;
 // 6.1 Process and identity
 // ---------------------------------------------------------------------------
 
+/// The platform's part of the process start before any thread.
+/// RED (lane retain1): nothing yet - the arena cap still waits in
+/// `initializePlatform`, after the engine's workers have allocated.
+pub fn initializeBeforeThreadCreation() void {}
+
 /// The C library's allocator is given its one arena first
 /// (`shareOneMallocArena`), before the engine's workers allocate. The process
 /// Io (host.zig) starts on first use, so initializing it here only moves that
