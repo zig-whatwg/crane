@@ -616,11 +616,15 @@ pub const ListValue = struct {
     hold: engine.TracedValueHold,
     realm: runtime.Context,
 
-    /// `value` (BORROWED) kept for `owner`'s list
-    /// (engine.keepValueTracedFor: an owner with no wrapper yet has its
-    /// holds traced until it gets one). Out of memory, nothing is kept.
+    /// `value` (BORROWED) kept for `owner`'s list (engine.keepValueTraced).
+    /// `owner` - a controller - has its wrapper already: its setup's edges
+    /// (traceBoth with its stream) make it before any chunk can be enqueued,
+    /// so no unwrapped-owner registration is asked for - keepValueTracedFor's
+    /// wrapper cache lookup per chunk was a cost of its own (lane leak2's cost
+    /// pair, streams.enqueue-read). Out of memory, nothing is kept.
     pub fn keep(owner: *runtime.Instance, value: Value) Error!ListValue {
-        const hold = engine.keepValueTracedFor(owner, value.realm, value.value) catch |err| return fromEngineError(err);
+        _ = owner;
+        const hold = engine.keepValueTraced(value.realm, value.value) catch |err| return fromEngineError(err);
         return .{ .hold = hold, .realm = value.realm };
     }
 
