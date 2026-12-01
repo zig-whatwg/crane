@@ -547,7 +547,9 @@ const CountingAllocator = struct {
             if (classify) {
                 if (kind) |k| {
                     summary.known += group.count;
-                    summary.by_kind[k] += group.count;
+                    // No kind is known since lane traceerr1: an empty
+                    // `by_kind` cannot be indexed.
+                    if (comptime known_leak_kinds.len != 0) summary.by_kind[k] += group.count;
                 } else summary.unknown += group.count;
             }
             if (i >= max and (!classify or known)) continue;
