@@ -55,7 +55,7 @@ pub fn settle(realm: runtime.Context, computation: anyerror!Result) !runtime.JSV
     errdefer result.deinit(realm.allocator);
     var capability = try engine.createPromise(realm);
     errdefer engine.releasePromiseCapability(&capability);
-    const promise = try engine.retainValue(realm, capability.promise);
+    const promise = try engine.retainValue(realm, capability.promiseValue().?);
     errdefer promise.release();
     const task = try realm.allocator.create(Task);
     task.* = .{ .realm = realm, .capability = capability, .result = result };
@@ -89,7 +89,7 @@ pub fn submit(realm: runtime.Context, input: anytype, settles: Settles) !runtime
     errdefer job.destroy(job.data, realm.allocator);
     var capability = try engine.createPromise(realm);
     errdefer engine.releasePromiseCapability(&capability);
-    const promise = try engine.retainValue(realm, capability.promise);
+    const promise = try engine.retainValue(realm, capability.promiseValue().?);
     errdefer promise.release();
     const task = try realm.allocator.create(Task);
     task.* = .{ .realm = realm, .capability = capability, .result = .none, .job = job };
