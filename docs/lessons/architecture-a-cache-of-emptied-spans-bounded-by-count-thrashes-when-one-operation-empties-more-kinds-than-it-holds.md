@@ -1,6 +1,7 @@
 # Architecture: A cache of emptied spans bounded by a COUNT thrashes when one operation empties more kinds than it holds - bound it by bytes
 
 **Date**: 2026-11-16
+**Status** (2026-11-30, lane hardfix3): still right - bound by bytes - but a byte bound sized as a share of a small heap is below one collection's churn; size it from the shortfall it measures ([a byte budget for emptied spans below one collection's churn thrashes](architecture-a-byte-budget-for-emptied-spans-below-one-collections-churn-thrashes-grow-it-by-the-measured-shortfall.md)).
 **Lesson**: An allocator that lets an emptied chunk wait before it goes back to the OS must not bound what waits by a small count. One engine operation can empty chunks of more size classes than the count, and then every operation gives chunks back and fetches them again. Bound what waits by its dirty bytes, counted in whole pages, oldest first.
 
 **Why**: Crane's in-sandbox allocator (src/runtime/engines/v8/sandbox_allocator.zig, lane ab1) keeps one size class to a 1 MiB chunk and lets an emptied chunk wait, as PartitionAlloc lets an empty slot span wait in a ring (partition_page.cc RegisterEmpty), so that a free followed by an allocation makes no system call. PartitionAlloc's ring has 16 places by default; a foreground renderer and V8's own d8 allocator raise it to 128. Lane ab1 took 16. A BigInt's decimal string takes scratch blocks of many sizes, each freed before the next is taken: more than 16 chunks empty in turn, each new one pushes the oldest out, and the next operation needs the one just pushed out.
