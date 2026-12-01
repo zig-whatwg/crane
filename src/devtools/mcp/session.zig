@@ -238,6 +238,9 @@ pub const Page = struct {
     debugger_session_id: ?[]u8 = null,
     /// set_logpoints' scripts and logpoints (logpoints.zig).
     logpoints: logpoints_mod.State = .{},
+    /// configure_webauthn's authenticator (McpPage's #webAuthnEnabled,
+    /// #webAuthnAuthenticator; tools/webauthn.zig).
+    webauthn: @import("tools/webauthn.zig").State = .{},
     /// The main frame's id (Page.frameNavigated without a parentId).
     main_frame_id: ?[]u8 = null,
     /// The frames' execution contexts Puppeteer keeps (FrameManager
@@ -324,6 +327,7 @@ pub const Page = struct {
         self.emulation.deinit(allocator);
         if (self.debugger_session_id) |id| allocator.free(id);
         self.logpoints.deinit(allocator);
+        self.webauthn.deinit(allocator);
     }
 
     /// Replace the page's snapshot (null: none).

@@ -91,7 +91,8 @@ pub const ListOptions = struct {
 /// `--no-category-<name>` disables the tools whose definition's
 /// `annotations.category` names it. The off-by-default categories are flags
 /// of their own (category_network_mocks, category_experimental_third_party),
-/// or tools Crane does not have (extensions, pwa, webauthn, webmcp).
+/// or tools Crane does not have (extensions, pwa, webmcp); webauthn is
+/// `ListOptions.category_webauthn`.
 pub const Categories = struct {
     input: bool = true,
     navigation: bool = true,
@@ -258,12 +259,13 @@ const memory_tools = @import("tools/memory.zig");
 const css_tools = @import("tools/css.zig");
 const renderer_tools = @import("tools/renderer.zig");
 const third_party_tools = @import("tools/third_party.zig");
+const webauthn_tools = @import("tools/webauthn.zig");
 const slim_tools = @import("tools/slim.zig");
 const logpoints = @import("logpoints.zig");
 
 /// Every tool Crane offers (tools/list orders them as the copied
 /// definitions do).
-pub const all: []const Tool = &(pages.list ++ console_tools.list ++ script.list ++ network_tools.list ++ input_tools.list ++ snapshot_tools.list ++ emulation_tools.list ++ logpoint_tools.list ++ memory_tools.list ++ css_tools.list ++ renderer_tools.list ++ third_party_tools.list ++ slim_tools.list);
+pub const all: []const Tool = &(pages.list ++ console_tools.list ++ script.list ++ network_tools.list ++ input_tools.list ++ snapshot_tools.list ++ emulation_tools.list ++ logpoint_tools.list ++ memory_tools.list ++ css_tools.list ++ renderer_tools.list ++ third_party_tools.list ++ webauthn_tools.list ++ slim_tools.list);
 
 /// The tools/list JSON array for `all` with default flags (memoryDebugging off).
 pub fn listJson(allocator: Allocator) ![]u8 {
@@ -396,6 +398,7 @@ test {
     _ = network_tools;
     _ = renderer_tools;
     _ = third_party_tools;
+    _ = webauthn_tools;
     _ = slim_tools;
     _ = input_tools;
     _ = @import("heap_snapshot.zig");
