@@ -190,13 +190,14 @@ pub const Collector = struct {
             r.wall_ms = try self.arena.dupe(f64, mark.wall_ms);
             r.cpu_ms = delta.cpuMs();
             r.instructions = if (delta.instructions > 0) delta.instructions else null;
+            const sampled = @max(p.peak, @max(footprint, p.footprint_start));
             r.memory = .{
                 .footprint_start = p.footprint_start,
                 .footprint_end = footprint,
-                .footprint_peak = @max(p.peak, @max(footprint, p.footprint_start)),
+                .footprint_peak = sampled,
                 .resident_end = reading.resident(),
                 .processes = @intCast(reading.count),
-                .footprint_peak_hw = if (p.hw) reading.peakInterval() else null,
+                .footprint_peak_hw = if (p.hw) highWater(reading.peakInterval(), sampled) else null,
             };
             if (r.wall_ms.len == 0 or r.ops == 0) {
                 r.status = .@"error";
@@ -289,6 +290,18 @@ pub const Collector = struct {
         }
     }
 
+    /// The high-water figure: the kernel's mark, never below a footprint
+    /// the runner itself read over the same span (`sampled`: the samples
+    /// and the marks' readings). The mark can read a little under the begin
+    /// mark's reading - the interval starts again just after that reading,
+    /// and a workload that only frees after it never reaches it again
+    /// (queue 81's probe, 2026-11-30: dom.getter-loop's mark 0.2-0.6% under
+    /// its begin reading in every launch).
+    fn highWater(mark: ?u64, sampled: u64) ?u64 {
+        const m = mark orelse return null;
+        return @max(m, sampled);
+    }
+
     fn note(self: *Collector, comptime fmt: []const u8, args: anytype) !void {
         try self.log.print(self.arena, fmt ++ "\n", args);
     }
@@ -308,7 +321,7 @@ pub const Collector = struct {
             .resident_end = settled.resident(),
             .processes = @intCast(settled.count),
             // The launch's: each process's mark since it started.
-            .footprint_peak_hw = settled.peakLifetime(),
+            .footprint_peak_hw = highWater(settled.peakLifetime(), @max(self.peak_run, @max(end, loaded.footprint()))),
         };
         try self.records.append(self.arena, r);
         try self.startup(workload);
@@ -328,7 +341,7 @@ pub const Collector = struct {
             .footprint_peak = @max(self.peak_run, @max(end, loaded.footprint())),
             .resident_end = done.resident(),
             .processes = @intCast(done.count),
-            .footprint_peak_hw = done.peakLifetime(),
+            .footprint_peak_hw = highWater(done.peakLifetime(), @max(self.peak_run, @max(end, loaded.footprint()))),
             .footprint_settled = end,
             // In a collected pass the done mark follows the last workload's
             // collection with nothing run since: the page's row is collected
@@ -488,7 +501,7 @@ test "the kernel's high-water mark: a workload's when its interval started at it
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var c: Collector = .{ .arena = a, .base = test_base, .page = .{ .page = "p.html", .kind = .timed, .workloads = &.{ "dom.a", "dom.b" } } };
+    var c: Collector = .{ .arena = a, .base = test_base, .page = .{ .page = "p.html", .kind = .timed, .workloads = &.{ "dom.a", "dom.b", "dom.c" } } };
     try c.onMark(.{ .type = "loaded", .load_ms = 20 }, 300, &hwReading(9, 100, 100, 120));
     // dom.a: the runner started the interval at its begin mark. The sampler
     // saw 400 at most; the spike between two samples reached 690.
@@ -498,16 +511,26 @@ test "the kernel's high-water mark: a workload's when its interval started at it
     c.notePeak(400);
     try c.onMark(.{ .type = "end", .workload = "dom.a", .ops = 1, .wall_ms = &.{1.0} }, 330, &hwReading(9, 200, 690, 700));
     // dom.b: not armed (the host keeps no mark, or the reset failed): none.
+    // (A mark under a reading the runner took is raised to it: see dom.c
+    // below.)
     try c.onMark(.{ .type = "begin", .workload = "dom.b" }, 340, &hwReading(9, 150, 690, 700));
     try c.onMark(.{ .type = "end", .workload = "dom.b", .ops = 1, .wall_ms = &.{1.0} }, 350, &hwReading(9, 160, 690, 700));
+    // dom.c: begun at 300; the interval started just after that reading and
+    // the workload only freed, so its mark (250) is under the begin
+    // reading: the figure is never below a footprint the runner read.
+    c.hw_armed = true;
+    try c.onMark(.{ .type = "begin", .workload = "dom.c" }, 352, &hwReading(9, 300, 690, 700));
+    try c.onMark(.{ .type = "end", .workload = "dom.c", .ops = 1, .wall_ms = &.{1.0} }, 355, &hwReading(9, 200, 250, 700));
     try c.onMark(.{ .type = "done" }, 360, &hwReading(9, 160, 690, 700));
     const records = try c.finish(.done);
     try testing.expectEqual(@as(u64, 400), records[0].memory.?.footprint_peak);
     try testing.expectEqual(@as(?u64, 690), records[0].memory.?.footprint_peak_hw);
     try testing.expectEqual(@as(?u64, null), records[1].memory.?.footprint_peak_hw);
+    try testing.expectEqualStrings("dom.c", records[2].workload);
+    try testing.expectEqual(@as(?u64, 300), records[2].memory.?.footprint_peak_hw);
     // The page's row: the launch's mark (each process's since it started).
-    try testing.expectEqualStrings("page.attributes", records[2].workload);
-    try testing.expectEqual(@as(?u64, 700), records[2].memory.?.footprint_peak_hw);
+    try testing.expectEqualStrings("page.attributes", records[3].workload);
+    try testing.expectEqual(@as(?u64, 700), records[3].memory.?.footprint_peak_hw);
     // A host that keeps none: no figure on any row.
     var d: Collector = .{ .arena = a, .base = test_base, .page = .{ .page = "p.html", .kind = .timed, .workloads = &.{"dom.a"} } };
     try d.onMark(.{ .type = "loaded", .load_ms = 20 }, 300, &fakeReading(9, 1, 100));

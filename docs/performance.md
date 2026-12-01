@@ -152,7 +152,7 @@ A page of its own starts each row with the average unset, so V8 never delays. In
 
 It is the instrument's change, not Crane's. Compare the rows across it only as such.
 
-**Left open.** intersection-construct's peak still spreads 56.3-68.9 MB across launches whose V8 traces are identical. This is suspected to be the phase of the 50 ms peak sampler over a short spike in a fast-allocating row, and it is not measured yet (queue 81: a finer sampler or a high-water counter).
+**Closed by the high-water mark** (queue 81, lane tools3). intersection-construct's peak spread 56.3-68.9 MB across launches whose V8 traces are identical: the 50 ms sampler's phase over a short spike. Measured on one console (chat2, 2026-11-30, 15 launches a rate, the memory pass's settings; wpt-results/lanes/tools3/probe81/): the sampler read 53.3-58.4 MB at 50 ms, 64.5-66.1 at 5 ms and 64.6-66.6 at 1 ms, while the kernel's high-water mark read 66.6-66.7 MB in every launch of the 50 and 5 ms runs (relative MAD 0.02%). A cost pair now reads the peak from that mark ("How it is measured").
 
 ### Crane-only rows
 
@@ -238,7 +238,14 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
   where the host keeps none (Linux; a macOS without the call). The 50 ms sampler reads a short spike at a
   random phase: `observers.intersection-construct` alone on its page read peaks of 56.3-68.9 MB with an
   identical V8 trace in every launch (lane gatefix2's split test). `perf_bench run --sample-ms=<n>` sets the
-  sampler's period (50 by default). On the worker rows the end mark is answered
+  sampler's period (50 by default). **A cost pair's peak is this mark** where the records carry it
+  (`perf_bench cost`, which says so in its memory pass's header): the probe above read it within 0.2% on
+  `observers.intersection-construct`, where the sampler spread 9%, and the sampler sat 6.6% under it on
+  `dom.build-tree` and 5.1% under it on `page.attributes`. The figure is never below a footprint the runner
+  read itself (the interval starts just after the begin mark's reading, and a workload that only frees after
+  it reads a mark 0.2-0.6% under that reading: `dom.getter-loop`). The published rounds keep the sampler's
+  peak beside every browser's. A 1 ms sampler moved no time row of `workloads/tree.html` or
+  `workloads/attributes.html` beyond 1% (7 launches each), and is not needed. On the worker rows the end mark is answered
   while the workers the sample just terminated are still ending on their own threads (measured
   2026-11-15: 1 to 4 of them alive at every end mark and gone 1 to 5 ms later, the footprint then
   the settled mark's), and the last step of a chain reads wherever the collector's sawtooth is. A

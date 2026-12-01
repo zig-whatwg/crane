@@ -9,7 +9,7 @@
 1. Each directory's configuration around an empty test file passed at the tree that still failed.
 2. The exact failing file, built alone, passed with the fix removed too (a mutation run).
 
-The lane first explained the empty file's pass from a mechanism ("nothing live references the wrapper, so the linker strips it") and reported that explanation to the integrator. It was a hypothesis. Diffing the compile's args file on the host against the failing `-Dtest-file` compile's showed the one difference: `"-fno-emit-bin"`. Neither check had ever linked. With `_ = alone.getEmittedBin();` the mutation fails to link with the same five undefined symbols.
+The lane first explained the empty file's pass from a mechanism ("nothing live references the wrapper, so the linker strips it") and reported that explanation to the integrator. It was a hypothesis. Diffing the compile's args file on the host against the failing `-Dtest-file` compile's showed the one difference: `"-fno-emit-bin"`. Neither check had ever linked. With `_ = alone.getEmittedBin();` the mutation fails to link with the same five undefined symbols. With the binary asked for, the per-directory empty-file check catches the class too: at the mutation, `tests-cli-alone` and `tests-browser-alone` fail with the same five symbols (194 of 198 steps). The mechanism the lane had first named was wrong.
 
 **Fix**:
 1. A check whose subject is the link asks for the binary: `_ = exe.getEmittedBin();` (or installs or runs it).
