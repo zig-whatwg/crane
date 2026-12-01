@@ -4933,6 +4933,30 @@ pub fn instanceToV8Object(
     return obj;
 }
 
+/// Ruling traceerr1-4's scope (lane traceerr1): of the errors a binding step
+/// meets while it makes a value for script - a getter's steps, the
+/// conversion of their result, a value crossing isolated worlds - only
+/// OutOfMemory, a value it could not make (a wrapper its cache could not
+/// record), newly throws. Every other error keeps the answer it had before
+/// the lane: a property read as absent, an undefined, the step's own
+/// TypeError (ruling traceerr1-5's note: a weak named element a garbage
+/// tree no longer reaches answers NotFoundError, and reads as absent).
+pub fn isValueNotMade(err: anyerror) bool {
+    return err == error.OutOfMemory;
+}
+
+test "only a value the binding could not make is newly thrown: OutOfMemory, never another step's error" {
+    try std.testing.expect(isValueNotMade(error.OutOfMemory));
+    // The errors the narrowed sites meet, which keep their old answers:
+    // a getter's own (NotFoundError, InvalidStateError, IndexSizeError), a
+    // conversion's (TypeError, RangeError, StringError, NullContext,
+    // GlobalHandleCreationFailed), a pending exception, and a snapshot's
+    // failure (`SnapshotFailed`, interface.zig snapshotPairs).
+    inline for (.{ error.NotFoundError, error.InvalidStateError, error.IndexSizeError, error.TypeError, error.RangeError, error.StringError, error.NullContext, error.GlobalHandleCreationFailed, error.ExceptionPending, error.SnapshotFailed }) |other| {
+        try std.testing.expect(!isValueNotMade(other));
+    }
+}
+
 /// Convert runtime.Instance to V8 Value with correct prototype chain
 ///
 /// A wrap its cache could not record answers UNDEFINED here: the binding

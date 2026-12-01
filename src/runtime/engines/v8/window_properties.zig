@@ -381,7 +381,9 @@ fn getNamed(info: *const v8.PropertyCallbackInfo, name: []const u8) v8.Intercept
         // record - is the [[Get]]'s error (lane traceerr1), never a name
         // answered as absent.
         const value = conv.toV8Value(runtime.JSValue, isolate, context, js_val) catch |err| {
-            if (err != conv.ConversionError.ExceptionPending) conv.throwWebIDLError(isolate, @errorName(err));
+            // Any other failure answers the name absent, as before.
+            if (!conv.isValueNotMade(err)) return .kNo;
+            conv.throwWebIDLError(isolate, @errorName(err));
             return .kYes;
         };
         info.setReturnValue(value);
@@ -511,7 +513,8 @@ fn describeNamed(info: *const v8.PropertyCallbackInfo, name: []const u8) v8.Inte
         // Not released - see namedPropertyGetter.
         // As getNamed (lane traceerr1).
         const borrowed_val = conv.toV8Value(runtime.JSValue, isolate, context, js_val) catch |err| {
-            if (err != conv.ConversionError.ExceptionPending) conv.throwWebIDLError(isolate, @errorName(err));
+            if (!conv.isValueNotMade(err)) return .kNo;
+            conv.throwWebIDLError(isolate, @errorName(err));
             return .kYes;
         };
         // An element's wrapper is the wrapper cache's, held WEAKLY: hold it

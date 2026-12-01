@@ -571,17 +571,11 @@ pub fn compileEventHandler(realm: Context, source: *const engine.EventHandlerSou
     defer for (scopes[0..scope_count]) |scope| ffi.v8_Global_Dispose(@ptrCast(scope));
     for ([_]?*engine.Instance{ source.document, source.form_owner, source.element }) |maybe| {
         const instance = maybe orelse continue;
-        // A scope that could not be wrapped fails the compile - never an
-        // undefined in the handler's scope chain (lane traceerr1, ruling
-        // traceerr1-4); an undefined is the conversion's own. No test makes
-        // it fail: the scopes are nodes, whose wrap uses no wrapper cache and
-        // fails only after engine.releaseNodeWrappers, when no script runs.
+        // A scope whose wrapper could not be recorded fails the compile
+        // (lane traceerr1, ruling traceerr1-4). No test makes it fail: the
+        // scopes are nodes, whose wrap uses no wrapper cache and fails only
+        // after engine.releaseNodeWrappers, when no script runs.
         const wrapper = try conversions.instanceToV8Checked(isolate, instance);
-        if (!ffi.v8_Value_IsObject(wrapper)) {
-            // An empty handle (a wrapper the collector took) is the cache's.
-            if (!ffi.v8_Global_IsEmpty(wrapper) and ffi.v8_Value_IsUndefined(wrapper)) ffi.v8_Value_Dispose(wrapper);
-            return error.OperationFailed;
-        }
         scopes[scope_count] = @ptrCast(ffi.v8_Global_Clone(@ptrCast(wrapper)) orelse continue);
         scope_count += 1;
     }

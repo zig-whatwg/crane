@@ -1269,7 +1269,11 @@ fn jsValueGetterResult(comptime frozen_array: bool, isolate: *v8.Isolate, value:
     const current_context = v8.v8_Isolate_GetCurrentContext(isolate) orelse return v8.v8_Undefined(isolate) orelse unreachable;
     // Owned: v8_Isolate_GetCurrentContext allocates a Global per call.
     defer v8.v8_Context_Dispose(current_context);
-    const v8_converted = try conv.toV8Value(runtime.JSValue, isolate, current_context, value);
+    // Any other conversion failure answers undefined, as before.
+    const v8_converted = conv.toV8Value(runtime.JSValue, isolate, current_context, value) catch |err| {
+        if (conv.isValueNotMade(err)) return error.OutOfMemory;
+        return v8.v8_Undefined(isolate) orelse unreachable;
+    };
     if (value == .handle) {
         if (gate_realm) |realm| if (protocol_worlds.realmMayHaveWorlds(realm)) {
             const across = if (comptime frozen_array)

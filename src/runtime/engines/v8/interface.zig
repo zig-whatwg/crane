@@ -5655,7 +5655,7 @@ pub fn V8Interface(comptime Interface: type) type {
             // traceerr1-4). Any other failure reads the index as absent here,
             // as before.
             const result = indexed_getter(instance, index) catch |err| {
-                if (@as(anyerror, err) != error.OutOfMemory) return .kNo;
+                if (!conv.isValueNotMade(err)) return .kNo;
                 throwSpecialOperationError(isolate, err);
                 return .kYes;
             };
@@ -5693,6 +5693,7 @@ pub fn V8Interface(comptime Interface: type) type {
                         // error (lane traceerr1), never a property that is
                         // absent.
                         v8_value = convertSpecialResult(ChildType, special.indexed_getter.?, isolate, v8_context, unwrapped_result) catch |err| {
+                            if (!conv.isValueNotMade(err)) return .kNo;
                             throwSpecialOperationError(isolate, err);
                             return .kYes;
                         };
@@ -5704,6 +5705,7 @@ pub fn V8Interface(comptime Interface: type) type {
                 }
             } else {
                 v8_value = convertSpecialResult(ActualReturnType, special.indexed_getter.?, isolate, v8_context, result) catch |err| {
+                    if (!conv.isValueNotMade(err)) return .kNo;
                     throwSpecialOperationError(isolate, err);
                     return .kYes;
                 };
@@ -6279,7 +6281,7 @@ pub fn V8Interface(comptime Interface: type) type {
             // element a garbage tree's form no longer reaches answers
             // NotFoundError here (tests/html/rc8_registries_test.zig).
             const result = getter_fn(instance, runtime.DOMString.initInterned(key)) catch |err| {
-                if (@as(anyerror, err) == error.OutOfMemory) return error.OutOfMemory;
+                if (conv.isValueNotMade(err)) return error.OutOfMemory;
                 return null;
             };
             // A string the named getter made for the result is the binding's.
@@ -6302,14 +6304,20 @@ pub fn V8Interface(comptime Interface: type) type {
                     const string = conv.newStringFromWtf8(isolate, unwrapped.asSlice()) orelse return null;
                     return .{ .value = string, .owned = true };
                 }
-                const v8_value = try convertSpecialResult(ChildType, special.named_getter.?, isolate, v8_context, unwrapped);
+                const v8_value = convertSpecialResult(ChildType, special.named_getter.?, isolate, v8_context, unwrapped) catch |err| {
+                    if (conv.isValueNotMade(err)) return error.OutOfMemory;
+                    return null;
+                };
                 return .{ .value = @ptrCast(v8_value), .owned = specialResultHandleIsOwned(ChildType, unwrapped) };
             }
             // DOMStringMap's anonymous getter comes here: one string per
             // `el.dataset.x` read - 60,000 a page on the legacy multi-byte
             // decode tests - each kept for the life of the process until the
             // conversion's handle was released.
-            const v8_value = try convertSpecialResult(ActualReturnType, special.named_getter.?, isolate, v8_context, result);
+            const v8_value = convertSpecialResult(ActualReturnType, special.named_getter.?, isolate, v8_context, result) catch |err| {
+                if (conv.isValueNotMade(err)) return error.OutOfMemory;
+                return null;
+            };
             return .{ .value = @ptrCast(v8_value), .owned = specialResultHandleIsOwned(ActualReturnType, result) };
         }
 
@@ -6842,7 +6850,11 @@ pub fn V8Interface(comptime Interface: type) type {
             // the pairs taken now, as its iterators take them.
             if (comptime hasIterableSnapshot()) {
                 const pairs = snapshotPairs(isolate, v8_context, target) catch |err| {
-                    throwSpecialOperationError(isolate, err);
+                    if (conv.isValueNotMade(err)) {
+                        throwSpecialOperationError(isolate, err);
+                    } else {
+                        conv.throwTypeErrorFromContext(isolate, v8_context, "Failed to iterate");
+                    }
                     return;
                 };
                 defer v8.v8_Array_Dispose(pairs);
@@ -7231,19 +7243,23 @@ pub fn V8Interface(comptime Interface: type) type {
         /// an Array of their wrappers. OWNED, or null with nothing thrown
         /// when the snapshot or a conversion fails.
         ///
-        /// What the snapshot's steps throw, and a value whose wrapper its
-        /// cache could not record, is the error - the iteration's exception,
-        /// never a value read as undefined (lane traceerr1, ruling
-        /// traceerr1-4).
+        /// A value whose wrapper its cache could not record is OutOfMemory -
+        /// the iteration's exception, never a value read as undefined (lane
+        /// traceerr1, ruling traceerr1-4); any other failure is
+        /// `SnapshotFailed`, which forEach answers with its TypeError, as
+        /// before.
         fn snapshotPairs(isolate: *v8.Isolate, context: *v8.Context, instance: *runtime.Instance) anyerror!*v8.Array {
-            var snapshot = try Interface.iterable_snapshot(instance);
+            // The snapshot's own failure, and a key that could not be made,
+            // fail as before (forEach's TypeError); only a value whose wrapper
+            // could not be recorded is OutOfMemory (ruling traceerr1-4).
+            var snapshot = Interface.iterable_snapshot(instance) catch return error.SnapshotFailed;
             defer snapshot.deinit();
             const entries = snapshot.entries.items;
             const pairs = v8.v8_Array_New(isolate, @intCast(entries.len));
             for (entries, 0..) |entry, i| {
                 const key = pairStringToV8(true, isolate, entry.name) orelse {
                     v8.v8_Array_Dispose(pairs);
-                    return error.OutOfMemory;
+                    return error.SnapshotFailed;
                 };
                 defer v8.v8_Value_Dispose(key);
                 const values = v8.v8_Array_New(isolate, @intCast(entry.value.len));
@@ -7257,7 +7273,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     };
                     const wrapper = v8.v8_Global_Clone(borrowed) orelse {
                         v8.v8_Array_Dispose(pairs);
-                        return error.OutOfMemory;
+                        return error.SnapshotFailed;
                     };
                     defer v8.v8_Value_Dispose(wrapper);
                     _ = v8.v8_Array_Set(values, context, @intCast(j), wrapper);
