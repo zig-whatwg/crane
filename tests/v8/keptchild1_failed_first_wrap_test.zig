@@ -288,7 +288,7 @@ const NativeRead = struct {
     which: Which,
     failure: ?anyerror = null,
 
-    const Which = enum { child_nodes, children, labels };
+    const Which = enum { childNodes, children, labels };
 
     fn steps(data: ?*anyopaque) void {
         const self: *NativeRead = @ptrCast(@alignCast(data.?));
@@ -299,7 +299,7 @@ const NativeRead = struct {
 
     fn read(self: *NativeRead) !void {
         switch (self.which) {
-            .child_nodes => _ = try interfaces.Node.get_childNodes(self.owner),
+            .childNodes => _ = try interfaces.Node.get_childNodes(self.owner),
             .children => _ = try interfaces.Element.get_children(self.owner),
             .labels => _ = try interfaces.HTMLInputElement.get_labels(self.owner),
         }
@@ -352,7 +352,7 @@ fn expectNativeReadFreed(comptime which: NativeRead.Which, comptime script_read:
 }
 
 test "a native read of childNodes on a node no script wrapped is freed with its tree" {
-    try expectNativeReadFreed(.child_nodes, "childNodes");
+    try expectNativeReadFreed(.childNodes, "childNodes");
 }
 
 test "a native read of children on an element no script wrapped is freed with its tree" {
@@ -395,4 +395,42 @@ test "an input's labels whose first wrap failed is freed, not left holding its i
 
 test "a document's implementation whose first wrap failed is freed with its document (one copy: the generated cache)" {
     try expectFailedFirstReadFreed("globalThis.fx = new Document(); 'made'", "implementation");
+}
+
+/// `which` read natively on the unwrapped input of a document script keeps,
+/// then a full collection, then read natively again: the collection no script
+/// saw was freed by its own wrapper's end, and its owner's cache let it go -
+/// the second read makes another, never a freed one.
+fn expectNativeReadAfterCollection(comptime which: NativeRead.Which) !void {
+    var leaked_heap_blocks: usize = 0;
+    {
+        const page = try Page.open(&leaked_heap_blocks);
+        defer page.close();
+        try page.expect(make_unwrapped_input, "made");
+        const input = try unwrappedInput(page);
+        for (0..3) |_| {
+            var native: NativeRead = .{ .owner = input, .which = which };
+            try protocol.runInRealm(page.realm, NativeRead.steps, &native);
+            try testing.expectEqual(@as(?anyerror, null), native.failure);
+            try page.collect();
+        }
+        try testing.expect(!protocol.hasWrapper(input));
+        // And script, given the input now, reads the list the element keeps.
+        try page.expect("globalThis.e = d.getElementById('i'); e." ++ @tagName(which) ++ ".mark = 1; 'marked'", "marked");
+        try page.collect();
+        try page.expect("e." ++ @tagName(which) ++ ".mark === 1 && e." ++ @tagName(which) ++ " === e." ++ @tagName(which) ++ " ? 'same' : 'not same'", "same");
+    }
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}
+
+test "a native read of childNodes made for an unwrapped node and freed by a collection is made again, never read freed; script then keeps its own" {
+    try expectNativeReadAfterCollection(.childNodes);
+}
+
+test "a native read of children made for an unwrapped element and freed by a collection is made again, never read freed; script then keeps its own" {
+    try expectNativeReadAfterCollection(.children);
+}
+
+test "a native read of labels made for an unwrapped input and freed by a collection is made again, never read freed; script then keeps its own" {
+    try expectNativeReadAfterCollection(.labels);
 }
