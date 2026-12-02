@@ -112,6 +112,7 @@ pub const SVGImageElement = struct {
             .{ "height", "get_height", null },
             .{ "preserveAspectRatio", "get_preserveAspectRatio", null },
             .{ "crossOrigin", "get_crossOrigin", "set_crossOrigin" },
+            .{ "referrerPolicy", "get_referrerPolicy", "set_referrerPolicy" },
             .{ "href", "get_href", null },
         };
 
@@ -195,18 +196,18 @@ pub const SVGImageElement = struct {
             "scrollBy",
             "scrollBy",
             "requestFullscreen",
-            "appendHTML",
-            "prependHTML",
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "appendHTMLUnsafe",
-            "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "appendHTML",
+            "prependHTML",
             "setHTMLUnsafe",
+            "appendHTMLUnsafe",
+            "prependHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",
@@ -224,18 +225,18 @@ pub const SVGImageElement = struct {
             "moveBefore",
             "querySelector",
             "querySelectorAll",
-            "beforeHTML",
-            "afterHTML",
-            "replaceWithHTML",
             "streamBeforeHTML",
             "streamAfterHTML",
             "streamReplaceWithHTML",
-            "beforeHTMLUnsafe",
-            "afterHTMLUnsafe",
-            "replaceWithHTMLUnsafe",
             "streamBeforeHTMLUnsafe",
             "streamAfterHTMLUnsafe",
             "streamReplaceWithHTMLUnsafe",
+            "beforeHTML",
+            "afterHTML",
+            "replaceWithHTML",
+            "beforeHTMLUnsafe",
+            "afterHTMLUnsafe",
+            "replaceWithHTMLUnsafe",
             "before",
             "after",
             "replaceWith",
@@ -258,6 +259,7 @@ pub const SVGImageElement = struct {
             .{ "height", "get_height", null },
             .{ "preserveAspectRatio", "get_preserveAspectRatio", null },
             .{ "crossOrigin", "get_crossOrigin", "set_crossOrigin" },
+            .{ "referrerPolicy", "get_referrerPolicy", "set_referrerPolicy" },
             .{ "href", "get_href", null },
         };
 
@@ -286,11 +288,13 @@ pub const SVGImageElement = struct {
         .get_height = &get_height,
         .get_href = &get_href,
         .get_preserveAspectRatio = &get_preserveAspectRatio,
+        .get_referrerPolicy = &get_referrerPolicy,
         .get_width = &get_width,
         .get_x = &get_x,
         .get_y = &get_y,
 
         .set_crossOrigin = &set_crossOrigin,
+        .set_referrerPolicy = &set_referrerPolicy,
 
         .deinit = &deinit,
     };
@@ -454,6 +458,14 @@ pub const SVGImageElement = struct {
 
     pub fn set_crossOrigin(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
         try SVGImageElementImpl.set_crossOrigin(instance, value);
+    }
+
+    pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        return try SVGImageElementImpl.get_referrerPolicy(instance);
+    }
+
+    pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        try SVGImageElementImpl.set_referrerPolicy(instance, value);
     }
 
     /// Extended attributes: [SameObject]

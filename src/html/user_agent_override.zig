@@ -35,7 +35,6 @@ fn read(client: *anyopaque) http_fetch.UserAgentOverride {
             .user_agent = overrides.user_agent,
             .accept_language = overrides.accept_language,
             .extra_headers = overrides.extra_headers,
-            .network_offline = overrides.network_offline,
             .network_rules = overrides.network_rules,
             .traversable = bc.getTop().id,
         };
@@ -71,7 +70,6 @@ pub fn ofNavigable(navigable: *dom.browser_state.BrowsingContext) http_fetch.Use
         .user_agent = overrides.user_agent,
         .accept_language = overrides.accept_language,
         .extra_headers = overrides.extra_headers,
-        .network_offline = overrides.network_offline,
         .network_rules = overrides.network_rules,
         .traversable = navigable.getTop().id,
     };

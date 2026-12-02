@@ -3806,11 +3806,13 @@ fn reportReadyToCommit(record: *const Navigation, response: *const navigation_fe
                 .outcome = outcome,
                 .status = response.status,
                 .mime_type = response.content_type orelse "",
-                // Chrome's net error names, which clients match: a network error
-                // Crane does not tell apart is net::ERR_FAILED (net/base/
-                // net_error_list.h); an aborted fetch is net::ERR_ABORTED.
+                // Chrome's net error names, which clients match: the network
+                // error's own reason (net/base/net_error_list.h; one Crane
+                // does not tell apart is net::ERR_FAILED - lane mcp4 F1: an
+                // offline rule's is net::ERR_INTERNET_DISCONNECTED, as Chrome
+                // 157 answers); an aborted fetch is net::ERR_ABORTED.
                 .error_text = switch (outcome) {
-                    .network_error => "net::ERR_FAILED",
+                    .network_error => response.net_error.text(),
                     .download => "net::ERR_ABORTED",
                     else => "",
                 },

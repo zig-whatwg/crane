@@ -217,18 +217,18 @@ pub const HTMLSelectElement = struct {
             "scrollBy",
             "scrollBy",
             "requestFullscreen",
-            "appendHTML",
-            "prependHTML",
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "appendHTMLUnsafe",
-            "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "appendHTML",
+            "prependHTML",
             "setHTMLUnsafe",
+            "appendHTMLUnsafe",
+            "prependHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",
@@ -246,18 +246,18 @@ pub const HTMLSelectElement = struct {
             "moveBefore",
             "querySelector",
             "querySelectorAll",
-            "beforeHTML",
-            "afterHTML",
-            "replaceWithHTML",
             "streamBeforeHTML",
             "streamAfterHTML",
             "streamReplaceWithHTML",
-            "beforeHTMLUnsafe",
-            "afterHTMLUnsafe",
-            "replaceWithHTMLUnsafe",
             "streamBeforeHTMLUnsafe",
             "streamAfterHTMLUnsafe",
             "streamReplaceWithHTMLUnsafe",
+            "beforeHTML",
+            "afterHTML",
+            "replaceWithHTML",
+            "beforeHTMLUnsafe",
+            "afterHTMLUnsafe",
+            "replaceWithHTMLUnsafe",
             "before",
             "after",
             "replaceWith",
@@ -600,19 +600,31 @@ pub const HTMLSelectElement = struct {
         return try HTMLSelectElementImpl.get_selectedOptions(instance);
     }
 
+    /// Extended attributes: [CEReactions]
     pub fn get_selectedIndex(instance: *runtime.Instance) anyerror!i32 {
         return try HTMLSelectElementImpl.get_selectedIndex(instance);
     }
 
+    /// Extended attributes: [CEReactions]
     pub fn set_selectedIndex(instance: *runtime.Instance, value: i32) anyerror!void {
+        // [CEReactions] - Trigger Custom Element lifecycle callbacks
+        const ce_scope = runtime.CEReactions.begin(instance);
+        defer runtime.CEReactions.end(ce_scope);
+
         try HTMLSelectElementImpl.set_selectedIndex(instance, value);
     }
 
+    /// Extended attributes: [CEReactions]
     pub fn get_value(instance: *runtime.Instance) anyerror!runtime.DOMString {
         return try HTMLSelectElementImpl.get_value(instance);
     }
 
+    /// Extended attributes: [CEReactions]
     pub fn set_value(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        // [CEReactions] - Trigger Custom Element lifecycle callbacks
+        const ce_scope = runtime.CEReactions.begin(instance);
+        defer runtime.CEReactions.end(ce_scope);
+
         try HTMLSelectElementImpl.set_value(instance, value);
     }
 
@@ -731,6 +743,8 @@ pub const HTMLSelectElement = struct {
         "set_required",
         "set_size",
         "set_length",
+        "set_selectedIndex",
+        "set_value",
         "call_setter",
         "call_remove",
         "call_add",

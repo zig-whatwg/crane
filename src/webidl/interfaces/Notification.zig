@@ -61,7 +61,6 @@ pub const Notification = struct {
             .{ "image", "get_image", null },
             .{ "icon", "get_icon", null },
             .{ "badge", "get_badge", null },
-            .{ "vibrate", "get_vibrate", null },
             .{ "timestamp", "get_timestamp", null },
             .{ "renotify", "get_renotify", null },
             .{ "silent", "get_silent", null },
@@ -73,7 +72,6 @@ pub const Notification = struct {
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
         pub const frozen_array_attributes = .{
-            "vibrate",
             "actions",
         };
 
@@ -122,7 +120,6 @@ pub const Notification = struct {
             .{ "image", "get_image", null },
             .{ "icon", "get_icon", null },
             .{ "badge", "get_badge", null },
-            .{ "vibrate", "get_vibrate", null },
             .{ "timestamp", "get_timestamp", null },
             .{ "renotify", "get_renotify", null },
             .{ "silent", "get_silent", null },
@@ -145,7 +142,6 @@ pub const Notification = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
-            cached_vibrate: ?runtime.JSValue = null,
             cached_data: ?runtime.JSValue = null,
             cached_actions: ?runtime.JSValue = null,
             _internal: ?*NotificationImpl.InternalState = null,
@@ -172,7 +168,6 @@ pub const Notification = struct {
         .get_tag = &get_tag,
         .get_timestamp = &get_timestamp,
         .get_title = &get_title,
-        .get_vibrate = &get_vibrate,
 
         .set_onclick = &set_onclick,
         .set_onclose = &set_onclose,
@@ -378,11 +373,6 @@ pub const Notification = struct {
 
     pub fn get_badge(instance: *runtime.Instance) anyerror!runtime.USVString {
         return try NotificationImpl.get_badge(instance);
-    }
-
-    /// Extended attributes: [SameObject]
-    pub fn get_vibrate(instance: *runtime.Instance) anyerror!runtime.JSValue {
-        return try NotificationImpl.get_vibrate(instance);
     }
 
     pub fn get_timestamp(instance: *runtime.Instance) anyerror!EpochTimeStamp {

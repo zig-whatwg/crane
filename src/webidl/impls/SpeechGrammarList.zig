@@ -60,8 +60,11 @@ pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?*runtime.Ins
     return error.NotImplemented;
 }
 
-/// Operation: addFromURI
-pub fn call_addFromURI(instance: *runtime.Instance, src: runtime.DOMString, weight: webidl.Opt(f32)) anyerror!void {
+/// Operation: addFromUri (addFromURI until @webref/idl@3.86.0).
+/// TODO(Web Speech API): https://webaudio.github.io/web-speech-api/ 4.1 "The
+/// SpeechRecognition Interface" - grammars feed a recognizer Crane does not
+/// have, so this reports error.NotImplemented.
+pub fn call_addFromUri(instance: *runtime.Instance, src: runtime.DOMString, weight: webidl.Opt(f32)) anyerror!void {
     _ = instance;
     _ = src;
     _ = weight;

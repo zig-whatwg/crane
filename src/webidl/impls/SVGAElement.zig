@@ -110,10 +110,16 @@ pub fn get_ping(instance: *runtime.Instance) anyerror!runtime.USVString {
 // The generated interface supplies HTML's reflection steps, SameObject,
 // and PutForwards=value; no own accessor overrides those algorithms.
 
-/// Getter for referrerPolicy
+/// Getter for referrerPolicy: SVG 2 16.4.1 "Interface SVGAElement", "The referrerPolicy IDL
+/// attribute reflects the 'referrerpolicy' content attribute, limited to
+/// only known values" - HTML 2.6.1's enumerated reflection over the
+/// referrer policies (Referrer Policy 3), the empty string for a missing or
+/// invalid value, as HTMLImageElement's and HTMLScriptElement's.
 pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
-    _ = instance;
-    return error.NotImplemented;
+    return @import("dom").reflection.getEnumerated(runtime.DOMString, instance, .{
+        .name = "referrerpolicy",
+        .keywords = @import("dom").reflection.referrer_policy_keywords,
+    });
 }
 
 /// Setter for download
@@ -130,9 +136,8 @@ pub fn set_ping(instance: *runtime.Instance, value: runtime.USVString) anyerror!
     return error.NotImplemented;
 }
 
-/// Setter for referrerPolicy
+/// Setter for referrerPolicy: sets the content attribute to the value as
+/// given (HTML 2.6.1, the DOMString setter steps).
 pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
-    _ = instance;
-    _ = value;
-    return error.NotImplemented;
+    try @import("dom").reflection.set(runtime.DOMString, instance, .{ .name = "referrerpolicy" }, value);
 }

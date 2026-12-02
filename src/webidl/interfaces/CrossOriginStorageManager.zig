@@ -10,9 +10,9 @@ const mixins = @import("mixins");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
-const CrossOriginStorageRequestFileHandleHash = @import("dictionaries").CrossOriginStorageRequestFileHandleHash;
-const CrossOriginStorageRequestFileHandleOptions = @import("dictionaries").CrossOriginStorageRequestFileHandleOptions;
+const CrossOriginStorageGetFileHandleOptions = @import("dictionaries").CrossOriginStorageGetFileHandleOptions;
 const FileSystemFileHandle = @import("interfaces").FileSystemFileHandle;
+const CrossOriginStorageGetFileHandleHash = @import("dictionaries").CrossOriginStorageGetFileHandleHash;
 
 pub const CrossOriginStorageManager = struct {
     pub const Meta = struct {
@@ -38,12 +38,12 @@ pub const CrossOriginStorageManager = struct {
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{
-            .{ "requestFileHandle", "call_requestFileHandle", 1 },
+            .{ "getFileHandle", "call_getFileHandle", 1 },
         };
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
-            "requestFileHandle",
+            "getFileHandle",
         };
 
         /// Methods inherited from parent/mixins (rely on V8 prototype chain)
@@ -67,7 +67,7 @@ pub const CrossOriginStorageManager = struct {
     );
 
     const delegates = .{
-        .call_requestFileHandle = &call_requestFileHandle,
+        .call_getFileHandle = &call_getFileHandle,
 
         .deinit = &deinit,
     };
@@ -157,13 +157,13 @@ pub const CrossOriginStorageManager = struct {
         }
     }
 
-    pub fn call_requestFileHandle(instance: *runtime.Instance, hash: CrossOriginStorageRequestFileHandleHash, options: webidl.Opt(CrossOriginStorageRequestFileHandleOptions)) anyerror!runtime.JSValue {
-        return try CrossOriginStorageManagerImpl.call_requestFileHandle(instance, hash, options);
+    pub fn call_getFileHandle(instance: *runtime.Instance, hash: CrossOriginStorageGetFileHandleHash, options: webidl.Opt(CrossOriginStorageGetFileHandleOptions)) anyerror!runtime.JSValue {
+        return try CrossOriginStorageManagerImpl.call_getFileHandle(instance, hash, options);
     }
 
     /// WebIDL: operations whose return type is a promise - an exception in
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
-        "call_requestFileHandle",
+        "call_getFileHandle",
     };
 };

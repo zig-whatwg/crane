@@ -1,4 +1,4 @@
-//! Generated from: webusb.idl
+//! Generated from: usb.idl
 //!
 //! This file is AUTO-GENERATED. Do not edit manually.
 

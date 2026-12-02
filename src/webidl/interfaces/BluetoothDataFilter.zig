@@ -1,4 +1,4 @@
-//! Generated from: web-bluetooth-scanning.idl
+//! Generated from: bluetooth-scanning.idl
 //!
 //! This file is AUTO-GENERATED. Do not edit manually.
 

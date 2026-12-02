@@ -110,12 +110,12 @@ pub const HTMLScriptElement = struct {
             .{ "referrerPolicy", "get_referrerPolicy", "set_referrerPolicy" },
             .{ "integrity", "get_integrity", "set_integrity" },
             .{ "fetchPriority", "get_fetchPriority", "set_fetchPriority" },
+            .{ "innerText", "get_innerText", "set_innerText" },
+            .{ "textContent", "get_textContent", "set_textContent" },
             .{ "text", "get_text", "set_text" },
             .{ "charset", "get_charset", "set_charset" },
             .{ "event", "get_event", "set_event" },
             .{ "htmlFor", "get_htmlFor", "set_htmlFor" },
-            .{ "innerText", "get_innerText", "set_innerText" },
-            .{ "textContent", "get_textContent", "set_textContent" },
         };
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
@@ -206,18 +206,18 @@ pub const HTMLScriptElement = struct {
             "scrollBy",
             "scrollBy",
             "requestFullscreen",
-            "appendHTML",
-            "prependHTML",
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "appendHTMLUnsafe",
-            "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "appendHTML",
+            "prependHTML",
             "setHTMLUnsafe",
+            "appendHTMLUnsafe",
+            "prependHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",
@@ -235,18 +235,18 @@ pub const HTMLScriptElement = struct {
             "moveBefore",
             "querySelector",
             "querySelectorAll",
-            "beforeHTML",
-            "afterHTML",
-            "replaceWithHTML",
             "streamBeforeHTML",
             "streamAfterHTML",
             "streamReplaceWithHTML",
-            "beforeHTMLUnsafe",
-            "afterHTMLUnsafe",
-            "replaceWithHTMLUnsafe",
             "streamBeforeHTMLUnsafe",
             "streamAfterHTMLUnsafe",
             "streamReplaceWithHTMLUnsafe",
+            "beforeHTML",
+            "afterHTML",
+            "replaceWithHTML",
+            "beforeHTMLUnsafe",
+            "afterHTMLUnsafe",
+            "replaceWithHTMLUnsafe",
             "before",
             "after",
             "replaceWith",
@@ -275,12 +275,12 @@ pub const HTMLScriptElement = struct {
             .{ "referrerPolicy", "get_referrerPolicy", "set_referrerPolicy" },
             .{ "integrity", "get_integrity", "set_integrity" },
             .{ "fetchPriority", "get_fetchPriority", "set_fetchPriority" },
+            .{ "innerText", "get_innerText", "set_innerText" },
+            .{ "textContent", "get_textContent", "set_textContent" },
             .{ "text", "get_text", "set_text" },
             .{ "charset", "get_charset", "set_charset" },
             .{ "event", "get_event", "set_event" },
             .{ "htmlFor", "get_htmlFor", "set_htmlFor" },
-            .{ "innerText", "get_innerText", "set_innerText" },
-            .{ "textContent", "get_textContent", "set_textContent" },
         };
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
@@ -612,6 +612,34 @@ pub const HTMLScriptElement = struct {
     }
 
     /// Extended attributes: [CEReactions]
+    pub fn get_innerText(instance: *runtime.Instance) anyerror!DOMString {
+        return try HTMLScriptElementImpl.get_innerText(instance);
+    }
+
+    /// Extended attributes: [CEReactions]
+    pub fn set_innerText(instance: *runtime.Instance, value: typedefs.TrustedScriptOrDOMString) anyerror!void {
+        // [CEReactions] - Trigger Custom Element lifecycle callbacks
+        const ce_scope = runtime.CEReactions.begin(instance);
+        defer runtime.CEReactions.end(ce_scope);
+
+        try HTMLScriptElementImpl.set_innerText(instance, value);
+    }
+
+    /// Extended attributes: [CEReactions]
+    pub fn get_textContent(instance: *runtime.Instance) anyerror!?DOMString {
+        return try HTMLScriptElementImpl.get_textContent(instance);
+    }
+
+    /// Extended attributes: [CEReactions]
+    pub fn set_textContent(instance: *runtime.Instance, value: ?typedefs.TrustedScriptOrDOMString) anyerror!void {
+        // [CEReactions] - Trigger Custom Element lifecycle callbacks
+        const ce_scope = runtime.CEReactions.begin(instance);
+        defer runtime.CEReactions.end(ce_scope);
+
+        try HTMLScriptElementImpl.set_textContent(instance, value);
+    }
+
+    /// Extended attributes: [CEReactions]
     pub fn get_text(instance: *runtime.Instance) anyerror!DOMString {
         return try HTMLScriptElementImpl.get_text(instance);
     }
@@ -673,34 +701,6 @@ pub const HTMLScriptElement = struct {
         try reflection.set(runtime.DOMString, instance, .{ .name = "for" }, value);
     }
 
-    /// Extended attributes: [CEReactions]
-    pub fn get_innerText(instance: *runtime.Instance) anyerror!DOMString {
-        return try HTMLScriptElementImpl.get_innerText(instance);
-    }
-
-    /// Extended attributes: [CEReactions]
-    pub fn set_innerText(instance: *runtime.Instance, value: typedefs.TrustedScriptOrDOMString) anyerror!void {
-        // [CEReactions] - Trigger Custom Element lifecycle callbacks
-        const ce_scope = runtime.CEReactions.begin(instance);
-        defer runtime.CEReactions.end(ce_scope);
-
-        try HTMLScriptElementImpl.set_innerText(instance, value);
-    }
-
-    /// Extended attributes: [CEReactions]
-    pub fn get_textContent(instance: *runtime.Instance) anyerror!?DOMString {
-        return try HTMLScriptElementImpl.get_textContent(instance);
-    }
-
-    /// Extended attributes: [CEReactions]
-    pub fn set_textContent(instance: *runtime.Instance, value: ?typedefs.TrustedScriptOrDOMString) anyerror!void {
-        // [CEReactions] - Trigger Custom Element lifecycle callbacks
-        const ce_scope = runtime.CEReactions.begin(instance);
-        defer runtime.CEReactions.end(ce_scope);
-
-        try HTMLScriptElementImpl.set_textContent(instance, value);
-    }
-
     pub fn call_static_supports(instance: *runtime.Instance, @"type": runtime.DOMString) anyerror!bool {
         return try HTMLScriptElementImpl.call_static_supports(instance, @"type");
     }
@@ -725,11 +725,11 @@ pub const HTMLScriptElement = struct {
         "set_referrerPolicy",
         "set_integrity",
         "set_fetchPriority",
+        "set_innerText",
+        "set_textContent",
         "set_text",
         "set_charset",
         "set_event",
         "set_htmlFor",
-        "set_innerText",
-        "set_textContent",
     };
 };
