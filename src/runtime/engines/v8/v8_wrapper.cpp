@@ -575,6 +575,16 @@ class FinalizerList {
 
     void push_back(const Entry& entry) { push_back(entry.data, entry.epoch); }
 
+    /// Put `entry` back in front: a record a look took off and kept.
+    void push_front(const Entry& entry) {
+        items_.push_front(entry.data);
+        if (!runs_.empty() && runs_.front().epoch == entry.epoch) {
+            runs_.front().count += 1;
+        } else {
+            runs_.push_front({entry.epoch, 1});
+        }
+    }
+
     /// The oldest record and its collection. Not empty.
     Entry front() const { return {items_.front(), runs_.front().epoch}; }
 
@@ -5066,34 +5076,38 @@ extern "C" bool v8_Isolate_RunFreshFinalizers(Isolate* isolate, uint32_t innermo
     const int64_t started = finalizerClockNs();
     const int64_t deadline = started + slicing.in_script_ns;
     const uint32_t newest = record->latest_queue_epoch;
-    // Taken whole: a finalizer may collect, and what that collection's first
-    // pass queues joins the (now empty) list behind the records kept here.
-    FinalizerList looking;
-    looking.swap(record->unjudged_finalizers);
-    // What stays unjudged, in its order: the records kept for an outer
-    // callback and those the slice had no time for.
-    FinalizerList stay;
+    // Looked at IN PLACE, oldest first: what the slice has no time for stays
+    // where it is. (Taking the list whole and putting the unlooked rest back
+    // cost each slice a pass over everything that waits: 4-5 ms a slice with
+    // 550,000 records waiting, lane finpace1's window, streams.enqueue-read.)
+    // What a finalizer's own collection queues meanwhile joins the back, and
+    // this look stops before it (`to_look`).
+    FinalizerList& unjudged = record->unjudged_finalizers;
+    size_t to_look = unjudged.size();
+    // The records kept for an outer callback, in their order; they go back
+    // in front when the look ends.
+    std::vector<FinalizerList::Entry> kept;
     uint32_t newest_kept = 0;
     uint32_t looked = 0;
     uint32_t ran = 0;
     bool out_of_time = false;
     uint32_t forced = 0;
-    while (!looking.empty()) {
-        const FinalizerList::Entry entry = looking.pop_front();
+    while (to_look != 0 && !unjudged.empty()) {
         if (!out_of_time && looked != 0) {
             if (slicing.max_records != 0 && ran >= slicing.max_records) out_of_time = true;
             else if (looked % kSliceClockEvery == 0 && finalizerClockNs() >= deadline) out_of_time = true;
         }
         // The bound (`drainFinalizers`): a record a collection before the
         // newest one queued is looked at whatever the budget - and run if it
-        // is fresh; one that is not waits for depth zero, as always.
+        // is fresh; one that is not waits for depth zero, as always. The
+        // list is in queueing order, so the first of the newest batch ends
+        // the look.
         if (out_of_time) {
-            if (entry.epoch >= newest) {
-                stay.push_back(entry);
-                continue;
-            }
+            if (unjudged.front().epoch >= newest) break;
             forced += 1;
         }
+        const FinalizerList::Entry entry = unjudged.pop_front();
+        to_look -= 1;
         looked += 1;
         WeakCallbackData* data = entry.data;
         // Cancelled while it waited: the record goes, uncalled.
@@ -5102,15 +5116,15 @@ extern "C" bool v8_Isolate_RunFreshFinalizers(Isolate* isolate, uint32_t innermo
             runFinalizerRecord(data);
             ran += 1;
         } else if (stamp != 0 && stamp >= outermost) {
-            stay.push_back(entry);
+            kept.push_back(entry);
             if (stamp > newest_kept) newest_kept = stamp;
         } else {
             record->queued_finalizers.push_back(entry);
         }
     }
-    const bool arrived = !record->unjudged_finalizers.empty();
-    record->unjudged_finalizers.forEach([&](const FinalizerList::Entry& entry) { stay.push_back(entry); });
-    record->unjudged_finalizers.swap(stay);
+    // Beyond what this look left unlooked and what it kept, records arrived.
+    const bool arrived = unjudged.size() > to_look;
+    for (auto it = kept.rbegin(); it != kept.rend(); ++it) unjudged.push_front(*it);
     record->finalizers_running = false;
     reopenSettleIfDone(record);
     if (forced != 0) noteForcedFinish(record, forced);
