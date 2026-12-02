@@ -130,38 +130,38 @@ test "CDP emulateNetworkConditionsByRule: URLPattern rules, Chrome's parse error
 
     // A relative pattern, a glob and a regexp group are no URLPattern of
     // Chrome's simple matcher.
-    try expectParseError(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"/relative/*\",\"offline\":true}]}", "Pattern \"/relative/*\" failed to parse as a URLPattern.");
-    try expectParseError(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*data.json\",\"offline\":true}]}", "Pattern \"*data.json\" failed to parse as a URLPattern.");
-    try expectParseError(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/(a|b)\",\"offline\":true}]}", "Pattern \"*://*:*/(a|b)\" failed to parse as a URLPattern.");
+    try expectParseError(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"/relative/*\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}", "Pattern \"/relative/*\" failed to parse as a URLPattern.");
+    try expectParseError(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*data.json\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}", "Pattern \"*data.json\" failed to parse as a URLPattern.");
+    try expectParseError(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/(a|b)\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}", "Pattern \"*://*:*/(a|b)\" failed to parse as a URLPattern.");
 
     // All or nothing: the valid first rule is not installed either.
-    try expectParseError(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/data.json\",\"offline\":true},{\"urlPattern\":\"(\",\"offline\":true}]}", "Pattern \"(\" failed to parse as a URLPattern.");
+    try expectParseError(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/data.json\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1},{\"urlPattern\":\"(\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}", "Pattern \"(\" failed to parse as a URLPattern.");
     try expectStatuses(&page, &.{"/data.json"}, "200");
 
     // No latency check.
-    try expectOk(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"\",\"latency\":-1}]}");
+    try expectOk(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"\",\"latency\":-1,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}");
 
     // A URLPattern rule.
-    try expectOk(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/data.json\",\"offline\":true}]}");
+    try expectOk(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/data.json\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}");
     try expectStatuses(&page, &.{ "/data.json", "/app.js" }, "ERR,200");
 
     // The top-level offline replaces each rule's flag, and only matched
     // requests are affected.
-    try expectOk(&page, "{\"offline\":true,\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/app.js\",\"offline\":false}]}");
+    try expectOk(&page, "{\"offline\":true,\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/app.js\",\"offline\":false,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}");
     try expectStatuses(&page, &.{ "/app.js", "/data.json" }, "ERR,200");
-    try expectOk(&page, "{\"offline\":false,\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/app.js\",\"offline\":true}]}");
+    try expectOk(&page, "{\"offline\":false,\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/app.js\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}");
     try expectStatuses(&page, &.{ "/app.js", "/data.json" }, "200,200");
     try expectOk(&page, "{\"offline\":true,\"matchedNetworkConditions\":[]}");
     try expectStatuses(&page, &.{"/data.json"}, "200");
 
     // A named group matches one path segment.
-    const named = try std.fmt.allocPrint(allocator, "{{\"matchedNetworkConditions\":[{{\"urlPattern\":\"{s}/:seg\",\"offline\":true}}]}}", .{origin});
+    const named = try std.fmt.allocPrint(allocator, "{{\"matchedNetworkConditions\":[{{\"urlPattern\":\"{s}/:seg\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}}]}}", .{origin});
     defer allocator.free(named);
     try expectOk(&page, named);
     try expectStatuses(&page, &.{ "/data.json", "/" }, "ERR,200");
 
     // Page.navigate to a URL an offline rule matches.
-    try expectOk(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/gone*\",\"offline\":true}]}");
+    try expectOk(&page, "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/gone*\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}");
     var nav_url_buf: [128]u8 = undefined;
     const nav_params = try std.fmt.allocPrint(allocator, "{{\"url\":\"{s}\"}}", .{try site.url(&nav_url_buf, "/gone/page")});
     defer allocator.free(nav_params);

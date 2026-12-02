@@ -7,6 +7,10 @@
 //! ignoreCase, matched with `test` only. The cases are the raw-CDP probe's
 //! (tmp/probes/mcp4-netrules, Chrome for Testing 157, 2:14 AM ET
 //! 2026-12-02) and the shapes the generated regular expressions take.
+//!
+//! In tests/v8 although no engine runs: constructing a pattern references
+//! the engine's RegExp operations (regexp.zig takes either path), which the
+//! engine-free tests/urlpattern binary does not link.
 
 const std = @import("std");
 const up = @import("urlpattern");

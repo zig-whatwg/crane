@@ -210,7 +210,7 @@ test "CDP Network.emulateNetworkConditionsByRule: per-URL offline, latency, down
     //    request in Chrome (lane mcp4 probe step B10).
     var off_all = try page.client.call(
         "Network.emulateNetworkConditionsByRule",
-        "{\"matchedNetworkConditions\":[{\"urlPattern\":\"\",\"offline\":true}]}",
+        "{\"matchedNetworkConditions\":[{\"urlPattern\":\"\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}",
         page.session,
     );
     defer off_all.deinit();
