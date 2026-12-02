@@ -405,6 +405,13 @@ fn compileComponent(
     // RegExpCreate(regular expression string, flags), a throw caught and
     // turned into a TypeError (InvalidPattern, which the binding throws as
     // one). Evaluated now, so an invalid custom regexp fails construction.
+    // With no engine (a null realm, regexp.zig), a custom regexp group
+    // cannot run: refused, as Chrome's url_pattern::SimpleUrlPatternMatcher
+    // refuses a pattern with one (simple_url_pattern_matcher.h).
+    if (realm == null and hasRegexpGroups(parse_result.parts)) {
+        gen_result.deinit();
+        return ConstructorError.NotSupported;
+    }
     const regexp = Regexp.create(realm, gen_result.regex, ignore_case) catch |err| {
         gen_result.deinit();
         return switch (err) {

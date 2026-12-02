@@ -22,10 +22,16 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const engine = @import("engine");
+const direct = @import("direct.zig");
 
 /// The realm a component is compiled and matched in: the URLPattern
-/// operation's. BORROWED for each call; never kept. Null: no engine (TODO
-/// lane mcp4 F1: the engine-free matcher, direct.zig).
+/// operation's. BORROWED for each call; never kept.
+///
+/// Null: no engine (lane mcp4 F1, [ruling mcp4-16]) - Chrome's
+/// url_pattern::SimpleUrlPatternMatcher's case: a pattern with no custom
+/// regexp group and no ignoreCase, matched with `test` only, by direct.zig.
+/// `create` accepts only the generated grammar, `matches` runs it, and
+/// `exec` (captures) is error.NotSupported.
 pub const Realm = ?engine.Context;
 
 pub const Error = error{
@@ -49,7 +55,11 @@ pub const Regexp = struct {
     /// "Compile a component" steps 3-6: RegExpCreate(`source`, "vi" when
     /// `ignore_case`, else "v"). A throw is error.InvalidPattern.
     pub fn create(realm: Realm, source: []const u8, ignore_case: bool) Error!Regexp {
-        const r = realm orelse return error.NotSupported;
+        const r = realm orelse {
+            if (ignore_case) return error.NotSupported;
+            try direct.check(source);
+            return .{ .source = source, .ignore_case = ignore_case };
+        };
         try engine.regExpCreateCheck(r, source, ignore_case);
         return .{ .source = source, .ignore_case = ignore_case };
     }
@@ -66,6 +76,7 @@ pub const Regexp = struct {
 
     /// Whether RegExpBuiltinExec(this regexp, `input`) is not null.
     pub fn matches(self: Regexp, realm: Realm, input: []const u8, allocator: Allocator) Error!bool {
+        if (realm == null) return direct.matches(allocator, self.source, input);
         var captures = try self.exec(realm, input, allocator) orelse return false;
         captures.deinit();
         return true;
