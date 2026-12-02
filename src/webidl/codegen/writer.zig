@@ -10,6 +10,7 @@ const property_classifier = @import("property_classifier.zig");
 const ir = @import("ir.zig");
 const argument_unions = @import("argument_unions.zig");
 const special_operations = @import("special_operations.zig");
+const fresh_results = @import("fresh_results.zig");
 
 /// Whether `union_types` is a (TrustedType or DOMString/USVString) pattern -
 /// a Trusted Types sink's type. Its arguments and attribute setters take a
@@ -676,6 +677,9 @@ pub fn writeMetadata(
     if (!is_mixin) try writeSameObjectAttributes(writer, own_attributes, type_registry);
     // FrozenArray<T>: the binding knows the getter's array as one.
     if (!is_mixin) try writeFrozenArrayAttributes(writer, own_attributes, type_registry);
+    // Fresh results: the binding frees what such a getter made when it
+    // cannot wrap it.
+    if (!is_mixin) try writeFreshResultAttributes(writer, interface_name, own_attributes, type_registry, &fresh_results.entries);
 
     // Generate [PutForwards] metadata for attributes with setter forwarding
     // Per WebIDL spec §4.3.10: [PutForwards=X] means setting the attribute
@@ -5313,6 +5317,87 @@ pub fn writeFrozenArrayAttributes(writer: anytype, own_attributes: []const types
     try writer.writeAll("        };\n");
 }
 
+/// `Meta.fresh_result_attributes`: this interface's attributes in codegen's
+/// fresh-results list (fresh_results.zig) - each getter makes a new platform
+/// object per read, which the binding frees itself when it cannot wrap it
+/// (engines/v8 interface.zig `freshResultAttribute`,
+/// binding_plumbing.releaseFailedFreshResult; lane leak2). IDL cannot mark
+/// an attribute [NewObject], so the list is the declaration, and its
+/// default is "not fresh": a child its owner keeps is as unwrapped on its
+/// first read. An entry that is not one of `own_attributes`, or one
+/// fresh_results.refusal refuses, fails the generation.
+pub fn writeFreshResultAttributes(
+    writer: anytype,
+    interface_name: []const u8,
+    own_attributes: []const types.Attribute,
+    type_registry: ?*const @import("ir.zig").TypeRegistry,
+    list: []const fresh_results.Entry,
+) !void {
+    const ReturnTypes = struct {
+        registry: ?*const @import("ir.zig").TypeRegistry,
+
+        pub fn returnType(self: @This(), attr: types.Attribute) []const u8 {
+            return getterReturnType(attr, self.registry);
+        }
+    };
+    try fresh_results.check(interface_name, own_attributes, list, ReturnTypes{ .registry = type_registry });
+    var any = false;
+    for (list) |entry| {
+        if (std.mem.eql(u8, entry.interface, interface_name)) any = true;
+    }
+    if (!any) return;
+    try writer.writeAll("        \n");
+    try writer.writeAll("        /// Attributes whose getter makes a new platform object per read\n");
+    try writer.writeAll("        /// (codegen fresh_results.zig): one the binding cannot wrap is freed.\n");
+    try writer.writeAll("        pub const fresh_result_attributes = .{\n");
+    for (list) |entry| {
+        if (!std.mem.eql(u8, entry.interface, interface_name)) continue;
+        try writer.writeAll("            \"");
+        try writeSanitizedName(writer, entry.attribute);
+        try writer.writeAll("\",\n");
+    }
+    try writer.writeAll("        };\n");
+}
+
+/// WebIDL 3.3.13 [NewObject]: "a reference to a newly created object must
+/// always be returned" by the operation. The binding learns which
+/// operations from this table, keyed like `promise_returning` by the Zig
+/// function it installs:
+///
+///     pub const new_object_operations = .{ "call_multiply", "call_static_fromMatrix" };
+///
+/// A platform object such an operation returns whose wrap fails is the
+/// binding's to free (engines/v8 interface.zig `returnsNewObject`,
+/// binding_plumbing.releaseFailedFreshResult; lane leak2). A promise-typed
+/// [NewObject] operation returns a promise, not a platform object: not
+/// listed.
+pub fn writeNewObjectOperations(writer: anytype, overload_ops: []const types.Operation) !void {
+    const allocator = std.heap.page_allocator;
+    var any = false;
+    for (overload_ops) |op| {
+        if (hasExtendedAttribute(op.extAttrs, "NewObject") and !isPromiseType(op.idlType) and op.name != null) any = true;
+    }
+    if (!any) return;
+    try writer.writeAll("    /// WebIDL [NewObject] operations: a new platform object per call, which\n");
+    try writer.writeAll("    /// the binding frees itself when it cannot wrap it.\n");
+    try writer.writeAll("    pub const new_object_operations = .{\n");
+    const overload_sets = try overload.groupOperationsByName(allocator, overload_ops);
+    defer overload.freeOverloadSets(allocator, overload_sets);
+    for (overload_sets) |set| {
+        for (set.operations, 0..) |op, k| {
+            if (!hasExtendedAttribute(op.extAttrs, "NewObject") or isPromiseType(op.idlType)) continue;
+            const name = op.name orelse continue;
+            const prefix = if (op.static) "call_static_" else "call_";
+            if (k == 0) {
+                try writer.print("        \"{s}{s}\",\n", .{ prefix, name });
+            } else {
+                try writer.print("        \"{s}{s}__{d}\",\n", .{ prefix, name, k });
+            }
+        }
+    }
+    try writer.writeAll("    };\n\n");
+}
+
 /// How `writeDelegateFunctions` writes one file's delegates.
 pub const DelegateOptions = struct {
     /// Cache a [SameObject] attribute's value in the file's own `State`. False
@@ -5728,6 +5813,9 @@ pub fn writeDelegateFunctions(
     // [Clamp]'s conversion.
     try writeIntegerConversions(writer, own_attributes, overload_ops);
     try writePromiseReturning(writer, own_attributes, overload_ops);
+    // Which operations are [NewObject]: the binding frees a result it
+    // cannot wrap.
+    try writeNewObjectOperations(writer, overload_ops);
     // Which functions run a [CEReactions] bracket: the binding dispatches
     // them in a catch scope.
     try writeCEReactionsTable(writer, &ce_functions);
@@ -6318,6 +6406,78 @@ test "writeFrozenArrayAttributes resolves typedefs: an alias of a FrozenArray<T>
     defer unresolved.deinit();
     try writeFrozenArrayAttributes(&unresolved.writer, &attributes, null);
     try testing.expectEqualStrings("", unresolved.written());
+}
+
+test {
+    _ = fresh_results;
+}
+
+test "writeNewObjectOperations lists the [NewObject] operations that return no promise, static and overloaded ones by their delegate's name" {
+    var new_object = [_]types.ExtendedAttribute{.{ .name = "NewObject" }};
+    const ops = [_]types.Operation{
+        .{ .name = "multiply", .idlType = .{ .type = "DOMMatrix" }, .extAttrs = &new_object },
+        .{ .name = "fromMatrix", .idlType = .{ .type = "DOMMatrix" }, .static = true, .extAttrs = &new_object },
+        .{ .name = "fetchLike", .idlType = .{ .type = "Promise", .generic = "Response" }, .extAttrs = &new_object },
+        .{ .name = "kept", .idlType = .{ .type = "DOMMatrix" } },
+        .{ .name = "make", .idlType = .{ .type = "DOMPoint" } },
+        .{ .name = "make", .idlType = .{ .type = "DOMPoint" }, .extAttrs = &new_object },
+    };
+    var buffer: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer buffer.deinit();
+    try writeNewObjectOperations(&buffer.writer, &ops);
+    const output = buffer.written();
+    try testing.expect(std.mem.indexOf(u8, output, "pub const new_object_operations = .{") != null);
+    try testing.expect(std.mem.indexOf(u8, output, "\"call_multiply\",") != null);
+    try testing.expect(std.mem.indexOf(u8, output, "\"call_static_fromMatrix\",") != null);
+    // A promise is no platform object; an operation without [NewObject] may
+    // return what its owner keeps.
+    try testing.expect(std.mem.indexOf(u8, output, "fetchLike") == null);
+    try testing.expect(std.mem.indexOf(u8, output, "\"call_kept\"") == null);
+    // Only the overload that is [NewObject], by its delegate's name.
+    try testing.expect(std.mem.indexOf(u8, output, "\"call_make\",") == null);
+    try testing.expect(std.mem.indexOf(u8, output, "\"call_make__1\",") != null);
+
+    // An interface with none writes nothing.
+    var none: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer none.deinit();
+    try writeNewObjectOperations(&none.writer, ops[3..4]);
+    try testing.expectEqualStrings("", none.written());
+}
+
+test "writeFreshResultAttributes writes the interface's entries and refuses one that is not a fresh platform object of its own" {
+    var reg = ir.TypeRegistry.init(testing.allocator);
+    defer reg.deinit();
+    try reg.registerInterface("DOMRect", "geometry.idl", null);
+    var same_object = [_]types.ExtendedAttribute{.{ .name = "SameObject" }};
+    const attributes = [_]types.Attribute{
+        .{ .name = "bounds", .idlType = .{ .type = "DOMRect" }, .readonly = true },
+        .{ .name = "frame", .idlType = .{ .type = "DOMRect" }, .readonly = true, .extAttrs = &same_object },
+        .{ .name = "label", .idlType = .{ .type = "DOMString" }, .readonly = true },
+    };
+    const list = [_]fresh_results.Entry{
+        .{ .interface = "Box", .attribute = "bounds", .spec = "returns a new DOMRect on every read" },
+        .{ .interface = "Other", .attribute = "bounds", .spec = "another interface's" },
+    };
+    var buffer: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer buffer.deinit();
+    try writeFreshResultAttributes(&buffer.writer, "Box", &attributes, &reg, &list);
+    const output = buffer.written();
+    try testing.expect(std.mem.indexOf(u8, output, "pub const fresh_result_attributes = .{") != null);
+    try testing.expect(std.mem.indexOf(u8, output, "\"bounds\",") != null);
+
+    // Not listed for it: nothing written.
+    var none: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer none.deinit();
+    try writeFreshResultAttributes(&none.writer, "Unlisted", &attributes, &reg, &list);
+    try testing.expectEqualStrings("", none.written());
+
+    // A [SameObject] child, a string, a name the interface lacks: refused.
+    var refused: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer refused.deinit();
+    for ([_][]const u8{ "frame", "label", "missing" }) |name| {
+        const bad = [_]fresh_results.Entry{.{ .interface = "Box", .attribute = name, .spec = "x" }};
+        try testing.expectError(error.FreshResultAttribute, writeFreshResultAttributes(&refused.writer, "Box", &attributes, &reg, &bad));
+    }
 }
 
 test "writeHeader writes basic header" {

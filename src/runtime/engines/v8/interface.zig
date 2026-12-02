@@ -43,6 +43,9 @@ const template_registry = @import("template_registry.zig");
 const window_properties = @import("window_properties.zig");
 const value_operations = @import("value_operations.zig");
 const binding_plumbing = @import("binding_plumbing.zig");
+/// What the binding does with a fresh result whose wrap failed - for
+/// tests/v8/leak2_fresh_result_wrap_failure_test.zig to pin its guards.
+pub const releaseFailedFreshResult = binding_plumbing.releaseFailedFreshResult;
 const platform_anchor = @import("platform_anchor.zig");
 const CallFrame = @import("call_frame.zig").CallFrame;
 const ArgumentRead = @import("call_frame.zig").ArgumentRead;
@@ -2111,6 +2114,19 @@ pub fn realmIsSecureContext(context: *v8.Context) bool {
 
 /// Only codegen's scalar ByteString results use byte-to-code-unit
 /// conversion. With no table (or no entry), the existing conversion stays.
+/// Whether operation `fn_name` of `Interface` is [NewObject] (WebIDL 3.3.13:
+/// "a reference to a newly created object must always be returned"):
+/// codegen lists it in `new_object_operations`. A platform object it returns
+/// whose wrap fails is the binding's to free
+/// (binding_plumbing.releaseFailedFreshResult; lane leak2).
+pub fn returnsNewObject(comptime Interface: type, comptime fn_name: []const u8) bool {
+    if (!@hasDecl(Interface, "new_object_operations")) return false;
+    inline for (Interface.new_object_operations) |member| {
+        if (comptime std.mem.eql(u8, member, fn_name)) return true;
+    }
+    return false;
+}
+
 pub fn returnsByteString(comptime Interface: type, comptime name: []const u8) bool {
     if (!@hasDecl(Interface, "byte_string_returns")) return false;
     inline for (Interface.byte_string_returns) |member| {
@@ -4219,6 +4235,7 @@ pub fn V8Interface(comptime Interface: type) type {
                         if (comptime same_object) .{ .owner = this_handle.?, .prop_name = prop_name } else null,
                         instance.ctx,
                         comptime frozenArrayAttribute(getter_name["get_".len..]),
+                        comptime freshResultAttribute(getter_name["get_".len..]),
                     );
                 }
             };
@@ -4241,6 +4258,20 @@ pub fn V8Interface(comptime Interface: type) type {
         fn frozenArrayAttribute(comptime attribute_name: []const u8) bool {
             if (!@hasDecl(Interface, "Meta") or !@hasDecl(Interface.Meta, "frozen_array_attributes")) return false;
             inline for (Interface.Meta.frozen_array_attributes) |attribute| {
+                if (comptime std.mem.eql(u8, attribute, attribute_name)) return true;
+            }
+            return false;
+        }
+
+        /// Whether attribute `attribute_name` (its getter's name less `get_`)
+        /// makes a new object per read: codegen's fresh-results list
+        /// (`Meta.fresh_result_attributes`, src/webidl/codegen/
+        /// fresh_results.zig), whose default is no. A platform object such a
+        /// getter returns whose wrap fails is the binding's to free
+        /// (binding_plumbing.releaseFailedFreshResult; lane leak2).
+        fn freshResultAttribute(comptime attribute_name: []const u8) bool {
+            if (!@hasDecl(Interface, "Meta") or !@hasDecl(Interface.Meta, "fresh_result_attributes")) return false;
+            inline for (Interface.Meta.fresh_result_attributes) |attribute| {
                 if (comptime std.mem.eql(u8, attribute, attribute_name)) return true;
             }
             return false;
@@ -4647,6 +4678,7 @@ pub fn V8Interface(comptime Interface: type) type {
                 value,
                 instance.ctx,
                 comptime OwnerBinding.frozenArrayAttribute(attribute),
+                comptime OwnerBinding.freshResultAttribute(attribute),
             ) orelse return conv.ConversionError.ExceptionPending;
             if (comptime OwnerBinding.stateCachesSameObject("cached_" ++ attribute)) {
                 binding_plumbing.recordSameObjectEdge(isolate, this_handle.?, attribute, v8_value);
@@ -5000,7 +5032,7 @@ pub fn V8Interface(comptime Interface: type) type {
             // The result's cleanup and conversion depend on its type alone:
             // binding_plumbing.finishOperation, shared by every operation
             // that returns a `ReturnType`.
-            return binding_plumbing.finishOperation(ReturnType, comptime returnsByteString(Interface, modes.fn_name), raw_info, instance, zig_result, allocator, isolate, frame, result_owned);
+            return binding_plumbing.finishOperation(ReturnType, comptime returnsByteString(Interface, modes.fn_name), raw_info, instance, zig_result, allocator, isolate, frame, result_owned, comptime returnsNewObject(Interface, modes.fn_name));
         }
 
         /// Register a method on the prototype template using generated callback
@@ -8782,7 +8814,7 @@ pub fn V8Interface(comptime Interface: type) type {
                 binding_plumbing.getterFailed(info, err, error_realm);
                 return;
             };
-            binding_plumbing.finishGetter(runtime.DOMString, false, info, result, cleanup_allocator, null, instance.ctx, false);
+            binding_plumbing.finishGetter(runtime.DOMString, false, info, result, cleanup_allocator, null, instance.ctx, false, false);
         }
 
         /// The attribute setter: the value converted to a

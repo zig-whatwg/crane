@@ -303,4 +303,17 @@ pub const IDBIndex = struct {
         .{ "call_getAllKeys", 0b10 },
         .{ "call_getAll", 0b10 },
     };
+
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_openKeyCursor",
+        "call_get",
+        "call_getAllKeys",
+        "call_count",
+        "call_getAll",
+        "call_getAllRecords",
+        "call_openCursor",
+        "call_getKey",
+    };
 };
