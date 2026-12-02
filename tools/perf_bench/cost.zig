@@ -2191,3 +2191,118 @@ test "rule (b) reads the pressure pass's collected figure; where its two sides w
         try testing.expect(std.mem.indexOf(u8, text, "the pressure pass read the two sides differently (tip: after the notice in 9 of 9 launches; base: in 0 of 9): the memory pass's own collected figure") != null);
     }
 }
+
+/// A default pass of one row, `workload`, from each side's instruction
+/// counts (millions) and sample times (ms), one launch per value.
+fn levelPass(a: Allocator, workload: []const u8, tip_instr_m: []const f64, base_instr_m: []const f64, tip_ms: []const f64, base_ms: []const f64) !Pass {
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (tip_instr_m, tip_ms, 0..) |m, t, i| try records.append(a, try testRecord(a, .crane, "tip1", workload, @intCast(i), t, @intFromFloat(m * 1e6), 100 * mib, 110 * mib, null));
+    for (base_instr_m, base_ms, 0..) |m, t, i| try records.append(a, try testRecord(a, .crane_base, "base1", workload, @intCast(i), t, @intFromFloat(m * 1e6), 100 * mib, 110 * mib, null));
+    return passOf(a, records.items);
+}
+
+fn tableLine(text: []const u8, workload: []const u8) []const u8 {
+    const table = text[std.mem.indexOf(u8, text, "ALL ROWS").?..];
+    const at = std.mem.indexOf(u8, table, workload).?;
+    return table[at .. at + std.mem.indexOfScalar(u8, table[at..], '\n').?];
+}
+
+test "time and instructions level against level ([ruling tools2-6]): chat3's smalls3 pair, blob.slice high in 4 tip launches of 7 and no base launch - the level both sides reached reads within the bar, so the row is cleared, not '!'" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    // wpt-results/lanes/chat3cal1/evidence/pair-smalls3-dac9d6f90: smalls3
+    // dac9d6f90 against main d186db350, chat3, blob.slice instructions (M).
+    const tip = [_]f64{ 2751.8, 2981.4, 2980.7, 2758.1, 2750.9, 2979.6, 2981.4 };
+    const base = [_]f64{ 2753.3, 2751.4, 2752.3, 2753.0, 2752.2, 2753.4, 2753.2 };
+    const ms: [7]f64 = @splat(10);
+    const pass = try levelPass(a, "blob.slice", &tip, &base, &ms, &ms);
+    var out: Io.Writer.Allocating = .init(a);
+    const summary = try write(&out.writer, a, &pass, null, .{});
+    const text = out.written();
+    // The medians read 1.082; the launches overlap, so the plain rule never
+    // put it over - but the table marked it '!' by chance.
+    try testing.expect(std.mem.indexOf(u8, tableLine(text, "blob.slice"), " 1.082c ") != null);
+    try testing.expect(std.mem.endsWith(u8, tableLine(text, "blob.slice"), " L"));
+    try testing.expect(std.mem.indexOf(u8, text, "TIME AND INSTRUCTIONS ABOVE THE BAR, CLEARED BY (a) LEVEL AGAINST LEVEL") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "  blob.slice  instructions: 1.082 (tip 2979.6 M | base 2753.0 M)") != null);
+    try testing.expect(std.mem.indexOf(u8, text, " M; tip 3 low / 4 high, base 7 low / 0 high; level against level: low 1.000;") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "VERDICT: CLEARED (a) - both sides reached a common level, and each level they share reads within the bar") != null);
+    try testing.expect(!summary.failed());
+}
+
+test "time and instructions level against level: the tip's low launches a hair above every base launch - over by the plain rule (the sides apart), cleared level against level" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const tip = [_]f64{ 2760, 2761, 2762, 3120, 3121, 3122, 3123 };
+    const base = [_]f64{ 2750, 2751, 2752, 2753, 2754, 2755, 2756 };
+    const ms: [7]f64 = @splat(10);
+    const pass = try levelPass(a, "blob.slice", &tip, &base, &ms, &ms);
+    var out: Io.Writer.Allocating = .init(a);
+    const summary = try write(&out.writer, a, &pass, null, .{});
+    const text = out.written();
+    try testing.expectEqual(@as(usize, 0), summary.instructions_over);
+    try testing.expect(std.mem.indexOf(u8, tableLine(text, "blob.slice"), " 1.133c*") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "TIME AND INSTRUCTIONS OVER THE BAR (default pass; over = above the bar with the two sides' launches apart") != null);
+    try testing.expect(std.mem.endsWith(u8, text, "VERDICT: within the bar on time and instructions; MEMORY NOT JUDGED (no memory pass)\n"));
+}
+
+test "time and instructions level against level: a real 5% regression on both levels is over, never cleared - and where it widens the groups past the levels' test, the plain rule reads it as before" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const ms: [7]f64 = @splat(10);
+    // Two levels far apart (2750 and 4000 M): every launch of the tip 5%
+    // above the base's on the same level, both sides on both levels. The
+    // medians read 1.050 with the sides' launches overlapping, so the plain
+    // rule alone let this through; level against level, both shared levels
+    // read 1.050 with that level's launches apart: OVER.
+    const base = [_]f64{ 2750, 2751, 2752, 2753, 4000, 4001, 4002 };
+    var tip: [7]f64 = undefined;
+    for (base, &tip) |b, *t| t.* = b * 1.05;
+    const pass = try levelPass(a, "blob.slice", &tip, &base, &ms, &ms);
+    var out: Io.Writer.Allocating = .init(a);
+    const summary = try write(&out.writer, a, &pass, null, .{});
+    const text = out.written();
+    try testing.expectEqual(@as(usize, 1), summary.instructions_over);
+    try testing.expect(summary.failed());
+    try testing.expect(std.mem.indexOf(u8, text, "  blob.slice  instructions: 1.050") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "level against level: low 1.050 high 1.050") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "CLEARED BY (a) LEVEL AGAINST LEVEL\n  none\n") != null);
+    try testing.expect(std.mem.indexOf(u8, tableLine(text, "blob.slice"), " 1.050! ") != null);
+
+    // blob.slice's own levels (2763 and 3120 M, 13% apart) moved 5%: the
+    // tip's and the base's groups no longer sit within half the gap, so
+    // both sides together form no two levels, nothing is cleared, and the
+    // plain rule decides as it always did (the launches overlap: within).
+    const base2 = [_]f64{ 2763, 2771, 2773, 2777, 3119, 3121, 3124 };
+    var tip2: [7]f64 = undefined;
+    for (base2, &tip2) |b, *t| t.* = b * 1.05;
+    const pass2 = try levelPass(a, "blob.slice", &tip2, &base2, &ms, &ms);
+    var out2: Io.Writer.Allocating = .init(a);
+    _ = try write(&out2.writer, a, &pass2, null, .{});
+    const text2 = out2.written();
+    try testing.expect(std.mem.indexOf(u8, text2, "CLEARED BY (a) LEVEL AGAINST LEVEL\n  none\n") != null);
+    try testing.expect(std.mem.indexOf(u8, tableLine(text2, "blob.slice"), " 1.050! ") != null);
+}
+
+test "time level against level: this lane's A/A of one console, blob.slice's sample medians on two levels, read the other way round" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    // wpt-results/lanes/tools2/item2/aa-3047b4ab2 (chat.local, 2026-12-02):
+    // each launch's median sample, ms - the base side as the tip here, so the
+    // medians read 1.195 above the bar.
+    const tip_ms = [_]f64{ 11.875, 11.625, 11.5, 9.125, 9.75, 11.5, 11.25, 11.5, 9.25 };
+    const base_ms = [_]f64{ 11.375, 9.625, 9.5, 11.375, 9.125, 9.25, 11.375, 11.5, 9.5 };
+    const instr: [9]f64 = @splat(2770);
+    const pass = try levelPass(a, "blob.slice", &instr, &instr, &tip_ms, &base_ms);
+    var out: Io.Writer.Allocating = .init(a);
+    const summary = try write(&out.writer, a, &pass, null, .{});
+    const text = out.written();
+    try testing.expect(!summary.failed());
+    try testing.expect(std.mem.indexOf(u8, tableLine(text, "blob.slice"), " 1.195c ") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "  blob.slice  time: 1.195 (tip 11.500 ms | base 9.625 ms)") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "levels of both sides together: 9.375 and 11.500 ms; tip 3 low / 6 high, base 5 low / 4 high; level against level: low 0.974 high 1.011;") != null);
+}
