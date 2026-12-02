@@ -4,7 +4,7 @@
 //!   perf_bench run --suite=<suite.json> --root=<tests/perf> --out=<dir>
 //!                  --round=<n> --runs=<n> --pin=<file> [--pin=<file> ...]
 //!                  [--profiles=<dir>] [--stop-file=<f>] [--only=<text>]
-//!                  [--iterations=<n>] [--warmup=<n>] [--settle-ms=<n>] [--port=<n>]
+//!                  [--iterations=<n>] [--warmup=<n>] [--warmup-ms=<n>] [--settle-ms=<n>] [--port=<n>]
 //!                  [--collected | --pressure] [--max-timeouts=<n>] [--same-commit]
 //!                  [--shared] [--order=rotate|balanced] [--sample-ms=50]
 //!       every engine pinned on every page of the suite, <runs> times, in
@@ -195,6 +195,9 @@ pub fn main(init: std.process.Init) !void {
             .only = args.get("only"),
             .iterations = args.int(u32, "iterations", 10),
             .warmup = args.int(u32, "warmup", 3),
+            // A timed workload warms up for at least this long as well
+            // (GitHub #76: runner.Config.warmup_ms).
+            .warmup_ms = args.int(u32, "warmup-ms", 200),
             .settle_ms = args.int(u32, "settle-ms", 500),
             .port = args.int(u16, "port", 0),
             .collected = args.get("collected") != null or args.get("pressure") != null,
@@ -374,6 +377,7 @@ fn checkLaunches(gpa: Allocator, arena: Allocator, io: Io, args: *const Args, in
         .stop_files = try args.all(arena, "stop-file"),
         .iterations = 1,
         .warmup = 0,
+        .warmup_ms = 0,
         .settle_ms = 100,
         .max_failed_in_a_row = 0,
     });
