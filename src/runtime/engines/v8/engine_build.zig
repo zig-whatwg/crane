@@ -44,6 +44,7 @@ const engine_build = @import("../../engine_build_protocol.zig");
 const archives = @import("build/archives.zig");
 /// The snapshot generator's fixed mode (`addStartupData`).
 const snapshot_generator_mode = @import("build/snapshot_generator_mode.zig");
+const configure_absence = @import("../../../../tools/configure_absence.zig");
 
 /// What the command line gave the adapter's options.
 pub const Options = struct {
@@ -382,18 +383,26 @@ fn readTracked(b: *std.Build, path: []const u8, cwd_relative: bool) ![]u8 {
     return text;
 }
 
-/// The configure found nothing at `path`: the listing of its nearest
-/// existing directory - names and kinds, `dependOnDirectoryContents` - is
-/// what the path's arrival changes, so it is the configuration's input.
+/// The configure found nothing at `path`: what the path's arrival changes
+/// is the configuration's input (tools/configure_absence.zig `watches`) -
+/// the listing of its nearest existing directory, names and kinds
+/// (`dependOnDirectoryContents`); and where the way to it passes a symbolic
+/// link whose target is missing, the link's directory by its metadata and
+/// the directory on the target's way. A pool mirror's jsengines/v8 is such a
+/// link, to the host's own jsengines/v8: on a host that had no archive yet
+/// the listing of jsengines/ - the link, unchanged - was the only input, and
+/// the archive's arrival left the configuration cached (GitHub #79).
 fn dependOnAbsence(b: *std.Build, path: []const u8, cwd_relative: bool) void {
     const dir_handle = if (cwd_relative) std.Io.Dir.cwd() else b.root.root_dir.handle;
-    var dir = path;
-    while (std.fs.path.dirnamePosix(dir)) |parent| {
-        dir = parent;
-        const stat = dir_handle.statFile(b.graph.io, dir, .{}) catch continue;
-        if (stat.kind == .directory) return b.dependOnDirectoryContents(archiveLazyPath(b, dir, cwd_relative));
+    var watches: std.ArrayList(configure_absence.Watch) = .empty;
+    configure_absence.watches(b.allocator, b.graph.io, dir_handle, path, &watches) catch @panic("OOM");
+    for (watches.items) |w| {
+        const lazy: std.Build.LazyPath = if (std.fs.path.isAbsolute(w.dir)) .{ .cwd_relative = w.dir } else archiveLazyPath(b, w.dir, cwd_relative);
+        switch (w.kind) {
+            .contents => b.dependOnDirectoryContents(lazy),
+            .metadata => b.dependOnDirectoryMetadata(lazy),
+        }
     }
-    b.dependOnDirectoryContents(archiveLazyPath(b, ".", cwd_relative));
 }
 
 /// Why a host that lacks `path`, a file the archive keeps beside itself, can

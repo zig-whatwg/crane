@@ -21,6 +21,7 @@ const kit_build = platform_build.kit;
 
 /// The Zig that builds Crane, std-only and pinned by `zig build test`.
 const zig_toolchain = @import("tools/zig_toolchain.zig");
+const configure_absence = @import("tools/configure_absence.zig");
 const thread_local_size_scope = @import("tools/thread_local_size_scope.zig");
 
 // Crane builds with a Zig from the 0.17.x branch pinned at 77c319a0f00a
@@ -163,15 +164,21 @@ const ConfigureInputs = struct {
         if (inputs.isNew(b, path)) b.dependOnFileContents(b.path(path));
     }
 
-    /// The configure found nothing at `path`.
+    /// The configure found nothing at `path`: what its arrival changes
+    /// (tools/configure_absence.zig) - the nearest existing directory's
+    /// entries, and where the way passes a symbolic link whose target is
+    /// missing, the link's directory by its metadata and the directory on
+    /// the target's way (GitHub #79).
     fn absent(inputs: *ConfigureInputs, b: *std.Build, path: []const u8) void {
-        var dir = path;
-        while (std.fs.path.dirnamePosix(dir)) |parent| {
-            dir = parent;
-            const stat = b.root.root_dir.handle.statFile(b.graph.io, dir, .{}) catch continue;
-            if (stat.kind == .directory) return inputs.directory(b, dir);
+        var watches: std.ArrayList(configure_absence.Watch) = .empty;
+        configure_absence.watches(b.allocator, b.graph.io, b.root.root_dir.handle, path, &watches) catch @panic("OOM");
+        for (watches.items) |w| {
+            const lazy: std.Build.LazyPath = if (std.fs.path.isAbsolute(w.dir)) .{ .cwd_relative = w.dir } else b.path(w.dir);
+            switch (w.kind) {
+                .contents => if (inputs.isNew(b, w.dir)) b.dependOnDirectoryContents(lazy),
+                .metadata => if (inputs.isNew(b, b.fmt("{s} (metadata)", .{w.dir}))) b.dependOnDirectoryMetadata(lazy),
+            }
         }
-        inputs.directory(b, ".");
     }
 
     fn isNew(inputs: *ConfigureInputs, b: *std.Build, path: []const u8) bool {
@@ -6168,6 +6175,13 @@ pub fn build(b: *std.Build) void {
         configure_cache_step.dependOn(&absence.step);
     }
     test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = configure_absence_check_module }), "tools-configure_absence_check", null).step);
+    // What a configure-time read that found nothing declares (ConfigureInputs.absent,
+    // the engine adapters' build files): its own tests.
+    test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/configure_absence.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) }), "tools-configure_absence", null).step);
     // Part of the whole test run.
     if ((spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) and test_selection.file == null) {
         test_step.dependOn(configure_cache_step);

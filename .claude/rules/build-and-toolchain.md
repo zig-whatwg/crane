@@ -72,7 +72,13 @@ Switch to 0.17.1 when it ships.
     names and kinds, NOT recursive: a walk declares every directory it lists;
     build.zig's `ConfigureInputs`). A missing path cannot be one (Zig fails
     the build on it): declare the listing of its nearest existing directory,
-    which the path's arrival changes;
+    which the path's arrival changes - and where the way to it passes a
+    symbolic link whose target is missing, the link's directory by its
+    metadata and the directory on
+    the TARGET's way, since the link's own directory does not change when
+    the target appears (tools/configure_absence.zig `watches`, which
+    build.zig's `ConfigureInputs.absent` and the V8 adapter's
+    `dependOnAbsence` call; GitHub #79);
   - **a program's answer** (`xcrun`, `curl-config`, `git`) **is asked at make
     time** by a Run step of tools/build_probe.zig, and handed on as a path or
     a sub-build's command line - never asked by the configure;
@@ -86,7 +92,11 @@ Switch to 0.17.1 when it ships.
     read (the V8 adapter's `readTracked`). `zig build check-configure-cache`
     (part of `zig build test`) configures every gate's flag set with
     `--cache-poison=disallowed` and fails on a poisoning call or an
-    environment copy.
+    environment copy; and it configures with the engine's configure-time
+    files missing (a missing directory, a link whose target is missing),
+    then there, and fails unless the configuration is made again with the
+    engine ready, then comes from the cache
+    (tools/configure_absence_check.zig).
 - **The macOS SDK is the default one.** Zig 0.17's libc++ builds against the
   macOS 27 SDK, so the 0.16 workaround that built against a 26.x SDK through a
   libc file (`useBuildableMacosSdk`, the `INFINITY` break) is gone. Do not put
