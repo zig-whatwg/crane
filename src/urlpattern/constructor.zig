@@ -348,7 +348,14 @@ fn portEncoding(allocator: Allocator, value: []const u8) canonicalize.Canonicali
 }
 
 fn hostnameIsIPv6(value: []const u8) bool {
-    // Hostname pattern is an IPv6 address, steps 1-4.
+    // Hostname pattern is an IPv6 address.
+    // 1. If input's code point length is less than 2, return false. Each
+    //    prefix below is ASCII, so a byte length under 2 is the same test
+    //    for them: a lone "[" is a hostname, which the URL parser refuses
+    //    ("http://[": TypeError in Chrome 157 and in Node's URLPattern,
+    //    lane mcp4 probe tmp/probes/mcp4-netrules/ctor.mjs).
+    if (value.len < 2) return false;
+    // 2-5. "[", "{[" or "\\[" at its start.
     return std.mem.startsWith(u8, value, "[") or std.mem.startsWith(u8, value, "{[") or std.mem.startsWith(u8, value, "\\[");
 }
 

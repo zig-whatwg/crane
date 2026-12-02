@@ -51,6 +51,11 @@ test "with no engine, a pattern Chrome's simple matcher refuses is refused" {
     try expectRejected("/relative/*");
     try expectRejected("http://127.0.0.1:8080/(a|b)");
     try expectRejected("http://[");
+    // As Chrome's URLPattern constructor refuses them (lane mcp4 probe
+    // ctor.mjs): a host with a lone "[", an unescaped ":" read as a group
+    // with no name.
+    try expectRejected("http://a[b/");
+    try expectRejected("http://[::1]/x");
     try expectRejected("(");
     try expectRejected("*example*");
     try expectRejected("http://a.test/:id(\\d+)");
