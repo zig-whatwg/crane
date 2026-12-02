@@ -1007,26 +1007,15 @@ pub const LabelsCache = struct {
         return list;
     }
 
-    /// Keep `list` as WebKit keeps a collection (dom.same_object_cache
-    /// `keepCollection`; lane keptchild1, GitHub #83, [ruling keptchild1-2]):
-    /// an element script has keeps it by an edge from its wrapper; for one
-    /// no script wrapped - a native read, dom/accessibility.zig naming a
-    /// control - the list's own wrapper, weak, owns it, and the next full
-    /// collection frees it (this cache's generation check then reads it as
-    /// gone). An edge from an unwrapped element waited in the wrapper cache
-    /// holding the list STRONGLY until the element's teardown, which the
-    /// list's hold on the element kept from ever coming: the element's whole
-    /// document stayed until its realm ended. On failure nothing changed.
+    /// Keep `list` as WebKit keeps a collection
+    /// (dom.same_object_cache.keepCollection; lane keptchild1, GitHub #83,
+    /// [ruling keptchild1-2]): an element script has keeps it by an edge from
+    /// its wrapper; for one no script wrapped - a native read - the list's own
+    /// wrapper, weak, owns it, and the next full collection frees it (this
+    /// cache's generation check then reads it as gone). On failure nothing
+    /// changed.
     fn keep(self: *LabelsCache, element: *Instance, list: *Instance) !void {
-        if (!element.ctx.hasEngine()) return;
-        if (engine.hasWrapper(element)) {
-            try engine.traceChildChecked(element, list, slot);
-            self.traced = true;
-            return;
-        }
-        if (engine.hasWrapper(list)) return;
-        const wrapper = try engine.retainValue(list.ctx, .{ .instance = list });
-        wrapper.release();
+        self.traced = try @import("dom").same_object_cache.keepCollection(element, list, slot);
     }
 
     pub fn deinit(self: *LabelsCache, element: *Instance) void {

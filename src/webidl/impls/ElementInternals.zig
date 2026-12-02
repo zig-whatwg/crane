@@ -230,7 +230,9 @@ pub fn deinit(instance: *runtime.Instance) void {
     // children. With an engine, the traced wrapper graph owns their lifetime.
     if (!internal.states_traced) if (liveChild(internal.states, internal.states_generation)) |child| runtime.Instance.deinit(child);
     if (!internal.validity_traced) if (liveChild(internal.validity, internal.validity_generation)) |child| runtime.Instance.deinit(child);
-    if (!internal.labels_traced) if (liveChild(internal.labels, internal.labels_generation)) |child| runtime.Instance.deinit(child);
+    // Its destructor now; its storage now when no wrapper reaches it, else at
+    // its wrapper's end - a native read's list has a weak one.
+    if (!internal.labels_traced) if (liveChild(internal.labels, internal.labels_generation)) |child| runtime.gc.releaseOwned(child);
     if (internal.validation_anchor_traced) engine.forgetTracedChild(instance, .{ .name = "validationAnchor" });
     internal.allocator.free(internal.validation_message);
     if (internal.submission_traced) engine.forgetTracedChild(instance, .{ .name = "submissionValue" });
@@ -311,14 +313,20 @@ pub fn get_validationMessage(instance: *runtime.Instance) anyerror!runtime.DOMSt
 pub fn get_labels(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const target = try formAssociatedTarget(instance);
     const internal = try getInternal(instance);
-    if (liveChild(internal.labels, internal.labels_generation)) |labels| return labels;
+    // Kept as WebKit keeps a collection (dom.same_object_cache.keepCollection;
+    // lane keptchild1, GitHub #83): an edge once script has these internals,
+    // the list's own weak wrapper before. The list holds the target, which
+    // keeps these internals: an edge from internals no script wrapped held
+    // the list strongly until their teardown, which the list kept from
+    // ever coming.
+    if (liveChild(internal.labels, internal.labels_generation)) |labels| {
+        if (!internal.labels_traced) internal.labels_traced = try @import("dom").same_object_cache.keepCollection(instance, labels, .{ .name = "labels" });
+        return labels;
+    }
     const list = try interfaces.NodeList.init(internal.allocator, instance.ctx);
     errdefer runtime.Instance.deinit(list);
     try @import("dom").node_lists.labels(list, target);
-    if (instance.ctx.hasEngine()) {
-        try engine.traceChildChecked(instance, list, .{ .name = "labels" });
-        internal.labels_traced = true;
-    }
+    internal.labels_traced = try @import("dom").same_object_cache.keepCollection(instance, list, .{ .name = "labels" });
     internal.labels = list;
     internal.labels_generation = runtime.SlabAllocator.generationOf(list);
     return list;
