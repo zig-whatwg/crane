@@ -161,8 +161,16 @@ test "a pipe read to its end keeps nothing once script drops it" {
 /// writer's promises ([[closedPromise]], [[readyPromise]]) are traced from
 /// their objects, so the three Globals of the Deferreds' own holds (96 B)
 /// went; the pipe's pending work still roots the graph, so the DECLARED
-/// behaviour stands - only its byte count moved.
-const unread_pipe_through_hold = 1104;
+/// behaviour stands - only its byte count moved. It is 704 B since lane
+/// leak2 (queue 34): every promise the graph hands out is held by its
+/// capability alone (js.Deferred.takePromise: the pipe's promise, the
+/// transform's backpressure wait), the pipe keeps no last write and the
+/// wait no chunk (both read where the spec keeps them), a queued chunk is a
+/// 16 B traced hold of its controller's instead of a 32 B Global, and a
+/// pending capability its owner keeps - the transform's
+/// [[backpressureChangePromise]], the writer's and reader's promises, the
+/// write requests - is one 16 B traced hold instead of two Globals.
+const unread_pipe_through_hold = 704;
 
 test "DECLARED: an unread pipeThrough is held by its pending pipe until its realm ends" {
     var page: rounds_lib.Page = undefined;

@@ -476,7 +476,7 @@ fn readAllBytes(instance: *runtime.Instance, as: ReadAs) anyerror!runtime.JSValu
     const realm = engine.currentRealm() orelse instance.ctx;
     var capability = try engine.createPromise(realm);
     errdefer engine.releasePromiseCapability(&capability);
-    const promise = try engine.retainValue(realm, capability.promise);
+    const promise = try engine.retainValue(realm, capability.promiseValue().?);
     errdefer promise.release();
     // The blob's realm's allocator: the task ends in that realm's task.
     const task = try instance.ctx.allocator.create(ReadTask);

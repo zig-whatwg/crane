@@ -330,7 +330,7 @@ pub fn requestFullscreen(this: *Instance, options: dictionaries.FullscreenOption
     if (!isFullyActive(pending_doc)) return rejectedWithTypeError(realm, "The document is not fully active.");
     // 2. "Let promise be a new promise."
     var capability = try engine.createPromise(realm);
-    const result = engine.retainValue(realm, capability.promise) catch |err| {
+    const result = engine.retainValue(realm, capability.promiseValue().?) catch |err| {
         engine.releasePromiseCapability(&capability);
         return err;
     };
@@ -475,7 +475,7 @@ pub fn exitFullscreen(document: *Instance) !runtime.JSValue {
         return rejectedWithTypeError(realm, "The document is not in fullscreen.");
     }
     var capability = try engine.createPromise(realm);
-    const result = engine.retainValue(realm, capability.promise) catch |err| {
+    const result = engine.retainValue(realm, capability.promiseValue().?) catch |err| {
         engine.releasePromiseCapability(&capability);
         return err;
     };

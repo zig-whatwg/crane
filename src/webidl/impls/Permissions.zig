@@ -54,7 +54,7 @@ pub fn call_query(instance: *runtime.Instance, permissionDesc: runtime.JSValue) 
     // survive until the caller / the queued task takes its respective part.
     var capability = try engine.createPromise(realm);
     errdefer engine.releasePromiseCapability(&capability);
-    const promise = try engine.retainValue(realm, capability.promise);
+    const promise = try engine.retainValue(realm, capability.promiseValue().?);
     errdefer promise.release();
     const task = try realm.allocator.create(QueryTask);
     task.* = .{

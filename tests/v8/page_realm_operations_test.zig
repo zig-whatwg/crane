@@ -2468,7 +2468,7 @@ test "protocol: edges waiting for an owner's wrapper leave no global handle behi
 
 /// The state of `capability`'s promise: 0 pending, 1 fulfilled, 2 rejected.
 fn promiseState(capability: *const protocol.PromiseCapability) c_int {
-    const handle: *ffi.Promise = @ptrCast(@alignCast(capability.promise.handle.ptr));
+    const handle: *ffi.Promise = @ptrCast(@alignCast(capability.promiseValue().?.handle.ptr));
     return ffi.v8_Promise_State(handle);
 }
 
@@ -2482,7 +2482,7 @@ test "protocol: a pending promise capability of a live realm survives collection
     defer protocol.releasePromiseCapability(&resolved);
     var rejected = try protocol.createPromise(w);
     defer protocol.releasePromiseCapability(&rejected);
-    protocol.markPromiseAsHandled(w, rejected.promise);
+    protocol.markPromiseAsHandled(w, rejected.promiseValue().?);
     collectTwice();
     try std.testing.expectEqual(@as(c_int, 0), promiseState(&resolved));
     try protocol.resolvePromise(&resolved, runtime.JSValue.fromNumber(5));
@@ -2492,7 +2492,7 @@ test "protocol: a pending promise capability of a live realm survives collection
     try std.testing.expectEqual(@as(c_int, 2), promiseState(&rejected));
     // Script reads what it was settled with.
     {
-        const held = try protocol.retainValue(w, resolved.promise);
+        const held = try protocol.retainValue(w, resolved.promiseValue().?);
         defer held.release();
         try setGlobal(w, "settled", held.value);
     }

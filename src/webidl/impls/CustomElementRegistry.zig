@@ -670,7 +670,7 @@ pub fn call_whenDefined(instance: *runtime.Instance, name: runtime.DOMString) an
 
     // Step 4: "Return this's when-defined promise map[name]" - the same
     // promise every time; the binding gets a hold of its own.
-    return (try engine.retainValue(realm, entry.value_ptr.promise)).take();
+    return (try engine.retainValue(realm, entry.value_ptr.promiseValue().?)).take();
 }
 
 // ============================================================================

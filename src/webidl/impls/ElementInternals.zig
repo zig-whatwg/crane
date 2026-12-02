@@ -25,8 +25,20 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {
     allocator: std.mem.Allocator,
-    target: ?*runtime.Instance = null,
-    target_generation: u64 = 0,
+    /// The internals' target element (HTML 4.13.7.1): a counted hold, never
+    /// a bare pointer (src/AGENTS.md "DOM lifetime"; lane smalls3, ruling
+    /// smalls3-1). Blink's ElementInternals keeps it strongly and traces it
+    /// (Chromium 326d2dd5776a core/html/custom/element_internals.h:159
+    /// `Member<HTMLElement> target_`); WebKit's names it weakly (WebKit
+    /// c5a00e68aeab Source/WebCore/dom/ElementInternals.h:86
+    /// `WeakPtr<HTMLElement, WeakPtrImplWithEventTargetData> m_element`). Crane takes
+    /// Blink's shape, as TreeWalker does: the traced edge keeps the element
+    /// for script, this hold keeps it natively, and `hold.get()` reads an
+    /// element freed under it whatever the counts say (the Browser's final
+    /// sweep) as gone - its slab generation AND its teardown-begun flag,
+    /// where the generation and cleanup-complete check this was passed a
+    /// node whose teardown had begun.
+    target: @import("dom").node_holds.RefHold = .{},
     target_traced: bool = false,
     states: ?*runtime.Instance = null,
     states_generation: u64 = 0,
@@ -106,9 +118,7 @@ fn getInternal(instance: *runtime.Instance) !*InternalState {
 
 fn targetElement(instance: *runtime.Instance) !*runtime.Instance {
     const internal = try getInternal(instance);
-    const target = internal.target orelse return error.InvalidStateError;
-    if (runtime.SlabAllocator.generationOf(target) != internal.target_generation or runtime.instance_lifecycle.isCleanedUp(target)) return error.InvalidStateError;
-    return target;
+    return internal.target.hold.get() orelse error.InvalidStateError;
 }
 
 fn formAssociatedTarget(instance: *runtime.Instance) !*runtime.Instance {
@@ -188,8 +198,7 @@ fn setTarget(instance: *runtime.Instance, target: *runtime.Instance) !void {
         try engine.traceChildChecked(instance, target, .{ .name = "targetElement" });
         internal.target_traced = true;
     }
-    internal.target = target;
-    internal.target_generation = runtime.SlabAllocator.generationOf(target);
+    internal.target.set(target);
 }
 
 /// Initialize instance (creates the instance)
@@ -212,6 +221,8 @@ pub fn deinit(instance: *runtime.Instance) void {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return;
     if (internal.target_traced) engine.forgetTracedChild(instance, .{ .name = "targetElement" });
+    // Forgotten, not released, when the element went first.
+    internal.target.release();
     if (internal.states_traced) engine.forgetTracedChild(instance, .{ .name = "states" });
     if (internal.validity_traced) engine.forgetTracedChild(instance, .{ .name = "validity" });
     if (internal.labels_traced) engine.forgetTracedChild(instance, .{ .name = "labels" });

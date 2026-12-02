@@ -1,33 +1,101 @@
-//! The network scheduler: every asynchronous transfer, driven by one libcurl
-//! multi handle, a step at a time from the event loop.
+//! The network scheduler: an agent's side of its transfers. Each agent - the
+//! window agent, and each worker on its own thread - has one
+//! (fetch.algorithms.AgentFetches, on the agent's host), and hears its
+//! transfers from its event loop's network step, `pump`.
 //!
-//! `LibcurlBackend.send` blocks in `curl_easy_perform` until its response has
-//! arrived, and everything on the thread - script, timers, other fetches -
-//! waits with it. A transfer started here instead is added to the multi
-//! handle, and `pump` moves every transfer as far as its sockets allow
-//! without waiting (`curl_multi_perform`), then hands each one that finished
-//! to its completion callback. The event loop calls `pump` once per turn.
+//! The transfers themselves run on the Browser's network thread
+//! (`NetworkThread` below, lane netthread1): resolving, connecting, sending and
+//! receiving go on while the agent runs script, as every browser's network
+//! does (Chromium's network service, Gecko's socket thread, WebKit curl's
+//! curlThread). A transfer started here is configured on the agent's thread
+//! (curl_backend's Transfer: a request is configured, and its response built,
+//! one way on every path) and handed to the thread; what the thread receives
+//! it publishes in the transfer's Exchange and lists in this scheduler's
+//! Port, which wakes the agent's event loop (`setWake`); `pump` hands each
+//! client what arrived, in the order it arrived - never inside a curl call,
+//! never on another thread. A request with no network context (a unit
+//! test's) runs on a network thread of this scheduler's own.
 //!
-//! The design is WebKit's curl port (`CurlRequestScheduler`,
-//! `Source/WebCore/platform/network/curl/`), less its thread: a scheduler owns
-//! the multi handle and the map from easy handle to client; a transfer is
-//! finalized exactly once, whether it completed or was cancelled; the easy
-//! handle is removed outside curl's own iteration; and the completion reaches
-//! its requester as a separate step - WebKit's `callOnMainThread`, here the
-//! caller's own task queueing. WebKit runs the multi handle on a network
-//! thread. Here each agent - the window agent, and each worker on its own
-//! thread - has a scheduler of its own (fetch.algorithms.AgentFetches, on the
-//! agent's host), driven from that agent's event loop, so it needs no lock.
-//! The transfers of one Browser share its connections all the same: each
-//! joins its request's network context's connection share.
+//! The scheduler's contract is what it was when it drove its own multi handle
+//! from the event loop (WebKit's curl port, CurlRequestScheduler, then less
+//! its thread): a transfer is finalized exactly once, completed or cancelled;
+//! the completion reaches its requester as a separate step - WebKit's
+//! callOnMainThread, here the caller's own task queueing.
 //!
-//! A transfer is the same `Transfer` a blocking send performs, so a request is
-//! configured and its response built one way on both paths.
+//! ## The network thread
+//!
+//! A Browser's network thread: every transfer of the Browser - its windows',
+//! its frames' and its workers' - moves here, while their agents run script
+//! (lane netthread1, queue items 64 and 86; [ruling netthread1-1]).
+//!
+//! Fetch runs "in parallel" (Fetch 4.1 main fetch; HTTP-network fetch's
+//! "obtain a connection"), and every browser runs its network off the page's
+//! thread: Chromium's network service, in process on its dedicated
+//! "NetworkService" thread with an IO message pump (content/browser/
+//! network_service_instance_impl.cc, GetNetworkServiceDedicatedThread,
+//! CreateInProcessNetworkService); Gecko's "Socket Thread"
+//! (netwerk/base/nsSocketTransportService2.cpp, nsSocketTransportService::Run
+//! -> DoPollIteration -> Poll, woken by a PollableEvent); WebKit's curl port,
+//! whose CurlRequestScheduler drives every transfer on one "curlThread"
+//! (Source/WebCore/platform/network/curl/CurlRequestScheduler.cpp: add ->
+//! startTransfer + startOrWakeUpThread, workerThread's executeTasks / poll /
+//! perform / readInfo -> completeTransfer). This is WebKit curl's shape,
+//! reproduced, not copied: one curl multi handle per Browser (kit/curl
+//! multi.zig), driven only by this thread.
+//!
+//! What runs here is the TRANSFER: resolving, connecting, TLS, sending,
+//! receiving (curl's callbacks: curl_backend's CallbackContext, content
+//! codings undone as the body arrives - Chromium's network service does too,
+//! URLRequestHttpJob::SetUpSourceStream), the response's head and end read
+//! from curl, the Browser's connection slots (a slot given back goes to its
+//! destination's oldest waiter, which starts at once), retries without a
+//! connection, CDP's emulated latency. What an agent hears stays the
+//! agent's: every Fetch algorithm and every task run on its own thread, from
+//! its event loop's network step (NetworkScheduler.pump).
+//!
+//! The seam:
+//! - an `Exchange` per transfer, counted (the agent's job, the thread, and a
+//!   port's list while it holds news): what the thread has PUBLISHED and the
+//!   agent not yet taken - the response's head, decoded body bytes, the end -
+//!   under its own lock, and what the agent asks (cancelled, its reader
+//!   paused);
+//! - a `Port` per agent scheduler, counted: the exchanges with news, in the
+//!   order the news came, and the agent's wake target (its event loop's
+//!   TaskSink), told on the first news since the agent last looked - so a
+//!   response that arrives while the loop waits ends the wait (queue 86).
+//!
+//! Lifetimes ([ruling netthread1-1]; lesson architecture-an-answer-from-
+//! another-thread-can-outlive-the-loop-its-owner-waits-on.md): nothing that
+//! crosses holds an engine resource - exchanges carry bytes and
+//! NetworkResponse values made with the thread's allocator (the Browser's:
+//! NetworkContext.allocator, thread-safe), which outlives every agent and
+//! the thread. The agent ends its jobs (cancel) and closes its port before
+//! it goes; nothing reaches it after that. The thread is the context's,
+//! stopped and joined at the context's end, after every agent's.
+//!
+//! A response's body waits for its agent at most `max_buffered` bytes: past
+//! that the thread stops reading it (CURLPAUSE_RECV) until the agent takes
+//! what it has - Chromium's network service reads into a 2 MiB data pipe and
+//! waits while it is full (services/network/url_loader.cc,
+//! URLLoader::ContinueOnResponseStarted, GetDataPipeDefaultAllocationSize(
+//! kLargerSizeIfPossible); URLLoader::ReadMore, MOJO_RESULT_SHOULD_WAIT).
+//!
+//! A body crosses without a copy of its own. Chromium's network service reads
+//! straight into the data pipe's shared buffer and the renderer reads straight
+//! out of it (mojo's two-phase BeginWriteData / BeginReadData,
+//! URLLoader::ReadMore, ResponseBodyLoader); here the buffer curl's writes
+//! fill (the transfer's) moves to the exchange whole, the agent hands its
+//! client slices of it, and the emptied buffer goes back to the thread to be
+//! filled again (`Exchange.spare`). A body's bytes are copied once on each
+//! side - into the transfer by curl's write, out by the agent's client - as
+//! when the agent drove curl itself, and a steady stream allocates nothing
+//! (cost pair costpair-b14b57373: fetch.loopback-stream's instructions 1.292
+//! when the exchange copied the body into buffers of its own, grown as it
+//! came, and the agent copied each piece again; [ruling netthread1-2]).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const clock = @import("clock");
-const curl = @import("curl_ffi.zig");
+const platform = @import("platform");
 const curl_backend = @import("curl_backend.zig");
 const backend = @import("backend.zig");
 const Transfer = curl_backend.Transfer;
@@ -35,9 +103,19 @@ const NetworkRequest = backend.NetworkRequest;
 const NetworkResponse = backend.NetworkResponse;
 const NetworkError = backend.NetworkError;
 const network_context = @import("network_context.zig");
+const kit_curl = @import("kit_curl_share");
+const Multi = kit_curl.multi.Multi;
 const NetworkContext = network_context.NetworkContext;
 
 const log = std.log.scoped(.network_scheduler);
+
+fn lock(mutex: *std.Io.Mutex) void {
+    std.Io.Threaded.mutexLockUncancelable(mutex);
+}
+
+fn unlock(mutex: *std.Io.Mutex) void {
+    std.Io.Threaded.mutexUnlock(mutex);
+}
 
 /// Called once when a transfer ends, with its response or the reason there is
 /// none. The response is the callee's. It runs inside `pump`, so it must not
@@ -65,21 +143,39 @@ pub const StreamClient = struct {
     /// `data` and once more before `end` - the last bytes, a gzip trailer
     /// say, may decode to nothing.
     encoded: ?*const fn (context: ?*anyopaque, total: u64) void = null,
+    /// When the network thread saw the transfer end (the monotonic clock,
+    /// ns): called just before `end`. Fetch's end time is this read's -
+    /// every browser stamps responseEnd where its network reads the body's
+    /// end, not where the page's thread gets to it (lane netthread1).
+    ended_at: ?*const fn (context: ?*anyopaque, at_ns: u64) void = null,
 };
 
 pub const NetworkScheduler = struct {
     allocator: Allocator,
-    /// Made on the first `start`.
-    multi: ?*curl.CURLM = null,
-    /// Every transfer not yet finalized: in the multi handle, or waiting out
-    /// a retry's backoff.
+    /// Where the network thread lists this agent's news; made on the first
+    /// `start` (or `setWake`).
+    port: ?*Port = null,
+    /// A wake target given before the port was made: the port takes it.
+    wake: ?Wake = null,
+    /// Every transfer not yet finalized.
     jobs: std.ArrayListUnmanaged(*Job) = .empty,
+    /// The network thread of the requests that carry no network context (a
+    /// unit test's): this scheduler's own, made on first use.
+    private_thread: ?*NetworkThread = null,
+    /// How many `pump`s are running: a client's callback may pump again
+    /// (a nested wait). Only the outermost gives delivered buffers back.
+    pump_depth: u32 = 0,
 
-    /// A transfer the scheduler drives, and who hears when it ends.
+    /// A wake target: the agent's event loop, whose wait the network ends
+    /// when it has something for the agent (`WakeTarget`).
+    pub const Wake = WakeTarget;
+
+    /// The agent's record of a transfer the network thread drives, and who
+    /// hears it.
     pub const Job = struct {
-        /// The transfer's allocator, which made this job too.
+        /// The caller's allocator, which made this job.
         allocator: Allocator,
-        transfer: *Transfer,
+        exchange: *Exchange,
         /// Who hears it: the whole response at the end, or a stream.
         client: union(enum) {
             complete: struct { callback: Completion, context: ?*anyopaque },
@@ -87,55 +183,13 @@ pub const NetworkScheduler = struct {
         },
         /// A streamed transfer's `head` has been delivered.
         head_delivered: bool = false,
-        /// Attempts that ended without a connection.
-        attempt: u8 = 0,
-        /// In the multi handle. False while a retry waits for `retry_at_ns`,
-        /// and once the transfer has ended.
-        running: bool = false,
-        retry_at_ns: i128 = 0,
-        /// Receiving is paused (`pause`): curl reads nothing more from the
-        /// socket until `unpause`.
+        /// Its reader asked the network to stop (`pause`).
         paused: bool = false,
-        /// How the last attempt ended, from the moment curl reports it until
-        /// `pump` delivers it.
-        ended: ?curl.CURLcode = null,
-        /// Waiting for one of its destination's connection slots
-        /// (network_context.max_connections_per_host, Browser-wide): not in
-        /// the multi handle yet. `pump` starts it, in turn, once one is free.
-        slot_wait: bool = false,
-        /// When it began to wait (the monotonic clock, ns).
-        slot_wait_since_ns: i128 = 0,
-        /// The context whose slot it holds or waits for; null when it is not
-        /// limited (a request with no context - a unit test's - or no
-        /// destination, a URL `destinationOf` cannot read).
-        network: ?*NetworkContext = null,
-        destination_buf: [network_context.max_host_key]u8 = undefined,
-        destination_len: usize = 0,
 
-        fn destination(self: *const Job) []const u8 {
-            return self.destination_buf[0..self.destination_len];
-        }
-
-        /// One of its destination's slots, if one is free or it needs none.
-        /// Out of memory it goes ahead: a slot not recorded is a connection
-        /// too many, never a transfer that cannot start.
-        fn takeSlot(self: *Job) bool {
-            const context = self.network orelse return true;
-            return context.tryTakeConnectionSlot(self.destination(), self) catch true;
-        }
-
-        fn releaseSlot(self: *Job) void {
-            if (self.network) |context| context.releaseConnectionSlot(self);
-        }
-
-        /// The response came over `version`: an HTTP/2 destination shares one
-        /// connection among all its requests, so they take no slots from now
-        /// on (Chromium's HttpStreamFactory hands an existing SPDY session's
-        /// streams out without a socket).
-        fn noteVersion(self: *Job, version: backend.HttpVersion) void {
-            if (version != .http_2) return;
-            const context = self.network orelse return;
-            context.noteMultiplexed(self.destination()) catch {};
+        /// Whether this transfer's response has started arriving: a byte of
+        /// its header block is in, or its head is.
+        pub fn headStarted(self: *const Job) bool {
+            return self.head_delivered or self.exchange.head_started.load(.acquire);
         }
     };
 
@@ -143,18 +197,60 @@ pub const NetworkScheduler = struct {
         return .{ .allocator = allocator };
     }
 
-    /// Cancel every transfer, with no callbacks, and close the multi handle.
+    /// Cancel every transfer, with no callbacks; close the port, which lets
+    /// the wake target go; end this scheduler's own network thread, if it
+    /// made one.
     pub fn deinit(self: *NetworkScheduler) void {
         while (self.jobs.items.len > 0) self.cancel(self.jobs.items[self.jobs.items.len - 1]);
         self.jobs.deinit(self.allocator);
-        if (self.multi) |multi| _ = curl.multi_cleanup(multi);
-        self.multi = null;
+        if (self.port) |port| {
+            port.close();
+            port.release();
+            self.port = null;
+        }
+        if (self.wake) |old| if (old.release) |release| release(old.context);
+        self.wake = null;
+        if (self.private_thread) |thread| thread.destroy();
+        self.private_thread = null;
+    }
+
+    /// Who to wake when the network has something for this agent (null:
+    /// no one); the previous target is let go.
+    pub fn setWake(self: *NetworkScheduler, target: ?Wake) void {
+        if (self.port) |port| return port.setWake(target);
+        if (self.wake) |old| if (old.release) |release| release(old.context);
+        self.wake = target;
+    }
+
+    /// The port, made on first use with `allocator` - the network thread's
+    /// (the Browser's, NetworkContext.allocator): the port's last reference
+    /// may go on that thread, with the last exchange that names it.
+    fn ensurePort(self: *NetworkScheduler, allocator: Allocator) NetworkError!*Port {
+        if (self.port) |port| return port;
+        const port = Port.create(allocator) catch return NetworkError.OutOfMemory;
+        self.port = port;
+        const target = self.wake;
+        self.wake = null;
+        port.setWake(target);
+        return port;
+    }
+
+    /// The network thread `request`'s transfer runs on: its Browser's, or -
+    /// with no network context - this scheduler's own.
+    /// curl's global state must be initialized first (Transfer.create does).
+    fn threadFor(self: *NetworkScheduler, request: *const NetworkRequest) NetworkError!*NetworkThread {
+        if (request.network) |context| return context.networkThread() orelse NetworkError.Unknown;
+        if (self.private_thread) |thread| return thread;
+        const thread = NetworkThread.create(self.allocator) catch return NetworkError.OutOfMemory;
+        self.private_thread = thread;
+        return thread;
     }
 
     /// Start a transfer for `request`, whose response `on_complete` receives.
-    /// The transfer and the response are made with `allocator`. It is under
-    /// way when this returns, but only `pump` delivers its end; and `request`
-    /// is not needed after this returns - the transfer copies what curl reads.
+    /// The job is made with `allocator`; the transfer and the response with
+    /// the network thread's. It is under way when this returns, but only
+    /// `pump` delivers its end; and `request` is not needed after this
+    /// returns - the transfer copies what curl reads.
     pub fn start(
         self: *NetworkScheduler,
         allocator: Allocator,
@@ -182,152 +278,112 @@ pub const NetworkScheduler = struct {
         request: *const NetworkRequest,
         client: @FieldType(Job, "client"),
     ) NetworkError!*Job {
-        // The transfer first: making it takes curl's global state if no
-        // process holds it yet, which the multi handle needs too.
-        const transfer = try Transfer.create(allocator, request, .{});
-        errdefer transfer.destroy();
-        const multi = self.multi orelse blk: {
-            const m = curl.multi_init() orelse return NetworkError.OutOfMemory;
-            self.multi = m;
-            break :blk m;
+        // Configured here, on the agent's thread, with the network thread's
+        // allocator (the Browser's: NetworkContext.allocator; a context-less
+        // request's, this scheduler's); driven from the hand-over on by the
+        // network thread alone. Made first: it takes curl's global state,
+        // which the thread's multi handle needs too.
+        const thread_allocator = if (request.network) |context| context.allocator else self.allocator;
+        const port = try self.ensurePort(thread_allocator);
+        const transfer = try Transfer.create(thread_allocator, request, .{});
+        const thread = self.threadFor(request) catch |err| {
+            transfer.destroy();
+            return err;
         };
+        const ex = thread.allocator.create(Exchange) catch {
+            transfer.destroy();
+            return NetworkError.OutOfMemory;
+        };
+        ex.* = .{
+            .allocator = thread.allocator,
+            .thread = thread,
+            .port = port.retain(),
+            .streamed = client == .stream,
+            .transfer = transfer,
+        };
+        // From here the exchange's end frees the transfer.
+        errdefer ex.release();
+        // HTTP/1.x connections to one destination are limited per Browser
+        // (network_context.max_connections_per_host): the context counts
+        // them, across its agents.
+        if (request.network) |context| {
+            if (network_context.destinationOf(&ex.destination_buf, request.url)) |found| {
+                ex.network = context;
+                ex.destination_len = found.len;
+            }
+        }
+        const now = platform.monotonicNow().ns;
+        // Emulated network latency (CDP Network.emulateNetworkConditions*):
+        // the thread holds the transfer until `retry_at_ns`.
+        if (request.emulated_latency_ms > 0) ex.retry_at_ns = now + @as(u64, request.emulated_latency_ms) * std.time.ns_per_ms;
 
         const job = allocator.create(Job) catch return NetworkError.OutOfMemory;
         errdefer allocator.destroy(job);
-        job.* = .{
-            .allocator = allocator,
-            .transfer = transfer,
-            .client = client,
-        };
-        // HTTP/1.x connections to one destination are limited per Browser
-        // (network_context.max_connections_per_host): the context counts
-        // them, across its agents' schedulers.
-        if (request.network) |context| {
-            if (network_context.destinationOf(&job.destination_buf, request.url)) |found| {
-                job.network = context;
-                job.destination_len = found.len;
-            }
-        }
+        job.* = .{ .allocator = allocator, .exchange = ex, .client = client };
         self.jobs.append(self.allocator, job) catch return NetworkError.OutOfMemory;
         errdefer _ = self.jobs.pop();
-
-        // Emulated network latency (CDP Network.emulateNetworkConditions*):
-        // hold the transfer in the scheduler without blocking the event loop,
-        // starting it from `pump` once `retry_at_ns` elapses.
-        if (request.emulated_latency_ms > 0) {
-            job.retry_at_ns = monotonicNs() + @as(i128, request.emulated_latency_ms) * std.time.ns_per_ms;
-        }
 
         // Every slot of its destination is taken (network_context.
         // ConnectionSlots: a freed slot is handed to the oldest waiter at
         // once, so a transfer started later never finds it free): it waits,
-        // in order, for `pump` to start it. Fetch "obtain a connection" has
-        // not begun, so none of its connection timing has either (step 4.1
-        // sets the domain lookup start time when the lookup starts).
-        if (!job.takeSlot()) {
-            job.slot_wait = true;
-            job.slot_wait_since_ns = monotonicNs();
-            return job;
+        // in order, for the thread to start it. Fetch "obtain a connection"
+        // has not begun, so none of its connection timing has either (step
+        // 4.1 sets the domain lookup start time when the lookup starts).
+        // Asked here, on the agent's thread, so that the transfer's place
+        // among its destination's waiters is its start's.
+        if (!ex.takeSlot()) {
+            ex.slot_wait_since_ns = now;
+            ex.slot_waiting.store(true, .release);
         }
-        if (job.retry_at_ns > 0) return job;
-        if (!self.addToMulti(job)) {
-            job.releaseSlot();
+        ex.job = job;
+        thread.submit(ex.retain()) catch {
+            ex.releaseSlot();
+            ex.release();
             return NetworkError.OutOfMemory;
-        }
-
-        kick(multi, transfer);
+        };
         return job;
     }
 
-    /// The clock the scheduler reads: retry backoffs and slot waits.
-    fn monotonicNs() i128 {
-        return clock.monotonicNanos();
-    }
-
-    /// Start an attempt of `job`'s transfer: into the multi handle, running.
-    fn addToMulti(self: *NetworkScheduler, job: *Job) bool {
-        job.transfer.prepareAttempt();
-        if (curl.multi_add_handle(self.multi.?, job.transfer.handle) != curl.CURLM_OK) return false;
-        job.running = true;
-        return true;
-    }
-
-    /// Rounds `kick` gives a new transfer to put its request on the wire, and
-    /// the longest each waits for its sockets.
-    const kick_rounds = 4;
-    const kick_wait_ms = 1;
-
-    /// Get a new transfer under way - resolve, connect, send its request - as
-    /// far as that goes without waiting. A browser's network thread would;
-    /// left for the next pump, the request would not leave until the script
-    /// that made it had finished, and a long task would count against a
-    /// timeout time the server never had (xhr/xhr-timeout-longtask.any.js).
-    /// A non-blocking connect is not writable within the `perform` that
-    /// started it, so this goes a few rounds - perform, then ask the sockets
-    /// without waiting - and stops once the request is sent. Across a DNS
-    /// lookup or a TLS handshake it gets no further than those allow. What
-    /// ends here is delivered by `pump`: nothing is read from the queue.
-    fn kick(multi: *curl.CURLM, transfer: *Transfer) void {
-        var round: usize = 0;
-        while (round < kick_rounds) : (round += 1) {
-            var still_running: c_int = 0;
-            _ = curl.multi_perform(multi, &still_running);
-            var sent: c_long = 0;
-            _ = curl.easy_getinfo(transfer.handle, curl.c.CURLINFO_REQUEST_SIZE, &sent);
-            if (sent > 0 or still_running == 0) return;
-            var ready: c_int = 0;
-            _ = curl.multi_poll(multi, kick_wait_ms, &ready);
-        }
-    }
-
-    /// Wait at most `ms` for a socket of any transfer to be ready, moving no
-    /// transfer: `pump` does the reading. Returns at once with nothing in
-    /// flight. The kick's wait (`kick_wait_ms`), for `AgentFetches.catchUp`.
-    pub fn waitForSockets(self: *NetworkScheduler, ms: u32) void {
-        const multi = self.multi orelse return;
-        if (self.jobs.items.len == 0) return;
-        var wait_ms: u32 = ms;
-        const now = monotonicNs();
-        for (self.jobs.items) |job| {
-            if (job.running or job.slot_wait or job.ended != null or job.retry_at_ns == 0) continue;
-            const remaining_ns = job.retry_at_ns - now;
-            if (remaining_ns <= 0) return;
-            const remaining_ms: u32 = @intCast(@min(@as(i128, wait_ms), @divTrunc(remaining_ns + std.time.ns_per_ms - 1, std.time.ns_per_ms)));
-            wait_ms = @min(wait_ms, remaining_ms);
-        }
-        var ready: c_int = 0;
-        _ = curl.multi_poll(multi, @intCast(wait_ms), &ready);
-    }
-
     /// End `job` now. Its callback never runs, and what it received is
-    /// dropped. Safe from a completion callback, including for a job that
-    /// ended in the same `pump` and has not been delivered yet. `job` must not
-    /// have been delivered: its callback is the end of it.
+    /// dropped. Safe from a completion callback, including for a job whose
+    /// news is listed and not yet delivered. `job` must not have been
+    /// delivered: its callback is the end of it.
     pub fn cancel(self: *NetworkScheduler, job: *Job) void {
-        const index = self.indexOf(job) orelse return;
-        _ = self.jobs.orderedRemove(index);
-        if (job.running) _ = curl.multi_remove_handle(self.multi.?, job.transfer.handle);
-        job.releaseSlot();
-        job.transfer.destroy();
-        job.allocator.destroy(job);
+        if (self.indexOf(job) == null) return;
+        const ex = job.exchange;
+        lock(&ex.mutex);
+        ex.cancelled = true;
+        unlock(&ex.mutex);
+        ex.thread.poke();
+        self.finalize(job);
     }
 
-    /// Stop receiving `job`'s body for now - its reader is behind. curl
-    /// stops reading the socket (CURLPAUSE_RECV), so the peer is held back
-    /// by TCP flow control; what curl already read is still delivered. Not
-    /// from inside a curl callback.
+    /// Stop receiving `job`'s body for now - its reader is behind. The
+    /// network thread stops reading the socket (CURLPAUSE_RECV), so the peer
+    /// is held back by TCP flow control; what arrived already waits in the
+    /// exchange until `unpause`.
     pub fn pause(self: *NetworkScheduler, job: *Job) void {
         if (self.indexOf(job) == null or job.paused) return;
         job.paused = true;
-        if (job.running) _ = curl.easy_pause(job.transfer.handle, curl.CURLPAUSE_RECV);
+        const ex = job.exchange;
+        lock(&ex.mutex);
+        ex.reader_paused = true;
+        unlock(&ex.mutex);
+        ex.thread.poke();
     }
 
-    /// Go on receiving after `pause`. curl may hand over bytes it held
-    /// before this returns; they wait for the next `pump`, as all do.
+    /// Go on receiving after `pause`: what waited in the exchange is listed
+    /// for the next `pump`.
     pub fn unpause(self: *NetworkScheduler, job: *Job) void {
         if (self.indexOf(job) == null or !job.paused) return;
         job.paused = false;
-        if (job.running) _ = curl.easy_pause(job.transfer.handle, curl.CURLPAUSE_CONT);
+        const ex = job.exchange;
+        lock(&ex.mutex);
+        ex.reader_paused = false;
+        const waiting = ex.taken_head < ex.taken.items.len or ex.body.items.len > 0 or ex.end != null;
+        unlock(&ex.mutex);
+        if (waiting) ex.port.post(ex);
+        ex.thread.poke();
     }
 
     /// Transfers not yet finalized.
@@ -339,157 +395,152 @@ pub const NetworkScheduler = struct {
     pub fn waitingForSlot(self: *const NetworkScheduler) usize {
         var n: usize = 0;
         for (self.jobs.items) |job| {
-            if (job.slot_wait) n += 1;
+            if (job.exchange.slot_waiting.load(.acquire)) n += 1;
         }
         return n;
     }
 
-    /// Move every transfer as far as it can go without waiting, and deliver
-    /// the ones that finished. Returns whether any callback ran.
+    /// With nothing to do: wait at most `ms` for the network to have
+    /// something for this agent. Returns at once with nothing in flight, or
+    /// with news waiting.
+    pub fn waitForSockets(self: *NetworkScheduler, ms: u32) void {
+        if (self.jobs.items.len == 0) return;
+        const port = self.port orelse return;
+        port.waitForNews(ms);
+    }
+
+    /// Hand each client what the network thread published since the last
+    /// pump, in the order it arrived: a streamed transfer's head, its body,
+    /// its end; a whole response at its end. Returns whether any callback
+    /// ran.
     pub fn pump(self: *NetworkScheduler) bool {
-        const multi = self.multi orelse return false;
-        if (self.jobs.items.len == 0) return false;
-
-        const now = monotonicNs();
-        // A transfer waiting for a connection slot starts once it holds one:
-        // a transfer that ended - this agent's, or another agent's of the
-        // Browser - handed its slot to its destination's oldest waiter, and
-        // a transfer started since (by the script a completion ran, before
-        // this pump) could not take it.
-        // Its wait goes with its measurements (Transfer.queue_wait_ms): the
-        // connection's times start after it, and Resource Timing shows it
-        // between fetchStart and domainLookupStart, as a stalled request.
-        for (self.jobs.items) |job| {
-            if (!job.slot_wait or !job.takeSlot()) continue;
-            job.slot_wait = false;
-            job.transfer.queue_wait_ms = @as(f64, @floatFromInt(now - job.slot_wait_since_ns)) / std.time.ns_per_ms;
-            // Not added (out of memory) or still waiting on emulated latency:
-            // the loop below starts it once `retry_at_ns <= now`.
-            if (job.retry_at_ns <= now) _ = self.addToMulti(job);
-        }
-
-        // A retry whose backoff has run out goes back in the multi handle.
-        for (self.jobs.items) |job| {
-            if (job.running or job.slot_wait or job.ended != null or job.retry_at_ns > now) continue;
-            _ = self.addToMulti(job);
-        }
-
-        var still_running: c_int = 0;
-        _ = curl.multi_perform(multi, &still_running);
-
-        // Note what ended. A message does not survive the removal of its
-        // handle, so each is read out first; and no callback runs while curl
-        // is iterating its queue.
-        while (true) {
-            var queued: c_int = 0;
-            const msg = curl.multi_info_read(multi, &queued) orelse break;
-            if (msg.msg != curl.CURLMSG_DONE) continue;
-            const handle: *curl.CURL = @ptrCast(msg.easy_handle orelse continue);
-            const result = msg.data.result;
-            const job = for (self.jobs.items) |j| {
-                if (j.running and j.transfer.handle == handle) break j;
-            } else continue;
-            _ = curl.multi_remove_handle(multi, handle);
-            job.running = false;
-            job.ended = result;
-        }
-
-        // A connection that failed goes back for another attempt, if it has
-        // one left, before anything is delivered.
-        for (self.jobs.items) |job| {
-            const result = job.ended orelse continue;
-            const backoff_ns = Transfer.retryBackoffNs(result, job.attempt) orelse continue;
-            job.ended = null;
-            job.attempt += 1;
-            job.retry_at_ns = monotonicNs() + backoff_ns;
-            log.debug("{s} {s}: connection failed, retrying in {d}ms", .{ job.transfer.method, job.transfer.url, backoff_ns / std.time.ns_per_ms });
-        }
-
-        // Deliver one thing at a time, finding the next afresh each time: a
-        // callback may cancel a job it has not heard from yet, or start one
-        // that takes a freed job's address. A streamed transfer's headers and
-        // body go before its end.
+        const port = self.port orelse return false;
+        var news: std.ArrayListUnmanaged(*Exchange) = .empty;
+        defer news.deinit(self.allocator);
+        // Out of memory: the news stays listed for the next pump.
+        port.take(&news, self.allocator) catch return false;
+        self.pump_depth += 1;
+        defer self.pump_depth -= 1;
         var delivered = false;
-        while (self.nextToDeliver()) |job| {
-            delivered = true;
-            switch (job.client) {
-                .stream => |client| {
-                    if (!job.head_delivered and (job.transfer.headersComplete() or job.ended != null)) {
-                        // A transfer that ended cleanly mid-header-block:
-                        // the connection's close ends the block. (One that
-                        // failed - curl refusing a header line with a NUL
-                        // in it, say - is the failure it is.)
-                        const closed_cleanly = if (job.ended) |result| result == curl.CURLE_OK else false;
-                        if (job.transfer.headersComplete() or (closed_cleanly and job.transfer.endHeadersAtClose())) {
-                            job.head_delivered = true;
-                            const head = job.transfer.head() catch |err| {
-                                self.finalize(job);
-                                client.end(client.context, err);
-                                continue;
-                            };
-                            job.noteVersion(head.http_version);
-                            client.head(client.context, head);
-                            continue;
-                        }
-                    }
-                    if (job.head_delivered and job.transfer.bodyReceived().len > 0) {
-                        // Taken out first: the callback may cancel this very
-                        // job, which frees the transfer.
-                        const bytes = job.allocator.dupe(u8, job.transfer.bodyReceived()) catch {
-                            self.finalize(job);
-                            client.end(client.context, NetworkError.OutOfMemory);
-                            continue;
-                        };
-                        const allocator = job.allocator;
-                        defer allocator.free(bytes);
-                        job.transfer.consumeBody();
-                        if (client.encoded) |encoded| encoded(client.context, job.transfer.encodedBodyBytes());
-                        client.data(client.context, bytes);
-                        continue;
-                    }
-                    const result = job.ended.?;
-                    const outcome = job.transfer.outcome(result);
-                    const encoded_total = job.transfer.encodedBodyBytes();
-                    self.finalize(job);
-                    if (client.encoded) |encoded| encoded(client.context, encoded_total);
-                    client.end(client.context, outcome);
-                },
-                .complete => |client| {
-                    const result = job.ended.?;
-                    const response = job.transfer.finish(result);
-                    if (response) |r| job.noteVersion(r.http_version) else |_| {}
-                    self.finalize(job);
-                    client.callback(client.context, response);
-                },
+        for (news.items) |ex| {
+            // A callback may cancel the job, or any other: the job is looked
+            // up afresh before each delivery, and the list's reference keeps
+            // the exchange - and the buffer a piece was handed from.
+            while (ex.job) |opaque_job| {
+                const job: *Job = @ptrCast(@alignCast(opaque_job));
+                if (!self.deliverOne(job, ex)) break;
+                delivered = true;
             }
+            // Every callback that was handed a piece has returned.
+            if (self.pump_depth == 1) ex.recycle();
+            ex.release();
         }
         return delivered;
     }
 
-    /// The next job with something to deliver: a streamed transfer's headers
-    /// or body, or any transfer's end.
-    fn nextToDeliver(self: *const NetworkScheduler) ?*Job {
-        for (self.jobs.items) |job| {
-            switch (job.client) {
-                .stream => {
-                    if (!job.head_delivered and job.transfer.headersComplete()) return job;
-                    if (job.head_delivered and job.transfer.bodyReceived().len > 0) return job;
-                },
-                .complete => {},
-            }
-            if (job.ended != null) return job;
+    /// One thing `ex` has for `job`'s client. Whether it delivered one.
+    fn deliverOne(self: *NetworkScheduler, job: *Job, ex: *Exchange) bool {
+        switch (job.client) {
+            .stream => |client| {
+                // The buffers handed on before this call are done with: in the
+                // outermost pump the callback that read the last piece of each
+                // has returned. They go back to the thread at once, so a body
+                // that keeps arriving while one pump delivers it reuses them.
+                if (self.pump_depth == 1) ex.recycle();
+                // The body taken from the exchange, a piece at a time: a reader
+                // that falls behind pauses between pieces (its pipe's high-water
+                // mark), not a whole take later.
+                if (ex.taken_head < ex.taken.items.len) {
+                    if (job.paused) return false;
+                    // A slice of the buffer the thread filled, not a copy: the
+                    // buffer is the exchange's, which outlives a callback that
+                    // cancels this very job (the pump holds the exchange), and
+                    // it goes back to the thread only once every callback
+                    // handed a piece of it has returned (`Exchange.recycle`).
+                    const buffer = ex.taken.items[ex.taken_head].items;
+                    const n = @min(buffer.len - ex.taken_off, delivery_piece);
+                    const piece = buffer[ex.taken_off..][0..n];
+                    ex.taken_off += n;
+                    if (ex.taken_off == buffer.len) {
+                        ex.taken_head += 1;
+                        ex.taken_off = 0;
+                    }
+                    if (client.encoded) |report| report(client.context, ex.taken_encoded);
+                    client.data(client.context, piece);
+                    return true;
+                }
+                lock(&ex.mutex);
+                if (ex.head) |head| {
+                    ex.head = null;
+                    unlock(&ex.mutex);
+                    job.head_delivered = true;
+                    client.head(client.context, head);
+                    return true;
+                }
+                // Its reader is behind: what arrived waits in the exchange (up
+                // to `max_buffered`; the thread stopped reading), as a
+                // browser's body waits in its data pipe while the page's stream
+                // does not read it. `unpause` lists it again.
+                if (job.paused) {
+                    unlock(&ex.mutex);
+                    return false;
+                }
+                if (ex.body.items.len > 0) {
+                    // Out of memory: the body stays published, for the next
+                    // pump.
+                    ex.taken.appendSlice(ex.allocator, ex.body.items) catch {
+                        unlock(&ex.mutex);
+                        return false;
+                    };
+                    ex.body.clearRetainingCapacity();
+                    ex.body_len = 0;
+                    ex.taken_encoded = ex.encoded;
+                    const drained = ex.buffer_full;
+                    ex.buffer_full = false;
+                    unlock(&ex.mutex);
+                    // The thread stopped reading at its bound: go on.
+                    if (drained) ex.thread.poke();
+                    return self.deliverOne(job, ex);
+                }
+                if (ex.end) |end| {
+                    ex.end = null;
+                    const encoded = ex.encoded;
+                    unlock(&ex.mutex);
+                    self.finalize(job);
+                    if (client.encoded) |report| report(client.context, encoded);
+                    if (client.ended_at) |report| report(client.context, end.at_ns);
+                    client.end(client.context, end.result.stream);
+                    return true;
+                }
+                unlock(&ex.mutex);
+                return false;
+            },
+            .complete => |client| {
+                lock(&ex.mutex);
+                const end = ex.end orelse {
+                    unlock(&ex.mutex);
+                    return false;
+                };
+                ex.end = null;
+                unlock(&ex.mutex);
+                self.finalize(job);
+                client.callback(client.context, end.result.complete);
+                return true;
+            },
         }
-        return null;
     }
 
-    /// Take `job` - no longer in the multi handle - out of the scheduler and
-    /// free it, before its last callback runs.
+    /// How much of a body one `data` call hands on at most.
+    const delivery_piece: usize = 64 * 1024;
+
+    /// Take `job` out of the scheduler and free it, before its last callback
+    /// runs: the exchange forgets it, and the agent's reference goes.
     fn finalize(self: *NetworkScheduler, job: *Job) void {
-        if (job.running) _ = curl.multi_remove_handle(self.multi.?, job.transfer.handle);
-        job.releaseSlot();
         const index = self.indexOf(job).?;
         _ = self.jobs.orderedRemove(index);
-        job.transfer.destroy();
+        const ex = job.exchange;
+        ex.job = null;
+        ex.release();
         job.allocator.destroy(job);
     }
 
@@ -498,5 +549,682 @@ pub const NetworkScheduler = struct {
             if (j == job) return i;
         }
         return null;
+    }
+};
+
+/// The futex calls' Io: a futex wait and wake are plain system calls on an
+/// address (runtime.task_sink's choice).
+fn futexIo() std.Io {
+    return std.Io.Threaded.global_single_threaded.io();
+}
+
+fn nowNs() u64 {
+    return platform.monotonicNow().ns;
+}
+
+/// How many decoded body bytes a transfer holds for its agent before the
+/// thread stops reading it: Chromium's data pipe on 64-bit desktop
+/// (services/network/public/cpp/loading_params.cc,
+/// kLargerDataPipeAllocationSize).
+pub const max_buffered: usize = 2 * 1024 * 1024;
+
+/// Who hears that the network has something for an agent: its event loop,
+/// whose wait it ends. `wake` from any thread, until the port lets the
+/// target go, when it calls `release` (the reference it was handed with).
+pub const WakeTarget = struct {
+    context: *anyopaque,
+    wake: *const fn (context: *anyopaque) void,
+    release: ?*const fn (context: *anyopaque) void = null,
+};
+
+/// An agent scheduler's door from the network thread: the exchanges with
+/// news since the agent last looked, in the order the news came.
+pub const Port = struct {
+    allocator: Allocator,
+    refs: std.atomic.Value(u32) = .init(1),
+    mutex: std.Io.Mutex = .init,
+    /// Each holds a reference (`Exchange.listed` says it is here).
+    ready: std.ArrayListUnmanaged(*Exchange) = .empty,
+    target: ?WakeTarget = null,
+    closed: bool = false,
+    /// Bumped by every news: the word `waitForNews` waits on.
+    seq: std.atomic.Value(u32) = .init(0),
+    /// How many `waitForNews` are waiting: news wakes the word only then.
+    /// The event loop waits in its TaskSink, not here, so most news needs
+    /// no futex call at all.
+    waiters: std.atomic.Value(u32) = .init(0),
+
+    pub fn create(allocator: Allocator) Allocator.Error!*Port {
+        const self = try allocator.create(Port);
+        self.* = .{ .allocator = allocator };
+        return self;
+    }
+
+    pub fn retain(self: *Port) *Port {
+        _ = self.refs.fetchAdd(1, .monotonic);
+        return self;
+    }
+
+    pub fn release(self: *Port) void {
+        if (self.refs.fetchSub(1, .acq_rel) != 1) return;
+        std.debug.assert(self.ready.items.len == 0);
+        self.ready.deinit(self.allocator);
+        self.allocator.destroy(self);
+    }
+
+    /// Who to wake from now on (null: no one); the previous target is let go.
+    pub fn setWake(self: *Port, target: ?WakeTarget) void {
+        lock(&self.mutex);
+        const old = self.target;
+        self.target = if (self.closed) null else target;
+        unlock(&self.mutex);
+        if (old) |t| if (t.release) |r| r(t.context);
+        if (self.closed) if (target) |t| if (t.release) |r| r(t.context);
+    }
+
+    /// The agent's end: nothing is listed or woken from now on; what was
+    /// listed is let go.
+    pub fn close(self: *Port) void {
+        lock(&self.mutex);
+        self.closed = true;
+        const old = self.target;
+        self.target = null;
+        var listed = self.ready;
+        self.ready = .empty;
+        for (listed.items) |ex| ex.listed = false;
+        unlock(&self.mutex);
+        if (old) |t| if (t.release) |r| r(t.context);
+        for (listed.items) |ex| ex.release();
+        listed.deinit(self.allocator);
+        self.bump();
+    }
+
+    /// The thread: `ex` has news. Listed once until the agent takes it; the
+    /// first news since the agent last looked wakes it.
+    pub fn post(self: *Port, ex: *Exchange) void {
+        lock(&self.mutex);
+        if (self.closed or ex.listed) {
+            unlock(&self.mutex);
+            return;
+        }
+        self.ready.append(self.allocator, ex.retain()) catch {
+            // Out of memory: not listed now; the next news lists it.
+            unlock(&self.mutex);
+            ex.release();
+            return;
+        };
+        ex.listed = true;
+        const first = self.ready.items.len == 1;
+        const target = self.target;
+        if (first) if (target) |t| t.wake(t.context);
+        unlock(&self.mutex);
+        self.bump();
+    }
+
+    fn bump(self: *Port) void {
+        _ = self.seq.fetchAdd(1, .release);
+        // A waiter counts itself before it looks for news (under the mutex
+        // the news was listed under): one that counted itself after this
+        // read finds the news and does not wait.
+        if (self.waiters.load(.seq_cst) == 0) return;
+        futexIo().futexWake(u32, &self.seq.raw, std.math.maxInt(u32));
+    }
+
+    /// The agent: every exchange listed so far, in order, moved to `out`
+    /// with its reference. On OutOfMemory nothing moves.
+    pub fn take(self: *Port, out: *std.ArrayListUnmanaged(*Exchange), out_allocator: Allocator) Allocator.Error!void {
+        lock(&self.mutex);
+        defer unlock(&self.mutex);
+        if (self.ready.items.len == 0) return;
+        try out.appendSlice(out_allocator, self.ready.items);
+        for (self.ready.items) |ex| ex.listed = false;
+        self.ready.clearRetainingCapacity();
+    }
+
+    /// Whether news waits.
+    pub fn hasNews(self: *Port) bool {
+        lock(&self.mutex);
+        defer unlock(&self.mutex);
+        return self.ready.items.len > 0;
+    }
+
+    /// The agent, with nothing to do: wait until news comes or `ms` pass.
+    /// Spurious returns are allowed.
+    pub fn waitForNews(self: *Port, ms: u32) void {
+        const seen = self.seq.load(.acquire);
+        _ = self.waiters.fetchAdd(1, .seq_cst);
+        defer _ = self.waiters.fetchSub(1, .release);
+        if (self.hasNews()) return;
+        const timeout: std.Io.Timeout = .{ .duration = .{
+            .raw = .fromNanoseconds(@as(u64, ms) * std.time.ns_per_ms),
+            .clock = .awake,
+        } };
+        futexIo().futexWaitTimeout(u32, &self.seq.raw, seen, timeout) catch {};
+    }
+};
+
+/// One transfer, between the thread that drives it and the agent that hears
+/// it. Made by the agent (`create`), handed to the thread (`NetworkThread.
+/// submit`), freed with its last reference.
+pub const Exchange = struct {
+    /// The thread's allocator: this, the transfer, and every byte published.
+    allocator: Allocator,
+    refs: std.atomic.Value(u32) = .init(1),
+    /// The thread that drives it.
+    thread: *NetworkThread,
+    port: *Port,
+    /// Streamed: head, body, end as they come; else only the end, with the
+    /// whole response.
+    streamed: bool,
+    /// A byte of the response's header block has arrived (set by the
+    /// thread; what a deadline judged on the agent's thread asks:
+    /// AsyncFetch.isArriving).
+    head_started: std.atomic.Value(bool) = .init(false),
+
+    // -- Shared, under `mutex` --------------------------------------------
+    mutex: std.Io.Mutex = .init,
+    /// The head, published, not taken yet (a streamed transfer's).
+    head: ?NetworkResponse = null,
+    /// Decoded body bytes published and not taken (a streamed transfer's),
+    /// in order: each a buffer the transfer filled, moved here whole
+    /// (Transfer.takeBody).
+    body: std.ArrayListUnmanaged(Bytes) = .empty,
+    /// The bytes in `body`: what `max_buffered` bounds.
+    body_len: usize = 0,
+    /// Buffers the agent has handed on, emptied with their capacity kept:
+    /// the thread gives the transfer the next one to fill. At most
+    /// `max_buffered` bytes of capacity wait here; past that a buffer is
+    /// freed.
+    spare: std.ArrayListUnmanaged(Bytes) = .empty,
+    spare_capacity: usize = 0,
+    /// The body's encoded size so far (HTTP-network fetch 18.1.1.1.8).
+    encoded: u64 = 0,
+    /// The end, published, not taken yet.
+    end: ?End = null,
+    /// The agent wants nothing more: the thread drops the transfer.
+    cancelled: bool = false,
+    /// The agent's reader is behind (NetworkScheduler.pause).
+    reader_paused: bool = false,
+    /// The thread stopped reading because `body` reached `max_buffered`.
+    buffer_full: bool = false,
+
+    // -- Under the port's mutex --------------------------------------------
+    listed: bool = false,
+
+    // -- The thread's alone ------------------------------------------------
+    transfer: ?*Transfer,
+    in_multi: bool = false,
+    head_published: bool = false,
+    /// The receiving state last applied to the handle.
+    receiving: bool = true,
+    attempt: u8 = 0,
+    ended: ?c_uint = null,
+    retry_at_ns: u64 = 0,
+    /// Waiting for one of its destination's connection slots. Set by the
+    /// agent before the hand-over, cleared by the thread when it starts: an
+    /// atomic, so the agent can count its waiters (`NetworkScheduler.
+    /// waitingForSlot`).
+    slot_waiting: std.atomic.Value(bool) = .init(false),
+    slot_wait_since_ns: u64 = 0,
+    network: ?*NetworkContext = null,
+    destination_buf: [network_context.max_host_key]u8 = undefined,
+    destination_len: usize = 0,
+
+    // -- The agent's alone ---------------------------------------------------
+    /// The agent's record of it (NetworkScheduler.Job); null once cancelled.
+    job: ?*anyopaque = null,
+    /// Buffers taken from `body`: `taken.items[taken_head]` is being handed
+    /// on from `taken_off`; those before it are handed on, kept until
+    /// `recycle`. Here, not on the job, so that a piece handed to a callback
+    /// that ends its job stays valid until the callback returns.
+    taken: std.ArrayListUnmanaged(Bytes) = .empty,
+    taken_head: usize = 0,
+    taken_off: usize = 0,
+    /// The encoded size when the agent last took the body.
+    taken_encoded: u64 = 0,
+
+    /// A body buffer: the transfer's `response_body` (curl_backend), with the
+    /// thread's allocator.
+    pub const Bytes = std.ArrayList(u8);
+
+    pub const End = struct {
+        result: union(enum) {
+            stream: NetworkError!void,
+            complete: NetworkError!NetworkResponse,
+        },
+        /// When the thread saw it end (the monotonic clock, ns).
+        at_ns: u64,
+    };
+
+    pub fn retain(self: *Exchange) *Exchange {
+        _ = self.refs.fetchAdd(1, .monotonic);
+        return self;
+    }
+
+    pub fn release(self: *Exchange) void {
+        if (self.refs.fetchSub(1, .acq_rel) != 1) return;
+        self.destroy();
+    }
+
+    fn destroy(self: *Exchange) void {
+        // The thread destroyed the transfer when it ended or was dropped;
+        // one never handed over is destroyed here.
+        if (self.transfer) |t| t.destroy();
+        if (self.head) |*h| h.deinit();
+        for ([_]*std.ArrayListUnmanaged(Bytes){ &self.body, &self.spare, &self.taken }) |list| {
+            for (list.items) |*b| b.deinit(self.allocator);
+            list.deinit(self.allocator);
+        }
+        if (self.end) |*e| switch (e.result) {
+            .complete => |*r| if (r.*) |*response| response.deinit() else |_| {},
+            .stream => {},
+        };
+        self.port.release();
+        self.allocator.destroy(self);
+    }
+
+    /// The agent: give the buffers it has handed on back to the thread, to
+    /// be filled again (`spare`), and keep the rest. Only where no callback
+    /// handed a piece of them can still be running (NetworkScheduler.pump).
+    fn recycle(self: *Exchange) void {
+        const done = self.taken_head;
+        if (done == 0) return;
+        const delivered = self.taken.items[0..done];
+        var kept: usize = 0;
+        lock(&self.mutex);
+        for (delivered) |*b| {
+            if (self.spare_capacity + b.capacity > max_buffered) break;
+            b.clearRetainingCapacity();
+            self.spare.append(self.allocator, b.*) catch break;
+            self.spare_capacity += b.capacity;
+            b.* = .empty;
+            kept += 1;
+        }
+        unlock(&self.mutex);
+        for (delivered[kept..]) |*b| b.deinit(self.allocator);
+        const rest = self.taken.items.len - done;
+        std.mem.copyForwards(Bytes, self.taken.items[0..rest], self.taken.items[done..]);
+        self.taken.shrinkRetainingCapacity(rest);
+        self.taken_head = 0;
+    }
+
+    fn destination(self: *const Exchange) []const u8 {
+        return self.destination_buf[0..self.destination_len];
+    }
+
+    /// One of its destination's slots, if one is free or it needs none. Out
+    /// of memory it goes ahead: a slot not recorded is a connection too
+    /// many, never a transfer that cannot start.
+    pub fn takeSlot(self: *Exchange) bool {
+        const context = self.network orelse return true;
+        return context.tryTakeConnectionSlot(self.destination(), self) catch true;
+    }
+
+    pub fn releaseSlot(self: *Exchange) void {
+        if (self.network) |context| context.releaseConnectionSlot(self);
+    }
+
+    /// The response came over `version`: an HTTP/2 destination shares one
+    /// connection among all its requests, so they take no slots from now on
+    /// (Chromium's HttpStreamFactory hands an existing SPDY session's streams
+    /// out without a socket).
+    fn noteVersion(self: *Exchange, version: backend.HttpVersion) void {
+        if (version != .http_2) return;
+        const context = self.network orelse return;
+        context.noteMultiplexed(self.destination()) catch {};
+    }
+};
+
+/// The thread and its multi handle.
+pub const NetworkThread = struct {
+    allocator: Allocator,
+    multi: Multi,
+    thread: platform.Thread,
+    /// Guards `incoming` and `stopping`.
+    mutex: std.Io.Mutex = .init,
+    /// Handed over, not yet taken by the thread (each with the reference
+    /// the thread keeps).
+    incoming: std.ArrayListUnmanaged(*Exchange) = .empty,
+    stopping: bool = false,
+    /// The thread's: every transfer it drives, until it ends or is dropped.
+    driving: std.ArrayListUnmanaged(*Exchange) = .empty,
+    /// The thread's loop turns: a test's probe that an idle thread does not
+    /// spin (ruling netthread1-1 (b)).
+    turns: std.atomic.Value(u64) = .init(0),
+
+    /// How long the thread waits when nothing it drives has a timer: curl
+    /// wakes it for its sockets and timers, and a hand-over or a request of
+    /// an agent's wakes it (`wakeup`). An idle thread sleeps this long.
+    const idle_wait_ms: c_int = std.math.maxInt(c_int);
+
+    /// The thread's stack (2 MiB of address space; pages only as touched):
+    /// curl's state machines and mbedTLS's handshakes run on it.
+    const stack_size: usize = 2 * 1024 * 1024;
+
+    /// Start a network thread whose exchanges are made with `allocator`,
+    /// which must be safe to call from any thread. curl's global state must
+    /// be initialized first.
+    pub fn create(allocator: Allocator) (Allocator.Error || error{ThreadFailed})!*NetworkThread {
+        const self = try allocator.create(NetworkThread);
+        errdefer allocator.destroy(self);
+        const multi = Multi.create() orelse return error.OutOfMemory;
+        errdefer multi.destroy();
+        self.* = .{ .allocator = allocator, .multi = multi, .thread = undefined };
+        self.thread = platform.spawnThread(.{ .name = .from("crane-network"), .stack_size = stack_size, .qos = .user_initiated }, threadMain, self) catch return error.ThreadFailed;
+        return self;
+    }
+
+    /// The end: the thread drops what it still drives (with no news) and
+    /// its multi handle, and is joined.
+    pub fn destroy(self: *NetworkThread) void {
+        lock(&self.mutex);
+        self.stopping = true;
+        unlock(&self.mutex);
+        self.multi.wakeup();
+        platform.joinThread(self.thread);
+        // Never taken: handed over as the thread stopped.
+        for (self.incoming.items) |ex| self.drop(ex);
+        self.incoming.deinit(self.allocator);
+        self.driving.deinit(self.allocator);
+        self.multi.destroy();
+        self.allocator.destroy(self);
+    }
+
+    /// Hand `ex` (made with this thread's allocator; its transfer configured)
+    /// to the thread, which takes the reference it is handed with. Any
+    /// thread.
+    pub fn submit(self: *NetworkThread, ex: *Exchange) Allocator.Error!void {
+        lock(&self.mutex);
+        self.incoming.append(self.allocator, ex) catch |err| {
+            unlock(&self.mutex);
+            return err;
+        };
+        unlock(&self.mutex);
+        self.multi.wakeup();
+    }
+
+    /// Look at what the agents asked (a cancel, a pause, a drained buffer)
+    /// now. Any thread.
+    pub fn poke(self: *NetworkThread) void {
+        self.multi.wakeup();
+    }
+
+    fn threadMain(context: ?*anyopaque) callconv(.c) void {
+        const self: *NetworkThread = @ptrCast(@alignCast(context.?));
+        self.run();
+    }
+
+    fn run(self: *NetworkThread) void {
+        while (true) {
+            _ = self.turns.fetchAdd(1, .monotonic);
+            lock(&self.mutex);
+            const stopping = self.stopping;
+            var incoming = self.incoming;
+            self.incoming = .empty;
+            unlock(&self.mutex);
+            for (incoming.items) |ex| {
+                self.driving.append(self.allocator, ex) catch {
+                    // Out of memory: the transfer cannot be driven - its
+                    // agent hears it fail.
+                    self.failNow(ex, NetworkError.OutOfMemory);
+                };
+            }
+            incoming.deinit(self.allocator);
+            if (stopping) break;
+
+            var again = true;
+            while (again) {
+                again = false;
+                const now = nowNs();
+                if (self.attend(now)) again = true;
+                _ = self.multi.perform();
+                self.noteEnded();
+                // A slot that came free this round went to a waiter: start it
+                // in this same turn, not after the next wait.
+                if (self.publishAll()) again = true;
+            }
+            self.multi.poll(self.waitMs(nowNs()));
+        }
+        // The Browser's end: what is still driven is dropped, with no news.
+        for (self.driving.items) |ex| self.drop(ex);
+        self.driving.clearRetainingCapacity();
+    }
+
+    /// Drop `ex` from the thread: off the multi handle, its slot given back,
+    /// its transfer destroyed, the thread's reference let go.
+    fn drop(self: *NetworkThread, ex: *Exchange) void {
+        if (ex.in_multi) if (ex.transfer) |t| self.multi.remove(t.handle);
+        ex.in_multi = false;
+        ex.releaseSlot();
+        if (ex.transfer) |t| t.destroy();
+        ex.transfer = null;
+        ex.release();
+    }
+
+    /// End `ex` at once with `err` (it was never driven).
+    fn failNow(self: *NetworkThread, ex: *Exchange, err: NetworkError) void {
+        _ = self;
+        ex.releaseSlot();
+        if (ex.transfer) |t| t.destroy();
+        ex.transfer = null;
+        lock(&ex.mutex);
+        if (!ex.cancelled) ex.end = .{ .result = if (ex.streamed) .{ .stream = err } else .{ .complete = err }, .at_ns = nowNs() };
+        unlock(&ex.mutex);
+        ex.port.post(ex);
+        ex.release();
+    }
+
+    /// Cancelled ones go; each other one is given its slot, its retry, its
+    /// receiving state.
+    /// Whether a cancelled transfer gave a connection slot back (its waiter
+    /// starts in this same turn).
+    fn attend(self: *NetworkThread, now: u64) bool {
+        var freed = false;
+        var i: usize = 0;
+        while (i < self.driving.items.len) {
+            const ex = self.driving.items[i];
+            lock(&ex.mutex);
+            const cancelled = ex.cancelled;
+            const want_receiving = !(ex.reader_paused or ex.buffer_full);
+            unlock(&ex.mutex);
+            if (cancelled) {
+                _ = self.driving.orderedRemove(i);
+                if (ex.network != null and !ex.slot_waiting.load(.acquire)) freed = true;
+                self.drop(ex);
+                continue;
+            }
+            i += 1;
+            if (ex.ended != null) continue;
+            // Waiting for a connection slot: it starts once it holds one -
+            // handed to it, the oldest waiter, when another transfer of the
+            // Browser gave one back (network_context.ConnectionSlots).
+            if (ex.slot_waiting.load(.acquire)) {
+                if (!ex.takeSlot()) continue;
+                ex.slot_waiting.store(false, .release);
+                // Its wait goes with its measurements (Transfer.queue_wait_ms):
+                // Resource Timing shows it before domainLookupStart.
+                if (ex.transfer) |t| t.queue_wait_ms = @as(f64, @floatFromInt(now -| ex.slot_wait_since_ns)) / std.time.ns_per_ms;
+            }
+            if (!ex.in_multi) {
+                if (ex.retry_at_ns > now) continue;
+                const t = ex.transfer.?;
+                t.prepareAttempt();
+                if (!self.multi.add(t.handle)) {
+                    ex.ended = kit_curl.multi.code_out_of_memory;
+                    continue;
+                }
+                ex.in_multi = true;
+                ex.receiving = true;
+            }
+            if (want_receiving != ex.receiving) {
+                kit_curl.multi.setReceiving(ex.transfer.?.handle, want_receiving);
+                ex.receiving = want_receiving;
+            }
+        }
+        return freed;
+    }
+
+    /// Read what curl says ended, and give a connection that failed its
+    /// next attempt.
+    fn noteEnded(self: *NetworkThread) void {
+        while (self.multi.nextDone()) |done| {
+            const ex = for (self.driving.items) |e| {
+                if (e.in_multi and e.transfer != null and @as(*anyopaque, e.transfer.?.handle) == done.easy) break e;
+            } else continue;
+            self.multi.remove(done.easy);
+            ex.in_multi = false;
+            if (Transfer.retryBackoffNs(done.result, ex.attempt)) |backoff_ns| {
+                ex.attempt += 1;
+                ex.retry_at_ns = nowNs() + backoff_ns;
+                const t = ex.transfer.?;
+                log.debug("{s} {s}: connection failed, retrying in {d}ms", .{ t.method, t.url, backoff_ns / std.time.ns_per_ms });
+                continue;
+            }
+            ex.ended = done.result;
+        }
+    }
+
+    /// Publish what each transfer received since the last turn - its head,
+    /// its body, its end - and let go of those that ended. Whether a
+    /// connection slot came free.
+    fn publishAll(self: *NetworkThread) bool {
+        var freed = false;
+        var i: usize = 0;
+        while (i < self.driving.items.len) {
+            const ex = self.driving.items[i];
+            const result = self.publish(ex);
+            if (!result.over) {
+                if (result.news) ex.port.post(ex);
+                i += 1;
+                continue;
+            }
+            _ = self.driving.orderedRemove(i);
+            if (ex.network != null) freed = true;
+            // Its connection slot goes back before its agent hears the end,
+            // as a browser's socket returns to its pool before the loader
+            // completes: a transfer the agent starts on hearing it finds the
+            // slot free.
+            ex.releaseSlot();
+            if (result.news) ex.port.post(ex);
+            if (ex.transfer) |t| t.destroy();
+            ex.transfer = null;
+            ex.release();
+        }
+        return freed;
+    }
+
+    /// `ex`'s news, published (the caller posts it): whether there is any,
+    /// and whether the transfer is over.
+    fn publish(self: *NetworkThread, ex: *Exchange) struct { news: bool, over: bool } {
+        _ = self;
+        const t = ex.transfer orelse return .{ .news = false, .over = false };
+        var news = false;
+        var over = false;
+        if (!ex.head_started.load(.monotonic) and t.headerBytesReceived() > 0) ex.head_started.store(true, .release);
+        if (ex.streamed) {
+            if (!ex.head_published and (t.headersComplete() or ex.ended != null)) {
+                // A transfer that ended cleanly mid-header-block: the
+                // connection's close ends the block. (One that failed - curl
+                // refusing a header line with a NUL in it, say - is the
+                // failure it is.)
+                const closed_cleanly = if (ex.ended) |result| result == kit_curl.multi.code_ok else false;
+                if (t.headersComplete() or (closed_cleanly and t.endHeadersAtClose())) {
+                    ex.head_published = true;
+                    const head = t.head();
+                    if (head) |h| ex.noteVersion(h.http_version) else |_| {}
+                    lock(&ex.mutex);
+                    if (head) |h| {
+                        if (ex.cancelled) {
+                            var dropped = h;
+                            dropped.deinit();
+                        } else ex.head = h;
+                    } else |err| {
+                        if (!ex.cancelled) ex.end = .{ .result = .{ .stream = err }, .at_ns = nowNs() };
+                        over = true;
+                    }
+                    unlock(&ex.mutex);
+                    news = true;
+                }
+            }
+            if (!over and ex.head_published and t.bodyReceived().len > 0) {
+                // Read under the lock: the agent clears it when it takes the
+                // body.
+                var full = false;
+                lock(&ex.mutex);
+                if (ex.cancelled) {
+                    t.consumeBody();
+                } else if (ex.body.ensureUnusedCapacity(ex.allocator, 1)) |_| {
+                    // The transfer's buffer moves here whole, and the transfer
+                    // goes on in one the agent has handed on (or a new one).
+                    var next = ex.spare.pop() orelse Exchange.Bytes.empty;
+                    ex.spare_capacity -= next.capacity;
+                    // A new one, for a body still arriving, starts at the size of
+                    // what the last perform brought (at most a piece), so that a
+                    // stream's seldom grows (each growth a copy) and a small
+                    // body's costs a small block: a 64 KiB block for every small
+                    // response read fetch.loopback-small's instructions 1.065
+                    // (costpair-be6cf4db0-fetch) against 1.044 without one. A
+                    // transfer that is over needs none.
+                    if (next.capacity == 0 and ex.ended == null) {
+                        const want = std.math.ceilPowerOfTwo(usize, t.bodyReceived().len) catch NetworkScheduler.delivery_piece;
+                        next.ensureTotalCapacityPrecise(ex.allocator, @min(want, NetworkScheduler.delivery_piece)) catch {};
+                    }
+                    const filled = t.takeBody(next);
+                    ex.body.appendAssumeCapacity(filled);
+                    ex.body_len += filled.items.len;
+                    ex.encoded = t.encodedBodyBytes();
+                    if (ex.body_len >= max_buffered) ex.buffer_full = true;
+                    full = ex.buffer_full;
+                } else |_| {
+                    t.consumeBody();
+                    ex.end = .{ .result = .{ .stream = NetworkError.OutOfMemory }, .at_ns = nowNs() };
+                    over = true;
+                }
+                unlock(&ex.mutex);
+                news = true;
+                // Past the bound: stop reading now, before the next perform.
+                if (full and ex.receiving and ex.in_multi) {
+                    kit_curl.multi.setReceiving(t.handle, false);
+                    ex.receiving = false;
+                }
+            }
+            if (!over) if (ex.ended) |result| {
+                const outcome = t.outcome(result);
+                lock(&ex.mutex);
+                ex.encoded = t.encodedBodyBytes();
+                if (!ex.cancelled) ex.end = .{ .result = .{ .stream = outcome }, .at_ns = nowNs() };
+                unlock(&ex.mutex);
+                over = true;
+                news = true;
+            };
+        } else if (ex.ended) |result| {
+            const response = t.finish(result);
+            if (response) |r| ex.noteVersion(r.http_version) else |_| {}
+            lock(&ex.mutex);
+            if (ex.cancelled) {
+                if (response) |r| {
+                    var dropped = r;
+                    dropped.deinit();
+                } else |_| {}
+            } else ex.end = .{ .result = .{ .complete = response }, .at_ns = nowNs() };
+            unlock(&ex.mutex);
+            over = true;
+            news = true;
+        }
+        return .{ .news = news, .over = over };
+    }
+
+    /// How long the next wait may last: until the next retry or emulated
+    /// latency comes due, or as long as curl's own sockets and timers say.
+    fn waitMs(self: *NetworkThread, now: u64) c_int {
+        var wait: u64 = std.math.maxInt(u64);
+        for (self.driving.items) |ex| {
+            if (ex.in_multi or ex.ended != null or ex.slot_waiting.load(.acquire)) continue;
+            if (ex.retry_at_ns == 0) continue;
+            wait = @min(wait, ex.retry_at_ns -| now);
+        }
+        if (wait == std.math.maxInt(u64)) return idle_wait_ms;
+        const ms = (wait + std.time.ns_per_ms - 1) / std.time.ns_per_ms;
+        return @intCast(@min(ms, @as(u64, @intCast(idle_wait_ms))));
     }
 };

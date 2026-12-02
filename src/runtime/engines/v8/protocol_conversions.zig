@@ -50,6 +50,10 @@ const Record = struct {
     /// [[Iterator]] and [[NextMethod]] are the sync iterator's, and next and
     /// return are %AsyncFromSyncIteratorPrototype%'s.
     from_sync: bool = false,
+    /// [[Iterator]] and [[NextMethod]] are traced hold cells its owner
+    /// traces (keepIteratorRecordTraced; lane leak2), read through the
+    /// Global readers only.
+    traced: bool = false,
     allocator: Allocator,
 
     fn of(record: *engine.IteratorRecord) *Record {
@@ -57,9 +61,20 @@ const Record = struct {
     }
 
     fn release(self: *Record) void {
-        ffi.v8_Global_Dispose(self.iterator);
-        ffi.v8_Global_Dispose(self.next_method);
+        if (self.traced) {
+            ffi.v8_TracedHold_Dispose(self.iterator);
+            ffi.v8_TracedHold_Dispose(self.next_method);
+        } else {
+            ffi.v8_Global_Dispose(self.iterator);
+            ffi.v8_Global_Dispose(self.next_method);
+        }
         self.allocator.destroy(self);
+    }
+
+    /// A traced record a full collection found no owner tracing: its cells
+    /// read empty, and no operation may run on it.
+    fn emptied(self: *const Record) bool {
+        return self.traced and (ffi.v8_TracedHold_IsEmpty(self.iterator) or ffi.v8_TracedHold_IsEmpty(self.next_method));
     }
 };
 
@@ -194,6 +209,7 @@ pub fn iteratorNext(realm: Context, record: *engine.IteratorRecord) Error!Owned 
     const entered = try support.enter(realm);
     defer entered.leave();
     const self = Record.of(record);
+    if (self.emptied()) return error.OperationFailed;
     if (self.from_sync) return support.owned(try asyncFromSyncNext(entered, self));
     return support.owned(try iteratorNextValue(entered, self));
 }
@@ -205,6 +221,7 @@ pub fn iteratorReturn(realm: Context, record: *engine.IteratorRecord, value: JSV
     const entered = try support.enter(realm);
     defer entered.leave();
     const self = Record.of(record);
+    if (self.emptied()) return error.OperationFailed;
     if (self.from_sync) return support.owned(try asyncFromSyncReturn(entered, self, value));
     // 1. Let iterator be iteratorRecord.[[Iterator]].
     // 2. Let returnMethod be ? GetMethod(iterator, "return").
@@ -431,6 +448,41 @@ fn closeIteratorSteps(info: *const ffi.FunctionCallbackInfo) callconv(.c) void {
     //    close, then throw error.
     closeQuietly(here, iterator);
     support.closureThrow(here.isolate, support.closureArgument(info, 0));
+}
+
+/// engine.keepIteratorRecordTraced on V8 (lane leak2): [[Iterator]] and
+/// [[NextMethod]] each a hold cell of the agent's hold slab, their Globals
+/// ended; an owner with no wrapper yet registered first
+/// (noteUnwrappedTracedOwner). Nothing changes on any failure.
+pub fn keepIteratorRecordTraced(owner: *engine.Instance, record: *engine.IteratorRecord) Error!void {
+    const self = Record.of(record);
+    if (self.traced) return;
+    const entered = try support.enter(owner.ctx);
+    defer entered.leave();
+    const iterator = ffi.v8_TracedHold_New(self.iterator) orelse return error.OutOfMemory;
+    const next_method = ffi.v8_TracedHold_New(self.next_method) orelse {
+        ffi.v8_TracedHold_Dispose(iterator);
+        return error.OutOfMemory;
+    };
+    @import("wrapper_cache.zig").noteUnwrappedTracedOwner(owner) catch |err| {
+        ffi.v8_TracedHold_Dispose(iterator);
+        ffi.v8_TracedHold_Dispose(next_method);
+        return err;
+    };
+    ffi.v8_Global_Dispose(self.iterator);
+    ffi.v8_Global_Dispose(self.next_method);
+    self.iterator = @ptrCast(iterator);
+    self.next_method = @ptrCast(next_method);
+    self.traced = true;
+}
+
+/// engine.traceIteratorRecord on V8: both cells traced and stamped, as
+/// engine.traceHeld does.
+pub fn traceIteratorRecord(tracer: *@import("node_wrappers.zig").Tracer, record: *const engine.IteratorRecord) void {
+    const self: *const Record = @ptrCast(@alignCast(record));
+    if (!self.traced) return;
+    ffi.v8_Tracer_TraceHeld(tracer.visitor, self.iterator);
+    ffi.v8_Tracer_TraceHeld(tracer.visitor, self.next_method);
 }
 
 pub fn releaseIteratorRecord(record: *engine.IteratorRecord) void {

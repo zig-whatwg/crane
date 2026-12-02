@@ -1740,7 +1740,7 @@ pub fn call_play(instance: *runtime.Instance) anyerror!runtime.JSValue {
     // Step 5: a new promise in the list of pending play promises.
     var promise = try engine.createPromise(instance.ctx);
     errdefer engine.releasePromiseCapability(&promise);
-    const result = try engine.retainValue(instance.ctx, promise.promise);
+    const result = try engine.retainValue(instance.ctx, promise.promiseValue().?);
     errdefer result.release();
     try self.pending_play.append(self.load.allocator, promise);
     // Step 6: the internal play steps.

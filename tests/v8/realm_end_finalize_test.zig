@@ -155,7 +155,7 @@ test "a reaction on a promise that never settles is dropped once when its realm 
     var capability = try protocol.createPromise(w);
     defer protocol.releasePromiseCapability(&capability);
     var reaction: Reaction = .{};
-    try protocol.reactToPromise(w, capability.promise, &Reaction.all, &reaction);
+    try protocol.reactToPromise(w, capability.promiseValue().?, &Reaction.all, &reaction);
 
     protocol.destroyWindowRealm(w, .global_detached);
     try std.testing.expectEqual(@as(usize, 1), reaction.dropped);
@@ -171,7 +171,7 @@ test "a reaction whose promise settles runs its step once and is never dropped" 
     var capability = try protocol.createPromise(w);
     defer protocol.releasePromiseCapability(&capability);
     var reaction: Reaction = .{};
-    try protocol.reactToPromise(w, capability.promise, &Reaction.all, &reaction);
+    try protocol.reactToPromise(w, capability.promiseValue().?, &Reaction.all, &reaction);
     try protocol.resolvePromise(&capability, runtime.JSValue.fromNumber(3));
     try protocol.performMicrotaskCheckpoint(w.agent.?);
     try std.testing.expectEqual(@as(usize, 1), reaction.fulfilled);
@@ -189,7 +189,7 @@ test "a reaction whose outcome has no step given is dropped once when its promis
     var capability = try protocol.createPromise(w);
     defer protocol.releasePromiseCapability(&capability);
     var reaction: Reaction = .{};
-    try protocol.reactToPromise(w, capability.promise, &Reaction.fulfilled_only, &reaction);
+    try protocol.reactToPromise(w, capability.promiseValue().?, &Reaction.fulfilled_only, &reaction);
     const reason = try protocol.createSimpleException(w, .TypeError, "no");
     defer reason.release();
     try protocol.rejectPromise(&capability, reason.value);
@@ -224,7 +224,7 @@ test "a reaction of an ended realm on another realm's promise does nothing when 
 
     const frame = try frameRealm(page);
     var reaction: Reaction = .{};
-    try protocol.reactToPromise(frame, capability.promise, &Reaction.all, &reaction);
+    try protocol.reactToPromise(frame, capability.promiseValue().?, &Reaction.all, &reaction);
     protocol.destroyWindowRealm(frame, .global_detached);
     try std.testing.expectEqual(@as(usize, 1), reaction.dropped);
 
@@ -244,7 +244,7 @@ test "reactToPromise on a realm that has ended fails, and the data stays the cal
     const frame = try frameRealm(page);
     protocol.destroyWindowRealm(frame, .global_detached);
     var reaction: Reaction = .{};
-    try std.testing.expect(std.meta.isError(protocol.reactToPromise(frame, capability.promise, &Reaction.all, &reaction)));
+    try std.testing.expect(std.meta.isError(protocol.reactToPromise(frame, capability.promiseValue().?, &Reaction.all, &reaction)));
     try std.testing.expectEqual(@as(usize, 0), reaction.total());
 }
 
@@ -258,8 +258,8 @@ test "reactions settled, dropped by the realm's end or collected leave no global
             defer protocol.releasePromiseCapability(&settles);
             var pending = try protocol.createPromise(w);
             defer protocol.releasePromiseCapability(&pending);
-            try protocol.reactToPromise(w, settles.promise, &Reaction.all, &reactions[0]);
-            try protocol.reactToPromise(w, pending.promise, &Reaction.all, &reactions[1]);
+            try protocol.reactToPromise(w, settles.promiseValue().?, &Reaction.all, &reactions[0]);
+            try protocol.reactToPromise(w, pending.promiseValue().?, &Reaction.all, &reactions[1]);
             {
                 const forgotten = try evalOwned(w, "new Promise(() => {})");
                 defer forgotten.release();
@@ -307,7 +307,7 @@ const Iterated = struct {
         // A promise that never settles: the iterator stays busy.
         var capability = try protocol.createPromise(self.realm.?);
         defer protocol.releasePromiseCapability(&capability);
-        return protocol.retainValue(self.realm.?, capability.promise);
+        return protocol.retainValue(self.realm.?, capability.promiseValue().?);
     }
 
     fn finalize(data: ?*anyopaque) void {

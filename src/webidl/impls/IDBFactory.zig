@@ -189,7 +189,7 @@ pub fn call_databases(instance: *runtime.Instance) anyerror!runtime.JSValue {
     // Step 3 and 4.4: return a new promise, resolved from a database task.
     var capability = try engine.createPromise(realm);
     errdefer engine.releasePromiseCapability(&capability);
-    const promise = try engine.retainValue(realm, capability.promise);
+    const promise = try engine.retainValue(realm, capability.promiseValue().?);
     errdefer promise.release();
     const task = try realm.allocator.create(DatabasesTask);
     errdefer realm.allocator.destroy(task);

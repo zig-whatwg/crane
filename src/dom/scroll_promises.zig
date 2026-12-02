@@ -44,7 +44,7 @@ const log = std.log.scoped(.scroll_promises);
 pub fn settled(this: *Instance) !runtime.JSValue {
     const realm = this.ctx;
     var capability = try engine.createPromise(realm);
-    const result = engine.retainValue(realm, capability.promise) catch |err| {
+    const result = engine.retainValue(realm, capability.promiseValue().?) catch |err| {
         engine.releasePromiseCapability(&capability);
         return err;
     };

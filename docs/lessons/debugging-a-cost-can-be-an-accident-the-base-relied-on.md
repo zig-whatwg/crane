@@ -1,0 +1,12 @@
+# Debugging: A cost can be an accident the base relied on
+
+**Date**: 2026-11-30
+**Lesson**: When a change makes a page slower, look first at what the base did by accident in the same window; the change may have removed a side effect that hid a latency the engine always had.
+
+**Why**: Crane's network signalled nothing to the event loop (before lane netthread1): the loop slept in TaskSink.waitForWork in 1 ms slices while fetches were in flight, and read a response only when a slice ended - or when some other work happened to run a network step. Starting any transfer ran one (NetworkScheduler.kick's curl_multi_perform drives every transfer of the multi handle).
+
+**What Happened**: Lane icon2 moved the default /favicon.ico from one task after load to the first idle point after load ([ruling icon2-8]), and its cost pair read load.app at 1.080 (+1.25 ms) - only on the chain's steps 1-9, never step 0 - which main queued as "a concurrent same-origin request slows the page's own fetch" (queue 86). Lane netthread1 measured with the cost pair's own consoles: two concurrent same-origin requests cost nothing measurable; in the tip's chained steps the favicon was never fetched before the step ended; what moved was when load.app's JSON response was READ - responseStart - startTime 1.375 ms on the tip in 3 of 3 alternating 40-step chains (74-84% of steps over 1 ms) against 0.25 ms on the base. The base read it at once because its favicon's start, one task after load, ran a network step while the JSON was arriving (main-thread samples: icon_loading.startNextCandidate -> AsyncFetch.startTransfer -> multi_perform); the tip left the loop asleep for a slice. Under `sample` the difference vanished: each sample woke the waiting thread.
+
+**Fix**: The Browser's network thread (fetch.network.NetworkThread): its news wakes the agent's loop (TaskSink.notify), so a response is delivered when it arrives, with or without anything else in flight. Diagnosis method: a per-step trace of every Resource Timing mark of the page (logged once, at the chain's last step, so no step but the last carries a request of the trace's), base and tip, alternating processes - the one mark that moved named the phase.
+
+**Takeaway**: **Before blaming the new work for a slowdown, find what the base was doing in that window: an accidental step (a network pump, a wake-up) can be all that stood between a page and a latency the engine always had - and an observer that wakes the thread (a sampler) can hide it too.**
