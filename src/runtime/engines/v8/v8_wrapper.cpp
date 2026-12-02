@@ -819,6 +819,8 @@ static void armWeakData(void* handle, WeakCallbackData* data) {
 
 static void queueFinalizer(Isolate* isolate, WeakCallbackData* data);
 static bool runQueuedFinalizers(Isolate* isolate);
+static int64_t finalizerClockNs();
+static void noteFinalizerSlice(Isolate* isolate, bool in_script, int64_t ns);
 static void oweWaitingAnchorFrees(Isolate* isolate);
 
 /// Internal weak callback wrapper - V8 calls this, which then calls the Zig callback
@@ -3067,7 +3069,9 @@ bool v8_Platform_PumpMessageLoop(Isolate* isolate) {
     // The task may have been the C++ heap's sweeper finishing: node anchors
     // whose free it refused meanwhile are tried again (`oweWaitingAnchorFrees`).
     if (task_ran) oweWaitingAnchorFrees(isolate);
+    const int64_t started = finalizerClockNs();
     const bool finalizers_ran = runQueuedFinalizers(isolate);
+    if (finalizers_ran) noteFinalizerSlice(isolate, false, finalizerClockNs() - started);
     return task_ran || finalizers_ran;
 }
 
@@ -4041,6 +4045,44 @@ class HoldSweeper final : public cppgc::GarbageCollected<HoldSweeper> {
 
 class NodeWrapperRootsHandler;
 
+/// What a slice of an agent's queued finalizers may take ("The finalizers'
+/// slices", below; lane finpace1). ffi.zig's FinalizerSlicing mirrors it,
+/// with the same defaults; tests set their own (v8_test_SetFinalizerSlicing).
+struct FinalizerSlicing {
+    /// A binding's return into script: a slice of at most this long - the
+    /// C++ heap's lazy sweep at an allocation (15.7.112.43 src/heap/
+    /// cppgc-internal/object-allocator.cc:265, 500 us).
+    int64_t in_script_ns = 500'000;
+    /// ...then no other in-script slice until this long after it ended.
+    int64_t gap_ns = 1'000'000;
+    /// A pump between tasks: a slice of at most this long - cppgc's
+    /// IncrementalSweepTask (sweeper.cc:1448, kMaxSweepDuration, 5 ms).
+    int64_t task_ns = 5'000'000;
+    /// Tests only: a slice ends after this many records whatever the time
+    /// (0: no such end).
+    uint32_t max_records = 0;
+    /// The binding exits the agent's queue lets pass without asking the
+    /// adapter while a slice's pacing gap runs (DeferredTeardown.
+    /// finalizer_skip): one look at the clock per this many exits.
+    uint32_t skip_exits = 32;
+};
+static_assert(sizeof(FinalizerSlicing) == 32, "ffi.zig's FinalizerSlicing mirrors FinalizerSlicing");
+
+/// How an agent's queued finalizers have run (v8_Debug_FinalizerSlices;
+/// ffi.zig's FinalizerSliceStats mirrors it).
+struct CraneFinalizerSliceStats {
+    uint64_t in_script_slices;
+    uint64_t longest_in_script_ns;
+    uint64_t task_slices;
+    uint64_t longest_task_ns;
+    uint64_t full_drains;
+    uint64_t forced_finishes;
+    uint64_t forced_records_max;
+    uint64_t older_left_max;
+    uint64_t latest_batch;
+    uint64_t older_waiting;
+};
+
 struct IsolateData {
     // Installed before Isolate::Initialize: V8 caches runners while setting up
     // its heap. Their shared state receives the host's sink after creation.
@@ -4195,6 +4237,11 @@ struct IsolateData {
     /// external-memory report made there - run nothing beneath it
     /// (`runQueuedFinalizersInTask`).
     bool finalizers_running = false;
+    /// What a slice may take (tests set their own), and how the slices have
+    /// gone (v8_Debug_FinalizerSlices). Read and written on the isolate's
+    /// thread.
+    FinalizerSlicing finalizer_slicing;
+    CraneFinalizerSliceStats finalizer_stats{};
     /// The registry's end, and its memory.
     void (*node_wrappers_end)(void* registry) = nullptr;
     /// The instance of the node whose wrapper slot is `slot` - the last step
@@ -4597,8 +4644,27 @@ static bool runQueuedFinalizersInTask(Isolate* isolate) {
     if (isolate->HasPendingException()) {
         return record->queued_finalizers.empty() && record->unjudged_finalizers.empty() && !record->node_wrappers_collected;
     }
-    runQueuedFinalizers(isolate);
+    const int64_t started = finalizerClockNs();
+    if (runQueuedFinalizers(isolate)) noteFinalizerSlice(isolate, true, finalizerClockNs() - started);
     return true;
+}
+
+/// The clock the finalizers' slices read: steady, in ns.
+static int64_t finalizerClockNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+/// A slice ran for `ns`: inside script (a binding's return), or between
+/// tasks (a pump).
+static void noteFinalizerSlice(Isolate* isolate, bool in_script, int64_t ns) {
+    IsolateData* record = isolateData(isolate);
+    if (!record) return;
+    CraneFinalizerSliceStats& stats = record->finalizer_stats;
+    const uint64_t took = ns > 0 ? static_cast<uint64_t>(ns) : 0;
+    uint64_t& count = in_script ? stats.in_script_slices : stats.task_slices;
+    uint64_t& longest = in_script ? stats.longest_in_script_ns : stats.longest_task_ns;
+    count += 1;
+    if (took > longest) longest = took;
 }
 
 /// THE SAFE POINT INSIDE A CALLBACK: a binding returned into the script of
@@ -4640,6 +4706,7 @@ extern "C" bool v8_Isolate_RunFreshFinalizers(Isolate* isolate, uint32_t innermo
         return true;
     }
     HandleScope handle_scope(isolate);
+    const int64_t started = finalizerClockNs();
     record->finalizers_running = true;
     // Taken whole: a finalizer may collect, and what that collection's first
     // pass queues joins the (now empty) list behind the records kept here.
@@ -4665,6 +4732,7 @@ extern "C" bool v8_Isolate_RunFreshFinalizers(Isolate* isolate, uint32_t innermo
     for (WeakCallbackData* data : record->unjudged_finalizers) kept.push_back(data);
     record->unjudged_finalizers.swap(kept);
     record->finalizers_running = false;
+    noteFinalizerSlice(isolate, true, finalizerClockNs() - started);
     *waiting = newest_kept;
     // Looked at, every one - unless a finalizer's own collection queued more.
     if (!arrived && record->finalizers_owed) *record->finalizers_owed &= static_cast<uint8_t>(~record->fresh_owed_mask);
@@ -4710,6 +4778,22 @@ extern "C" size_t v8_Debug_QueuedFinalizers(Isolate* isolate) {
         if (data->finalize) waiting++;
     }
     return waiting;
+}
+
+/// `isolate`'s finalizer slices so far (CraneFinalizerSliceStats), with
+/// what waits now; all 0 for an isolate with no record. Tests, diagnostics.
+extern "C" void v8_Debug_FinalizerSlices(Isolate* isolate, CraneFinalizerSliceStats* out) {
+    *out = CraneFinalizerSliceStats{};
+    IsolateData* record = isolateData(isolate);
+    if (!record) return;
+    *out = record->finalizer_stats;
+}
+
+/// Tests only: what `isolate`'s slices may take from here on.
+extern "C" void v8_test_SetFinalizerSlicing(Isolate* isolate, const FinalizerSlicing* slicing) {
+    IsolateData* record = isolateData(isolate);
+    if (!record || !slicing) return;
+    record->finalizer_slicing = *slicing;
 }
 
 /// What v8_Debug_NodeAnchorStats reads (ffi.zig's NodeAnchorStats mirrors

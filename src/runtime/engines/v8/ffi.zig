@@ -3113,6 +3113,54 @@ pub extern fn v8_Debug_HeapSpaceCommittedBytes(isolate: *Isolate, name: [*:0]con
 /// its safe point has not run yet, not counting cancelled ones (tests).
 pub extern fn v8_Debug_QueuedFinalizers(isolate: *Isolate) usize;
 
+/// What a slice of an agent's queued finalizers may take (v8_wrapper.cpp
+/// "The finalizers' slices", lane finpace1). The defaults are the
+/// adapter's: a binding's return into script runs at most `in_script_ns`,
+/// then none until `gap_ns` has passed (the queue skips `skip_exits` binding
+/// exits between two looks at the clock); a pump between tasks runs at most
+/// `task_ns`. `max_records` (tests only; 0: none) ends a slice after that
+/// many records whatever the time.
+pub const FinalizerSlicing = extern struct {
+    in_script_ns: i64 = 500 * std.time.ns_per_us,
+    gap_ns: i64 = std.time.ns_per_ms,
+    task_ns: i64 = 5 * std.time.ns_per_ms,
+    max_records: u32 = 0,
+    skip_exits: u32 = 32,
+};
+
+/// Set `isolate`'s slicing (tests only: a slice of a known size; the
+/// defaults again with `.{}`). On the isolate's thread.
+pub extern fn v8_test_SetFinalizerSlicing(isolate: *Isolate, slicing: *const FinalizerSlicing) void;
+
+/// How `isolate`'s queued finalizers have run, in slices (tests,
+/// diagnostics; v8_wrapper.cpp CraneFinalizerSliceStats mirrors it).
+pub const FinalizerSliceStats = extern struct {
+    /// Slices a binding's return into script ran (at depth zero, or the
+    /// fresh ones inside a callback), and the longest, in ns.
+    in_script_slices: u64,
+    longest_in_script_ns: u64,
+    /// Slices a pump between tasks ran, and the longest.
+    task_slices: u64,
+    longest_task_ns: u64,
+    /// Drains that ran every finalizer: a requested collection, a critical
+    /// memory-pressure signal.
+    full_drains: u64,
+    /// Safe points that ran every record an earlier collection had queued
+    /// (the bound), and the most records one of them ran.
+    forced_finishes: u64,
+    forced_records_max: u64,
+    /// The most records an earlier collection queued that a slice left
+    /// waiting where it could have run them: 0 while the bound holds.
+    older_left_max: u64,
+    /// Records the latest collection that queued any queued and that wait
+    /// now, and records of earlier collections that wait now.
+    latest_batch: u64,
+    older_waiting: u64,
+};
+
+/// `isolate`'s FinalizerSliceStats now; all 0 for an isolate with no record.
+pub extern fn v8_Debug_FinalizerSlices(isolate: *Isolate, out: *FinalizerSliceStats) void;
+
 /// Where `isolate`'s collections say that finalizers wait: `word`, a byte
 /// of the agent's - what its deferred teardown queue owes
 /// (runtime.gc.DeferredTeardown.owedWord) - that stays valid until this is
