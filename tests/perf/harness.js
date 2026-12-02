@@ -21,8 +21,9 @@
 // teardown is one object per workload, for its state. A setup that throws perf.Unsupported
 // marks the workload unsupported in this engine (the message says what is missing).
 //
-// The URL's query: perf=<token> (from the runner), iterations, warmup, steps (a chain's
-// length), step (this document's place in the chain), settle (ms the page is left alone after
+// The URL's query: perf=<token> (from the runner), iterations, warmup, warmup_ms (the least time a
+// timed workload's warm-up runs for, beside its `warmup` runs; the end mark says what it ran),
+// steps (a chain's length), step (this document's place in the chain), settle (ms the page is left alone after
 // each timed workload's teardown, and before its done mark, for the steady footprint the runner
 // reads at the `settled` and `done` marks; a retained page's idle time before each reading),
 // count (how many objects a retained page makes and keeps), collect (1: a memory-only pass of
@@ -52,6 +53,16 @@
   const token = params.get('perf') || '';
   const iterations = Math.max(1, +(params.get('iterations') || 10));
   const warmup = Math.max(0, +(params.get('warmup') || 3));
+  // The least time a timed workload warms up for, beside its `warmup` runs (perf_bench
+  // --warmup-ms, 200 by default; 0: the runs alone). After the idle time before a workload (the
+  // settle time after the one before it) the CPU's clock is still rising: lane netthread1's
+  // probe (GitHub #76, 2026-12-02) read fetch.loopback-stream's P cores at 1.5 GHz when its warm-up
+  // began, climbing 0.4 GHz per 10 ms, so its 3 short runs and its samples (55 ms in all) were
+  // timed on the rise - 1.3x the time it takes once the clock is up, with the same instructions.
+  // A floor in time, as criterion (warm_up_time), JMH (timed warm-up iterations) and Google
+  // Benchmark (min_warmup_time) have one. perf_bench asks for it on its default pass only: the
+  // memory and pressure passes of a lane's cost pair pass warmup_ms=0 ([ruling netthread1-13]).
+  const warmupMs = params.has('warmup_ms') ? Math.max(0, +params.get('warmup_ms') || 0) : 200;
   const steps = Math.max(0, +(params.get('steps') || 0));
   const step = Math.max(0, +(params.get('step') || 0));
   const settle = Math.max(0, +(params.get('settle') || 0));
@@ -123,10 +134,15 @@
       return;
     }
     try {
-      for (let i = 0; i < warmup; i++) {
+      // At least `warmup` runs, and on until `warmupMs` have passed since the first began.
+      const w0 = performance.now();
+      let warmupRuns = 0;
+      while (warmupRuns < warmup || performance.now() - w0 < warmupMs) {
         const r = w.run.call(ctx, w.ops);
         if (r && typeof r.then === 'function') await r;
+        warmupRuns++;
       }
+      const warmed = { runs: warmupRuns, ms: performance.now() - w0 };
       await post('begin', { workload: w.name });
       const samples = [];
       for (let i = 0; i < iterations; i++) {
@@ -135,7 +151,7 @@
         if (r && typeof r.then === 'function') await r;
         samples.push(performance.now() - t0);
       }
-      await post('end', { workload: w.name, ops: w.ops, wall_ms: samples });
+      await post('end', { workload: w.name, ops: w.ops, wall_ms: samples, warmup: warmed });
     } catch (e) {
       await post('error', { workload: w.name, message: describe(e), unsupported: e instanceof Unsupported });
     }

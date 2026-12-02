@@ -65,10 +65,77 @@ These are the user's (2026-11-02 and 2026-11-04) and the runner enforces what it
 ## What each workload measures
 
 Each workload is a fixed number of operations (`ops`) timed in the page with
-`performance.now()`, after `warmup` untimed runs, `iterations` times (default 3 and 10). The
-journal keeps every sample; the report compares the median sample divided by `ops` (time per
-operation). The operations are the same in every engine. Where a gc_bench row runs the same
-statement, the workload says so: that is its browser equivalent.
+`performance.now()`, `iterations` times (default 10), after a warm-up of untimed runs: at least
+`warmup` of them (default 3) AND for at least `warmup_ms` in all (`--warmup-ms`, default 200 ms;
+the harness keeps running them until both are met, and the end mark says how many ran and for
+how long). The journal keeps every sample; the report compares the median sample divided by `ops`
+(time per operation). The operations are the same in every engine. Where a gc_bench row runs the
+same statement, the workload says so: that is its browser equivalent.
+
+**Why the warm-up has a floor in time** (GitHub #76; lane netthread1's probe, 2026-12-02,
+`wpt-results/lanes/netthread1-q115/probe/analysis.txt`; [ruling netthread1-10]). Each timed
+workload follows the settle time after the one before it (500 ms idle), and after an idle time
+the CPU's clock is still rising when the next workload begins. On chat.local the probe read the
+console's cycles on the P cores every millisecond (RUSAGE_INFO_V6): `fetch.loopback-stream`'s
+warm-up began at about 1.5 GHz and the clock climbed about 0.4 GHz per 10 ms, so the row's 3
+short warm-up runs and its 10 samples, about 55 ms in all, were timed on the rise. Alone, right
+after the page's load (the clock already up), it read 3.15 ms per sample at 3.90 GHz; after 500
+ms of idle with nothing run before it, 4.28 ms at 2.74 GHz; after fetch.html's earlier rows,
+4.05 ms at 2.79 GHz - with the same instructions, 97-99% of the CPU time on P cores in all
+three (not E-core placement), and no change from a forced collection before the row (4.12 ms)
+or from `MallocLargeCache=0` (4.00 ms). With a warm-up of at least 150 ms it read 3.21 ms at
+3.88 GHz, its standalone figure, and 300 ms gave the same; the rows that already ran long
+enough (a data: URL's text, Response.text, the JSON body) did not move. A count of warm-up runs
+alone is a floor only for runs that are long; a floor in time is what other harnesses keep for
+the same reason: criterion's `warm_up_time`, JMH's timed warm-up iterations and Google
+Benchmark's `min_warmup_time`. A row whose page did not warm up for the floor the run asked
+for - fewer runs, less time, or no warm-up reported (a harness from before the floor) - is not
+a sample of the method: the collector writes it as an error naming the row, the floor and what
+the page ran, and `perf_bench validate` refuses an `ok` row whose warm-up is under its floor.
+
+**The floor is the default pass's only** ([ruling netthread1-13]). The memory and pressure passes
+of a lane's cost pair (`--collected`, `--pressure`) ask for `warmup_ms=0`, the runs alone
+(runner.zig `warmupMsOfPass`), because a longer warm-up changes what a memory figure measures:
+it leaves the garbage of the extra runs on the heap when the samples begin. Lane netthread1's
+method run (`wpt-results/lanes/netthread1-q115/method/`: one release console, the whole suite,
+`--warmup-ms=200` against `0`, 7 launches each, chat.local 2026-12-02) read the default pass's
+steady figures from 0.35x (`dom.get-elements-by-class`) to 1.87x
+(`observers.intersection-construct`), geometric mean 0.952. The 3% memory bar reads the memory
+pass, so a cost pair's memory verdicts keep their method.
+
+**What changes from the round the floor lands in** ([ruling netthread1-15], [ruling
+netthread1-16]; the report marks the round, `warmupChanges`, and no earlier round is re-run or
+backfilled):
+- time: 15 rows read faster - ten with the clock they now run at (`dom.get-elements-by-class`
+  0.44x at 4.15 GHz where it read 2.17, `dom.insert-adjacent-html` 0.55x, `timers.promise-chain`
+  0.67x, the loopback Brotli, gzip and stream bodies 0.69x, 0.76x and 0.85x, `dom.text-content`
+  0.80x, `json.stringify` 0.94x, `style.computed-read-form` 0.95x, `blob.text-memory` 0.96x) and
+  five at the same clock, warmer (the intersection and resize observers' constructors 0.81x and
+  0.82x, `blob.slice` 0.92x with 0.93x the instructions, the Event constructor 0.92x, the mutation
+  observer's constructor 0.97x). No row reads slower beyond 3% (the most, 1.025x, is within the
+  launches' spread);
+- instructions: a row that leaves garbage retires more between its marks, though its time does
+  not move: V8's background collector now runs during the samples on the warm-up's garbage, and the
+  count is the whole process's, while the timed figure is the main thread's wall time.
+  `dom.clone-node`: 1.556x the instructions at 1.022x the time; its footprint at the begin mark 41.6
+  MB with the old warm-up and 111.8 MB with the floor; CPU 1.532x the old, the process busy on 1.32
+  cores during the samples where it was on 1.01. Seven more rows read 1.05-1.19x
+  (`fetch.loopback-stream`, `style.adopted-array-construct`, `dom.create-element`,
+  `dom.insert-adjacent-html`, `overhead.empty`, `parser.document-write`,
+  `observers.intersection-construct`). Under three short runs that work fell after the end mark;
+- memory: the round's figures are the default pass's, so its steady and peak figures read as the
+  method run's did (above). Every engine in a round runs the same harness, so the engines of a
+  round still compare with one another; a cost pair's memory verdicts are unchanged.
+
+**Why the published round keeps one pass** ([ruling netthread1-16], option c1). Keeping the
+published memory history continuous across the floor would take a second pass in every round,
+at `--warmup-ms=0`, whose steady and peak figures the report reads while time and instructions
+come from the default pass (option c2): a round of twice the launches, and a report that reads
+two passes. That was not taken: the step is named once, at its round, and cross-engine
+comparisons within a round are unaffected. If the published memory history later needs to be
+continuous, c2 is the way to add it. (Warming up to the floor and then idling for the settle time
+before the begin mark would keep one pass, but it leaves the clock where it started: the floor
+has to end right before the samples.)
 
 | Workload | What it does | gc_bench row |
 |---|---|---|
@@ -225,10 +292,12 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
 - The page reports with `POST /__perf/mark` (loaded, begin, end, step, error, done). On each mark
   the runner reads the engine's **process set** - the launched process and its descendants, and
   for Safari the WebKit processes launchd starts, by name - through `proc_pid_rusage`: CPU (user
-  + system), instructions retired, `phys_footprint` (Activity Monitor's Memory: each page counted
-  once) and resident size. It answers only after reading, so the page is idle while it is read.
+  + system), instructions retired, cycles, `phys_footprint` (Activity Monitor's Memory: each page
+  counted once) and resident size. It answers only after reading, so the page is idle while it is read.
   (On Linux the same set is read from `/proc`: "perf_bench on Linux".)
-- A timed row's CPU and instructions are the set's between its begin and end marks; its memory,
+- A timed row's CPU, instructions and cycles are the set's between its begin and end marks - its
+  cycles over its CPU time are the clock it ran at, which the report gives in the time cell's
+  title, so that a time that moved with the clock and not the code shows (GitHub #76); its memory,
   the footprints at both, the most a 50 ms sampler saw between them, and its **steady** footprint:
   after the workload's teardown, with the page left alone `--settle-ms` (500 ms by default), at
   its `settled` mark - what the workload left behind. Each timed page also gets its own row,
@@ -381,8 +450,9 @@ zig-out/bin/perf_bench validate <dir>/journal.jsonl <dir2>/journal.jsonl
 zig-out/bin/perf_bench report --journals=<journals> --out=<gh-pages>/performance
 ```
 
-`--only=<text>` runs only the pages or workloads whose name contains it; `--iterations` and
-`--warmup` change the samples (the journal records what ran). A STOP file ends the run between
+`--only=<text>` runs only the pages or workloads whose name contains it; `--iterations`,
+`--warmup` and `--warmup-ms` change the samples and the warm-up before them (the journal
+records what ran). A STOP file ends the run between
 launches. `perf_bench serve --root=tests/perf` serves the pages alone, to open one by hand.
 
 The `.pin` files are `key=value` lines: `name`, `version`, `build`, `binary`, `sha256`; Crane's
@@ -408,7 +478,8 @@ its tests byte for byte; `perf_bench validate` reads journals the same way. The 
 | `page`, `workload`, `kind`, `run` | what ran: `timed`, `chain`, `idle`, `startup`, `instances`, `gc_bench`, `retained` |
 | `status`, `message` | `ok`, `error`, `timeout`, `crash` or `unsupported`, and why |
 | `ops`, `wall_ms` | operations per sample and each sample's time (a chain: each step's load) |
-| `cpu_ms`, `instructions` | the process set's between the workload's marks |
+| `warmup` | a timed row's warm-up: the floor the run asked for (`min_runs`, `min_ms`) and what the page ran (`runs`, `ms`); absent from rows written before 2026-12-02 ("What each workload measures") |
+| `cpu_ms`, `instructions`, `cycles` | the process set's between the workload's marks; instructions and cycles where the host counts them (macOS; absent on Linux, and `cycles` from rows written before 2026-12-02) |
 | `memory` | footprint at start and end, peak, steady (`footprint_settled`), resident at end, processes |
 | `series` | a chain's footprint per step; instances' total with 1..k running |
 | `counters` | figures beyond the common ones: gc_bench rows' (Crane only), retained rows' collection, idle time and JS heap |
@@ -550,12 +621,14 @@ the lane's own mirror on the timing host, alternating in one window. The bar is 
 command reads them:
 
 ```bash
-# the default pass: time, CPU, instructions; steady and peak memory
+# the default pass: time, CPU, instructions; steady and peak memory; the warm-up's floor in time
+# (--warmup-ms, 200 by default)
 perf_bench run --suite=tests/perf/suite.json --root=tests/perf --out=<D> --round=<n> --runs=7 \
   --pin=crane.pin --pin=crane_base.pin
 # the memory pass: memory only, the allocator's deferred-reclamation ring off and ONE malloc magazine
 # on BOTH sides (MallocMaxMagazines=1: the user, 2026-11-23), and ALWAYS --collected: each timed
-# workload's footprint read once more after a full collection
+# workload's footprint read once more after a full collection; a --collected pass asks for the
+# warm-up of runs alone, warmup_ms=0 ([ruling netthread1-13])
 MallocLargeCache=0 MallocMaxMagazines=1 perf_bench run --suite=... --root=tests/perf --out=<M> --round=<n> --runs=9 \
   --pin=crane.pin --pin=crane_base.pin --collected
 # the pressure pass, where rule (b) is needed ([ruling mempress1-3]): the same, with Crane's consoles
@@ -906,8 +979,9 @@ figure stays macOS's**:
   (the tables lanes mem2, idle1 and ev2 wrote before this read `VmRSS`: they are higher by those
   pages);
 - CPU: `utime + stime` of `/proc/<pid>/stat`, all threads, in clock ticks - 10 ms steps;
-- instructions: not measured (the journal's field is absent). A counter on a process set from
-  outside misses what each thread did before the counter was opened;
+- instructions and cycles: not measured (the journal's fields are absent, and the report gives a
+  Linux row no clock). A counter on a process set from outside misses what each thread did before
+  the counter was opened;
 - the process set: the launched process and its descendants, from every thread's
   `/proc/<pid>/task/<tid>/children`;
 - `perf_bench gc-bench` runs each row under GNU time (`/usr/bin/time -v`): wall time and the
@@ -952,7 +1026,9 @@ points (`report.zig` `progress`).
     scale from 0, 100% the reference line). A round that changed the CPU target and rebuilt an
     earlier round's source for it gets one footnote sentence instead of a point (`targetChanges`:
     round 1's apple_m1 rebuild of round 0's source changed time by 0.991x and memory by 1.010x,
-    within the 5% noise limit). Under the charts, each round's line: its date, commit, CPU target,
+    within the 5% noise limit). So does the round from which Crane's timed workloads warm up for a
+    different least time (`warmupChanges`: a change of method in time, instructions and the
+    round's memory figures, named again in that round's own section). Under the charts, each round's line: its date, commit, CPU target,
     its two figures and what it changed (`round_notes`).
   - **The gap to the browsers**: a table, one row per browser, of Crane's time and memory as
     "N.NNx the browser's" in each round - the headline's geometric means, each round against each

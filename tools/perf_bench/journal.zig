@@ -198,6 +198,25 @@ pub const Memory = struct {
     footprint_peak_hw: ?u64 = null,
 };
 
+/// A timed row's warm-up (tests/perf/harness.js): the untimed runs before
+/// its begin mark. The run asks for at least `min_runs` of them
+/// (`--warmup`) lasting at least `min_ms` in all (`--warmup-ms`), and
+/// `runs` and `ms` are what the page ran - from the first run's start to
+/// the last one's end. A floor in time as well as in runs, as criterion's
+/// warm_up_time, JMH's timed warm-up iterations and Google Benchmark's
+/// min_warmup_time have one: after the idle time before a workload the
+/// CPU's clock is still rising, and a workload whose runs are short was
+/// otherwise timed on the rise (GitHub #76, lane netthread1's probe of
+/// 2026-12-02 - docs/performance.md, "What each workload measures").
+/// Absent from rows written before it was recorded: a line without it is
+/// byte for byte what it was.
+pub const Warmup = struct {
+    min_runs: u32,
+    min_ms: f64,
+    runs: u32,
+    ms: f64,
+};
+
 pub const Record = struct {
     format: []const u8,
     /// The perf round (0 is the baseline before any perf change).
@@ -217,6 +236,9 @@ pub const Record = struct {
     message: ?[]const u8 = null,
     /// Operations per timed sample.
     ops: u64 = 0,
+    /// timed: the warm-up before the samples, where the harness reports it
+    /// (`Warmup`).
+    warmup: ?Warmup = null,
     /// Wall time of each sample (timed), step (chain) or run (startup,
     /// gc_bench), in milliseconds.
     wall_ms: []const f64 = &.{},
@@ -225,6 +247,13 @@ pub const Record = struct {
     /// Instructions retired by the process set between the marks, where the
     /// host counts them.
     instructions: ?u64 = null,
+    /// CPU cycles the process set ran between the marks, where the host
+    /// counts them (macOS: `ri_cycles`; Linux counts none, and the field is
+    /// left out, as `instructions` is). Over `cpu_ms`, the clock the
+    /// workload ran at: a time that moves with the same instructions and
+    /// cycles moved with the clock, not with the code (GitHub #76). Absent
+    /// from rows written before it was recorded.
+    cycles: ?u64 = null,
     memory: ?Memory = null,
     /// chain: the footprint after each step; instances: with 1..k running.
     series: []const u64 = &.{},
@@ -261,6 +290,7 @@ pub const ValidationError = error{
     BadSeries,
     NegativeOrNonFinite,
     PeakBelowSample,
+    BadWarmup,
 };
 
 /// What the types alone cannot say about a record.
@@ -278,6 +308,15 @@ pub fn validate(r: Record) ValidationError!void {
     }
     for (r.wall_ms) |v| try nonNegative(v);
     if (r.cpu_ms) |v| try nonNegative(v);
+    if (r.warmup) |wu| {
+        try nonNegative(wu.min_ms);
+        try nonNegative(wu.ms);
+        // Only a timed row warms up (harness.js runs no other kind's).
+        if (r.kind != .timed) return error.BadWarmup;
+        // The floor the run asked for, honoured: at least so many runs, for
+        // at least so long (collector.zig fails a row whose page did not).
+        if (wu.runs < wu.min_runs or wu.ms < wu.min_ms) return error.BadWarmup;
+    }
     if (r.launch_ms) |v| try nonNegative(v);
     if (r.memory) |m| {
         if (m.footprint_peak < m.footprint_end or m.footprint_peak < m.footprint_start) return error.PeakBelowSample;
@@ -397,6 +436,7 @@ pub fn writeLine(w: *Io.Writer, r: Record) Io.Writer.Error!void {
     }
     if (r.cpu_ms) |v| copy.cpu_ms = roundUs(v);
     if (r.launch_ms) |v| copy.launch_ms = roundUs(v);
+    if (r.warmup) |wu| copy.warmup.?.ms = roundUs(wu.ms);
     try std.json.Stringify.value(copy, .{ .emit_null_optional_fields = false }, w);
     try w.writeByte('\n');
 }
@@ -492,6 +532,61 @@ test "a row with the kernel's high-water mark carries it last in its memory; eve
     try testing.expect(std.mem.indexOf(u8, out.written(), "\"processes\":1,\"footprint_peak_hw\":2048}") != null);
     const back = try parseLine(arena.allocator(), std.mem.trimEnd(u8, out.written(), "\n"));
     try testing.expectEqual(@as(?u64, 2048), back.memory.?.footprint_peak_hw);
+}
+
+test "a timed row's warm-up and cycles: written beside their neighbours; a line without them is what it was" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    // The pinned line has neither (the first test), and reads with neither.
+    const plain = try parseLine(arena.allocator(), std.mem.trimEnd(u8, golden_timed, "\n"));
+    try testing.expectEqual(@as(?Warmup, null), plain.warmup);
+    try testing.expectEqual(@as(?u64, null), plain.cycles);
+    var r = sampleTimed();
+    r.instructions = 1_000_000;
+    r.cycles = 400_000;
+    r.warmup = .{ .min_runs = 3, .min_ms = 200, .runs = 41, .ms = 203.4567891 };
+    var out: Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try writeLine(&out.writer, r);
+    // The warm-up after the operations, before the samples; the cycles after
+    // the instructions; the warm-up's time rounded to the microsecond.
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\"ops\":100000,\"warmup\":{\"min_runs\":3,\"min_ms\":200,\"runs\":41,\"ms\":203.457},\"wall_ms\":[12.5,12.25],\"cpu_ms\":25,\"instructions\":1000000,\"cycles\":400000,\"memory\":") != null);
+    const back = try parseLine(arena.allocator(), std.mem.trimEnd(u8, out.written(), "\n"));
+    try testing.expectEqual(@as(?u64, 400_000), back.cycles);
+    try testing.expectEqual(@as(u32, 41), back.warmup.?.runs);
+    try testing.expectEqual(@as(f64, 203.457), back.warmup.?.ms);
+    try testing.expectEqual(@as(u32, 3), back.warmup.?.min_runs);
+    try testing.expectEqual(@as(f64, 200), back.warmup.?.min_ms);
+}
+
+test "validation: a warm-up honours the floor the run asked for, and only a timed row has one" {
+    var r = sampleTimed();
+    // Exactly the floor honours it.
+    r.warmup = .{ .min_runs = 3, .min_ms = 200, .runs = 3, .ms = 200 };
+    try validate(r);
+    // Fewer runs than asked.
+    r.warmup = .{ .min_runs = 3, .min_ms = 200, .runs = 2, .ms = 250 };
+    try testing.expectError(error.BadWarmup, validate(r));
+    // Not as long as asked.
+    r.warmup = .{ .min_runs = 3, .min_ms = 200, .runs = 7, .ms = 199.9 };
+    try testing.expectError(error.BadWarmup, validate(r));
+    // A time that is not one.
+    r.warmup = .{ .min_runs = 3, .min_ms = 200, .runs = 7, .ms = std.math.nan(f64) };
+    try testing.expectError(error.NegativeOrNonFinite, validate(r));
+    r.warmup = .{ .min_runs = 3, .min_ms = -1, .runs = 7, .ms = 10 };
+    try testing.expectError(error.NegativeOrNonFinite, validate(r));
+    // A floor of no time is the count alone (`--warmup-ms=0`).
+    r.warmup = .{ .min_runs = 3, .min_ms = 0, .runs = 3, .ms = 9.5 };
+    try validate(r);
+    // A row that failed says why; it carries no warm-up to check.
+    r = sampleTimed();
+    r.status = .@"error";
+    r.message = "fetch.loopback-stream: the page did not warm up for the floor the run asked";
+    try validate(r);
+    // Only a timed row warms up.
+    var kept = sampleRetained();
+    kept.warmup = .{ .min_runs = 3, .min_ms = 200, .runs = 3, .ms = 200 };
+    try testing.expectError(error.BadWarmup, validate(kept));
 }
 
 test "the pinned line reads back into the same record" {
