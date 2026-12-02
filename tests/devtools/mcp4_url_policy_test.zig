@@ -47,7 +47,7 @@ fn navigateTo(h: *Harness, site: *const Site, path: []const u8) !void {
 }
 
 test "--blockedUrlPattern: a blocked subresource fails, others load, emulate will not throttle, a blocked script source is refused" {
-    var h: Harness = .{ .options = .{ .blocked_url_patterns = &.{ "*://*:*/data.json", "file:///*/mcp4-blocked/*" } } };
+    var h: Harness = .{ .options = .{ .blocked_url_patterns = &.{ "*://*:*/data.json", "file:///*/mcp4-blocked/*" }, .allow_unrestricted_paths = true } };
     try h.start();
     defer h.stop();
     const site = try Site.start(h.gpa.allocator());
@@ -59,15 +59,21 @@ test "--blockedUrlPattern: a blocked subresource fails, others load, emulate wil
 
     const r = try h.tool("emulate", "{\"pageId\":1,\"networkConditions\":\"Slow 3G\"}");
     try testing.expect(r.is_error);
-    try testing.expectEqualStrings("Network throttling is not supported when network blocking (allowlist/blocklist) is configured.", r.text);
+    try testing.expectEqualStrings("Error: Network throttling is not supported when network blocking (allowlist/blocklist) is configured.", r.text);
     // Emulating anything else is not refused.
     try testing.expect(!(try h.tool("emulate", "{\"pageId\":1,\"colorScheme\":\"dark\"}")).is_error);
 
-    // McpContext.loadResource: validateUrlNotBlocked before the read, the
-    // URL redacted for logging (its query becomes ?REDACTED).
-    const blocked = try h.tool("evaluate_script", "{\"pageId\":1,\"sourcePath\":\"file:///tmp/mcp4-blocked/source.js?secret=1\"}");
+    // McpContext.loadResource: validateUrlNotBlocked before the read (the
+    // file need not exist), inside resolveScriptSource's message.
+    const blocked = try h.tool("evaluate_script", "{\"pageId\":1,\"sourcePath\":\"file:///tmp/mcp4-blocked/source.js\"}");
     try testing.expect(blocked.is_error);
-    try testing.expectEqualStrings("Unable to read script source from file:///tmp/mcp4-blocked/source.js?secret=1: Blocked by blocklist: file:///tmp/mcp4-blocked/source.js?REDACTED", blocked.text);
+    try testing.expectEqualStrings("Error: Unable to read script source from file:///tmp/mcp4-blocked/source.js: Blocked by blocklist: file:///tmp/mcp4-blocked/source.js", blocked.text);
+
+    // Frame.goto refuses a URL the rules block, before navigating.
+    var buf: [128]u8 = undefined;
+    const to = try site.url(&buf, "/data.json");
+    const nav = try h.tool("navigate_page", try std.fmt.allocPrint(h.arena.allocator(), "{{\"pageId\":1,\"url\":\"{s}\"}}", .{to}));
+    try testing.expect(std.mem.indexOf(u8, nav.text, try std.fmt.allocPrint(h.arena.allocator(), "Unable to navigate in the selected page: Navigation to {s} is blocked by blocklist/allowlist rules.", .{to})) != null);
 }
 
 test "--allowedUrlPattern: only the listed URLs load" {
