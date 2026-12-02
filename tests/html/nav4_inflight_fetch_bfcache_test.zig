@@ -57,7 +57,37 @@ const xhr_page = "<!doctype html><title>xhr</title><script>" ++
     "x.send(); }" ++
     "</script>";
 
+/// A page whose pagehide listener starts a POST fetch() from a microtask -
+/// the shape of WPT's dispatcher, which sends a remote context's result that
+/// way (html/browsers/browsing-the-web/back-forward-cache/
+/// pagehide-event-handler-microtasks.window.js) - noting how it ends.
+const pagehide_fetch_page = "<!doctype html><title>pagehide fetch</title><script>" ++
+    "var log = []; var loads = (globalThis.loads || 0) + 1; var outcome = 'pending';" ++
+    "addEventListener('pageshow', e => log.push('pageshow:' + e.persisted));" ++
+    "addEventListener('pagehide', e => { log.push('pagehide:' + e.persisted);" ++
+    " Promise.resolve().then(() => fetch('/held-post.txt', { method: 'POST', body: 'sent-in-pagehide' })" ++
+    ".then(r => r.text()).then(t => { outcome = 'ok:' + t; }, e => { outcome = e.name; })); });" ++
+    "</script>";
+
+/// The same page with an XMLHttpRequest POST: `outcome` records its first
+/// terminal event, `events` every event it fires.
+const pagehide_xhr_page = "<!doctype html><title>pagehide xhr</title><script>" ++
+    "var log = []; var loads = (globalThis.loads || 0) + 1; var outcome = 'pending'; var events = [];" ++
+    "addEventListener('pageshow', e => log.push('pageshow:' + e.persisted));" ++
+    "addEventListener('pagehide', e => { log.push('pagehide:' + e.persisted);" ++
+    " Promise.resolve().then(() => { const x = new XMLHttpRequest(); x.open('POST', '/held-post.txt');" ++
+    " for (const type of ['readystatechange', 'load', 'error', 'abort', 'loadend'])" ++
+    " x.addEventListener(type, () => { events.push(type + ':' + x.readyState); if (outcome === 'pending' && type !== 'readystatechange') outcome = type === 'load' ? 'load:' + x.responseText : type; });" ++
+    " x.send('sent-in-pagehide'); }); });" ++
+    "</script>";
+
 const routes = [_]http.Route{
+    .{ .path = "/pagehide-fetch.html", .content_type = "text/html", .body = pagehide_fetch_page },
+    .{ .path = "/pagehide-xhr.html", .content_type = "text/html", .body = pagehide_xhr_page },
+    // The POST the pagehide listener sends, answered only once the test
+    // releases it: at the server with its answer still to come while the
+    // page is cached.
+    .{ .path = "/held-post.txt", .content_type = "text/plain", .body = "held-post-body", .held = true },
     .{ .path = "/fetch.html", .content_type = "text/html", .body = fetch_page },
     .{ .path = "/xhr.html", .content_type = "text/html", .body = xhr_page },
     .{ .path = "/b.html", .content_type = "text/html", .body = "<!doctype html><title>b</title>" },
@@ -303,3 +333,69 @@ test "window.stop() cancels the page's fetch, which rejects with a TypeError (Ch
     fixture.server.release("/held.txt");
     try fixture.turn(50);
 }
+
+// Lane flakes5 (queue 121): a fetch() the page's own pagehide listener starts
+// while the page goes into the back/forward cache - after the navigation's
+// "abort a document" (navigate step 24.3), so nothing but the store step
+// (FetchCall.storeInCache, unload step 18) can end it. Which way it ends is
+// the browsers' split (wpt.fyi stable, 8 runs each, 2026-12-02,
+// pagehide-event-handler-microtasks.window.js): Chrome 158 and Firefox 161
+// send it (PASS 8/8), Safari 27.2 cancels it before it leaves (TIMEOUT 8/8).
+// Crane cancelled it at the store step, but since the network thread
+// (90fa43b2c) the request may already have left by then: whether the server
+// got it was a race, and the WPT file timed out in 2-4 of 20 runs (55 of 60
+// runs had sent it before the cancel reached the network thread, 5 had not -
+// those 5 timed out).
+// The integrator's ruling flakes5-1 (2026-12-02, on the user's rule that such
+// splits are the integrator's to decide): the majority and the spec - a
+// request the page's own beforeunload, pagehide or unload listeners start is
+// not cancelled by the store step; it goes on, and settles once the page is
+// shown again. A request in flight when the navigation starts keeps the
+// Safari rule above.
+
+test "a fetch() its pagehide listener starts as the page is kept goes on - the server gets it, and the page has its response once shown again (Chrome, Firefox; HTML unload step 20 destroys only an unsalvageable document)" {
+    const fixture = try Fixture.start();
+    defer fixture.stop();
+    const bc = try fixture.openPopup("/pagehide-fetch.html");
+    const realm_a = activeRealm(bc).?;
+
+    try fixture.goTo(bc, "location.href = '/b.html'", "/b.html");
+    try testing.expectEqual(@as(usize, 1), fixture.cached());
+    // The request reaches the server although the page is cached.
+    try fixture.awaitRequests("/held-post.txt", 1);
+    // Its answer arrives while the page is cached: nothing of it runs there.
+    fixture.server.release("/held-post.txt");
+    try fixture.turn(100);
+    try expectIn(realm_a, "outcome", "pending");
+
+    try fixture.goTo(bc, "history.back()", "/pagehide-fetch.html");
+    try testing.expectEqual(realm_a, activeRealm(bc).?);
+    try expectIn(realm_a, "log.join()", "pageshow:false,pagehide:true,pageshow:true");
+    // Shown again, the fetch settles with the response that waited.
+    const outcome = try fixture.awaitOutcome(realm_a);
+    defer testing.allocator.free(outcome);
+    try testing.expectEqualStrings("ok:held-post-body", outcome);
+}
+
+
+test "an XMLHttpRequest its pagehide listener sends as the page is kept goes on - the server gets it, and the page has its load once shown again (Chrome, Firefox)" {
+    const fixture = try Fixture.start();
+    defer fixture.stop();
+    const bc = try fixture.openPopup("/pagehide-xhr.html");
+    const realm_a = activeRealm(bc).?;
+
+    try fixture.goTo(bc, "location.href = '/b.html'", "/b.html");
+    try testing.expectEqual(@as(usize, 1), fixture.cached());
+    try fixture.awaitRequests("/held-post.txt", 1);
+    fixture.server.release("/held-post.txt");
+    try fixture.turn(100);
+    try expectIn(realm_a, "outcome", "pending");
+
+    try fixture.goTo(bc, "history.back()", "/pagehide-xhr.html");
+    try testing.expectEqual(realm_a, activeRealm(bc).?);
+    try expectIn(realm_a, "log.join()", "pageshow:false,pagehide:true,pageshow:true");
+    const outcome = try fixture.awaitOutcome(realm_a);
+    defer testing.allocator.free(outcome);
+    try testing.expectEqualStrings("load:held-post-body", outcome);
+}
+
