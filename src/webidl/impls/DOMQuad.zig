@@ -13,6 +13,7 @@ const enums = @import("enums");
 const dictionaries = @import("dictionaries");
 const callbacks = @import("callbacks");
 const webidl = @import("webidl");
+const geometry = @import("css").geometry;
 const DOMQuad = interfaces.DOMQuad;
 const DOMPoint = interfaces.DOMPoint;
 const DOMRect = interfaces.DOMRect;
@@ -196,11 +197,13 @@ pub fn call_getBounds(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const x4 = getPointX(state.own.p4);
     const y4 = getPointY(state.own.p4);
 
-    // Calculate bounding box
-    const min_x = @min(@min(x1, x2), @min(x3, x4));
-    const max_x = @max(@max(x1, x2), @max(x3, x4));
-    const min_y = @min(@min(y1, y2), @min(y3, y4));
-    const max_y = @max(@max(y1, y2), @max(y3, y4));
+    // Steps 2-5: left, top, right and bottom are the NaN-safe minimum and
+    // maximum of the four points' coordinates (one NaN makes the result NaN;
+    // Zig's @min/@max would drop it).
+    const min_x = geometry.jsMin(geometry.jsMin(x1, x2), geometry.jsMin(x3, x4));
+    const max_x = geometry.jsMax(geometry.jsMax(x1, x2), geometry.jsMax(x3, x4));
+    const min_y = geometry.jsMin(geometry.jsMin(y1, y2), geometry.jsMin(y3, y4));
+    const max_y = geometry.jsMax(geometry.jsMax(y1, y2), geometry.jsMax(y3, y4));
 
     const width = max_x - min_x;
     const height = max_y - min_y;
