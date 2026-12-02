@@ -3,6 +3,7 @@
 const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
@@ -21,16 +22,26 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for patternUnits
+/// SVG 2 pservers.html (SVGPatternElement): patternUnits reflects patternUnits;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.pattern_units).
 pub fn get_patternUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "patternUnits",
+        .keywords = &dom.svg_enumerations.pattern_units,
+    });
 }
 
-/// Getter for patternContentUnits
+/// SVG 2 pservers.html (SVGPatternElement): patternContentUnits reflects patternContentUnits;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.pattern_content_units).
 pub fn get_patternContentUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "patternContentUnits",
+        .keywords = &dom.svg_enumerations.pattern_content_units,
+    });
 }
 
 /// Getter for patternTransform

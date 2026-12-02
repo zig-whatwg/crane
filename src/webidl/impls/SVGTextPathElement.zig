@@ -3,6 +3,7 @@
 const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
@@ -27,27 +28,35 @@ pub fn get_startOffset(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return error.NotImplemented;
 }
 
-/// Getter for method
+/// SVG 2 text.html (SVGTextPathElement): method reflects method;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.text_path_method).
 pub fn get_method(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "method",
+        .keywords = &dom.svg_enumerations.text_path_method,
+    });
 }
 
-/// Getter for spacing
+/// SVG 2 text.html (SVGTextPathElement): spacing reflects spacing;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.text_path_spacing).
 pub fn get_spacing(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "spacing",
+        .keywords = &dom.svg_enumerations.text_path_spacing,
+    });
 }
 
-/// Getter for side.
-/// TODO(SVG animated enumerations): SVG 2 11.13.5 "Interface
-/// SVGTextPathElement" (https://w3c.github.io/svgwg/svg2-draft/text.html#InterfaceSVGTextPathElement):
-/// "The side IDL attribute reflects the 'side' content attribute", an
-/// SVGAnimatedEnumeration with the numeric side type constants (the generated
-/// TEXTPATH_SIDETYPE_*). Crane has no SVGAnimatedEnumeration yet - method and
-/// spacing above wait for it too - so this reports error.NotImplemented until
-/// that follow-up (lane webref1, ruling webref1-5).
+/// SVG 2 text.html (SVGTextPathElement): side reflects side (exposed by webref1, ruling webref1-5);
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.text_path_side).
 pub fn get_side(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "side",
+        .keywords = &dom.svg_enumerations.text_path_side,
+    });
 }
