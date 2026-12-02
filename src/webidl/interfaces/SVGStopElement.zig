@@ -348,8 +348,8 @@ pub const SVGStopElement = struct {
             return cached;
         }
         const value = try SVGStopElementImpl.get_offset(instance);
+        try @import("dom").same_object_cache.made(instance, value, "offset", .impl_keeps);
         state.own.cached_offset = value;
-        @import("dom").same_object_cache.made(instance, value, "offset");
         return value;
     }
 };

@@ -264,8 +264,8 @@ pub const Bluetooth = struct {
             return cached;
         }
         const value = try BluetoothImpl.get_referringDevice(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "referringDevice", .impl_keeps);
         state.own.cached_referringDevice = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "referringDevice");
         return value;
     }
 

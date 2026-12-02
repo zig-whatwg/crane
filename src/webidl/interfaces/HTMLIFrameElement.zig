@@ -540,8 +540,8 @@ pub const HTMLIFrameElement = struct {
             return cached;
         }
         const value = if (comptime @hasDecl(HTMLIFrameElementImpl, "get_sandbox")) try HTMLIFrameElementImpl.get_sandbox(instance) else try reflection.get(*runtime.Instance, instance, .{ .name = "sandbox" });
+        try @import("dom").same_object_cache.made(instance, value, "sandbox", @as(@import("dom").same_object_cache.Made, if (comptime @hasDecl(HTMLIFrameElementImpl, "get_sandbox")) .impl_keeps else .per_miss));
         state.own.cached_sandbox = value;
-        @import("dom").same_object_cache.made(instance, value, "sandbox");
         return value;
     }
 
@@ -796,8 +796,8 @@ pub const HTMLIFrameElement = struct {
             return cached;
         }
         const value = try HTMLIFrameElementImpl.get_permissionsPolicy(instance);
+        try @import("dom").same_object_cache.made(instance, value, "permissionsPolicy", .impl_keeps);
         state.own.cached_permissionsPolicy = value;
-        @import("dom").same_object_cache.made(instance, value, "permissionsPolicy");
         return value;
     }
 

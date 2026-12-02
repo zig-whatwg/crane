@@ -501,8 +501,8 @@ pub const ElementInternals = struct {
             return cached;
         }
         const value = try ElementInternalsImpl.get_states(instance);
+        try @import("dom").same_object_cache.made(instance, value, "states", .impl_keeps);
         state.own.cached_states = value;
-        @import("dom").same_object_cache.made(instance, value, "states");
         return value;
     }
 

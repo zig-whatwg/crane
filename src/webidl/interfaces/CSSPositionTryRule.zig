@@ -188,8 +188,8 @@ pub const CSSPositionTryRule = struct {
             return cached;
         }
         const value = try CSSPositionTryRuleImpl.get_style(instance);
+        try @import("dom").same_object_cache.made(instance, value, "style", .impl_keeps);
         state.own.cached_style = value;
-        @import("dom").same_object_cache.made(instance, value, "style");
         return value;
     }
 

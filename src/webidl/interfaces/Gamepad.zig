@@ -248,8 +248,8 @@ pub const Gamepad = struct {
             return cached;
         }
         const value = try GamepadImpl.get_vibrationActuator(instance);
+        try @import("dom").same_object_cache.made(instance, value, "vibrationActuator", .impl_keeps);
         state.own.cached_vibrationActuator = value;
-        @import("dom").same_object_cache.made(instance, value, "vibrationActuator");
         return value;
     }
 

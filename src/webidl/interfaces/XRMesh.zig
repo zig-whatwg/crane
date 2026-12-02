@@ -181,8 +181,8 @@ pub const XRMesh = struct {
             return cached;
         }
         const value = try XRMeshImpl.get_meshSpace(instance);
+        try @import("dom").same_object_cache.made(instance, value, "meshSpace", .impl_keeps);
         state.own.cached_meshSpace = value;
-        @import("dom").same_object_cache.made(instance, value, "meshSpace");
         return value;
     }
 

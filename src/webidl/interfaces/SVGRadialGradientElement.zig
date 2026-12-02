@@ -376,8 +376,8 @@ pub const SVGRadialGradientElement = struct {
             return cached;
         }
         const value = try SVGRadialGradientElementImpl.get_cx(instance);
+        try @import("dom").same_object_cache.made(instance, value, "cx", .impl_keeps);
         state.own.cached_cx = value;
-        @import("dom").same_object_cache.made(instance, value, "cx");
         return value;
     }
 
@@ -389,8 +389,8 @@ pub const SVGRadialGradientElement = struct {
             return cached;
         }
         const value = try SVGRadialGradientElementImpl.get_cy(instance);
+        try @import("dom").same_object_cache.made(instance, value, "cy", .impl_keeps);
         state.own.cached_cy = value;
-        @import("dom").same_object_cache.made(instance, value, "cy");
         return value;
     }
 
@@ -402,8 +402,8 @@ pub const SVGRadialGradientElement = struct {
             return cached;
         }
         const value = try SVGRadialGradientElementImpl.get_r(instance);
+        try @import("dom").same_object_cache.made(instance, value, "r", .impl_keeps);
         state.own.cached_r = value;
-        @import("dom").same_object_cache.made(instance, value, "r");
         return value;
     }
 
@@ -415,8 +415,8 @@ pub const SVGRadialGradientElement = struct {
             return cached;
         }
         const value = try SVGRadialGradientElementImpl.get_fx(instance);
+        try @import("dom").same_object_cache.made(instance, value, "fx", .impl_keeps);
         state.own.cached_fx = value;
-        @import("dom").same_object_cache.made(instance, value, "fx");
         return value;
     }
 
@@ -428,8 +428,8 @@ pub const SVGRadialGradientElement = struct {
             return cached;
         }
         const value = try SVGRadialGradientElementImpl.get_fy(instance);
+        try @import("dom").same_object_cache.made(instance, value, "fy", .impl_keeps);
         state.own.cached_fy = value;
-        @import("dom").same_object_cache.made(instance, value, "fy");
         return value;
     }
 
@@ -441,8 +441,8 @@ pub const SVGRadialGradientElement = struct {
             return cached;
         }
         const value = try SVGRadialGradientElementImpl.get_fr(instance);
+        try @import("dom").same_object_cache.made(instance, value, "fr", .impl_keeps);
         state.own.cached_fr = value;
-        @import("dom").same_object_cache.made(instance, value, "fr");
         return value;
     }
 };

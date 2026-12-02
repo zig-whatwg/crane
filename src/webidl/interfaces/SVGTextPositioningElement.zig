@@ -390,8 +390,8 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_x(instance);
+        try @import("dom").same_object_cache.made(instance, value, "x", .impl_keeps);
         state.own.cached_x = value;
-        @import("dom").same_object_cache.made(instance, value, "x");
         return value;
     }
 
@@ -403,8 +403,8 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_y(instance);
+        try @import("dom").same_object_cache.made(instance, value, "y", .impl_keeps);
         state.own.cached_y = value;
-        @import("dom").same_object_cache.made(instance, value, "y");
         return value;
     }
 
@@ -416,8 +416,8 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_dx(instance);
+        try @import("dom").same_object_cache.made(instance, value, "dx", .impl_keeps);
         state.own.cached_dx = value;
-        @import("dom").same_object_cache.made(instance, value, "dx");
         return value;
     }
 
@@ -429,8 +429,8 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_dy(instance);
+        try @import("dom").same_object_cache.made(instance, value, "dy", .impl_keeps);
         state.own.cached_dy = value;
-        @import("dom").same_object_cache.made(instance, value, "dy");
         return value;
     }
 
@@ -442,8 +442,8 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_rotate(instance);
+        try @import("dom").same_object_cache.made(instance, value, "rotate", .impl_keeps);
         state.own.cached_rotate = value;
-        @import("dom").same_object_cache.made(instance, value, "rotate");
         return value;
     }
 };

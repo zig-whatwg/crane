@@ -278,7 +278,6 @@ pub const HTMLFieldSetElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
-            cached_elements: ?*runtime.Instance = null,
             cached_validity: ?*runtime.Instance = null,
             _internal: ?*HTMLFieldSetElementImpl.InternalState = null,
         },
@@ -458,15 +457,7 @@ pub const HTMLFieldSetElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_elements(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        const state = instance.getState(State);
-        // [SameObject] - Return cached instance
-        if (state.own.cached_elements) |cached| {
-            return cached;
-        }
-        const value = try HTMLFieldSetElementImpl.get_elements(instance);
-        state.own.cached_elements = value;
-        @import("dom").same_object_cache.made(instance, value, "elements");
-        return value;
+        return try HTMLFieldSetElementImpl.get_elements(instance);
     }
 
     pub fn get_willValidate(instance: *runtime.Instance) anyerror!bool {
@@ -481,8 +472,8 @@ pub const HTMLFieldSetElement = struct {
             return cached;
         }
         const value = try HTMLFieldSetElementImpl.get_validity(instance);
+        try @import("dom").same_object_cache.made(instance, value, "validity", .impl_keeps);
         state.own.cached_validity = value;
-        @import("dom").same_object_cache.made(instance, value, "validity");
         return value;
     }
 

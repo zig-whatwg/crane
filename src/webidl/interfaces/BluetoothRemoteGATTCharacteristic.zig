@@ -241,8 +241,8 @@ pub const BluetoothRemoteGATTCharacteristic = struct {
             return cached;
         }
         const value = try BluetoothRemoteGATTCharacteristicImpl.get_service(instance);
+        try @import("dom").same_object_cache.made(instance, value, "service", .impl_keeps);
         state.own.cached_service = value;
-        @import("dom").same_object_cache.made(instance, value, "service");
         return value;
     }
 

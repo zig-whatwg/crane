@@ -1500,8 +1500,8 @@ pub const Window = struct {
             return cached;
         }
         const value = try WindowImpl.get_cookieStore(instance);
+        try @import("dom").same_object_cache.made(instance, value, "cookieStore", .impl_keeps);
         state.own.cached_cookieStore = value;
-        @import("dom").same_object_cache.made(instance, value, "cookieStore");
         return value;
     }
 
@@ -1517,8 +1517,8 @@ pub const Window = struct {
             return cached;
         }
         const value = try WindowImpl.get_viewport(instance);
+        try @import("dom").same_object_cache.made(instance, value, "viewport", .impl_keeps);
         state.own.cached_viewport = value;
-        @import("dom").same_object_cache.made(instance, value, "viewport");
         return value;
     }
 
@@ -1538,8 +1538,8 @@ pub const Window = struct {
             return cached;
         }
         const value = try WindowImpl.get_screen(instance);
+        try @import("dom").same_object_cache.made(instance, value, "screen", .impl_keeps);
         state.own.cached_screen = value;
-        @import("dom").same_object_cache.made(instance, value, "screen");
         return value;
     }
 
@@ -1559,8 +1559,8 @@ pub const Window = struct {
             return cached;
         }
         const value = try WindowImpl.get_visualViewport(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "visualViewport", .impl_keeps);
         state.own.cached_visualViewport = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "visualViewport");
         return value;
     }
 
@@ -1749,8 +1749,8 @@ pub const Window = struct {
             return cached;
         }
         const value = try WindowImpl.get_documentPictureInPicture(instance);
+        try @import("dom").same_object_cache.made(instance, value, "documentPictureInPicture", .impl_keeps);
         state.own.cached_documentPictureInPicture = value;
-        @import("dom").same_object_cache.made(instance, value, "documentPictureInPicture");
         return value;
     }
 
@@ -1779,8 +1779,8 @@ pub const Window = struct {
             return cached;
         }
         const value = try WindowImpl.get_external(instance);
+        try @import("dom").same_object_cache.made(instance, value, "external", .impl_keeps);
         state.own.cached_external = value;
-        @import("dom").same_object_cache.made(instance, value, "external");
         return value;
     }
 
@@ -1860,8 +1860,8 @@ pub const Window = struct {
             return cached;
         }
         const value = try WindowImpl.get_speechSynthesis(instance);
+        try @import("dom").same_object_cache.made(instance, value, "speechSynthesis", .impl_keeps);
         state.own.cached_speechSynthesis = value;
-        @import("dom").same_object_cache.made(instance, value, "speechSynthesis");
         return value;
     }
 
@@ -2266,8 +2266,8 @@ pub const Window = struct {
             return cached;
         }
         const value = try mixins.WindowOrWorkerGlobalScope.get_indexedDB(instance);
+        try @import("dom").same_object_cache.made(instance, value, "indexedDB", .impl_keeps);
         state.own.cached_indexedDB = value;
-        @import("dom").same_object_cache.made(instance, value, "indexedDB");
         return value;
     }
 
@@ -2287,8 +2287,8 @@ pub const Window = struct {
             return cached;
         }
         const value = try mixins.WindowOrWorkerGlobalScope.get_caches(instance);
+        try @import("dom").same_object_cache.made(instance, value, "caches", .impl_keeps);
         state.own.cached_caches = value;
-        @import("dom").same_object_cache.made(instance, value, "caches");
         return value;
     }
 
@@ -2302,8 +2302,8 @@ pub const Window = struct {
             return cached;
         }
         const value = try mixins.WindowOrWorkerGlobalScope.get_crypto(instance);
+        try @import("dom").same_object_cache.made(instance, value, "crypto", .impl_keeps);
         state.own.cached_crypto = value;
-        @import("dom").same_object_cache.made(instance, value, "crypto");
         return value;
     }
 

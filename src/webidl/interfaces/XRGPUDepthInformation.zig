@@ -179,8 +179,8 @@ pub const XRGPUDepthInformation = struct {
             return cached;
         }
         const value = try XRGPUDepthInformationImpl.get_texture(instance);
+        try @import("dom").same_object_cache.made(instance, value, "texture", .impl_keeps);
         state.own.cached_texture = value;
-        @import("dom").same_object_cache.made(instance, value, "texture");
         return value;
     }
 

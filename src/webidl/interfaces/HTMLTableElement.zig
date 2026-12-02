@@ -303,8 +303,6 @@ pub const HTMLTableElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
-            cached_tBodies: ?*runtime.Instance = null,
-            cached_rows: ?*runtime.Instance = null,
             _internal: ?*HTMLTableElementImpl.InternalState = null,
         },
     );
@@ -424,7 +422,6 @@ pub const HTMLTableElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(HTMLTableElementImpl, "deinit") and @hasDecl(HTMLTableElementImpl, "deinitOwn")) @compileError("HTMLTableElementImpl defines both deinit and deinitOwn");
-        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(HTMLTableElementImpl, "deinit")) return HTMLTableElementImpl.deinit(instance);
         if (comptime @hasDecl(HTMLTableElementImpl, "deinitOwn")) HTMLTableElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -505,28 +502,12 @@ pub const HTMLTableElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_tBodies(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        const state = instance.getState(State);
-        // [SameObject] - Return cached instance
-        if (state.own.cached_tBodies) |cached| {
-            return cached;
-        }
-        const value = try HTMLTableElementImpl.get_tBodies(instance);
-        state.own.cached_tBodies = value;
-        @import("dom").same_object_cache.made(instance, value, "tBodies");
-        return value;
+        return try HTMLTableElementImpl.get_tBodies(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_rows(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        const state = instance.getState(State);
-        // [SameObject] - Return cached instance
-        if (state.own.cached_rows) |cached| {
-            return cached;
-        }
-        const value = try HTMLTableElementImpl.get_rows(instance);
-        state.own.cached_rows = value;
-        @import("dom").same_object_cache.made(instance, value, "rows");
-        return value;
+        return try HTMLTableElementImpl.get_rows(instance);
     }
 
     const reflection = @import("dom").reflection;

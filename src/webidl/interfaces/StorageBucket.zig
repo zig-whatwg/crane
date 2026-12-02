@@ -213,8 +213,8 @@ pub const StorageBucket = struct {
             return cached;
         }
         const value = try StorageBucketImpl.get_indexedDB(instance);
+        try @import("dom").same_object_cache.made(instance, value, "indexedDB", .impl_keeps);
         state.own.cached_indexedDB = value;
-        @import("dom").same_object_cache.made(instance, value, "indexedDB");
         return value;
     }
 
@@ -226,8 +226,8 @@ pub const StorageBucket = struct {
             return cached;
         }
         const value = try StorageBucketImpl.get_caches(instance);
+        try @import("dom").same_object_cache.made(instance, value, "caches", .impl_keeps);
         state.own.cached_caches = value;
-        @import("dom").same_object_cache.made(instance, value, "caches");
         return value;
     }
 

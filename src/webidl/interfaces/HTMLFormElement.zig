@@ -313,7 +313,6 @@ pub const HTMLFormElement = struct {
         Meta.MixinTypes,
         struct {
             cached_relList: ?*runtime.Instance = null,
-            cached_elements: ?*runtime.Instance = null,
             _internal: ?*HTMLFormElementImpl.InternalState = null,
         },
     );
@@ -625,8 +624,8 @@ pub const HTMLFormElement = struct {
             return cached;
         }
         const value = if (comptime @hasDecl(HTMLFormElementImpl, "get_relList")) try HTMLFormElementImpl.get_relList(instance) else try reflection.get(*runtime.Instance, instance, .{ .name = "rel" });
+        try @import("dom").same_object_cache.made(instance, value, "relList", @as(@import("dom").same_object_cache.Made, if (comptime @hasDecl(HTMLFormElementImpl, "get_relList")) .impl_keeps else .per_miss));
         state.own.cached_relList = value;
-        @import("dom").same_object_cache.made(instance, value, "relList");
         return value;
     }
 
@@ -643,15 +642,7 @@ pub const HTMLFormElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_elements(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        const state = instance.getState(State);
-        // [SameObject] - Return cached instance
-        if (state.own.cached_elements) |cached| {
-            return cached;
-        }
-        const value = try HTMLFormElementImpl.get_elements(instance);
-        state.own.cached_elements = value;
-        @import("dom").same_object_cache.made(instance, value, "elements");
-        return value;
+        return try HTMLFormElementImpl.get_elements(instance);
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {

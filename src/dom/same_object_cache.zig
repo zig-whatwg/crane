@@ -10,13 +10,21 @@
 //! attribute name and its namespace per element (Codex row 45 Q14).
 //!
 //! So the getter traces the child it caches from its owner, whoever reads it
-//! first (`made`): engine.traceChild makes the child's wrapper in its relevant
-//! realm, which then owns the child, and keeps it for exactly as long as the
-//! owner's wrapper lives - or holds it until the owner gets one. That is what
-//! a script read leaves, so a native read and a script read leave one state.
-//! Blink keeps the same object the same way: the owner's `Trace` visits the
-//! child's `Member<>` (Element::Trace visits its ElementRareData, whose
-//! class_list_, dataset_ and attribute_map_ are traced members).
+//! first (`made`): engine.traceChildChecked makes the child's wrapper in its
+//! relevant realm, which then owns the child, and keeps it for exactly as
+//! long as the owner's wrapper lives - or holds it until the owner gets one.
+//! That is what a script read leaves, so a native read and a script read
+//! leave one state. Blink keeps the same object the same way: the owner's
+//! `Trace` visits the child's `Member<>` (Element::Trace visits its
+//! ElementRareData, whose class_list_, dataset_ and attribute_map_ are
+//! traced members).
+//!
+//! The edge is drawn FIRST and the cache names the child only once it is
+//! drawn (lane keptchild1, queue 116 / GitHub #77): the child's wrap can run
+//! out of memory, and a child cached with no edge was kept by no wrapper and
+//! freed by nothing. On failure it goes back by what codegen declares it to
+//! be (`Made`: made per miss, or the impl's). A live collection - it holds
+//! its owner - is kept as WebKit keeps one (`keepCollection`, GitHub #83).
 //!
 //! The owner's destruction chain ends an edge still waiting for the owner's
 //! wrapper (`end`): engine.forgetTracedChild, which an owner that can be
@@ -60,11 +68,74 @@ fn slotOf(comptime attribute: []const u8) engine.TracedSlot {
     return .{ .name = "SameObject:" ++ attribute };
 }
 
-/// `child` was just made for `owner`'s [SameObject] `attribute` and cached:
-/// `owner` keeps it, as a script read would have it kept.
-pub fn made(owner: *runtime.Instance, child: *runtime.Instance, comptime attribute: []const u8) void {
-    // traced-edges: leak-shape: every script read of a [SameObject] attribute draws the binding's own edge after its conversion (binding_plumbing.recordSameObjectEdge), so a child wrapped later is kept; one only native reads touched stays unwrapped, and nothing frees it (agreed by main, lane traceerr1)
-    engine.traceChild(owner, child, slotOf(attribute));
+/// What a [SameObject] getter's child is to its owner when the edge that
+/// keeps it cannot be drawn (lane keptchild1, queue 116 / GitHub #77;
+/// [ruling keptchild1-1]). DECLARED by codegen (src/webidl/codegen/
+/// same_object_children.zig), never inferred from the wrap state: a child
+/// an impl keeps is as unwrapped on its first read as one it made for it.
+pub const Made = enum {
+    /// The impl made it for this cache miss and keeps nothing: the generated
+    /// cache was to be its one owner. A failed keep frees it whole
+    /// (runtime.gc.releaseFreshResult) - nothing else ever would.
+    per_miss,
+    /// The impl keeps it itself (DOMQuad's points, Element's NamedNodeMap):
+    /// a failed keep leaves it to the impl, uncached, and the next read draws
+    /// the edge again. The safe default: freeing it would free it under the
+    /// impl.
+    impl_keeps,
+};
+
+/// `child` was just made for `owner`'s [SameObject] `attribute`: `owner`
+/// keeps it, as a script read would have it kept - THE EDGE FIRST, and the
+/// caller names the child in its cache only once this returns (the lesson
+/// architecture-draw-the-edge-before-the-owner-names-the-child.md, which the
+/// generated caches were the last site of). The edge wraps the child in its
+/// relevant realm (engine.traceChildChecked) - or holds it until an
+/// unwrapped owner gets a wrapper - and that wrap can run out of memory
+/// (ruling traceerr1-4). Then nothing changed: the child is unwrapped and
+/// unmarked, no edge is drawn, and it goes back by `how` while the getter
+/// fails. Before this the failure was dropped: the owner kept a child no
+/// wrapper reached, which only a wrapper's end frees in Crane - it outlived
+/// its owner, or, a live collection holding its owner, kept the whole tree
+/// (tests/v8/leak2_fresh_result_wrap_failure_test.zig's kept children).
+///
+/// Blink cannot reach this state: DOMDataStore::SetWrapper has no
+/// out-of-memory path (platform/bindings/dom_data_store.h), and the owner
+/// keeps its child as a traced Member whether or not it is wrapped
+/// (Element::classList -> NodeRareData::EnsureClassList,
+/// core/dom/node_rare_data.h, chromium 0c007debb761). WebKit's binding
+/// receives a `Ref<T>` from the getter; a child its wrapper never took dies
+/// when that Ref drops (ChildNodeList.cpp). A failed keep here is that drop.
+pub fn made(owner: *runtime.Instance, child: *runtime.Instance, comptime attribute: []const u8, comptime how: Made) engine.Error!void {
+    engine.traceChildChecked(owner, child, slotOf(attribute)) catch |err| return giveBack(child, how, err);
+}
+
+/// `made` for a LIVE COLLECTION of `owner` - one that holds `owner` by its
+/// root hold - kept as WebKit keeps one (`keepCollection`).
+pub fn madeCollection(owner: *runtime.Instance, collection: *runtime.Instance, comptime attribute: []const u8, comptime how: Made) engine.Error!void {
+    _ = keepCollection(owner, collection, slotOf(attribute)) catch |err| return giveBack(collection, how, err);
+}
+
+/// A failed keep's child goes back by `how`; the getter fails with `err`.
+fn giveBack(child: *runtime.Instance, comptime how: Made, err: engine.Error) engine.Error {
+    if (how == .per_miss) runtime.gc.releaseFreshResult(child);
+    return err;
+}
+
+/// Whether a generated cache's `child` - its slab generation `generation`
+/// when it was cached - is still that child: its slot not freed or reissued,
+/// its teardown not begun. A generated cache of a live collection reads
+/// through it (codegen's `cached_<name>_generation`): the cache is WEAK, as
+/// WebKit's are, so a collection freed before its owner - one no script saw,
+/// whose own weak wrapper owned it (`keepCollection`) - is made again, never
+/// read freed. Two loads. Blink's owner caches are traced Members (Oilpan
+/// frees owner and collection as one); its weak part is the Document's
+/// LiveNodeListRegistry, which "weakly holds (node list, invalidation type)
+/// pairs" and drops a dead list in ProcessCustomWeakness
+/// (core/dom/live_node_list_registry.h, chromium 0c007debb761, BSD) - a
+/// freed list is never read there either.
+pub inline fn liveChild(child: *runtime.Instance, generation: u64) bool {
+    return runtime.SlabAllocator.generationOf(child) == generation and !runtime.instance_lifecycle.isCleanedUp(child);
 }
 
 /// The rare-data fields whose child is a LIVE COLLECTION of its owner: a
@@ -76,26 +147,29 @@ fn holdsItsOwner(comptime field: node_rare_data.Field) bool {
     return field == .child_nodes or field == .children;
 }
 
-/// `collection`, a live collection of `owner` just made for a read of its
-/// [SameObject] `attribute`, is kept as WebKit keeps one (lane keptchild1,
-/// queue 116 / GitHub #83; [ruling keptchild1-2]):
+/// Keep live collection `collection` of `owner` in `slot`, as WebKit keeps
+/// one (lane keptchild1, GitHub #83; rulings keptchild1-2, -5): true when
+/// `owner`'s wrapper keeps it by an edge, false when its own wrapper owns
+/// it. For the generated caches (`madeCollection`) and every impl that
+/// keeps a collection of its own (a select's options, a form's elements,
+/// tables.Collection, LabelsCache, ElementInternals' labels).
 ///
-/// - `owner` has a wrapper (every script read: the binding's `this`): the
-///   owner's wrapper keeps it, an edge (`made`), as before.
+/// - `owner` has a wrapper (every script read: the binding's `this`): an
+///   edge from that wrapper (engine.traceChildChecked).
 /// - `owner` has none - a NATIVE read of a node no script wrapped
-///   (dom/accessibility.zig reading an input's labels): no edge. An edge
-///   from an unwrapped owner waits in its realm's wrapper cache holding the
-///   child's wrapper STRONGLY until the owner is wrapped or its teardown
-///   ends it - and the collection holds the owner, so that teardown never
-///   comes: the owner, its node document and that document's tree stayed
-///   until the realm ended, with no failure needed
-///   (tests/v8/keptchild1_failed_first_wrap_test.zig). The collection gets
-///   its own wrapper instead, which owns it and is weak: the next full
-///   collection frees it, and its destructor lets the owner's cache go
-///   (`collectionFreed`; dom.refcount's childNodesFreed for childNodes) - the
-///   next read makes another. Script never saw it, so no identity is lost;
-///   a script read wraps the owner first and keeps its list by the binding's
-///   own [SameObject] edge (binding_plumbing.recordSameObjectEdge).
+///   (dom/accessibility.zig naming a control): no edge. An edge from an
+///   unwrapped owner waits in its realm's wrapper cache holding the child's
+///   wrapper STRONGLY until the owner is wrapped or its teardown ends it -
+///   and the collection holds the owner, so that teardown never comes: the
+///   owner, its node document and that document's tree stayed until the
+///   realm ended, with no failure needed
+///   (tests/v8/keptchild1_native_collection_read_test.zig). The collection
+///   gets its own wrapper instead, which owns it and is weak: the next full
+///   collection frees it, and the owner's cache lets it go - the
+///   destructor's clear (`collectionFreed`; dom.refcount's childNodesFreed)
+///   or the cache's generation (`liveChild`) - and the next read makes
+///   another. Script never saw it, so no identity is lost; a script read
+///   wraps the owner first and keeps its list by an edge.
 ///
 /// That is WebKit's model: the owner's cache of a collection is WEAK
 /// (NodeListsNodeData's `SingleThreadWeakPtr<ChildNodeList>
@@ -106,18 +180,37 @@ fn holdsItsOwner(comptime field: node_rare_data.Field) bool {
 /// kept by its owner's opaque root only once script has given it
 /// properties of its own (JSNodeListOwner::isReachableFromOpaqueRoots,
 /// bindings/js/JSNodeListCustom.cpp) - a list no script saw lives only
-/// while its reader's Ref does. Its frees wait for the agent's next safe
-/// point (runtime.gc.DeferredTeardown: nothing is freed while a DOM
-/// algorithm is on the stack), so the native reader's use of it is safe.
+/// while its reader's Ref does. Blink keeps owner and collection as traced
+/// Members of each other (NodeListsNodeData's `Member<LiveNodeListBase>`
+/// atomic_name_caches_, LiveNodeListBase's `Member<ContainerNode>
+/// owner_node_`; core/dom/node_lists_node_data.h, live_node_list_base.h)
+/// and Oilpan frees the pair as one - a cycle Crane's counts cannot see,
+/// so Crane takes WebKit's shape. A collection's frees wait for the
+/// agent's next safe point (runtime.gc.DeferredTeardown: nothing is freed
+/// while a DOM algorithm is on the stack), so a native reader's use of it
+/// is safe.
 ///
-/// A wrap that runs out of memory leaves it cached, unwrapped and freed by
-/// nothing, as `made`'s failed edge does (queue 116's OOM half).
-fn keepCollection(owner: *runtime.Instance, collection: *runtime.Instance, comptime attribute: []const u8) void {
-    if (engine.hasWrapper(owner)) return made(owner, collection, attribute);
+/// Fallible: the edge's wrap or the collection's own wrap can run out of
+/// memory (ruling traceerr1-4). Then nothing changed - the collection is
+/// unwrapped and unmarked, no edge is drawn - and the caller frees the
+/// collection it made and fails its step; left, it would hold the owner and
+/// its tree for good (queue 116). A wrap refused for any other reason (a
+/// realm being torn down wraps nothing more) is no failure, as before.
+pub fn keepCollection(owner: *runtime.Instance, collection: *runtime.Instance, slot: engine.TracedSlot) engine.Error!bool {
+    if (engine.hasWrapper(owner)) {
+        try engine.traceChildChecked(owner, collection, slot);
+        return true;
+    }
     // A realm with no engine wraps nothing and collects nothing.
-    if (!collection.ctx.hasEngine()) return;
-    const wrapper = engine.retainValue(collection.ctx, .{ .instance = collection }) catch return;
+    if (!collection.ctx.hasEngine()) return false;
+    // A hit on a collection an earlier native read wrapped.
+    if (engine.hasWrapper(collection)) return false;
+    const wrapper = engine.retainValue(collection.ctx, .{ .instance = collection }) catch |err| {
+        if (err == error.OutOfMemory) return err;
+        return false;
+    };
     wrapper.release();
+    return false;
 }
 
 /// `collection` - a live collection rooted at `owner`, which it held - is
@@ -181,15 +274,17 @@ pub fn elementReserve(owner: *runtime.Instance, comptime field: node_rare_data.F
 }
 
 /// `child` was just made for `owner`'s [SameObject] `attribute`, whose
-/// `field` `elementReserve` gave its bit: the element keeps it there, in
-/// place (the holder is read now - making the child may have moved the
-/// block), and traces it as `made` does. Never allocates.
-pub fn elementMade(owner: *runtime.Instance, comptime field: node_rare_data.Field, child: *runtime.Instance, comptime attribute: []const u8) void {
+/// `field` `elementReserve` gave its bit: the element keeps it as `made`
+/// (or, a live collection, `madeCollection`) does - the edge first - and
+/// only then names it there, in place (the holder is read now - making the
+/// child may have moved the block). On a failed keep nothing is named and
+/// the child goes back by `how`. The store never allocates.
+pub fn elementMade(owner: *runtime.Instance, comptime field: node_rare_data.Field, child: *runtime.Instance, comptime attribute: []const u8, comptime how: Made) engine.Error!void {
+    // Kept first - a live collection as WebKit keeps one - and named only
+    // once kept (`made`).
+    if (comptime holdsItsOwner(field)) try madeCollection(owner, child, attribute, how) else try made(owner, child, attribute, how);
     const access = node_rare_data.access(owner).?;
     node_rare_data.putReserved(access.holder, field, child);
-    // A live collection is kept as WebKit keeps one (`keepCollection`).
-    if (comptime holdsItsOwner(field)) return keepCollection(owner, child, attribute);
-    made(owner, child, attribute);
 }
 
 /// One rare-data cache of a level: its field and its attribute (the slot of
@@ -234,15 +329,14 @@ pub fn nodeReserve(owner: *runtime.Instance, comptime field: node_rare_data.Fiel
 }
 
 /// `child` was just made for `owner`'s [SameObject] `attribute`, whose
-/// `field` `nodeReserve` gave its bit: the node keeps it there, in place
-/// (the holder is read now - making the child may have moved the block), and
-/// traces it as `made` does. Never allocates.
-pub fn nodeMade(owner: *runtime.Instance, comptime field: node_rare_data.Field, child: *runtime.Instance, comptime attribute: []const u8) void {
+/// `field` `nodeReserve` gave its bit: the node keeps it as `elementMade`
+/// does - the edge first, then the name in place (the holder is read now -
+/// making the child may have moved the block). The store never allocates.
+pub fn nodeMade(owner: *runtime.Instance, comptime field: node_rare_data.Field, child: *runtime.Instance, comptime attribute: []const u8, comptime how: Made) engine.Error!void {
+    // Kept first, named only once kept (`made`, `madeCollection`).
+    if (comptime holdsItsOwner(field)) try madeCollection(owner, child, attribute, how) else try made(owner, child, attribute, how);
     const node = instance_bridge.getNodeBase(owner).?;
     node_rare_data.putReserved(&node.rare, field, child);
-    // A live collection is kept as WebKit keeps one (`keepCollection`).
-    if (comptime holdsItsOwner(field)) return keepCollection(owner, child, attribute);
-    made(owner, child, attribute);
 }
 
 /// `owner`'s destruction chain is at Node's level, whose caches `caches` are

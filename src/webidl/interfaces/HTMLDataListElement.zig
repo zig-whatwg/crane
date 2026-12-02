@@ -254,6 +254,7 @@ pub const HTMLDataListElement = struct {
         Meta.MixinTypes,
         struct {
             cached_options: ?*runtime.Instance = null,
+            cached_options_generation: u64 = 0,
             _internal: ?*HTMLDataListElementImpl.InternalState = null,
         },
     );
@@ -379,11 +380,12 @@ pub const HTMLDataListElement = struct {
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_options) |cached| {
-            return cached;
+            if (@import("dom").same_object_cache.liveChild(cached, state.own.cached_options_generation)) return cached;
         }
         const value = try HTMLDataListElementImpl.get_options(instance);
+        try @import("dom").same_object_cache.madeCollection(instance, value, "options", .per_miss);
         state.own.cached_options = value;
-        @import("dom").same_object_cache.made(instance, value, "options");
+        state.own.cached_options_generation = runtime.SlabAllocator.generationOf(value);
         return value;
     }
 };

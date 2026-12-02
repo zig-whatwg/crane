@@ -212,8 +212,8 @@ pub const NDEFReadingEvent = struct {
             return cached;
         }
         const value = try NDEFReadingEventImpl.get_message(instance);
+        try @import("dom").same_object_cache.made(instance, value, "message", .impl_keeps);
         state.own.cached_message = value;
-        @import("dom").same_object_cache.made(instance, value, "message");
         return value;
     }
 };

@@ -322,8 +322,8 @@ pub const BaseAudioContext = struct {
             return cached;
         }
         const value = try BaseAudioContextImpl.get_audioWorklet(instance);
+        try @import("dom").same_object_cache.made(instance, value, "audioWorklet", .impl_keeps);
         state.own.cached_audioWorklet = value;
-        @import("dom").same_object_cache.made(instance, value, "audioWorklet");
         return value;
     }
 

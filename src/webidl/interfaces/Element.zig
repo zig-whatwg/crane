@@ -929,7 +929,7 @@ pub const Element = struct {
         }
         try @import("dom").same_object_cache.elementReserve(instance, .class_list);
         const value = try ElementImpl.get_classList(instance);
-        @import("dom").same_object_cache.elementMade(instance, .class_list, value, "classList");
+        try @import("dom").same_object_cache.elementMade(instance, .class_list, value, "classList", .per_miss);
         return value;
     }
 
@@ -979,7 +979,7 @@ pub const Element = struct {
         }
         try @import("dom").same_object_cache.elementReserve(instance, .part);
         const value = try ElementImpl.get_part(instance);
-        @import("dom").same_object_cache.elementMade(instance, .part, value, "part");
+        try @import("dom").same_object_cache.elementMade(instance, .part, value, "part", .per_miss);
         return value;
     }
 
@@ -1120,7 +1120,7 @@ pub const Element = struct {
         }
         try @import("dom").same_object_cache.elementReserve(instance, .children);
         const value = try mixins.ParentNode.get_children(instance);
-        @import("dom").same_object_cache.elementMade(instance, .children, value, "children");
+        try @import("dom").same_object_cache.elementMade(instance, .children, value, "children", .per_miss);
         return value;
     }
 

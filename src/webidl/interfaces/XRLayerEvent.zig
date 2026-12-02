@@ -205,8 +205,8 @@ pub const XRLayerEvent = struct {
             return cached;
         }
         const value = try XRLayerEventImpl.get_layer(instance);
+        try @import("dom").same_object_cache.made(instance, value, "layer", .impl_keeps);
         state.own.cached_layer = value;
-        @import("dom").same_object_cache.made(instance, value, "layer");
         return value;
     }
 };

@@ -183,8 +183,8 @@ pub const GPU = struct {
             return cached;
         }
         const value = try GPUImpl.get_wgslLanguageFeatures(instance);
+        try @import("dom").same_object_cache.made(instance, value, "wgslLanguageFeatures", .impl_keeps);
         state.own.cached_wgslLanguageFeatures = value;
-        @import("dom").same_object_cache.made(instance, value, "wgslLanguageFeatures");
         return value;
     }
 

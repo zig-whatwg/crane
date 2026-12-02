@@ -360,8 +360,8 @@ pub const XMLHttpRequest = struct {
             return cached;
         }
         const value = try XMLHttpRequestImpl.get_upload(instance);
+        try @import("dom").same_object_cache.made(instance, value, "upload", .impl_keeps);
         state.own.cached_upload = value;
-        @import("dom").same_object_cache.made(instance, value, "upload");
         return value;
     }
 

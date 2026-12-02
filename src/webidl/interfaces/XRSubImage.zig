@@ -167,8 +167,8 @@ pub const XRSubImage = struct {
             return cached;
         }
         const value = try XRSubImageImpl.get_viewport(instance);
+        try @import("dom").same_object_cache.made(instance, value, "viewport", .impl_keeps);
         state.own.cached_viewport = value;
-        @import("dom").same_object_cache.made(instance, value, "viewport");
         return value;
     }
 };

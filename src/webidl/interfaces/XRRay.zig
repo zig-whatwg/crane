@@ -229,8 +229,8 @@ pub const XRRay = struct {
             return cached;
         }
         const value = try XRRayImpl.get_origin(instance);
+        try @import("dom").same_object_cache.made(instance, value, "origin", .impl_keeps);
         state.own.cached_origin = value;
-        @import("dom").same_object_cache.made(instance, value, "origin");
         return value;
     }
 
@@ -242,8 +242,8 @@ pub const XRRay = struct {
             return cached;
         }
         const value = try XRRayImpl.get_direction(instance);
+        try @import("dom").same_object_cache.made(instance, value, "direction", .impl_keeps);
         state.own.cached_direction = value;
-        @import("dom").same_object_cache.made(instance, value, "direction");
         return value;
     }
 

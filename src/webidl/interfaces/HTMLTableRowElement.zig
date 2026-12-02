@@ -274,7 +274,6 @@ pub const HTMLTableRowElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
-            cached_cells: ?*runtime.Instance = null,
             _internal: ?*HTMLTableRowElementImpl.InternalState = null,
         },
     );
@@ -374,7 +373,6 @@ pub const HTMLTableRowElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(HTMLTableRowElementImpl, "deinit") and @hasDecl(HTMLTableRowElementImpl, "deinitOwn")) @compileError("HTMLTableRowElementImpl defines both deinit and deinitOwn");
-        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(HTMLTableRowElementImpl, "deinit")) return HTMLTableRowElementImpl.deinit(instance);
         if (comptime @hasDecl(HTMLTableRowElementImpl, "deinitOwn")) HTMLTableRowElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -421,15 +419,7 @@ pub const HTMLTableRowElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_cells(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        const state = instance.getState(State);
-        // [SameObject] - Return cached instance
-        if (state.own.cached_cells) |cached| {
-            return cached;
-        }
-        const value = try HTMLTableRowElementImpl.get_cells(instance);
-        state.own.cached_cells = value;
-        @import("dom").same_object_cache.made(instance, value, "cells");
-        return value;
+        return try HTMLTableRowElementImpl.get_cells(instance);
     }
 
     const reflection = @import("dom").reflection;

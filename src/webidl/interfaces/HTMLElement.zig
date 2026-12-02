@@ -1314,7 +1314,7 @@ pub const HTMLElement = struct {
         }
         try @import("dom").same_object_cache.elementReserve(instance, .attribute_style_map);
         const value = try mixins.ElementCSSInlineStyle.get_attributeStyleMap(instance);
-        @import("dom").same_object_cache.elementMade(instance, .attribute_style_map, value, "attributeStyleMap");
+        try @import("dom").same_object_cache.elementMade(instance, .attribute_style_map, value, "attributeStyleMap", .per_miss);
         return value;
     }
 
@@ -1662,7 +1662,7 @@ pub const HTMLElement = struct {
         }
         try @import("dom").same_object_cache.elementReserve(instance, .dataset);
         const value = try mixins.HTMLOrSVGOrMathMLElement.get_dataset(instance);
-        @import("dom").same_object_cache.elementMade(instance, .dataset, value, "dataset");
+        try @import("dom").same_object_cache.elementMade(instance, .dataset, value, "dataset", .per_miss);
         return value;
     }
 

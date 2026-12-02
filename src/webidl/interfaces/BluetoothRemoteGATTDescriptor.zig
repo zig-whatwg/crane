@@ -185,8 +185,8 @@ pub const BluetoothRemoteGATTDescriptor = struct {
             return cached;
         }
         const value = try BluetoothRemoteGATTDescriptorImpl.get_characteristic(instance);
+        try @import("dom").same_object_cache.made(instance, value, "characteristic", .impl_keeps);
         state.own.cached_characteristic = value;
-        @import("dom").same_object_cache.made(instance, value, "characteristic");
         return value;
     }
 

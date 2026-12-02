@@ -200,8 +200,8 @@ pub const CSSImportRule = struct {
             return cached;
         }
         const value = try CSSImportRuleImpl.get_media(instance);
+        try @import("dom").same_object_cache.made(instance, value, "media", .impl_keeps);
         state.own.cached_media = value;
-        @import("dom").same_object_cache.made(instance, value, "media");
         return value;
     }
 
@@ -224,8 +224,8 @@ pub const CSSImportRule = struct {
             return cached;
         }
         const value = try CSSImportRuleImpl.get_styleSheet(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "styleSheet", .impl_keeps);
         state.own.cached_styleSheet = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "styleSheet");
         return value;
     }
 

@@ -449,8 +449,8 @@ pub const HTMLFencedFrameElement = struct {
             return cached;
         }
         const value = try HTMLFencedFrameElementImpl.get_sandbox(instance);
+        try @import("dom").same_object_cache.made(instance, value, "sandbox", .impl_keeps);
         state.own.cached_sandbox = value;
-        @import("dom").same_object_cache.made(instance, value, "sandbox");
         return value;
     }
 

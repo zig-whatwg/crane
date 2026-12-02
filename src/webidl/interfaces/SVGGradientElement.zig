@@ -403,8 +403,8 @@ pub const SVGGradientElement = struct {
             return cached;
         }
         const value = try SVGGradientElementImpl.get_gradientUnits(instance);
+        try @import("dom").same_object_cache.made(instance, value, "gradientUnits", .impl_keeps);
         state.own.cached_gradientUnits = value;
-        @import("dom").same_object_cache.made(instance, value, "gradientUnits");
         return value;
     }
 
@@ -416,8 +416,8 @@ pub const SVGGradientElement = struct {
             return cached;
         }
         const value = try SVGGradientElementImpl.get_gradientTransform(instance);
+        try @import("dom").same_object_cache.made(instance, value, "gradientTransform", .impl_keeps);
         state.own.cached_gradientTransform = value;
-        @import("dom").same_object_cache.made(instance, value, "gradientTransform");
         return value;
     }
 
@@ -429,8 +429,8 @@ pub const SVGGradientElement = struct {
             return cached;
         }
         const value = try SVGGradientElementImpl.get_spreadMethod(instance);
+        try @import("dom").same_object_cache.made(instance, value, "spreadMethod", .impl_keeps);
         state.own.cached_spreadMethod = value;
-        @import("dom").same_object_cache.made(instance, value, "spreadMethod");
         return value;
     }
 
@@ -442,8 +442,8 @@ pub const SVGGradientElement = struct {
             return cached;
         }
         const value = try mixins.SVGURIReference.get_href(instance);
+        try @import("dom").same_object_cache.made(instance, value, "href", .impl_keeps);
         state.own.cached_href = value;
-        @import("dom").same_object_cache.made(instance, value, "href");
         return value;
     }
 };

@@ -256,6 +256,7 @@ pub const HTMLMapElement = struct {
         Meta.MixinTypes,
         struct {
             cached_areas: ?*runtime.Instance = null,
+            cached_areas_generation: u64 = 0,
             _internal: ?*HTMLMapElementImpl.InternalState = null,
         },
     );
@@ -402,11 +403,12 @@ pub const HTMLMapElement = struct {
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_areas) |cached| {
-            return cached;
+            if (@import("dom").same_object_cache.liveChild(cached, state.own.cached_areas_generation)) return cached;
         }
         const value = try HTMLMapElementImpl.get_areas(instance);
+        try @import("dom").same_object_cache.madeCollection(instance, value, "areas", .per_miss);
         state.own.cached_areas = value;
-        @import("dom").same_object_cache.made(instance, value, "areas");
+        state.own.cached_areas_generation = runtime.SlabAllocator.generationOf(value);
         return value;
     }
 

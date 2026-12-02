@@ -233,8 +233,8 @@ pub const CSSStyleSheet = struct {
             return cached;
         }
         const value = try CSSStyleSheetImpl.get_cssRules(instance);
+        try @import("dom").same_object_cache.made(instance, value, "cssRules", .impl_keeps);
         state.own.cached_cssRules = value;
-        @import("dom").same_object_cache.made(instance, value, "cssRules");
         return value;
     }
 
@@ -246,8 +246,8 @@ pub const CSSStyleSheet = struct {
             return cached;
         }
         const value = try CSSStyleSheetImpl.get_rules(instance);
+        try @import("dom").same_object_cache.made(instance, value, "rules", .impl_keeps);
         state.own.cached_rules = value;
-        @import("dom").same_object_cache.made(instance, value, "rules");
         return value;
     }
 

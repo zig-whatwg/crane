@@ -172,8 +172,8 @@ pub const RTCIceCandidatePair = struct {
             return cached;
         }
         const value = try RTCIceCandidatePairImpl.get_local(instance);
+        try @import("dom").same_object_cache.made(instance, value, "local", .impl_keeps);
         state.own.cached_local = value;
-        @import("dom").same_object_cache.made(instance, value, "local");
         return value;
     }
 
@@ -185,8 +185,8 @@ pub const RTCIceCandidatePair = struct {
             return cached;
         }
         const value = try RTCIceCandidatePairImpl.get_remote(instance);
+        try @import("dom").same_object_cache.made(instance, value, "remote", .impl_keeps);
         state.own.cached_remote = value;
-        @import("dom").same_object_cache.made(instance, value, "remote");
         return value;
     }
 };

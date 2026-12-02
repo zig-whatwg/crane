@@ -655,8 +655,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_attribution(instance);
+        try @import("dom").same_object_cache.made(instance, value, "attribution", .impl_keeps);
         state.own.cached_attribution = value;
-        @import("dom").same_object_cache.made(instance, value, "attribution");
         return value;
     }
 
@@ -673,8 +673,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_clipboard(instance);
+        try @import("dom").same_object_cache.made(instance, value, "clipboard", .impl_keeps);
         state.own.cached_clipboard = value;
-        @import("dom").same_object_cache.made(instance, value, "clipboard");
         return value;
     }
 
@@ -686,8 +686,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_contacts(instance);
+        try @import("dom").same_object_cache.made(instance, value, "contacts", .impl_keeps);
         state.own.cached_contacts = value;
-        @import("dom").same_object_cache.made(instance, value, "contacts");
         return value;
     }
 
@@ -704,8 +704,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_credentials(instance);
+        try @import("dom").same_object_cache.made(instance, value, "credentials", .impl_keeps);
         state.own.cached_credentials = value;
-        @import("dom").same_object_cache.made(instance, value, "credentials");
         return value;
     }
 
@@ -717,8 +717,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_devicePosture(instance);
+        try @import("dom").same_object_cache.made(instance, value, "devicePosture", .impl_keeps);
         state.own.cached_devicePosture = value;
-        @import("dom").same_object_cache.made(instance, value, "devicePosture");
         return value;
     }
 
@@ -730,8 +730,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_epubReadingSystem(instance);
+        try @import("dom").same_object_cache.made(instance, value, "epubReadingSystem", .impl_keeps);
         state.own.cached_epubReadingSystem = value;
-        @import("dom").same_object_cache.made(instance, value, "epubReadingSystem");
         return value;
     }
 
@@ -743,8 +743,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_geolocation(instance);
+        try @import("dom").same_object_cache.made(instance, value, "geolocation", .impl_keeps);
         state.own.cached_geolocation = value;
-        @import("dom").same_object_cache.made(instance, value, "geolocation");
         return value;
     }
 
@@ -756,8 +756,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_userActivation(instance);
+        try @import("dom").same_object_cache.made(instance, value, "userActivation", .impl_keeps);
         state.own.cached_userActivation = value;
-        @import("dom").same_object_cache.made(instance, value, "userActivation");
         return value;
     }
 
@@ -769,8 +769,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_ink(instance);
+        try @import("dom").same_object_cache.made(instance, value, "ink", .impl_keeps);
         state.own.cached_ink = value;
-        @import("dom").same_object_cache.made(instance, value, "ink");
         return value;
     }
 
@@ -786,8 +786,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_keyboard(instance);
+        try @import("dom").same_object_cache.made(instance, value, "keyboard", .impl_keeps);
         state.own.cached_keyboard = value;
-        @import("dom").same_object_cache.made(instance, value, "keyboard");
         return value;
     }
 
@@ -804,8 +804,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_managed(instance);
+        try @import("dom").same_object_cache.made(instance, value, "managed", .impl_keeps);
         state.own.cached_managed = value;
-        @import("dom").same_object_cache.made(instance, value, "managed");
         return value;
     }
 
@@ -817,8 +817,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_mediaCapabilities(instance);
+        try @import("dom").same_object_cache.made(instance, value, "mediaCapabilities", .impl_keeps);
         state.own.cached_mediaCapabilities = value;
-        @import("dom").same_object_cache.made(instance, value, "mediaCapabilities");
         return value;
     }
 
@@ -830,8 +830,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_mediaDevices(instance);
+        try @import("dom").same_object_cache.made(instance, value, "mediaDevices", .impl_keeps);
         state.own.cached_mediaDevices = value;
-        @import("dom").same_object_cache.made(instance, value, "mediaDevices");
         return value;
     }
 
@@ -843,8 +843,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_preferences(instance);
+        try @import("dom").same_object_cache.made(instance, value, "preferences", .impl_keeps);
         state.own.cached_preferences = value;
-        @import("dom").same_object_cache.made(instance, value, "preferences");
         return value;
     }
 
@@ -856,8 +856,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_mediaSession(instance);
+        try @import("dom").same_object_cache.made(instance, value, "mediaSession", .impl_keeps);
         state.own.cached_mediaSession = value;
-        @import("dom").same_object_cache.made(instance, value, "mediaSession");
         return value;
     }
 
@@ -869,8 +869,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_permissions(instance);
+        try @import("dom").same_object_cache.made(instance, value, "permissions", .impl_keeps);
         state.own.cached_permissions = value;
-        @import("dom").same_object_cache.made(instance, value, "permissions");
         return value;
     }
 
@@ -886,8 +886,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_presentation(instance);
+        try @import("dom").same_object_cache.made(instance, value, "presentation", .impl_keeps);
         state.own.cached_presentation = value;
-        @import("dom").same_object_cache.made(instance, value, "presentation");
         return value;
     }
 
@@ -899,8 +899,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_wakeLock(instance);
+        try @import("dom").same_object_cache.made(instance, value, "wakeLock", .impl_keeps);
         state.own.cached_wakeLock = value;
-        @import("dom").same_object_cache.made(instance, value, "wakeLock");
         return value;
     }
 
@@ -912,8 +912,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_serial(instance);
+        try @import("dom").same_object_cache.made(instance, value, "serial", .impl_keeps);
         state.own.cached_serial = value;
-        @import("dom").same_object_cache.made(instance, value, "serial");
         return value;
     }
 
@@ -925,8 +925,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_serviceWorker(instance);
+        try @import("dom").same_object_cache.made(instance, value, "serviceWorker", .impl_keeps);
         state.own.cached_serviceWorker = value;
-        @import("dom").same_object_cache.made(instance, value, "serviceWorker");
         return value;
     }
 
@@ -938,8 +938,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_virtualKeyboard(instance);
+        try @import("dom").same_object_cache.made(instance, value, "virtualKeyboard", .impl_keeps);
         state.own.cached_virtualKeyboard = value;
-        @import("dom").same_object_cache.made(instance, value, "virtualKeyboard");
         return value;
     }
 
@@ -951,8 +951,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_bluetooth(instance);
+        try @import("dom").same_object_cache.made(instance, value, "bluetooth", .impl_keeps);
         state.own.cached_bluetooth = value;
-        @import("dom").same_object_cache.made(instance, value, "bluetooth");
         return value;
     }
 
@@ -964,8 +964,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_hid(instance);
+        try @import("dom").same_object_cache.made(instance, value, "hid", .impl_keeps);
         state.own.cached_hid = value;
-        @import("dom").same_object_cache.made(instance, value, "hid");
         return value;
     }
 
@@ -977,8 +977,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_usb(instance);
+        try @import("dom").same_object_cache.made(instance, value, "usb", .impl_keeps);
         state.own.cached_usb = value;
-        @import("dom").same_object_cache.made(instance, value, "usb");
         return value;
     }
 
@@ -990,8 +990,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_xr(instance);
+        try @import("dom").same_object_cache.made(instance, value, "xr", .impl_keeps);
         state.own.cached_xr = value;
-        @import("dom").same_object_cache.made(instance, value, "xr");
         return value;
     }
 
@@ -1003,8 +1003,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try NavigatorImpl.get_windowControlsOverlay(instance);
+        try @import("dom").same_object_cache.made(instance, value, "windowControlsOverlay", .impl_keeps);
         state.own.cached_windowControlsOverlay = value;
-        @import("dom").same_object_cache.made(instance, value, "windowControlsOverlay");
         return value;
     }
 
@@ -1016,8 +1016,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try mixins.NavigatorCrossOriginStorage.get_crossOriginStorage(instance);
+        try @import("dom").same_object_cache.made(instance, value, "crossOriginStorage", .impl_keeps);
         state.own.cached_crossOriginStorage = value;
-        @import("dom").same_object_cache.made(instance, value, "crossOriginStorage");
         return value;
     }
 
@@ -1066,8 +1066,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try mixins.NavigatorPlugins.get_plugins(instance);
+        try @import("dom").same_object_cache.made(instance, value, "plugins", .impl_keeps);
         state.own.cached_plugins = value;
-        @import("dom").same_object_cache.made(instance, value, "plugins");
         return value;
     }
 
@@ -1079,8 +1079,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try mixins.NavigatorPlugins.get_mimeTypes(instance);
+        try @import("dom").same_object_cache.made(instance, value, "mimeTypes", .impl_keeps);
         state.own.cached_mimeTypes = value;
-        @import("dom").same_object_cache.made(instance, value, "mimeTypes");
         return value;
     }
 
@@ -1096,8 +1096,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try mixins.NavigatorNetworkInformation.get_connection(instance);
+        try @import("dom").same_object_cache.made(instance, value, "connection", .impl_keeps);
         state.own.cached_connection = value;
-        @import("dom").same_object_cache.made(instance, value, "connection");
         return value;
     }
 
@@ -1109,8 +1109,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try mixins.NavigatorStorageBuckets.get_storageBuckets(instance);
+        try @import("dom").same_object_cache.made(instance, value, "storageBuckets", .impl_keeps);
         state.own.cached_storageBuckets = value;
-        @import("dom").same_object_cache.made(instance, value, "storageBuckets");
         return value;
     }
 
@@ -1122,8 +1122,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try mixins.NavigatorStorage.get_storage(instance);
+        try @import("dom").same_object_cache.made(instance, value, "storage", .impl_keeps);
         state.own.cached_storage = value;
-        @import("dom").same_object_cache.made(instance, value, "storage");
         return value;
     }
 
@@ -1143,8 +1143,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try mixins.NavigatorGPU.get_gpu(instance);
+        try @import("dom").same_object_cache.made(instance, value, "gpu", .impl_keeps);
         state.own.cached_gpu = value;
-        @import("dom").same_object_cache.made(instance, value, "gpu");
         return value;
     }
 
@@ -1156,8 +1156,8 @@ pub const Navigator = struct {
             return cached;
         }
         const value = try mixins.NavigatorML.get_ml(instance);
+        try @import("dom").same_object_cache.made(instance, value, "ml", .impl_keeps);
         state.own.cached_ml = value;
-        @import("dom").same_object_cache.made(instance, value, "ml");
         return value;
     }
 

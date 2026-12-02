@@ -172,8 +172,8 @@ pub const SVGAnimatedLengthList = struct {
             return cached;
         }
         const value = try SVGAnimatedLengthListImpl.get_baseVal(instance);
+        try @import("dom").same_object_cache.made(instance, value, "baseVal", .impl_keeps);
         state.own.cached_baseVal = value;
-        @import("dom").same_object_cache.made(instance, value, "baseVal");
         return value;
     }
 
@@ -185,8 +185,8 @@ pub const SVGAnimatedLengthList = struct {
             return cached;
         }
         const value = try SVGAnimatedLengthListImpl.get_animVal(instance);
+        try @import("dom").same_object_cache.made(instance, value, "animVal", .impl_keeps);
         state.own.cached_animVal = value;
-        @import("dom").same_object_cache.made(instance, value, "animVal");
         return value;
     }
 };

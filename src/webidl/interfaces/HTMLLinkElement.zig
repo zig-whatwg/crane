@@ -537,8 +537,8 @@ pub const HTMLLinkElement = struct {
             return cached;
         }
         const value = if (comptime @hasDecl(HTMLLinkElementImpl, "get_relList")) try HTMLLinkElementImpl.get_relList(instance) else try reflection.get(*runtime.Instance, instance, .{ .name = "rel" });
+        try @import("dom").same_object_cache.made(instance, value, "relList", @as(@import("dom").same_object_cache.Made, if (comptime @hasDecl(HTMLLinkElementImpl, "get_relList")) .impl_keeps else .per_miss));
         state.own.cached_relList = value;
-        @import("dom").same_object_cache.made(instance, value, "relList");
         return value;
     }
 
@@ -625,8 +625,8 @@ pub const HTMLLinkElement = struct {
             return cached;
         }
         const value = if (comptime @hasDecl(HTMLLinkElementImpl, "get_sizes")) try HTMLLinkElementImpl.get_sizes(instance) else try reflection.get(*runtime.Instance, instance, .{ .name = "sizes" });
+        try @import("dom").same_object_cache.made(instance, value, "sizes", @as(@import("dom").same_object_cache.Made, if (comptime @hasDecl(HTMLLinkElementImpl, "get_sizes")) .impl_keeps else .per_miss));
         state.own.cached_sizes = value;
-        @import("dom").same_object_cache.made(instance, value, "sizes");
         return value;
     }
 
@@ -695,8 +695,8 @@ pub const HTMLLinkElement = struct {
             return cached;
         }
         const value = if (comptime @hasDecl(HTMLLinkElementImpl, "get_blocking")) try HTMLLinkElementImpl.get_blocking(instance) else try reflection.get(*runtime.Instance, instance, .{ .name = "blocking" });
+        try @import("dom").same_object_cache.made(instance, value, "blocking", @as(@import("dom").same_object_cache.Made, if (comptime @hasDecl(HTMLLinkElementImpl, "get_blocking")) .impl_keeps else .per_miss));
         state.own.cached_blocking = value;
-        @import("dom").same_object_cache.made(instance, value, "blocking");
         return value;
     }
 

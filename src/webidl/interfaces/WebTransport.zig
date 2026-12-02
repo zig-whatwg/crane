@@ -301,8 +301,8 @@ pub const WebTransport = struct {
             return cached;
         }
         const value = try WebTransportImpl.get_responseHeaders(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "responseHeaders", .impl_keeps);
         state.own.cached_responseHeaders = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "responseHeaders");
         return value;
     }
 

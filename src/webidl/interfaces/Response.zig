@@ -289,8 +289,8 @@ pub const Response = struct {
             return cached;
         }
         const value = try ResponseImpl.get_headers(instance);
+        try @import("dom").same_object_cache.made(instance, value, "headers", .impl_keeps);
         state.own.cached_headers = value;
-        @import("dom").same_object_cache.made(instance, value, "headers");
         return value;
     }
 
