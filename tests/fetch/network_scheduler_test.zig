@@ -6,8 +6,8 @@
 //! a response that never ends hung the process. A transfer on the scheduler
 //! is moved along by `pump`, which does as much as the sockets allow and
 //! returns - the property every test here measures, alongside the ones the
-//! blocking path already had: responses complete, refused connections are
-//! reported after their retries, and nothing leaks (`std.testing.allocator`).
+//! blocking path already had: responses complete, a refused connection is
+//! reported at once, and nothing leaks (`std.testing.allocator`).
 
 const std = @import("std");
 const testing = std.testing;
@@ -189,7 +189,16 @@ test "a cancelled transfer never completes, and leaves nothing behind" {
     try testing.expectEqual(@as(usize, 0), outcome.calls);
 }
 
-test "a refused connection is reported once its retries are spent, without a pump waiting on them" {
+test "a refused connection fails the transfer at once with a network error, as the browsers do: no retry, no backoff" {
+    // Chromium never retries a refused connect: connect errors reach
+    // HttpNetworkTransaction through OnStreamFailed and are returned as
+    // ERR_CONNECTION_REFUSED (HandleIOError, which resends a request, sees
+    // only a reused socket that failed before any response). Firefox's
+    // nsSocketTransport recovers from a refused connect only by trying the
+    // resolved name's next address. Crane retried a refused connect twice,
+    // 100 ms then 200 ms later - a path added for `wpt serve` under load
+    // (33b45908c, carried into the scheduler by 6f4faaef1), which no browser
+    // has.
     try network.globalInit();
     defer network.globalCleanup();
 
@@ -203,14 +212,14 @@ test "a refused connection is reported once its retries are spent, without a pum
     const started_at = clock.monotonicMillis();
     _ = try scheduler.start(testing.allocator, &request, Outcome.record, &outcome);
 
-    const longest = pumpUntil(&scheduler, 5_000, outcomeDone, &outcome);
+    _ = pumpUntil(&scheduler, 5_000, outcomeDone, &outcome);
 
     try testing.expectEqual(@as(usize, 1), outcome.calls);
     try testing.expectEqual(@as(?NetworkError, NetworkError.ConnectionRefused), outcome.err);
-    // Three attempts, 100ms and 200ms apart, as a blocking send makes them -
-    // but the backoff is waited out between pumps, not inside one.
-    try testing.expect(outcome.finished_at_ms - started_at >= 280);
-    try testing.expect(longest < 250);
+    // One attempt: a refused loopback connect fails within a millisecond, and
+    // the retries' backoff alone was 300 ms - this bound leaves the host
+    // nearly all of that to be slow in.
+    try testing.expect(outcome.finished_at_ms - started_at < 290);
 }
 
 test "a completion callback may start the next transfer" {

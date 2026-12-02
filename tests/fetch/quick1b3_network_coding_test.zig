@@ -176,7 +176,6 @@ test "a transfer scans its header blocks for the final one once: the codings, th
     const request = get(try server.url(&url_buf, "/small.gz"));
     const transfer = try network.Transfer.create(testing.allocator, &request, .{});
     defer transfer.destroy();
-    transfer.prepareAttempt();
     const result = network.curl_ffi.easy_perform(transfer.handle);
     var response = try transfer.finish(result);
     defer response.deinit();
