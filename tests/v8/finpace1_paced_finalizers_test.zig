@@ -516,6 +516,32 @@ test "inside a callback the fresh finalizers run in slices too" {
     try testing.expectEqual(@as(usize, 0), page.queued());
 }
 
+// A look inside a callback leaves what it has no time for where it is. Lane
+// finpace1's measurement window found each look of streams.enqueue-read
+// costing 4-5 ms with 550,000 records waiting: the look took the list whole
+// and put the unlooked rest back, a pass over everything that waits. With
+// 100,000 waiting that no callback may run (plain objects armed by the test
+// are never fresh), one exit's look stays within its slice.
+test "inside a callback, a look's cost does not grow with the records that wait" {
+    const self = try begin(100_000, 100_000, 0);
+    defer end();
+    const page = self.page;
+    defer Builtins.page = null;
+    try Builtins.define(page);
+    try page.run("globalThis.look = function () { void kept.type; };");
+    try invoke(page, "look");
+    const stats = page.stats();
+    if (stats.in_script_slices != 1 or stats.longest_in_script_ns >= 2 * ns_per_ms)
+        std.debug.print("100,000 records waiting: {d} look(s) inside the callback, the longest {d} us\n", .{ stats.in_script_slices, stats.longest_in_script_ns / ns_per_us });
+    try testing.expectEqual(@as(u64, 1), stats.in_script_slices);
+    // One collection queued them all, so the bound forces nothing here.
+    try testing.expectEqual(@as(u64, 0), stats.forced_finishes);
+    try testing.expect(stats.longest_in_script_ns < 2 * ns_per_ms);
+    // None of them was fresh: all wait, for depth zero.
+    try testing.expectEqual(@as(usize, 0), self.finalized);
+    try testing.expectEqual(@as(usize, 100_000), page.queued());
+}
+
 // ============================================================================
 // Teardown order: records left waiting between slices
 // ============================================================================
