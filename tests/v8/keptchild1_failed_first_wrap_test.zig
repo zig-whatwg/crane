@@ -274,3 +274,42 @@ fn expectFailedFirstReadFreed(comptime make: []const u8, comptime attribute: []c
 test "a document's implementation whose first wrap failed is freed with its document (one copy: the generated cache)" {
     try expectFailedFirstReadFreed("globalThis.fx = new Document(); 'made'", "implementation");
 }
+
+// ============================================================================
+// Owners that cannot be made and dropped: their realm's end
+// ============================================================================
+
+/// A failed read of `member` - "(() => { try { void <member>; } catch {} })"
+/// - with the realm cache's inserts failing.
+fn failedMemberRead(comptime member: []const u8) []const u8 {
+    return "(() => { try { void " ++ member ++ "; } catch (e) {} return 'done'; })()";
+}
+
+test "a Window's, its navigator's, performance's and screen's [SameObject] children whose first wrap failed leave nothing at their realm's end" {
+    // The sweep makes each fixture fresh and drops it; a Window, its
+    // navigator, performance and screen live as long as their realm. Each
+    // child is read FIRST with its wrap failing - a child its impl kept a
+    // second copy of (Window.screen, Window.cookieStore) or made per call and
+    // the generated cache could not keep (the rest) - and the realm's end
+    // must leave none of them behind (lane keptchild1, queue 116; [ruling
+    // keptchild1-9]).
+    var leaked_heap_blocks: usize = 0;
+    {
+        const page = try Page.open(&leaked_heap_blocks);
+        defer page.close();
+        inline for (.{ "window.screen", "window.cookieStore", "window.external" }) |member| {
+            try page.expectUnderFailure(failedMemberRead(member), "done");
+        }
+        // Their owners, with memory: the next reads are their children's.
+        try page.expect("void navigator; void performance; void screen; 'owners'", "owners");
+        inline for (.{
+            "navigator.geolocation",   "navigator.credentials",  "navigator.permissions",    "navigator.plugins",
+            "navigator.mimeTypes",     "navigator.storage",      "navigator.userActivation", "navigator.keyboard",
+            "navigator.serviceWorker", "performance.navigation", "performance.timing",       "screen.orientation",
+        }) |member| {
+            try page.expectUnderFailure(failedMemberRead(member), "done");
+        }
+    }
+    if (leaked_heap_blocks != 0) std.debug.print("realm end: {d} heap blocks left by children whose first wrap failed\n", .{leaked_heap_blocks});
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}

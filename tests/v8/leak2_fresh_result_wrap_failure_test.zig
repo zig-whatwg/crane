@@ -241,7 +241,17 @@ const fixtures =
     \\ () => new Document().implementation.createHTMLDocument('t').createElement('select'),
     \\ () => new Document().implementation.createHTMLDocument('t').createElement('table'),
     \\ () => new Document().implementation.createHTMLDocument('t').createRange(),
-    \\ () => new Range(), () => ((d) => new StaticRange({ startContainer: d, startOffset: 0, endContainer: d, endOffset: 0 }))(new Document())]
+    \\ () => new Range(), () => ((d) => new StaticRange({ startContainer: d, startOffset: 0, endContainer: d, endOffset: 0 }))(new Document()),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElement('a'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElement('area'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElement('iframe'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElement('video'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElementNS('http://www.w3.org/2000/svg', 'a'),
+    \\ () => sheetOf('a { color: red } @media print { b { color: blue } }'),
+    \\ () => sheetOf('a { color: red }').cssRules[0],
+    \\ () => sheetOf('@media print { b { color: blue } }').cssRules[0],
+    \\ () => ((d) => { const o = new MutationObserver(() => {}); o.observe(d, { childList: true }); d.appendChild(d.createElement('x')); const r = o.takeRecords()[0]; o.disconnect(); return r; })(new Document()),
+    \\ () => new AudioContext()]
 ;
 
 /// What a kept child whose first read's wrap failed leaves behind, named in
@@ -282,6 +292,10 @@ test "the sweep: every accessor of a constructible object, read with its wraps f
     }.slots;
     // "<fixture>:<its constructor>.<name>" for every accessor on each
     // fixture's prototype chain.
+    // A document's own sheet over `text`: its rules, a style rule's style
+    // and styleMap, a media rule's media, the sheet's cssRules and media
+    // (lane keptchild1's fixtures for the [SameObject] children it declared).
+    try page.expect("globalThis.sheetOf = (text) => { const d = new Document().implementation.createHTMLDocument('t'); const s = d.createElement('style'); s.textContent = text; d.head.appendChild(s); return s.sheet; }; 'ready'", "ready");
     const list = try page.string("globalThis.fixtures = " ++ fixtures ++
         \\;
         \\(() => {
