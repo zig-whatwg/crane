@@ -66,6 +66,21 @@
 //! a level. The collected figure is printed for it; where there is none,
 //! the row says so.
 //!
+//! TIME AND INSTRUCTIONS, rule (a) too ([ruling tools2-6], GitHub #82): a
+//! time or instruction row is over when the tip's median over the base's is
+//! above the bar and the two sides' launches are apart - unless both sides'
+//! launches together form two levels (`joint`, the steady figure's
+//! grouping) and the sides share one: then it is read level against level
+//! (`speedVerdictOf`). A level both sides reached that reads above the bar
+//! with that level's launches apart is OVER (a real change on a level, which
+//! the medians of a two-level row can hide); a row above the bar whose every
+//! shared level reads within it is CLEARED (a): the medians only changed
+//! level. Sides that share no level are read by the plain rule. blob.slice
+//! reads one of two levels in instructions and in its median sample, the
+//! same build against itself (lane tools2's A/A of main 3047b4ab2 on
+//! chat.local: 2763-2813 | 3119-3140 M, 9.1-9.75 | 11.25-11.9 ms), as other
+//! rows do (docs/performance.md, "A lane's cost pair").
+//!
 //! Engine-free and file-free: records in, text out.
 
 const std = @import("std");
@@ -126,6 +141,11 @@ pub const Joint = struct {
         /// both sides draw their level from one coin (Fisher's exact test,
         /// two-sided).
         share_chance: f64,
+        /// On each level both sides reached: the tip's launches there do not
+        /// overlap the base's (time and instructions read a level's ratio
+        /// with the plain rule's guard, `speedVerdictOf`).
+        low_apart: bool = false,
+        high_apart: bool = false,
 
         /// Whether the sides reached a level in common.
         pub fn shared(l: Levels) bool {
@@ -237,6 +257,8 @@ fn jointWith(gpa: Allocator, tip: []const u64, base: []const u64, grouping: Grou
     var levels: Joint.Levels = .{ .low = found.low, .high = found.high, .tip_low = 0, .tip_high = 0, .base_low = 0, .base_high = 0, .share_chance = 1 };
     const sides = [_][]const u64{ tip, base };
     var medians: [2][2]?u64 = @splat(@splat(null));
+    // Each side's range on each level: [side][level] = .{ min, max }.
+    var ranges: [2][2]?[2]u64 = @splat(@splat(null));
     for (sides, 0..) |values, side| {
         const low = try gpa.alloc(u64, values.len);
         defer gpa.free(low);
@@ -259,6 +281,8 @@ fn jointWith(gpa: Allocator, tip: []const u64, base: []const u64, grouping: Grou
         }
         medians[side][0] = try stats.medianU64(gpa, low[0..n_low]);
         medians[side][1] = try stats.medianU64(gpa, high[0..n_high]);
+        if (n_low > 0) ranges[side][0] = .{ std.mem.min(u64, low[0..n_low]), std.mem.max(u64, low[0..n_low]) };
+        if (n_high > 0) ranges[side][1] = .{ std.mem.min(u64, high[0..n_high]), std.mem.max(u64, high[0..n_high]) };
         if (side == 0) {
             levels.tip_low = @intCast(n_low);
             levels.tip_high = @intCast(n_high);
@@ -274,8 +298,18 @@ fn jointWith(gpa: Allocator, tip: []const u64, base: []const u64, grouping: Grou
         levels.high_ratio = f64Of(t) / f64Of(b);
     };
     levels.share_chance = fisherTwoSided(levels.tip_high, levels.tip_low, levels.base_high, levels.base_low);
+    levels.low_apart = rangesApart(ranges[0][0], ranges[1][0]);
+    levels.high_apart = rangesApart(ranges[0][1], ranges[1][1]);
     out.levels = levels;
     return out;
+}
+
+/// Whether two sides' ranges on one level do not overlap (false when a side
+/// has no launch there).
+fn rangesApart(tip: ?[2]u64, base: ?[2]u64) bool {
+    const t = tip orelse return false;
+    const b = base orelse return false;
+    return t[0] > b[1] or t[1] < b[0];
 }
 
 /// Both sides' launches of one row (steady or peak), read together; null
@@ -533,7 +567,9 @@ pub const Reading = struct {
     base_median: f64,
     /// The two sides' launches do not overlap.
     apart: bool,
-    /// Memory measures: the levels of both sides together (`Joint`).
+    /// The levels of both sides together (`Joint`): memory measures, and
+    /// time and instructions ([ruling tools2-6]); in `levelUnits` of the
+    /// measure.
     levels: ?Joint.Levels = null,
 };
 
@@ -553,17 +589,24 @@ pub fn reading(gpa: Allocator, row: *const Row, m: Measure) Allocator.Error!?Rea
         .base_median = base_median,
         .apart = std.mem.min(f64, tip) > std.mem.max(f64, base) or std.mem.max(f64, tip) < std.mem.min(f64, base),
     };
-    if (m.isMemory()) {
+    if (m.isMemory() or m == .time or m == .instructions) {
         const t = try gpa.alloc(u64, tip.len);
         defer gpa.free(t);
         const b = try gpa.alloc(u64, base.len);
         defer gpa.free(b);
-        for (tip, t) |v, *o| o.* = @intFromFloat(v);
-        for (base, b) |v, *o| o.* = @intFromFloat(v);
+        const scale = levelUnits(m);
+        for (tip, t) |v, *o| o.* = @intFromFloat(@round(v * scale));
+        for (base, b) |v, *o| o.* = @intFromFloat(@round(v * scale));
         const j = if (m == .collected) try jointCollected(gpa, t, b) else try joint(gpa, t, b);
         if (j) |found| out.levels = found.levels;
     }
     return out;
+}
+
+/// The integer units a measure's levels are found in (`joint` reads u64):
+/// bytes for memory, instructions, and nanoseconds for a time in ms.
+fn levelUnits(m: Measure) f64 {
+    return if (m == .time) 1e6 else 1;
 }
 
 /// The geometric mean of `m`'s ratios over a pass's rows, and how many.
@@ -710,11 +753,39 @@ pub fn verdictOf(r: Reading, collected: ?Reading, bar: f64) Verdict {
     return .over;
 }
 
+/// The default pass's rule for a time or instruction reading `r`
+/// ([ruling tools2-6]). Where both sides' launches form two levels and the
+/// sides share one, level against level: OVER when a level both sides
+/// reached reads above the bar with that level's launches apart; CLEARED
+/// (a) when the medians read above the bar and every shared level reads
+/// within it. Otherwise - one level, or sides that share none - the plain
+/// rule: over when the ratio is above the bar and the two sides' launches
+/// are apart.
+pub fn speedVerdictOf(r: Reading, bar: f64) Verdict {
+    if (r.levels) |l| if (l.shared()) {
+        var all_within = true;
+        const shared = [_]struct { ratio: ?f64, apart: bool }{
+            .{ .ratio = l.low_ratio, .apart = l.low_apart },
+            .{ .ratio = l.high_ratio, .apart = l.high_apart },
+        };
+        for (shared) |level| if (level.ratio) |ratio| if (ratio > bar) {
+            if (level.apart) return .over;
+            all_within = false;
+        };
+        if (all_within) return if (r.ratio > bar) .cleared_by_levels else .within;
+    };
+    return if (r.ratio > bar and r.apart) .over else .within;
+}
+
 /// What the cost command decided, beside its text.
 pub const Summary = struct {
-    /// Time and instruction rows over the bar (above it, the sides apart).
+    /// Time and instruction rows over the bar (`speedVerdictOf`).
     time_over: usize = 0,
     instructions_over: usize = 0,
+    /// Time and instruction rows above the bar and cleared level against
+    /// level ([ruling tools2-6]).
+    time_cleared_levels: usize = 0,
+    instructions_cleared_levels: usize = 0,
     /// Steady and peak figures of the MEMORY pass above the bar...
     memory_over: usize = 0,
     /// ... of which cleared by (a), by (b), and not cleared.
@@ -760,14 +831,28 @@ fn writeLaunches(w: W, gpa: Allocator, m: Measure, label: []const u8, values: []
     try w.writeByte('\n');
 }
 
-/// The levels line of a memory reading: "levels of both sides together:
-/// 297.3 and 308.1 MB; tip 2 low / 7 high, base 6 low / 3 high (...)".
-fn writeLevels(w: W, l: Joint.Levels) !void {
-    try w.print("      levels of both sides together: {d:.1} and {d:.1} MB; tip {d} low / {d} high, base {d} low / {d} high", .{
-        f64Of(l.low) / mb, f64Of(l.high) / mb, l.tip_low, l.tip_high, l.base_low, l.base_high,
-    });
+/// A level's figure in the measure's unit: "297.0 MB", "2753.0 M",
+/// "9.375 ms".
+fn writeLevelValue(w: W, m: Measure, v: u64) !void {
+    switch (m) {
+        .time, .cpu => try w.print("{d:.3} ms", .{f64Of(v) / levelUnits(m)}),
+        .instructions => try w.print("{d:.1} M", .{f64Of(v) / 1e6}),
+        .steady, .peak, .collected => try w.print("{d:.1} MB", .{f64Of(v) / mb}),
+    }
+}
+
+/// The levels line of a reading: "levels of both sides together: 297.3
+/// and 308.1 MB; tip 2 low / 7 high, base 6 low / 3 high (...)".
+fn writeLevels(w: W, m: Measure, l: Joint.Levels) !void {
+    try w.writeAll("      levels of both sides together: ");
+    try writeLevelValue(w, m, l.low);
+    try w.writeAll(" and ");
+    try writeLevelValue(w, m, l.high);
+    try w.print("; tip {d} low / {d} high, base {d} low / {d} high", .{ l.tip_low, l.tip_high, l.base_low, l.base_high });
     if (!l.shared()) {
-        try w.writeAll(": the sides share no level - this figure cannot say whether the tip holds more or the two builds each prefer a level\n");
+        if (m.isMemory()) {
+            try w.writeAll(": the sides share no level - this figure cannot say whether the tip holds more or the two builds each prefer a level\n");
+        } else try w.writeAll(": the sides share no level - the plain rule reads it (the medians, the launches apart)\n");
         return;
     }
     try w.writeAll("; level against level:");
@@ -782,12 +867,16 @@ fn writeLevels(w: W, l: Joint.Levels) !void {
 /// base 6) 1.000 | high 308.0 MB (tip 7 / base 3) 1.000" - each level's
 /// footprint, each side's launches on it, and the tip / base ratio on it
 /// ("-" where one side never reached it).
-fn writeLevelsRow(w: W, label: []const u8, l: Joint.Levels) !void {
+fn writeLevelsRow(w: W, m: Measure, label: []const u8, l: Joint.Levels) !void {
     try w.print("      L {s}:", .{label});
     try w.splatByteAll(' ', 10 -| label.len);
-    try w.print("low {d:.1} MB (tip {d} / base {d}) ", .{ f64Of(l.low) / mb, l.tip_low, l.base_low });
+    try w.writeAll("low ");
+    try writeLevelValue(w, m, l.low);
+    try w.print(" (tip {d} / base {d}) ", .{ l.tip_low, l.base_low });
     if (l.low_ratio) |r| try w.print("{d:.3}", .{r}) else try w.writeByte('-');
-    try w.print(" | high {d:.1} MB (tip {d} / base {d}) ", .{ f64Of(l.high) / mb, l.tip_high, l.base_high });
+    try w.writeAll(" | high ");
+    try writeLevelValue(w, m, l.high);
+    try w.print(" (tip {d} / base {d}) ", .{ l.tip_high, l.base_high });
     if (l.high_ratio) |r| try w.print("{d:.3}", .{r}) else try w.writeByte('-');
     if (!l.shared()) try w.writeAll(" : the sides share no level");
     try w.writeByte('\n');
@@ -811,7 +900,7 @@ fn writeMemoryFinding(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Read
     try writeLaunches(w, gpa, m, "launches, MB   tip: ", row.tip.of(m));
     try writeLaunches(w, gpa, m, "               base:", row.base.of(m));
     if (r.levels) |l| {
-        try writeLevels(w, l);
+        try writeLevels(w, m, l);
     } else try w.writeAll("      one level: the launches of both sides form no two groups\n");
     if (m == .collected) return;
     if (other_pass_row) |other| {
@@ -837,7 +926,7 @@ fn writeMemoryFinding(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Read
         try w.print("      {s}: {d:.3} (tip {d:.1} MB | base {d:.1} MB)", .{ collected_label, c.ratio, c.tip_median / mb, c.base_median / mb });
         if (c.levels) |l| {
             try w.writeAll(" - it reads two modes:\n");
-            try writeLevels(w, l);
+            try writeLevels(w, .collected, l);
         } else try w.writeAll(", one level\n");
         try writeLaunches(w, gpa, .collected, "collected, MB  tip: ", collected_row.?.tip.of(.collected));
         try writeLaunches(w, gpa, .collected, "               base:", collected_row.?.base.of(.collected));
@@ -874,10 +963,24 @@ fn writeMemoryFinding(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Read
     }
 }
 
+/// One time or instruction finding in full: the ratio, every launch, and
+/// the levels of both sides together where there are two.
+fn writeSpeedFinding(w: W, gpa: Allocator, row: *const Row, m: Measure, r: Reading) !void {
+    try w.print("  {s}  {s}: {d:.3} (tip ", .{ row.workload, @tagName(m), r.ratio });
+    try writeUnit(w, m, r.tip_median);
+    try w.writeAll(" | base ");
+    try writeUnit(w, m, r.base_median);
+    try w.writeAll(")\n");
+    try writeLaunches(w, gpa, m, if (m == .time) "launches, ms   tip: " else "launches, M    tip: ", row.tip.of(m));
+    try writeLaunches(w, gpa, m, "               base:", row.base.of(m));
+    if (r.levels) |l| try writeLevels(w, m, l);
+}
+
 /// What a table cell's figure is to the verdict.
 const CellKind = union(enum) {
-    /// Time or instructions: `!` above the bar.
-    plain,
+    /// Time or instructions: `!` above the bar, `c` above it and cleared
+    /// level against level ([ruling tools2-6]).
+    speed: Verdict,
     /// A memory figure of the default pass: `i` above the bar (for
     /// information; memory is judged on the memory pass).
     information,
@@ -891,7 +994,7 @@ const CellKind = union(enum) {
 fn writeCell(w: W, r: ?Reading, bar: f64, kind: CellKind) !void {
     const x = r orelse return w.writeAll("       -  ");
     const flag: []const u8 = if (!(x.ratio > bar)) " " else switch (kind) {
-        .plain => "!",
+        .speed => |verdict| if (verdict.cleared()) "c" else "!",
         .information => "i",
         .judged => |verdict| if (verdict.cleared()) "c" else "!",
     };
@@ -1005,24 +1108,36 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     var any = false;
     if (options.memory_only) {
         try w.writeAll("TIME AND INSTRUCTIONS: not judged - no default pass\n");
-    } else try w.writeAll("TIME AND INSTRUCTIONS OVER THE BAR (default pass; over = above the bar with the two sides' launches apart)\n");
+    } else try w.writeAll("TIME AND INSTRUCTIONS OVER THE BAR (default pass; over = above the bar with the two sides' launches apart; a row on two levels both sides reached is read level against level, rule (a) - [ruling tools2-6])\n");
     for (default.rows) |*row| {
         if (options.memory_only) break;
         inline for (.{ Measure.time, Measure.instructions }) |m| {
-            if (try reading(gpa, row, m)) |r| if (r.ratio > bar and r.apart) {
+            if (try reading(gpa, row, m)) |r| if (speedVerdictOf(r, bar) == .over) {
                 any = true;
                 if (m == .time) summary.time_over += 1 else summary.instructions_over += 1;
-                try w.print("  {s}  {s}: {d:.3} (tip ", .{ row.workload, @tagName(m), r.ratio });
-                try writeUnit(w, m, r.tip_median);
-                try w.writeAll(" | base ");
-                try writeUnit(w, m, r.base_median);
-                try w.writeAll(")\n");
-                try writeLaunches(w, gpa, m, if (m == .time) "launches, ms   tip: " else "launches, M    tip: ", row.tip.of(m));
-                try writeLaunches(w, gpa, m, "               base:", row.base.of(m));
+                try writeSpeedFinding(w, gpa, row, m, r);
             };
         }
     }
     if (!any and !options.memory_only) try w.writeAll("  none\n");
+    // Above the bar and cleared level against level: printed whole, never
+    // part of the verdict (a header of its own: merge_gate and the shared
+    // window read the section above as the rows over the bar).
+    if (!options.memory_only) {
+        try w.writeAll("TIME AND INSTRUCTIONS ABOVE THE BAR, CLEARED BY (a) LEVEL AGAINST LEVEL\n");
+        any = false;
+        for (default.rows) |*row| {
+            inline for (.{ Measure.time, Measure.instructions }) |m| {
+                if (try reading(gpa, row, m)) |r| if (speedVerdictOf(r, bar) == .cleared_by_levels) {
+                    any = true;
+                    if (m == .time) summary.time_cleared_levels += 1 else summary.instructions_cleared_levels += 1;
+                    try writeSpeedFinding(w, gpa, row, m, r);
+                    try w.writeAll("      VERDICT: CLEARED (a) - both sides reached a common level, and each level they share reads within the bar\n");
+                };
+            }
+        }
+        if (!any) try w.writeAll("  none\n");
+    }
 
     // Memory by the rule: the memory pass's medians, steady and peak; a
     // figure above the bar with the two readings that may clear it.
@@ -1095,15 +1210,22 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
     if (!any) try w.writeAll("  none\n");
 
     // Every row.
-    try w.writeAll("ALL ROWS (tip / base; ! = above the bar, c = a memory-pass figure above the bar that the rule clears, i = a default-pass memory figure above the bar: for information, * = the two sides' launches apart, L = two levels)\n");
+    try w.writeAll("ALL ROWS (tip / base; ! = above the bar, c = above the bar and cleared by the rule (a time or instruction figure level against level; a memory-pass figure by (a) or (b)), i = a default-pass memory figure above the bar: for information, * = the two sides' launches apart, L = two levels)\n");
     try w.print("  {s:<34} {s:>9} {s:>9} {s:>9} {s:>9}", .{ "default pass, then | memory pass", "time", "instr", "steady", "peak" });
     if (memory != null) try w.print(" | {s:>9} {s:>9} {s:>9}", .{ "steady", "peak", "collected" });
     try w.writeByte('\n');
     for (default.rows) |*row| {
         try w.print("  {s:<34}", .{row.workload});
-        inline for (.{ Measure.time, Measure.instructions, Measure.steady, Measure.peak }) |m| {
+        var speed_levels: [2]?Joint.Levels = .{ null, null };
+        inline for (.{ Measure.time, Measure.instructions, Measure.steady, Measure.peak }, 0..) |m, mi| {
             // A memory pass alone has no default pass's figures to show.
-            try writeCell(w, if (options.memory_only) null else try reading(gpa, row, m), bar, if (m.isMemory()) .information else .plain);
+            const r = if (options.memory_only) null else try reading(gpa, row, m);
+            if (comptime m.isMemory()) {
+                try writeCell(w, r, bar, .information);
+            } else {
+                try writeCell(w, r, bar, .{ .speed = if (r) |x| speedVerdictOf(x, bar) else .within });
+                if (r) |x| speed_levels[mi] = x.levels;
+            }
         }
         var row_levels: [3]?Joint.Levels = .{ null, null, null };
         if (memory) |p| {
@@ -1125,14 +1247,19 @@ pub fn write(w: W, gpa: Allocator, default: *const Pass, memory: ?*const Pass, o
             } else try w.writeAll("       -         -         -  ");
             if (leveled) try w.writeAll(" L");
         }
+        if (memory == null and (speed_levels[0] != null or speed_levels[1] != null)) try w.writeAll(" L");
+        if (memory != null and row_levels[0] == null and row_levels[1] == null and row_levels[2] == null and (speed_levels[0] != null or speed_levels[1] != null)) try w.writeAll(" L");
         try w.writeByte('\n');
         // A row marked L: each leveled figure's two levels, under the row.
-        inline for (.{ "steady", "peak", "collected" }, 0..) |label, mi| {
-            if (row_levels[mi]) |l| try writeLevelsRow(w, label, l);
+        inline for (.{ .{ Measure.time, "time" }, .{ Measure.instructions, "instr" } }, 0..) |figure, mi| {
+            if (speed_levels[mi]) |l| try writeLevelsRow(w, figure[0], figure[1], l);
+        }
+        inline for (.{ .{ Measure.steady, "steady" }, .{ Measure.peak, "peak" }, .{ Measure.collected, "collected" } }, 0..) |figure, mi| {
+            if (row_levels[mi]) |l| try writeLevelsRow(w, figure[0], figure[1], l);
         }
     }
-    try w.print("SUMMARY: time {d} and instructions {d} rows over the bar; memory (the memory pass) {d} steady or peak figures above it - {d} cleared by (a) common levels within the bar, {d} cleared by (b) the collected figure, {d} NOT CLEARED; {d} memory figures whose sides share no level; {d} default-pass memory figures above the bar, for information\n", .{
-        summary.time_over, summary.instructions_over, summary.memory_over, summary.memory_cleared_levels, summary.memory_cleared_collected, summary.memory_not_cleared, summary.memory_apart_levels, summary.default_pass_above,
+    try w.print("SUMMARY: time {d} and instructions {d} rows over the bar ({d} and {d} above it, cleared level against level); memory (the memory pass) {d} steady or peak figures above it - {d} cleared by (a) common levels within the bar, {d} cleared by (b) the collected figure, {d} NOT CLEARED; {d} memory figures whose sides share no level; {d} default-pass memory figures above the bar, for information\n", .{
+        summary.time_over, summary.instructions_over, summary.time_cleared_levels, summary.instructions_cleared_levels, summary.memory_over, summary.memory_cleared_levels, summary.memory_cleared_collected, summary.memory_not_cleared, summary.memory_apart_levels, summary.default_pass_above,
     });
     try w.print("VERDICT: {s}{s}\n", .{
         if (summary.failed()) "OVER THE BAR" else "within the bar",
