@@ -26,7 +26,6 @@ const HttpVersion = backend.HttpVersion;
 const curl = @import("curl_ffi.zig");
 const curl_options = @import("curl_options");
 const curl_error = @import("curl_error.zig");
-const clock = @import("clock");
 const platform = @import("platform");
 const kit_curl = @import("kit_curl_share");
 const content_coding = @import("../content_coding/root.zig");
@@ -344,7 +343,7 @@ pub const LibcurlBackend = struct {
         self.aborted.store(false, .seq_cst);
 
         // Emulated network latency for blocking fetches (async fetches use
-        // NetworkScheduler's non-blocking retry_at_ns delay).
+        // NetworkScheduler's non-blocking start_at_ns hold).
         if (request.emulated_latency_ms > 0) {
             const deadline_ns = platform.monotonicNow().ns +| @as(u64, request.emulated_latency_ms) * std.time.ns_per_ms;
             while (!self.aborted.load(.seq_cst)) {
@@ -361,18 +360,11 @@ pub const LibcurlBackend = struct {
         });
         defer transfer.destroy();
 
-        // Perform the request with retry for connection failures
-        // The WPT server can hit connection limits under load
-        var result: curl.CURLcode = undefined;
-        var attempt: u8 = 0;
-        while (true) : (attempt += 1) {
-            transfer.prepareAttempt();
-            result = curl.easy_perform(transfer.handle);
-            const backoff_ns = Transfer.retryBackoffNs(result, attempt) orelse break;
-            log.debug("{s} {s}: connection failed, retrying after {d}ms", .{ request.method, request.url, backoff_ns / std.time.ns_per_ms });
-            clock.sleep(backoff_ns);
-        }
-
+        // One attempt. A connection that cannot be made fails the fetch, as in
+        // every browser (NetworkScheduler's thread: the same - no retry, no
+        // backoff; libcurl itself resends a request once on a reused
+        // connection that died before any response, as Chromium does).
+        const result = curl.easy_perform(transfer.handle);
         return transfer.finish(result);
     }
 
@@ -734,45 +726,6 @@ pub const Transfer = struct {
         allocator.destroy(self);
     }
 
-    /// Ready the transfer for an attempt: whatever an earlier attempt that
-    /// failed to connect left behind is discarded, and so is curl's message
-    /// about it, which curl never clears - a retry that succeeds would
-    /// otherwise still carry it.
-    pub fn prepareAttempt(self: *Transfer) void {
-        self.error_buf[0] = 0;
-        self.ctx.block_start = 0;
-        self.ctx.head_end = null;
-        self.ctx.response_body.clearRetainingCapacity();
-        for (self.ctx.response_headers.items) |header| {
-            self.allocator.free(header.name);
-            self.allocator.free(header.value);
-        }
-        self.ctx.response_headers.clearRetainingCapacity();
-        self.ctx.raw_headers.clearRetainingCapacity();
-        self.ctx.dropDecoder();
-        self.ctx.codings = .identity;
-        self.ctx.planned = false;
-        self.ctx.final_block_start = null;
-        self.ctx.encoded_bytes = 0;
-        self.ctx.decode_failed = false;
-        self.ctx.dropInterim();
-    }
-
-    /// How many attempts a transfer gets when its connection fails.
-    pub const max_attempts: u8 = 3;
-
-    /// How long to wait before attempt `attempt + 1`, after attempt `attempt`
-    /// (from 0) ended with `result` - or null when there is no next attempt.
-    ///
-    /// Only a connection that could not be made is retried: `wpt serve` can
-    /// refuse connections under load, and nothing has been sent on one that
-    /// never opened. Exponential backoff: 100ms, then 200ms.
-    pub fn retryBackoffNs(result: curl.CURLcode, attempt: u8) ?u64 {
-        if (result != curl.CURLE_COULDNT_CONNECT) return null;
-        if (attempt + 1 >= max_attempts) return null;
-        return 100 * std.time.ns_per_ms * std.math.pow(u64, 2, attempt);
-    }
-
     /// Whether the response's headers are all in - the status line and
     /// header fields of the final (non-1xx) block.
     pub fn headersComplete(self: *const Transfer) bool {
@@ -890,12 +843,6 @@ pub const Transfer = struct {
     /// on as they arrive. Borrowed until `consumeBody`.
     pub fn bodyReceived(self: *const Transfer) []const u8 {
         return self.ctx.response_body.items;
-    }
-
-    /// How many bytes of header blocks have arrived (interim responses'
-    /// included): whether the response has started arriving.
-    pub fn headerBytesReceived(self: *const Transfer) usize {
-        return self.ctx.raw_headers.items.len;
     }
 
     /// How many times the response's header blocks were scanned for the

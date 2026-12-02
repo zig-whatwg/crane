@@ -67,3 +67,40 @@ test "the build arguments name the target, CPU, V8, the stamp and the generator'
     var buffer: [256]u8 = undefined;
     try testing.expectEqualStrings("/r/v8/15.7.112.43/linux-x86_64-static", try targets.engineDir(&buffer, "/r/v8/15.7.112.43", targets.byName("linux-x86_64").?));
 }
+
+test "a release builds under one neutral root: the checkout, the toolchain's lib, V8, and caches of its own" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectEqualStrings("/opt/crane", targets.default_root);
+    const root = try targets.Root.init(a, "/opt/crane/", "15.7.112.43");
+    // The checkout is the build's working directory, so it is a real
+    // directory there; the rest may be links to where the files live.
+    try testing.expectEqualStrings("/opt/crane/src", root.src);
+    try testing.expectEqualStrings("/opt/crane/zig-lib", root.zig_lib);
+    try testing.expectEqualStrings("/opt/crane/v8", root.engine_link);
+    try testing.expectEqualStrings("/opt/crane/v8/15.7.112.43", root.engine_root);
+    try testing.expectEqualStrings("/opt/crane/cache", root.caches);
+    try testing.expectEqualStrings("/opt/crane/zig-global-cache", root.global_cache);
+
+    // Every zig the release runs is told the root's lib directory and global
+    // cache, by environment: `zig build` takes no --zig-lib-dir.
+    const env = try root.zigEnv(a);
+    const want = [_][]const u8{ "env", "ZIG_LIB_DIR=/opt/crane/zig-lib", "ZIG_GLOBAL_CACHE_DIR=/opt/crane/zig-global-cache" };
+    try testing.expectEqual(want.len, env.len);
+    for (want, env) |w, got| try testing.expectEqualStrings(w, got);
+}
+
+test "the toolchain's lib directory is read from `zig env`" {
+    const text =
+        \\.{
+        \\    .zig_exe = "/home/builder/crane-toolchains/zig-0.17.1-dev+77c319a0f0/bin/zig",
+        \\    .lib_dir = "/home/builder/crane-toolchains/zig-0.17.1-dev+77c319a0f0/lib/zig",
+        \\    .std_dir = "/home/builder/crane-toolchains/zig-0.17.1-dev+77c319a0f0/lib/zig/std",
+        \\    .version = "0.17.1-dev+77c319a0f0",
+        \\}
+    ;
+    try testing.expectEqualStrings("/home/builder/crane-toolchains/zig-0.17.1-dev+77c319a0f0/lib/zig", targets.libDirFromZigEnv(text).?);
+    try testing.expectEqual(@as(?[]const u8, null), targets.libDirFromZigEnv(".{ .version = \"0.17.1\" }"));
+    try testing.expectEqual(@as(?[]const u8, null), targets.libDirFromZigEnv(".{ .lib_dir = \"unterminated"));
+}

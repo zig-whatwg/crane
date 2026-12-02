@@ -48,8 +48,8 @@
 //! codings undone as the body arrives - Chromium's network service does too,
 //! URLRequestHttpJob::SetUpSourceStream), the response's head and end read
 //! from curl, the Browser's connection slots (a slot given back goes to its
-//! destination's oldest waiter, which starts at once), retries without a
-//! connection, CDP's emulated latency. What an agent hears stays the
+//! destination's oldest waiter, which starts at once), CDP's emulated
+//! latency. What an agent hears stays the
 //! agent's: every Fetch algorithm and every task run on its own thread, from
 //! its event loop's network step (NetworkScheduler.pump).
 //!
@@ -185,12 +185,6 @@ pub const NetworkScheduler = struct {
         head_delivered: bool = false,
         /// Its reader asked the network to stop (`pause`).
         paused: bool = false,
-
-        /// Whether this transfer's response has started arriving: a byte of
-        /// its header block is in, or its head is.
-        pub fn headStarted(self: *const Job) bool {
-            return self.head_delivered or self.exchange.head_started.load(.acquire);
-        }
     };
 
     pub fn init(allocator: Allocator) NetworkScheduler {
@@ -314,8 +308,8 @@ pub const NetworkScheduler = struct {
         }
         const now = platform.monotonicNow().ns;
         // Emulated network latency (CDP Network.emulateNetworkConditions*):
-        // the thread holds the transfer until `retry_at_ns`.
-        if (request.emulated_latency_ms > 0) ex.retry_at_ns = now + @as(u64, request.emulated_latency_ms) * std.time.ns_per_ms;
+        // the thread holds the transfer until `start_at_ns`.
+        if (request.emulated_latency_ms > 0) ex.start_at_ns = now + @as(u64, request.emulated_latency_ms) * std.time.ns_per_ms;
 
         const job = allocator.create(Job) catch return NetworkError.OutOfMemory;
         errdefer allocator.destroy(job);
@@ -716,10 +710,6 @@ pub const Exchange = struct {
     /// Streamed: head, body, end as they come; else only the end, with the
     /// whole response.
     streamed: bool,
-    /// A byte of the response's header block has arrived (set by the
-    /// thread; what a deadline judged on the agent's thread asks:
-    /// AsyncFetch.isArriving).
-    head_started: std.atomic.Value(bool) = .init(false),
 
     // -- Shared, under `mutex` --------------------------------------------
     mutex: std.Io.Mutex = .init,
@@ -757,9 +747,9 @@ pub const Exchange = struct {
     head_published: bool = false,
     /// The receiving state last applied to the handle.
     receiving: bool = true,
-    attempt: u8 = 0,
     ended: ?c_uint = null,
-    retry_at_ns: u64 = 0,
+    /// Held until then: CDP's emulated latency (Network.emulateNetworkConditions).
+    start_at_ns: u64 = 0,
     /// Waiting for one of its destination's connection slots. Set by the
     /// agent before the hand-over, cleared by the thread when it starts: an
     /// atomic, so the agent can count its waiters (`NetworkScheduler.
@@ -1014,7 +1004,7 @@ pub const NetworkThread = struct {
         ex.release();
     }
 
-    /// Cancelled ones go; each other one is given its slot, its retry, its
+    /// Cancelled ones go; each other one is given its slot, its start, its
     /// receiving state.
     /// Whether a cancelled transfer gave a connection slot back (its waiter
     /// starts in this same turn).
@@ -1046,9 +1036,8 @@ pub const NetworkThread = struct {
                 if (ex.transfer) |t| t.queue_wait_ms = @as(f64, @floatFromInt(now -| ex.slot_wait_since_ns)) / std.time.ns_per_ms;
             }
             if (!ex.in_multi) {
-                if (ex.retry_at_ns > now) continue;
+                if (ex.start_at_ns > now) continue;
                 const t = ex.transfer.?;
-                t.prepareAttempt();
                 if (!self.multi.add(t.handle)) {
                     ex.ended = kit_curl.multi.code_out_of_memory;
                     continue;
@@ -1064,8 +1053,14 @@ pub const NetworkThread = struct {
         return freed;
     }
 
-    /// Read what curl says ended, and give a connection that failed its
-    /// next attempt.
+    /// Read what curl says ended. A connection that could not be made ends
+    /// the transfer, as in every browser: Chromium returns
+    /// ERR_CONNECTION_REFUSED from the connect (OnStreamFailed; HttpNetwork-
+    /// Transaction::HandleIOError resends only on a reused socket that failed
+    /// before any response, which libcurl does itself); Firefox's
+    /// nsSocketTransport recovers only by trying the name's next address.
+    /// (Crane retried it twice, 100 ms and 200 ms later, for `wpt serve`
+    /// under load - 33b45908c, then 6f4faaef1 - a path no browser has.)
     fn noteEnded(self: *NetworkThread) void {
         while (self.multi.nextDone()) |done| {
             const ex = for (self.driving.items) |e| {
@@ -1073,13 +1068,6 @@ pub const NetworkThread = struct {
             } else continue;
             self.multi.remove(done.easy);
             ex.in_multi = false;
-            if (Transfer.retryBackoffNs(done.result, ex.attempt)) |backoff_ns| {
-                ex.attempt += 1;
-                ex.retry_at_ns = nowNs() + backoff_ns;
-                const t = ex.transfer.?;
-                log.debug("{s} {s}: connection failed, retrying in {d}ms", .{ t.method, t.url, backoff_ns / std.time.ns_per_ms });
-                continue;
-            }
             ex.ended = done.result;
         }
     }
@@ -1120,7 +1108,6 @@ pub const NetworkThread = struct {
         const t = ex.transfer orelse return .{ .news = false, .over = false };
         var news = false;
         var over = false;
-        if (!ex.head_started.load(.monotonic) and t.headerBytesReceived() > 0) ex.head_started.store(true, .release);
         if (ex.streamed) {
             if (!ex.head_published and (t.headersComplete() or ex.ended != null)) {
                 // A transfer that ended cleanly mid-header-block: the
@@ -1214,14 +1201,14 @@ pub const NetworkThread = struct {
         return .{ .news = news, .over = over };
     }
 
-    /// How long the next wait may last: until the next retry or emulated
-    /// latency comes due, or as long as curl's own sockets and timers say.
+    /// How long the next wait may last: until the next emulated latency
+    /// comes due, or as long as curl's own sockets and timers say.
     fn waitMs(self: *NetworkThread, now: u64) c_int {
         var wait: u64 = std.math.maxInt(u64);
         for (self.driving.items) |ex| {
             if (ex.in_multi or ex.ended != null or ex.slot_waiting.load(.acquire)) continue;
-            if (ex.retry_at_ns == 0) continue;
-            wait = @min(wait, ex.retry_at_ns -| now);
+            if (ex.start_at_ns == 0) continue;
+            wait = @min(wait, ex.start_at_ns -| now);
         }
         if (wait == std.math.maxInt(u64)) return idle_wait_ms;
         const ms = (wait + std.time.ns_per_ms - 1) / std.time.ns_per_ms;
