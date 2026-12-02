@@ -168,7 +168,54 @@ pub fn answerOf(arena: Allocator, message: std.json.Value) !Answer {
         } else if (std.mem.eql(u8, kind.string, "image")) images += 1;
     };
     const is_error = if (result.get("isError")) |e| (e == .bool and e.bool) else false;
+    // structuredContent (--experimentalStructuredContent; lane mcp4, batch
+    // E): compared as text after the content, one member per line with the
+    // object members sorted (JSON objects are unordered), so the masks and
+    // normalisation that read lines read it too.
+    if (result.get("structuredContent")) |structured| {
+        var out: std.Io.Writer.Allocating = .init(arena);
+        try out.writer.writeAll("## structuredContent\n");
+        try writeCanonical(arena, &out.writer, structured, 0);
+        try texts.append(arena, out.written());
+    }
     return .{ .text = try std.mem.join(arena, "\n", texts.items), .is_error = is_error, .images = images };
+}
+
+/// `value` as indented JSON with every object's members in key order.
+pub fn writeCanonical(arena: Allocator, w: *std.Io.Writer, value: std.json.Value, depth: usize) !void {
+    switch (value) {
+        .object => |o| {
+            if (o.count() == 0) return w.writeAll("{}");
+            const keys = try arena.alloc([]const u8, o.count());
+            for (o.keys(), keys) |k, *slot| slot.* = k;
+            std.mem.sort([]const u8, keys, {}, struct {
+                fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+                    return std.mem.lessThan(u8, a, b);
+                }
+            }.lessThan);
+            try w.writeAll("{\n");
+            for (keys, 0..) |k, i| {
+                try w.splatByteAll(' ', (depth + 1) * 2);
+                try w.print("{f}: ", .{std.json.fmt(k, .{})});
+                try writeCanonical(arena, w, o.get(k).?, depth + 1);
+                try w.writeAll(if (i + 1 < keys.len) ",\n" else "\n");
+            }
+            try w.splatByteAll(' ', depth * 2);
+            try w.writeAll("}");
+        },
+        .array => |a| {
+            if (a.items.len == 0) return w.writeAll("[]");
+            try w.writeAll("[\n");
+            for (a.items, 0..) |item, i| {
+                try w.splatByteAll(' ', (depth + 1) * 2);
+                try writeCanonical(arena, w, item, depth + 1);
+                try w.writeAll(if (i + 1 < a.items.len) ",\n" else "\n");
+            }
+            try w.splatByteAll(' ', depth * 2);
+            try w.writeAll("]");
+        },
+        else => try w.print("{f}", .{std.json.fmt(value, .{})}),
+    }
 }
 
 test "a tools/call answer: its text items joined, isError, images counted; a JSON-RPC error as its message" {
@@ -186,4 +233,12 @@ test "a tools/call answer: its text items joined, isError, images counted; a JSO
         \\{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Unknown tool: x"}}
     , .{});
     try std.testing.expectEqualStrings("JSON-RPC error: Unknown tool: x", (try answerOf(arena, failed)).text);
+    // structuredContent after the text, members sorted, one per line.
+    const structured = try std.json.parseFromSliceLeaky(std.json.Value, arena,
+        \\{"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"t"}],"structuredContent":{"pages":[{"url":"u","id":1}],"message":"m","e":{}}}}
+    , .{});
+    try std.testing.expectEqualStrings(
+        "t\n## structuredContent\n{\n  \"e\": {},\n  \"message\": \"m\",\n  \"pages\": [\n    {\n      \"id\": 1,\n      \"url\": \"u\"\n    }\n  ]\n}",
+        (try answerOf(arena, structured)).text,
+    );
 }

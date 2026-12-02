@@ -65,10 +65,21 @@ fn listNetworkRequests(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, re
         return;
     }
     const shown = try console_tools.paginate(ctx.arena, requests.len, console_tools.pageSize(args), console_tools.pageIdx(args), &lines);
+    var items: std.json.Array = .init(ctx.arena);
     for (requests[shown.start..shown.end]) |r| {
-        try lines.append(ctx.arena, try network.concise(ctx.arena, r.id, r.method, r.url, try r.statusText(ctx.arena)));
+        const status = try r.statusText(ctx.arena);
+        try lines.append(ctx.arena, try network.concise(ctx.arena, r.id, r.method, r.url, status));
+        // The list's formatters are made with selectedInDevToolsUI false
+        // (no DevTools window selects one); the detailed one leaves it
+        // undefined.
+        var item = try network.conciseJson(ctx.arena, r.id, r.method, r.url, status);
+        try item.object.put(ctx.arena, "selectedInDevToolsUI", .{ .bool = false });
+        try items.append(item);
     }
     response.network_list = lines.items;
+    // structuredContent: pagination, networkRequests (each toJSON).
+    response.network_pagination_json = try shown.json(ctx.arena);
+    response.network_list_json = .{ .array = items };
 }
 
 fn getNetworkRequest(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Response) anyerror!void {
@@ -83,10 +94,12 @@ fn getNetworkRequest(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, resp
     // Looked up in McpResponse.handle: its failure is the message alone.
     if (reqid < 0 or reqid != @floor(reqid) or reqid > std.math.maxInt(u32)) return ctx.failPlain("Request not found for selected page", .{});
     const request = target.network.requests.byId(@intFromFloat(reqid)) orelse return ctx.failPlain("Request not found for selected page", .{});
-    response.detailed_network = try detailed(ctx, target, request, .{
+    const formatted = try detailed(ctx, target, request, .{
         .request = registry.stringArg(args, "requestFilePath"),
         .response = registry.stringArg(args, "responseFilePath"),
     });
+    response.detailed_network = formatted.text;
+    response.network_detail_json = formatted.json;
 }
 
 /// Where the bodies go instead of the answer (checked paths).
@@ -97,33 +110,57 @@ const BodyFiles = struct {
 
 /// NetworkFormatter.from(request, {fetchData: true, requestFilePath,
 /// responseFilePath}).toStringDetailed().
-fn detailed(ctx: *Context, page: *Page, request: *network.Request, files: BodyFiles) ![]const u8 {
+/// The detailed section's text and its structuredContent
+/// (toStringDetailed, toJSONDetailed).
+const Detailed = struct { text: []const u8, json: std.json.Value };
+
+fn detailed(ctx: *Context, page: *Page, request: *network.Request, files: BodyFiles) !Detailed {
     const arena = ctx.arena;
+    const redact = ctx.session.redact_network_headers;
     var lines: std.ArrayList([]const u8) = .empty;
+    const status = try request.statusText(arena);
+    // NetworkFormatter.toJSONDetailed (src/formatters/NetworkFormatter.ts at
+    // chrome-devtools-mcp-v1.13.0, Copyright 2025 Google LLC, Apache-2.0):
+    // toJSON's members, then the headers, bodies (or the files they went
+    // to), the failure and the redirect chain; undefined ones left out.
+    var json = (try network.conciseJson(arena, request.id, request.method, request.url, status)).object;
     try lines.append(arena, try std.fmt.allocPrint(arena, "## Request {s}", .{request.url}));
-    try lines.append(arena, try std.fmt.allocPrint(arena, "Status: {s}", .{try request.statusText(arena)}));
+    try lines.append(arena, try std.fmt.allocPrint(arena, "Status: {s}", .{status}));
     try lines.append(arena, "### Request Headers");
-    try network.headerLinesRedacted(arena, &request.headers, &lines, ctx.session.redact_network_headers);
+    try network.headerLinesRedacted(arena, &request.headers, &lines, redact);
+    try json.put(arena, "requestHeaders", try network.headersJson(arena, &request.headers, redact));
     if (request.has_post_data) {
-        const body = if (files.request) |path| try requestBodyToFile(ctx, page, request, path) else try postData(ctx, page, request);
+        const body: Body = if (files.request) |path| try requestBodyToFile(ctx, page, request, path) else .{ .text = try postData(ctx, page, request) };
         try lines.append(arena, "### Request Body");
-        try lines.append(arena, body);
+        try lines.append(arena, try body.line(arena));
+        switch (body) {
+            .text => |t| try json.put(arena, "requestBody", .{ .string = t }),
+            .file => |f| try json.put(arena, "requestBodyFilePath", .{ .string = f }),
+        }
     }
     if (request.hasResponse()) {
         try lines.append(arena, "### Response Headers");
-        try network.headerLinesRedacted(arena, request.responseHeaders(), &lines, ctx.session.redact_network_headers);
-        const body = if (files.response) |path| try responseBodyToFile(ctx, page, request, path) else try responseBody(ctx, page, request);
-        if (body.len != 0) {
+        try network.headerLinesRedacted(arena, request.responseHeaders(), &lines, redact);
+        try json.put(arena, "responseHeaders", try network.headersJson(arena, request.responseHeaders(), redact));
+        const body: Body = if (files.response) |path| try responseBodyToFile(ctx, page, request, path) else .{ .text = try responseBody(ctx, page, request) };
+        const line = try body.line(arena);
+        if (line.len != 0) {
             try lines.append(arena, "### Response Body");
-            try lines.append(arena, body);
+            try lines.append(arena, line);
+        }
+        switch (body) {
+            .text => |t| try json.put(arena, "responseBody", .{ .string = t }),
+            .file => |f| try json.put(arena, "responseBodyFilePath", .{ .string = f }),
         }
     }
     if (request.failure) |f| if (f.len != 0) {
         try lines.append(arena, "### Request failed with");
         try lines.append(arena, f);
+        try json.put(arena, "failure", .{ .string = f });
     };
     if (request.chain.len > 0) {
         try lines.append(arena, "### Redirect chain");
+        var chain: std.json.Array = .init(arena);
         var indent: usize = 0;
         var i = request.chain.len;
         while (i > 0) : (indent += 1) {
@@ -132,10 +169,26 @@ fn detailed(ctx: *Context, page: *Page, request: *network.Request, files: BodyFi
             const pad = try arena.alloc(u8, indent * 2);
             @memset(pad, ' ');
             try lines.append(arena, try std.fmt.allocPrint(arena, "{s}{s}", .{ pad, try network.concise(arena, hop.id, hop.method, hop.url, hop.status) }));
+            try chain.append(try network.conciseJson(arena, hop.id, hop.method, hop.url, hop.status));
         }
+        try json.put(arena, "redirectChain", .{ .array = chain });
     }
-    return std.mem.join(arena, "\n", lines.items);
+    return .{ .text = try std.mem.join(arena, "\n", lines.items), .json = .{ .object = json } };
 }
+
+/// A body: its text, or the file it was saved to.
+const Body = union(enum) {
+    text: []const u8,
+    file: []const u8,
+
+    /// The section's line: the text, or "Saved to <file>.".
+    fn line(self: Body, arena: Allocator) ![]const u8 {
+        return switch (self) {
+            .text => |t| t,
+            .file => |f| std.fmt.allocPrint(arena, "Saved to {s}.", .{f}),
+        };
+    }
+};
 
 /// The request body: postData, else Network.getRequestPostData.
 fn postData(ctx: *Context, page: *Page, request: *network.Request) ![]const u8 {
@@ -157,7 +210,7 @@ fn postData(ctx: *Context, page: *Page, request: *network.Request) ![]const u8 {
 /// The request body saved to `path` (NetworkFormatter with requestFilePath):
 /// the raw bytes (HTTPRequest.content(): Network.getRequestPostData), else
 /// the decoded text, else none - "Saved to <file>." or why not.
-fn requestBodyToFile(ctx: *Context, page: *Page, request: *network.Request, path: []const u8) ![]const u8 {
+fn requestBodyToFile(ctx: *Context, page: *Page, request: *network.Request, path: []const u8) !Body {
     const params = try std.fmt.allocPrint(ctx.arena, "{{\"requestId\":{f}}}", .{std.json.fmt(request.request_id, .{})});
     var fetched: []const u8 = "";
     if (ctx.session.client.call("Network.getRequestPostData", params, page.session_id, session_mod.command_timeout_ms)) |answer| {
@@ -172,18 +225,18 @@ fn requestBodyToFile(ctx: *Context, page: *Page, request: *network.Request, path
     // postData() ?? fetchPostData(): the event's text, else the fetched one.
     const text: []const u8 = request.post_data orelse fetched;
     const body = if (fetched.len != 0) fetched else text;
-    if (body.len == 0) return "<Request body not available anymore>";
-    return try saveBody(ctx, body, path, ".network-request");
+    if (body.len == 0) return .{ .text = "<Request body not available anymore>" };
+    return .{ .file = try saveBody(ctx, body, path, ".network-request") };
 }
 
 /// The response body saved to `path` (NetworkFormatter with
 /// responseFilePath): the bytes whatever they are, an empty body included,
 /// or why there are none.
-fn responseBodyToFile(ctx: *Context, page: *Page, request: *network.Request, path: []const u8) ![]const u8 {
+fn responseBodyToFile(ctx: *Context, page: *Page, request: *network.Request, path: []const u8) !Body {
     return switch (try readResponseBody(ctx, page, request)) {
-        .bytes => |bytes| try saveBody(ctx, bytes, path, ".network-response"),
-        .timed_out => try timeoutMessage(ctx),
-        .unavailable => "<Response body not available anymore>",
+        .bytes => |bytes| .{ .file = try saveBody(ctx, bytes, path, ".network-response") },
+        .timed_out => .{ .text = try timeoutMessage(ctx) },
+        .unavailable => .{ .text = "<Response body not available anymore>" },
     };
 }
 
@@ -193,7 +246,7 @@ fn saveBody(ctx: *Context, body: []const u8, path: []const u8, extension: []cons
         error.Denied => return ctx.failPlain("{s}", .{ctx.session.paths.message}),
         error.OutOfMemory => return error.OutOfMemory,
     };
-    return std.fmt.allocPrint(ctx.arena, "Saved to {s}.", .{saved});
+    return saved;
 }
 
 /// responseBodyTimeoutMessage.

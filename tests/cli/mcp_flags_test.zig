@@ -41,6 +41,8 @@ const bool_flags = [_]BoolFlag{
     .{ .camel = "acceptInsecureCerts", .kebab = "accept-insecure-certs", .field = "accept_insecure_certs", .default = false },
     // Lane mcp4 (queue 51): configure_webauthn's category.
     .{ .camel = "categoryWebauthn", .kebab = "category-webauthn", .field = "category_webauthn", .default = false },
+    // Lane mcp4 batch E1: structuredContent on tool results.
+    .{ .camel = "experimentalStructuredContent", .kebab = "experimental-structured-content", .field = "experimental_structured_content", .default = false },
 };
 
 /// The default-on tool categories (category-options.ts: every category
@@ -190,7 +192,6 @@ fn expectRefusedIn(mode: cli.Mode, arg: []const u8, reason_part: []const u8) !vo
 test "refused by name, every spelling: features Crane does not implement yet" {
     const pending = [_][2][]const u8{
         .{ "categoryExperimentalWebmcp", "category-experimental-webmcp" },
-        .{ "experimentalStructuredContent", "experimental-structured-content" },
         .{ "experimentalToonFormat", "experimental-toon-format" },
         .{ "experimentalDataFormat", "experimental-data-format" },
         .{ "experimentalInteropTools", "experimental-interop-tools" },
@@ -391,9 +392,18 @@ test "--categoryWebauthn and the screenshot options reach devtools.mcp.server.Op
     for (try parseBoth(&.{ "--categoryWebauthn", "--screenshotFormat=webp", "--screenshotQuality=50", "--screenshotMaxWidth=800", "--screenshotMaxHeight=600", "--mcp" })) |opts| {
         const o: devtools.mcp.server.Options = opts.mcpOptions();
         try testing.expect(o.category_webauthn);
+        try testing.expect(!o.experimental_structured_content);
         try testing.expectEqualStrings("webp", o.screenshot_format.?);
         try testing.expectEqual(@as(?u32, 50), o.screenshot_quality);
         try testing.expectEqual(@as(?u32, 800), o.screenshot_max_width);
         try testing.expectEqual(@as(?u32, 600), o.screenshot_max_height);
+    }
+}
+
+test "--experimentalStructuredContent reaches devtools.mcp.server.Options (lane mcp4 batch E1)" {
+    if (!devtools.enabled) return error.SkipZigTest;
+    for (try parseBoth(&.{ "--experimental-structured-content", "--mcp" })) |opts| {
+        const o: devtools.mcp.server.Options = opts.mcpOptions();
+        try testing.expect(o.experimental_structured_content);
     }
 }
