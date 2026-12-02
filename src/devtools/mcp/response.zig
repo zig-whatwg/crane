@@ -58,6 +58,14 @@ pub const Response = struct {
     /// (configure_webauthn), after the lists.
     webauthn: ?[]const u8 = null,
 
+    /// The heap snapshot tools' section (McpResponse.format's
+    /// #heapSnapshotOptions block, "## Heap Snapshot Data" and what
+    /// follows it): after the snapshot, before the attached request.
+    heap: ?[]const []const u8 = null,
+    /// Its structuredContent members, in format's order (heapSnapshot,
+    /// pagination, heapSnapshotAggregates, heapSnapshotNodes, ...).
+    heap_json: ?[]const Member = null,
+
     /// get_css_styles' section (McpResponse.format's #cssStylesData): its
     /// pagination lines and the formatter's text, after webauthn.
     css: ?[]const []const u8 = null,
@@ -85,6 +93,12 @@ pub const Response = struct {
     /// matchedStyles: CssFormatter.toJSON, and its pagination when paged.
     css_json: ?std.json.Value = null,
     css_pagination_json: ?std.json.Value = null,
+
+    /// A structuredContent member: its name and value.
+    pub const Member = struct {
+        name: []const u8,
+        value: std.json.Value,
+    };
 
     pub const WaitResult = struct {
         /// The URL after the action, when the page navigated.
@@ -140,6 +154,7 @@ pub const Response = struct {
             try out.append(self.arena, "## Latest page snapshot");
             try out.append(self.arena, text);
         }
+        if (self.heap) |section| try out.appendSlice(self.arena, section);
         if (self.detailed_network) |text| try out.append(self.arena, text);
         if (self.detailed_console) |text| try out.append(self.arena, text);
         // McpResponse.format: the third-party developer tools after the
@@ -228,6 +243,7 @@ pub const Response = struct {
         if (self.snapshot_file) |file| {
             try o.put(a, "snapshotFilePath", .{ .string = file });
         } else if (self.snapshot_json) |tree| try o.put(a, "snapshot", tree);
+        if (self.heap_json) |members| for (members) |m| try o.put(a, m.name, m.value);
         if (self.network_detail_json) |v| try o.put(a, "networkRequest", v);
         if (self.console_detail_json) |v| try o.put(a, "consoleMessage", v);
         if (self.third_party_json) |v| try o.put(a, "thirdPartyDeveloperTools", v);

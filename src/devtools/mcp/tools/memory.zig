@@ -220,6 +220,61 @@ fn mapQueryError(ctx: *Context, err: anyerror, node_id: ?u64, class_id: ?u64) an
     };
 }
 
+/// McpResponse.format's #heapSnapshotOptions block (src/McpResponse.ts,
+/// chrome-devtools-mcp v1.13.0, Copyright 2025 Google LLC, Apache-2.0;
+/// THIRD_PARTY_NOTICES.md): a section of the response, not the tool's
+/// lines - "## Heap Snapshot Data" and what the tool set - and, with
+/// --experimentalStructuredContent, its structuredContent members in
+/// format's order, `heapSnapshot` gathering its sub-members (stats,
+/// staticData, ...) in one object where the first was set.
+const HeapSection = struct {
+    arena: std.mem.Allocator,
+    /// Whether the members are built (session.experimental_structured_content).
+    json: bool,
+    lines: std.ArrayList([]const u8) = .empty,
+    members: std.ArrayList(Response.Member) = .empty,
+
+    fn init(ctx: *Context) !HeapSection {
+        var section: HeapSection = .{ .arena = ctx.arena, .json = ctx.session.experimental_structured_content };
+        try section.lines.append(ctx.arena, "## Heap Snapshot Data");
+        return section;
+    }
+
+    fn line(self: *HeapSection, comptime format: []const u8, args: anytype) !void {
+        try self.lines.append(self.arena, try std.fmt.allocPrint(self.arena, format, args));
+    }
+
+    fn appendLines(self: *HeapSection, lines: []const []const u8) !void {
+        try self.lines.appendSlice(self.arena, lines);
+    }
+
+    /// `structuredContent.<name> = value`: a member set again keeps its place.
+    fn member(self: *HeapSection, name: []const u8, value: std.json.Value) !void {
+        for (self.members.items) |*m| if (std.mem.eql(u8, m.name, name)) {
+            m.value = value;
+            return;
+        };
+        try self.members.append(self.arena, .{ .name = name, .value = value });
+    }
+
+    /// `structuredContent.heapSnapshot = structuredContent.heapSnapshot ||
+    /// {}; structuredContent.heapSnapshot.<name> = value`.
+    fn heapSnapshot(self: *HeapSection, name: []const u8, value: std.json.Value) !void {
+        for (self.members.items) |*m| if (std.mem.eql(u8, m.name, "heapSnapshot")) {
+            try m.value.object.put(self.arena, name, value);
+            return;
+        };
+        var o: std.json.ObjectMap = .empty;
+        try o.put(self.arena, name, value);
+        try self.members.append(self.arena, .{ .name = "heapSnapshot", .value = .{ .object = o } });
+    }
+
+    fn finish(self: *HeapSection, response: *Response) void {
+        response.heap = self.lines.items;
+        if (self.json) response.heap_json = self.members.items;
+    }
+};
+
 // ---------------------------------------------------------------------------
 // Tool handlers
 // ---------------------------------------------------------------------------
@@ -233,13 +288,20 @@ fn getHeapSnapshotSummary(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, re
     const nc_sizes = snap.getNativeContextSizes();
     const retained_summary = snap.getRetainedByContextSummary() catch |err| return mapQueryError(ctx, err, null, null);
 
-    try response.line("## Heap Snapshot Data", .{});
-    try response.line("Statistics: {s}", .{try formatter.formatStatisticsJson(ctx.arena, stats)});
-    try response.line("Static Data: {s}", .{try formatter.formatStaticDataJson(ctx.arena, static_data)});
-    try response.line("### Native Contexts", .{});
-    try response.line("{s}", .{try formatter.formatNativeContextSizes(ctx.arena, nc_sizes, max_len)});
-    try response.line("### Retained by Context Summary", .{});
-    try response.line("{s}", .{try formatter.formatRetainedByContextSummary(ctx.arena, retained_summary)});
+    var section = try HeapSection.init(ctx);
+    try section.line("Statistics: {s}", .{try formatter.formatStatisticsJson(ctx.arena, stats)});
+    try section.line("Static Data: {s}", .{try formatter.formatStaticDataJson(ctx.arena, static_data)});
+    try section.line("### Native Contexts", .{});
+    try section.line("{s}", .{try formatter.formatNativeContextSizes(ctx.arena, nc_sizes, max_len)});
+    try section.line("### Retained by Context Summary", .{});
+    try section.line("{s}", .{try formatter.formatRetainedByContextSummary(ctx.arena, retained_summary)});
+    if (section.json) {
+        try section.heapSnapshot("stats", try formatter.statisticsJson(ctx.arena, stats));
+        try section.heapSnapshot("staticData", try formatter.staticDataJson(ctx.arena, static_data));
+        try section.heapSnapshot("nativeContextSizes", try formatter.nativeContextSizesJson(ctx.arena, nc_sizes));
+        try section.heapSnapshot("retainedByContextSummary", try formatter.retainedByContextSummaryJson(ctx.arena, retained_summary));
+    }
+    section.finish(response);
 }
 
 fn getHeapSnapshotDetails(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, response: *Response) anyerror!void {
@@ -253,11 +315,20 @@ fn getHeapSnapshotDetails(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, re
     var pagination_lines: std.ArrayList([]const u8) = .empty;
     const shown = try console_tools.paginate(ctx.arena, data.aggregates.len, heapPageSizeArg(args), heapPageIdxArg(args), &pagination_lines);
 
-    try response.line("## Heap Snapshot Data", .{});
-    try response.line("Objects: {d}", .{data.object_count});
-    try response.line("Total shallow size: {s}", .{try formatter.formatBytesToKbU64(ctx.arena, data.total_self_size)});
-    for (pagination_lines.items) |l| try response.line("{s}", .{l});
-    try response.line("{s}", .{try formatter.formatAggregates(ctx.arena, data.aggregates[shown.start..shown.end], max_len)});
+    var section = try HeapSection.init(ctx);
+    try section.line("Objects: {d}", .{data.object_count});
+    try section.line("Total shallow size: {s}", .{try formatter.formatBytesToKbU64(ctx.arena, data.total_self_size)});
+    try section.appendLines(pagination_lines.items);
+    try section.line("{s}", .{try formatter.formatAggregates(ctx.arena, data.aggregates[shown.start..shown.end], max_len)});
+    if (section.json) {
+        var stats: std.json.ObjectMap = .empty;
+        try stats.put(ctx.arena, "objectCount", .{ .integer = @intCast(data.object_count) });
+        try stats.put(ctx.arena, "totalSelfSize", .{ .integer = @intCast(data.total_self_size) });
+        try section.heapSnapshot("aggregateStats", .{ .object = stats });
+        try section.member("pagination", try shown.json(ctx.arena));
+        try section.member("heapSnapshotAggregates", try formatter.aggregatesJson(ctx.arena, data.aggregates[shown.start..shown.end]));
+    }
+    section.finish(response);
 }
 
 fn getHeapSnapshotClassNodes(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, response: *Response) anyerror!void {
@@ -282,9 +353,7 @@ fn getHeapSnapshotClassNodes(ctx: *Context, args: std.json.ObjectMap, _: ?*Page,
     var pagination_lines: std.ArrayList([]const u8) = .empty;
     const shown = try console_tools.paginate(ctx.arena, nodes.len, heapPageSizeArg(args), heapPageIdxArg(args), &pagination_lines);
 
-    try response.line("## Heap Snapshot Data", .{});
-    try response.line("{s}", .{try formatter.formatNodeItems(ctx.arena, nodes[shown.start..shown.end], max_len)});
-    for (pagination_lines.items) |l| try response.line("{s}", .{l});
+    try nodesSection(ctx, response, nodes, shown, pagination_lines.items, max_len);
 }
 
 fn getHeapSnapshotObjectDetails(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, response: *Response) anyerror!void {
@@ -297,9 +366,11 @@ fn getHeapSnapshotObjectDetails(ctx: *Context, args: std.json.ObjectMap, _: ?*Pa
     const node_id: u64 = @intFromFloat(raw_id);
     const info = snap.getObjectInfo(ctx.arena, node_id) catch |err| return mapQueryError(ctx, err, node_id, null);
 
-    try response.line("## Heap Snapshot Data", .{});
-    try response.line("### Object Details", .{});
-    try response.line("{s}", .{try formatter.formatObjectInfo(ctx.arena, info, max_len)});
+    var section = try HeapSection.init(ctx);
+    try section.line("### Object Details", .{});
+    try section.line("{s}", .{try formatter.formatObjectInfo(ctx.arena, info, max_len)});
+    if (section.json) try section.member("heapSnapshotObjectDetails", try formatter.objectInfoJson(ctx.arena, info));
+    section.finish(response);
 }
 
 fn getHeapSnapshotEdges(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, response: *Response) anyerror!void {
@@ -336,9 +407,7 @@ fn getHeapSnapshotEdges(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, resp
     var pagination_lines: std.ArrayList([]const u8) = .empty;
     const shown = try console_tools.paginate(ctx.arena, edges.len, heapPageSizeArg(args), heapPageIdxArg(args), &pagination_lines);
 
-    try response.line("## Heap Snapshot Data", .{});
-    try response.line("{s}", .{try formatter.formatEdgeItems(ctx.arena, edges[shown.start..shown.end], max_len)});
-    for (pagination_lines.items) |l| try response.line("{s}", .{l});
+    try edgesSection(ctx, response, edges, shown, pagination_lines.items, max_len);
 }
 
 fn getHeapSnapshotRetainers(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, response: *Response) anyerror!void {
@@ -354,9 +423,7 @@ fn getHeapSnapshotRetainers(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, 
     var pagination_lines: std.ArrayList([]const u8) = .empty;
     const shown = try console_tools.paginate(ctx.arena, retainers.len, heapPageSizeArg(args), heapPageIdxArg(args), &pagination_lines);
 
-    try response.line("## Heap Snapshot Data", .{});
-    try response.line("{s}", .{try formatter.formatEdgeItems(ctx.arena, retainers[shown.start..shown.end], max_len)});
-    for (pagination_lines.items) |l| try response.line("{s}", .{l});
+    try edgesSection(ctx, response, retainers, shown, pagination_lines.items, max_len);
 }
 
 fn getHeapSnapshotDominators(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, response: *Response) anyerror!void {
@@ -369,13 +436,41 @@ fn getHeapSnapshotDominators(ctx: *Context, args: std.json.ObjectMap, _: ?*Page,
     const node_id: u64 = @intFromFloat(raw_id);
     const dominators = snap.getDominatorsOf(ctx.arena, node_id) catch |err| return mapQueryError(ctx, err, node_id, null);
 
-    try response.line("## Heap Snapshot Data", .{});
-    try response.line("### Dominator Chain", .{});
+    var section = try HeapSection.init(ctx);
+    try section.line("### Dominator Chain", .{});
     if (dominators.len == 0) {
-        try response.line("No dominators found.", .{});
+        try section.line("No dominators found.", .{});
     } else {
-        try response.line("{s}", .{try formatter.formatDominators(ctx.arena, dominators, max_len)});
+        try section.line("{s}", .{try formatter.formatDominators(ctx.arena, dominators, max_len)});
     }
+    if (section.json) try section.member("heapSnapshotDominators", try formatter.dominatorsJson(ctx.arena, dominators));
+    section.finish(response);
+}
+
+/// McpResponse.format's `nodes` branch for node-like items (class nodes,
+/// queried objects): the formatted page, then the pagination lines;
+/// heapSnapshotNodes is the page.
+fn nodesSection(ctx: *Context, response: *Response, nodes: []const heap.NodeItem, shown: console_tools.Shown, pagination_lines: []const []const u8, max_len: usize) !void {
+    var section = try HeapSection.init(ctx);
+    try section.line("{s}", .{try formatter.formatNodeItems(ctx.arena, nodes[shown.start..shown.end], max_len)});
+    try section.appendLines(pagination_lines);
+    if (section.json) {
+        try section.member("pagination", try shown.json(ctx.arena));
+        try section.member("heapSnapshotNodes", try formatter.nodesJson(ctx.arena, nodes[shown.start..shown.end]));
+    }
+    section.finish(response);
+}
+
+/// The `nodes` branch for edge-like items (edges, retainers).
+fn edgesSection(ctx: *Context, response: *Response, edges: []const heap.EdgeItem, shown: console_tools.Shown, pagination_lines: []const []const u8, max_len: usize) !void {
+    var section = try HeapSection.init(ctx);
+    try section.line("{s}", .{try formatter.formatEdgeItems(ctx.arena, edges[shown.start..shown.end], max_len)});
+    try section.appendLines(pagination_lines);
+    if (section.json) {
+        try section.member("pagination", try shown.json(ctx.arena));
+        try section.member("heapSnapshotNodes", try formatter.edgesJson(ctx.arena, edges[shown.start..shown.end]));
+    }
+    section.finish(response);
 }
 
 fn closeHeapSnapshot(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, response: *Response) anyerror!void {
@@ -408,18 +503,20 @@ fn getHeapSnapshotRetainingPaths(ctx: *Context, args: std.json.ObjectMap, _: ?*P
         usizeArg(args, "maxSiblings"),
     ) catch |err| return mapQueryError(ctx, err, node_id, null);
 
-    try response.line("## Heap Snapshot Data", .{});
-    try response.line("### Retaining Paths", .{});
+    var section = try HeapSection.init(ctx);
+    try section.line("### Retaining Paths", .{});
     if (result.paths.len == 0) {
-        try response.line("No retaining paths found.", .{});
+        try section.line("No retaining paths found.", .{});
     } else {
-        try response.line("{s}", .{try formatter.formatRetainingPaths(ctx.arena, result.paths, max_len)});
+        try section.line("{s}", .{try formatter.formatRetainingPaths(ctx.arena, result.paths, max_len)});
     }
     if (result.limits_reached.len > 0) {
         var names: std.ArrayList([]const u8) = .empty;
         for (result.limits_reached) |lim| try names.append(ctx.arena, lim.name());
-        try response.line("Note: results are truncated, the following limits were reached: {s}.", .{try std.mem.join(ctx.arena, ", ", names.items)});
+        try section.line("Note: results are truncated, the following limits were reached: {s}.", .{try std.mem.join(ctx.arena, ", ", names.items)});
     }
+    if (section.json) try section.member("heapSnapshotRetainingPaths", try formatter.retainingPathsJson(ctx.arena, result));
+    section.finish(response);
 }
 
 fn getHeapSnapshotDuplicateStrings(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, response: *Response) anyerror!void {
@@ -430,10 +527,15 @@ fn getHeapSnapshotDuplicateStrings(ctx: *Context, args: std.json.ObjectMap, _: ?
     var pagination_lines: std.ArrayList([]const u8) = .empty;
     const shown = try console_tools.paginate(ctx.arena, groups.len, heapPageSizeArg(args), heapPageIdxArg(args), &pagination_lines);
 
-    try response.line("## Heap Snapshot Data", .{});
-    try response.line("### Duplicate Strings", .{});
-    for (pagination_lines.items) |l| try response.line("{s}", .{l});
-    try response.line("{s}", .{try formatter.formatDuplicateStrings(ctx.arena, groups[shown.start..shown.end], max_len)});
+    var section = try HeapSection.init(ctx);
+    try section.line("### Duplicate Strings", .{});
+    try section.appendLines(pagination_lines.items);
+    try section.line("{s}", .{try formatter.formatDuplicateStrings(ctx.arena, groups[shown.start..shown.end], max_len)});
+    if (section.json) {
+        try section.member("pagination", try shown.json(ctx.arena));
+        try section.member("heapSnapshotDuplicateStrings", try formatter.duplicateStringsJson(ctx.arena, groups[shown.start..shown.end]));
+    }
+    section.finish(response);
 }
 
 fn queryHeapSnapshotObjects(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, response: *Response) anyerror!void {
@@ -482,9 +584,7 @@ fn queryHeapSnapshotObjects(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, 
     var pagination_lines: std.ArrayList([]const u8) = .empty;
     const shown = try console_tools.paginate(ctx.arena, nodes.len, heapPageSizeArg(args), heapPageIdxArg(args), &pagination_lines);
 
-    try response.line("## Heap Snapshot Data", .{});
-    try response.line("{s}", .{try formatter.formatNodeItems(ctx.arena, nodes[shown.start..shown.end], max_len)});
-    for (pagination_lines.items) |l| try response.line("{s}", .{l});
+    try nodesSection(ctx, response, nodes, shown, pagination_lines.items, max_len);
 }
 
 fn compareHeapSnapshots(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, response: *Response) anyerror!void {
@@ -505,11 +605,19 @@ fn compareHeapSnapshots(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, resp
                 var pagination_lines: std.ArrayList([]const u8) = .empty;
                 const shown = try console_tools.paginate(ctx.arena, detailed.objects.len, heapPageSizeArg(args), heapPageIdxArg(args), &pagination_lines);
 
-                try response.line("## Heap Snapshot Data", .{});
-                try response.line("### Heap Snapshot Detailed Diff", .{});
-                try response.line("{s}", .{try formatter.formatDetailedClassDiffHeader(ctx.arena, detailed.class_diff, max_len)});
-                for (pagination_lines.items) |l| try response.line("{s}", .{l});
-                try response.line("{s}", .{try formatter.formatDetailedClassDiffObjects(ctx.arena, detailed.objects[shown.start..shown.end])});
+                var section = try HeapSection.init(ctx);
+                try section.line("### Heap Snapshot Detailed Diff", .{});
+                try section.line("{s}", .{try formatter.formatDetailedClassDiffHeader(ctx.arena, detailed.class_diff, max_len)});
+                try section.appendLines(pagination_lines.items);
+                try section.line("{s}", .{try formatter.formatDetailedClassDiffObjects(ctx.arena, detailed.objects[shown.start..shown.end])});
+                if (section.json) {
+                    try section.member("pagination", try shown.json(ctx.arena));
+                    var o: std.json.ObjectMap = .empty;
+                    try o.put(ctx.arena, "classDiff", try formatter.classDiffJson(ctx.arena, detailed.class_diff));
+                    try o.put(ctx.arena, "objects", try formatter.diffObjectsJson(ctx.arena, detailed.objects[shown.start..shown.end]));
+                    try section.member("heapSnapshotDetailedClassDiff", .{ .object = o });
+                }
+                section.finish(response);
             },
         }
         return;
@@ -519,11 +627,17 @@ fn compareHeapSnapshots(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, resp
     var pagination_lines: std.ArrayList([]const u8) = .empty;
     const shown = try console_tools.paginate(ctx.arena, diff.class_diffs.len, heapPageSizeArg(args), heapPageIdxArg(args), &pagination_lines);
 
-    try response.line("## Heap Snapshot Data", .{});
-    try response.line("### Heap Snapshot Diff", .{});
-    try response.line("{s}", .{try formatter.formatDiffTotals(ctx.arena, diff.totals)});
-    for (pagination_lines.items) |l| try response.line("{s}", .{l});
-    try response.line("{s}", .{try formatter.formatDiffSummary(ctx.arena, diff.class_diffs[shown.start..shown.end], max_len)});
+    var section = try HeapSection.init(ctx);
+    try section.line("### Heap Snapshot Diff", .{});
+    try section.line("{s}", .{try formatter.formatDiffTotals(ctx.arena, diff.totals)});
+    try section.appendLines(pagination_lines.items);
+    try section.line("{s}", .{try formatter.formatDiffSummary(ctx.arena, diff.class_diffs[shown.start..shown.end], max_len)});
+    if (section.json) {
+        try section.heapSnapshot("classDiffStats", try formatter.diffTotalsJson(ctx.arena, diff.totals));
+        try section.member("pagination", try shown.json(ctx.arena));
+        try section.member("heapSnapshotClassDiffs", try formatter.classDiffsJson(ctx.arena, diff.class_diffs[shown.start..shown.end]));
+    }
+    section.finish(response);
 }
 
 fn analyzeHeapSnapshotContexts(ctx: *Context, args: std.json.ObjectMap, _: ?*Page, response: *Response) anyerror!void {
@@ -543,8 +657,13 @@ fn analyzeHeapSnapshotContexts(ctx: *Context, args: std.json.ObjectMap, _: ?*Pag
     var pagination_lines: std.ArrayList([]const u8) = .empty;
     const shown = try console_tools.paginate(ctx.arena, ranked.len, heapPageSizeArg(args), heapPageIdxArg(args), &pagination_lines);
 
-    try response.line("## Heap Snapshot Data", .{});
-    try response.line("### Context Analysis", .{});
-    for (pagination_lines.items) |l| try response.line("{s}", .{l});
-    try response.line("{s}", .{try formatter.formatContextAnalysis(ctx.arena, ranked[shown.start..shown.end], analysis.scripts_without_scopes, max_len)});
+    var section = try HeapSection.init(ctx);
+    try section.line("### Context Analysis", .{});
+    try section.appendLines(pagination_lines.items);
+    try section.line("{s}", .{try formatter.formatContextAnalysis(ctx.arena, ranked[shown.start..shown.end], analysis.scripts_without_scopes, max_len)});
+    if (section.json) {
+        try section.member("pagination", try shown.json(ctx.arena));
+        try section.member("heapSnapshotContextAnalysis", try formatter.contextAnalysisJson(ctx.arena, ranked[shown.start..shown.end], analysis.scripts_without_scopes));
+    }
+    section.finish(response);
 }
