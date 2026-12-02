@@ -143,11 +143,23 @@ pub const StreamClient = struct {
     /// `data` and once more before `end` - the last bytes, a gzip trailer
     /// say, may decode to nothing.
     encoded: ?*const fn (context: ?*anyopaque, total: u64) void = null,
-    /// When the network thread saw the transfer end (the monotonic clock,
-    /// ns): called just before `end`. Fetch's end time is this read's -
-    /// every browser stamps responseEnd where its network reads the body's
-    /// end, not where the page's thread gets to it (lane netthread1).
-    ended_at: ?*const fn (context: ?*anyopaque, at_ns: u64) void = null,
+    /// What the network thread read as the transfer ended: called just
+    /// before `end`. Fetch's end time is its `at_ns` - every browser stamps
+    /// responseEnd where its network reads the body's end, not where the
+    /// page's thread gets to it (lane netthread1) - and its `requests_sent`
+    /// says whether the network already resent the request
+    /// (FetchJob.retryEmptyResponse).
+    ended: ?*const fn (context: ?*anyopaque, end: Ended) void = null,
+
+    pub const Ended = struct {
+        /// When the network thread saw the transfer end (the monotonic
+        /// clock, ns).
+        at_ns: u64,
+        /// How many times curl sent the request: 2 when libcurl itself
+        /// resent a reused connection's request that received nothing
+        /// (curl_backend `Transfer.requestsSent`).
+        requests_sent: u32,
+    };
 };
 
 pub const NetworkScheduler = struct {
@@ -502,7 +514,7 @@ pub const NetworkScheduler = struct {
                     unlock(&ex.mutex);
                     self.finalize(job);
                     if (client.encoded) |report| report(client.context, encoded);
-                    if (client.ended_at) |report| report(client.context, end.at_ns);
+                    if (client.ended) |report| report(client.context, .{ .at_ns = end.at_ns, .requests_sent = end.requests_sent });
                     client.end(client.context, end.result.stream);
                     return true;
                 }
@@ -784,6 +796,9 @@ pub const Exchange = struct {
         },
         /// When the thread saw it end (the monotonic clock, ns).
         at_ns: u64,
+        /// How many times curl sent the request (`Transfer.requestsSent`):
+        /// 2 when libcurl itself resent it; 0 for one never sent.
+        requests_sent: u32 = 0,
     };
 
     pub fn retain(self: *Exchange) *Exchange {
@@ -1126,7 +1141,7 @@ pub const NetworkThread = struct {
                             dropped.deinit();
                         } else ex.head = h;
                     } else |err| {
-                        if (!ex.cancelled) ex.end = .{ .result = .{ .stream = err }, .at_ns = nowNs() };
+                        if (!ex.cancelled) ex.end = .{ .result = .{ .stream = err }, .at_ns = nowNs(), .requests_sent = t.requestsSent() };
                         over = true;
                     }
                     unlock(&ex.mutex);
@@ -1179,7 +1194,7 @@ pub const NetworkThread = struct {
                 const outcome = t.outcome(result);
                 lock(&ex.mutex);
                 ex.encoded = t.encodedBodyBytes();
-                if (!ex.cancelled) ex.end = .{ .result = .{ .stream = outcome }, .at_ns = nowNs() };
+                if (!ex.cancelled) ex.end = .{ .result = .{ .stream = outcome }, .at_ns = nowNs(), .requests_sent = t.requestsSent() };
                 unlock(&ex.mutex);
                 over = true;
                 news = true;
@@ -1193,7 +1208,7 @@ pub const NetworkThread = struct {
                     var dropped = r;
                     dropped.deinit();
                 } else |_| {}
-            } else ex.end = .{ .result = .{ .complete = response }, .at_ns = nowNs() };
+            } else ex.end = .{ .result = .{ .complete = response }, .at_ns = nowNs(), .requests_sent = t.requestsSent() };
             unlock(&ex.mutex);
             over = true;
             news = true;

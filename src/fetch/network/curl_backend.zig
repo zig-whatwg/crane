@@ -129,6 +129,11 @@ pub const LibcurlBackend = struct {
     /// Abort flag - set to true to cancel in-progress request
     aborted: std.atomic.Value(bool),
 
+    /// How many times curl sent the request of the last `send`
+    /// (`Transfer.requestsSent`): what the blocking fetch tells FetchJob
+    /// (fetch.zig sendBlocking).
+    requests_sent: u32 = 0,
+
     const Self = @This();
 
     /// Initialize a new LibcurlBackend.
@@ -225,6 +230,16 @@ pub const LibcurlBackend = struct {
         /// interim response: made at its first 1xx status line, null for
         /// every other transfer (`InterimTiming`).
         interim: ?*InterimTiming = null,
+        /// Send the request only on an HTTP/2 connection
+        /// (`NetworkRequest.require_http2`; `beforeEachRequest`).
+        require_http2: bool = false,
+        /// How many times curl has sent the request on this transfer: its
+        /// pre-request callback runs before each (`beforeEachRequest`). More
+        /// than one when libcurl itself resent it - a REUSED connection's
+        /// request that received nothing goes out again on a new connection
+        /// (lib/transfer.c Curl_retry_request) - which is the one automatic
+        /// retry RFC 9110 9.2.2 allows (FetchJob.retryEmptyResponse).
+        requests_sent: u32 = 0,
 
         // Strings that must persist until request completes (curl doesn't copy them)
         url_z: ?[:0]u8 = null,
@@ -355,6 +370,7 @@ pub const LibcurlBackend = struct {
             if (self.aborted.load(.seq_cst)) return NetworkError.Aborted;
         }
 
+        self.requests_sent = 0;
         const transfer = try Transfer.create(allocator, request, .{
             .aborted = &self.aborted,
         });
@@ -363,8 +379,10 @@ pub const LibcurlBackend = struct {
         // One attempt. A connection that cannot be made fails the fetch, as in
         // every browser (NetworkScheduler's thread: the same - no retry, no
         // backoff; libcurl itself resends a request once on a reused
-        // connection that died before any response, as Chromium does).
+        // connection that died before any response, as Chromium does, and
+        // `requests_sent` counts it).
         const result = curl.easy_perform(transfer.handle);
+        self.requests_sent = transfer.requestsSent();
         return transfer.finish(result);
     }
 
@@ -443,19 +461,21 @@ pub const LibcurlBackend = struct {
         };
         _ = curl.easy_setopt(handle, curl.CURLOPT_HTTP_VERSION, curl_http_version);
 
-        // HTTP-network fetch step 8.3: a body with a null source goes out
-        // only on HTTP/2. Which version a connection speaks is known once
-        // its TLS handshake is done - ALPN - and curl's pre-request callback
-        // runs then, before a byte of the request is sent, for a new
-        // connection and for a reused one alike (a reused connection's
-        // session still carries the ALPN it negotiated, so a reused HTTP/1.1
-        // connection is refused the same way). Refusing there ends the
-        // transfer with CURLE_ABORTED_BY_CALLBACK: a network error, with
-        // nothing sent. Every other request keeps falling back to HTTP/1.1.
-        if (request.require_http2) {
-            _ = curl.easy_setopt(handle, curl.c.CURLOPT_PREREQFUNCTION, requireHttp2BeforeSending);
-            _ = curl.easy_setopt(handle, curl.c.CURLOPT_PREREQDATA, @as(?*anyopaque, @ptrCast(handle)));
-        }
+        // curl's pre-request callback runs before each time it sends the
+        // request on this transfer - once its connection is made or reused,
+        // its TLS handshake done, before a byte goes out (lib/multi.c
+        // state_do, again for libcurl's own resend) - so it counts them
+        // (`requests_sent`), and holds a request to HTTP/2:
+        // HTTP-network fetch step 8.3, a body with a null source goes out
+        // only on HTTP/2, and which version a connection speaks is known
+        // then (ALPN; a reused connection's session still carries the ALPN
+        // it negotiated, so a reused HTTP/1.1 connection is refused the same
+        // way). Refusing there ends the transfer with
+        // CURLE_ABORTED_BY_CALLBACK: a network error, with nothing sent.
+        // Every other request keeps falling back to HTTP/1.1.
+        ctx.require_http2 = request.require_http2;
+        _ = curl.easy_setopt(handle, curl.c.CURLOPT_PREREQFUNCTION, beforeEachRequest);
+        _ = curl.easy_setopt(handle, curl.c.CURLOPT_PREREQDATA, @as(?*anyopaque, @ptrCast(ctx)));
 
         // Connection reuse is the request's network context's share
         // (CURLOPT_SHARE), set by Transfer.create - unless the request asks
@@ -713,6 +733,13 @@ pub const Transfer = struct {
         };
 
         return self;
+    }
+
+    /// How many times curl sent the request on this transfer: 2 when
+    /// libcurl itself resent a reused connection's request that received
+    /// nothing (`CallbackContext.requests_sent`).
+    pub fn requestsSent(self: *const Transfer) u32 {
+        return self.ctx.requests_sent;
     }
 
     /// Release the handle and everything the transfer still holds. A
@@ -1380,12 +1407,17 @@ test "the reason-phrase is the status line after its code, whatever it holds" {
     try std.testing.expectEqualStrings("", reasonOfBlock("garbage"));
 }
 
-/// CURLOPT_PREREQFUNCTION for a request that must go out on HTTP/2 (see
-/// `NetworkRequest.require_http2`): go on only when the connection
-/// negotiated h2. `clientp` is the easy handle.
-fn requireHttp2BeforeSending(clientp: ?*anyopaque, _: [*c]u8, _: [*c]u8, _: c_int, _: c_int) callconv(.c) c_int {
-    const handle: *curl.CURL = @ptrCast(clientp orelse return curl.c.CURL_PREREQFUNC_ABORT);
-    return if (negotiatedHttp2(handle)) curl.c.CURL_PREREQFUNC_OK else curl.c.CURL_PREREQFUNC_ABORT;
+/// CURLOPT_PREREQFUNCTION, before each time curl sends a transfer's request:
+/// a request that must go out on HTTP/2 (`NetworkRequest.require_http2`)
+/// goes on only when the connection negotiated h2; one that goes out is
+/// counted (`CallbackContext.requests_sent`). `clientp` is the transfer's
+/// callback context, whose `easy` is its handle (both set by
+/// `Transfer.create` before the request is configured).
+fn beforeEachRequest(clientp: ?*anyopaque, _: [*c]u8, _: [*c]u8, _: c_int, _: c_int) callconv(.c) c_int {
+    const ctx: *LibcurlBackend.CallbackContext = @ptrCast(@alignCast(clientp.?));
+    const goes = !ctx.require_http2 or negotiatedHttp2(@ptrCast(ctx.easy.?));
+    if (goes) ctx.requests_sent +|= 1;
+    return if (goes) curl.c.CURL_PREREQFUNC_OK else curl.c.CURL_PREREQFUNC_ABORT;
 }
 
 /// Whether `handle`'s connection negotiated HTTP/2: ALPN chose "h2" in its
