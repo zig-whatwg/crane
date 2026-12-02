@@ -10,6 +10,7 @@ pub const ToolAnnotations = struct {
     readOnlyHint: ?bool = null,
     untrustedContentHint: ?bool = null,
     consequentialHint: ?bool = null,
+    debugging: ?bool = null,
 
     /// Optional members' IDL default values: a member the value leaves
     /// unset is written with its default when converted to script.
@@ -17,5 +18,6 @@ pub const ToolAnnotations = struct {
         .{ "readOnlyHint", .{ .boolean = false } },
         .{ "untrustedContentHint", .{ .boolean = false } },
         .{ "consequentialHint", .{ .boolean = false } },
+        .{ "debugging", .{ .boolean = false } },
     };
 };

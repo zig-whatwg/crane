@@ -12,24 +12,25 @@ const enums = @import("enums");
 const dictionaries = @import("dictionaries");
 const EventTarget = @import("interfaces").EventTarget;
 const DestroyableModel = @import("mixins").DestroyableModel;
-const DOMString = @import("typedefs").DOMString;
+const AddEventListenerOptionsOrBoolean = @import("typedefs").AddEventListenerOptionsOrBoolean;
 const Availability = @import("enums").Availability;
 const ObservableEventListenerOptions = @import("dictionaries").ObservableEventListenerOptions;
 const LanguageModelCreateCoreOptions = @import("dictionaries").LanguageModelCreateCoreOptions;
-const AddEventListenerOptionsOrBoolean = @import("typedefs").AddEventListenerOptionsOrBoolean;
+const DOMString = @import("typedefs").DOMString;
 const LanguageModelPrompt = @import("typedefs").LanguageModelPrompt;
 const LanguageModelCreateOptions = @import("dictionaries").LanguageModelCreateOptions;
 const Observable = @import("interfaces").Observable;
 const Event = @import("interfaces").Event;
 const ReadableStream = @import("interfaces").ReadableStream;
 const LanguageModelParams = @import("interfaces").LanguageModelParams;
+const LanguageModelPromptResult = @import("typedefs").LanguageModelPromptResult;
 const LanguageModelSamplingMode = @import("enums").LanguageModelSamplingMode;
 const EventListenerOptionsOrBoolean = @import("typedefs").EventListenerOptionsOrBoolean;
 const EventListener = @import("interfaces").EventListener;
 const LanguageModelAppendOptions = @import("dictionaries").LanguageModelAppendOptions;
 const LanguageModelCloneOptions = @import("dictionaries").LanguageModelCloneOptions;
-const EventHandler = @import("typedefs").EventHandler;
 const LanguageModelPromptOptions = @import("dictionaries").LanguageModelPromptOptions;
+const EventHandler = @import("typedefs").EventHandler;
 
 pub const LanguageModel = struct {
     pub const Meta = struct {
@@ -288,7 +289,7 @@ pub const LanguageModel = struct {
         return try LanguageModelImpl.get_temperature(instance);
     }
 
-    pub fn get_samplingMode(instance: *runtime.Instance) anyerror!LanguageModelSamplingMode {
+    pub fn get_samplingMode(instance: *runtime.Instance) anyerror!?LanguageModelSamplingMode {
         return try LanguageModelImpl.get_samplingMode(instance);
     }
 

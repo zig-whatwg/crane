@@ -11,7 +11,6 @@ const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
 const HTMLElement = @import("interfaces").HTMLElement;
-const ActivationBlockersMixin = @import("mixins").ActivationBlockersMixin;
 const DOMStringMap = @import("interfaces").DOMStringMap;
 const CSSOMString = @import("typedefs").CSSOMString;
 const HTMLCollection = @import("interfaces").HTMLCollection;
@@ -35,7 +34,6 @@ const ShowPopoverOptions = @import("dictionaries").ShowPopoverOptions;
 const SetHTMLOptions = @import("dictionaries").SetHTMLOptions;
 const Node = @import("interfaces").Node;
 const CustomElementRegistry = @import("interfaces").CustomElementRegistry;
-const ActivationBlockersMixinBlockerReason = @import("enums").ActivationBlockersMixinBlockerReason;
 const Range = @import("interfaces").Range;
 const Animation = @import("interfaces").Animation;
 const Event = @import("interfaces").Event;
@@ -90,9 +88,7 @@ pub const HTMLInstallElement = struct {
         pub const spec_url: ?[]const u8 = null;
         pub const BaseType = HTMLElement.State;
         pub const ParentInterface = HTMLElement;
-        pub const MixinTypes = &.{
-            ActivationBlockersMixin,
-        };
+        pub const MixinTypes = &.{};
         pub const extended_attributes = .{
             .{ .name = "Exposed", .value = .{ .identifier = "Window" } },
         };
@@ -104,7 +100,6 @@ pub const HTMLInstallElement = struct {
         pub const properties = .{
             .{ "manifest", "get_manifest", "set_manifest" },
             .{ "manifestId", "get_manifestId", "set_manifestId" },
-            .{ "oninstallresult", "get_oninstallresult", "set_oninstallresult" },
             .{ "isValid", "get_isValid", null },
             .{ "invalidReason", "get_invalidReason", null },
             .{ "onvalidationstatuschange", "get_onvalidationstatuschange", "set_onvalidationstatuschange" },
@@ -179,18 +174,18 @@ pub const HTMLInstallElement = struct {
             "scrollBy",
             "scrollBy",
             "requestFullscreen",
-            "appendHTML",
-            "prependHTML",
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "appendHTMLUnsafe",
-            "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "appendHTML",
+            "prependHTML",
             "setHTMLUnsafe",
+            "appendHTMLUnsafe",
+            "prependHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",
@@ -208,18 +203,18 @@ pub const HTMLInstallElement = struct {
             "moveBefore",
             "querySelector",
             "querySelectorAll",
-            "beforeHTML",
-            "afterHTML",
-            "replaceWithHTML",
             "streamBeforeHTML",
             "streamAfterHTML",
             "streamReplaceWithHTML",
-            "beforeHTMLUnsafe",
-            "afterHTMLUnsafe",
-            "replaceWithHTMLUnsafe",
             "streamBeforeHTMLUnsafe",
             "streamAfterHTMLUnsafe",
             "streamReplaceWithHTMLUnsafe",
+            "beforeHTML",
+            "afterHTML",
+            "replaceWithHTML",
+            "beforeHTMLUnsafe",
+            "afterHTMLUnsafe",
+            "replaceWithHTMLUnsafe",
             "before",
             "after",
             "replaceWith",
@@ -240,7 +235,6 @@ pub const HTMLInstallElement = struct {
         pub const eager_properties = .{
             .{ "manifest", "get_manifest", "set_manifest" },
             .{ "manifestId", "get_manifestId", "set_manifestId" },
-            .{ "oninstallresult", "get_oninstallresult", "set_oninstallresult" },
             .{ "isValid", "get_isValid", null },
             .{ "invalidReason", "get_invalidReason", null },
             .{ "onvalidationstatuschange", "get_onvalidationstatuschange", "set_onvalidationstatuschange" },
@@ -270,12 +264,10 @@ pub const HTMLInstallElement = struct {
         .get_isValid = &get_isValid,
         .get_manifest = &get_manifest,
         .get_manifestId = &get_manifestId,
-        .get_oninstallresult = &get_oninstallresult,
         .get_onvalidationstatuschange = &get_onvalidationstatuschange,
 
         .set_manifest = &set_manifest,
         .set_manifestId = &set_manifestId,
-        .set_oninstallresult = &set_oninstallresult,
         .set_onvalidationstatuschange = &set_onvalidationstatuschange,
 
         .deinit = &deinit,
@@ -390,55 +382,62 @@ pub const HTMLInstallElement = struct {
         }
     }
 
-    /// Extended attributes: [CEReactions]
-    pub fn get_manifest(instance: *runtime.Instance) anyerror!?runtime.USVString {
-        return try HTMLInstallElementImpl.get_manifest(instance);
+    const reflection = @import("dom").reflection;
+
+    /// Extended attributes: [CEReactions], [ReflectURL]
+    pub fn get_manifest(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime @hasDecl(HTMLInstallElementImpl, "get_manifest")) return try HTMLInstallElementImpl.get_manifest(instance);
+        return try reflection.get(runtime.USVString, instance, .{ .name = "manifest", .url = true });
     }
 
-    /// Extended attributes: [CEReactions]
-    pub fn set_manifest(instance: *runtime.Instance, value: ?runtime.USVString) anyerror!void {
+    /// Extended attributes: [CEReactions], [ReflectURL]
+    pub fn set_manifest(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
 
-        try HTMLInstallElementImpl.set_manifest(instance, value);
+        if (comptime @hasDecl(HTMLInstallElementImpl, "set_manifest")) return try HTMLInstallElementImpl.set_manifest(instance, value);
+        try reflection.set(runtime.USVString, instance, .{ .name = "manifest", .url = true }, value);
     }
 
-    /// Extended attributes: [CEReactions]
-    pub fn get_manifestId(instance: *runtime.Instance) anyerror!?runtime.USVString {
-        return try HTMLInstallElementImpl.get_manifestId(instance);
+    /// Extended attributes: [CEReactions], [ReflectURL]
+    pub fn get_manifestId(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime @hasDecl(HTMLInstallElementImpl, "get_manifestId")) return try HTMLInstallElementImpl.get_manifestId(instance);
+        return try reflection.get(runtime.USVString, instance, .{ .name = "manifestid", .url = true });
     }
 
-    /// Extended attributes: [CEReactions]
-    pub fn set_manifestId(instance: *runtime.Instance, value: ?runtime.USVString) anyerror!void {
+    /// Extended attributes: [CEReactions], [ReflectURL]
+    pub fn set_manifestId(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
 
-        try HTMLInstallElementImpl.set_manifestId(instance, value);
+        if (comptime @hasDecl(HTMLInstallElementImpl, "set_manifestId")) return try HTMLInstallElementImpl.set_manifestId(instance, value);
+        try reflection.set(runtime.USVString, instance, .{ .name = "manifestid", .url = true }, value);
+    }
+
+    pub fn get_isValid(instance: *runtime.Instance) anyerror!bool {
+        return try HTMLInstallElementImpl.get_isValid(instance);
+    }
+
+    pub fn get_invalidReason(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        return try HTMLInstallElementImpl.get_invalidReason(instance);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
-    pub fn get_oninstallresult(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(HTMLInstallElementImpl, "get_oninstallresult")) return try HTMLInstallElementImpl.get_oninstallresult(instance);
-        return event_handlers.value(EventHandler, instance, "oninstallresult");
+    pub fn get_onvalidationstatuschange(instance: *runtime.Instance) anyerror!EventHandler {
+        if (comptime @hasDecl(HTMLInstallElementImpl, "get_onvalidationstatuschange")) return try HTMLInstallElementImpl.get_onvalidationstatuschange(instance);
+        return event_handlers.value(EventHandler, instance, "onvalidationstatuschange");
     }
 
-    pub fn set_oninstallresult(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(HTMLInstallElementImpl, "set_oninstallresult")) return try HTMLInstallElementImpl.set_oninstallresult(instance, value);
-        try event_handlers.setValue(EventHandler, instance, "oninstallresult", value);
+    pub fn set_onvalidationstatuschange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
+        if (comptime @hasDecl(HTMLInstallElementImpl, "set_onvalidationstatuschange")) return try HTMLInstallElementImpl.set_onvalidationstatuschange(instance, value);
+        try event_handlers.setValue(EventHandler, instance, "onvalidationstatuschange", value);
     }
-
-    pub const get_isValid = mixins.ActivationBlockersMixin.get_isValid;
-
-    pub const get_invalidReason = mixins.ActivationBlockersMixin.get_invalidReason;
-
-    pub const get_onvalidationstatuschange = mixins.ActivationBlockersMixin.get_onvalidationstatuschange;
-    pub const set_onvalidationstatuschange = mixins.ActivationBlockersMixin.set_onvalidationstatuschange;
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
-    pub const legacy_treat_non_object_as_null = .{ "set_oninstallresult", "set_onvalidationstatuschange" };
+    pub const legacy_treat_non_object_as_null = .{"set_onvalidationstatuschange"};
 
     /// HTML [CEReactions]: the functions that run a custom element reactions
     /// bracket - the binding dispatches each in a catch scope, where

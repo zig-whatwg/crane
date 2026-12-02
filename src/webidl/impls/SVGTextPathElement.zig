@@ -38,3 +38,16 @@ pub fn get_spacing(instance: *runtime.Instance) anyerror!*runtime.Instance {
     _ = instance;
     return error.NotImplemented;
 }
+
+/// Getter for side.
+/// TODO(SVG animated enumerations): SVG 2 11.13.5 "Interface
+/// SVGTextPathElement" (https://w3c.github.io/svgwg/svg2-draft/text.html#InterfaceSVGTextPathElement):
+/// "The side IDL attribute reflects the 'side' content attribute", an
+/// SVGAnimatedEnumeration with the numeric side type constants (the generated
+/// TEXTPATH_SIDETYPE_*). Crane has no SVGAnimatedEnumeration yet - method and
+/// spacing above wait for it too - so this reports error.NotImplemented until
+/// that follow-up (lane webref1, ruling webref1-5).
+pub fn get_side(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    _ = instance;
+    return error.NotImplemented;
+}

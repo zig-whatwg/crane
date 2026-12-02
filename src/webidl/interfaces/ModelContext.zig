@@ -45,6 +45,8 @@ pub const ModelContext = struct {
         /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
         pub const properties = .{
             .{ "ontoolchange", "get_ontoolchange", "set_ontoolchange" },
+            .{ "ontoolactivated", "get_ontoolactivated", "set_ontoolactivated" },
+            .{ "ontoolcancel", "get_ontoolcancel", "set_ontoolcancel" },
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
@@ -72,6 +74,8 @@ pub const ModelContext = struct {
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
         pub const eager_properties = .{
             .{ "ontoolchange", "get_ontoolchange", "set_ontoolchange" },
+            .{ "ontoolactivated", "get_ontoolactivated", "set_ontoolactivated" },
+            .{ "ontoolcancel", "get_ontoolcancel", "set_ontoolcancel" },
         };
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
@@ -89,8 +93,12 @@ pub const ModelContext = struct {
     );
 
     const delegates = .{
+        .get_ontoolactivated = &get_ontoolactivated,
+        .get_ontoolcancel = &get_ontoolcancel,
         .get_ontoolchange = &get_ontoolchange,
 
+        .set_ontoolactivated = &set_ontoolactivated,
+        .set_ontoolcancel = &set_ontoolcancel,
         .set_ontoolchange = &set_ontoolchange,
 
         .call_executeTool = &call_executeTool,
@@ -199,6 +207,26 @@ pub const ModelContext = struct {
         try event_handlers.setValue(EventHandler, instance, "ontoolchange", value);
     }
 
+    pub fn get_ontoolactivated(instance: *runtime.Instance) anyerror!EventHandler {
+        if (comptime @hasDecl(ModelContextImpl, "get_ontoolactivated")) return try ModelContextImpl.get_ontoolactivated(instance);
+        return event_handlers.value(EventHandler, instance, "ontoolactivated");
+    }
+
+    pub fn set_ontoolactivated(instance: *runtime.Instance, value: EventHandler) anyerror!void {
+        if (comptime @hasDecl(ModelContextImpl, "set_ontoolactivated")) return try ModelContextImpl.set_ontoolactivated(instance, value);
+        try event_handlers.setValue(EventHandler, instance, "ontoolactivated", value);
+    }
+
+    pub fn get_ontoolcancel(instance: *runtime.Instance) anyerror!EventHandler {
+        if (comptime @hasDecl(ModelContextImpl, "get_ontoolcancel")) return try ModelContextImpl.get_ontoolcancel(instance);
+        return event_handlers.value(EventHandler, instance, "ontoolcancel");
+    }
+
+    pub fn set_ontoolcancel(instance: *runtime.Instance, value: EventHandler) anyerror!void {
+        if (comptime @hasDecl(ModelContextImpl, "set_ontoolcancel")) return try ModelContextImpl.set_ontoolcancel(instance, value);
+        try event_handlers.setValue(EventHandler, instance, "ontoolcancel", value);
+    }
+
     pub fn call_getTools(instance: *runtime.Instance, options: webidl.Opt(ModelContextGetToolOptions)) anyerror!runtime.JSValue {
         return try ModelContextImpl.call_getTools(instance, options);
     }
@@ -212,7 +240,13 @@ pub const ModelContext = struct {
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
-    pub const legacy_treat_non_object_as_null = .{"set_ontoolchange"};
+    pub const legacy_treat_non_object_as_null = .{ "set_ontoolchange", "set_ontoolactivated", "set_ontoolcancel" };
+
+    /// WebIDL `object` arguments (or sequences of `object`): a value that is
+    /// not an Object throws a TypeError (bit i = argument i).
+    pub const object_arguments = .{
+        .{ "call_executeTool", 0b10 },
+    };
 
     /// WebIDL: operations whose return type is a promise - an exception in
     /// their steps becomes a rejected promise.

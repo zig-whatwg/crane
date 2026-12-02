@@ -74,11 +74,11 @@ pub const WorkerNavigator = struct {
 
         /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
         pub const properties = .{
+            .{ "hid", "get_hid", null },
             .{ "mediaCapabilities", "get_mediaCapabilities", null },
             .{ "permissions", "get_permissions", null },
             .{ "serial", "get_serial", null },
             .{ "serviceWorker", "get_serviceWorker", null },
-            .{ "hid", "get_hid", null },
             .{ "usb", "get_usb", null },
             .{ "crossOriginStorage", "get_crossOriginStorage", null },
             .{ "deviceMemory", "get_deviceMemory", null },
@@ -109,11 +109,11 @@ pub const WorkerNavigator = struct {
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
         pub const same_object_attributes = .{
+            "hid",
             "mediaCapabilities",
             "permissions",
             "serial",
             "serviceWorker",
-            "hid",
             "usb",
             "crossOriginStorage",
             "connection",
@@ -148,11 +148,11 @@ pub const WorkerNavigator = struct {
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
         pub const eager_properties = .{
+            .{ "hid", "get_hid", null },
             .{ "mediaCapabilities", "get_mediaCapabilities", null },
             .{ "permissions", "get_permissions", null },
             .{ "serial", "get_serial", null },
             .{ "serviceWorker", "get_serviceWorker", null },
-            .{ "hid", "get_hid", null },
             .{ "usb", "get_usb", null },
             .{ "crossOriginStorage", "get_crossOriginStorage", null },
             .{ "deviceMemory", "get_deviceMemory", null },
@@ -189,9 +189,9 @@ pub const WorkerNavigator = struct {
         /// their mixin's: hidden in a realm that is not a secure context
         /// (WebIDL 3.3.13).
         pub const secure_context_members = .{
+            "hid",
             "serial",
             "serviceWorker",
-            "hid",
             "usb",
             "crossOriginStorage",
             "deviceMemory",
@@ -206,10 +206,10 @@ pub const WorkerNavigator = struct {
         };
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
         pub const exposed_members = .{
+            .{ "hid", .{ "DedicatedWorker", "ServiceWorker" } },
             .{ "mediaCapabilities", .{"Worker"} },
             .{ "permissions", .{"Worker"} },
             .{ "serial", .{"DedicatedWorker"} },
-            .{ "hid", .{ "DedicatedWorker", "ServiceWorker" } },
             .{ "usb", .{"Worker"} },
             .{ "deviceMemory", .{ "Window", "Worker" } },
             .{ "productSub", .{"Window"} },
@@ -224,11 +224,11 @@ pub const WorkerNavigator = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_hid: ?*runtime.Instance = null,
             cached_mediaCapabilities: ?*runtime.Instance = null,
             cached_permissions: ?*runtime.Instance = null,
             cached_serial: ?*runtime.Instance = null,
             cached_serviceWorker: ?*runtime.Instance = null,
-            cached_hid: ?*runtime.Instance = null,
             cached_usb: ?*runtime.Instance = null,
             cached_crossOriginStorage: ?*runtime.Instance = null,
             cached_connection: ?*runtime.Instance = null,
@@ -365,6 +365,19 @@ pub const WorkerNavigator = struct {
         }
     }
 
+    /// Extended attributes: [SameObject], [Exposed=(DedicatedWorker,ServiceWorker)], [SecureContext]
+    pub fn get_hid(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_hid) |cached| {
+            return cached;
+        }
+        const value = try WorkerNavigatorImpl.get_hid(instance);
+        state.own.cached_hid = value;
+        @import("dom").same_object_cache.made(instance, value, "hid");
+        return value;
+    }
+
     /// Extended attributes: [SameObject], [Exposed=Worker]
     pub fn get_mediaCapabilities(instance: *runtime.Instance) anyerror!*runtime.Instance {
         const state = instance.getState(State);
@@ -414,19 +427,6 @@ pub const WorkerNavigator = struct {
         const value = try WorkerNavigatorImpl.get_serviceWorker(instance);
         state.own.cached_serviceWorker = value;
         @import("dom").same_object_cache.made(instance, value, "serviceWorker");
-        return value;
-    }
-
-    /// Extended attributes: [SameObject], [Exposed=(DedicatedWorker,ServiceWorker)], [SecureContext]
-    pub fn get_hid(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        const state = instance.getState(State);
-        // [SameObject] - Return cached instance
-        if (state.own.cached_hid) |cached| {
-            return cached;
-        }
-        const value = try WorkerNavigatorImpl.get_hid(instance);
-        state.own.cached_hid = value;
-        @import("dom").same_object_cache.made(instance, value, "hid");
         return value;
     }
 

@@ -45,14 +45,14 @@ pub const PerformanceScriptTiming = struct {
             .{ "sourceURL", "get_sourceURL", null },
             .{ "sourceFunctionName", "get_sourceFunctionName", null },
             .{ "sourceCharPosition", "get_sourceCharPosition", null },
-            .{ "pauseDuration", "get_pauseDuration", null },
-            .{ "forcedStyleAndLayoutDuration", "get_forcedStyleAndLayoutDuration", null },
-            .{ "window", "get_window", null },
-            .{ "windowAttribution", "get_windowAttribution", null },
             .{ "sourceLine", "get_sourceLine", null },
             .{ "sourceColumn", "get_sourceColumn", null },
+            .{ "pauseDuration", "get_pauseDuration", null },
+            .{ "forcedStyleAndLayoutDuration", "get_forcedStyleAndLayoutDuration", null },
             .{ "forcedStyleDuration", "get_forcedStyleDuration", null },
             .{ "forcedLayoutDuration", "get_forcedLayoutDuration", null },
+            .{ "window", "get_window", null },
+            .{ "windowAttribution", "get_windowAttribution", null },
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
@@ -80,14 +80,14 @@ pub const PerformanceScriptTiming = struct {
             .{ "sourceURL", "get_sourceURL", null },
             .{ "sourceFunctionName", "get_sourceFunctionName", null },
             .{ "sourceCharPosition", "get_sourceCharPosition", null },
-            .{ "pauseDuration", "get_pauseDuration", null },
-            .{ "forcedStyleAndLayoutDuration", "get_forcedStyleAndLayoutDuration", null },
-            .{ "window", "get_window", null },
-            .{ "windowAttribution", "get_windowAttribution", null },
             .{ "sourceLine", "get_sourceLine", null },
             .{ "sourceColumn", "get_sourceColumn", null },
+            .{ "pauseDuration", "get_pauseDuration", null },
+            .{ "forcedStyleAndLayoutDuration", "get_forcedStyleAndLayoutDuration", null },
             .{ "forcedStyleDuration", "get_forcedStyleDuration", null },
             .{ "forcedLayoutDuration", "get_forcedLayoutDuration", null },
+            .{ "window", "get_window", null },
+            .{ "windowAttribution", "get_windowAttribution", null },
         };
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
@@ -123,13 +123,13 @@ pub const PerformanceScriptTiming = struct {
         .{ "sourceURL", @import("interfaces").PerformanceScriptTiming, "get_sourceURL" },
         .{ "sourceFunctionName", @import("interfaces").PerformanceScriptTiming, "get_sourceFunctionName" },
         .{ "sourceCharPosition", @import("interfaces").PerformanceScriptTiming, "get_sourceCharPosition" },
-        .{ "pauseDuration", @import("interfaces").PerformanceScriptTiming, "get_pauseDuration" },
-        .{ "forcedStyleAndLayoutDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedStyleAndLayoutDuration" },
-        .{ "windowAttribution", @import("interfaces").PerformanceScriptTiming, "get_windowAttribution" },
         .{ "sourceLine", @import("interfaces").PerformanceScriptTiming, "get_sourceLine" },
         .{ "sourceColumn", @import("interfaces").PerformanceScriptTiming, "get_sourceColumn" },
+        .{ "pauseDuration", @import("interfaces").PerformanceScriptTiming, "get_pauseDuration" },
+        .{ "forcedStyleAndLayoutDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedStyleAndLayoutDuration" },
         .{ "forcedStyleDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedStyleDuration" },
         .{ "forcedLayoutDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedLayoutDuration" },
+        .{ "windowAttribution", @import("interfaces").PerformanceScriptTiming, "get_windowAttribution" },
     };
 
     const delegates = .{
@@ -282,22 +282,6 @@ pub const PerformanceScriptTiming = struct {
         return try PerformanceScriptTimingImpl.get_sourceCharPosition(instance);
     }
 
-    pub fn get_pauseDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
-        return try PerformanceScriptTimingImpl.get_pauseDuration(instance);
-    }
-
-    pub fn get_forcedStyleAndLayoutDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
-        return try PerformanceScriptTimingImpl.get_forcedStyleAndLayoutDuration(instance);
-    }
-
-    pub fn get_window(instance: *runtime.Instance) anyerror!?*runtime.Instance {
-        return try PerformanceScriptTimingImpl.get_window(instance);
-    }
-
-    pub fn get_windowAttribution(instance: *runtime.Instance) anyerror!ScriptWindowAttribution {
-        return try PerformanceScriptTimingImpl.get_windowAttribution(instance);
-    }
-
     pub fn get_sourceLine(instance: *runtime.Instance) anyerror!i64 {
         return try PerformanceScriptTimingImpl.get_sourceLine(instance);
     }
@@ -306,11 +290,27 @@ pub const PerformanceScriptTiming = struct {
         return try PerformanceScriptTimingImpl.get_sourceColumn(instance);
     }
 
+    pub fn get_pauseDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        return try PerformanceScriptTimingImpl.get_pauseDuration(instance);
+    }
+
+    pub fn get_forcedStyleAndLayoutDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        return try PerformanceScriptTimingImpl.get_forcedStyleAndLayoutDuration(instance);
+    }
+
     pub fn get_forcedStyleDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
         return try PerformanceScriptTimingImpl.get_forcedStyleDuration(instance);
     }
 
     pub fn get_forcedLayoutDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
         return try PerformanceScriptTimingImpl.get_forcedLayoutDuration(instance);
+    }
+
+    pub fn get_window(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        return try PerformanceScriptTimingImpl.get_window(instance);
+    }
+
+    pub fn get_windowAttribution(instance: *runtime.Instance) anyerror!ScriptWindowAttribution {
+        return try PerformanceScriptTimingImpl.get_windowAttribution(instance);
     }
 };

@@ -33,11 +33,11 @@ const MimeTypeArray = @import("interfaces").MimeTypeArray;
 const UrnOrConfig = @import("typedefs").UrnOrConfig;
 const Serial = @import("interfaces").Serial;
 const Presentation = @import("interfaces").Presentation;
-const PreferenceManager = @import("interfaces").PreferenceManager;
+const HID = @import("interfaces").HID;
 const MediaKeySystemAccess = @import("interfaces").MediaKeySystemAccess;
 const WebInstallResult = @import("dictionaries").WebInstallResult;
+const PreferenceManager = @import("interfaces").PreferenceManager;
 const VibratePattern = @import("typedefs").VibratePattern;
-const HID = @import("interfaces").HID;
 const USVString = @import("typedefs").USVString;
 const NetworkInformation = @import("interfaces").NetworkInformation;
 const ML = @import("interfaces").ML;
@@ -76,8 +76,8 @@ const WakeLock = @import("interfaces").WakeLock;
 const GPU = @import("interfaces").GPU;
 const MediaSession = @import("interfaces").MediaSession;
 const NavigatorLogin = @import("interfaces").NavigatorLogin;
-const EpubReadingSystem = @import("interfaces").EpubReadingSystem;
 const Bluetooth = @import("interfaces").Bluetooth;
+const EpubReadingSystem = @import("interfaces").EpubReadingSystem;
 const USB = @import("interfaces").USB;
 const AutoplayPolicyMediaType = @import("enums").AutoplayPolicyMediaType;
 const MIDIOptions = @import("dictionaries").MIDIOptions;
@@ -128,6 +128,7 @@ pub const Navigator = struct {
         pub const properties = .{
             .{ "attribution", "get_attribution", null },
             .{ "audioSession", "get_audioSession", null },
+            .{ "bluetooth", "get_bluetooth", null },
             .{ "clipboard", "get_clipboard", null },
             .{ "contacts", "get_contacts", null },
             .{ "cpuPerformance", "get_cpuPerformance", null },
@@ -135,6 +136,7 @@ pub const Navigator = struct {
             .{ "devicePosture", "get_devicePosture", null },
             .{ "epubReadingSystem", "get_epubReadingSystem", null },
             .{ "geolocation", "get_geolocation", null },
+            .{ "hid", "get_hid", null },
             .{ "userActivation", "get_userActivation", null },
             .{ "ink", "get_ink", null },
             .{ "scheduling", "get_scheduling", null },
@@ -151,10 +153,8 @@ pub const Navigator = struct {
             .{ "wakeLock", "get_wakeLock", null },
             .{ "serial", "get_serial", null },
             .{ "serviceWorker", "get_serviceWorker", null },
-            .{ "virtualKeyboard", "get_virtualKeyboard", null },
-            .{ "bluetooth", "get_bluetooth", null },
-            .{ "hid", "get_hid", null },
             .{ "usb", "get_usb", null },
+            .{ "virtualKeyboard", "get_virtualKeyboard", null },
             .{ "xr", "get_xr", null },
             .{ "windowControlsOverlay", "get_windowControlsOverlay", null },
             .{ "crossOriginStorage", "get_crossOriginStorage", null },
@@ -192,12 +192,14 @@ pub const Navigator = struct {
         /// data or its impl): the binding ties the child's wrapper to the owner's.
         pub const same_object_attributes = .{
             "attribution",
+            "bluetooth",
             "clipboard",
             "contacts",
             "credentials",
             "devicePosture",
             "epubReadingSystem",
             "geolocation",
+            "hid",
             "userActivation",
             "ink",
             "keyboard",
@@ -211,10 +213,8 @@ pub const Navigator = struct {
             "wakeLock",
             "serial",
             "serviceWorker",
-            "virtualKeyboard",
-            "bluetooth",
-            "hid",
             "usb",
+            "virtualKeyboard",
             "xr",
             "windowControlsOverlay",
             "crossOriginStorage",
@@ -292,6 +292,7 @@ pub const Navigator = struct {
         pub const eager_properties = .{
             .{ "attribution", "get_attribution", null },
             .{ "audioSession", "get_audioSession", null },
+            .{ "bluetooth", "get_bluetooth", null },
             .{ "clipboard", "get_clipboard", null },
             .{ "contacts", "get_contacts", null },
             .{ "cpuPerformance", "get_cpuPerformance", null },
@@ -299,6 +300,7 @@ pub const Navigator = struct {
             .{ "devicePosture", "get_devicePosture", null },
             .{ "epubReadingSystem", "get_epubReadingSystem", null },
             .{ "geolocation", "get_geolocation", null },
+            .{ "hid", "get_hid", null },
             .{ "userActivation", "get_userActivation", null },
             .{ "ink", "get_ink", null },
             .{ "scheduling", "get_scheduling", null },
@@ -315,10 +317,8 @@ pub const Navigator = struct {
             .{ "wakeLock", "get_wakeLock", null },
             .{ "serial", "get_serial", null },
             .{ "serviceWorker", "get_serviceWorker", null },
-            .{ "virtualKeyboard", "get_virtualKeyboard", null },
-            .{ "bluetooth", "get_bluetooth", null },
-            .{ "hid", "get_hid", null },
             .{ "usb", "get_usb", null },
+            .{ "virtualKeyboard", "get_virtualKeyboard", null },
             .{ "xr", "get_xr", null },
             .{ "windowControlsOverlay", "get_windowControlsOverlay", null },
             .{ "crossOriginStorage", "get_crossOriginStorage", null },
@@ -363,11 +363,13 @@ pub const Navigator = struct {
         /// (WebIDL 3.3.13).
         pub const secure_context_members = .{
             "attribution",
+            "bluetooth",
             "clipboard",
             "contacts",
             "cpuPerformance",
             "credentials",
             "devicePosture",
+            "hid",
             "keyboard",
             "login",
             "managed",
@@ -377,10 +379,8 @@ pub const Navigator = struct {
             "wakeLock",
             "serial",
             "serviceWorker",
-            "virtualKeyboard",
-            "bluetooth",
-            "hid",
             "usb",
+            "virtualKeyboard",
             "xr",
             "windowControlsOverlay",
             "crossOriginStorage",
@@ -396,6 +396,7 @@ pub const Navigator = struct {
             "getInstalledRelatedApps",
             "queryHandwritingRecognizer",
             "createHandwritingRecognizer",
+            "install",
             "share",
             "canShare",
             "requestMIDIAccess",
@@ -436,12 +437,14 @@ pub const Navigator = struct {
         Meta.MixinTypes,
         struct {
             cached_attribution: ?*runtime.Instance = null,
+            cached_bluetooth: ?*runtime.Instance = null,
             cached_clipboard: ?*runtime.Instance = null,
             cached_contacts: ?*runtime.Instance = null,
             cached_credentials: ?*runtime.Instance = null,
             cached_devicePosture: ?*runtime.Instance = null,
             cached_epubReadingSystem: ?*runtime.Instance = null,
             cached_geolocation: ?*runtime.Instance = null,
+            cached_hid: ?*runtime.Instance = null,
             cached_userActivation: ?*runtime.Instance = null,
             cached_ink: ?*runtime.Instance = null,
             cached_keyboard: ?*runtime.Instance = null,
@@ -455,10 +458,8 @@ pub const Navigator = struct {
             cached_wakeLock: ?*runtime.Instance = null,
             cached_serial: ?*runtime.Instance = null,
             cached_serviceWorker: ?*runtime.Instance = null,
-            cached_virtualKeyboard: ?*runtime.Instance = null,
-            cached_bluetooth: ?*runtime.Instance = null,
-            cached_hid: ?*runtime.Instance = null,
             cached_usb: ?*runtime.Instance = null,
+            cached_virtualKeyboard: ?*runtime.Instance = null,
             cached_xr: ?*runtime.Instance = null,
             cached_windowControlsOverlay: ?*runtime.Instance = null,
             cached_crossOriginStorage: ?*runtime.Instance = null,
@@ -665,6 +666,19 @@ pub const Navigator = struct {
         return try NavigatorImpl.get_audioSession(instance);
     }
 
+    /// Extended attributes: [SameObject], [SecureContext]
+    pub fn get_bluetooth(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_bluetooth) |cached| {
+            return cached;
+        }
+        const value = try NavigatorImpl.get_bluetooth(instance);
+        state.own.cached_bluetooth = value;
+        @import("dom").same_object_cache.made(instance, value, "bluetooth");
+        return value;
+    }
+
     /// Extended attributes: [SecureContext], [SameObject]
     pub fn get_clipboard(instance: *runtime.Instance) anyerror!*runtime.Instance {
         const state = instance.getState(State);
@@ -745,6 +759,19 @@ pub const Navigator = struct {
         const value = try NavigatorImpl.get_geolocation(instance);
         state.own.cached_geolocation = value;
         @import("dom").same_object_cache.made(instance, value, "geolocation");
+        return value;
+    }
+
+    /// Extended attributes: [SameObject], [SecureContext]
+    pub fn get_hid(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_hid) |cached| {
+            return cached;
+        }
+        const value = try NavigatorImpl.get_hid(instance);
+        state.own.cached_hid = value;
+        @import("dom").same_object_cache.made(instance, value, "hid");
         return value;
     }
 
@@ -930,45 +957,6 @@ pub const Navigator = struct {
         return value;
     }
 
-    /// Extended attributes: [SecureContext], [SameObject]
-    pub fn get_virtualKeyboard(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        const state = instance.getState(State);
-        // [SameObject] - Return cached instance
-        if (state.own.cached_virtualKeyboard) |cached| {
-            return cached;
-        }
-        const value = try NavigatorImpl.get_virtualKeyboard(instance);
-        state.own.cached_virtualKeyboard = value;
-        @import("dom").same_object_cache.made(instance, value, "virtualKeyboard");
-        return value;
-    }
-
-    /// Extended attributes: [SameObject], [SecureContext]
-    pub fn get_bluetooth(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        const state = instance.getState(State);
-        // [SameObject] - Return cached instance
-        if (state.own.cached_bluetooth) |cached| {
-            return cached;
-        }
-        const value = try NavigatorImpl.get_bluetooth(instance);
-        state.own.cached_bluetooth = value;
-        @import("dom").same_object_cache.made(instance, value, "bluetooth");
-        return value;
-    }
-
-    /// Extended attributes: [SameObject], [SecureContext]
-    pub fn get_hid(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        const state = instance.getState(State);
-        // [SameObject] - Return cached instance
-        if (state.own.cached_hid) |cached| {
-            return cached;
-        }
-        const value = try NavigatorImpl.get_hid(instance);
-        state.own.cached_hid = value;
-        @import("dom").same_object_cache.made(instance, value, "hid");
-        return value;
-    }
-
     /// Extended attributes: [SameObject], [Exposed=Window], [SecureContext]
     pub fn get_usb(instance: *runtime.Instance) anyerror!*runtime.Instance {
         const state = instance.getState(State);
@@ -979,6 +967,19 @@ pub const Navigator = struct {
         const value = try NavigatorImpl.get_usb(instance);
         state.own.cached_usb = value;
         @import("dom").same_object_cache.made(instance, value, "usb");
+        return value;
+    }
+
+    /// Extended attributes: [SecureContext], [SameObject]
+    pub fn get_virtualKeyboard(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_virtualKeyboard) |cached| {
+            return cached;
+        }
+        const value = try NavigatorImpl.get_virtualKeyboard(instance);
+        state.own.cached_virtualKeyboard = value;
+        @import("dom").same_object_cache.made(instance, value, "virtualKeyboard");
         return value;
     }
 
@@ -1193,6 +1194,7 @@ pub const Navigator = struct {
         return try NavigatorImpl.call_requestMIDIAccess(instance, options);
     }
 
+    /// Extended attributes: [SecureContext]
     pub fn call_install(instance: *runtime.Instance) anyerror!runtime.JSValue {
         return try NavigatorImpl.call_install(instance);
     }
@@ -1247,6 +1249,7 @@ pub const Navigator = struct {
         return try NavigatorImpl.call_createHandwritingRecognizer(instance, constraint);
     }
 
+    /// Extended attributes: [SecureContext]
     pub fn call_install__1(instance: *runtime.Instance, options: InstallParams) anyerror!runtime.JSValue {
         if (comptime @hasDecl(NavigatorImpl, "call_install__1")) {
             return try NavigatorImpl.call_install__1(instance, options);

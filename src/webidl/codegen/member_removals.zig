@@ -20,14 +20,12 @@ pub const Removal = struct {
     reason: []const u8,
 };
 
-const message_port_close = "whatwg/html#13016 (merged 2026-10, commit 5facb53) removed MessagePort's close event and its " ++
-    "onclose event handler IDL attribute - \"no browser ships the close events\" - and WPT #63174 replaced the tests " ++
-    "with webmessaging/message-channels/historical.any.js, which Chrome, Firefox and Safari pass; the pinned webref " ++
-    "snapshot (curated bfbec43f, 2026-09-17) predates it. Delete this entry at the next webref snapshot update";
-
-pub const table = [_]Removal{
-    .{ .interface = "MessagePort", .member = "onclose", .reason = message_port_close },
-};
+/// Empty since @webref/idl@3.86.0, which dropped MessagePort's onclose
+/// (whatwg/html#13016) - the one member listed here until then. The path
+/// keeps its fixture test with a table of its own
+/// (tests/codegen/webref1_member_tables_test.zig, through
+/// CodegenConfig.member_removals).
+pub const table = [_]Removal{};
 
 /// Whether `interface`'s `member` is removed, in `entries`.
 pub fn find(entries: []const Removal, interface: []const u8, member: []const u8) ?Removal {
@@ -44,6 +42,6 @@ test "the table names each removed member once, with a reason" {
             try std.testing.expect(!(std.mem.eql(u8, entry.interface, other.interface) and std.mem.eql(u8, entry.member, other.member)));
         }
     }
-    try std.testing.expect(find(&table, "MessagePort", "onclose") != null);
+    try std.testing.expect(find(&table, "MessagePort", "onclose") == null);
     try std.testing.expect(find(&table, "MessagePort", "onmessage") == null);
 }

@@ -55,6 +55,12 @@ pub const NavigationFetchResult = struct {
 
     /// Whether this is a network error (couldn't reach server)
     is_network_error: bool,
+    /// Why, for observers only (DevTools' Page.navigate errorText): the
+    /// network error response's Chromium net error name
+    /// (fetch.internal.response.NetError). Chrome answers a navigation an
+    /// offline rule matches with net::ERR_INTERNET_DISCONNECTED (lane mcp4
+    /// probe C2).
+    net_error: fetch.internal.response.NetError = .failed,
 
     /// HTML "was created via cross-origin redirects": a hop of the fetch's
     /// redirect chain went to a URL whose origin was not the previous URL's.
@@ -664,7 +670,6 @@ pub fn navigationRequest(
         tab_override.user_agent,
         tab_override.accept_language,
         tab_override.extra_headers,
-        tab_override.network_offline,
         tab_override.network_rules,
     ) catch return NavigationFetchError.OutOfMemory;
     return internal_request;
@@ -700,6 +705,7 @@ pub fn resultFromResponse(
 
     // Check if this is a network error response
     result.is_network_error = response.response_type == .@"error";
+    if (result.is_network_error) result.net_error = response.net_error;
 
     // Get final URL from response URL list
     if (response.url()) |final_url| {
