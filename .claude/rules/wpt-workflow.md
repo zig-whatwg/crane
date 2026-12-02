@@ -57,8 +57,10 @@ A second exception (the user, 2026-11-08): a file that fails IDENTICALLY in Chro
 Firefox and Safari because of a test bug filed upstream (a web-platform-tests
 issue or PR) is omitted from the blocking count until that bug is resolved; it is
 listed with the upstream issue and each browser's wpt.fyi result, and revisited
-when the issue closes (the exemption ends then). Filing the upstream issue still
-needs the user's OK.
+when the issue closes (the exemption ends then). The integrator files the upstream
+issue itself (the user, 2026-12-02: "always file issues upstream if you can");
+where only the user can file (a tracker needing their own account, such as
+issues.chromium.org), the integrator writes a prompt for the user's browser agent.
 A third exception (the user, 2026-11-09, choice (b)): a file whose EVERY failing
 subtest fails only because no renderer answers geometry - Crane computes no box
 itself; geometry is a read on the rendering engine the compiled-in platform plugs
