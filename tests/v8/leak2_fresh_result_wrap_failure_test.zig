@@ -199,12 +199,15 @@ test "a [NewObject] operation's result whose wrap failed is freed, not left owne
     try page.expect("m.transformPoint({ x: 1 }) instanceof DOMPoint && q.getBounds() instanceof DOMRect && DOMMatrix.fromMatrix(m).a === 1 ? 'ok' : 'no'", "ok");
 }
 
-test "a kept child its getter returns unwrapped is not the binding's to free: after a failed read it is still its owner's" {
+test "a [SameObject] child whose first read failed is not the binding's to free: its getter gives it back, and the next read makes the owner's own" {
     const page = try Page.open();
     defer page.close();
     // A rule script holds; its `style` ([SameObject]) is made on its first
-    // read and kept by the rule - as unwrapped, when its wrap fails, as a
-    // fresh result is.
+    // read - as unwrapped, when its wrap fails, as a fresh result is. The
+    // binding frees no [SameObject] child: the generated getter draws the
+    // child's edge first, and when it fails gives the child back by what
+    // codegen declares it to be (made per miss: freed whole; lane
+    // keptchild1, queue 116) and throws before the binding sees it.
     try page.expect(
         \\const doc = new Document().implementation.createHTMLDocument("");
         \\const style = doc.createElement("style");
@@ -217,7 +220,8 @@ test "a kept child its getter returns unwrapped is not the binding's to free: af
     defer testing.allocator.free(read);
     try testing.expectEqualStrings("threw", read);
     try page.collect();
-    // The rule's own object, wrapped now: the same on every read.
+    // The next read makes the rule's own object, wrapped now: the same on
+    // every read.
     try page.expect("rule.style === rule.style && rule.style.color === 'red' ? 'same' : 'not same'", "same");
 }
 
