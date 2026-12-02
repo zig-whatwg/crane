@@ -179,18 +179,18 @@ pub const HTMLOptionElement = struct {
             "scrollBy",
             "scrollBy",
             "requestFullscreen",
-            "appendHTML",
-            "prependHTML",
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "appendHTMLUnsafe",
-            "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "appendHTML",
+            "prependHTML",
             "setHTMLUnsafe",
+            "appendHTMLUnsafe",
+            "prependHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",
@@ -208,18 +208,18 @@ pub const HTMLOptionElement = struct {
             "moveBefore",
             "querySelector",
             "querySelectorAll",
-            "beforeHTML",
-            "afterHTML",
-            "replaceWithHTML",
             "streamBeforeHTML",
             "streamAfterHTML",
             "streamReplaceWithHTML",
-            "beforeHTMLUnsafe",
-            "afterHTMLUnsafe",
-            "replaceWithHTMLUnsafe",
             "streamBeforeHTMLUnsafe",
             "streamAfterHTMLUnsafe",
             "streamReplaceWithHTMLUnsafe",
+            "beforeHTML",
+            "afterHTML",
+            "replaceWithHTML",
+            "beforeHTMLUnsafe",
+            "afterHTMLUnsafe",
+            "replaceWithHTMLUnsafe",
             "before",
             "after",
             "replaceWith",
@@ -449,11 +449,17 @@ pub const HTMLOptionElement = struct {
         try reflection.set(bool, instance, .{ .name = "selected" }, value);
     }
 
+    /// Extended attributes: [CEReactions]
     pub fn get_selected(instance: *runtime.Instance) anyerror!bool {
         return try HTMLOptionElementImpl.get_selected(instance);
     }
 
+    /// Extended attributes: [CEReactions]
     pub fn set_selected(instance: *runtime.Instance, value: bool) anyerror!void {
+        // [CEReactions] - Trigger Custom Element lifecycle callbacks
+        const ce_scope = runtime.CEReactions.begin(instance);
+        defer runtime.CEReactions.end(ce_scope);
+
         try HTMLOptionElementImpl.set_selected(instance, value);
     }
 
@@ -498,6 +504,7 @@ pub const HTMLOptionElement = struct {
         "set_disabled",
         "set_label",
         "set_defaultSelected",
+        "set_selected",
         "set_value",
         "set_text",
     };

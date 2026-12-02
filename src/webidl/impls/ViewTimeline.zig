@@ -40,12 +40,17 @@ pub fn deinit(instance: *runtime.Instance) void {
     _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
 }
 
-/// Constructor implementation
-/// This is called when the interface is constructed from JavaScript
-pub fn call_constructor(instance: *runtime.Instance, options: webidl.Opt(dictionaries.ViewTimelineOptions)) !void {
+/// Constructor implementation. Since @webref/idl@3.86.0 the options are
+/// required, and so is their subject: the generated conversion throws the
+/// TypeError for a missing one.
+/// TODO(Scroll-driven Animations): https://drafts.csswg.org/scroll-animations-1/
+/// 3.3.2 "The ViewTimeline Interface" (#viewtimeline-interface) - a view
+/// progress timeline reads its subject's scroll geometry, which needs layout
+/// (0.2); the constructor keeps its object and the getters report
+/// error.NotImplemented until then.
+pub fn call_constructor(instance: *runtime.Instance, options: dictionaries.ViewTimelineOptions) !void {
     _ = instance;
     _ = options;
-    // TODO: Implement constructor logic with parameters
 }
 
 /// Getter for subject

@@ -11,6 +11,8 @@ pub const LanguageModelMessageValue = union(enum) {
     audio_buffer: *runtime.Instance,
     buffer_source: typedefs.BufferSource,
     domstring: runtime.DOMString,
+    language_model_tool_call: *runtime.Instance,
+    language_model_tool_response: typedefs.LanguageModelToolResponse,
 
     /// What each field's member type is, for the binding's union conversion
     /// (WebIDL 3.2.25; webidl.union_arms).
@@ -19,5 +21,7 @@ pub const LanguageModelMessageValue = union(enum) {
         .{ .field = "audio_buffer", .kind = .{ .interface = "AudioBuffer" } },
         .{ .field = "buffer_source", .kind = .buffer_source },
         .{ .field = "domstring", .kind = .string },
+        .{ .field = "language_model_tool_call", .kind = .{ .interface = "LanguageModelToolCall" } },
+        .{ .field = "language_model_tool_response", .kind = .@"union" },
     };
 };

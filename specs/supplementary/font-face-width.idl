@@ -4,10 +4,12 @@
 // alias of width ... they set the same attribute") already hold.
 //
 // Crane's own copy of definitions the pinned webref snapshot (specs/idl,
-// curated bfbec43f445, 2026-09-17) predates. webref's curated branch has them -
-// curated f8b7573d6eb3408bd3335fbe37df9fe4d3f5b250 (2026-11-18),
+// @webref/idl@3.86.0, curated bb927df3d6cc, 2026-10-22) predates. webref's
+// curated branch has them from curated 2adc2369a25b (2026-10-23), first
+// released in @webref/idl@3.87.0 (curated 8e683c5e65b0, 2026-11-13),
 // ed/idl/css-font-loading.idl - and the text below is theirs. DELETE THIS FILE
-// at the next webref snapshot update (specs/idl/WEBREF.md, "Updating").
+// at the next webref snapshot update, to 3.87.0 or later
+// (specs/idl/WEBREF.md, "Updating").
 //
 // The dictionary member has no default: "width" given in a dictionary wins over
 // "stretch" (whose default is "normal"), css-font-loading/fontface-width.html,

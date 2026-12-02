@@ -41,28 +41,24 @@ pub fn call_constructor(instance: *runtime.Instance) !void {
     // TODO: Implement constructor logic with parameters
 }
 
-/// Getter for manifest
-pub fn get_manifest(instance: *runtime.Instance) anyerror!?runtime.USVString {
-    _ = instance;
-    return null;
-}
+// manifest and manifestId are [ReflectURL] (Web Install, @webref/idl@3.86.0):
+// the generated interface reflects them (dom.reflection), so no accessor here.
 
-/// Getter for manifestId
-pub fn get_manifestId(instance: *runtime.Instance) anyerror!?runtime.USVString {
+/// Getter for isValid.
+/// TODO(Web Install): https://wicg.github.io/install-element/ - isValid,
+/// invalidReason and onvalidationstatuschange "use the activation-blocker
+/// processing defined by [CAPABILITY-ELEMENTS]" (the install element's context
+/// blocker reason). Crane implements none of it: ActivationBlockersMixin is a
+/// stub too (impls/ActivationBlockersMixin.zig), so this reports
+/// error.NotImplemented. onvalidationstatuschange itself is the generated
+/// event handler.
+pub fn get_isValid(instance: *runtime.Instance) anyerror!bool {
     _ = instance;
-    return null;
-}
-
-/// Setter for manifest
-pub fn set_manifest(instance: *runtime.Instance, value: ?runtime.USVString) anyerror!void {
-    _ = instance;
-    _ = value;
     return error.NotImplemented;
 }
 
-/// Setter for manifestId
-pub fn set_manifestId(instance: *runtime.Instance, value: ?runtime.USVString) anyerror!void {
+/// Getter for invalidReason. TODO(Web Install): see get_isValid.
+pub fn get_invalidReason(instance: *runtime.Instance) anyerror!runtime.DOMString {
     _ = instance;
-    _ = value;
     return error.NotImplemented;
 }

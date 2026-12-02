@@ -130,6 +130,14 @@ pub const IR = struct {
     /// (processIncludes); checkIncludeRemovals fails on one that none did.
     include_removals_matched: [include_removals.table.len]bool = @splat(false),
 
+    /// The members a supplementary file replaces (member_overrides.zig) and
+    /// the members left out (member_removals.zig): the live tables, unless a
+    /// run's CodegenConfig gives others - a test's fixtures keep tables of
+    /// their own, since a snapshot update empties the live ones (lane
+    /// webref1, ruling webref1-2). Set before the first add.
+    overrides: []const member_overrides.Override = &member_overrides.table,
+    removals: []const member_removals.Removal = &member_removals.table,
+
     allocator: std.mem.Allocator,
 
     pub fn init(allocator: std.mem.Allocator) !IR {
@@ -290,7 +298,7 @@ pub const IR = struct {
         // member_removals.zig: an entry whose member the IDL no longer
         // declares is stale - the snapshot update that dropped the member
         // drops the entry too.
-        for (member_removals.table) |entry| {
+        for (self.removals) |entry| {
             // Sources without the interface (a test's own IDL) say nothing.
             if (!self.occurrences.contains(entry.interface)) continue;
             if (self.declares(entry.interface, entry.member)) continue;
@@ -338,7 +346,7 @@ pub const IR = struct {
                 try rest.append(self.allocator, member);
                 continue;
             };
-            if (member_overrides.find(&member_overrides.table, name, member_name)) |override| {
+            if (member_overrides.find(self.overrides, name, member_name)) |override| {
                 if (!std.mem.eql(u8, override.file, file)) {
                     // The replaced declaration, after the replacing one: the
                     // replacing one moves to its place (the next of its
@@ -387,8 +395,8 @@ pub const IR = struct {
     /// member_removals.zig lists for interface `name`, taken out of `merged`
     /// once every partial is in (every overload of an operation). `finish`
     /// fails on an entry the IDL no longer declares.
-    fn removeListedMembers(merged: *Interface, name: []const u8) void {
-        for (member_removals.table) |entry| {
+    fn removeListedMembers(self: *const IR, merged: *Interface, name: []const u8) void {
+        for (self.removals) |entry| {
             if (!std.mem.eql(u8, entry.interface, name)) continue;
             var i: usize = 0;
             while (i < merged.members.items.len) {
@@ -534,7 +542,7 @@ pub const IR = struct {
                     if (i == first or !occurrence.definition.isPartial()) continue;
                     try self.mergeInterfacePartial(&merged, occurrence.definition.interface, key, occurrence.file, &from_supplementary);
                 }
-                removeListedMembers(&merged, key);
+                self.removeListedMembers(&merged, key);
                 const def = occurrences[first].definition.interface;
                 const type_kind: TypeKind = if (def.callback) .callback_interface else if (def.mixin) .mixin else .interface;
                 try self.interfaces.put(key, merged);

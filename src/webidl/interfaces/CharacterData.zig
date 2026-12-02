@@ -64,18 +64,18 @@ pub const CharacterData = struct {
             .{ "insertData", "call_insertData", 2 },
             .{ "deleteData", "call_deleteData", 2 },
             .{ "replaceData", "call_replaceData", 3 },
-            .{ "beforeHTML", "call_beforeHTML", 1 },
-            .{ "afterHTML", "call_afterHTML", 1 },
-            .{ "replaceWithHTML", "call_replaceWithHTML", 1 },
             .{ "streamBeforeHTML", "call_streamBeforeHTML", 0 },
             .{ "streamAfterHTML", "call_streamAfterHTML", 0 },
             .{ "streamReplaceWithHTML", "call_streamReplaceWithHTML", 0 },
-            .{ "beforeHTMLUnsafe", "call_beforeHTMLUnsafe", 1 },
-            .{ "afterHTMLUnsafe", "call_afterHTMLUnsafe", 1 },
-            .{ "replaceWithHTMLUnsafe", "call_replaceWithHTMLUnsafe", 1 },
             .{ "streamBeforeHTMLUnsafe", "call_streamBeforeHTMLUnsafe", 0 },
             .{ "streamAfterHTMLUnsafe", "call_streamAfterHTMLUnsafe", 0 },
             .{ "streamReplaceWithHTMLUnsafe", "call_streamReplaceWithHTMLUnsafe", 0 },
+            .{ "beforeHTML", "call_beforeHTML", 1 },
+            .{ "afterHTML", "call_afterHTML", 1 },
+            .{ "replaceWithHTML", "call_replaceWithHTML", 1 },
+            .{ "beforeHTMLUnsafe", "call_beforeHTMLUnsafe", 1 },
+            .{ "afterHTMLUnsafe", "call_afterHTMLUnsafe", 1 },
+            .{ "replaceWithHTMLUnsafe", "call_replaceWithHTMLUnsafe", 1 },
             .{ "before", "call_before", 0 },
             .{ "after", "call_after", 0 },
             .{ "replaceWith", "call_replaceWith", 0 },
@@ -89,18 +89,18 @@ pub const CharacterData = struct {
             "insertData",
             "deleteData",
             "replaceData",
-            "beforeHTML",
-            "afterHTML",
-            "replaceWithHTML",
             "streamBeforeHTML",
             "streamAfterHTML",
             "streamReplaceWithHTML",
-            "beforeHTMLUnsafe",
-            "afterHTMLUnsafe",
-            "replaceWithHTMLUnsafe",
             "streamBeforeHTMLUnsafe",
             "streamAfterHTMLUnsafe",
             "streamReplaceWithHTMLUnsafe",
+            "beforeHTML",
+            "afterHTML",
+            "replaceWithHTML",
+            "beforeHTMLUnsafe",
+            "afterHTMLUnsafe",
+            "replaceWithHTMLUnsafe",
             "before",
             "after",
             "replaceWith",
@@ -316,6 +316,8 @@ pub const CharacterData = struct {
 
     pub const call_after = mixins.ChildNode.call_after;
 
+    pub const call_beforeHTML = mixins.NonDocumentTypeChildNode.call_beforeHTML;
+
     pub fn call_appendData(instance: *runtime.Instance, data: runtime.DOMString) anyerror!void {
         return try CharacterDataImpl.call_appendData(instance, data);
     }
@@ -327,8 +329,6 @@ pub const CharacterData = struct {
     pub fn call_insertData(instance: *runtime.Instance, offset: u32, data: runtime.DOMString) anyerror!void {
         return try CharacterDataImpl.call_insertData(instance, offset, data);
     }
-
-    pub const call_beforeHTML = mixins.NonDocumentTypeChildNode.call_beforeHTML;
 
     pub fn call_replaceData(instance: *runtime.Instance, offset: u32, count: u32, data: runtime.DOMString) anyerror!void {
         return try CharacterDataImpl.call_replaceData(instance, offset, count, data);

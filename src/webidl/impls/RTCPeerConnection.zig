@@ -553,22 +553,28 @@ pub fn call_getTransceivers(instance: *runtime.Instance) anyerror!runtime.JSValu
     return error.NotImplemented;
 }
 
-/// Operation: finishDiagnosticLogging
-pub fn call_static_finishDiagnosticLogging(instance: *runtime.Instance, options: webidl.Opt(dictionaries.RTCDiagnosticLoggingOptions)) anyerror!runtime.JSValue {
+// TODO(WebRTC Diagnostic Logging): https://wicg.github.io/webrtc-diagnostic-logging/
+// section 3 "Extensions to the RTCPeerConnection Interface" - the static
+// startDiagnosticLogging(), stopDiagnosticLogging() (3.3.2) and
+// cancelDiagnosticLogging() (synchronous since @webref/idl@3.86.0). Crane's
+// RTCPeerConnection keeps no WebRTC stack to log, so all three report
+// error.NotImplemented with the rest of the interface's stubs.
+
+/// Operation: startDiagnosticLogging (static)
+pub fn call_static_startDiagnosticLogging(instance: *runtime.Instance, options: webidl.Opt(dictionaries.RTCDiagnosticLoggingOptions)) anyerror!runtime.DOMString {
     _ = instance;
     _ = options;
     return error.NotImplemented;
 }
 
-/// Operation: startDiagnosticLogging
-pub fn call_static_startDiagnosticLogging(instance: *runtime.Instance, options: webidl.Opt(dictionaries.RTCDiagnosticLoggingOptions)) anyerror!runtime.JSValue {
+/// Operation: stopDiagnosticLogging (static)
+pub fn call_static_stopDiagnosticLogging(instance: *runtime.Instance) anyerror!void {
     _ = instance;
-    _ = options;
     return error.NotImplemented;
 }
 
-/// Operation: discardDiagnosticLogging
-pub fn call_static_discardDiagnosticLogging(instance: *runtime.Instance) anyerror!runtime.JSValue {
+/// Operation: cancelDiagnosticLogging (static)
+pub fn call_static_cancelDiagnosticLogging(instance: *runtime.Instance) anyerror!void {
     _ = instance;
     return error.NotImplemented;
 }

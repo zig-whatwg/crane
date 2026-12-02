@@ -4,7 +4,7 @@
 
 const runtime = @import("runtime");
 const enums = @import("enums");
-const LanguageModelTool = @import("LanguageModelTool.zig").LanguageModelTool;
+const LanguageModelToolDeclaration = @import("LanguageModelToolDeclaration.zig").LanguageModelToolDeclaration;
 const LanguageModelExpected = @import("LanguageModelExpected.zig").LanguageModelExpected;
 
 pub const LanguageModelCreateCoreOptions = struct {
@@ -15,5 +15,11 @@ pub const LanguageModelCreateCoreOptions = struct {
     samplingMode: ?enums.LanguageModelSamplingMode = null,
     expectedInputs: ?[]const LanguageModelExpected = null,
     expectedOutputs: ?[]const LanguageModelExpected = null,
-    tools: ?[]const LanguageModelTool = null,
+    tools: ?[]const LanguageModelToolDeclaration = null,
+
+    /// Optional members' IDL default values: a member the value leaves
+    /// unset is written with its default when converted to script.
+    pub const member_defaults = .{
+        .{ "tools", .empty_sequence },
+    };
 };

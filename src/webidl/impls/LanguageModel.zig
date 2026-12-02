@@ -68,8 +68,11 @@ pub fn get_temperature(instance: *runtime.Instance) anyerror!f32 {
     return error.NotImplemented;
 }
 
-/// Getter for samplingMode
-pub fn get_samplingMode(instance: *runtime.Instance) anyerror!enums.LanguageModelSamplingMode {
+/// Getter for samplingMode (nullable since @webref/idl@3.86.0).
+/// TODO(Prompt API): https://webmachinelearning.github.io/prompt-api/ section 3
+/// "The API" - LanguageModel needs a language model the host supplies; Crane
+/// has none, so every member reports error.NotImplemented.
+pub fn get_samplingMode(instance: *runtime.Instance) anyerror!?enums.LanguageModelSamplingMode {
     _ = instance;
     return error.NotImplemented;
 }

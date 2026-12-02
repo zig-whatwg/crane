@@ -110,6 +110,7 @@ pub const SVGTextPathElement = struct {
             .{ "startOffset", "get_startOffset", null },
             .{ "method", "get_method", null },
             .{ "spacing", "get_spacing", null },
+            .{ "side", "get_side", null },
             .{ "href", "get_href", null },
         };
 
@@ -119,6 +120,7 @@ pub const SVGTextPathElement = struct {
             "startOffset",
             "method",
             "spacing",
+            "side",
             "href",
         };
 
@@ -133,6 +135,9 @@ pub const SVGTextPathElement = struct {
             .{ "TEXTPATH_SPACINGTYPE_UNKNOWN", "get_TEXTPATH_SPACINGTYPE_UNKNOWN" },
             .{ "TEXTPATH_SPACINGTYPE_AUTO", "get_TEXTPATH_SPACINGTYPE_AUTO" },
             .{ "TEXTPATH_SPACINGTYPE_EXACT", "get_TEXTPATH_SPACINGTYPE_EXACT" },
+            .{ "TEXTPATH_SIDETYPE_UNKNOWN", "get_TEXTPATH_SIDETYPE_UNKNOWN" },
+            .{ "TEXTPATH_SIDETYPE_LEFT", "get_TEXTPATH_SIDETYPE_LEFT" },
+            .{ "TEXTPATH_SIDETYPE_RIGHT", "get_TEXTPATH_SIDETYPE_RIGHT" },
         };
 
         /// Methods defined/overridden by this interface
@@ -201,18 +206,18 @@ pub const SVGTextPathElement = struct {
             "scrollBy",
             "scrollBy",
             "requestFullscreen",
-            "appendHTML",
-            "prependHTML",
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "appendHTMLUnsafe",
-            "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "appendHTML",
+            "prependHTML",
             "setHTMLUnsafe",
+            "appendHTMLUnsafe",
+            "prependHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",
@@ -230,18 +235,18 @@ pub const SVGTextPathElement = struct {
             "moveBefore",
             "querySelector",
             "querySelectorAll",
-            "beforeHTML",
-            "afterHTML",
-            "replaceWithHTML",
             "streamBeforeHTML",
             "streamAfterHTML",
             "streamReplaceWithHTML",
-            "beforeHTMLUnsafe",
-            "afterHTMLUnsafe",
-            "replaceWithHTMLUnsafe",
             "streamBeforeHTMLUnsafe",
             "streamAfterHTMLUnsafe",
             "streamReplaceWithHTMLUnsafe",
+            "beforeHTML",
+            "afterHTML",
+            "replaceWithHTML",
+            "beforeHTMLUnsafe",
+            "afterHTMLUnsafe",
+            "replaceWithHTMLUnsafe",
             "before",
             "after",
             "replaceWith",
@@ -270,6 +275,7 @@ pub const SVGTextPathElement = struct {
             .{ "startOffset", "get_startOffset", null },
             .{ "method", "get_method", null },
             .{ "spacing", "get_spacing", null },
+            .{ "side", "get_side", null },
             .{ "href", "get_href", null },
         };
 
@@ -286,6 +292,7 @@ pub const SVGTextPathElement = struct {
             cached_startOffset: ?*runtime.Instance = null,
             cached_method: ?*runtime.Instance = null,
             cached_spacing: ?*runtime.Instance = null,
+            cached_side: ?*runtime.Instance = null,
             cached_href: ?*runtime.Instance = null,
             _internal: ?*SVGTextPathElementImpl.InternalState = null,
         },
@@ -325,15 +332,34 @@ pub const SVGTextPathElement = struct {
         return 2;
     }
 
+    /// WebIDL constant: const unsigned short TEXTPATH_SIDETYPE_UNKNOWN = 0;
+    pub fn get_TEXTPATH_SIDETYPE_UNKNOWN() u16 {
+        return 0;
+    }
+
+    /// WebIDL constant: const unsigned short TEXTPATH_SIDETYPE_LEFT = 1;
+    pub fn get_TEXTPATH_SIDETYPE_LEFT() u16 {
+        return 1;
+    }
+
+    /// WebIDL constant: const unsigned short TEXTPATH_SIDETYPE_RIGHT = 2;
+    pub fn get_TEXTPATH_SIDETYPE_RIGHT() u16 {
+        return 2;
+    }
+
     const delegates = .{
         .get_TEXTPATH_METHODTYPE_ALIGN = &get_TEXTPATH_METHODTYPE_ALIGN,
         .get_TEXTPATH_METHODTYPE_STRETCH = &get_TEXTPATH_METHODTYPE_STRETCH,
         .get_TEXTPATH_METHODTYPE_UNKNOWN = &get_TEXTPATH_METHODTYPE_UNKNOWN,
+        .get_TEXTPATH_SIDETYPE_LEFT = &get_TEXTPATH_SIDETYPE_LEFT,
+        .get_TEXTPATH_SIDETYPE_RIGHT = &get_TEXTPATH_SIDETYPE_RIGHT,
+        .get_TEXTPATH_SIDETYPE_UNKNOWN = &get_TEXTPATH_SIDETYPE_UNKNOWN,
         .get_TEXTPATH_SPACINGTYPE_AUTO = &get_TEXTPATH_SPACINGTYPE_AUTO,
         .get_TEXTPATH_SPACINGTYPE_EXACT = &get_TEXTPATH_SPACINGTYPE_EXACT,
         .get_TEXTPATH_SPACINGTYPE_UNKNOWN = &get_TEXTPATH_SPACINGTYPE_UNKNOWN,
         .get_href = &get_href,
         .get_method = &get_method,
+        .get_side = &get_side,
         .get_spacing = &get_spacing,
         .get_startOffset = &get_startOffset,
 
@@ -464,6 +490,19 @@ pub const SVGTextPathElement = struct {
         const value = try SVGTextPathElementImpl.get_spacing(instance);
         state.own.cached_spacing = value;
         @import("dom").same_object_cache.made(instance, value, "spacing");
+        return value;
+    }
+
+    /// Extended attributes: [SameObject]
+    pub fn get_side(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_side) |cached| {
+            return cached;
+        }
+        const value = try SVGTextPathElementImpl.get_side(instance);
+        state.own.cached_side = value;
+        @import("dom").same_object_cache.made(instance, value, "side");
         return value;
     }
 

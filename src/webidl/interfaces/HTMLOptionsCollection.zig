@@ -202,11 +202,17 @@ pub const HTMLOptionsCollection = struct {
         try HTMLOptionsCollectionImpl.set_length(instance, value);
     }
 
+    /// Extended attributes: [CEReactions]
     pub fn get_selectedIndex(instance: *runtime.Instance) anyerror!i32 {
         return try HTMLOptionsCollectionImpl.get_selectedIndex(instance);
     }
 
+    /// Extended attributes: [CEReactions]
     pub fn set_selectedIndex(instance: *runtime.Instance, value: i32) anyerror!void {
+        // [CEReactions] - Trigger Custom Element lifecycle callbacks
+        const ce_scope = runtime.CEReactions.begin(instance);
+        defer runtime.CEReactions.end(ce_scope);
+
         try HTMLOptionsCollectionImpl.set_selectedIndex(instance, value);
     }
 
@@ -255,6 +261,7 @@ pub const HTMLOptionsCollection = struct {
     /// pending.
     pub const ce_reactions = .{
         "set_length",
+        "set_selectedIndex",
         "call_setter",
         "call_remove",
         "call_add",
