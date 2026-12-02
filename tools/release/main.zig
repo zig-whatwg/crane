@@ -14,6 +14,7 @@
 //!     crane_release install-runner [--dry-run]
 //!     crane_release slot-exec --name=<holder> -- <command...>
 //!     crane_release ci-hook started|completed
+//!     crane_release scan <asset.tar.gz>... [--home=<dir>] [--user=<name>]
 //!
 //! Every build this tool runs on a pool host - a target, the package check
 //! - holds a pool build slot on that host first, the way a crane-remote.sh
@@ -64,6 +65,12 @@
 //! registration token from the gh authenticated here), and run by the user
 //! unit tools/release/systemd/crane-ci-runner.service.
 //!
+//! `scan`: every file of each release asset read for the build machine's
+//! paths (tools/release/scan.zig) - by default this host's home and user
+//! name. `build-target` runs it on the asset it wrote and fails the target
+//! on any finding, so a nightly that names its builder is never published
+//! (the user, 2026-12-02: "strip them").
+//!
 //! There is no `release <tag>` mode: the user tags v0.1 and cuts its
 //! release (2026-11-26: "when we can cleanly release our target builds and
 //! have everything stated here done then we will tag v0.1 and cut a 0.1
@@ -79,6 +86,7 @@ const pool_slot = @import("release_pool_slot");
 const workflows = @import("release_workflows");
 const remote_shell = @import("release_remote");
 const retention = @import("release_retention");
+const scan = @import("release_scan");
 const smoke = @import("release_smoke");
 const targets = @import("release_targets");
 const window_common = @import("window_common");
@@ -198,6 +206,7 @@ const usage =
     \\       crane_release install-runner [--dry-run]
     \\       crane_release slot-exec --name=<holder> -- <command...>
     \\       crane_release ci-hook started|completed
+    \\       crane_release scan <asset.tar.gz>... [--home=<dir>] [--user=<name>]
     \\targets: linux-x86_64, linux-arm64, macos-arm64, macos-x86_64
     \\
 ;
@@ -236,6 +245,7 @@ pub fn main(init: std.process.Init) !u8 {
     const command = args[1];
     if (std.mem.eql(u8, command, "slot-exec")) return slotExec(&c, args[2..]);
     if (std.mem.eql(u8, command, "ci-hook")) return ciHook(&c, if (args.len > 2) args[2] else "");
+    if (std.mem.eql(u8, command, "scan")) return scanCommand(&c, args[2..]);
     var target_list: ?[]const u8 = null;
     var tag: ?[]const u8 = null;
     var sha: ?[]const u8 = null;
@@ -755,6 +765,13 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     const files = try package.write(c.gpa, io, asset, name, &entries);
     const stat = try Io.Dir.cwd().statFile(io, asset, .{});
     c.log.line("{s}: {s} ({d} files, {d} MB)", .{ t.name, asset, files, stat.size >> 20 });
+
+    // No file of it may name this machine: its home, its user, its
+    // toolchain, caches or the pool's mirrors (tools/release/scan.zig).
+    if (try scanAsset(c, asset, c.paths.home, builderUser(c)) != 0) {
+        Io.Dir.cwd().deleteFile(io, asset) catch {};
+        return error.BuilderPaths;
+    }
 }
 
 /// The nightly pre-release on GitHub, created or (a second run the same
@@ -986,4 +1003,57 @@ fn cancelUnsafeRuns(c: *Context) !void {
         }
     }
     c.log.line("install-runner: {d} queued run{s} checked, {d} unsafe on this runner", .{ checked, if (checked == 1) "" else "s", unsafe });
+}
+
+/// The builder's user name: USER, else LOGNAME, else the home's last
+/// component (scan.forbidden).
+fn builderUser(c: *Context) ?[]const u8 {
+    return c.env.get("USER") orelse c.env.get("LOGNAME");
+}
+
+/// Every file of `asset` scanned for the paths of the builder whose home is
+/// `home` (tools/release/scan.zig), each finding logged with the string it
+/// was seen in. Answers the number of findings.
+fn scanAsset(c: *Context, asset: []const u8, home: []const u8, user: ?[]const u8) !usize {
+    const patterns = try scan.forbidden(c.arena, home, user);
+    var files: usize = 0;
+    const findings = try scan.scanTarball(c.arena, c.gpa, c.io, asset, patterns, &files);
+    if (findings.len == 0) {
+        c.log.line("scan: {s}: {d} files, none names this build machine ({d} strings looked for)", .{ asset, files, patterns.len });
+        return 0;
+    }
+    var text: Io.Writer.Allocating = .init(c.arena);
+    try scan.report(findings, &text.writer);
+    c.log.line("scan: {s}: {d} files; BUILDER PATHS ({d} findings):\n{s}", .{ asset, files, findings.len, std.mem.trimEnd(u8, text.written(), "\n") });
+    return findings.len;
+}
+
+/// `scan <asset>... [--home=<dir>] [--user=<name>]`: see the file's comment.
+/// Exit status 1 when any asset names the builder.
+fn scanCommand(c: *Context, args: []const []const u8) !u8 {
+    var home = c.paths.home;
+    var user = builderUser(c);
+    var assets: std.ArrayList([]const u8) = .empty;
+    for (args) |arg| {
+        if (std.mem.startsWith(u8, arg, "--home=")) {
+            home = arg["--home=".len..];
+        } else if (std.mem.startsWith(u8, arg, "--user=")) {
+            user = arg["--user=".len..];
+        } else if (!std.mem.startsWith(u8, arg, "-")) {
+            try assets.append(c.arena, arg);
+        } else {
+            c.log.line("crane_release: scan: {s}: unknown argument", .{arg});
+            return 2;
+        }
+    }
+    if (assets.items.len == 0) {
+        c.log.line("crane_release: scan needs at least one asset", .{});
+        return 2;
+    }
+    var found: usize = 0;
+    for (assets.items) |asset| found += scanAsset(c, asset, home, user) catch |err| {
+        c.log.line("scan: {s}: {t}", .{ asset, err });
+        return 1;
+    };
+    return if (found == 0) 0 else 1;
 }
