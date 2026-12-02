@@ -276,3 +276,89 @@ test "class B's edge: an unwrapped live collection keeps its root's whole tree u
     }
     try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
 }
+
+// ============================================================================
+// A NATIVE read of a collection on a node script never wrapped - no failure
+// ============================================================================
+
+/// A collection a node's getter makes, read natively: what Crane's own code
+/// does (dom/accessibility.zig reads an input's `labels` to name it).
+const NativeRead = struct {
+    owner: *runtime.Instance,
+    which: Which,
+    failure: ?anyerror = null,
+
+    const Which = enum { child_nodes, children, labels };
+
+    fn steps(data: ?*anyopaque) void {
+        const self: *NativeRead = @ptrCast(@alignCast(data.?));
+        self.read() catch |err| {
+            self.failure = err;
+        };
+    }
+
+    fn read(self: *NativeRead) !void {
+        switch (self.which) {
+            .child_nodes => _ = try interfaces.Node.get_childNodes(self.owner),
+            .children => _ = try interfaces.Element.get_children(self.owner),
+            .labels => _ = try interfaces.HTMLInputElement.get_labels(self.owner),
+        }
+    }
+};
+
+/// A document of its own whose input script never wraps (only the document
+/// and its body are wrapped, by the script that fills it).
+const make_unwrapped_input = "globalThis.d = new Document().implementation.createHTMLDocument('t'); d.body.innerHTML = '<label for=i>x</label><input id=i>'; 'made'";
+
+/// The input of `make_unwrapped_input`'s document, found natively: no wrapper
+/// is made for it.
+fn unwrappedInput(page: Page) !*runtime.Instance {
+    const document = try page.instance("d");
+    const input = (try interfaces.Document.call_getElementById(document, runtime.DOMString.initInterned("i"))) orelse return error.NoInput;
+    try testing.expect(!protocol.hasWrapper(input));
+    return input;
+}
+
+/// `which` read natively on an input no script wrapped, with memory to
+/// spare; then its document is dropped and collected. Everything goes.
+fn expectNativeReadFreed(comptime which: NativeRead.Which, comptime script_read: []const u8) !void {
+    var leaked_heap_blocks: usize = 0;
+    {
+        const page = try Page.open(&leaked_heap_blocks);
+        defer page.close();
+        // Every template the read needs, made by a script read first.
+        try page.expect(make_unwrapped_input, "made");
+        try page.expect("void d.getElementById('i')." ++ script_read ++ "; globalThis.d = null; 'dropped'", "dropped");
+        try page.collect();
+        const before = page.live();
+        // The fixture alone leaves nothing.
+        try page.expect(make_unwrapped_input, "made");
+        _ = try unwrappedInput(page);
+        try page.expect("globalThis.d = null; 'dropped'", "dropped");
+        try page.collect();
+        try testing.expectEqual(before, page.live());
+        // The native read, then the same drop.
+        try page.expect(make_unwrapped_input, "made");
+        var native: NativeRead = .{ .owner = try unwrappedInput(page), .which = which };
+        try protocol.runInRealm(page.realm, NativeRead.steps, &native);
+        try testing.expectEqual(@as(?anyerror, null), native.failure);
+        try page.expect("globalThis.d = null; 'dropped'", "dropped");
+        try page.collect();
+        const after = page.live();
+        if (after != before) std.debug.print("native {s} on an unwrapped input: platform objects {d} -> {d} after its document was dropped and collected\n", .{ @tagName(which), before, after });
+        try testing.expectEqual(before, after);
+    }
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}
+
+test "a native read of childNodes on a node no script wrapped is freed with its tree" {
+    try expectNativeReadFreed(.child_nodes, "childNodes");
+}
+
+test "a native read of children on an element no script wrapped is freed with its tree" {
+    try expectNativeReadFreed(.children, "children");
+}
+
+test "a native read of labels on an input no script wrapped (dom/accessibility.zig's) is freed with its tree" {
+    try expectNativeReadFreed(.labels, "labels");
+}
