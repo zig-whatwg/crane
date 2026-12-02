@@ -653,6 +653,7 @@ fn resolveSnapshotPath(io: std.Io, allocator: std.mem.Allocator) ?[]u8 {
 pub fn main(init: std.process.Init) !u8 {
     _ = platform.attachSignalStack();
     crash_handler.installSignalHandlers(build_info);
+    platform.initializeBeforeThreadCreation();
     engine.initializeBeforeThreadCreation();
 
     const io = init.io;

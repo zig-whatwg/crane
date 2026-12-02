@@ -96,8 +96,9 @@ test "conformance: the bound platform matches every operation" {
     // currentThreadToken (6.4: inline thread identity token for heap hot paths);
     // 262 since lane mcp-http1 added non-loopback listener and TLS server ops
     // (6.12: devtoolsListenAddress, devtoolsTlsServerNew, devtoolsTlsServerClose,
-    // devtoolsTlsAccept, devtoolsTlsRead, devtoolsTlsWrite, devtoolsTlsClose).
-    try testing.expectEqual(@as(usize, 262), count);
+    // devtoolsTlsAccept, devtoolsTlsRead, devtoolsTlsWrite, devtoolsTlsClose);
+    // 263 since lane retain1 added initializeBeforeThreadCreation (6.1).
+    try testing.expectEqual(@as(usize, 263), count);
 }
 
 test "address space (6.11): this platform reserves, commits, decommits and releases" {
