@@ -3167,6 +3167,14 @@ pub const FinalizerSliceStats = extern struct {
 /// `isolate`'s FinalizerSliceStats now; all 0 for an isolate with no record.
 pub extern fn v8_Debug_FinalizerSlices(isolate: *Isolate, out: *FinalizerSliceStats) void;
 
+/// Whether what a full collection's end of marking predicted dead may be
+/// settled now: no finalizer that collection, or one before it, queued
+/// still waits - a dead holder's reference goes with its finalizer. False
+/// owes the settle: the drain that runs the last of them owes the node
+/// wrappers' drain again, whose end asks again (external_memory.zig
+/// `releasesDone`). On the isolate's thread.
+pub extern fn v8_Isolate_PredictionSettleOpen(isolate: *Isolate) bool;
+
 /// Where `isolate`'s collections say that finalizers wait: `word`, a byte
 /// of the agent's - what its deferred teardown queue owes
 /// (runtime.gc.DeferredTeardown.owedWord) - that stays valid until this is

@@ -4340,6 +4340,11 @@ struct IsolateData {
     /// A collection queued finalizers or recorded node releases since the
     /// last in-script slice: the next binding exit slices whatever the gap.
     bool batch_since_slice = false;
+    /// The node wrappers' releases have all run, and what a full
+    /// collection's end of marking predicted dead waits to be settled until
+    /// that collection's queued finalizers have run too
+    /// (v8_Isolate_PredictionSettleOpen; `reopenSettleIfDone`).
+    bool settle_owed = false;
     /// WHERE THE FIRST PASS SAYS FINALIZERS WAIT: one byte of the agent's own
     /// - what its deferred teardown queue owes its next safe point
     /// (runtime.gc.DeferredTeardown.owedWord) - and the bit of it that means
@@ -4777,6 +4782,25 @@ static void noteFinalizerSlice(IsolateData* record, bool in_script, int64_t ns, 
     if (older_left > stats.older_left_max) stats.older_left_max = older_left;
 }
 
+/// Whether a record of the last full collection, or of one before it, still
+/// waits on either list.
+static bool lastFullCollectionsRecordsWait(const IsolateData* record) {
+    const uint32_t full = record->last_full_epoch;
+    if (full == 0) return false;
+    return record->queued_finalizers.anyAtOrBefore(full) || record->unjudged_finalizers.anyAtOrBefore(full);
+}
+
+/// A settle of the predictions was owed (v8_Isolate_PredictionSettleOpen
+/// refused it) and the records it waited for have run: the node wrappers'
+/// drain is owed again, and its end settles (node_wrappers.zig
+/// Registry.drain -> external_memory.releasesDone). Bookkeeping only.
+static void reopenSettleIfDone(IsolateData* record) {
+    if (!record->settle_owed || lastFullCollectionsRecordsWait(record)) return;
+    record->settle_owed = false;
+    record->node_wrappers_collected = true;
+    oweFinalizers(record, record->finalizers_owed_mask);
+}
+
 /// A safe point ran `records` records an earlier collection had queued, as
 /// the bound asks (`drainFinalizers`).
 static void noteForcedFinish(IsolateData* record, uint32_t records) {
@@ -4853,6 +4877,7 @@ static SliceResult drainFinalizers(Isolate* isolate, IsolateData* record, SliceB
         if (runFinalizerRecord(entry.data)) result.ran = true;
     }
     result.out_of_time = bounded && (!record->queued_finalizers.empty() || !record->unjudged_finalizers.empty());
+    reopenSettleIfDone(record);
     if (record->node_wrappers_collected) {
         record->node_wrappers_collected = false;
         // The anchors scavenges dropped are freed and the recorded releases
@@ -5087,6 +5112,7 @@ extern "C" bool v8_Isolate_RunFreshFinalizers(Isolate* isolate, uint32_t innermo
     record->unjudged_finalizers.forEach([&](const FinalizerList::Entry& entry) { stay.push_back(entry); });
     record->unjudged_finalizers.swap(stay);
     record->finalizers_running = false;
+    reopenSettleIfDone(record);
     if (forced != 0) noteForcedFinish(record, forced);
     noteFinalizerSlice(record, true, finalizerClockNs() - started, 0);
     afterInScriptSlice(record, out_of_time, skip);
@@ -5181,6 +5207,29 @@ extern "C" void v8_Debug_FinalizerSlices(Isolate* isolate, CraneFinalizerSliceSt
     const uint32_t newest = record->latest_queue_epoch;
     out->latest_batch = record->queued_finalizers.countOf(newest) + record->unjudged_finalizers.countOf(newest);
     out->older_waiting = finalizersBefore(record, newest);
+}
+
+/// Whether what a full collection's end of marking predicted dead may be
+/// settled now (external_memory.zig `releasesDone`: the node wrappers'
+/// releases have all run). The prediction - a tree dies with the node
+/// wrappers that collection found dead (dom.dying_trees) - is right once
+/// every reference the dead held is released, and a dead HOLDER's
+/// reference (a NodeList, an HTMLCollection) goes with its finalizer, which
+/// the slices may not have run yet. So: not while a record of that
+/// collection, or of one before it, waits - the drain that runs the last of
+/// them owes the node wrappers' drain again (`reopenSettleIfDone`), whose
+/// end asks here again. Until then the figure keeps the bytes predicted
+/// dead out, the side dom.dying_trees already accepts: the engine collects
+/// sooner, never later. On the isolate's thread.
+extern "C" bool v8_Isolate_PredictionSettleOpen(Isolate* isolate) {
+    IsolateData* record = isolateData(isolate);
+    if (!record) return true;
+    if (lastFullCollectionsRecordsWait(record)) {
+        record->settle_owed = true;
+        return false;
+    }
+    record->settle_owed = false;
+    return true;
 }
 
 /// Tests only: what `isolate`'s slices may take from here on.
@@ -6822,6 +6871,7 @@ extern "C" void v8_Isolate_TakeQueuedFinalizers(Isolate* isolate, ZigWeakCallbac
         });
         list->swap(rest);
     }
+    reopenSettleIfDone(record);
     settleFinalizersOwed(record);
     for (void* user_data : claimed) taken(user_data, context);
 }
