@@ -9,6 +9,9 @@
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
+/// The server that never answers (tests/html/unanswered_listener.zig): a
+/// refused port fails its fetch at once, as in the browsers.
+const Unanswered = @import("unanswered_listener.zig").Unanswered;
 
 fn onFreshThread(comptime exercise: fn () anyerror!void) !void {
     const Run = struct {
@@ -28,11 +31,17 @@ fn onFreshThread(comptime exercise: fn () anyerror!void) !void {
 /// never answers, run its rendering opportunities, and return how many
 /// fetches are in flight; then abort the document and check none is left.
 fn inFlightAfter(script: []const u8) !usize {
+    var unanswered: Unanswered = undefined;
+    try unanswered.open();
+    // After the Browser, whose fetches end with it.
+    defer unanswered.close();
     const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;
-    try page.loadHTML("<!doctype html><link rel=\"icon\" href=\"data:,\"><body></body>", .{ .base_url = "http://127.0.0.1:65533/page.html" });
+    var base_buf: [64]u8 = undefined;
+    const base_url = try std.fmt.bufPrint(&base_buf, "{s}/page.html", .{try unanswered.origin()});
+    try page.loadHTML("<!doctype html><link rel=\"icon\" href=\"data:,\"><body></body>", .{ .base_url = base_url });
     const result = try browser.evaluateScript(script);
     result.release();
     var turns: usize = 0;
@@ -54,7 +63,7 @@ const svg_path =
 
 fn paintReference() !void {
     try testing.expectEqual(@as(usize, 1), try inFlightAfter(svg_path ++
-        \\path.style = 'fill: url(http://127.0.0.1:65533/paint.svg#gradient)';
+        \\path.style = 'fill: url(/paint.svg#gradient)';
         \\true
     ));
 }
@@ -78,7 +87,7 @@ test "references into one document fetch it once, a presentation attribute's too
 
 fn sameDocumentReferences() !void {
     try testing.expectEqual(@as(usize, 0), try inFlightAfter(svg_path ++
-        \\path.style = 'fill: url(#local); filter: url(http://127.0.0.1:65533/page.html#f)';
+        \\path.style = 'fill: url(#local); filter: url(/page.html#f)';
         \\true
     ));
 }
