@@ -571,14 +571,32 @@ test "a kept non-node wrapper of every shape costs one handle in the cache's own
     // declared (wrapper_cache.zig `Cell`: 32 bytes, checked at compile time). A wrapper V8 would not drop in a
     // young collection is held by a weak v8::Global made in that same record (the tests below): 32 B of V8's
     // handles, with no box and no 88-byte entry.
+    //
+    // The readings are process-wide counters, so a window counts whatever ELSE dies inside it. Every shape's
+    // objects, and each iteration's documents and observer, are kept to the test's end (o.kept), so nothing a
+    // window does not make can die in it. Until 2026-12-02 each shape's array was dropped before the next one
+    // (`o.keep = null`), and once in a full macOS `zig build test` (GitHub #85) the URLSearchParams row read
+    // -16.1 B of V8 handles, 0.0 B of CppHeap and -0.00 entries: exactly +2000 URLSearchParams (16 / 24 / 1
+    // each) minus the Event row's whole array of 2008 Events (8 made before the reading, 2000 in it; 32 / 24 /
+    // 1 each) - -16.13 B, 0 B, -0.004 entries. That array was still reachable at the URLSearchParams reading,
+    // after two forced full collections whose finalizers had run, and was let go inside its loop. Not seen
+    // again in 2,530 runs of this test alone, 20 and 56 at once on 14 cores (lane flakes6), nor with a
+    // concurrent OSR job held in flight (--always-osr --no-maglev-osr --concurrent-recompilation-delay=500).
+    // No hold of Crane's explains it: the cache holds strongly only for a document, pending activity or the
+    // engine's own (wrapper_cache.zig `shouldBeStrong`), a requested collection is precise for the C++ heap
+    // and runs the queued finalizers before it returns (v8_Isolate_RequestGarbageCollection), and the JS heap
+    // is scanned precisely. V8 does not promise that what is unreachable at one full collection is gone by
+    // the next reading; a test of costs measures only what it owns. If a row moves again with everything
+    // kept, the next step is a debug V8's heap snapshot at the reading.
     const page = try Page.open();
     defer page.close();
     try page.run(objects);
     const n = 2000;
 
     var wrong: usize = 0;
+    try page.run("o.kept = []; 0");
     for (kept_shapes) |shape| {
-        try page.run("o.keep = []; globalThis.doc2 = new Document().implementation.createHTMLDocument(''); doc2.body.appendChild(doc2.createElement('p')); if (o.observer) o.observer.disconnect(); o.observer = new MutationObserver(() => {}); o.observer.observe(doc2.body, { childList: true, subtree: true }); 0");
+        try page.run("{ o.keep = []; const made = new Document(); globalThis.doc2 = made.implementation.createHTMLDocument(''); doc2.body.appendChild(doc2.createElement('p')); if (o.observer) o.observer.disconnect(); o.observer = new MutationObserver(() => {}); o.observer.observe(doc2.body, { childList: true, subtree: true }); o.kept.push(o.keep, made, made.implementation, doc2, o.observer); } 0");
         var source: [320]u8 = undefined;
         // Once before the reading: whatever the shape makes once per realm (templates, prototypes).
         try page.run(try std.fmt.bufPrint(&source, "for (let i = 0; i < 8; i++) {s}; o.keep.length", .{shape.make}));
@@ -598,8 +616,8 @@ test "a kept non-node wrapper of every shape costs one handle in the cache's own
         if (entries < 0.99 or entries > 1.01) wrong += 1;
         if (handles > shape.handles_most) wrong += 1;
         if (cpp < shape.cpp_least or cpp > shape.cpp_most) wrong += 1;
-        try page.run("o.keep = null; 0");
     }
+    try page.run("o.kept = null; o.keep = null; 0");
     try testing.expectEqual(@as(usize, 0), wrong);
 }
 
