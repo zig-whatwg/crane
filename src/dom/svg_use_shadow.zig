@@ -179,6 +179,7 @@ const RebuildTask = node_holds.ElementTask(RebuildPayload);
 /// DOM "children changed steps" (installed by SVGUseElement): `parent`'s
 /// children or a child's data changed.
 pub fn childrenChanged(parent: *NodeBase, change: mutation.ChildrenChange) void {
+    if (!parent.is_connected) return;
     if (!seen(parent)) return;
     const state = stateFor(parent) orelse return;
     // A text change moves no id; an insertion or removal may.
@@ -190,6 +191,7 @@ pub fn childrenChanged(parent: *NodeBase, change: mutation.ChildrenChange) void 
 /// never made here.
 pub fn attributeChanged(element: *Instance, local_name: []const u8, namespace: ?[]const u8) void {
     const node = instance_bridge.getNodeBaseUnaudited(element) orelse return;
+    if (!node.is_connected) return;
     if (!seen(node)) return;
     const state = stateFor(node) orelse return;
     mutated(state, node, namespace == null and std.mem.eql(u8, local_name, "id"));
@@ -223,6 +225,17 @@ fn stateFor(node: *NodeBase) ?*DocumentState {
     return state;
 }
 
+/// A mutation of a node that is not connected reaches neither: a referenced
+/// element is connected (its tree scope's getElementById found it), and only
+/// a connected element is in its tree's id map - Blink's Element::UpdateId
+/// returns for an element in no tree scope (!IsInTreeScope()), so no id
+/// observer (TreeScope::AddElementById / RemoveElementById ->
+/// IdTargetObserverRegistry::NotifyObservers) runs for it (chromium
+/// cdc82caac4d, core/dom/element.cc, core/dom/tree_scope.cc). The clones a
+/// rebuild assembles before it attaches them are such nodes: treated as
+/// moving ids, they queued a check of every use element, and an external
+/// one's check rebuilt it and so cloned again, without end (lane svguse1,
+/// GitHub #86). The callers return for them before this.
 fn mutated(state: *DocumentState, node: *NodeBase, ids_may_move: bool) void {
     // An instance's own change reaches no reference: a use-element shadow
     // tree's ids are not its document's, and its nodes are no referenced
@@ -288,7 +301,16 @@ fn rebuild(use: *Instance, reason: Reason) !void {
     // The entry is what later mutations are checked against: recorded
     // whether or not a tree comes of it, so an element that takes the id
     // builds one.
-    try recordEntry(state, allocator, use, if (resolved.same_document) resolved.target else null, resolved.id);
+    // An id that moves in this document never changes another document's
+    // element, so an external reference records no id to re-resolve on:
+    // Blink resolves a same-document target through an id observer on its
+    // tree scope and an external one through its resource document alone
+    // (SVGUseElement::ResolveTargetElement: ObserveTarget(target_id_observer_,
+    // OriginatingTreeScope(), ...) for !IsStructurallyExternal(), else
+    // document_content_->GetResourceTarget(); chromium cdc82caac4d,
+    // core/svg/svg_use_element.cc). Its tree is rebuilt when that document
+    // arrives (svg_resources UseLoad's delivery) or the href changes.
+    try recordEntry(state, allocator, use, if (resolved.same_document) resolved.target else null, if (resolved.same_document) resolved.id else "");
     // SVG 2 5.5.3: the sheets the instances match are the other document's
     // when the referenced element is there (`ruleSourceOf`).
     try recordSource(state, allocator, use, if (resolved.same_document) null else resolved.target);
