@@ -67,7 +67,7 @@ test "--blockedUrlPattern: a blocked subresource fails, others load, emulate wil
     // URL redacted for logging (its query becomes ?REDACTED).
     const blocked = try h.tool("evaluate_script", "{\"pageId\":1,\"sourcePath\":\"file:///tmp/mcp4-blocked/source.js?secret=1\"}");
     try testing.expect(blocked.is_error);
-    try testing.expectEqualStrings("Blocked by blocklist: file:///tmp/mcp4-blocked/source.js?REDACTED", blocked.text);
+    try testing.expectEqualStrings("Unable to read script source from file:///tmp/mcp4-blocked/source.js?secret=1: Blocked by blocklist: file:///tmp/mcp4-blocked/source.js?REDACTED", blocked.text);
 }
 
 test "--allowedUrlPattern: only the listed URLs load" {

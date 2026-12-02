@@ -37,6 +37,7 @@ const Session = session_mod.Session;
 const Page = session_mod.Page;
 const str = session_mod.str;
 const paths_mod = @import("paths.zig");
+const url_policy_mod = @import("url_policy.zig");
 pub const source_map = @import("source_map.zig");
 pub const SourceMap = source_map.SourceMap;
 
@@ -132,10 +133,15 @@ pub const MapLoader = struct {
     thread: platform.Thread,
     done: std.atomic.Value(bool) = .init(false),
     result: ?*SourceMap = null,
+    /// The URL policy (--blockedUrlPattern / --allowedUrlPattern), compiled
+    /// again for this loader's thread and OWNED by it; inactive without one.
+    policy: url_policy_mod.Policy = .{},
 
-    pub fn start(allocator: Allocator, compiled_url: []const u8, resolved_map_url: []const u8) !*MapLoader {
+    pub fn start(allocator: Allocator, compiled_url: []const u8, resolved_map_url: []const u8, policy: ?*const url_policy_mod.Policy) !*MapLoader {
         const loader = try allocator.create(MapLoader);
         errdefer allocator.destroy(loader);
+        var own_policy: url_policy_mod.Policy = if (policy) |p| try url_policy_mod.Policy.init(allocator, p.blocked, p.allowed) else .{};
+        errdefer own_policy.deinit();
         const compiled_copy = try allocator.dupe(u8, compiled_url);
         errdefer allocator.free(compiled_copy);
         const map_copy = try allocator.dupe(u8, resolved_map_url);
@@ -148,6 +154,7 @@ pub const MapLoader = struct {
             .resolved_map_url = map_copy,
             .backend = backend,
             .thread = undefined,
+            .policy = own_policy,
         };
         loader.thread = try platform.spawnThread(.{}, run, loader);
         return loader;
@@ -156,6 +163,7 @@ pub const MapLoader = struct {
     fn run(ctx: ?*anyopaque) callconv(.c) void {
         const self: *MapLoader = @ptrCast(@alignCast(ctx.?));
         defer self.done.store(true, .release);
+        if (self.policy.active()) return self.runValidated();
         const request: fetch.NetworkRequest = .{
             .url = self.resolved_map_url,
             .method = "GET",
@@ -171,6 +179,50 @@ pub const MapLoader = struct {
         if (response.status < 200 or response.status >= 300) return;
         const body = response.body orelse return;
         self.result = source_map.parse(self.allocator, self.compiled_url, self.resolved_map_url, body) catch null;
+    }
+
+    /// McpContext #loadNetworkResource with URL rules: fetchWithValidatedRedirects
+    /// (src/utils/network.ts, chrome-devtools-mcp-v1.13.0, Apache-2.0) -
+    /// each hop checked by validateNetworkUrl before it is fetched,
+    /// redirects (301, 302, 303, 307, 308) followed by hand, at most 20, a
+    /// redirect without Location ending the load. No request headers are
+    /// sent, so none are filtered between hops.
+    fn runValidated(self: *MapLoader) void {
+        var scratch = std.heap.ArenaAllocator.init(self.allocator);
+        defer scratch.deinit();
+        const tmp = scratch.allocator();
+        var current: []const u8 = self.resolved_map_url;
+        var redirect_count: usize = 0;
+        while (true) : (redirect_count += 1) {
+            if (!(self.policy.allowsNetworkUrl(tmp, current) catch false)) return;
+            const request: fetch.NetworkRequest = .{
+                .url = current,
+                .method = "GET",
+                .headers = &.{},
+                .body = null,
+                .connect_timeout_ms = 5_000,
+                .timeout_ms = 30_000,
+                .follow_redirects = false,
+                .max_redirects = 0,
+            };
+            var response = self.backend.getBackend().send(self.allocator, &request) catch return;
+            defer response.deinit();
+            switch (response.status) {
+                301, 302, 303, 307, 308 => {
+                    const location = for (response.headers) |h| {
+                        if (std.ascii.eqlIgnoreCase(h.name, "location")) break h.value;
+                    } else return;
+                    if (redirect_count >= 20) return;
+                    current = (source_map.completeUrl(tmp, current, location) catch return) orelse return;
+                    continue;
+                },
+                else => {},
+            }
+            if (response.status < 200 or response.status >= 300) return;
+            const body = response.body orelse return;
+            self.result = source_map.parse(self.allocator, self.compiled_url, current, body) catch null;
+            return;
+        }
     }
 
     /// Abort an in-flight load, join its thread, and free everything.
@@ -192,6 +244,7 @@ pub const MapLoader = struct {
 
     fn destroyAfterJoin(self: *MapLoader) void {
         const alloc = self.allocator;
+        self.policy.deinit();
         self.backend.deinit();
         alloc.free(self.compiled_url);
         alloc.free(self.resolved_map_url);
@@ -426,6 +479,11 @@ pub const State = struct {
     /// jsSourceMapsEnabled and cssSourceMapsEnabled settings): off, no
     /// script's source map is loaded, so nothing resolves through one.
     source_maps: bool = true,
+    /// The session's --blockedUrlPattern / --allowedUrlPattern: a source map
+    /// is McpContext.loadResource's, which refuses a blocked URL and, over
+    /// http(s), one the lists do not allow (url_policy.zig). BORROWED from
+    /// the session, which outlives its pages.
+    url_policy: ?*const url_policy_mod.Policy = null,
 
     pub fn deinit(self: *State, allocator: Allocator) void {
         for (self.scripts.items) |*s| s.deinit(allocator);
@@ -527,6 +585,15 @@ pub const State = struct {
             return;
         };
 
+        // McpContext.loadResource: validateUrlNotBlocked first, whatever the
+        // scheme (a data: map is not loadResource's: the frontend decodes it).
+        if (self.url_policy) |policy| if (!source_map.schemeIs(resolved_map_url, "data:")) {
+            if (policy.isBlocked(tmp, resolved_map_url) catch true) {
+                script.map_state = .failed;
+                return;
+            }
+        };
+
         // data: inline source map - decode and parse immediately.
         if (source_map.schemeIs(resolved_map_url, "data:")) {
             var data = (fetch.processDataUrl(allocator, resolved_map_url) catch {
@@ -564,7 +631,7 @@ pub const State = struct {
         // http(s): load on a background thread so a slow map respects the 5 s
         // timeout while continuing in the background for a retry.
         if (source_map.schemeIs(resolved_map_url, "http:") or source_map.schemeIs(resolved_map_url, "https:")) {
-            const loader = MapLoader.start(allocator, resolved_source_url, resolved_map_url) catch {
+            const loader = MapLoader.start(allocator, resolved_source_url, resolved_map_url, self.url_policy) catch {
                 script.map_state = .failed;
                 return;
             };
@@ -917,6 +984,7 @@ pub fn formatList(arena: Allocator, records: []const *Logpoint) ![]const u8 {
 /// tried again at the next page tool.
 pub fn initUniverse(session: *Session, page: *Page) !void {
     page.logpoints.source_maps = session.source_maps;
+    page.logpoints.url_policy = &session.url_policy;
     if (page.debugger_session_id != null or page.closed) return;
     var params_buffer: [256]u8 = undefined;
     const params = std.fmt.bufPrint(&params_buffer, "{{\"targetId\":{f},\"flatten\":true}}", .{std.json.fmt(page.target_id, .{})}) catch return;

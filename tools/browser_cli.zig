@@ -33,6 +33,9 @@ pub const default_mcp_port: u16 = 9223;
 pub const default_timeout_ms: u64 = 30_000;
 /// How many --workspace directories are taken.
 pub const max_filesystem_roots = 16;
+/// How many patterns each of --blockedUrlPattern and --allowedUrlPattern
+/// takes.
+pub const max_url_patterns = 64;
 
 pub const Options = struct {
     /// The first tab's URL.
@@ -106,6 +109,17 @@ pub const Options = struct {
     /// write. None: the OS temp directory (devtools.mcp.paths).
     filesystem_roots: [max_filesystem_roots][]const u8 = undefined,
     filesystem_root_count: usize = 0,
+    /// chrome-devtools-mcp's `--blockedUrlPattern` and `--allowedUrlPattern`
+    /// (also kebab-case): yargs string arrays (src/config/
+    /// puppeteer-options.ts), checked by writeUrlPatternError. Requests from
+    /// workers are not covered yet (devtools.mcp.url_policy).
+    blocked_url_patterns: [max_url_patterns][]const u8 = undefined,
+    blocked_url_pattern_count: usize = 0,
+    allowed_url_patterns: [max_url_patterns][]const u8 = undefined,
+    allowed_url_pattern_count: usize = 0,
+    /// `--allowedUrlPattern` was given, with or without patterns (an empty
+    /// one is refused; an empty `--blockedUrlPattern` is no list).
+    allowed_url_pattern_given: bool = false,
     /// chrome-devtools-mcp's `--allowUnrestrictedPaths`.
     allow_unrestricted_paths: bool = false,
     /// chrome-devtools-mcp's `--memoryDebugging`: the heap snapshot tools.
@@ -192,6 +206,8 @@ pub const Options = struct {
             .screenshot_max_width = self.screenshot_max_width,
             .screenshot_max_height = self.screenshot_max_height,
             .experimental_structured_content = self.experimental_structured_content,
+            .blocked_url_patterns = if (self.blocked_url_pattern_count > 0) self.blocked_url_patterns[0..self.blocked_url_pattern_count] else null,
+            .allowed_url_patterns = if (self.allowed_url_pattern_count > 0) self.allowed_url_patterns[0..self.allowed_url_pattern_count] else null,
         };
     }
 };
@@ -229,6 +245,8 @@ const McpOptions = if (devtools.enabled) devtools.mcp.server.Options else struct
     screenshot_max_width: ?u32 = null,
     screenshot_max_height: ?u32 = null,
     experimental_structured_content: bool = false,
+    blocked_url_patterns: ?[]const []const u8 = null,
+    allowed_url_patterns: ?[]const []const u8 = null,
 };
 
 pub const OptionsError = error{
@@ -250,14 +268,66 @@ pub const OptionsError = error{
 
 /// What a front end prints for a command line `parse` refused, then the
 /// front end's `usage` (none for a refused flag).
-/// --blockedUrlPattern / --allowedUrlPattern's checks (lane mcp4 F2): the
-/// reference's refusal written to `w`, and true; false when the patterns
-/// are accepted. RED stub: TODO lane mcp4 F2.
+/// --blockedUrlPattern / --allowedUrlPattern's checks, after `parse` (they
+/// build URLPatterns, which needs an allocator): the reference's refusal
+/// written to `w` and true, or false when the patterns are accepted.
+/// chrome-devtools-mcp v1.13.0 (src/config/puppeteer-options.ts) runs each
+/// option's coerce in the options' order - blockedUrlPattern, then
+/// allowedUrlPattern, whose empty list is refused - each pattern through
+/// validateUrlPatterns (devtools.mcp.url_policy), and then yargs'
+/// conflicts check (CONFLICTING_ARGS, src/config/mcp-options.ts). The texts
+/// are the reference's, probed (wpt-results/lanes/mcp4/evidence/
+/// f2-probe-cli-ref.jsonl), after the console's "<program>: ".
 pub fn writeUrlPatternError(allocator: std.mem.Allocator, w: *std.Io.Writer, program: []const u8, options: *const Options) !bool {
-    _ = allocator;
-    _ = w;
-    _ = program;
-    _ = options;
+    if (!devtools.enabled) return false;
+    const lists = [_]struct { flag: []const u8, patterns: []const []const u8 }{
+        .{ .flag = "--blockedUrlPattern", .patterns = options.blocked_url_patterns[0..options.blocked_url_pattern_count] },
+        .{ .flag = "--allowedUrlPattern", .patterns = options.allowed_url_patterns[0..options.allowed_url_pattern_count] },
+    };
+    for (lists, 0..) |list, i| {
+        if (i == 1 and options.allowed_url_pattern_given and list.patterns.len == 0) {
+            try w.print("{s}: Invalid --allowedUrlPattern: at least one pattern is required.\n", .{program});
+            return true;
+        }
+        for (list.patterns) |raw| {
+            var arena_state = std.heap.ArenaAllocator.init(allocator);
+            defer arena_state.deinit();
+            if (try devtools.mcp.url_policy.invalidReason(arena_state.allocator(), raw)) |reason| {
+                try w.print("{s}: Invalid {s} \"{s}\": {s}\n", .{ program, list.flag, raw, reason });
+                return true;
+            }
+        }
+    }
+    if (options.blocked_url_pattern_count > 0 and options.allowed_url_pattern_count > 0) {
+        try w.print("{s}: Arguments blockedUrlPattern and allowedUrlPattern are mutually exclusive\n", .{program});
+        return true;
+    }
+    return false;
+}
+
+/// A yargs string array at `args[index.*]` (any of `names`): `--name=<v>`
+/// is one value; a bare `--name` takes every argument after it up to the
+/// next one starting with "-" (yargs-parser's eatArray), maybe none.
+/// Appends to `list`; true when the flag was there.
+fn takeArrayFlag(args: []const []const u8, index: *usize, names: []const []const u8, list: *[max_url_patterns][]const u8, count: *usize) OptionsError!bool {
+    const arg = args[index.*];
+    for (names) |name| {
+        if (valueOf(arg, name)) |value| {
+            if (count.* == max_url_patterns) return error.TooManyArguments;
+            list[count.*] = value;
+            count.* += 1;
+            return true;
+        }
+        if (std.mem.eql(u8, arg, name)) {
+            while (index.* + 1 < args.len and !std.mem.startsWith(u8, args[index.* + 1], "-")) {
+                index.* += 1;
+                if (count.* == max_url_patterns) return error.TooManyArguments;
+                list[count.*] = args[index.*];
+                count.* += 1;
+            }
+            return true;
+        }
+    }
     return false;
 }
 
@@ -424,8 +494,6 @@ const refusals = [_]Refusal{
     .{ .names = &.{"config"}, .reason = not_implemented },
     .{ .names = &.{ "watchConfig", "watch-config" }, .reason = not_implemented },
     .{ .names = &.{ "logFile", "log-file" }, .reason = not_implemented },
-    .{ .names = &.{ "blockedUrlPattern", "blocked-url-pattern" }, .reason = not_implemented },
-    .{ .names = &.{ "allowedUrlPattern", "allowed-url-pattern" }, .reason = not_implemented },
     // What has no meaning for a headless engine.
     .{ .names = &.{ "categoryExtensions", "category-extensions" }, .reason = "a headless engine has no Chrome extensions, so Crane has no extension tools" },
     .{ .names = &.{ "categoryPwa", "category-pwa" }, .reason = "a headless engine installs no Progressive Web Apps, so Crane has no PWA tools" },
@@ -679,6 +747,12 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
         if (try takeFlagValue(args, &index, "--screenshotMaxHeight") orelse try takeFlagValue(args, &index, "--screenshot-max-height")) |value| {
             bad.* = value;
             options.screenshot_max_height = screenshotInteger(value, 1, std.math.maxInt(u32)) orelse return error.InvalidScreenshotMaxHeight;
+            continue;
+        }
+
+        if (try takeArrayFlag(args, &index, &.{ "--blockedUrlPattern", "--blocked-url-pattern" }, &options.blocked_url_patterns, &options.blocked_url_pattern_count)) continue;
+        if (try takeArrayFlag(args, &index, &.{ "--allowedUrlPattern", "--allowed-url-pattern" }, &options.allowed_url_patterns, &options.allowed_url_pattern_count)) {
+            options.allowed_url_pattern_given = true;
             continue;
         }
 

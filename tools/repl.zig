@@ -160,6 +160,10 @@ pub const usage =
     \\                                (repeatable; also --filesystem-root, --filesystemRoot);
     \\                                by default only the OS temp directory
     \\  --allow-unrestricted-paths    with --mcp: no path check while the client lists no roots
+    \\  --blockedUrlPattern <p>...    with --mcp: block the URLs these URL patterns match
+    \\  --allowedUrlPattern <p>...    with --mcp: allow only the URLs these patterns match
+    \\                                (repeatable; also kebab-case; one list or the other).
+    \\                                Requests from workers are not covered yet
     \\  --headless                    accepted (Crane is headless); other Chrome switches are
     \\                                accepted and ignored with remote debugging
     \\
@@ -2048,6 +2052,12 @@ pub fn main(init: std.process.Init) !u8 {
         try err_out.flush();
         return 2;
     };
+    // --blockedUrlPattern / --allowedUrlPattern's own checks (each builds
+    // a URLPattern).
+    if (try browser_cli.writeUrlPatternError(init.arena.allocator(), err_out, "repl", &options)) {
+        try err_out.flush();
+        return 2;
+    }
     if (options.help) {
         try err_out.writeAll(usage);
         try err_out.flush();
