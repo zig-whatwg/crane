@@ -2878,8 +2878,8 @@ pub fn call_matchMedia(instance: *runtime.Instance, query: typedefs.CSSOMString)
 /// that settles when the scroll completes.
 ///
 /// Stated: layout is the host's, so no scrolling area bounds the position
-/// here beyond its origin, and every scroll is instant - the promise is
-/// already resolved.
+/// here beyond its origin, and every scroll is instant: the promise resolves
+/// with a non-interrupted ScrollResult (dom.scroll_promises).
 pub fn call_scroll(instance: *runtime.Instance, options: webidl.Opt(dictionaries.ScrollToOptions)) anyerror!runtime.JSValue {
     const opts: dictionaries.ScrollToOptions = if (options.wasPassed()) options.getValue() else .{ .base = .{} };
     return scrollViewportTo(instance, opts.left, opts.top);
@@ -2928,8 +2928,11 @@ fn scrollViewportTo(instance: *runtime.Instance, left: ?f64, top: ?f64) !runtime
             if (internal.document) |doc| @import("dom").scroll_events.queueViewportScroll(doc);
         }
     }
-    const realm = engine.currentRealm() orelse instance.ctx;
-    return (try engine.createResolvedPromise(realm, runtime.JSValue.jsUndefined)).take();
+    // CSSOM View 3.1 "perform a scroll" steps 3-7: the promise this call
+    // returns, resolved with a non-interrupted ScrollResult in a DOM
+    // manipulation task - every path, a window with no viewport left too
+    // (dom.scroll_promises, [ruling codegen1-5]).
+    return @import("dom").scroll_promises.settled(instance);
 }
 
 /// dom.window_globals.perform_scroll: CSSOM View "perform a scroll" of this

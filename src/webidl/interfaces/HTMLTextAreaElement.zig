@@ -41,8 +41,8 @@ const FocusOptions = @import("dictionaries").FocusOptions;
 const TogglePopoverOptionsOrBoolean = @import("typedefs").TogglePopoverOptionsOrBoolean;
 const TrustedTypeOrDOMString = @import("typedefs").TrustedTypeOrDOMString;
 const ValidityState = @import("interfaces").ValidityState;
-const DOMString = @import("typedefs").DOMString;
 const DOMRectList = @import("interfaces").DOMRectList;
+const DOMString = @import("typedefs").DOMString;
 const Document = @import("interfaces").Document;
 const ObservableEventListenerOptions = @import("dictionaries").ObservableEventListenerOptions;
 const GetHTMLOptions = @import("dictionaries").GetHTMLOptions;
@@ -56,6 +56,7 @@ const SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions = @import("typedefs").SetHT
 const StylePropertyMapReadOnly = @import("interfaces").StylePropertyMapReadOnly;
 const DOMTokenList = @import("interfaces").DOMTokenList;
 const EditContext = @import("interfaces").EditContext;
+const ScrollResult = @import("dictionaries").ScrollResult;
 const DOMRect = @import("interfaces").DOMRect;
 const ElementInternals = @import("interfaces").ElementInternals;
 const ViewTransition = @import("interfaces").ViewTransition;
@@ -214,13 +215,13 @@ pub const HTMLTextAreaElement = struct {
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "setHTMLUnsafe",
             "appendHTMLUnsafe",
             "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "setHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",

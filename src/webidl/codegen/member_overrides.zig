@@ -40,6 +40,12 @@ const html_parser_options = "HTML 8.5.2 (https://html.spec.whatwg.org/#html-pars
     "specs/supplementary/html-insertion-streaming.idl restates them - delete these entries with that file " ++
     "at the next webref snapshot update";
 
+const cssom_view_scroll_result = "CSSOM View's scroll methods return Promise<ScrollResult> (w3c/csswg-drafts PR #12355, " ++
+    "2025-10-10, and PR #14556, 2026-10-07: resolved with a ScrollResult dictionary); the pinned webref snapshot " ++
+    "keeps Promise<undefined> (@webref/idl@3.86.0, curated bb927df3d6cc, 2026-10-22, has the new declarations), so " ++
+    "specs/supplementary/cssom-view-scroll-result.idl restates them, every overload - delete these entries with " ++
+    "that file at the next snapshot update (lane codegen1, ruling codegen1-4)";
+
 pub const table = [_]Override{
     .{ .interface = "HTMLScriptElement", .member = "src", .file = "trusted-types-script.idl", .reason = trusted_types_script },
     .{ .interface = "HTMLScriptElement", .member = "text", .file = "trusted-types-script.idl", .reason = trusted_types_script },
@@ -47,6 +53,13 @@ pub const table = [_]Override{
     .{ .interface = "Element", .member = "setHTMLUnsafe", .file = "html-insertion-streaming.idl", .reason = html_parser_options },
     .{ .interface = "ShadowRoot", .member = "setHTMLUnsafe", .file = "html-insertion-streaming.idl", .reason = html_parser_options },
     .{ .interface = "Document", .member = "parseHTMLUnsafe", .file = "html-insertion-streaming.idl", .reason = html_parser_options },
+    .{ .interface = "Window", .member = "scroll", .file = "cssom-view-scroll-result.idl", .reason = cssom_view_scroll_result },
+    .{ .interface = "Window", .member = "scrollTo", .file = "cssom-view-scroll-result.idl", .reason = cssom_view_scroll_result },
+    .{ .interface = "Window", .member = "scrollBy", .file = "cssom-view-scroll-result.idl", .reason = cssom_view_scroll_result },
+    .{ .interface = "Element", .member = "scrollIntoView", .file = "cssom-view-scroll-result.idl", .reason = cssom_view_scroll_result },
+    .{ .interface = "Element", .member = "scroll", .file = "cssom-view-scroll-result.idl", .reason = cssom_view_scroll_result },
+    .{ .interface = "Element", .member = "scrollTo", .file = "cssom-view-scroll-result.idl", .reason = cssom_view_scroll_result },
+    .{ .interface = "Element", .member = "scrollBy", .file = "cssom-view-scroll-result.idl", .reason = cssom_view_scroll_result },
 };
 
 /// The override for `interface`'s `member`, in `entries`.

@@ -41,22 +41,23 @@ const FocusOptions = @import("dictionaries").FocusOptions;
 const SVGBoundingBoxOptions = @import("dictionaries").SVGBoundingBoxOptions;
 const TrustedTypeOrDOMString = @import("typedefs").TrustedTypeOrDOMString;
 const SVGAnimatedTransformList = @import("interfaces").SVGAnimatedTransformList;
-const DOMString = @import("typedefs").DOMString;
 const DOMRectList = @import("interfaces").DOMRectList;
+const DOMString = @import("typedefs").DOMString;
 const Document = @import("interfaces").Document;
 const ObservableEventListenerOptions = @import("dictionaries").ObservableEventListenerOptions;
 const SVGAnimatedNumber = @import("interfaces").SVGAnimatedNumber;
 const GetHTMLOptions = @import("dictionaries").GetHTMLOptions;
 const SVGPoint = @import("typedefs").SVGPoint;
-const OnErrorEventHandler = @import("typedefs").OnErrorEventHandler;
 const ScrollToOptions = @import("dictionaries").ScrollToOptions;
 const DOMRectReadOnly = @import("interfaces").DOMRectReadOnly;
 const DOMQuad = @import("interfaces").DOMQuad;
 const HTMLSlotElement = @import("interfaces").HTMLSlotElement;
 const SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions = @import("typedefs").SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions;
-const SVGMatrix = @import("typedefs").SVGMatrix;
+const OnErrorEventHandler = @import("typedefs").OnErrorEventHandler;
 const StylePropertyMapReadOnly = @import("interfaces").StylePropertyMapReadOnly;
 const DOMTokenList = @import("interfaces").DOMTokenList;
+const SVGMatrix = @import("typedefs").SVGMatrix;
+const ScrollResult = @import("dictionaries").ScrollResult;
 const DOMRect = @import("interfaces").DOMRect;
 const ViewTransition = @import("interfaces").ViewTransition;
 const SpatialNavigationSearchOptions = @import("dictionaries").SpatialNavigationSearchOptions;
@@ -195,13 +196,13 @@ pub const SVGGeometryElement = struct {
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "setHTMLUnsafe",
             "appendHTMLUnsafe",
             "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "setHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",

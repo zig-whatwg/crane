@@ -1,0 +1,42 @@
+// CSSOM View (https://drafts.csswg.org/cssom-view/), the scroll methods'
+// Promise<ScrollResult> (3.1 "perform a scroll"; 4 and 6, the Window and
+// Element extensions): w3c/csswg-drafts PR #12355 (the scroll methods return
+// promises, merged 2025-10-10) and PR #14556 (resolved with a ScrollResult
+// dictionary, merged 2026-10-07).
+//
+// Crane's own copy of definitions the pinned webref snapshot (specs/idl,
+// curated bfbec43f445, 2026-09-17) predates: it has Promise<undefined> and no
+// ScrollResult. webref's curated branch has every one of them -
+// @webref/idl@3.86.0 (curated bb927df3d6cc, 2026-10-22), ed/idl/cssom-view.idl
+// - and the text below is theirs. DELETE THIS FILE at the next webref
+// snapshot update, and its entries in src/webidl/codegen/member_overrides.zig
+// with it (specs/idl/WEBREF.md, "Updating"; lane codegen1, ruling
+// codegen1-4).
+//
+// What it changes against the pinned snapshot: ScrollResult; Window's
+// scroll, scrollTo and scrollBy and Element's scrollIntoView, scroll,
+// scrollTo and scrollBy return Promise<ScrollResult> - each REPLACES
+// cssom-view.idl's declaration, every overload (member_overrides.zig).
+
+dictionary ScrollResult {
+    required boolean interrupted;
+};
+
+partial interface Window {
+    Promise<ScrollResult> scroll(optional ScrollToOptions options = {});
+    Promise<ScrollResult> scroll(unrestricted double x, unrestricted double y);
+    Promise<ScrollResult> scrollTo(optional ScrollToOptions options = {});
+    Promise<ScrollResult> scrollTo(unrestricted double x, unrestricted double y);
+    Promise<ScrollResult> scrollBy(optional ScrollToOptions options = {});
+    Promise<ScrollResult> scrollBy(unrestricted double x, unrestricted double y);
+};
+
+partial interface Element {
+  Promise<ScrollResult> scrollIntoView(optional (boolean or ScrollIntoViewOptions) arg = {});
+  Promise<ScrollResult> scroll(optional ScrollToOptions options = {});
+  Promise<ScrollResult> scroll(unrestricted double x, unrestricted double y);
+  Promise<ScrollResult> scrollTo(optional ScrollToOptions options = {});
+  Promise<ScrollResult> scrollTo(unrestricted double x, unrestricted double y);
+  Promise<ScrollResult> scrollBy(optional ScrollToOptions options = {});
+  Promise<ScrollResult> scrollBy(unrestricted double x, unrestricted double y);
+};
