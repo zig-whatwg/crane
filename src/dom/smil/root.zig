@@ -10,6 +10,7 @@
 pub const time = @import("time.zig");
 pub const parse = @import("parse.zig");
 pub const animation_function = @import("animation_function.zig");
+pub const attribute_types = @import("attribute_types.zig");
 pub const timed_element = @import("timed_element.zig");
 pub const time_container = @import("time_container.zig");
 pub const document_animations = @import("document_animations.zig");
