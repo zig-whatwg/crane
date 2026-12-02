@@ -10,3 +10,18 @@
 **Fix**: Measure what the test owns - a count kept per agent or per realm - or declare the test a process measurement, so a variant holds or skips the second instance for it (V8 does: `'d8/d8-os': [SKIP]` in mjsunit.status's isolates section). Findings: docs/testing/test-variant-findings-2026-11-02.tsv (M2).
 
 **Takeaway**: **A count the whole process shares is not a test's to compare. Count per agent, or declare the test needs the process to itself.**
+
+## 2026-12-02, again: the other owner can be the test's own earlier window
+
+**Lesson**: A test alone in its process still shares its counters with its OWN earlier steps. A cost read as the change in process-wide counters between two readings counts anything an earlier step made that dies inside the window. Keep what earlier windows made alive until the test ends.
+
+**What Happened**: tests/v8/wrap1_platform_anchor_test.zig "a kept non-node wrapper of every shape costs one handle ..." measured 9 shapes in turn, in a process of its own, and set `o.keep = null` between them. Once, in a full macOS `zig build test`, the URLSearchParams row read -16.1 B of V8 handles, 0.0 B of CppHeap and -0.00 entries (GitHub #85). That is exactly +2000 URLSearchParams (16 / 24 / 1 each) minus the previous Event row's whole array of 2008 Events (32 / 24 / 1 each): -16.13 B, 0 B, -0.004. The array was still reachable after two forced full collections, whose queued finalizers had run, and was let go inside the URLSearchParams loop. Lane flakes6 then:
+- replayed the seed: clean;
+- ran the test 2500 more times at 20 and 56 processes at once on 14 cores, with a probe that failed a run whenever a dropped shape outlived two forced collections: it never fired;
+- forced a concurrent OSR compile job to stay in flight: no failure;
+- ruled out Crane's holds by reading. The cache's strong holds are wrapper_cache.zig `shouldBeStrong`. A requested collection is precise for the C++ heap and runs the queued finalizers before it returns.
+The decomposition of the numbers was the one solid fact, and it said "an earlier window's objects died here". V8 does not promise that what is unreachable at one full collection is gone by the next reading.
+
+**Fix**: Every shape's array, and each iteration's documents and observer, stay on `o.kept` until the test ends (ruling flakes6-3, d9f4e1550). The per-shape rows read the same before and after (x3 each). If a row moves again, the next step is a debug V8's heap snapshot at the reading.
+
+**Takeaway**: **Decompose a bad reading into known per-object costs first: a sum that names another window's objects means the test let them die inside the window. Keep what earlier windows made alive, so a window counts only what it makes.**
