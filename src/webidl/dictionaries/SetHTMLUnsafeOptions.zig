@@ -8,8 +8,8 @@ const typedefs = @import("typedefs");
 pub const SetHTMLUnsafeOptions = struct {
     /// A WebIDL dictionary (the binding's dictionary rules read this marker).
     pub const webidl_dictionary = true;
-    runScripts: ?bool = null,
     sanitizer: ?typedefs.SanitizerOrSanitizerConfigOrSanitizerPresets = null,
+    runScripts: ?bool = null,
 
     /// Optional members' IDL default values: a member the value leaves
     /// unset is written with its default when converted to script.

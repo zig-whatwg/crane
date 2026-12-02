@@ -265,3 +265,17 @@ pub fn get_crossOrigin(instance: *runtime.Instance) anyerror!?runtime.DOMString 
 pub fn set_crossOrigin(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
     if (value) |text| try dom.element_attributes.set(instance, "crossorigin", text.asSlice(), .{}) else dom.element_attributes.remove(instance, null, "crossorigin");
 }
+
+/// Getter for referrerPolicy (new in @webref/idl@3.86.0). TODO: the
+/// reflection limited to known values (SVG 2 12.5.1), next commit.
+pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+    _ = instance;
+    return error.NotImplemented;
+}
+
+/// Setter for referrerPolicy. TODO: see get_referrerPolicy.
+pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+    _ = instance;
+    _ = value;
+    return error.NotImplemented;
+}

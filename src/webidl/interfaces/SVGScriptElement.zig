@@ -100,6 +100,7 @@ pub const SVGScriptElement = struct {
         pub const properties = .{
             .{ "type", "get_type", "set_type" },
             .{ "crossOrigin", "get_crossOrigin", "set_crossOrigin" },
+            .{ "referrerPolicy", "get_referrerPolicy", "set_referrerPolicy" },
             .{ "href", "get_href", null },
         };
 
@@ -178,18 +179,18 @@ pub const SVGScriptElement = struct {
             "scrollBy",
             "scrollBy",
             "requestFullscreen",
-            "appendHTML",
-            "prependHTML",
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "appendHTMLUnsafe",
-            "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "appendHTML",
+            "prependHTML",
             "setHTMLUnsafe",
+            "appendHTMLUnsafe",
+            "prependHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",
@@ -207,18 +208,18 @@ pub const SVGScriptElement = struct {
             "moveBefore",
             "querySelector",
             "querySelectorAll",
-            "beforeHTML",
-            "afterHTML",
-            "replaceWithHTML",
             "streamBeforeHTML",
             "streamAfterHTML",
             "streamReplaceWithHTML",
-            "beforeHTMLUnsafe",
-            "afterHTMLUnsafe",
-            "replaceWithHTMLUnsafe",
             "streamBeforeHTMLUnsafe",
             "streamAfterHTMLUnsafe",
             "streamReplaceWithHTMLUnsafe",
+            "beforeHTML",
+            "afterHTML",
+            "replaceWithHTML",
+            "beforeHTMLUnsafe",
+            "afterHTMLUnsafe",
+            "replaceWithHTMLUnsafe",
             "before",
             "after",
             "replaceWith",
@@ -234,6 +235,7 @@ pub const SVGScriptElement = struct {
         pub const eager_properties = .{
             .{ "type", "get_type", "set_type" },
             .{ "crossOrigin", "get_crossOrigin", "set_crossOrigin" },
+            .{ "referrerPolicy", "get_referrerPolicy", "set_referrerPolicy" },
             .{ "href", "get_href", null },
         };
 
@@ -255,9 +257,11 @@ pub const SVGScriptElement = struct {
     const delegates = .{
         .get_crossOrigin = &get_crossOrigin,
         .get_href = &get_href,
+        .get_referrerPolicy = &get_referrerPolicy,
         .get_type = &get_type,
 
         .set_crossOrigin = &set_crossOrigin,
+        .set_referrerPolicy = &set_referrerPolicy,
         .set_type = &set_type,
 
         .deinit = &deinit,
@@ -371,6 +375,14 @@ pub const SVGScriptElement = struct {
 
     pub fn set_crossOrigin(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
         try SVGScriptElementImpl.set_crossOrigin(instance, value);
+    }
+
+    pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        return try SVGScriptElementImpl.get_referrerPolicy(instance);
+    }
+
+    pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        try SVGScriptElementImpl.set_referrerPolicy(instance, value);
     }
 
     /// Extended attributes: [SameObject]

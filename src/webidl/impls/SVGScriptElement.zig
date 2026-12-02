@@ -143,6 +143,20 @@ pub fn set_crossOrigin(instance: *runtime.Instance, value: ?runtime.DOMString) a
     return error.NotImplemented;
 }
 
+/// Getter for referrerPolicy (new in @webref/idl@3.86.0). TODO: the
+/// reflection limited to known values (SVG 2 15.10.1), next commit.
+pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+    _ = instance;
+    return error.NotImplemented;
+}
+
+/// Setter for referrerPolicy. TODO: see get_referrerPolicy.
+pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+    _ = instance;
+    _ = value;
+    return error.NotImplemented;
+}
+
 // =============================================================================
 // Insertion and children-changed steps
 // =============================================================================
