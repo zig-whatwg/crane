@@ -154,6 +154,32 @@ test "values, discrete: one equal period per value; calcMode is ignored for a ty
     try expectSample(&g, 0.6, 0, 0, 0);
 }
 
+test "keyTimes and keySplines are checked against the calcMode written, even for a type animated discretely" {
+    // SMIL 3.2.3 has a string ignore calcMode, but Chrome, Firefox and Safari
+    // all check keyTimes/keySplines against the calcMode attribute (Blink
+    // SVGAnimationElement::CheckAnimationParameters, Gecko
+    // SMILAnimationFunction::CheckKeyTimes/GetCalcMode, WebKit
+    // SVGAnimationElement::startedActiveInterval): golden rule 2, the three
+    // browsers agree. calcMode linear (the default) with keyTimes not ending
+    // at 1: no effect.
+    try testing.expect((try make(.{ .values = "p;q;r", .key_times = "0;0.1;0.2" }, discrete_type)) == null);
+    // calcMode spline with no keySplines: no effect.
+    try testing.expect((try make(.{ .values = "p;q", .calc_mode = "spline" }, discrete_type)) == null);
+    // Written discrete: valid, and sampled at its key times.
+    var f = (try make(.{ .values = "p;q;r", .key_times = "0;0.1;0.2", .calc_mode = "discrete" }, discrete_type)).?;
+    defer f.deinit();
+    try expectSample(&f, 0.15, 1, 1, 0);
+    try expectSample(&f, 0.5, 2, 2, 0);
+    // Written paced: keyTimes ignored; equal periods.
+    var g = (try make(.{ .values = "p;q", .key_times = "bad", .calc_mode = "paced" }, discrete_type)).?;
+    defer g.deinit();
+    try expectSample(&g, 0.6, 1, 1, 0);
+    // Written linear with a valid list: used, discretely.
+    var h = (try make(.{ .values = "p;q;r", .key_times = "0;0.1;1" }, discrete_type)).?;
+    defer h.deinit();
+    try expectSample(&h, 0.15, 1, 1, 0);
+}
+
 test "values, discrete with keyTimes: each value from its key time" {
     var f = (try make(.{ .values = "0;5;9", .calc_mode = "discrete", .key_times = "0; 0.5; 0.6" }, additive_type)).?;
     defer f.deinit();
