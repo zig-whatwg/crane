@@ -107,3 +107,74 @@ pub fn zigArgs(allocator: std.mem.Allocator, t: Target, engine_dir: []const u8, 
     }
     return args.toOwnedSlice(allocator);
 }
+
+/// Where a release is built from when CRANE_RELEASE_ROOT does not say:
+/// a directory the release host's user owns (made once, by root:
+/// `sudo install -d -o <user> /opt/crane`), named for nothing on the
+/// machine.
+pub const default_root = "/opt/crane";
+
+/// The neutral root a release is built under (the user, 2026-12-02, of the
+/// builder paths in the shipped binaries: "strip them"). A compiler records
+/// the directories it compiles in, and Zig 0.17 has no prefix map: its
+/// LLVM backend writes every source directory as an absolute path - the
+/// compile unit's directory is the working directory as getcwd() gives it
+/// (src/codegen/llvm.zig, `getDebugFile` and `toAbsolute`; its own comment
+/// calls that "totally wrong"), and the zig lib directory and the caches as
+/// they were given, resolved lexically (lib/std/zig.zig, `resolvePath`:
+/// links are not followed). Chromium makes its C++ debug information
+/// independent of the checkout with `-fdebug-compilation-dir=.` and
+/// relative paths (build/config/compiler/BUILD.gn,
+/// `strip_absolute_paths_from_debug_symbols`); Zig code has no such flag,
+/// so the release is built from a root that names no machine instead:
+///   - `src`: the release checkout, a real directory - the working
+///     directory of every compile;
+///   - `zig-lib`: a link to the pinned toolchain's lib directory, handed to
+///     zig as ZIG_LIB_DIR (`zig build` takes no --zig-lib-dir; it passes
+///     the path on to every compile as given);
+///   - `v8`: a link to the V8 archives (-Dv8-dir), whose headers clang
+///     records by the path it was given;
+///   - `cache` and `zig-global-cache`: Zig caches of the release's own. A
+///     cache key does not hold the working directory, so a cache another
+///     checkout filled hands back objects that name it: the 2026-12-01
+///     nightly's libunwind and glibc start files named two pool mirrors.
+pub const Root = struct {
+    src: []const u8,
+    zig_lib: []const u8,
+    engine_link: []const u8,
+    engine_root: []const u8,
+    caches: []const u8,
+    global_cache: []const u8,
+
+    pub fn init(allocator: std.mem.Allocator, root: []const u8, engine_version: []const u8) std.mem.Allocator.Error!Root {
+        const base = std.mem.trimEnd(u8, root, "/");
+        const engine_link = try std.fmt.allocPrint(allocator, "{s}/v8", .{base});
+        return .{
+            .src = try std.fmt.allocPrint(allocator, "{s}/src", .{base}),
+            .zig_lib = try std.fmt.allocPrint(allocator, "{s}/zig-lib", .{base}),
+            .engine_link = engine_link,
+            .engine_root = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ engine_link, engine_version }),
+            .caches = try std.fmt.allocPrint(allocator, "{s}/cache", .{base}),
+            .global_cache = try std.fmt.allocPrint(allocator, "{s}/zig-global-cache", .{base}),
+        };
+    }
+
+    /// The `env ...` prefix of every zig command a release runs: the root's
+    /// lib directory and global cache. The pool's zig shim keeps both.
+    pub fn zigEnv(r: Root, allocator: std.mem.Allocator) std.mem.Allocator.Error![]const []const u8 {
+        const env = try allocator.alloc([]const u8, 3);
+        env[0] = "env";
+        env[1] = try std.fmt.allocPrint(allocator, "ZIG_LIB_DIR={s}", .{r.zig_lib});
+        env[2] = try std.fmt.allocPrint(allocator, "ZIG_GLOBAL_CACHE_DIR={s}", .{r.global_cache});
+        return env;
+    }
+};
+
+/// The toolchain's lib directory in `zig env`'s output (a ZON struct whose
+/// `.lib_dir` is a string), or null.
+pub fn libDirFromZigEnv(text: []const u8) ?[]const u8 {
+    const key = ".lib_dir = \"";
+    const start = (std.mem.find(u8, text, key) orelse return null) + key.len;
+    const end = std.mem.findScalarPos(u8, text, start, '"') orelse return null;
+    return text[start..end];
+}
