@@ -1,7 +1,7 @@
-//! The 27 SVGAnimatedEnumeration attributes (SVG 2 4.6.2; lane svgenum1,
+//! The 26 SVGAnimatedEnumeration attributes (SVG 2 4.6.2; lane svgenum1,
 //! #88): each element keeps ONE reflecting object per attribute, as Chrome,
 //! Firefox and Safari do - the 10 SVG.idl members by their IDL's
-//! [SameObject], the 17 of Filter Effects 1 and CSS Masking 1 through
+//! [SameObject], the 16 of Filter Effects 1 and CSS Masking 1 through
 //! specs/supplementary/svg-animated-enumeration-same-object.idl (rulings
 //! svgenum1-1, -2) - and a child whose first read's wrap fails is freed
 //! whole: each getter makes its child per miss and keeps no copy, declared
