@@ -103,8 +103,8 @@ pub const DocumentOrShadowRoot = struct {
             return cached;
         }
         const value = try DocumentOrShadowRootImpl.get_styleSheets(instance);
+        try @import("dom").same_object_cache.made(instance, value, "styleSheets", .impl_keeps);
         state.own.cached_styleSheets = value;
-        @import("dom").same_object_cache.made(instance, value, "styleSheets");
         return value;
     }
 

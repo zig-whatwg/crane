@@ -241,8 +241,8 @@ pub const IDBTransaction = struct {
             return cached;
         }
         const value = try IDBTransactionImpl.get_db(instance);
+        try @import("dom").same_object_cache.made(instance, value, "db", .impl_keeps);
         state.own.cached_db = value;
-        @import("dom").same_object_cache.made(instance, value, "db");
         return value;
     }
 

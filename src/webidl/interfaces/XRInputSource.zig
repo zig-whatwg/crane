@@ -215,8 +215,8 @@ pub const XRInputSource = struct {
             return cached;
         }
         const value = try XRInputSourceImpl.get_targetRaySpace(instance);
+        try @import("dom").same_object_cache.made(instance, value, "targetRaySpace", .impl_keeps);
         state.own.cached_targetRaySpace = value;
-        @import("dom").same_object_cache.made(instance, value, "targetRaySpace");
         return value;
     }
 
@@ -228,8 +228,8 @@ pub const XRInputSource = struct {
             return cached;
         }
         const value = try XRInputSourceImpl.get_gripSpace(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "gripSpace", .impl_keeps);
         state.own.cached_gripSpace = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "gripSpace");
         return value;
     }
 
@@ -250,8 +250,8 @@ pub const XRInputSource = struct {
             return cached;
         }
         const value = try XRInputSourceImpl.get_gamepad(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "gamepad", .impl_keeps);
         state.own.cached_gamepad = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "gamepad");
         return value;
     }
 
@@ -263,8 +263,8 @@ pub const XRInputSource = struct {
             return cached;
         }
         const value = try XRInputSourceImpl.get_hand(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "hand", .impl_keeps);
         state.own.cached_hand = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "hand");
         return value;
     }
 };

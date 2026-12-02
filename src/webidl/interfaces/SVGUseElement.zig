@@ -380,8 +380,8 @@ pub const SVGUseElement = struct {
             return cached;
         }
         const value = try SVGUseElementImpl.get_x(instance);
+        try @import("dom").same_object_cache.made(instance, value, "x", .impl_keeps);
         state.own.cached_x = value;
-        @import("dom").same_object_cache.made(instance, value, "x");
         return value;
     }
 
@@ -393,8 +393,8 @@ pub const SVGUseElement = struct {
             return cached;
         }
         const value = try SVGUseElementImpl.get_y(instance);
+        try @import("dom").same_object_cache.made(instance, value, "y", .impl_keeps);
         state.own.cached_y = value;
-        @import("dom").same_object_cache.made(instance, value, "y");
         return value;
     }
 
@@ -406,8 +406,8 @@ pub const SVGUseElement = struct {
             return cached;
         }
         const value = try SVGUseElementImpl.get_width(instance);
+        try @import("dom").same_object_cache.made(instance, value, "width", .impl_keeps);
         state.own.cached_width = value;
-        @import("dom").same_object_cache.made(instance, value, "width");
         return value;
     }
 
@@ -419,8 +419,8 @@ pub const SVGUseElement = struct {
             return cached;
         }
         const value = try SVGUseElementImpl.get_height(instance);
+        try @import("dom").same_object_cache.made(instance, value, "height", .impl_keeps);
         state.own.cached_height = value;
-        @import("dom").same_object_cache.made(instance, value, "height");
         return value;
     }
 
@@ -432,8 +432,8 @@ pub const SVGUseElement = struct {
             return cached;
         }
         const value = try mixins.SVGURIReference.get_href(instance);
+        try @import("dom").same_object_cache.made(instance, value, "href", .per_miss);
         state.own.cached_href = value;
-        @import("dom").same_object_cache.made(instance, value, "href");
         return value;
     }
 };

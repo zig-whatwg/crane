@@ -80,8 +80,8 @@ pub const NavigatorML = struct {
             return cached;
         }
         const value = try NavigatorMLImpl.get_ml(instance);
+        try @import("dom").same_object_cache.made(instance, value, "ml", .impl_keeps);
         state.own.cached_ml = value;
-        @import("dom").same_object_cache.made(instance, value, "ml");
         return value;
     }
 };

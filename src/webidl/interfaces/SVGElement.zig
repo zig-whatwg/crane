@@ -835,7 +835,7 @@ pub const SVGElement = struct {
         }
         try @import("dom").same_object_cache.elementReserve(instance, .svg_class_name);
         const value = try SVGElementImpl.get_className(instance);
-        @import("dom").same_object_cache.elementMade(instance, .svg_class_name, value, "className");
+        try @import("dom").same_object_cache.elementMade(instance, .svg_class_name, value, "className", .per_miss);
         return value;
     }
 
@@ -1176,7 +1176,7 @@ pub const SVGElement = struct {
         }
         try @import("dom").same_object_cache.elementReserve(instance, .dataset);
         const value = try mixins.HTMLOrSVGOrMathMLElement.get_dataset(instance);
-        @import("dom").same_object_cache.elementMade(instance, .dataset, value, "dataset");
+        try @import("dom").same_object_cache.elementMade(instance, .dataset, value, "dataset", .per_miss);
         return value;
     }
 
@@ -1199,7 +1199,7 @@ pub const SVGElement = struct {
         }
         try @import("dom").same_object_cache.elementReserve(instance, .inline_style);
         const value = try mixins.ElementCSSInlineStyle.get_style(instance);
-        @import("dom").same_object_cache.elementMade(instance, .inline_style, value, "style");
+        try @import("dom").same_object_cache.elementMade(instance, .inline_style, value, "style", .per_miss);
         return value;
     }
 
@@ -1222,7 +1222,7 @@ pub const SVGElement = struct {
         }
         try @import("dom").same_object_cache.elementReserve(instance, .attribute_style_map);
         const value = try mixins.ElementCSSInlineStyle.get_attributeStyleMap(instance);
-        @import("dom").same_object_cache.elementMade(instance, .attribute_style_map, value, "attributeStyleMap");
+        try @import("dom").same_object_cache.elementMade(instance, .attribute_style_map, value, "attributeStyleMap", .per_miss);
         return value;
     }
 

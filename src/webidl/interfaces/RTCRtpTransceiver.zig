@@ -200,8 +200,8 @@ pub const RTCRtpTransceiver = struct {
             return cached;
         }
         const value = try RTCRtpTransceiverImpl.get_sender(instance);
+        try @import("dom").same_object_cache.made(instance, value, "sender", .impl_keeps);
         state.own.cached_sender = value;
-        @import("dom").same_object_cache.made(instance, value, "sender");
         return value;
     }
 
@@ -213,8 +213,8 @@ pub const RTCRtpTransceiver = struct {
             return cached;
         }
         const value = try RTCRtpTransceiverImpl.get_receiver(instance);
+        try @import("dom").same_object_cache.made(instance, value, "receiver", .impl_keeps);
         state.own.cached_receiver = value;
-        @import("dom").same_object_cache.made(instance, value, "receiver");
         return value;
     }
 

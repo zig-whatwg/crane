@@ -224,8 +224,8 @@ pub const XRView = struct {
             return cached;
         }
         const value = try XRViewImpl.get_camera(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "camera", .impl_keeps);
         state.own.cached_camera = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "camera");
         return value;
     }
 
@@ -244,8 +244,8 @@ pub const XRView = struct {
             return cached;
         }
         const value = try mixins.XRViewGeometry.get_transform(instance);
+        try @import("dom").same_object_cache.made(instance, value, "transform", .impl_keeps);
         state.own.cached_transform = value;
-        @import("dom").same_object_cache.made(instance, value, "transform");
         return value;
     }
 

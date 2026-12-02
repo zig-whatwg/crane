@@ -16,14 +16,19 @@ pub const Collection = struct {
     traced: bool = false,
 
     pub fn get(self: *Collection, owner: *runtime.Instance, filter: Filter, comptime slot: []const u8) !*runtime.Instance {
-        if (@import("forms/root.zig").liveChild(self.child, self.generation)) |child| return child;
+        // Kept as WebKit keeps a collection (dom.same_object_cache.keepCollection;
+        // lane keptchild1, GitHub #83): an edge once script has the owner, its
+        // own weak wrapper before - an edge from an owner no script wrapped
+        // held the collection strongly, and the collection's hold on its owner
+        // kept the owner's teardown, which ends that hold, from ever coming.
+        if (@import("forms/root.zig").liveChild(self.child, self.generation)) |child| {
+            if (!self.traced) self.traced = try dom.same_object_cache.keepCollection(owner, child, .{ .name = slot });
+            return child;
+        }
         const child = try interfaces.HTMLCollection.init(owner.ctx.allocator, owner.ctx);
         errdefer runtime.Instance.deinit(child);
         try dom.live_collections.table(child, owner, filter);
-        if (owner.ctx.hasEngine()) {
-            try engine.traceChildChecked(owner, child, .{ .name = slot });
-            self.traced = true;
-        }
+        self.traced = try dom.same_object_cache.keepCollection(owner, child, .{ .name = slot });
         self.child = child;
         self.generation = runtime.SlabAllocator.generationOf(child);
         return child;
@@ -33,7 +38,9 @@ pub const Collection = struct {
         if (self.traced) {
             engine.forgetTracedChild(owner, .{ .name = slot });
         } else if (@import("forms/root.zig").liveChild(self.child, self.generation)) |child| {
-            runtime.Instance.deinit(child);
+            // Its destructor now; its storage now when no wrapper reaches it,
+            // else at its wrapper's end - a native read's has a weak one.
+            runtime.gc.releaseOwned(child);
         }
         self.* = .{};
     }

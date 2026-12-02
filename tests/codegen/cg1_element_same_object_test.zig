@@ -94,11 +94,16 @@ fn expectRareGetter(file: []const u8, comptime getter: []const u8, comptime fiel
         std.debug.print("{s}:\n{s}\n", .{ getter, body });
         return error.NoRareRead;
     };
-    // The miss: the field's bit first (keeping the child cannot fail after it
-    // is made), then the impl's object, kept and traced from its owner.
+    // The miss: the field's bit first (naming the child cannot fail once it
+    // is kept), then the impl's object, kept - the edge first - and only then
+    // named; each of these is made per miss (codegen same_object_children.zig),
+    // so a failed keep frees it (lane keptchild1, queue 116).
     const reserve = std.mem.indexOf(u8, body, "try @import(\"dom\").same_object_cache.elementReserve(instance, ." ++ field ++ ");") orelse return error.NoReserve;
     const make = std.mem.indexOf(u8, body, impl_call) orelse return error.NoImplCall;
-    const keep = std.mem.indexOf(u8, body, "@import(\"dom\").same_object_cache.elementMade(instance, ." ++ field ++ ", value, \"" ++ attribute ++ "\");") orelse return error.NoKeep;
+    const keep = std.mem.indexOf(u8, body, "try @import(\"dom\").same_object_cache.elementMade(instance, ." ++ field ++ ", value, \"" ++ attribute ++ "\", .per_miss);") orelse {
+        std.debug.print("{s}:\n{s}\n", .{ getter, body });
+        return error.NoKeep;
+    };
     try testing.expect(hit < reserve and reserve < make and make < keep);
     // Nothing in the State.
     try testing.expect(!contains(body, "state.own"));
@@ -215,7 +220,7 @@ test "Node's childNodes is cached in the node's rare data, through the node acce
     };
     const reserve = std.mem.indexOf(u8, body, "try @import(\"dom\").same_object_cache.nodeReserve(instance, .child_nodes);") orelse return error.NoReserve;
     const make = std.mem.indexOf(u8, body, "try NodeImpl.get_childNodes(instance)") orelse return error.NoImplCall;
-    const keep = std.mem.indexOf(u8, body, "@import(\"dom\").same_object_cache.nodeMade(instance, .child_nodes, value, \"childNodes\");") orelse return error.NoKeep;
+    const keep = std.mem.indexOf(u8, body, "try @import(\"dom\").same_object_cache.nodeMade(instance, .child_nodes, value, \"childNodes\", .per_miss);") orelse return error.NoKeep;
     try testing.expect(hit < reserve and reserve < make and make < keep);
     try testing.expect(!contains(body, "state.own"));
     try testing.expect(!contains(body, "element"));

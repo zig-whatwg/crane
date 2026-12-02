@@ -438,7 +438,7 @@ pub const Node = struct {
         }
         try @import("dom").same_object_cache.nodeReserve(instance, .child_nodes);
         const value = try NodeImpl.get_childNodes(instance);
-        @import("dom").same_object_cache.nodeMade(instance, .child_nodes, value, "childNodes");
+        try @import("dom").same_object_cache.nodeMade(instance, .child_nodes, value, "childNodes", .per_miss);
         return value;
     }
 

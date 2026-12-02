@@ -308,8 +308,8 @@ pub const GPUDevice = struct {
             return cached;
         }
         const value = try GPUDeviceImpl.get_features(instance);
+        try @import("dom").same_object_cache.made(instance, value, "features", .impl_keeps);
         state.own.cached_features = value;
-        @import("dom").same_object_cache.made(instance, value, "features");
         return value;
     }
 
@@ -321,8 +321,8 @@ pub const GPUDevice = struct {
             return cached;
         }
         const value = try GPUDeviceImpl.get_limits(instance);
+        try @import("dom").same_object_cache.made(instance, value, "limits", .impl_keeps);
         state.own.cached_limits = value;
-        @import("dom").same_object_cache.made(instance, value, "limits");
         return value;
     }
 
@@ -334,8 +334,8 @@ pub const GPUDevice = struct {
             return cached;
         }
         const value = try GPUDeviceImpl.get_adapterInfo(instance);
+        try @import("dom").same_object_cache.made(instance, value, "adapterInfo", .impl_keeps);
         state.own.cached_adapterInfo = value;
-        @import("dom").same_object_cache.made(instance, value, "adapterInfo");
         return value;
     }
 
@@ -347,8 +347,8 @@ pub const GPUDevice = struct {
             return cached;
         }
         const value = try GPUDeviceImpl.get_queue(instance);
+        try @import("dom").same_object_cache.made(instance, value, "queue", .impl_keeps);
         state.own.cached_queue = value;
-        @import("dom").same_object_cache.made(instance, value, "queue");
         return value;
     }
 

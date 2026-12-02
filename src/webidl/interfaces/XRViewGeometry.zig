@@ -85,8 +85,8 @@ pub const XRViewGeometry = struct {
             return cached;
         }
         const value = try XRViewGeometryImpl.get_transform(instance);
+        try @import("dom").same_object_cache.made(instance, value, "transform", .impl_keeps);
         state.own.cached_transform = value;
-        @import("dom").same_object_cache.made(instance, value, "transform");
         return value;
     }
 };

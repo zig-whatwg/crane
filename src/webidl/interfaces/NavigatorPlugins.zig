@@ -83,8 +83,8 @@ pub const NavigatorPlugins = struct {
             return cached;
         }
         const value = try NavigatorPluginsImpl.get_plugins(instance);
+        try @import("dom").same_object_cache.made(instance, value, "plugins", .per_miss);
         state.own.cached_plugins = value;
-        @import("dom").same_object_cache.made(instance, value, "plugins");
         return value;
     }
 
@@ -96,8 +96,8 @@ pub const NavigatorPlugins = struct {
             return cached;
         }
         const value = try NavigatorPluginsImpl.get_mimeTypes(instance);
+        try @import("dom").same_object_cache.made(instance, value, "mimeTypes", .per_miss);
         state.own.cached_mimeTypes = value;
-        @import("dom").same_object_cache.made(instance, value, "mimeTypes");
         return value;
     }
 

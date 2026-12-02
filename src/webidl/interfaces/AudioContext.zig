@@ -352,8 +352,8 @@ pub const AudioContext = struct {
             return cached;
         }
         const value = try AudioContextImpl.get_playbackStats(instance);
+        try @import("dom").same_object_cache.made(instance, value, "playbackStats", .impl_keeps);
         state.own.cached_playbackStats = value;
-        @import("dom").same_object_cache.made(instance, value, "playbackStats");
         return value;
     }
 

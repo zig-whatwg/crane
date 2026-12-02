@@ -11,6 +11,7 @@ const ir = @import("ir.zig");
 const argument_unions = @import("argument_unions.zig");
 const special_operations = @import("special_operations.zig");
 const fresh_results = @import("fresh_results.zig");
+const same_object_children = @import("same_object_children.zig");
 
 /// Whether `union_types` is a (TrustedType or DOMString/USVString) pattern -
 /// a Trusted Types sink's type. Its arguments and attribute setters take a
@@ -680,6 +681,9 @@ pub fn writeMetadata(
     // Fresh results: the binding frees what such a getter made when it
     // cannot wrap it.
     if (!is_mixin) try writeFreshResultAttributes(writer, interface_name, own_attributes, type_registry, &fresh_results.entries);
+    // [SameObject] children declared made per miss: each entry this
+    // interface or mixin declares must name one of its own attributes.
+    try checkSameObjectChildren(interface_name, own_attributes, type_registry);
 
     // Generate [PutForwards] metadata for attributes with setter forwarding
     // Per WebIDL spec §4.3.10: [PutForwards=X] means setting the attribute
@@ -1940,10 +1944,25 @@ const element_rare_caches = [_]struct { definer: []const u8, attribute: []const 
 /// data, with their edges: a generated copy would cache the same pointer a
 /// second time. Element's NamedNodeMap (rare data's `named_node_map`, traced
 /// by its getter) and HTMLElement's inline style object (`style`, traced on
-/// hand-out and freed whole with the element).
+/// hand-out and freed whole with the element), and the live collections an
+/// element's impl keeps in its own state.
 const impl_kept_same_object = [_]struct { interface: []const u8, attribute: []const u8 }{
     .{ .interface = "Element", .attribute = "attributes" },
     .{ .interface = "HTMLElement", .attribute = "style" },
+    // Live collections an element's impl keeps itself, weakly - with their
+    // generation, read through forms.liveChild, kept by
+    // dom.same_object_cache.keepCollection (lane keptchild1, GitHub #83;
+    // [ruling keptchild1-5]): a second, raw copy in the generated State
+    // named a collection freed before its owner (one a native read made for
+    // an owner no script wrapped, which its own weak wrapper owned).
+    .{ .interface = "HTMLFormElement", .attribute = "elements" },
+    .{ .interface = "HTMLFieldSetElement", .attribute = "elements" },
+    .{ .interface = "HTMLSelectElement", .attribute = "options" },
+    .{ .interface = "HTMLSelectElement", .attribute = "selectedOptions" },
+    .{ .interface = "HTMLTableElement", .attribute = "rows" },
+    .{ .interface = "HTMLTableElement", .attribute = "tBodies" },
+    .{ .interface = "HTMLTableSectionElement", .attribute = "rows" },
+    .{ .interface = "HTMLTableRowElement", .attribute = "cells" },
 };
 
 /// Where `owner`'s [SameObject] attribute `attr` is cached.
@@ -2223,6 +2242,13 @@ pub fn writeGeneratedState(
             }
 
             try writer.writeAll(" = null,\n");
+            // A live collection's cache is weak (codegen same_object_children.zig,
+            // dom.same_object_cache.liveChild): the child's generation.
+            if (same_object_children.lookup(attr.mixin orelse options.owner.interface_name, attr.name)) |entry| if (entry.collection) {
+                try writer.writeAll("            ");
+                try writeEscapedIdentifier(writer, cached_field_name);
+                try writer.writeAll("_generation: u64 = 0,\n");
+            };
         }
     }
 
@@ -5317,6 +5343,40 @@ pub fn writeFrozenArrayAttributes(writer: anytype, own_attributes: []const types
     try writer.writeAll("        };\n");
 }
 
+/// The entries of codegen's same_object_children.zig that `definer` (an
+/// interface or a mixin) declares, checked against its own attributes: an
+/// entry a spec update leaves naming no [SameObject] platform-object
+/// attribute of it fails the generation (same_object_children.check).
+pub fn checkSameObjectChildren(definer: []const u8, own_attributes: []const types.Attribute, type_registry: ?*const @import("ir.zig").TypeRegistry) !void {
+    const ReturnTypes = struct {
+        registry: ?*const @import("ir.zig").TypeRegistry,
+
+        pub fn returnType(self: @This(), attr: types.Attribute) []const u8 {
+            return getterReturnType(attr, self.registry);
+        }
+    };
+    try same_object_children.check(definer, own_attributes, &same_object_children.entries, ReturnTypes{ .registry = type_registry });
+}
+
+/// What a [SameObject] getter's child is to its owner when its keep fails
+/// (dom.same_object_cache.Made), as the generated call's argument: made
+/// per miss when codegen's same_object_children.zig declares it, or when a
+/// reflected token list's impl has no getter of its own (dom.reflection
+/// makes one per call); the impl's to keep otherwise - the safe default.
+///
+/// THE DEFAULT IS A PROMISE THE IMPL MUST KEEP: an impl whose getter keeps a
+/// copy of the child must also free it - its owner's teardown frees an
+/// unwrapped one, or it draws its own edge before naming the child and frees
+/// what it made when that fails. An impl that makes the child per call and
+/// keeps no copy is declared in same_object_children.zig; a copy only its
+/// getter reads is a second cache to drop (same_object_children.zig, "THE
+/// RULE FOR A NEW [SameObject] MEMBER"; lane keptchild1).
+fn writeSameObjectHow(writer: anytype, entry: ?same_object_children.Entry, reflect_getter: bool, member_impl: []const u8, sanitized_name: []const u8) !void {
+    if (entry != null) return writer.writeAll(".per_miss");
+    if (reflect_getter) return writer.print("@as(@import(\"dom\").same_object_cache.Made, if (comptime @hasDecl({s}, \"get_{s}\")) .impl_keeps else .per_miss)", .{ member_impl, sanitized_name });
+    try writer.writeAll(".impl_keeps");
+}
+
 /// `Meta.fresh_result_attributes`: this interface's attributes in codegen's
 /// fresh-results list (fresh_results.zig) - each getter makes a new platform
 /// object per read, which the binding frees itself when it cannot wrap it
@@ -5577,14 +5637,31 @@ pub fn writeDelegateFunctions(
             } else {
                 try writer.print("        const value = try {s}.get_{s}(instance);\n", .{ member_impl, sanitized_name });
             }
-            try writer.print("        @import(\"dom\").same_object_cache.{s}Made(instance, .{s}, value, \"{s}\");\n", .{ rare_prefix, field, sanitized_name });
+            // Kept - the edge first - and only then named in the rare data; a
+            // failed keep gives the child back by what it is to its owner
+            // (dom.same_object_cache.Made; codegen same_object_children.zig).
+            try writer.print("        try @import(\"dom\").same_object_cache.{s}Made(instance, .{s}, value, \"{s}\", ", .{ rare_prefix, field, sanitized_name });
+            try writeSameObjectHow(writer, same_object_children.lookup(attr.mixin orelse options.owner.interface_name, attr.name), reflect_getter, member_impl, sanitized_name);
+            try writer.writeAll(");\n");
             try writer.writeAll("        return value;\n");
         } else if (caches) {
             // [SameObject] - Cache the result and return same instance every time
+            const child_entry = same_object_children.lookup(attr.mixin orelse options.owner.interface_name, attr.name);
+            const collection = if (child_entry) |entry| entry.collection else false;
+            if (collection and is_nullable) {
+                std.debug.print("codegen: {s}.{s}: a live collection's [SameObject] cache is never nullable\n", .{ options.owner.interface_name, attr.name });
+                return error.SameObjectChild;
+            }
             try writer.writeAll("        const state = instance.getState(State);\n");
             try writer.print("        // [SameObject] - Return cached instance\n", .{});
             try writer.print("        if (state.own.cached_{s}) |cached| {{\n", .{sanitized_name});
-            try writer.writeAll("            return cached;\n");
+            if (collection) {
+                // A live collection's cache is weak: a collection freed before
+                // its owner is made again, never read freed.
+                try writer.print("            if (@import(\"dom\").same_object_cache.liveChild(cached, state.own.cached_{s}_generation)) return cached;\n", .{sanitized_name});
+            } else {
+                try writer.writeAll("            return cached;\n");
+            }
             try writer.writeAll("        }\n");
             if (reflect_getter) {
                 try writer.print("        const value = if (comptime @hasDecl({s}, \"get_{s}\")) try {s}.get_{s}(instance) else try reflection.get({s}, instance, ", .{ member_impl, sanitized_name, member_impl, sanitized_name, value_type });
@@ -5593,16 +5670,23 @@ pub fn writeDelegateFunctions(
             } else {
                 try writer.print("        const value = try {s}.get_{s}(instance);\n", .{ member_impl, sanitized_name });
             }
-            try writer.print("        state.own.cached_{s} = value;\n", .{sanitized_name});
-            // The child its owner keeps, whoever read it first: a native
-            // read leaves what a script read does (dom.same_object_cache).
+            // The child its owner keeps, whoever read it first - a native read
+            // leaves what a script read does - kept FIRST and named in the
+            // cache only once kept; a failed keep gives it back by what it is
+            // to its owner (dom.same_object_cache.made, Made; codegen
+            // same_object_children.zig).
             if (std.mem.eql(u8, return_type, "*runtime.Instance")) {
+                const keep = if (collection) "madeCollection" else "made";
                 if (is_nullable) {
-                    try writer.print("        if (value) |child| @import(\"dom\").same_object_cache.made(instance, child, \"{s}\");\n", .{sanitized_name});
+                    try writer.print("        if (value) |child| try @import(\"dom\").same_object_cache.{s}(instance, child, \"{s}\", ", .{ keep, sanitized_name });
                 } else {
-                    try writer.print("        @import(\"dom\").same_object_cache.made(instance, value, \"{s}\");\n", .{sanitized_name});
+                    try writer.print("        try @import(\"dom\").same_object_cache.{s}(instance, value, \"{s}\", ", .{ keep, sanitized_name });
                 }
+                try writeSameObjectHow(writer, child_entry, reflect_getter, member_impl, sanitized_name);
+                try writer.writeAll(");\n");
             }
+            try writer.print("        state.own.cached_{s} = value;\n", .{sanitized_name});
+            if (collection) try writer.print("        state.own.cached_{s}_generation = runtime.SlabAllocator.generationOf(value);\n", .{sanitized_name});
             try writer.writeAll("        return value;\n");
         } else if (reflect_getter) {
             try writer.print("        if (comptime @hasDecl({s}, \"{s}{s}\")) return try {s}.{s}{s}(instance);\n", .{ member_impl, get_prefix, sanitized_name, member_impl, get_prefix, sanitized_name });
@@ -6410,6 +6494,7 @@ test "writeFrozenArrayAttributes resolves typedefs: an alias of a FrozenArray<T>
 
 test {
     _ = fresh_results;
+    _ = same_object_children;
 }
 
 test "writeNewObjectOperations lists the [NewObject] operations that return no promise, static and overloaded ones by their delegate's name" {

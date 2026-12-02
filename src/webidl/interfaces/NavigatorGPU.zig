@@ -80,8 +80,8 @@ pub const NavigatorGPU = struct {
             return cached;
         }
         const value = try NavigatorGPUImpl.get_gpu(instance);
+        try @import("dom").same_object_cache.made(instance, value, "gpu", .impl_keeps);
         state.own.cached_gpu = value;
-        @import("dom").same_object_cache.made(instance, value, "gpu");
         return value;
     }
 };

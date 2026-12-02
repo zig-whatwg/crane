@@ -932,23 +932,23 @@ pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
 }
 
 /// Getter for implementation
-/// DOM §4.6 - Returns document's DOMImplementation object
-/// [SameObject] - Always returns the same instance
+/// DOM 4.5: "The implementation getter steps are to return the
+/// DOMImplementation object that is associated with this" - made on first
+/// need, as Blink's Document::implementation() makes `implementation_`: the
+/// object has no state but its document, so when it is made is not
+/// observable (4.5.1 makes one "whenever a document is created").
+///
+/// [SameObject]: the generated interface caches what this makes - the one
+/// copy (dom.same_object_cache) - and calls here only while it holds none,
+/// so this makes the object and keeps nothing. A second copy here outlived
+/// a first read whose wrap failed: the generated cache's object is given
+/// back when its edge cannot be drawn, and this copy then named a freed
+/// object or kept one nothing freed (lane keptchild1, queue 116).
 pub fn get_implementation(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
-
-    // Return cached implementation if it exists
-    if (internal.implementation) |impl| {
-        return impl;
-    }
-
-    // Create and cache DOMImplementation, whose associated document is this
-    // one (its construction argument).
-    const impl = interfaces.DOMImplementation.initWith(internal.allocator, instance.ctx, .{ .document = instance }) catch return error.OutOfMemory;
-
-    // Cache and return
-    internal.implementation = impl;
-    return impl;
+    // A DOMImplementation whose associated document is this one (its
+    // construction argument).
+    return interfaces.DOMImplementation.initWith(internal.allocator, instance.ctx, .{ .document = instance }) catch return error.OutOfMemory;
 }
 
 /// Getter for URL

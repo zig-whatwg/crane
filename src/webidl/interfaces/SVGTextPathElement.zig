@@ -462,8 +462,8 @@ pub const SVGTextPathElement = struct {
             return cached;
         }
         const value = try SVGTextPathElementImpl.get_startOffset(instance);
+        try @import("dom").same_object_cache.made(instance, value, "startOffset", .impl_keeps);
         state.own.cached_startOffset = value;
-        @import("dom").same_object_cache.made(instance, value, "startOffset");
         return value;
     }
 
@@ -475,8 +475,8 @@ pub const SVGTextPathElement = struct {
             return cached;
         }
         const value = try SVGTextPathElementImpl.get_method(instance);
+        try @import("dom").same_object_cache.made(instance, value, "method", .impl_keeps);
         state.own.cached_method = value;
-        @import("dom").same_object_cache.made(instance, value, "method");
         return value;
     }
 
@@ -488,8 +488,8 @@ pub const SVGTextPathElement = struct {
             return cached;
         }
         const value = try SVGTextPathElementImpl.get_spacing(instance);
+        try @import("dom").same_object_cache.made(instance, value, "spacing", .impl_keeps);
         state.own.cached_spacing = value;
-        @import("dom").same_object_cache.made(instance, value, "spacing");
         return value;
     }
 
@@ -501,8 +501,8 @@ pub const SVGTextPathElement = struct {
             return cached;
         }
         const value = try SVGTextPathElementImpl.get_side(instance);
+        try @import("dom").same_object_cache.made(instance, value, "side", .impl_keeps);
         state.own.cached_side = value;
-        @import("dom").same_object_cache.made(instance, value, "side");
         return value;
     }
 
@@ -514,8 +514,8 @@ pub const SVGTextPathElement = struct {
             return cached;
         }
         const value = try mixins.SVGURIReference.get_href(instance);
+        try @import("dom").same_object_cache.made(instance, value, "href", .per_miss);
         state.own.cached_href = value;
-        @import("dom").same_object_cache.made(instance, value, "href");
         return value;
     }
 };

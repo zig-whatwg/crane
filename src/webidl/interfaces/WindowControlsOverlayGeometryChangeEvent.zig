@@ -207,8 +207,8 @@ pub const WindowControlsOverlayGeometryChangeEvent = struct {
             return cached;
         }
         const value = try WindowControlsOverlayGeometryChangeEventImpl.get_titlebarAreaRect(instance);
+        try @import("dom").same_object_cache.made(instance, value, "titlebarAreaRect", .impl_keeps);
         state.own.cached_titlebarAreaRect = value;
-        @import("dom").same_object_cache.made(instance, value, "titlebarAreaRect");
         return value;
     }
 

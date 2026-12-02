@@ -228,8 +228,8 @@ pub const FetchEvent = struct {
             return cached;
         }
         const value = try FetchEventImpl.get_request(instance);
+        try @import("dom").same_object_cache.made(instance, value, "request", .impl_keeps);
         state.own.cached_request = value;
-        @import("dom").same_object_cache.made(instance, value, "request");
         return value;
     }
 
