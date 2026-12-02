@@ -487,6 +487,10 @@ fn dupeZ(text: []const u8) ![*:0]u8 {
 /// run Crane (engine.initializeBeforeThreadCreation: V8's thread isolation
 /// key on x86-64 Linux, which only threads made after it can read).
 pub export fn crane_process_init(options: ?*const ProcessOptions) callconv(.c) Status {
+    // The platform's part of the process start before any thread (glibc's
+    // one shared malloc arena; docs/platform-protocol.md 6.1), then the
+    // engine's, whose platform starts the engine's workers.
+    @import("platform").initializeBeforeThreadCreation();
     engine.initializeBeforeThreadCreation();
     const snapshot: ?[]const u8 = if (options) |o| (if (o.snapshot_path) |p| std.mem.span(p) else null) else null;
     Process.ensureStarted(.{ .snapshot_path = snapshot }) catch return .internal;

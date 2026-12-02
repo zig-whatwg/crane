@@ -363,6 +363,7 @@ pub const protocol = struct {
     pub const destroyDeflateDecoder = if (bundled_zlib) inflate.zlib_inflate.destroyDeflateDecoder else headless.destroyDeflateDecoder;
     pub const createBrowserPlatform = State.create;
     pub const destroyBrowserPlatform = State.destroy;
+    pub const initializeBeforeThreadCreation = posix.initializeBeforeThreadCreation;
     pub const initializePlatform = posix.initializePlatform;
     pub const deinitializePlatform = posix.deinitializePlatform;
     pub const defaultDataDirectory = posix.defaultDataDirectory;

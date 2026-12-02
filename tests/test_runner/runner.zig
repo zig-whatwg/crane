@@ -157,8 +157,9 @@ pub fn main(init: std.process.Init.Minimal) void {
 /// Whether `startEngineOnce` has run.
 var engine_start_done = false;
 
-/// The process start's engine step, done once, before the process's first
-/// test and before any thread exists - a test's, the busy Browser's, V8's
+/// The process start's platform and engine steps, done once, before the
+/// process's first test and before any thread exists - a test's, the busy
+/// Browser's, V8's
 /// own workers: the engine's per-process state that only threads created
 /// after it inherit (engine protocol initializeBeforeThreadCreation; V8's
 /// thread isolation key on x86-64 Linux), as every Crane host's main does
@@ -184,6 +185,12 @@ fn startEngineOnce(environ: std.process.Environ) void {
     if (engine_start_done) return;
     engine_start_done = true;
     loadModuleListOnce();
+    // The platform's part first, as every host's main does it beside its
+    // signal stack: what a thread takes when it first runs - glibc's one
+    // shared malloc arena - before the engine's step starts its workers
+    // (platform.initializeBeforeThreadCreation; lane retain1). In every
+    // suite that imports the platform, engine or not, early or late.
+    if (suite.platform) |platform| platform.initializeBeforeThreadCreation();
     const engine = suite.engine orelse return;
     if (!engineEarly(environ)) return;
     // "Before any thread exists" is checked, not assumed: the process has
