@@ -983,7 +983,19 @@ pub const LabelsCache = struct {
         if (@import("forms/root.zig").liveChild(self.list, self.generation)) |list| return list;
         const list = try labelsNodeList(element);
         if (element.ctx.hasEngine()) {
-            try engine.traceChildChecked(element, list, .{ .name = "labels" });
+            // The edge is part of making the list: drawn before the cache
+            // names it, and when it cannot be (its wrap ran out of memory;
+            // engine.traceChildChecked leaves it unwrapped) the list made for
+            // this read goes whole. Left, it held `element` - a live list
+            // holds its root by a counted reference only its own destructor
+            // releases - so the element, its node document and that
+            // document's tree stayed for good (lane keptchild1, queue 116).
+            // WebKit's shape: a list no wrapper took dies with the binding's
+            // Ref (ChildNodeList / LiveNodeList keep `Ref<ContainerNode>`).
+            engine.traceChildChecked(element, list, .{ .name = "labels" }) catch |err| {
+                runtime.gc.releaseOwned(list);
+                return err;
+            };
             self.traced = true;
         }
         self.list = list;
