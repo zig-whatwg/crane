@@ -241,8 +241,8 @@ pub const XRFrame = struct {
             return cached;
         }
         const value = try XRFrameImpl.get_session(instance);
+        try @import("dom").same_object_cache.made(instance, value, "session", .impl_keeps);
         state.own.cached_session = value;
-        @import("dom").same_object_cache.made(instance, value, "session");
         return value;
     }
 
@@ -258,8 +258,8 @@ pub const XRFrame = struct {
             return cached;
         }
         const value = try XRFrameImpl.get_trackedAnchors(instance);
+        try @import("dom").same_object_cache.made(instance, value, "trackedAnchors", .impl_keeps);
         state.own.cached_trackedAnchors = value;
-        @import("dom").same_object_cache.made(instance, value, "trackedAnchors");
         return value;
     }
 
@@ -271,8 +271,8 @@ pub const XRFrame = struct {
             return cached;
         }
         const value = try XRFrameImpl.get_body(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "body", .impl_keeps);
         state.own.cached_body = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "body");
         return value;
     }
 

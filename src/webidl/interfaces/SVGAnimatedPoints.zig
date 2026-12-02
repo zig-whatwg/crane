@@ -76,8 +76,8 @@ pub const SVGAnimatedPoints = struct {
             return cached;
         }
         const value = try SVGAnimatedPointsImpl.get_points(instance);
+        try @import("dom").same_object_cache.made(instance, value, "points", .impl_keeps);
         state.own.cached_points = value;
-        @import("dom").same_object_cache.made(instance, value, "points");
         return value;
     }
 
@@ -89,8 +89,8 @@ pub const SVGAnimatedPoints = struct {
             return cached;
         }
         const value = try SVGAnimatedPointsImpl.get_animatedPoints(instance);
+        try @import("dom").same_object_cache.made(instance, value, "animatedPoints", .impl_keeps);
         state.own.cached_animatedPoints = value;
-        @import("dom").same_object_cache.made(instance, value, "animatedPoints");
         return value;
     }
 };

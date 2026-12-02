@@ -366,8 +366,8 @@ pub const SVGSymbolElement = struct {
             return cached;
         }
         const value = try mixins.SVGFitToViewBox.get_viewBox(instance);
+        try @import("dom").same_object_cache.made(instance, value, "viewBox", .impl_keeps);
         state.own.cached_viewBox = value;
-        @import("dom").same_object_cache.made(instance, value, "viewBox");
         return value;
     }
 
@@ -379,8 +379,8 @@ pub const SVGSymbolElement = struct {
             return cached;
         }
         const value = try mixins.SVGFitToViewBox.get_preserveAspectRatio(instance);
+        try @import("dom").same_object_cache.made(instance, value, "preserveAspectRatio", .impl_keeps);
         state.own.cached_preserveAspectRatio = value;
-        @import("dom").same_object_cache.made(instance, value, "preserveAspectRatio");
         return value;
     }
 };

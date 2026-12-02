@@ -15,6 +15,7 @@ const protocol = @import("protocol.zig");
 const Session = @import("session.zig").Session;
 const tools = @import("tools.zig");
 const paths = @import("paths.zig");
+const url_policy = @import("url_policy.zig");
 const outbound = @import("../outbound.zig");
 const platform = @import("platform");
 
@@ -95,6 +96,11 @@ pub const Options = struct {
     /// `--experimentalStructuredContent`: a tool result carries
     /// McpResponse.format's structuredContent (src/ToolHandler.ts).
     experimental_structured_content: bool = false,
+    /// `--blockedUrlPattern` / `--allowedUrlPattern` (src/config/
+    /// puppeteer-options.ts): URL patterns the browser's network access is
+    /// restricted by (url_policy.zig). Borrowed for the server's life.
+    blocked_url_patterns: ?[]const []const u8 = null,
+    allowed_url_patterns: ?[]const []const u8 = null,
 };
 
 /// MAX_NAVIGATION_SAVED_LIMIT (src/config/mcp-options.ts).
@@ -121,7 +127,11 @@ pub const McpServer = struct {
         errdefer allocator.destroy(self);
         const link = try devtools.openLocal();
         errdefer link.close();
-        const session = try Session.create(allocator, link);
+        // --blockedUrlPattern / --allowedUrlPattern: in place before the
+        // first target attaches (Puppeteer's launch hands its TargetManager
+        // the lists).
+        const policy = try url_policy.Policy.init(allocator, options.blocked_url_patterns, options.allowed_url_patterns);
+        const session = try Session.createWithPolicy(allocator, link, policy);
         errdefer session.destroy();
         const tools_json = try tools.listJsonWithOptions(allocator, .{
             .memory_debugging = options.memory_debugging,

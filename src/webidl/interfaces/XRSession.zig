@@ -376,8 +376,8 @@ pub const XRSession = struct {
             return cached;
         }
         const value = try XRSessionImpl.get_renderState(instance);
+        try @import("dom").same_object_cache.made(instance, value, "renderState", .impl_keeps);
         state.own.cached_renderState = value;
-        @import("dom").same_object_cache.made(instance, value, "renderState");
         return value;
     }
 
@@ -389,8 +389,8 @@ pub const XRSession = struct {
             return cached;
         }
         const value = try XRSessionImpl.get_inputSources(instance);
+        try @import("dom").same_object_cache.made(instance, value, "inputSources", .impl_keeps);
         state.own.cached_inputSources = value;
-        @import("dom").same_object_cache.made(instance, value, "inputSources");
         return value;
     }
 
@@ -402,8 +402,8 @@ pub const XRSession = struct {
             return cached;
         }
         const value = try XRSessionImpl.get_trackedSources(instance);
+        try @import("dom").same_object_cache.made(instance, value, "trackedSources", .impl_keeps);
         state.own.cached_trackedSources = value;
-        @import("dom").same_object_cache.made(instance, value, "trackedSources");
         return value;
     }
 

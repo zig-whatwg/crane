@@ -256,8 +256,8 @@ pub const IDBObjectStore = struct {
             return cached;
         }
         const value = try IDBObjectStoreImpl.get_transaction(instance);
+        try @import("dom").same_object_cache.made(instance, value, "transaction", .impl_keeps);
         state.own.cached_transaction = value;
-        @import("dom").same_object_cache.made(instance, value, "transaction");
         return value;
     }
 

@@ -278,8 +278,8 @@ pub const DOMQuad = struct {
             return cached;
         }
         const value = try DOMQuadImpl.get_p1(instance);
+        try @import("dom").same_object_cache.made(instance, value, "p1", .impl_keeps);
         state.own.cached_p1 = value;
-        @import("dom").same_object_cache.made(instance, value, "p1");
         return value;
     }
 
@@ -291,8 +291,8 @@ pub const DOMQuad = struct {
             return cached;
         }
         const value = try DOMQuadImpl.get_p2(instance);
+        try @import("dom").same_object_cache.made(instance, value, "p2", .impl_keeps);
         state.own.cached_p2 = value;
-        @import("dom").same_object_cache.made(instance, value, "p2");
         return value;
     }
 
@@ -304,8 +304,8 @@ pub const DOMQuad = struct {
             return cached;
         }
         const value = try DOMQuadImpl.get_p3(instance);
+        try @import("dom").same_object_cache.made(instance, value, "p3", .impl_keeps);
         state.own.cached_p3 = value;
-        @import("dom").same_object_cache.made(instance, value, "p3");
         return value;
     }
 
@@ -317,8 +317,8 @@ pub const DOMQuad = struct {
             return cached;
         }
         const value = try DOMQuadImpl.get_p4(instance);
+        try @import("dom").same_object_cache.made(instance, value, "p4", .impl_keeps);
         state.own.cached_p4 = value;
-        @import("dom").same_object_cache.made(instance, value, "p4");
         return value;
     }
 

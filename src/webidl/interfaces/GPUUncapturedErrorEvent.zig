@@ -208,8 +208,8 @@ pub const GPUUncapturedErrorEvent = struct {
             return cached;
         }
         const value = try GPUUncapturedErrorEventImpl.get_error(instance);
+        try @import("dom").same_object_cache.made(instance, value, "error", .impl_keeps);
         state.own.cached_error = value;
-        @import("dom").same_object_cache.made(instance, value, "error");
         return value;
     }
 };

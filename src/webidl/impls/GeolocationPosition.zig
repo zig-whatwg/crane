@@ -42,6 +42,14 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     else
         false;
 
+    // Tie coords's wrapper lifetime to this GeolocationPosition wrapper - the
+    // edge first, and the position names coords only once it is drawn
+    // (dom.same_object_cache.made; lane keptchild1, queue 116). On failure
+    // nothing is named and construction fails: coords the caller made stay
+    // the caller's to free (html/geolocation.zig's SuccessTask releases them
+    // when initWith fails); coords made here go with the failure.
+    try dom.same_object_cache.made(instance, coords, "coords", if (comptime @hasField(@TypeOf(args), "coords")) .impl_keeps else .per_miss);
+
     internal.* = .{
         .allocator = allocator,
         .coords = coords,
@@ -49,8 +57,6 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
         .is_high_accuracy = is_high_accuracy,
     };
     instance.getState(StateType).own._internal = internal;
-    // Tie coords's wrapper lifetime to this GeolocationPosition wrapper.
-    dom.same_object_cache.made(instance, coords, "coords");
 }
 
 pub fn deinitOwn(instance: *runtime.Instance) void {

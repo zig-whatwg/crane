@@ -76,8 +76,8 @@ pub const SVGTests = struct {
             return cached;
         }
         const value = try SVGTestsImpl.get_requiredExtensions(instance);
+        try @import("dom").same_object_cache.made(instance, value, "requiredExtensions", .impl_keeps);
         state.own.cached_requiredExtensions = value;
-        @import("dom").same_object_cache.made(instance, value, "requiredExtensions");
         return value;
     }
 
@@ -89,8 +89,8 @@ pub const SVGTests = struct {
             return cached;
         }
         const value = try SVGTestsImpl.get_systemLanguage(instance);
+        try @import("dom").same_object_cache.made(instance, value, "systemLanguage", .impl_keeps);
         state.own.cached_systemLanguage = value;
-        @import("dom").same_object_cache.made(instance, value, "systemLanguage");
         return value;
     }
 };

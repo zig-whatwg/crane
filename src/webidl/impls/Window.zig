@@ -189,7 +189,6 @@ pub const InternalState = struct {
     toolbar: ?*runtime.Instance = null,
 
     /// Screen-related (lazily created)
-    screen: ?*runtime.Instance = null,
     visual_viewport: ?*runtime.Instance = null,
 
     /// requestIdleCallback's lists and identifier.
@@ -225,10 +224,6 @@ pub const InternalState = struct {
         value: *runtime.Instance,
         edge: @import("dom").same_object.Traced = .{ .slot = .{ .name = "caches" } },
     } = null,
-
-    /// CookieStore instance (lazily created)
-    /// Cookie Store spec: window.cookieStore getter
-    cookie_store: ?*runtime.Instance = null,
 
     /// The secure context answer of the window whose page created this
     /// window's browsing context - a popup's opener, noopener or not - taken
@@ -1861,11 +1856,10 @@ pub fn get_viewport(instance: *runtime.Instance) anyerror!*runtime.Instance {
 pub fn get_cookieStore(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
 
-    // Return cached instance if available (SameObject behavior)
-    if (internal.cookie_store) |cookie_store_instance| {
-        return cookie_store_instance;
-    }
-
+    // A new object each call: the generated [SameObject] cache is the one
+    // copy, made per miss (codegen same_object_children.zig). A second copy
+    // here, never freed, kept an object whose first wrap failed until the
+    // Browser ended (lane keptchild1, queue 116).
     // Create the CookieStore WebIDL instance. In a non-secure context the
     // attribute is not exposed at all ([SecureContext]); until that exposure
     // lands, its getter answers - throwing here broke every page that reads
@@ -1879,9 +1873,6 @@ pub fn get_cookieStore(instance: *runtime.Instance) anyerror!*runtime.Instance {
     ) catch {
         return error.OutOfMemory;
     };
-
-    // Cache and return the instance
-    internal.cookie_store = cookie_store_instance;
     return cookie_store_instance;
 }
 
@@ -1952,17 +1943,11 @@ pub fn get_external(instance: *runtime.Instance) anyerror!*runtime.Instance {
 pub fn get_screen(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const internal = getInternal(instance) orelse return error.InvalidStateError;
 
-    // Return cached instance if available (SameObject behavior)
-    if (internal.screen) |screen_instance| {
-        return screen_instance;
-    }
-
-    // Create the Screen WebIDL instance
-    const screen_instance = try interfaces.Screen.init(internal.allocator, instance.ctx);
-
-    // Cache and return the instance
-    internal.screen = screen_instance;
-    return screen_instance;
+    // A new object each call: the generated [SameObject] cache is the one
+    // copy, made per miss (codegen same_object_children.zig). A second copy
+    // here, never freed, kept an object whose first wrap failed until the
+    // Browser ended (lane keptchild1, queue 116).
+    return try interfaces.Screen.init(internal.allocator, instance.ctx);
 }
 
 /// Getter for visualViewport

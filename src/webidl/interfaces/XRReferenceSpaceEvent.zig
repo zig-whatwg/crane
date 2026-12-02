@@ -211,8 +211,8 @@ pub const XRReferenceSpaceEvent = struct {
             return cached;
         }
         const value = try XRReferenceSpaceEventImpl.get_referenceSpace(instance);
+        try @import("dom").same_object_cache.made(instance, value, "referenceSpace", .impl_keeps);
         state.own.cached_referenceSpace = value;
-        @import("dom").same_object_cache.made(instance, value, "referenceSpace");
         return value;
     }
 
@@ -224,8 +224,8 @@ pub const XRReferenceSpaceEvent = struct {
             return cached;
         }
         const value = try XRReferenceSpaceEventImpl.get_transform(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "transform", .impl_keeps);
         state.own.cached_transform = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "transform");
         return value;
     }
 };

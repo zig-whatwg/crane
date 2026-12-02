@@ -38,9 +38,10 @@
 //!   path, a NEW difference's `<test>\t<subtest>`, or `*`), cost (`<workload>
 //!   <measure>`, or `*`), cost-waived (`*`, or `only`), ab-waived (`*`),
 //!   exemption, build-difference, handle-baseline, handle-unsettled and
-//!   worklist-removal (the list entry's key), and verify (a test path: it
+//!   worklist-removal (the list entry's key), verify (a test path: it
 //!   clears the unstable WPT verify entries of that file only, and every
-//!   entry it clears is printed). An id
+//!   entry it clears is printed), and evidence-stands (`<path>\t<the
+//!   evidence's tree>\t<why>`: below). An id
 //!   counts only when tmp/plans/held-files.md has a line from main (` main:`)
 //!   or a `USER RULING` line carrying `[ruling <id>]`: a lane cannot rule on
 //!   its own findings.
@@ -64,6 +65,16 @@
 //! worklist, the build differences and the two handle lists); the other
 //! native gates (test-browser, the wpt-runner build) take DOCS, MAIN-ONLY and
 //! GATE DATA. A changed test needs its own run.
+//!
+//! A file the lane changes that differs between E and T (a later lane
+//! commit, or main's hunk in it brought by a merge of main) voids every kind
+//! of evidence, unless main rules that the evidence stands: an
+//! `evidence-stands` ruling (tools2 item 0, [ruling tools2-1]; af-common.md
+//! "EVIDENCE THAT STANDS") names that file, the tree E and why main's hunk
+//! cannot affect it. It lets that one file stand for evidence at E only -
+//! another tree is refused, and the report prints "<path> stands by [ruling
+//! <id>]: <why>" beside each item it lets through. It never covers a test
+//! file or a gate data file: a ruling naming one is refused.
 //!
 //! Known timing-bound results need no ruling (`TimingBound`): an A/B loss or
 //! an unstable WPT verify entry of a file whose latest disposition in
@@ -1736,7 +1747,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands" };
 
 pub const Ruling = struct { id: []const u8, kind: RulingKind, key: []const u8, line_no: usize, used: bool = false };
 
@@ -1760,10 +1771,35 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: an id and a key are required", .{n}));
             continue;
         }
+        if (kind == .@"evidence-stands" and EvidenceStands.parse(key) == null) {
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: evidence-stands wants <id>\\tevidence-stands\\t<path>\\t<the evidence's tree>\\t<why main's change cannot affect it>", .{n}));
+            continue;
+        }
         try out.append(arena, .{ .id = id, .kind = kind, .key = key, .line_no = n });
     }
     return out.items;
 }
+
+/// An `evidence-stands` ruling's key (tools2 item 0, [ruling tools2-1]): a
+/// file the lane changes that a merge of main changed again after the
+/// evidence was taken, the tree that evidence is at, and why main's hunk
+/// cannot affect it. Context.standing lets that one file stand for evidence
+/// at that one tree, and never for a test file or a gate data file, which
+/// need their own runs whoever changed them.
+pub const EvidenceStands = struct {
+    path: []const u8,
+    tree: []const u8,
+    reason: []const u8,
+
+    pub fn parse(key: []const u8) ?EvidenceStands {
+        var it = mem.splitScalar(u8, key, '\t');
+        const path = it.next() orelse return null;
+        const tree = it.next() orelse return null;
+        const reason = mem.trim(u8, it.rest(), " ");
+        if (path.len == 0 or tree.len == 0 or reason.len == 0) return null;
+        return .{ .path = path, .tree = tree, .reason = reason };
+    }
+};
 
 /// The held-files line that makes `id` a ruling: from main (` main:`) or the
 /// user (`USER RULING`), carrying `[ruling <id>]`.
@@ -2009,6 +2045,9 @@ pub const Context = struct {
     lane_at_tip: PathSet,
     /// tree -> the paths its lane side changed (cached).
     lane_sets: std.StringHashMapUnmanaged(PathSet) = .empty,
+    /// The evidence's rulings and held-files, for `evidence-stands`.
+    rulings: []Ruling = &.{},
+    held: []const u8 = "",
 
     fn laneSet(c: *Context, tree: []const u8) !PathSet {
         if (c.lane_sets.get(tree)) |s| return s;
@@ -2031,8 +2070,22 @@ pub const Context = struct {
         var tests: u32 = 0;
         var data: u32 = 0;
         var main_only: u32 = 0;
+        var stood: std.ArrayList(u8) = .empty;
         for (diff) |p| {
             const class = classifyPath(p, &lane_e, &c.lane_at_tip);
+            if (class == .lane) {
+                // A file the lane changes, changed again after the evidence:
+                // it stands only by main's `evidence-stands` ruling for this
+                // file at this tree ([ruling tools2-1]).
+                switch (try c.evidenceStands(p, tree)) {
+                    .stands => |by| {
+                        try stood.print(c.arena, "; {s} stands by [ruling {s}]: {s}", .{ p, by.id, by.reason });
+                        continue;
+                    },
+                    .none => {},
+                    .refused => |why| return .{ .problem = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip in {s} (a file the lane changes, changed again after the evidence - by the lane, or by a merge of main that overlaps it; {s})", .{ tree[0..10], p, why }), .how = "" },
+                }
+            }
             if (!classAllowed(class, p, reach)) return .{ .problem = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip in {s} ({s})", .{ tree[0..10], p, switch (class) {
                 .testfile => "a test file: it needs its own run",
                 .gate_data => if (reach == .runner) "a gate data file the WPT runners read: it needs a new run" else "a gate data file a test suite opens at run time (build.zig addSuiteRuntimeInputs): it needs its own run",
@@ -2047,7 +2100,48 @@ pub const Context = struct {
                 .lane => unreachable,
             }
         }
-        return .{ .problem = null, .how = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip only in {d} docs, {d} test files, {d} gate data files and {d} files of main's the lane does not touch", .{ tree[0..10], docs, tests, data, main_only }) };
+        return .{ .problem = null, .how = try std.fmt.allocPrint(c.arena, "at {s}, which differs from the tip only in {d} docs, {d} test files, {d} gate data files and {d} files of main's the lane does not touch{s}", .{ tree[0..10], docs, tests, data, main_only, stood.items }) };
+    }
+
+    const Stands = union(enum) {
+        /// No `evidence-stands` ruling names the file.
+        none,
+        /// Main's ruling lets the file stand for evidence at this tree.
+        stands: struct { id: []const u8, reason: []const u8 },
+        /// A ruling names the file but not for this evidence: why.
+        refused: []const u8,
+    };
+
+    /// Whether an `evidence-stands` ruling lets `path` (a file the lane
+    /// changes) stand for evidence at `tree` (a full commit id): the ruling
+    /// must name this file and a tree git resolves to `tree`, and main's (or
+    /// the user's) held-files line must carry its id. Never a test file or a
+    /// gate data file (`checkEvidenceStandsRulings` refuses such a ruling).
+    fn evidenceStands(c: *Context, path: []const u8, tree: []const u8) !Stands {
+        var other: ?[]const u8 = null;
+        for (c.rulings) |*r| {
+            if (r.kind != .@"evidence-stands") continue;
+            const key = EvidenceStands.parse(r.key) orelse continue;
+            if (!mem.eql(u8, key.path, path)) continue;
+            if (isTestFilePath(path) or gateData(path) != null) continue;
+            const named = (try c.git.resolve(c.arena, key.tree)) orelse {
+                if (other == null) other = try std.fmt.allocPrint(c.arena, "[ruling {s}] names the tree {s}, which is no commit here", .{ r.id, key.tree });
+                continue;
+            };
+            if (!mem.eql(u8, named, tree)) {
+                if (other == null) other = try std.fmt.allocPrint(c.arena, "[ruling {s}] lets {s} stand for evidence at {s} only", .{ r.id, path, named[0..@min(named.len, 10)] });
+                continue;
+            }
+            var buf: [256]u8 = undefined;
+            if (rulingSource(c.held, r.id, &buf) == null) {
+                if (other == null) other = try std.fmt.allocPrint(c.arena, "ruling {s}: rulings.txt:{d} cites it, but held-files has no `[ruling {s}]` line from main or the user", .{ r.id, r.line_no, r.id });
+                continue;
+            }
+            r.used = true;
+            return .{ .stands = .{ .id = r.id, .reason = key.reason } };
+        }
+        if (other) |why| return .{ .refused = why };
+        return .none;
     }
 };
 
@@ -2104,12 +2198,22 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         try report.refused("tip: {s} has no merge base with {s}", .{ tip, opts.main_ref });
         return report;
     };
-    var ctx: Context = .{ .arena = arena, .git = git, .tip = tip, .main_ref = opts.main_ref, .tip_base = tip_base, .lane_at_tip = .empty };
+    var ctx: Context = .{ .arena = arena, .git = git, .tip = tip, .main_ref = opts.main_ref, .tip_base = tip_base, .lane_at_tip = .empty, .rulings = ev.rulings, .held = held };
     const lane_paths = try git.names(arena, tip_base, tip, null);
     for (lane_paths) |p| try ctx.lane_at_tip.put(arena, p, {});
     try report.note("lane {s} tip {s}, merge base with {s} {s}: {d} paths changed", .{ opts.lane, tip, opts.main_ref, tip_base[0..10], lane_paths.len });
     for (ev.ignored) |x| try report.note("ignored {s}", .{x});
     for (ev.bad_rulings) |x| try report.refused("{s}", .{x});
+    // An `evidence-stands` ruling covers a file of the lane's that main's
+    // merge changed, never a test file or a gate data file: those need their
+    // own runs whoever changed them ([ruling tools2-1]).
+    for (ev.rulings) |*r| {
+        if (r.kind != .@"evidence-stands") continue;
+        const key = EvidenceStands.parse(r.key) orelse continue;
+        if (!isTestFilePath(key.path) and gateData(key.path) == null) continue;
+        r.used = true;
+        try report.refused("ruling {s}: rulings.txt:{d}: evidence-stands never covers a test file or a gate data file: {s} needs its own run", .{ r.id, r.line_no, key.path });
+    }
 
     // 1. Native gates and the smoke, per OS.
     const Need = struct { kind: NativeKind, os: ?Os };
@@ -2328,7 +2432,8 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             break;
         }
         if (cost_ok) |run| {
-            try report.ok("cost pair (hot path {s}): {s}, tip {s} base {s}", .{ hit, run.dir, run.tip, run.base });
+            const st = try ctx.standing(run.tip, .build);
+            try report.ok("cost pair (hot path {s}): {s}, tip {s} base {s}, {s}", .{ hit, run.dir, run.tip, run.base, st.how });
             try report.ok("  {s}/cost-tip-vs-base.txt:{d}: {s}", .{ run.dir, run.verdict.?.line_no, run.verdict.?.line });
             try report.quote(try std.fmt.allocPrint(arena, "cost: {s}", .{run.verdict.?.line}));
             if (run.only.len > 0 and !try ruled(ev.rulings, held, .@"cost-waived", "only", &report))
@@ -3574,6 +3679,87 @@ test "the check: a test file main merged after the gates is main's change, not t
     for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
     try testing.expect(reportHas(&r, "OK zig build test on macos", "0 test files, 0 gate data files and 2 files of main's"));
     try testing.expectEqual(@as(u32, 0), r.problems);
+}
+
+test "the check: a file of the lane's that main's merge changed after the evidence stands only by an `evidence-stands` ruling naming that file and that tree" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    // The merge of main that made the tip also changed src/dom/a.zig, a file
+    // the lane changes, after the evidence was taken at sha_a.
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "src/dom/a.zig\x00src/css/m.zig\x00docs/lessons/l.md\x00");
+    const stands_line = "lane1-2\tevidence-stands\tsrc/dom/a.zig\t" ++ sha_a[0..10] ++ "\tmain's hunk renames a comment only\n";
+    const held2 = held_text ++ "- 11:00 AM ET main: [ruling lane1-2] evidence-stands: src/dom/a.zig at aaaaaaaaaa (main's hunk renames a comment only)\n";
+
+    // 1. No ruling: every gate's evidence is refused.
+    const none = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
+    const r1 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, none, held2, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r1, "MISSING zig build test on macos", "src/dom/a.zig (a file the lane changes"));
+    try testing.expect(reportHas(&r1, "MISSING A/B", "a file the lane changes"));
+    try testing.expect(reportHas(&r1, "MISSING release console smoke on macos", "a file the lane changes"));
+
+    // 2. main's ruling for that file at the evidence's tree: it stands, and
+    // the report names the ruling beside the file.
+    const stands = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text ++ stands_line }});
+    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, stands, held2, "src/dom/**\twhy\n");
+    for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK zig build test on macos", "src/dom/a.zig stands by [ruling lane1-2]: main's hunk renames a comment only"));
+    try testing.expect(reportHas(&r2, "OK A/B", "src/dom/a.zig stands by [ruling lane1-2]"));
+    try testing.expect(reportHas(&r2, "OK release console smoke on macos", "src/dom/a.zig stands by [ruling lane1-2]"));
+    try testing.expect(reportHas(&r2, "OK cost pair", "src/dom/a.zig stands by [ruling lane1-2]"));
+
+    // 3. The ruling names another tree: refused again, and the report says
+    // which tree the ruling is for.
+    const other_line = "lane1-2\tevidence-stands\tsrc/dom/a.zig\t" ++ sha_m[0..10] ++ "\tmain's hunk renames a comment only\n";
+    const other = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text ++ other_line }});
+    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, other, held2, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r3, "MISSING zig build test on macos", "[ruling lane1-2] lets src/dom/a.zig stand for evidence at 1111111111 only"));
+    try testing.expect(reportHas(&r3, "MISSING A/B", "[ruling lane1-2] lets src/dom/a.zig stand for evidence at 1111111111 only"));
+
+    // 4. The lane's own line with no ruling of main's behind it counts for
+    // nothing.
+    const r4 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, stands, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r4, "MISSING zig build test on macos", "no `[ruling lane1-2]` line from main or the user"));
+}
+
+test "the check: an `evidence-stands` ruling never covers a test file or a gate data file" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    // The lane changed its test file after the gates.
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "tests/dom/a_test.zig\x00");
+    const lines = rulings_text ++
+        "lane1-2\tevidence-stands\ttests/dom/a_test.zig\t" ++ sha_a[0..10] ++ "\ta comment\n" ++
+        "lane1-3\tevidence-stands\ttools/wpt_build_differences.txt\t" ++ sha_a[0..10] ++ "\tone line\n";
+    const held2 = held_text ++
+        "- 11:00 AM ET main: [ruling lane1-2] evidence-stands tests/dom/a_test.zig\n" ++
+        "- 11:01 AM ET main: [ruling lane1-3] evidence-stands tools/wpt_build_differences.txt\n";
+    const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = lines }});
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held2, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r, "REFUSED ruling lane1-2", "never covers a test file or a gate data file: tests/dom/a_test.zig"));
+    try testing.expect(reportHas(&r, "REFUSED ruling lane1-3", "never covers a test file or a gate data file: tools/wpt_build_differences.txt"));
+    // The suites' evidence still needs its own run.
+    try testing.expect(reportHas(&r, "MISSING zig build test on macos", "a test file: it needs its own run"));
+}
+
+test "rulings: an `evidence-stands` line names the file, the evidence's tree and the reason" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var bad: std.ArrayList([]const u8) = .empty;
+    const r = try parseRulings(ar, "x-1\tevidence-stands\tbuild.zig\tabc1234\tmain's hunk is another step's\n" ++
+        "x-2\tevidence-stands\tbuild.zig\tabc1234\n" ++
+        "x-3\tevidence-stands\tbuild.zig\n", &bad);
+    try testing.expectEqual(@as(usize, 1), r.len);
+    try testing.expectEqualStrings("x-1", r[0].id);
+    try testing.expectEqual(@as(usize, 2), bad.items.len);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:2: evidence-stands wants") != null);
+    try testing.expect(mem.indexOf(u8, bad.items[1], "rulings.txt:3: evidence-stands wants") != null);
 }
 
 const dispositions_text =

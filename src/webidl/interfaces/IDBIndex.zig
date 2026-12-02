@@ -223,8 +223,8 @@ pub const IDBIndex = struct {
             return cached;
         }
         const value = try IDBIndexImpl.get_objectStore(instance);
+        try @import("dom").same_object_cache.made(instance, value, "objectStore", .impl_keeps);
         state.own.cached_objectStore = value;
-        @import("dom").same_object_cache.made(instance, value, "objectStore");
         return value;
     }
 

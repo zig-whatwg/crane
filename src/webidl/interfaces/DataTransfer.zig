@@ -246,8 +246,8 @@ pub const DataTransfer = struct {
             return cached;
         }
         const value = try DataTransferImpl.get_items(instance);
+        try @import("dom").same_object_cache.made(instance, value, "items", .impl_keeps);
         state.own.cached_items = value;
-        @import("dom").same_object_cache.made(instance, value, "items");
         return value;
     }
 
@@ -263,8 +263,8 @@ pub const DataTransfer = struct {
             return cached;
         }
         const value = try DataTransferImpl.get_files(instance);
+        try @import("dom").same_object_cache.made(instance, value, "files", .impl_keeps);
         state.own.cached_files = value;
-        @import("dom").same_object_cache.made(instance, value, "files");
         return value;
     }
 

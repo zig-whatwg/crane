@@ -20,9 +20,9 @@
 //! makes them: every allocation of the realm cache's allocator, its free
 //! records set aside. The sweep at the end reads every accessor of a set of
 //! constructible objects with its wraps failing and names each one that left
-//! a platform object owned by nothing: today none is a fresh result, and the
-//! kept children it finds are pinned as a known list that only goes down
-//! ([ruling leak2-6]).
+//! a platform object owned by nothing: none is a fresh result, and since
+//! lane keptchild1 none is a kept child either (queue 116; the 42 it pinned
+//! as a known list, [ruling leak2-6], are gone) - any it finds fails it.
 
 const std = @import("std");
 const test_process = @import("test_process.zig");
@@ -199,12 +199,15 @@ test "a [NewObject] operation's result whose wrap failed is freed, not left owne
     try page.expect("m.transformPoint({ x: 1 }) instanceof DOMPoint && q.getBounds() instanceof DOMRect && DOMMatrix.fromMatrix(m).a === 1 ? 'ok' : 'no'", "ok");
 }
 
-test "a kept child its getter returns unwrapped is not the binding's to free: after a failed read it is still its owner's" {
+test "a [SameObject] child whose first read failed is not the binding's to free: its getter gives it back, and the next read makes the owner's own" {
     const page = try Page.open();
     defer page.close();
     // A rule script holds; its `style` ([SameObject]) is made on its first
-    // read and kept by the rule - as unwrapped, when its wrap fails, as a
-    // fresh result is.
+    // read - as unwrapped, when its wrap fails, as a fresh result is. The
+    // binding frees no [SameObject] child: the generated getter draws the
+    // child's edge first, and when it fails gives the child back by what
+    // codegen declares it to be (made per miss: freed whole; lane
+    // keptchild1, queue 116) and throws before the binding sees it.
     try page.expect(
         \\const doc = new Document().implementation.createHTMLDocument("");
         \\const style = doc.createElement("style");
@@ -217,7 +220,8 @@ test "a kept child its getter returns unwrapped is not the binding's to free: af
     defer testing.allocator.free(read);
     try testing.expectEqualStrings("threw", read);
     try page.collect();
-    // The rule's own object, wrapped now: the same on every read.
+    // The next read makes the rule's own object, wrapped now: the same on
+    // every read.
     try page.expect("rule.style === rule.style && rule.style.color === 'red' ? 'same' : 'not same'", "same");
 }
 
@@ -241,80 +245,40 @@ const fixtures =
     \\ () => new Document().implementation.createHTMLDocument('t').createElement('select'),
     \\ () => new Document().implementation.createHTMLDocument('t').createElement('table'),
     \\ () => new Document().implementation.createHTMLDocument('t').createRange(),
-    \\ () => new Range(), () => ((d) => new StaticRange({ startContainer: d, startOffset: 0, endContainer: d, endOffset: 0 }))(new Document())]
+    \\ () => new Range(), () => ((d) => new StaticRange({ startContainer: d, startOffset: 0, endContainer: d, endOffset: 0 }))(new Document()),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElement('a'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElement('area'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElement('iframe'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElement('video'),
+    \\ () => new Document().implementation.createHTMLDocument('t').createElementNS('http://www.w3.org/2000/svg', 'a'),
+    \\ () => sheetOf('a { color: red } @media print { b { color: blue } }'),
+    \\ () => sheetOf('a { color: red }').cssRules[0],
+    \\ () => sheetOf('@media print { b { color: blue } }').cssRules[0],
+    \\ () => ((d) => { const o = new MutationObserver(() => {}); o.observe(d, { childList: true }); d.appendChild(d.createElement('x')); const r = o.takeRecords()[0]; o.disconnect(); return r; })(new Document()),
+    \\ () => new AudioContext()]
 ;
 
-/// What a kept child whose first read's wrap failed leaves behind.
-const KeptChildClass = enum {
-    /// The child outlives its owner: one object.
-    a_child_outlives_owner,
-    /// The whole tree stays: the owner and its node document with it.
-    b_whole_tree_stays,
-};
-
-/// The accessors the sweep finds leaving objects owned by nobody today, none
-/// of them a fresh result: each is a [SameObject] or cached child whose FIRST
-/// read's wrap failed, which its owner keeps though script never got it, and
-/// whose owner's teardown then never frees it ([ruling leak2-6]: the
-/// kept-child class is a queue item and an issue of its own; this lane's
-/// binding never touches these - the default-keep control above). Keyed
-/// `<the fixture's constructor>.<attribute>`. It only goes down: a key no
-/// longer leaking fails the sweep until it is removed here.
-const known_kept_child_leaks = [_]struct { []const u8, KeptChildClass }{
-    .{ "DOMQuad.p1", .a_child_outlives_owner },
-    .{ "DOMQuad.p2", .a_child_outlives_owner },
-    .{ "DOMQuad.p3", .a_child_outlives_owner },
-    .{ "DOMQuad.p4", .a_child_outlives_owner },
-    .{ "Document.implementation", .a_child_outlives_owner },
-    .{ "Document.applets", .a_child_outlives_owner },
-    .{ "Document.anchors", .b_whole_tree_stays },
-    .{ "Document.childNodes", .b_whole_tree_stays },
-    .{ "Document.children", .b_whole_tree_stays },
-    .{ "Document.embeds", .b_whole_tree_stays },
-    .{ "Document.forms", .b_whole_tree_stays },
-    .{ "Document.images", .b_whole_tree_stays },
-    .{ "Document.links", .b_whole_tree_stays },
-    .{ "Document.plugins", .b_whole_tree_stays },
-    .{ "Document.scripts", .b_whole_tree_stays },
-    .{ "HTMLInputElement.attributeStyleMap", .a_child_outlives_owner },
-    .{ "HTMLInputElement.classList", .a_child_outlives_owner },
-    .{ "HTMLInputElement.dataset", .a_child_outlives_owner },
-    .{ "HTMLInputElement.part", .a_child_outlives_owner },
-    .{ "HTMLInputElement.childNodes", .b_whole_tree_stays },
-    .{ "HTMLInputElement.children", .b_whole_tree_stays },
-    .{ "HTMLFormElement.attributeStyleMap", .a_child_outlives_owner },
-    .{ "HTMLFormElement.classList", .a_child_outlives_owner },
-    .{ "HTMLFormElement.dataset", .a_child_outlives_owner },
-    .{ "HTMLFormElement.part", .a_child_outlives_owner },
-    .{ "HTMLFormElement.relList", .a_child_outlives_owner },
-    .{ "HTMLFormElement.childNodes", .b_whole_tree_stays },
-    .{ "HTMLFormElement.children", .b_whole_tree_stays },
-    .{ "HTMLSelectElement.attributeStyleMap", .a_child_outlives_owner },
-    .{ "HTMLSelectElement.classList", .a_child_outlives_owner },
-    .{ "HTMLSelectElement.dataset", .a_child_outlives_owner },
-    .{ "HTMLSelectElement.part", .a_child_outlives_owner },
-    .{ "HTMLSelectElement.childNodes", .b_whole_tree_stays },
-    .{ "HTMLSelectElement.children", .b_whole_tree_stays },
-    .{ "HTMLTableElement.attributeStyleMap", .a_child_outlives_owner },
-    .{ "HTMLTableElement.classList", .a_child_outlives_owner },
-    .{ "HTMLTableElement.dataset", .a_child_outlives_owner },
-    .{ "HTMLTableElement.part", .a_child_outlives_owner },
-    .{ "HTMLTableElement.childNodes", .b_whole_tree_stays },
-    .{ "HTMLTableElement.children", .b_whole_tree_stays },
-};
-
-fn knownKeptChildLeak(key: []const u8) ?usize {
-    for (known_kept_child_leaks, 0..) |known, i| {
-        if (std.mem.eql(u8, known[0], key)) return i;
-    }
-    return null;
+/// What a kept child whose first read's wrap failed leaves behind, named in
+/// a failure: one object (the child outlived its owner), or more (a live
+/// collection held its owner, and the whole tree stayed).
+///
+/// None is expected. The sweep pinned 42 such accessors as a known list
+/// ([ruling leak2-6]) until lane keptchild1 (queue 116 / GitHub #77): a
+/// generated [SameObject] getter draws its child's edge first and names it
+/// only once drawn, gives a child whose keep failed back by what codegen
+/// declares it to be (dom.same_object_cache.Made;
+/// src/webidl/codegen/same_object_children.zig), and the impls' own caches
+/// draw theirs first. Any accessor that leaves an object behind now fails.
+fn keptChildShape(left: usize) []const u8 {
+    return if (left == 1) "the child outlives its owner" else "the whole tree stays";
 }
 
-test "the sweep: every accessor of a constructible object, read with its wraps failing, leaves nothing owned by nobody but the known kept children" {
-    // The known kept children leave objects behind by definition: in a
-    // scope of the test's own, which takes their heap blocks' count at its
-    // end instead of reporting them (`heap_leak_count_out`), so the process
-    // the next test inherits is as this one found it.
+test "the sweep: every accessor of a constructible object, read with its wraps failing, leaves nothing owned by nobody" {
+    // A leak the sweep finds leaves objects behind: in a scope of the
+    // test's own, which takes their heap blocks' count at its end instead of
+    // reporting them (`heap_leak_count_out`), so the process the next test
+    // inherits is as this one found it, and the sweep's own failure names
+    // them.
     var leaked_heap_blocks: usize = 0;
     const scope = try std.heap.c_allocator.create(runtime.BrowserScope);
     scope.* = runtime.BrowserScope.init(std.heap.c_allocator);
@@ -332,6 +296,10 @@ test "the sweep: every accessor of a constructible object, read with its wraps f
     }.slots;
     // "<fixture>:<its constructor>.<name>" for every accessor on each
     // fixture's prototype chain.
+    // A document's own sheet over `text`: its rules, a style rule's style
+    // and styleMap, a media rule's media, the sheet's cssRules and media
+    // (lane keptchild1's fixtures for the [SameObject] children it declared).
+    try page.expect("globalThis.sheetOf = (text) => { const d = new Document().implementation.createHTMLDocument('t'); const s = d.createElement('style'); s.textContent = text; d.head.appendChild(s); return s.sheet; }; 'ready'", "ready");
     const list = try page.string("globalThis.fixtures = " ++ fixtures ++
         \\;
         \\(() => {
@@ -349,10 +317,8 @@ test "the sweep: every accessor of a constructible object, read with its wraps f
         \\})()
     );
     defer testing.allocator.free(list);
-    var unknown: usize = 0;
-    var wrong_class: usize = 0;
+    var leaking: usize = 0;
     var members: usize = 0;
-    var seen: [known_kept_child_leaks.len]bool = @splat(false);
     var lines = std.mem.tokenizeScalar(u8, list, '\n');
     while (lines.next()) |entry| {
         const colon = std.mem.indexOfScalar(u8, entry, ':') orelse continue;
@@ -378,29 +344,12 @@ test "the sweep: every accessor of a constructible object, read with its wraps f
         const after = live(scope);
         if (after <= before) continue;
         const left = after - before;
-        const known = knownKeptChildLeak(key) orelse {
-            unknown += 1;
-            std.debug.print("sweep: {s} left {d} platform object(s) owned by nothing, and is not a known kept child\n", .{ key, left });
-            continue;
-        };
-        seen[known] = true;
-        const class: KeptChildClass = if (left == 1) .a_child_outlives_owner else .b_whole_tree_stays;
-        if (class != known_kept_child_leaks[known][1]) {
-            wrong_class += 1;
-            std.debug.print("sweep: {s} left {d} platform object(s): class {s}, listed as {s}\n", .{ key, left, @tagName(class), @tagName(known_kept_child_leaks[known][1]) });
-        }
+        leaking += 1;
+        std.debug.print("sweep: {s} left {d} platform object(s) owned by nothing ({s})\n", .{ key, left, keptChildShape(left) });
     }
-    var gone: usize = 0;
-    for (known_kept_child_leaks, seen) |known, was_seen| {
-        if (was_seen) continue;
-        gone += 1;
-        std.debug.print("sweep: {s} no longer leaks: remove it from known_kept_child_leaks\n", .{known[0]});
-    }
-    std.debug.print("sweep: {d} accessors read with their wraps failing; {d} known kept children still leak, {d} unknown leaks, {d} known no longer leak\n", .{ members, known_kept_child_leaks.len - gone, unknown, gone });
+    std.debug.print("sweep: {d} accessors read with their wraps failing; {d} left objects owned by nothing\n", .{ members, leaking });
     try testing.expect(members > 1000);
-    try testing.expectEqual(@as(usize, 0), unknown);
-    try testing.expectEqual(@as(usize, 0), wrong_class);
-    try testing.expectEqual(@as(usize, 0), gone);
+    try testing.expectEqual(@as(usize, 0), leaking);
 }
 
 test "the binding frees a fresh result only when nothing else may own it: a pending-activity keep or a wrapper leaves it" {

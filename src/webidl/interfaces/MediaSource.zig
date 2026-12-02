@@ -272,8 +272,8 @@ pub const MediaSource = struct {
             return cached;
         }
         const value = try MediaSourceImpl.get_handle(instance);
+        try @import("dom").same_object_cache.made(instance, value, "handle", .impl_keeps);
         state.own.cached_handle = value;
-        @import("dom").same_object_cache.made(instance, value, "handle");
         return value;
     }
 

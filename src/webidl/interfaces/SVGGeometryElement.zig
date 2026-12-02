@@ -373,8 +373,8 @@ pub const SVGGeometryElement = struct {
             return cached;
         }
         const value = try SVGGeometryElementImpl.get_pathLength(instance);
+        try @import("dom").same_object_cache.made(instance, value, "pathLength", .impl_keeps);
         state.own.cached_pathLength = value;
-        @import("dom").same_object_cache.made(instance, value, "pathLength");
         return value;
     }
 

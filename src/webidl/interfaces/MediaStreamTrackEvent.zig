@@ -204,8 +204,8 @@ pub const MediaStreamTrackEvent = struct {
             return cached;
         }
         const value = try MediaStreamTrackEventImpl.get_track(instance);
+        try @import("dom").same_object_cache.made(instance, value, "track", .impl_keeps);
         state.own.cached_track = value;
-        @import("dom").same_object_cache.made(instance, value, "track");
         return value;
     }
 };

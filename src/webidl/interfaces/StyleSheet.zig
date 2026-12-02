@@ -219,8 +219,8 @@ pub const StyleSheet = struct {
             return cached;
         }
         const value = try StyleSheetImpl.get_media(instance);
+        try @import("dom").same_object_cache.made(instance, value, "media", .per_miss);
         state.own.cached_media = value;
-        @import("dom").same_object_cache.made(instance, value, "media");
         return value;
     }
 

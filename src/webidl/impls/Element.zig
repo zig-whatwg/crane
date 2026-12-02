@@ -721,22 +721,23 @@ pub fn get_attributes(instance: *runtime.Instance) anyerror!*runtime.Instance {
     // Create a NamedNodeMap whose element is this one (its construction
     // argument)
     const named_node_map = interfaces.NamedNodeMap.initWith(runtime.allocatorOf(instance), instance.ctx, .{ .element = instance }) catch return error.OutOfMemory;
-    errdefer interfaces.NamedNodeMap.deinit(named_node_map);
 
     // The map reads this element's list whenever it is asked - it is live -
     // so there is nothing to copy into it.
-
-    // Cache the NamedNodeMap for future accesses, with the generation that
-    // proves it is still this map at deinit: in place, through the holder
-    // read now (the map's construction may have grown the block).
-    rare_data.keptSet(internal.rareHolder(), .named_node_map, named_node_map);
 
     // [SameObject]: the element keeps the map's wrapper too, whoever read it
     // first (dom.same_object_cache.made) - the edge the generated getter drew
     // while it kept a second copy of this pointer in Element's State (lane
     // cg1, N1: that copy is gone; Blink's ElementRareDataVector traces its
-    // kAttributeMap). Ended in `deinitOwn`.
-    dom.same_object_cache.made(instance, named_node_map, "attributes");
+    // kAttributeMap). Ended in `deinitOwn`. The edge FIRST, and the element
+    // names the map only once it is drawn: a failed one frees the map made
+    // here, whole, and fails the read (lane keptchild1, queue 116).
+    try dom.same_object_cache.made(instance, named_node_map, "attributes", .per_miss);
+
+    // Cache the NamedNodeMap for future accesses, with the generation that
+    // proves it is still this map at deinit: in place, through the holder
+    // read now (the map's construction may have grown the block).
+    rare_data.keptSet(internal.rareHolder(), .named_node_map, named_node_map);
 
     return named_node_map;
 }

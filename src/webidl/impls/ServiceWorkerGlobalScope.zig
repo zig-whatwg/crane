@@ -33,8 +33,6 @@ pub const ImplError = error{
 
 /// The scope's own state.
 pub const InternalState = struct {
-    /// Lazily initialized CookieStore instance (SameObject)
-    cookie_store: ?*runtime.Instance = null,
     allocator: std.mem.Allocator,
 };
 
@@ -82,16 +80,16 @@ pub fn get_serviceWorker(instance: *runtime.Instance) anyerror!*runtime.Instance
 /// Returns the CookieStore for this service worker's origin.
 pub fn get_cookieStore(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const internal = instance.getState(State).own._internal orelse return error.NotImplemented;
-    // Lazy initialization (SameObject behavior)
-    if (internal.cookie_store) |store| return store;
+    // A new object each call: the generated [SameObject] cache is the one
+    // copy, made per miss (codegen same_object_children.zig). A second copy
+    // here, never freed, kept an object whose first wrap failed until the
+    // Browser ended (lane keptchild1, queue 116).
     // [SecureContext]: a service worker's global is always one.
-    const cookie_store = interfaces.CookieStore.initWith(
+    return interfaces.CookieStore.initWith(
         internal.allocator,
         instance.ctx,
         .{ .is_secure_context = true },
     ) catch return error.OutOfMemory;
-    internal.cookie_store = cookie_store;
-    return cookie_store;
 }
 
 /// Operation: skipWaiting (4.1.4).

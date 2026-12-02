@@ -227,8 +227,8 @@ pub const ShadowAnimation = struct {
             return cached;
         }
         const value = try ShadowAnimationImpl.get_sourceAnimation(instance);
+        try @import("dom").same_object_cache.made(instance, value, "sourceAnimation", .impl_keeps);
         state.own.cached_sourceAnimation = value;
-        @import("dom").same_object_cache.made(instance, value, "sourceAnimation");
         return value;
     }
 };

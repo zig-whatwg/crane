@@ -766,7 +766,15 @@ uncollected; they are a pair's figures, compared only within the pass.
 2026-11-15, 2026-11-17 and 2026-11-25):
 
 - time and instructions, on the default pass: a row is over when the tip's median over the base's
-  is above the bar and the two sides' launches do not overlap;
+  is above the bar and the two sides' launches do not overlap - and **rule (a) applies to time
+  and instructions too** ([ruling tools2-6], lane tools2, GitHub #82): when the launches of both
+  sides together form two levels (the steady figure's grouping: two groups at least 3% apart, 2+
+  launches in each, each tighter than half the gap) and the sides share one, the row is read
+  level against level. A level both sides reached that reads above the bar, with that level's
+  launches apart, is OVER - a real change the two-level medians can hide; a row above the bar
+  whose every shared level reads within it is CLEARED (a), printed whole in a section of its own
+  (`TIME AND INSTRUCTIONS ABOVE THE BAR, CLEARED BY (a) LEVEL AGAINST LEVEL`). Sides that share
+  no level are read by the plain rule, every launch printed;
 - memory, on the steady figure and the peak of the **memory pass** - the medians of all its
   launches - and only there: the default pass's memory figures are printed for information (the
   ring is on, so the same bytes read in two levels by chance) and never fail the verdict. A
@@ -782,12 +790,67 @@ uncollected; they are a pair's figures, compared only within the pass.
 
 `cost` prints the geometric means, every row above the bar with each launch's value on both sides
 and its verdict (`CLEARED (a)`, `CLEARED (b)` or `OVER THE BAR`, with why), and a table of all
-rows (`!` above the bar and not cleared, `c` a memory-pass figure the rule clears, `i` a
-default-pass memory figure above the bar, for information, `*` the sides' launches apart, `L` two
-levels); under a row marked `L`, one line per leveled figure gives each level's footprint, each
-side's launches on it and the tip / base ratio on it (`-` where one side never reached it), so a
-bimodal row's two levels are reported separately (lane cost1, 2026-11-29). Its last line is the pair's verdict, and it exits 1 when a row is over the bar and not
-cleared. Without a memory pass it says that memory was not judged.
+rows (`!` above the bar and not cleared, `c` above it and cleared - a memory-pass figure by (a) or
+(b), a time or instruction figure level against level - `i` a default-pass memory figure above
+the bar, for information, `*` the sides' launches apart, `L` two levels); under a row marked `L`,
+one line per leveled figure (`time`, `instr`, `steady`, `peak`, `collected`) gives each level's
+figure, each side's launches on it and the tip / base ratio on it (`-` where one side never
+reached it), so a bimodal row's two levels are reported separately (lane cost1, 2026-11-29). Its
+last line is the pair's verdict, and it exits 1 when a row is over the bar and not cleared.
+Without a memory pass it says that memory was not judged.
+
+**Why time and instructions are read level against level** (lane tools2, 2026-12-02, GitHub #82;
+wpt-results/lanes/tools2/item2/). A row's instructions and its median sample can read one of two
+levels per launch, the same build against itself, so a pair marked the row `!` by chance (chat3's
+smalls3 pair: blob.slice instructions 1.082, the tip on the high level in 4 launches of 7 and the
+base in none) and could put it OVER whenever one side's lower level sat a hair above the
+other's. Measured on one release console of main 3047b4ab2 against a copy of itself (chat.local,
+9 launches a side, the warm-up floor in force):
+- blob.slice instructions 2763-2813 M (8 launches) | 3119-3140 M (10), its median sample 9.1-9.75
+  | 11.25-11.9 ms; in 16 of 18 launches the level follows the warm-up's run count (13 runs read
+  high; 12 or 15 low), which the 200 ms floor makes 12 or 13 by chance;
+- the time levels are a median's: every launch, on either level, holds two ~20 ms main-thread
+  stalls in its 10 samples and the same wall total (129-136 ms); on the low level each stall falls
+  inside one sample, on the high one it spans two, and four inflated samples move the median;
+- CPU minus the samples' wall time is 3-5 ms on the low level and 20-22 ms on the high one;
+- not a different V8 collection: a `--trace-gc` console (12 launches of the page, 12 of blob.slice
+  alone, marks calibrated against a forced collection) shows the same collections in the samples
+  on both levels - three incremental mark-compacts 60 ms apart, about 1 ms of pause each, and two
+  or three scavenges.
+
+**What the stalls and the instruction levels are** (lane stalls1, 2026-12-02, GitHub #90;
+wpt-results/lanes/stalls1/: chat.local, a release console of main 1dd1cb284 and an uncommitted
+probe of the same tree that stamps V8's collections and Crane's finalizer drains, per-thread CPU
+read through libproc every ~1.5 ms, the begin and end POSTs stamped in a scratch copy of the
+harness). Both are Crane's own work on the main thread, not V8's and not another thread's:
+- each stall is a V8 collection (a scavenge of 2.4 ms, or a mark-compact of about 1 ms) followed at
+  once by the agent's drain of the finalizers it queued for its dead wrappers (v8_wrapper.cpp
+  `runQueuedFinalizers`, at the next binding exit into script): 65,400 dead Blobs in 12.6-13.3 ms
+  after each scavenge, 14,000-31,000 in 2.7-6.1 ms after each mark-compact, about 195 ns each - 35
+  to 38 ms of the samples' 131. The main thread is running throughout, its user CPU the stall's
+  length; `--trace-gc` shows none of it because it is not a collection's pause;
+- the instruction levels are that drain too, landing between the marks but outside the samples:
+  on the high level a 12-16 ms drain runs inside the begin mark's POST, after perf_bench has read
+  the mark, so the CPU and instructions count it and no sample does. At a fixed warm-up (12, 13 or
+  15 runs, `--warmup-ms=0`, 18 launches) and in 7 launches of the default pass, the high level is
+  exactly the launches with that drain. Off the main thread there are only V8's DefaultWorker
+  threads, 5-10 ms between the marks on either level. So CPU minus wall is work outside the samples,
+  on whichever thread: tools2's reading of it as work on other threads, and of a
+  `--single-threaded-gc` console's 58 ms the same way, did not hold (lesson
+  debugging-cpu-minus-wall-is-not-off-main-cpu-when-a-mark-lands-mid-work.md).
+
+Rows that read two levels in A/A windows (the same build on both sides; lane tools2's scan of
+chat3's aa2-d186db350, chat.local's control-f598cee2b and the window above): blob.slice
+(instructions, time), blob.filereader-memory (instructions), blob.structured-clone (time),
+blob.text-memory (instructions), streams.enqueue-read (instructions),
+streams.pipe-through-decoder (time), fetch.loopback-br (instructions) and
+timers.set-timeout-batch (time). In lane stalls1's probe the finalizer drain is the mechanism of
+blob.slice, blob.structured-clone and streams.pipe-through-decoder (a drain inside the begin POST
+in some launches) and runs inside the samples of the other blob rows; fetch.loopback-br and
+timers.set-timeout-batch run no drain at all (the first's work outside the main thread is the
+network thread's, 24 ms of a 32 ms window), so their levels have another cause. No published
+figure changes: the rule changes only a pair's verdict and table. A change large enough to widen both sides' groups past half the gap between
+the levels leaves no two levels to read, and the plain rule decides it, as before.
 
 **The two readings that clear a row, and why a median needs them** (lane tl2, 2026-11-17). The
 rows of the streams, attributes, page-growth and fetch pages sit on two memory levels: a median of

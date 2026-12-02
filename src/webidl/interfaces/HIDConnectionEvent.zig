@@ -209,8 +209,8 @@ pub const HIDConnectionEvent = struct {
             return cached;
         }
         const value = try HIDConnectionEventImpl.get_device(instance);
+        try @import("dom").same_object_cache.made(instance, value, "device", .impl_keeps);
         state.own.cached_device = value;
-        @import("dom").same_object_cache.made(instance, value, "device");
         return value;
     }
 };
