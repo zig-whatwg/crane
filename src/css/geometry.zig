@@ -570,6 +570,7 @@ pub fn fromDictionary(other: MatrixInit) error{TypeError}!Matrix {
 pub fn parseTransformList(allocator: std.mem.Allocator, transform_list: []const u8) std.mem.Allocator.Error!?Matrix {
     const properties = @import("properties.zig");
     const box_transform_values = @import("box_transform_values.zig");
+    const math = @import("math_values.zig");
     // 1. The empty string is "matrix(1, 0, 0, 1, 0, 0)".
     const text = if (transform_list.len == 0) "matrix(1, 0, 0, 1, 0, 0)" else transform_list;
     // 2. Parse it with the transform property's grammar. A CSS-wide keyword
@@ -598,32 +599,67 @@ pub fn parseTransformList(allocator: std.mem.Allocator, transform_list: []const 
             if (unit == .percent or unit.absoluteScale() == null) return null;
         }
     };
+    // sibling-index() and sibling-count() count a tree this parse has none of:
+    // failure (the spec's "keyword other than none ... relative" rule reaches
+    // every value the string cannot settle by itself).
+    if (list.needsTreeCounts()) return null;
     const computed = try list.compute(allocator, .{});
     defer computed.unref();
-    const doubled = try list.compute(allocator, .{
-        .font_size = 32,
-        .root_font_size = 32,
-        .line_height = 38.4,
-        .root_line_height = 38.4,
-        .viewport_width = 2048,
-        .viewport_height = 1536,
-    });
-    defer doubled.unref();
+    // A value that moves with the font and viewport metrics is relative, one
+    // that does not is absolute. A calculation that mentions a relative unit
+    // can still be flat at two metric sets (sign(1em) is 1 at 16px and at
+    // 32px), so the computed value is read under four sets: the defaults,
+    // doubled, all zero (sign(1em - 10px) is -1 there) and very large.
+    const metrics = [_]math.Context{
+        .{
+            .font_size = 32,
+            .root_font_size = 32,
+            .line_height = 38.4,
+            .root_line_height = 38.4,
+            .viewport_width = 2048,
+            .viewport_height = 1536,
+        },
+        .{
+            .font_size = 0,
+            .root_font_size = 0,
+            .line_height = 0,
+            .root_line_height = 0,
+            .viewport_width = 0,
+            .viewport_height = 0,
+        },
+        .{
+            .font_size = 1e6,
+            .root_font_size = 1e6,
+            .line_height = 1.2e6,
+            .root_line_height = 1.2e6,
+            .viewport_width = 1e7,
+            .viewport_height = 1e7,
+        },
+    };
     // 4. 2dTransform: false when any function is a three-dimensional one
     //    (CSS Transforms 2 §13: matrix3d, translate3d, translateZ, scale3d,
     //    scaleZ, rotate3d, rotateX, rotateY, rotateZ, perspective).
     var two_dimensional = true;
-    for (computed.items, doubled.items) |function, other| {
-        for (function.arguments, other.arguments) |argument, again| {
-            if (argument != .literal or again != .literal) return null;
+    for (computed.items) |function| {
+        for (function.arguments) |argument| {
+            if (argument != .literal) return null;
             if (argument.literal.unit == .percent) return null;
-            const a = argument.literal.value;
-            const b = again.literal.value;
-            if (a != b and !(std.math.isNan(a) and std.math.isNan(b))) return null;
         }
         switch (function.kind) {
             .matrix3d, .translate3d, .translateZ, .scale3d, .scaleZ, .rotate3d, .rotateX, .rotateY, .rotateZ, .perspective => two_dimensional = false,
             else => {},
+        }
+    }
+    for (metrics) |context| {
+        const other = try list.compute(allocator, context);
+        defer other.unref();
+        for (computed.items, other.items) |function, again_function| {
+            for (function.arguments, again_function.arguments) |argument, again| {
+                if (again != .literal) return null;
+                const a = argument.literal.value;
+                const b = again.literal.value;
+                if (a != b and !(std.math.isNan(a) and std.math.isNan(b))) return null;
+            }
         }
     }
     // 5-6. Each function's matrix (Transforms 1 §15), post-multiplied left
@@ -668,6 +704,21 @@ test "6.2 parse a string into an abstract matrix" {
     try testing.expect((try parseTransformList(allocator, "translateX(10%)")) == null);
     try testing.expect((try parseTransformList(allocator, "translate(1vw)")) == null);
     try testing.expect((try parseTransformList(allocator, "translateX(calc(1px + 1em))")) == null);
+    // A math function over a relative unit, or over the element tree, is as
+    // relative as the unit: sign(1em) is 1 at every font size but is not a
+    // value the string settles on its own.
+    try testing.expect((try parseTransformList(allocator, "scale(sign(1em))")) == null);
+    try testing.expect((try parseTransformList(allocator, "scale(sibling-index())")) == null);
+    try testing.expect((try parseTransformList(allocator, "translateX(calc(10px * sign(1em - 10px)))")) == null);
+    try testing.expect((try parseTransformList(allocator, "translateX(calc(10px * sibling-index()))")) == null);
+    try testing.expect((try parseTransformList(allocator, "rotate(calc(5deg * sign(1em - 10px)))")) == null);
+    try testing.expect((try parseTransformList(allocator, "rotate(calc(5deg * sibling-count()))")) == null);
+    try testing.expect((try parseTransformList(allocator, "translateX(calc(1vw * sign(1vh - 10px)))")) == null);
+    // Absolute math stays: calc(), sign() of absolute lengths, min().
+    const flat = (try parseTransformList(allocator, "translateX(calc(2 * 2.5px)) scale(sign(2px - 1px))")).?;
+    try testing.expectEqual(@as(f64, 5), flat.m[index(4, 1)]);
+    try testing.expectEqual(@as(f64, 1), flat.m[index(1, 1)]);
+    try testing.expect((try parseTransformList(allocator, "translateX(min(10px, 20px))")) != null);
     try testing.expect((try parseTransformList(allocator, "inherit")) == null);
     try testing.expect((try parseTransformList(allocator, "nonsense(1px)")) == null);
 }
