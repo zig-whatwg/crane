@@ -46,15 +46,17 @@ pub const Rect = struct {
     }
 };
 
-/// ECMAScript Math.min of two numbers: NaN wins, and -0 is less than +0.
-fn jsMin(a: f64, b: f64) f64 {
+/// ECMAScript Math.min of two numbers: NaN wins, and -0 is less than +0
+/// (Geometry's "NaN-safe minimum").
+pub fn jsMin(a: f64, b: f64) f64 {
     if (std.math.isNan(a) or std.math.isNan(b)) return std.math.nan(f64);
     if (a == 0 and b == 0) return if (std.math.signbit(a)) a else b;
     return @min(a, b);
 }
 
-/// ECMAScript Math.max of two numbers: NaN wins, and +0 is greater than -0.
-fn jsMax(a: f64, b: f64) f64 {
+/// ECMAScript Math.max of two numbers: NaN wins, and +0 is greater than -0
+/// (Geometry's "NaN-safe maximum").
+pub fn jsMax(a: f64, b: f64) f64 {
     if (std.math.isNan(a) or std.math.isNan(b)) return std.math.nan(f64);
     if (a == 0 and b == 0) return if (std.math.signbit(a)) b else a;
     return @max(a, b);
@@ -923,4 +925,13 @@ test "6.5 flipX and flipY post-multiply a mirror and keep is 2D" {
     try testing.expectEqualSlices(f64, &m.multiplySelf(Matrix.create2d(.{ -1, 0, 0, 1, 0, 0 })).m, &m.flipX().m);
     try testing.expectEqualSlices(f64, &m.multiplySelf(Matrix.create2d(.{ 1, 0, 0, -1, 0, 0 })).m, &m.flipY().m);
     try testing.expect(m.flipX().is_2d);
+}
+
+test "NaN-safe minimum and maximum: one NaN makes NaN, -0 is below +0" {
+    try testing.expect(std.math.isNan(jsMin(1, std.math.nan(f64))));
+    try testing.expect(std.math.isNan(jsMax(std.math.nan(f64), 1)));
+    try testing.expect(std.math.isNan(jsMin(jsMin(0, 0), jsMin(std.math.nan(f64), 0))));
+    try testing.expect(std.math.signbit(jsMin(0.0, -0.0)));
+    try testing.expect(!std.math.signbit(jsMax(-0.0, 0.0)));
+    try testing.expectEqual(@as(f64, -std.math.inf(f64)), jsMin(-std.math.inf(f64), 3));
 }
