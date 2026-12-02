@@ -95,6 +95,11 @@ pub const Options = struct {
     /// `--experimentalStructuredContent`: a tool result carries
     /// McpResponse.format's structuredContent (src/ToolHandler.ts).
     experimental_structured_content: bool = false,
+    /// `--blockedUrlPattern` / `--allowedUrlPattern` (src/config/
+    /// puppeteer-options.ts): URL patterns the browser's network access is
+    /// restricted by (url_policy.zig). Borrowed for the server's life.
+    blocked_url_patterns: ?[]const []const u8 = null,
+    allowed_url_patterns: ?[]const []const u8 = null,
 };
 
 /// MAX_NAVIGATION_SAVED_LIMIT (src/config/mcp-options.ts).

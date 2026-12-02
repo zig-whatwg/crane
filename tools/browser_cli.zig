@@ -250,6 +250,17 @@ pub const OptionsError = error{
 
 /// What a front end prints for a command line `parse` refused, then the
 /// front end's `usage` (none for a refused flag).
+/// --blockedUrlPattern / --allowedUrlPattern's checks (lane mcp4 F2): the
+/// reference's refusal written to `w`, and true; false when the patterns
+/// are accepted. RED stub: TODO lane mcp4 F2.
+pub fn writeUrlPatternError(allocator: std.mem.Allocator, w: *std.Io.Writer, program: []const u8, options: *const Options) !bool {
+    _ = allocator;
+    _ = w;
+    _ = program;
+    _ = options;
+    return false;
+}
+
 pub fn writeOptionsError(w: *std.Io.Writer, program: []const u8, err: OptionsError, bad: []const u8, usage: []const u8) std.Io.Writer.Error!void {
     switch (err) {
         error.RefusedOption => return w.print("{s}: {s}: not supported ({s})\n", .{ program, bad, refusalReason(bad) orelse external_browser }),
