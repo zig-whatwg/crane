@@ -67,6 +67,76 @@ pub fn made(owner: *runtime.Instance, child: *runtime.Instance, comptime attribu
     engine.traceChild(owner, child, slotOf(attribute));
 }
 
+/// The rare-data fields whose child is a LIVE COLLECTION of its owner: a
+/// node's childNodes NodeList and an element's children HTMLCollection. A
+/// live collection holds its root - the owner - by a counted reference
+/// (dom.node_holds.MemberHold, the collection's `root_hold`), released only
+/// by the collection's own destructor.
+fn holdsItsOwner(comptime field: node_rare_data.Field) bool {
+    return field == .child_nodes or field == .children;
+}
+
+/// `collection`, a live collection of `owner` just made for a read of its
+/// [SameObject] `attribute`, is kept as WebKit keeps one (lane keptchild1,
+/// queue 116 / GitHub #83; [ruling keptchild1-2]):
+///
+/// - `owner` has a wrapper (every script read: the binding's `this`): the
+///   owner's wrapper keeps it, an edge (`made`), as before.
+/// - `owner` has none - a NATIVE read of a node no script wrapped
+///   (dom/accessibility.zig reading an input's labels): no edge. An edge
+///   from an unwrapped owner waits in its realm's wrapper cache holding the
+///   child's wrapper STRONGLY until the owner is wrapped or its teardown
+///   ends it - and the collection holds the owner, so that teardown never
+///   comes: the owner, its node document and that document's tree stayed
+///   until the realm ended, with no failure needed
+///   (tests/v8/keptchild1_failed_first_wrap_test.zig). The collection gets
+///   its own wrapper instead, which owns it and is weak: the next full
+///   collection frees it, and its destructor lets the owner's cache go
+///   (`collectionFreed`; dom.refcount's childNodesFreed for childNodes) - the
+///   next read makes another. Script never saw it, so no identity is lost;
+///   a script read wraps the owner first and keeps its list by the binding's
+///   own [SameObject] edge (binding_plumbing.recordSameObjectEdge).
+///
+/// That is WebKit's model: the owner's cache of a collection is WEAK
+/// (NodeListsNodeData's `SingleThreadWeakPtr<ChildNodeList>
+/// m_childNodeList`, the m_atomNameCaches entries removed by ~LiveNodeList
+/// and ~HTMLCollection; Source/WebCore/dom/NodeRareData.h,
+/// ChildNodeList.cpp, WebKit 16e22b7ec4f0), the collection holds its owner
+/// (`const Ref<ContainerNode> m_ownerNode`), and a collection's wrapper is
+/// kept by its owner's opaque root only once script has given it
+/// properties of its own (JSNodeListOwner::isReachableFromOpaqueRoots,
+/// bindings/js/JSNodeListCustom.cpp) - a list no script saw lives only
+/// while its reader's Ref does. Its frees wait for the agent's next safe
+/// point (runtime.gc.DeferredTeardown: nothing is freed while a DOM
+/// algorithm is on the stack), so the native reader's use of it is safe.
+///
+/// A wrap that runs out of memory leaves it cached, unwrapped and freed by
+/// nothing, as `made`'s failed edge does (queue 116's OOM half).
+fn keepCollection(owner: *runtime.Instance, collection: *runtime.Instance, comptime attribute: []const u8) void {
+    if (engine.hasWrapper(owner)) return made(owner, collection, attribute);
+    // A realm with no engine wraps nothing and collects nothing.
+    if (!collection.ctx.hasEngine()) return;
+    const wrapper = engine.retainValue(collection.ctx, .{ .instance = collection }) catch return;
+    wrapper.release();
+}
+
+/// `collection` - a live collection rooted at `owner`, which it held - is
+/// being freed: `owner`'s rare-data caches of it let it go, so the next read
+/// makes another and none names a freed object. Called from the
+/// collection's destructor while it still holds `owner` (WebKit's
+/// ~ChildNodeList -> NodeListsNodeData::removeChildNodeList). Never makes a
+/// wrapper; makes no engine call.
+pub fn collectionFreed(owner: *runtime.Instance, collection: *runtime.Instance) void {
+    // Through the accessors the getters use: a node's own holder for
+    // childNodes, the element's for children (none for a non-element).
+    if (instance_bridge.getNodeBase(owner)) |node| {
+        if (node_rare_data.get(node.rare, .child_nodes) == collection) node_rare_data.clear(&node.rare, .child_nodes);
+    }
+    if (node_rare_data.access(owner)) |element| {
+        if (node_rare_data.get(element.holder.*, .children) == collection) node_rare_data.clear(element.holder, .children);
+    }
+}
+
 /// `owner` no longer keeps the child of its [SameObject] `attribute` that
 /// `made` traced: end the edge, or the one waiting for `owner`'s wrapper -
 /// for an impl that keeps the object itself (Element's NamedNodeMap) and
@@ -117,6 +187,8 @@ pub fn elementReserve(owner: *runtime.Instance, comptime field: node_rare_data.F
 pub fn elementMade(owner: *runtime.Instance, comptime field: node_rare_data.Field, child: *runtime.Instance, comptime attribute: []const u8) void {
     const access = node_rare_data.access(owner).?;
     node_rare_data.putReserved(access.holder, field, child);
+    // A live collection is kept as WebKit keeps one (`keepCollection`).
+    if (comptime holdsItsOwner(field)) return keepCollection(owner, child, attribute);
     made(owner, child, attribute);
 }
 
@@ -168,6 +240,8 @@ pub fn nodeReserve(owner: *runtime.Instance, comptime field: node_rare_data.Fiel
 pub fn nodeMade(owner: *runtime.Instance, comptime field: node_rare_data.Field, child: *runtime.Instance, comptime attribute: []const u8) void {
     const node = instance_bridge.getNodeBase(owner).?;
     node_rare_data.putReserved(&node.rare, field, child);
+    // A live collection is kept as WebKit keeps one (`keepCollection`).
+    if (comptime holdsItsOwner(field)) return keepCollection(owner, child, attribute);
     made(owner, child, attribute);
 }
 

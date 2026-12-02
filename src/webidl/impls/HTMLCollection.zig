@@ -632,6 +632,12 @@ pub fn init(
 pub fn deinit(instance: *runtime.Instance) void {
     const state = instance.getState(State);
     if (state.own._internal) |internal| {
+        // An element's children collection is cached raw in its rare data;
+        // it lets go of it now, while this still holds the element - the
+        // next read makes another (WebKit's ~HTMLCollection removes its
+        // cache entry). A collection no script saw is freed while its
+        // element lives (dom.same_object_cache `keepCollection`).
+        if (internal.root_hold.get()) |owner| @import("dom").same_object_cache.collectionFreed(owner, instance);
         internal.root_hold.release(instance, live_collections.root_slot);
         internal.deinit();
 
