@@ -60,7 +60,8 @@
   // began, climbing 0.4 GHz per 10 ms, so its 3 short runs and its samples (55 ms in all) were
   // timed on the rise - 1.3x the time it takes once the clock is up, with the same instructions.
   // A floor in time, as criterion (warm_up_time), JMH (timed warm-up iterations) and Google
-  // Benchmark (min_warmup_time) have one.
+  // Benchmark (min_warmup_time) have one. perf_bench asks for it on its default pass only: the
+  // memory and pressure passes of a lane's cost pair pass warmup_ms=0 ([ruling netthread1-13]).
   const warmupMs = params.has('warmup_ms') ? Math.max(0, +params.get('warmup_ms') || 0) : 200;
   const steps = Math.max(0, +(params.get('steps') || 0));
   const step = Math.max(0, +(params.get('step') || 0));

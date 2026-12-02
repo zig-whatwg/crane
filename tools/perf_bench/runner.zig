@@ -68,6 +68,8 @@ pub const Config = struct {
     /// runs (`--warmup-ms`): the harness keeps warming up until both are
     /// met (GitHub #76: after the settle time the CPU's clock is still
     /// rising, and a workload whose runs are short was timed on the rise).
+    /// The default pass's only: the memory and pressure passes keep the
+    /// runs alone (`warmupMsOfPass`, [ruling netthread1-13]).
     warmup_ms: u32 = 200,
     /// How long a page is left alone after each timed workload (and before
     /// its done mark) for the steady footprint (`footprint_settled`).
@@ -673,7 +675,7 @@ pub const Runner = struct {
         const n_instances: u32 = if (page.kind == .instances) @min(page.instances, max_instances) else 1;
 
         // The floor the collector holds a timed page's warm-up to.
-        const floor = warmupFloorFor(page, self.config.warmup, self.config.warmup_ms);
+        const floor = warmupFloorFor(page, self.config.warmup, warmupMsOfPass(self.pass(), self.config.warmup_ms));
         // The flags the journal records are the first instance's.
         var collector: Collector = .{
             .arena = collector_arena.allocator(),
@@ -953,9 +955,11 @@ pub const Runner = struct {
     }
 
     fn pageUrl(self: *const Runner, arena: Allocator, page: suite_mod.Page, token: []const u8) ![]const u8 {
-        const url = try pageUrlFor(arena, self.server.port(), page, token, self.config.iterations, self.config.warmup, self.config.warmup_ms, self.config.settle_ms);
-        if (self.config.pressure) return pressureUrl(arena, page, url);
-        return if (self.config.collected) collectedUrl(arena, page, url) else url;
+        return passUrl(arena, self.server.port(), page, token, self.config.iterations, self.config.warmup, self.config.warmup_ms, self.config.settle_ms, self.pass());
+    }
+
+    fn pass(self: *const Runner) Pass {
+        return passOf(self.config.collected, self.config.pressure);
     }
 
     fn writeRecords(self: *Runner, records: []const journal.Record) !void {
@@ -1012,6 +1016,41 @@ pub const WarmupFloor = struct { runs: u32 = 0, ms: u32 = 0 };
 pub fn warmupFloorFor(page: suite_mod.Page, warmup: u32, warmup_ms: u32) WarmupFloor {
     if (page.kind != .timed) return .{};
     return .{ .runs = warmup, .ms = warmup_ms };
+}
+
+/// Which pass of a run a launch belongs to: the default pass (time,
+/// instructions; a published round's only pass), the memory pass of a
+/// lane's cost pair (`--collected`) or its pressure pass (`--pressure`).
+pub const Pass = enum { default, memory, pressure };
+
+pub fn passOf(collected: bool, pressure: bool) Pass {
+    if (pressure) return .pressure;
+    return if (collected) .memory else .default;
+}
+
+/// The warm-up floor in time a pass asks a timed page for: `--warmup-ms` on
+/// the default pass, where time is read on a clock that has to be up
+/// (GitHub #76); none on the memory and pressure passes, which keep the
+/// warm-up of runs alone, so that what the memory bar reads is not the
+/// garbage a longer warm-up leaves ([ruling netthread1-13]: lane
+/// netthread1's method run read 0.35x to 1.87x steady figures with the
+/// floor).
+pub fn warmupMsOfPass(pass: Pass, warmup_ms: u32) u32 {
+    return switch (pass) {
+        .default => warmup_ms,
+        .memory, .pressure => 0,
+    };
+}
+
+/// The URL a launch of `pass` opens (`pageUrlFor`, with the pass's warm-up
+/// floor and, on the memory and pressure passes, their marks).
+pub fn passUrl(arena: Allocator, port: u16, page: suite_mod.Page, token: []const u8, iterations: u32, warmup: u32, warmup_ms: u32, settle_ms: u32, pass: Pass) ![]const u8 {
+    const url = try pageUrlFor(arena, port, page, token, iterations, warmup, warmupMsOfPass(pass, warmup_ms), settle_ms);
+    return switch (pass) {
+        .default => url,
+        .memory => collectedUrl(arena, page, url),
+        .pressure => pressureUrl(arena, page, url),
+    };
 }
 
 /// A timed page's URL in the pressure pass (`Config.pressure`): its collected
@@ -1493,6 +1532,29 @@ test "the warm-up floor a launch holds its page to: the run's for a timed page, 
         .{ .page = "memory/idle.html", .kind = .idle, .settle_ms = 3000, .workloads = &.{"memory.idle-page"} },
         .{ .page = "memory/elements-detached-div.html", .kind = .retained, .count = 100000, .settle_ms = 3000, .workloads = &.{"elements.detached-div"} },
     }) |page| try testing.expectEqual(WarmupFloor{}, warmupFloorFor(page, 3, 200));
+}
+
+test "each pass asks for its own warm-up: the default pass the floor in time, the memory and pressure passes the runs alone ([ruling netthread1-13])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectEqual(Pass.default, passOf(false, false));
+    try testing.expectEqual(Pass.memory, passOf(true, false));
+    // `--pressure` sets `collected` with it (main.zig).
+    try testing.expectEqual(Pass.pressure, passOf(true, true));
+    try testing.expectEqual(@as(u32, 200), warmupMsOfPass(.default, 200));
+    try testing.expectEqual(@as(u32, 0), warmupMsOfPass(.memory, 200));
+    try testing.expectEqual(@as(u32, 0), warmupMsOfPass(.pressure, 200));
+    const timed: suite_mod.Page = .{ .page = "workloads/fetch.html", .kind = .timed, .workloads = &.{"fetch.loopback-stream"} };
+    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/fetch.html?perf=crane.4.0.0&iterations=10&warmup=3&warmup_ms=200&steps=0&settle=500", try passUrl(a, 8123, timed, "crane.4.0.0", 10, 3, 200, 500, .default));
+    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/fetch.html?perf=crane.4.0.0&iterations=10&warmup=3&warmup_ms=0&steps=0&settle=500&collect=1", try passUrl(a, 8123, timed, "crane.4.0.0", 10, 3, 200, 500, .memory));
+    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/fetch.html?perf=crane.4.0.0&iterations=10&warmup=3&warmup_ms=0&steps=0&settle=500&collect=1&pressure=1", try passUrl(a, 8123, timed, "crane.4.0.0", 10, 3, 200, 500, .pressure));
+    // The collector holds each pass's page to that pass's floor.
+    try testing.expectEqual(WarmupFloor{ .runs = 3, .ms = 200 }, warmupFloorFor(timed, 3, warmupMsOfPass(.default, 200)));
+    try testing.expectEqual(WarmupFloor{ .runs = 3, .ms = 0 }, warmupFloorFor(timed, 3, warmupMsOfPass(.memory, 200)));
+    // A page that is not timed has no warm-up in any pass.
+    const chain: suite_mod.Page = .{ .page = "load/news.html", .kind = .chain, .steps = 10, .workloads = &.{"load.news"} };
+    try testing.expectEqualStrings("http://127.0.0.1:8123/load/news.html?perf=t.0&iterations=10&warmup=3&steps=10&settle=500", try passUrl(a, 8123, chain, "t.0", 10, 3, 200, 500, .memory));
 }
 
 test "a collected pass: a timed page's URL asks for it, and no other page's URL changes" {

@@ -1739,7 +1739,7 @@ fn writeWarmupNotes(w: W, changes: []const WarmupChange) !void {
     for (changes) |c| {
         try w.print("<p class=\"chart-note\">From round {d} each timed workload warms up for at least {d:.0} ms", .{ c.round, c.min_ms });
         if (c.before_ms > 0) try w.print(" ({d:.0} ms before)", .{c.before_ms});
-        try w.print(" as well as its {d} runs before it is timed: after the idle time before a workload the CPU&rsquo;s clock is still rising, and a workload whose runs are short was timed on the rise (GitHub #76). Such rows read lower from round {d} on: a change of method, not of Crane.</p>\n", .{ c.min_runs, c.round });
+        try w.print(" as well as its {d} runs before it is timed: after the idle time before a workload the CPU&rsquo;s clock is still rising, and a workload whose runs are short was timed on the rise (GitHub #76). From round {d} on, time, instructions and the round&rsquo;s memory figures read differently - a change of method, not of Crane: a row whose runs are short reads faster; a row that leaves garbage retires more instructions between its marks, as V8&rsquo;s background collector now runs during the samples and the count is the whole process&rsquo;s, while the main thread&rsquo;s time is not; and the memory figures follow what the longer warm-up left. Every engine in a round runs the same harness, so its engines still compare with one another; a lane&rsquo;s cost pair reads memory on a pass that keeps the runs alone, so its memory verdicts are unchanged.</p>\n", .{ c.min_runs, c.round });
     }
 }
 
@@ -3228,7 +3228,7 @@ test "the warm-up floor: the round where it changes is marked, in a sentence, an
     var out: Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     try writeWarmupNotes(&out.writer, changes);
-    try testing.expectEqualStrings("<p class=\"chart-note\">From round 1 each timed workload warms up for at least 200 ms as well as its 3 runs before it is timed: after the idle time before a workload the CPU&rsquo;s clock is still rising, and a workload whose runs are short was timed on the rise (GitHub #76). Such rows read lower from round 1 on: a change of method, not of Crane.</p>\n", out.written());
+    try testing.expectEqualStrings("<p class=\"chart-note\">From round 1 each timed workload warms up for at least 200 ms as well as its 3 runs before it is timed: after the idle time before a workload the CPU&rsquo;s clock is still rising, and a workload whose runs are short was timed on the rise (GitHub #76). From round 1 on, time, instructions and the round&rsquo;s memory figures read differently - a change of method, not of Crane: a row whose runs are short reads faster; a row that leaves garbage retires more instructions between its marks, as V8&rsquo;s background collector now runs during the samples and the count is the whole process&rsquo;s, while the main thread&rsquo;s time is not; and the memory figures follow what the longer warm-up left. Every engine in a round runs the same harness, so its engines still compare with one another; a lane&rsquo;s cost pair reads memory on a pass that keeps the runs alone, so its memory verdicts are unchanged.</p>\n", out.written());
     // A later change of the floor says what it was.
     out.clearRetainingCapacity();
     try writeWarmupNotes(&out.writer, &.{.{ .round = 5, .min_runs = 3, .min_ms = 300, .before_ms = 200 }});
