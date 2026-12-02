@@ -102,7 +102,12 @@ pub const Sample = struct {
 pub const Function = struct {
     allocator: Allocator,
     mode: Mode,
+    /// The calcMode the animation samples with: the attribute's, or
+    /// discrete for a type with no addition.
     calc_mode: CalcMode,
+    /// The calcMode attribute's, which keyTimes and keySplines are checked
+    /// against (see readKeyTimes).
+    written_calc_mode: CalcMode,
     supports_addition: bool,
     /// additive="sum" (2.11; 3.3.6).
     additive: bool,
@@ -127,13 +132,15 @@ pub const Function = struct {
         // that support addition" (Blink SVGAnimateElement::
         // CalculateAnimationMode: no animation otherwise).
         if (!options.supports_addition and (mode == .by or mode == .from_by)) return null;
+        const written_calc_mode = parseCalcMode(spec.calc_mode);
         var self: Function = .{
             .allocator = allocator,
             .mode = mode,
+            .written_calc_mode = written_calc_mode,
             // 3.2.3: "if the attribute does not support linear interpolation
             // (e.g. for strings), the calcMode attribute is ignored and
             // discrete interpolation is used."
-            .calc_mode = if (options.supports_addition) parseCalcMode(spec.calc_mode) else .discrete,
+            .calc_mode = if (options.supports_addition) written_calc_mode else .discrete,
             .supports_addition = options.supports_addition,
             // 3.3.6, 3.3.1: "Attribute types such as strings and Booleans for
             // which addition is not defined, cannot support additive
@@ -205,12 +212,21 @@ pub const Function = struct {
     }
 
     /// keyTimes (SMIL 3.2.3; SVG Animations 2 2.10). False: in error.
+    ///
+    /// The list is checked against the calcMode WRITTEN, also for a type
+    /// animated discretely whatever calcMode says: SMIL 3.2.3 has such a type
+    /// ignore the attribute, but Chrome, Firefox and Safari all check
+    /// keyTimes and keySplines against it (Blink SVGAnimationElement::
+    /// CheckAnimationParameters and CalculateKeyTimesIndex; Gecko
+    /// SMILAnimationFunction::CheckKeyTimes with GetCalcMode, the attribute;
+    /// WebKit SVGAnimationElement::startedActiveInterval; read 2026-12-02).
+    /// Golden rule 2: no newer spec, the three browsers agree.
     fn readKeyTimes(self: *Function, spec: Spec, options: Options) Allocator.Error!bool {
         const text = spec.key_times orelse return true;
         // "If the interpolation mode is paced, the keyTimes attribute is
         // ignored"; "If the simple duration is indefinite, any keyTimes
         // specification will be ignored."
-        if (self.calc_mode == .paced or options.simple_duration_indefinite) return true;
+        if (self.written_calc_mode == .paced or options.simple_duration_indefinite) return true;
         if (!try parseNumberList(self.allocator, text, &self.key_times)) return false;
         const times = self.key_times.items;
         // "there must be exactly as many values in the keyTimes list as in
@@ -228,14 +244,15 @@ pub const Function = struct {
         // must be 0, and the last time value in the list must be 1"; "For
         // discrete animation, the first time value in the list must be 0."
         if (times[0] != 0) return false;
-        if (self.calc_mode != .discrete and times[times.len - 1] != 1) return false;
+        if (self.written_calc_mode != .discrete and times[times.len - 1] != 1) return false;
         return true;
     }
 
     /// keySplines (SMIL 3.2.3; SVG Animations 2 2.10): "ignored unless the
-    /// calcMode is set to spline". False: in error.
+    /// calcMode is set to spline" - the calcMode written (readKeyTimes).
+    /// False: in error.
     fn readKeySplines(self: *Function, spec: Spec) Allocator.Error!bool {
-        if (self.calc_mode != .spline) return true;
+        if (self.written_calc_mode != .spline) return true;
         // A spline animation needs its control points (Blink
         // CheckAnimationParameters: no keySplines, no animation).
         const text = spec.key_splines orelse return false;
