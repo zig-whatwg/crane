@@ -1,4 +1,4 @@
-//! Generated from: html-insertion-streaming.idl
+//! Generated from: trusted-types.idl
 //!
 //! This file is AUTO-GENERATED. Do not edit manually.
 

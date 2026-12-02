@@ -24,15 +24,11 @@ pub const Exception = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{
             .{ .name = "LegacyNamespace", .value = .{ .identifier = "WebAssembly" } },
-            .{ .name = "Exposed", .value = .{ .identifier_list = &.{ "Window", "Worker", "Worklet" } } },
+            .{ .name = "Exposed", .value = .{ .identifier = "*" } },
         };
 
         /// Global contexts where this interface is exposed
-        pub const exposed_in = .{
-            .Window = true,
-            .Worker = true,
-            .Worklet = true,
-        };
+        pub const exposed_in_all_contexts = true;
 
         /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
         pub const properties = .{

@@ -22,7 +22,6 @@ pub const RTCOutboundRtpStreamStats = struct {
     retransmittedBytesSent: ?u64 = null,
     rtxSsrc: ?u32 = null,
     targetBitrate: ?f64 = null,
-    totalEncodedBytesTarget: ?u64 = null,
     frameWidth: ?u32 = null,
     frameHeight: ?u32 = null,
     framesPerSecond: ?f64 = null,

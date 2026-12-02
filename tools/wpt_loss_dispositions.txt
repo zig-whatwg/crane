@@ -2467,3 +2467,14 @@ kind = user-ruling
 why = 10 -> 8 (-2): TIMEOUT on "Going back over pushstate to creation URL" (and NOTRUN on the 10th subtest) on the first run of the 32-runner generation 238 sweep (sweep-100cedcd31); the sweep's retry ran OK 10/10 and the bug-finding sweep ran OK 10/10. Upstream test race wpt#65471 (iframe posts 'done' while parsing while test listens after onload; Firefox 0/10 TIMEOUT; Crane passes 10/10 alone and in hard1-c's 3/3 + 10/10 verify reruns; background in docs/lessons/debugging-a-wpt-that-waits-for-a-message-after-load-may-have-missed-it.md). Accepted for generation 238 publication while keeping the known build difference (tools/wpt_build_differences.txt) open for follow-up.
 date = 2026-11-26
 decision = The user, 2026-11-26 4:50 PM ET: "1" (accept generation 238 disposition for client-url-creation-url.https.html wpt#65471 sweep-load timeout and publish gh-pages).
+
+[service-workers/service-worker/navigation-timing-extended.https.html]
+generation = 241
+kind = timing-bound
+why = Re-measured after the generation 237 entry went STALE (paths it lists changed since 9e13a4650: 3c5dc4e51, a5e2c07d5, bd44bb491 and others): unchanged cause - "fetchStart should be marked before the Fetch event handler is called" compares the fetch event dispatch time (Service Workers step 17.4.12) with the handler's first performance.now() (step 17.4.13) on the 125 us grid, and the two steps run back to back. Lane flakes5 (queue 121), a diagnostic production runner of eba5f527f (lane flk3's diag-nt marks F7NOW/F7FES/F7STATE, never committed; analysis lane flk3's nt_gaps.py) on server1 in a queued quiet window (load 0.72 at its start, 2026-12-02 10:17 AM ET), the file alone in a fresh runner process per run: unloaded, fetchStart -> handler min 7 / p50 105 / max 561 us, 42/60 pass; under --load=28 (a 32-runner sweep's load) min 45 / p50 53 / max 115 us, 16/40 pass. The per-run tick model predicts every run's result: 60/60 unloaded, 40/40 loaded. At the same tree, --repeat=20 --verify alone: production FAIL 2/20 (chat3, macOS) and 4/20 (server1, Linux), bug-finding 2/20 and 1/20, every failure this assertion. No browser passes the file (Chrome 158, Firefox 161, Safari 27.2: 0/1 on wpt.fyi stable, 2026-12-01); its gate exemption is the follows-majority entry in tools/wpt_gate_exemptions.txt; upstream web-platform-tests/wpt#64636 (open) asks for assert_greater_than_equal. Evidence: wpt-results/lanes/flakes5/repro/window-diag1-linux.log.
+tick_us = 125
+gap_us = min 45 / p50 53 / max 115
+pass_rate = 16/40
+condition = a sweep's load: the file alone in a fresh runner process with 28 busy threads beside it on server1's 32 (wpt_runner --repeat=40 --load=28); unloaded it passes 42/60 (gap min 7 / p50 105 / max 561 us)
+measured_at = eba5f527f
+paths = src/service_worker/fetch_event.zig, src/service_worker/registry.zig, src/hr_time/time_origin.zig, src/hr_time/coarsen.zig, src/dom/performance_timeline.zig

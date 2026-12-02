@@ -10,3 +10,5 @@
 **Fix**: None in Crane: the cached path is the spec's (whatwg/html#8264), and slowing fetches down to dodge a test's assumption is not a fix. The upstream test would need a unique specifier (a counter, `crypto.randomUUID()`); filing that needs the user's OK.
 
 **Takeaway**: **Before chasing a "drained too little" ordering flake, log the inputs the test assumed were fresh (Date.now(), random seeds): a fast engine can make two tests share one.**
+
+**Status (2026-12-02):** fixed upstream by wpt#65105 (merged 2026-11-13) and cherry-picked onto Crane's pin (fork 6ab4d4075, main ba3be9d2a); the three basic.any variants are STABLE over 20 runs in both runs on both OSes (lane wptpick1).

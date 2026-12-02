@@ -103,6 +103,13 @@ pub fn call_streamAfterHTML(instance: *runtime.Instance, options: webidl.Opt(Set
     return try NonDocumentTypeChildNodeImpl.call_streamAfterHTML(instance, options);
 }
 
+/// Extended attributes: [NewObject]
+pub fn call_streamAfterHTMLUnsafe(instance: *runtime.Instance, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!*runtime.Instance {
+    // [NewObject] - Caller owns the returned object
+
+    return try NonDocumentTypeChildNodeImpl.call_streamAfterHTMLUnsafe(instance, options);
+}
+
 /// Extended attributes: [CEReactions]
 pub fn call_beforeHTMLUnsafe(instance: *runtime.Instance, html: TrustedHTMLOrDOMString, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!void {
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
@@ -110,13 +117,6 @@ pub fn call_beforeHTMLUnsafe(instance: *runtime.Instance, html: TrustedHTMLOrDOM
     defer runtime.CEReactions.end(ce_scope);
 
     return try NonDocumentTypeChildNodeImpl.call_beforeHTMLUnsafe(instance, html, options);
-}
-
-/// Extended attributes: [NewObject]
-pub fn call_streamAfterHTMLUnsafe(instance: *runtime.Instance, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!*runtime.Instance {
-    // [NewObject] - Caller owns the returned object
-
-    return try NonDocumentTypeChildNodeImpl.call_streamAfterHTMLUnsafe(instance, options);
 }
 
 /// Extended attributes: [CEReactions]

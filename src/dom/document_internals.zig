@@ -384,6 +384,31 @@ pub fn incrementUnloadCounter(instance: *runtime.Instance) void {
     }
 }
 
+/// Whether `instance` is running HTML "unload a document" from its step 10 on:
+/// its pagehide, visibilitychange and unload listeners - and the microtasks
+/// after them - run now, or its frames' do inside its unload. That is: its
+/// unload counter is raised, it was completely loaded (HTML "completely
+/// finish loading" step 2, its completely loaded time), and it is no longer
+/// showing. The steps to fire beforeunload raise the unload counter too, but
+/// a completely loaded page stays showing through them: unload step 10 is
+/// what sets page showing to false, just before pagehide. A document that
+/// never completed its load is never "running unload" here; the back/forward
+/// cache keeps none such (dom.bfcache.mayKeep), which is what this answers
+/// for. (A window.stop() also marks a document completely loaded without
+/// showing it - lifecycleStopLoad - but that abort leaves it unsalvageable,
+/// so the cache never keeps it either.)
+///
+/// What it is for: a request a page's own pagehide or unload listeners start
+/// is not cancelled when the back/forward cache stores the page, while one
+/// its beforeunload listeners start is (the integrator's rulings flakes5-1
+/// and flakes5-2; the reasoning is at FetchCall.storeInCache in
+/// WindowOrWorkerGlobalScope's impl and at XMLHttpRequest's storeInCache).
+/// Spec: https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document
+pub fn isRunningUnload(instance: *runtime.Instance) bool {
+    const internal = getInternal(instance) orelse return false;
+    return internal.unload_counter > 0 and internal.completely_loaded and !internal.page_showing;
+}
+
 /// Decrement unload counter.
 pub fn decrementUnloadCounter(instance: *runtime.Instance) void {
     if (getInternal(instance)) |internal| {

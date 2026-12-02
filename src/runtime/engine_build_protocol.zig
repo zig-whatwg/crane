@@ -138,6 +138,23 @@ pub const Facts = struct {
     /// output (debug_options.debug_scope; its debug.zig reads it); null when
     /// it prints none.
     debug_scope: ?[]const u8 = null,
+    /// What the adapter's `resolve` reads from the machine at configure
+    /// time, for `check-configure-cache`'s missing-then-present case
+    /// (tools/configure_absence_check.zig, GitHub #79); null when it reads
+    /// nothing there.
+    configure_reads: ?ConfigureReads = null,
+};
+
+/// The files an adapter's `resolve` reads at configure time (a prebuilt
+/// engine's facts beside its archive), and how a build points it at another
+/// directory to read them from (`Facts.configure_reads`).
+pub const ConfigureReads = struct {
+    /// The option, without `-D`, that names the directory `resolve` reads.
+    directory_option: []const u8,
+    /// The files it reads there, relative to that directory: with all of
+    /// them there, the engine is ready (and the build's test executables
+    /// link it).
+    files: []const []const u8,
 };
 
 /// An engine's startup data (`Facts.startup`): a file this build makes that

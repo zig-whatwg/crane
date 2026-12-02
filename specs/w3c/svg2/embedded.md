@@ -1,59 +1,38 @@
-# Chapter 12: Embedded Content
-
-::: }}
-[Overview](Overview.html) · [Previous](text.html) ·
-[Next](painting.html) · [Elements](eltindex.html) ·
-[Attributes](attindex.html) · [Properties](propidx.html)
-
-## Contents
-
-1. 1. [[12.1.] Overview](embedded.html#Overview)
- 2. [[12.2.] Placement of the embedded
- content](embedded.html#Placement)
- 3. [[12.3.] The ['image']
- element](embedded.html#ImageElement)
- 4. [[12.4.] The ['foreignObject']
- element](embedded.html#ForeignObjectElement)
- 5. [[12.5.] DOM interfaces](embedded.html#DOMInterfaces)
- 1. [[12.5.1.] Interface
- SVGImageElement](embedded.html#InterfaceSVGImageElement)
- 2. [[12.5.2.] Interface
- SVGForeignObjectElement](embedded.html#InterfaceSVGForeignObjectElement)
-
 ## 12.1. Overview
+
 Embedded content is content that imports another resource into the
 document, or content from another vocabulary that is inserted into the
 document. This is the same definition as
-[HTML\'s](https://html.spec.whatwg.org/multipage/) [embedded
+[HTML's](https://html.spec.whatwg.org/multipage/) [embedded
 content](https://html.spec.whatwg.org/multipage/embedded-content.html#embedded-content).
 
 SVG supports embedded content with the use of
-['[image](embedded.html#ImageElement)'] and
-['[foreignObject](embedded.html#ForeignObjectElement)']
-elements.
+['[`image`](#elementdef-image)'] and
+['[`foreignObject`](#elementdef-foreignObject)'] elements.
 
 Content embedded with
-['[image](embedded.html#ImageElement)'] is compatible
-with [Resource Hints](https://www.w3.org/TR/resource-hints/) for
-prioritizing downloading of external resources.
+['[`image`](#elementdef-image)'] is compatible with [Resource
+Hints](https://www.w3.org/TR/resource-hints/) for prioritizing
+downloading of external resources.
 
 ## 12.2. Placement of the embedded content
-The [x](geometry.html#XProperty),
-[y](geometry.html#YProperty),
+
+The [x](geometry.html#XProperty), [y](geometry.html#YProperty),
 [width](geometry.html#Sizing), and
 [height](geometry.html#Sizing) geometry properties specify
 the rectangular region into which the embedded content is positioned
-(the [positioning rectangle]). The [positioning
-rectangle](embedded.html#TermPositioningRectangle) is used as the
-bounding box of the element; note, however, that graphics may overflow
-the positioning rectangle, depending on the value of the
+(the [positioning
+rectangle]). The [positioning
+rectangle](#TermPositioningRectangle) is used as the bounding box of the element; note,
+however, that graphics may overflow the positioning rectangle, depending
+on the value of the
 [overflow](render.html#OverflowAndClipProperties) property.
 
 When the embedded content consists of a single referenced resource
-(e.g., an ['[image](embedded.html#ImageElement)']), the
-dimensions of the [positioning
-rectangle](embedded.html#TermPositioningRectangle), in the current
-coordinate system after applying all transforms, define the [specified
+(e.g., an ['[`image`](#elementdef-image)']), the dimensions of the
+[positioning
+rectangle](#TermPositioningRectangle), in the current coordinate system after applying all
+transforms, define the [specified
 size](https://www.w3.org/TR/css3-images#specified-size) for the embedded
 object. A [concrete object
 size](https://www.w3.org/TR/css3-images#concrete-object-size) and final
@@ -66,31 +45,30 @@ and
 [object-position](https://www.w3.org/TR/css3-images/#the-object-position)
 affect the final position and size of the object, and may cause it to be
 extend beyond the [positioning
-rectangle](embedded.html#TermPositioningRectangle). In that case, the
+rectangle](#TermPositioningRectangle). In that case, the
 [overflow](render.html#OverflowAndClipProperties) property
 determines whether the rendered object should be clipped to its
-[positioning rectangle](embedded.html#TermPositioningRectangle).
+[positioning
+rectangle](#TermPositioningRectangle).
 
 When the embedded content consists of a document fragment (e.g., a
-['[foreignObject](embedded.html#ForeignObjectElement)']),
-the [positioning rectangle](embedded.html#TermPositioningRectangle)
-defines the bounds of a [containing
+['[`foreignObject`](#elementdef-foreignObject)']), the [positioning
+rectangle](#TermPositioningRectangle) defines the bounds of a [containing
 block](https://www.w3.org/TR/CSS21/visuren.html#containing-block) for
 laying out the child content using CSS. The scale of the containing
 block is defined in the current coordinate system, including all
 explicit and implicit (e.g.,
 ['[viewBox](coords.html#ViewBoxAttribute)'])
 transformations. The
-['[foreignObject](embedded.html#ForeignObjectElement)'],
-or other element that is positioned using SVG layout attributes, is
-implicitly
+['[`foreignObject`](#elementdef-foreignObject)'], or other element that is
+positioned using SVG layout attributes, is implicitly
 [absolutely-positioned](https://www.w3.org/TR/CSS21/visuren.html#propdef-position)
 for the purposes of CSS layout. As a result, any absolutely-positioned
 child elements are positioned relative to this containing block. Again,
 the [overflow](render.html#OverflowAndClipProperties)
 property determines whether content that extends outside the
-[positioning rectangle](embedded.html#TermPositioningRectangle) will be
-hidden.
+[positioning
+rectangle](#TermPositioningRectangle) will be hidden.
 
 A value of zero for either [width](geometry.html#Sizing) or
 [height](geometry.html#Sizing) disables rendering of the
@@ -116,43 +94,43 @@ CSS positioning properties (e.g. [top] and
 [margin]) have no effect when positioning the embedded
 content element in the SVG coordinate system. They can, however, be used
 to position child elements of a
-['[foreignObject](embedded.html#ForeignObjectElement)']
-or HTML embedding element.
+['[`foreignObject`](#elementdef-foreignObject)'] or HTML embedding element.
 
-## 12.3. The ['image'] element
-:::: element-summary
+## [12.3. ][The ['image'] element]
 ::: element-summary-name
-['[image]']
+['[`image`]']
 
 Categories:
 : [Graphics element](struct.html#TermGraphicsElement), [graphics
  referencing element](struct.html#TermGraphicsReferencingElement),
- [renderable element](render.html#TermRenderableElement),
- [structurally external
+ [renderable
+ element](render.html#TermRenderableElement), [structurally external
  element](struct.html#TermStructurallyExternalElement)
 
 Content model:
 : Any number of the following elements, in any order:
  - [animation
- elements](https://svgwg.org/specs/animations/#TermAnimationElement)[
+ elements](https://w3c.github.io/svgwg/specs/animations/#TermAnimationElement)[
  ---
- ['[animate](https://svgwg.org/specs/animations/#AnimateElement)'],
- ['[animateMotion](https://svgwg.org/specs/animations/#AnimateMotionElement)'],
- ['[animateTransform](https://svgwg.org/specs/animations/#AnimateTransformElement)'],
- ['[set](https://svgwg.org/specs/animations/#SetElement)']]
- - [descriptive elements](struct.html#TermDescriptiveElement)[ ---
- ['[desc](struct.html#DescElement)'],
- ['[title](struct.html#TitleElement)'],
- ['[metadata](struct.html#MetadataElement)']]
+ ['[animate](https://w3c.github.io/svgwg/specs/animations/#AnimateElement)'],
+ ['[animateMotion](https://w3c.github.io/svgwg/specs/animations/#AnimateMotionElement)'],
+ ['[animateTransform](https://w3c.github.io/svgwg/specs/animations/#AnimateTransformElement)'],
+ ['[set](https://w3c.github.io/svgwg/specs/animations/#SetElement)']]
+ - [descriptive
+ elements](struct.html#TermDescriptiveElement)[ ---
+ ['[`desc`](struct.html#elementdef-desc)'],
+ ['[`title`](struct.html#elementdef-title)'],
+ ['[`metadata`](struct.html#elementdef-metadata)']]
 
- [[clipPath](https://drafts.fxtf.org/css-masking-1/#ClipPathElement)],
- [[mask](https://drafts.fxtf.org/css-masking-1/#MaskElement)],
- [[script](interact.html#ScriptElement)],
- [[style](styling.html#StyleElement)]
+ [[clipPath](https://drafts.csswg.org/css-masking-1/#ClipPathElement)],
+ [[mask](https://drafts.csswg.org/css-masking-1/#MaskElement)],
+ [[`script`](interact.html#elementdef-script)],
+ [[`style`](styling.html#elementdef-style)]
 
 Attributes:
 
-: - [aria attributes](struct.html#TermARIAAttribute)[ ---
+: - [aria
+ attributes](struct.html#TermARIAAttribute)[ ---
  ['[aria-activedescendant](https://www.w3.org/TR/wai-aria-1.1/#aria-activedescendant)'],
  ['[aria-atomic](https://www.w3.org/TR/wai-aria-1.1/#aria-atomic)'],
  ['[aria-autocomplete](https://www.w3.org/TR/wai-aria-1.1/#aria-autocomplete)'],
@@ -201,22 +179,24 @@ Attributes:
  ['[aria-valuemin](https://www.w3.org/TR/wai-aria-1.1/#aria-valuemin)'],
  ['[aria-valuenow](https://www.w3.org/TR/wai-aria-1.1/#aria-valuenow)'],
  ['[aria-valuetext](https://www.w3.org/TR/wai-aria-1.1/#aria-valuetext)'],
- ['[role](struct.html#RoleAttribute)']]
- - [core attributes](struct.html#TermCoreAttribute)[ ---
- ['[id](struct.html#IDAttribute)'],
- ['[tabindex](struct.html#SVGElementTabindexAttribute)'],
- ['[autofocus](struct.html#SVGElementAutofocusAttribute)'],
- ['[lang](struct.html#LangAttribute)'],
- ['[xml:space](struct.html#XMLSpaceAttribute)'],
- ['[class](styling.html#ClassAttribute)'],
- ['[style](styling.html#StyleAttribute)']]
+ ['[`role`](struct.html#RoleAttribute)']]
+ - [core
+ attributes](struct.html#TermCoreAttribute)[ ---
+ ['[`id`](struct.html#IDAttribute)'],
+ ['[`tabindex`](struct.html#SVGElementTabindexAttribute)'],
+ ['[`autofocus`](struct.html#SVGElementAutofocusAttribute)'],
+ ['[`lang`](struct.html#LangAttribute)'],
+ ['[`xml:space`](struct.html#XMLSpaceAttribute)'],
+ ['[`class`](styling.html#ClassAttribute)'],
+ ['[`style`](styling.html#StyleAttribute)']]
  - [conditional processing
  attributes](struct.html#TermConditionalProcessingAttribute)[ ---
  ['[requiredExtensions](struct.html#RequiredExtensionsAttribute)'],
  ['[systemLanguage](struct.html#SystemLanguageAttribute)']]
  - [global event
  attributes](https://html.spec.whatwg.org/multipage/webappapis.html#globaleventhandlers)[
- --- ['[oncancel](interact.html#EventAttributes)'],
+ ---
+ ['[oncancel](interact.html#EventAttributes)'],
  ['[oncanplay](interact.html#EventAttributes)'],
  ['[oncanplaythrough](interact.html#EventAttributes)'],
  ['[onchange](interact.html#EventAttributes)'],
@@ -277,13 +257,14 @@ Attributes:
  ['[onwaiting](interact.html#EventAttributes)'],
  ['[onwheel](interact.html#EventAttributes)']]
  - [deprecated xlink attributes](linking.html#XLinkRefAttrs)[ ---
- ['[xlink:href](linking.html#XLinkHrefAttribute)'],
- ['[xlink:title](linking.html#XLinkTitleAttribute)']]
- - [presentation attributes](styling.html#TermPresentationAttribute)[
- --- ]
+ ['[`xlink:href`](linking.html#XLinkHrefAttribute)'],
+ ['[`xlink:title`](linking.html#XLinkTitleAttribute)']]
+ - [presentation
+ attributes](styling.html#TermPresentationAttribute)[ --- ]
  - ['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)']
- - ['[href](embedded.html#ImageElementHrefAttribute)']
- - ['[crossorigin](embedded.html#ImageElementCrossoriginAttribute)']
+ - ['[`href`](#ImageElementHrefAttribute)']
+ - ['[`crossorigin`](#ImageElementCrossoriginAttribute)']
+ - ['[`referrerpolicy`](#ImageElementReferrerpolicyAttribute)']
 
 Geometry properties:
 
@@ -294,13 +275,13 @@ Geometry properties:
 
 DOM Interfaces:
 
-: - [SVGImageElement](embedded.html#InterfaceSVGImageElement)
+: - [`SVGImageElement`](#svgimageelement)
 
-The ['[image](embedded.html#ImageElement)'] element
-indicates that the contents of a complete file are to be rendered into a
-given rectangle within the current user coordinate system. The
-['[image](embedded.html#ImageElement)'] element can refer
-to raster image files such as PNG or JPEG or to files with MIME type of
+The ['[`image`](#elementdef-image)'] element indicates that the
+contents of a complete file are to be rendered into a given rectangle
+within the current user coordinate system. The
+['[`image`](#elementdef-image)'] element can refer to raster image
+files such as PNG or JPEG or to files with MIME type of
 \"image/svg+xml\". [Conforming SVG
 viewers](conform.html#ConformingSVGViewers) need to support at least
 PNG, JPEG and SVG format files. SVG files must be processed in [secure
@@ -310,31 +291,32 @@ mode](conform.html#secure-static-mode) if the current document is
 static.
 
 The result of processing an
-['[image](embedded.html#ImageElement)'] is always a
-four-channel RGBA result. When an
-['[image](embedded.html#ImageElement)'] element
-references an image (such as many PNG or JPEG files) which only has
-three channels (RGB), then the effect is as if the object were converted
-into a 4-channel RGBA image with the alpha channel uniformly set to 1.
-For a single-channel (grayscale) raster image, the effect is as if the
-object were converted into a 4-channel RGBA image, where the single
-channel from the referenced object is used to compute the three color
-channels and the alpha channel is uniformly set to 1.
+['[`image`](#elementdef-image)'] is always a four-channel RGBA
+result. When an
+['[`image`](#elementdef-image)'] element references an image (such
+as many PNG or JPEG files) which only has three channels (RGB), then the
+effect is as if the object were converted into a 4-channel RGBA image
+with the alpha channel uniformly set to 1. For a single-channel
+(grayscale) raster image, the effect is as if the object were converted
+into a 4-channel RGBA image, where the single channel from the
+referenced object is used to compute the three color channels and the
+alpha channel is uniformly set to 1.
 
 The
 ['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)']
 attribute determines how the referenced image is scaled and positioned
 to fit into the [concrete object
 size](https://www.w3.org/TR/css3-images#concrete-object-size) determined
-from the [positioning rectangle](embedded.html#TermPositioningRectangle)
-and the
+from the [positioning
+rectangle](#TermPositioningRectangle) and the
 [object-fit](https://www.w3.org/TR/css3-images/#the-object-fit)
 and
 [object-position](https://www.w3.org/TR/css3-images/#the-object-position)
 properties. The result of applying this attribute defines an
-[image-rendering rectangle] used for actual image rendering. When the
-referenced image is an SVG, the [image-rendering
-rectangle](embedded.html#TermImageRenderingRectangle) defines the [SVG
+[image-rendering
+rectangle] used for actual image rendering. When the referenced image is
+an SVG, the [image-rendering
+rectangle](#TermImageRenderingRectangle) defines the [SVG
 viewport](coords.html#TermSVGViewport) used for rendering that SVG.
 
 The
@@ -350,8 +332,8 @@ aspect ratio (i.e., any value other than the default
 [fill]), then the
 ['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)']
 value will have no effect; the [image-rendering
-rectangle](embedded.html#TermImageRenderingRectangle) will be that
-determined when scaling and positioning the object with CSS. The
+rectangle](#TermImageRenderingRectangle) will be that determined when scaling and positioning
+the object with CSS. The
 ['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)']
 attribute can therefore be safely used as a fallback for most values of
 [object-fit](https://www.w3.org/TR/css3-images/#the-object-fit)
@@ -373,41 +355,38 @@ JPEG) the pixel width and height of the image file define an intrinsic
 aspect ratio. Where the embedded image does not have an [intrinsic
 aspect ratio](https://www.w3.org/TR/css3-images#intrinsic-aspect-ratio)
 (e.g. an SVG file with neither
-['[viewBox](coords.html#ViewBoxAttribute)'] attribute nor
-explicit dimensions for the [outermost svg
+['[viewBox](coords.html#ViewBoxAttribute)']
+attribute nor explicit dimensions for the [outermost svg
 element](struct.html#TermOutermostSVGElement)) the
 ['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)']
 attribute is ignored; the embedded image is drawn to fill the
-[positioning rectangle](embedded.html#TermPositioningRectangle) defined
-by the geometry properties on the
-['[image](embedded.html#ImageElement)'] element.
+[positioning
+rectangle](#TermPositioningRectangle) defined by the geometry properties on the
+['[`image`](#elementdef-image)'] element.
 
 For example, if the image element referenced a PNG or JPEG and
 [preserveAspectRatio=\"xMinYMin meet\"], then the aspect
 ratio of the raster would be preserved (which means that the scale
-factor from image\'s coordinates to current user space coordinates would
+factor from image's coordinates to current user space coordinates would
 be the same for both X and Y), the raster would be sized as large as
 possible while ensuring that the entire raster fits within the viewport,
 and the top/left of the raster would be aligned with the top/left of the
 viewport as defined by the attributes
-[x](geometry.html#XProperty),
-[y](geometry.html#YProperty),
+[x](geometry.html#XProperty), [y](geometry.html#YProperty),
 [width](geometry.html#Sizing) and
 [height](geometry.html#Sizing) on the
-['[image](embedded.html#ImageElement)'] element.  If the
-value of
+['[`image`](#elementdef-image)'] element.  If the value of
 ['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)']
 was [\'none\'] then aspect ratio of the image would not be
 preserved. The image would be fit such that the top/left corner of the
 raster exactly aligns with coordinate
-([x](geometry.html#XProperty),
-[y](geometry.html#YProperty)) and the bottom/right corner of
-the raster exactly aligns with coordinate
+([x](geometry.html#XProperty), [y](geometry.html#YProperty)) and the bottom/right corner of the
+raster exactly aligns with coordinate
 ([x](geometry.html#XProperty)+[width](geometry.html#Sizing),
 [y](geometry.html#YProperty)+[height](geometry.html#Sizing)).
 
-For ['[image](embedded.html#ImageElement)'] elements
-embedding an SVG image, the
+For ['[`image`](#elementdef-image)'] elements embedding an SVG image,
+the
 ['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)']
 attribute on the root element in the referenced SVG image must be
 ignored, and instead treated as if it had a value of
@@ -416,49 +395,48 @@ ignored, and instead treated as if it had a value of
 for details). This ensures that the
 ['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)']
 attribute on the referencing
-['[image](embedded.html#ImageElement)'] has its intended
-effect, even if it is [none].
+['[`image`](#elementdef-image)'] has its intended effect, even if
+it is [none].
 
 When the value of the
 ['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)']
-attribute on the ['[image](embedded.html#ImageElement)']
-is *not* [none], the [image-rendering
-rectangle](embedded.html#TermImageRenderingRectangle) determined from
-the properties of the
-['[image](embedded.html#ImageElement)'] element will
-exactly match the embedded SVG\'s intrinsic aspect ratio. Ignoring the
+attribute on the
+['[`image`](#elementdef-image)'] is *not* [none], the
+[image-rendering
+rectangle](#TermImageRenderingRectangle) determined from the properties of the
+['[`image`](#elementdef-image)'] element will exactly match the
+embedded SVG's intrinsic aspect ratio. Ignoring the
 ['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)']
 attribute from the embedded SVG will therefore not usually have any
 effect. The exception is if the aspect ratio of that image is determined
 from absolute values for the [width](geometry.html#Sizing)
 and [height](geometry.html#Sizing) attributes which *do not*
-match its ['[viewBox](coords.html#ViewBoxAttribute)'] aspect
-ratio. This is an unusual situation that authors are advised to avoid,
-for many reasons.
+match its
+['[viewBox](coords.html#ViewBoxAttribute)']
+aspect ratio. This is an unusual situation that authors are advised to
+avoid, for many reasons.
 
 The user agent stylesheet sets the value of the
 [overflow](render.html#OverflowAndClipProperties) property on
-['[image](embedded.html#ImageElement)'] element to
-[hidden]. Unless over-ridden by the author, images will
-therefore be clipped to the [positioning
-rectangle](embedded.html#TermPositioningRectangle) defined by the
-geometry properties.
+['[`image`](#elementdef-image)'] element to [hidden].
+Unless over-ridden by the author, images will therefore be clipped to
+the [positioning
+rectangle](#TermPositioningRectangle) defined by the geometry properties.
 
-For ['[image](embedded.html#ImageElement)'] elements
-embedding an SVG image, two different
+For ['[`image`](#elementdef-image)'] elements embedding an SVG image,
+two different
 [overflow](render.html#OverflowAndClipProperties) values
 apply. The value specified on the
-['[image](embedded.html#ImageElement)'] element
-determines whether the [image-rendering
-rectangle](embedded.html#TermImageRenderingRectangle) is clipped to the
-[positioning rectangle](embedded.html#TermPositioningRectangle). The
-value on the root element of the referenced SVG determines whether the
-graphics are clipped to the [image-rendering
-rectangle](embedded.html#TermImageRenderingRectangle).
+['[`image`](#elementdef-image)'] element determines whether the
+[image-rendering
+rectangle](#TermImageRenderingRectangle) is clipped to the [positioning
+rectangle](#TermPositioningRectangle). The value on the root element of the referenced SVG
+determines whether the graphics are clipped to the [image-rendering
+rectangle](#TermImageRenderingRectangle).
 
 New in SVG 2. Previous versions of SVG required that the
 [overflow](render.html#OverflowAndClipProperties) (and also
-[clip](https://drafts.fxtf.org/css-masking-1/#propdef-clip))
+[clip](https://drafts.csswg.org/css-masking-1/#propdef-clip))
 property on the embedded SVG be ignored. The new rules ensure that an
 overflowing [slice] layout can be safely used without
 compromising the overflow control from the referenced image.
@@ -475,50 +453,137 @@ ratio](https://www.w3.org/TR/css3-images#intrinsic-aspect-ratio) of the
 image.
 
 The resource referenced by the
-['[image](embedded.html#ImageElement)'] element
-represents a separate document which generates its own parse tree and
-document object model (if the resource is XML). Thus, there is no
-inheritance of properties into the image.
+['[`image`](#elementdef-image)'] element represents a separate
+document which generates its own parse tree and document object model
+(if the resource is XML). Thus, there is no inheritance of properties
+into the image.
 
-Unlike ['[use](struct.html#UseElement)'], the
-['[image](embedded.html#ImageElement)'] element cannot
-reference elements within an SVG file.
+Unlike ['[`use`](struct.html#elementdef-use)'], the
+['[`image`](#elementdef-image)'] element cannot reference elements
+within an SVG file.
 
- -------------------- ---------------------------------------------------------------------------------------------
- SVG 2 Requirement: Support auto-sized images.
- Resolution: [We will allow auto-sized images in SVG 2.](http://www.w3.org/2011/10/27-svg-irc#T18-52-24)
- Purpose: To allow raster images to use their own size without the need to set width and height.
- Owner: Cameron ([ACTION-3340](http://www.w3.org/Graphics/SVG/WG/track/actions/3340))
- -------------------- ---------------------------------------------------------------------------------------------
+SVG 2 Requirement:
 
- -------------------- ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- SVG 2 Requirement: Support selecting part of an ['[image](embedded.html#ImageElement)'] for display.
- Resolution: [We will have a method for ['image'] to select a part of an image to display, maybe by allowing ['viewBox'] on it.](http://www.w3.org/2011/10/27-svg-irc#T18-45-13)
- Purpose: To allow selection of part of an image without requiring the author to manually slice the image.
- Owner: Nobody
- -------------------- ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+Support auto-sized images.
 
- -------------------- ------------------------------------------------------------------------------------------------------------------------------------------------------
- SVG 2 Requirement: Support the '[object-fit]' and '[object-position]' properties from css-images-3.
- Resolution: [SVG 2 will depend on CSS3 Image Values and CSS4 Image Values.](http://www.w3.org/2011/07/29-svg-minutes.html#item08)
- Purpose: To align with the CSS way of specifying image fitting that ['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)'] provides.
- Owner: Cameron or Erik (no action)
- -------------------- ------------------------------------------------------------------------------------------------------------------------------------------------------
+Resolution:
+
+[We will allow auto-sized images in SVG
+2.](https://www.w3.org/2011/10/27-svg-irc#T18-52-24)
+
+Purpose:
+
+To allow raster images to use their own size without the need to set
+width and height.
+
+Owner:
+
+Cameron
+([ACTION-3340](https://www.w3.org/Graphics/SVG/WG/track/actions/3340))
+
+SVG 2 Requirement:
+
+Support selecting part of an
+['[`image`](#elementdef-image)'] for display.
+
+Resolution:
+
+[We will have a method for ['image'] to select a part of
+an image to display, maybe by allowing ['viewBox'] on
+it.](https://www.w3.org/2011/10/27-svg-irc#T18-45-13)
+
+Purpose:
+
+To allow selection of part of an image without requiring the author to
+manually slice the image.
+
+Owner:
+
+Nobody
+
+SVG 2 Requirement:
+
+Support the '[object-fit]' and '[object-position]'
+properties from css-images-3.
+
+Resolution:
+
+[SVG 2 will depend on CSS3 Image Values and CSS4 Image
+Values.](https://www.w3.org/2011/07/29-svg-minutes.html#item08)
+
+Purpose:
+
+To align with the CSS way of specifying image fitting that
+['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)']
+provides.
+
+Owner:
+
+Cameron or Erik (no action)
 
 *Attribute definitions:*
 
- Name Value Initial value Animatable
- --------------------------------------------------------------------------------------------------------- ------------------------------------- ------------------------------------ ------------
- [crossorigin] \[ anonymous \| use-credentials \]? (see HTML definition of attribute) yes
+Name
+
+Value
+
+Initial value
+
+Animatable
+
+[`crossorigin`]
+
+\[ anonymous \| use-credentials \]?
+
+(see HTML definition of attribute)
+
+yes
 
 The crossorigin attribute is a [CORS settings
 attribute](https://html.spec.whatwg.org/multipage/urls-and-fetching.html#cors-settings-attribute),
 and unless otherwise specified follows the same processing rules as in
 HTML \[[HTML](refs.html#ref-html)\].
 
- Name Value Initial value Animatable
- ------------------------------------------------------------------------------------------- -------------------------------------------------- --------------- ------------
- [href] URL [\[URL\]](types.html#attribute-url) (none) yes
+Name
+
+Value
+
+Initial value
+
+Animatable
+
+[`referrerpolicy`]
+
+A referrer policy string
+[\[REFERRERPOLICY\]](https://w3c.github.io/webappsec-referrer-policy/#referrer-policy)
+
+(none)
+
+no
+
+The referrerpolicy attribute is a [referrer policy
+attribute](https://html.spec.whatwg.org/multipage/urls-and-fetching.html#referrer-policy-attribute),
+and unless otherwise specified follows the same processing rules as for
+the HTML `img` element \[[HTML](refs.html#ref-html)\]. It sets the
+referrer policy of the request that fetches the resource referenced by
+the
+['[`href`](#ImageElementHrefAttribute)'] attribute.
+
+Name
+
+Value
+
+Initial value
+
+Animatable
+
+[`href`]
+
+URL [\[URL\]](types.html#attribute-url)
+
+(none)
+
+yes
 
 An [URL reference](linking.html#URLReference) identifying the image to
 render. Refer to the common handling defined for [URL reference
@@ -528,7 +593,7 @@ attributes](linking.html#XLinkRefAttrs).
 The URL is processed and the resource is fetched [as described in the
 Linking chapter](linking.html#processingURL).
 
- <?xml version="1.0" standalone="no"?>
+<?xml version="1.0" standalone="no"?>
  <svg width="4in" height="3in"
  xmlns="http://www.w3.org/2000/svg">
  <desc>This graphic links to an external image
@@ -545,7 +610,7 @@ again as an independent embedded image. Since the embedded image is
 processed in a secure mode, its own embedded references are not
 processed, preventing infinite recursion.
 
-``` xml
+```
 <?xml version="1.0" standalone="no"?>
 <svg width="5cm" height="3cm" viewBox="0 0 50 30"
  xmlns="http://www.w3.org/2000/svg"
@@ -584,10 +649,9 @@ Example recursive-image
 [View this example as SVG (SVG-enabled browsers
 only)](images/embedded/recursive-image.svg)
 
-## 12.4. The ['foreignObject'] element
-:::: element-summary
+## [12.4. ][The ['foreignObject'] element]
 ::: element-summary-name
-['[foreignObject]']
+['[`foreignObject`]']
 
 Categories:
 : [Graphics element](struct.html#TermGraphicsElement), [renderable
@@ -599,7 +663,8 @@ Content model:
 
 Attributes:
 
-: - [aria attributes](struct.html#TermARIAAttribute)[ ---
+: - [aria
+ attributes](struct.html#TermARIAAttribute)[ ---
  ['[aria-activedescendant](https://www.w3.org/TR/wai-aria-1.1/#aria-activedescendant)'],
  ['[aria-atomic](https://www.w3.org/TR/wai-aria-1.1/#aria-atomic)'],
  ['[aria-autocomplete](https://www.w3.org/TR/wai-aria-1.1/#aria-autocomplete)'],
@@ -648,22 +713,24 @@ Attributes:
  ['[aria-valuemin](https://www.w3.org/TR/wai-aria-1.1/#aria-valuemin)'],
  ['[aria-valuenow](https://www.w3.org/TR/wai-aria-1.1/#aria-valuenow)'],
  ['[aria-valuetext](https://www.w3.org/TR/wai-aria-1.1/#aria-valuetext)'],
- ['[role](struct.html#RoleAttribute)']]
- - [core attributes](struct.html#TermCoreAttribute)[ ---
- ['[id](struct.html#IDAttribute)'],
- ['[tabindex](struct.html#SVGElementTabindexAttribute)'],
- ['[autofocus](struct.html#SVGElementAutofocusAttribute)'],
- ['[lang](struct.html#LangAttribute)'],
- ['[xml:space](struct.html#XMLSpaceAttribute)'],
- ['[class](styling.html#ClassAttribute)'],
- ['[style](styling.html#StyleAttribute)']]
+ ['[`role`](struct.html#RoleAttribute)']]
+ - [core
+ attributes](struct.html#TermCoreAttribute)[ ---
+ ['[`id`](struct.html#IDAttribute)'],
+ ['[`tabindex`](struct.html#SVGElementTabindexAttribute)'],
+ ['[`autofocus`](struct.html#SVGElementAutofocusAttribute)'],
+ ['[`lang`](struct.html#LangAttribute)'],
+ ['[`xml:space`](struct.html#XMLSpaceAttribute)'],
+ ['[`class`](styling.html#ClassAttribute)'],
+ ['[`style`](styling.html#StyleAttribute)']]
  - [conditional processing
  attributes](struct.html#TermConditionalProcessingAttribute)[ ---
  ['[requiredExtensions](struct.html#RequiredExtensionsAttribute)'],
  ['[systemLanguage](struct.html#SystemLanguageAttribute)']]
  - [global event
  attributes](https://html.spec.whatwg.org/multipage/webappapis.html#globaleventhandlers)[
- --- ['[oncancel](interact.html#EventAttributes)'],
+ ---
+ ['[oncancel](interact.html#EventAttributes)'],
  ['[oncanplay](interact.html#EventAttributes)'],
  ['[oncanplaythrough](interact.html#EventAttributes)'],
  ['[onchange](interact.html#EventAttributes)'],
@@ -723,8 +790,8 @@ Attributes:
  ['[onvolumechange](interact.html#EventAttributes)'],
  ['[onwaiting](interact.html#EventAttributes)'],
  ['[onwheel](interact.html#EventAttributes)']]
- - [presentation attributes](styling.html#TermPresentationAttribute)[
- --- ]
+ - [presentation
+ attributes](styling.html#TermPresentationAttribute)[ --- ]
 
 Geometry properties:
 
@@ -735,61 +802,58 @@ Geometry properties:
 
 DOM Interfaces:
 
-: - [SVGForeignObjectElement](embedded.html#InterfaceSVGForeignObjectElement)
+: - [`SVGForeignObjectElement`](#svgforeignobjectelement)
 
 SVG is designed to be compatible with other XML languages for describing
 and rendering other types of content. The
-['[foreignObject](embedded.html#ForeignObjectElement)']
-element allows for inclusion of elements in a non-SVG namespace which is
-rendered within a region of the SVG graphic using other user agent
-processes. The included foreign graphical content is subject to SVG
-transformations, filters, clipping, masking and compositing. Examples
-include inserting a
+['[`foreignObject`](#elementdef-foreignObject)'] element allows for inclusion of
+elements in a non-SVG namespace which is rendered within a region of the
+SVG graphic using other user agent processes. The included foreign
+graphical content is subject to SVG transformations, filters, clipping,
+masking and compositing. Examples include inserting a
 [MathML](https://www.w3.org/TR/2003/REC-MathML2-20031021/) expression
 into an SVG drawing \[[MathML3](refs.html#ref-mathml3)\], or adding a
 block of complex CSS-formatted HTML text or form inputs.
 
 The HTML parser treats elements inside the
-['[foreignObject](embedded.html#ForeignObjectElement)']
-equivalent to elements inside an HTML document fragment. Any `svg` or
-`math` element, and their descendents, will be parsed as being in the
-SVG or MathML namespace, respectively; all other tags will be parsed as
-being in the HTML namespace.
+['[`foreignObject`](#elementdef-foreignObject)'] equivalent to elements inside an
+HTML document fragment. Any `svg` or `math` element, and their
+descendents, will be parsed as being in the SVG or MathML namespace,
+respectively; all other tags will be parsed as being in the HTML
+namespace.
 
 SVG-namespaced elements within a
-['[foreignObject](embedded.html#ForeignObjectElement)']
-will not be rendered, except in the situation where a properly defined
-SVG fragment, including a root
-['[svg](struct.html#SVGElement)'] element is defined as a
-descendent of the
-['[foreignObject](embedded.html#ForeignObjectElement)'].
+['[`foreignObject`](#elementdef-foreignObject)'] will not be rendered, except in
+the situation where a properly defined SVG fragment, including a root
+['[`svg`](struct.html#elementdef-svg)'] element is defined as a descendent
+of the
+['[`foreignObject`](#elementdef-foreignObject)'].
 
-A ['[foreignObject](embedded.html#ForeignObjectElement)']
-may be used in conjunction with the
-['[switch](struct.html#SwitchElement)'] element and the
-['[requiredExtensions](struct.html#RequiredExtensionsAttribute)']
-attribute to provide proper checking for user agent support and provide
-an alternate rendering in case user agent support is not available.
+A
+['[`foreignObject`](#elementdef-foreignObject)'] may be used in conjunction with
+the
+['[`switch`](struct.html#elementdef-switch)'] element and the
+['[requiredExtensions](struct.html#RequiredExtensionsAttribute)'] attribute to provide proper
+checking for user agent support and provide an alternate rendering in
+case user agent support is not available.
 
 This specification does not define how
-['[requiredExtensions](struct.html#RequiredExtensionsAttribute)']
-values should be mapped to support for different XML languages; a future
-specification may do so.
+['[requiredExtensions](struct.html#RequiredExtensionsAttribute)'] values should be mapped to
+support for different XML languages; a future specification may do so.
 
 It is not required that SVG user agents support the ability to invoke
 other arbitrary user agents to handle embedded foreign object types;
 however, all conforming SVG user agents would need to support the
-['[switch](struct.html#SwitchElement)'] element and must
-be able to render valid SVG elements when they appear as one of the
-alternatives within a
-['[switch](struct.html#SwitchElement)'] element.
+['[`switch`](struct.html#elementdef-switch)'] element and must be able to render
+valid SVG elements when they appear as one of the alternatives within a
+['[`switch`](struct.html#elementdef-switch)'] element.
 
 It is expected that commercial Web browsers will support the ability for
 SVG to embed CSS-formatted HTML and also MathML content, with the
 rendered content subject to transformations and compositing defined in
 the SVG fragment. At this time, such a capability is not a requirement.
 
- <?xml version="1.0" standalone="yes"?>
+<?xml version="1.0" standalone="yes"?>
  <svg width="4in" height="3in"
  xmlns = 'http://www.w3.org/2000/svg'>
  <desc>This example uses the 'switch' element to provide a
@@ -819,16 +883,15 @@ the SVG fragment. At this time, such a capability is not a requirement.
  </switch>
  </svg>
 
-::: ready-for-wider-review
+::::: ready-for-wider-review
 ## 12.5. DOM interfaces
-### 12.5.1. Interface SVGImageElement
-An
-[SVGImageElement](embedded.html#InterfaceSVGImageElement)
-object represents an
-['[image](embedded.html#ImageElement)'] element in the
-DOM.
 
-``` idl
+### 12.5.1. Interface SVGImageElement
+
+An [`SVGImageElement`](#svgimageelement) object represents an
+['[`image`](#elementdef-image)'] element in the DOM.
+
+```
 [Exposed=Window]
 interface SVGImageElement : SVGGraphicsElement {
  [SameObject] readonly attribute SVGAnimatedLength x;
@@ -837,36 +900,43 @@ interface SVGImageElement : SVGGraphicsElement {
  [SameObject] readonly attribute SVGAnimatedLength height;
  [SameObject] readonly attribute SVGAnimatedPreserveAspectRatio preserveAspectRatio;
  attribute DOMString? crossOrigin;
+ attribute DOMString referrerPolicy;
 };
 
 SVGImageElement includes SVGURIReference;
 ```
 
-The **x**, **y**, **width** and **height** IDL attributes
-[reflect](types.html#TermReflect) the computed values of the
-[x](geometry.html#XProperty),
-[y](geometry.html#YProperty),
+The [`x`],
+[`y`],
+[`width`] and
+[`height`] IDL
+attributes [reflect](types.html#TermReflect) the computed values of the
+[x](geometry.html#XProperty), [y](geometry.html#YProperty),
 [width](geometry.html#Sizing) and
 [height](geometry.html#Sizing) properties and their
 corresponding presentation attributes, respectively.
 
-The **preserveAspectRatio** IDL attribute
+The [`preserveAspectRatio`] IDL attribute
 [reflects](types.html#TermReflect) the
 ['[preserveAspectRatio](coords.html#PreserveAspectRatioAttribute)']
 content attribute.
 
-The **crossOrigin** IDL attribute [reflects](types.html#TermReflect) the
-['[crossorigin](embedded.html#ImageElementCrossoriginAttribute)']
-content attribute.
+The [`crossOrigin`] IDL attribute
+[reflects](types.html#TermReflect) the
+['[`crossorigin`](#ImageElementCrossoriginAttribute)'] content attribute.
+
+The [`referrerPolicy`] IDL attribute
+[reflects](types.html#TermReflect) the
+['[`referrerpolicy`](#ImageElementReferrerpolicyAttribute)'] content attribute, [limited to
+only known
+values](https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#limited-to-only-known-values).
 
 ### 12.5.2. Interface SVGForeignObjectElement
-An
-[SVGForeignObjectElement](embedded.html#InterfaceSVGForeignObjectElement)
-object represents a
-['[foreignObject](embedded.html#ForeignObjectElement)']
-in the DOM.
 
-``` idl
+[`SVGForeignObjectElement`](#svgforeignobjectelement) object represents a
+['[`foreignObject`](#elementdef-foreignObject)'] in the DOM.
+
+```
 [Exposed=Window]
 interface SVGForeignObjectElement : SVGGraphicsElement {
  [SameObject] readonly attribute SVGAnimatedLength x;
@@ -876,10 +946,10 @@ interface SVGForeignObjectElement : SVGGraphicsElement {
 };
 ```
 
-The **x**, **y**, **width** and **height** IDL attributes
+The [`x`], [`y`], [`width`] and
+[`height`] IDL attributes
 [reflect](types.html#TermReflect) the computed values of the
-[x](geometry.html#XProperty),
-[y](geometry.html#YProperty),
+[x](geometry.html#XProperty), [y](geometry.html#YProperty),
 [width](geometry.html#Sizing) and
 [height](geometry.html#Sizing) properties and their
 corresponding presentation attributes, respectively.

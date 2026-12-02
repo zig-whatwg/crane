@@ -265,3 +265,21 @@ pub fn get_crossOrigin(instance: *runtime.Instance) anyerror!?runtime.DOMString 
 pub fn set_crossOrigin(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
     if (value) |text| try dom.element_attributes.set(instance, "crossorigin", text.asSlice(), .{}) else dom.element_attributes.remove(instance, null, "crossorigin");
 }
+
+/// Getter for referrerPolicy: SVG 2 12.5.1 "Interface SVGImageElement", "The referrerPolicy IDL
+/// attribute reflects the 'referrerpolicy' content attribute, limited to
+/// only known values" - HTML 2.6.1's enumerated reflection over the
+/// referrer policies (Referrer Policy 3), the empty string for a missing or
+/// invalid value, as HTMLImageElement's and HTMLScriptElement's.
+pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+    return dom.reflection.getEnumerated(runtime.DOMString, instance, .{
+        .name = "referrerpolicy",
+        .keywords = dom.reflection.referrer_policy_keywords,
+    });
+}
+
+/// Setter for referrerPolicy: sets the content attribute to the value as
+/// given (HTML 2.6.1, the DOMString setter steps).
+pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+    try dom.reflection.set(runtime.DOMString, instance, .{ .name = "referrerpolicy" }, value);
+}

@@ -57,3 +57,19 @@ pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?*runtime.Ins
     _ = index;
     return error.NotImplemented;
 }
+
+/// Getter for speechStartTime.
+/// TODO(Web Speech API): https://webaudio.github.io/web-speech-api/ 4.1.8
+/// "SpeechRecognitionResult" (#speechreco-result): the result's speech start
+/// and end times. Crane has no speech recognizer, so no result is ever made
+/// and every member here reports error.NotImplemented.
+pub fn get_speechStartTime(instance: *runtime.Instance) anyerror!f64 {
+    _ = instance;
+    return error.NotImplemented;
+}
+
+/// Getter for speechEndTime. TODO(Web Speech API): see get_speechStartTime.
+pub fn get_speechEndTime(instance: *runtime.Instance) anyerror!f64 {
+    _ = instance;
+    return error.NotImplemented;
+}
