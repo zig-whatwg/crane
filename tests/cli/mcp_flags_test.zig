@@ -201,8 +201,6 @@ test "refused by name, every spelling: features Crane does not implement yet" {
         .{ "config", "config" },
         .{ "watchConfig", "watch-config" },
         .{ "logFile", "log-file" },
-        .{ "blockedUrlPattern", "blocked-url-pattern" },
-        .{ "allowedUrlPattern", "allowed-url-pattern" },
     };
     for (pending) |names| for (names) |name| try expectRefused(name, "not implement");
 }
@@ -406,4 +404,64 @@ test "--experimentalStructuredContent reaches devtools.mcp.server.Options (lane 
         const o: devtools.mcp.server.Options = opts.mcpOptions();
         try testing.expect(o.experimental_structured_content);
     }
+}
+
+// Lane mcp4 F2 ([ruling mcp4-20]): --blockedUrlPattern and --allowedUrlPattern
+// (chrome-devtools-mcp v1.13.0 src/config/puppeteer-options.ts): yargs
+// string arrays - repeatable, each taking the arguments that follow it up
+// to the next flag - checked by validateUrlPatterns (src/utils/url.ts) and
+// CONFLICTING_ARGS (src/config/mcp-options.ts). The texts are the
+// reference's own, probed on chat.local 12:52 PM ET 2026-12-02
+// (wpt-results/lanes/mcp4/evidence/f2-probe-cli-ref.jsonl).
+
+fn urlPatternError(args: []const []const u8) ![]u8 {
+    var bad: []const u8 = "";
+    const options = try cli.parse(.crane, args, &bad);
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    errdefer out.deinit();
+    if (!try cli.writeUrlPatternError(testing.allocator, &out.writer, "crane", &options)) {
+        out.deinit();
+        return testing.allocator.dupe(u8, "");
+    }
+    return out.toOwnedSlice();
+}
+
+fn expectUrlPatternError(args: []const []const u8, expected: []const u8) !void {
+    const got = try urlPatternError(args);
+    defer testing.allocator.free(got);
+    try testing.expectEqualStrings(expected, got);
+}
+
+test "--blockedUrlPattern and --allowedUrlPattern: repeatable arrays in both spellings, reaching devtools.mcp.server.Options" {
+    if (!devtools.enabled) return error.SkipZigTest;
+    for (try parseBoth(&.{ "--blockedUrlPattern", "https://a.test/*", "https://b.test/*", "--blocked-url-pattern=https://c.test/*", "--mcp" })) |opts| {
+        const o: devtools.mcp.server.Options = opts.mcpOptions();
+        try testing.expectEqual(@as(usize, 3), o.blocked_url_patterns.?.len);
+        try testing.expectEqualStrings("https://b.test/*", o.blocked_url_patterns.?[1]);
+        try testing.expectEqualStrings("https://c.test/*", o.blocked_url_patterns.?[2]);
+        try testing.expect(o.allowed_url_patterns == null);
+    }
+    for (try parseBoth(&.{ "--allowed-url-pattern", "https://a.test/*", "--allowedUrlPattern=https://d.test/*" })) |opts| {
+        const o: devtools.mcp.server.Options = opts.mcpOptions();
+        try testing.expectEqual(@as(usize, 2), o.allowed_url_patterns.?.len);
+    }
+    // A bare --blockedUrlPattern is no list (its coerce: undefined).
+    for (try parseBoth(&.{ "--blockedUrlPattern", "--mcp" })) |opts| try testing.expect(opts.mcpOptions().blocked_url_patterns == null);
+}
+
+test "--blockedUrlPattern and --allowedUrlPattern: the reference's refusals, word for word" {
+    if (!devtools.enabled) return error.SkipZigTest;
+    try expectUrlPatternError(&.{ "--blockedUrlPattern", "*://127.0.0.*/*" }, "crane: Invalid --blockedUrlPattern \"*://127.0.0.*/*\": a partial IPv4 wildcard is not enforced on redirects or subresources. Use an exact IPv4 address or a \"*\" wildcard instead.\n");
+    try expectUrlPatternError(&.{ "--blockedUrlPattern", "https://h.test/(a|b)" }, "crane: Invalid --blockedUrlPattern \"https://h.test/(a|b)\": a regexp group is not enforced on redirects or subresources. Use an exact value or a \"*\" wildcard instead.\n");
+    try expectUrlPatternError(&.{ "--blockedUrlPattern", "*://127.0.0.1::port/*" }, "crane: Invalid --blockedUrlPattern \"*://127.0.0.1::port/*\": a \":name\" named group is not enforced on redirects or subresources. Use an exact value or a \"*\" wildcard instead.\n");
+    try expectUrlPatternError(&.{ "--blockedUrlPattern", "http://[" }, "crane: Invalid --blockedUrlPattern \"http://[\": Failed to construct URLPattern\n");
+    try expectUrlPatternError(&.{ "--blockedUrlPattern", "/relative/*" }, "crane: Invalid --blockedUrlPattern \"/relative/*\": Failed to construct URLPattern\n");
+    try expectUrlPatternError(&.{"--allowedUrlPattern"}, "crane: Invalid --allowedUrlPattern: at least one pattern is required.\n");
+    try expectUrlPatternError(&.{ "--allowedUrlPattern", "" }, "crane: Invalid --allowedUrlPattern \"\": Failed to construct URLPattern\n");
+    try expectUrlPatternError(&.{ "--allowedUrlPattern", "https://ok.test/*", "--allowedUrlPattern", "*://*.0.0.1/*" }, "crane: Invalid --allowedUrlPattern \"*://*.0.0.1/*\": a partial IPv4 wildcard is not enforced on redirects or subresources. Use an exact IPv4 address or a \"*\" wildcard instead.\n");
+    try expectUrlPatternError(&.{ "--blocked-url-pattern", "*://127.0.0.*/*" }, "crane: Invalid --blockedUrlPattern \"*://127.0.0.*/*\": a partial IPv4 wildcard is not enforced on redirects or subresources. Use an exact IPv4 address or a \"*\" wildcard instead.\n");
+    try expectUrlPatternError(&.{ "--blockedUrlPattern", "https://a.test/*", "--allowedUrlPattern", "https://b.test/*" }, "crane: Arguments blockedUrlPattern and allowedUrlPattern are mutually exclusive\n");
+    // Accepted: nothing written.
+    try expectUrlPatternError(&.{ "--blockedUrlPattern", "https://a.test/*" }, "");
+    try expectUrlPatternError(&.{"--blockedUrlPattern"}, "");
 }

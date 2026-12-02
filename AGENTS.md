@@ -55,6 +55,14 @@ teardown order are engine concerns — read the code, not `specs/`.
      2026-10-17; lesson
      spec-compliance-a-fatal-decode-drops-input-not-handler-state.md). Ask the
      integrator only when even that leaves the choice open.
+   - **Crane already follows the spec and the browsers just haven't
+     implemented it** (the user, 2026-12-02: "if we are passing the spec and
+     browsers just haven't implemented it yet keep what we've done"): keep
+     the spec behaviour. Switch to the browsers' behaviour only with evidence
+     that all three intentionally reject the spec text (a negative standards
+     position, a WontFix bug, an implementer's objection); a reverted attempt
+     with its bug still open, or a failing test with no stated plan, is "not
+     yet implemented", not rejection.
 
    Whichever you choose, state it in a comment citing the evidence: the
    wpt.fyi results (Chrome, Firefox, Safari), the engine code, the spec

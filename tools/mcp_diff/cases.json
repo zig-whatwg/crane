@@ -3559,6 +3559,150 @@
       ]
     },
     {
+      "name": "flags: --blockedUrlPattern",
+      "about": "Lane mcp4 F2 ([ruling mcp4-20]): a blocklist enforced as Puppeteer's TargetManager enforces it - Network.emulateNetworkConditionsByRule on the page's session with the top-level offline and each pattern offline - a blocked navigation and subresource, an allowed one, and emulate's refusal to throttle while patterns are set (McpPage).",
+      "flags": [
+        "--blockedUrlPattern",
+        "*://*:*/blocked*"
+      ],
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => { try { const r = await fetch('/blocked.json'); return 'status ' + r.status; } catch (e) { return e.name + ': ' + e.message; } }"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => { try { const r = await fetch('/data.json'); return 'status ' + r.status; } catch (e) { return e.name + ': ' + e.message; } }"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/blocked.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => location.href"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "networkConditions": "Slow 3G"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "colorScheme": "dark"
+          }
+        },
+        {
+          "tool": "list_pages"
+        }
+      ]
+    },
+    {
+      "name": "flags: --allowedUrlPattern",
+      "about": "Lane mcp4 F2 ([ruling mcp4-20]): an allowlist as Puppeteer sends it - each pattern online, then a \"\" rule offline - so only the listed URLs load; repeated flags add patterns.",
+      "flags": [
+        "--allowedUrlPattern",
+        "*://*:*/network*",
+        "--allowedUrlPattern",
+        "*://*:*/data.json"
+      ],
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => { try { const r = await fetch('/data.json'); return 'status ' + r.status; } catch (e) { return e.name + ': ' + e.message; } }"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => { try { const r = await fetch('/app.js'); return 'status ' + r.status; } catch (e) { return e.name + ': ' + e.message; } }"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/second.html"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "networkConditions": "Offline"
+          }
+        },
+        {
+          "tool": "list_pages"
+        }
+      ]
+    },
+    {
+      "name": "flags: --blockedUrlPattern and script sources",
+      "about": "Lane mcp4 F2 ([ruling mcp4-20]): evaluate_script's sourcePath read through McpContext.loadResource, which refuses a blocked URL first (validateUrlNotBlocked: \"Blocked by blocklist: \" and the URL redacted for logging).",
+      "files": true,
+      "flags": [
+        "--blockedUrlPattern",
+        "file:///*/blocked/*"
+      ],
+      "calls": [
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "{files}/source.js"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "{files}/blocked/source.js"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "file://{files}/blocked/source.js?secret=1"
+          }
+        }
+      ]
+    },
+    {
       "name": "parameters: input snapshots, media features, navigation and page options",
       "about": "The documented parameters no other case gives (lane mcp4; design section 8, one case per parameter): hover, drag and fill with includeSnapshot; emulate's forcedColors and prefersContrast; evaluate_script's waitForStableDom; navigate_page's ignoreCache, timeout and handleBeforeUnload; new_page's background, isolatedContext and timeout; select_page's bringToFront; list_network_requests' pageIdx; list_console_messages' serviceWorkerId.",
       "calls": [
@@ -7076,6 +7220,153 @@
         }
       ],
       "structured_content": true
+    },
+    {
+      "name": "structured: flags: --blockedUrlPattern",
+      "about": "The same calls with --experimentalStructuredContent on both servers. Lane mcp4 F2 ([ruling mcp4-20]): a blocklist enforced as Puppeteer's TargetManager enforces it - Network.emulateNetworkConditionsByRule on the page's session with the top-level offline and each pattern offline - a blocked navigation and subresource, an allowed one, and emulate's refusal to throttle while patterns are set (McpPage).",
+      "structured_content": true,
+      "flags": [
+        "--blockedUrlPattern",
+        "*://*:*/blocked*"
+      ],
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => { try { const r = await fetch('/blocked.json'); return 'status ' + r.status; } catch (e) { return e.name + ': ' + e.message; } }"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => { try { const r = await fetch('/data.json'); return 'status ' + r.status; } catch (e) { return e.name + ': ' + e.message; } }"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/blocked.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => location.href"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "networkConditions": "Slow 3G"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "colorScheme": "dark"
+          }
+        },
+        {
+          "tool": "list_pages"
+        }
+      ]
+    },
+    {
+      "name": "structured: flags: --allowedUrlPattern",
+      "about": "The same calls with --experimentalStructuredContent on both servers. Lane mcp4 F2 ([ruling mcp4-20]): an allowlist as Puppeteer sends it - each pattern online, then a \"\" rule offline - so only the listed URLs load; repeated flags add patterns.",
+      "structured_content": true,
+      "flags": [
+        "--allowedUrlPattern",
+        "*://*:*/network*",
+        "--allowedUrlPattern",
+        "*://*:*/data.json"
+      ],
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => { try { const r = await fetch('/data.json'); return 'status ' + r.status; } catch (e) { return e.name + ': ' + e.message; } }"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => { try { const r = await fetch('/app.js'); return 'status ' + r.status; } catch (e) { return e.name + ': ' + e.message; } }"
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/second.html"
+          }
+        },
+        {
+          "tool": "emulate",
+          "args": {
+            "pageId": 1,
+            "networkConditions": "Offline"
+          }
+        },
+        {
+          "tool": "list_pages"
+        }
+      ]
+    },
+    {
+      "name": "structured: flags: --blockedUrlPattern and script sources",
+      "about": "The same calls with --experimentalStructuredContent on both servers. Lane mcp4 F2 ([ruling mcp4-20]): evaluate_script's sourcePath read through McpContext.loadResource, which refuses a blocked URL first (validateUrlNotBlocked: \"Blocked by blocklist: \" and the URL redacted for logging).",
+      "structured_content": true,
+      "files": true,
+      "flags": [
+        "--blockedUrlPattern",
+        "file:///*/blocked/*"
+      ],
+      "calls": [
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "{files}/source.js"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "{files}/blocked/source.js"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "sourcePath": "file://{files}/blocked/source.js?secret=1"
+          }
+        }
+      ]
     },
     {
       "name": "structured: parameters: input snapshots, media features, navigation and page options",
