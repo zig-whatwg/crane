@@ -1,0 +1,83 @@
+// The SVGAnimatedEnumeration attributes of Filter Effects 1
+// (https://drafts.fxtf.org/filter-effects-1/) and CSS Masking 1
+// (https://drafts.fxtf.org/css-masking-1/), restated with [SameObject]
+// (lane svgenum1, ruling svgenum1-2).
+//
+// SVG 2's own enumerations are [SameObject] in its IDL (SVGTextPathElement,
+// SVGMarkerElement, SVGGradientElement, ...); these two specs' IDL omits it.
+// All three browsers keep ONE reflecting object per element per attribute:
+// - Blink makes each SVGAnimatedEnumeration once, in the element's
+//   constructor, and returns that member (svg_filter_element.cc
+//   filter_units_, svg_fe_composite_element.cc svg_operator_, ...);
+// - Gecko hands out the attribute's DOMSVGAnimatedEnumeration from
+//   sSVGAnimatedEnumTearoffTable (SVGAnimatedEnumeration::ToDOMAnimatedEnum,
+//   from SVGFilterElement::FilterUnits and the rest);
+// - WebKit keeps a const Ref<SVGAnimatedEnumeration> member
+//   (SVGFilterElement.h m_filterUnits, m_primitiveUnits, ...).
+// The spec IDL is silent, not contrary, and SVG 2 4.3.4 speaks of "the
+// reflected object". src/webidl/codegen/member_overrides.zig names this file
+// as the declaration that replaces each member's.
+//
+// SVGFECompositeElement's SVG_FECOMPOSITE_OPERATOR_LIGHTER (ruling
+// svgenum1-4): Filter Effects 1 9.8's operator grammar has `lighter`, its
+// IDL no constant for it. Firefox (dom/webidl/SVGFECompositeElement.webidl)
+// and WebKit (Source/WebCore/svg/SVGFECompositeElement.idl) define
+// SVG_FECOMPOSITE_OPERATOR_LIGHTER = 7; Blink parses `lighter` but caps its
+// exposed values at ARITHMETIC (svg_fe_composite_element.cc
+// GetEnumerationMap<CompositeOperationType>). Golden rule 2, no newer spec:
+// the Firefox + Safari majority. WPT:
+// svg/types/scripted/SVGAnimatedEnumeration-SVGFECompositeElement.html
+// (wpt.fyi 2026-11-30, fe0710b861: Chrome 0/1, Firefox 1/1, Safari 1/1).
+
+partial interface SVGFilterElement {
+  [SameObject] readonly attribute SVGAnimatedEnumeration filterUnits;
+  [SameObject] readonly attribute SVGAnimatedEnumeration primitiveUnits;
+};
+
+partial interface SVGFEBlendElement {
+  [SameObject] readonly attribute SVGAnimatedEnumeration mode;
+};
+
+partial interface SVGFEColorMatrixElement {
+  [SameObject] readonly attribute SVGAnimatedEnumeration type;
+};
+
+partial interface SVGComponentTransferFunctionElement {
+  [SameObject] readonly attribute SVGAnimatedEnumeration type;
+};
+
+partial interface SVGFECompositeElement {
+  const unsigned short SVG_FECOMPOSITE_OPERATOR_LIGHTER = 7;
+  [SameObject] readonly attribute SVGAnimatedEnumeration operator;
+};
+
+partial interface SVGFEConvolveMatrixElement {
+  [SameObject] readonly attribute SVGAnimatedEnumeration edgeMode;
+};
+
+partial interface SVGFEDisplacementMapElement {
+  [SameObject] readonly attribute SVGAnimatedEnumeration xChannelSelector;
+  [SameObject] readonly attribute SVGAnimatedEnumeration yChannelSelector;
+};
+
+partial interface SVGFEGaussianBlurElement {
+  [SameObject] readonly attribute SVGAnimatedEnumeration edgeMode;
+};
+
+partial interface SVGFEMorphologyElement {
+  [SameObject] readonly attribute SVGAnimatedEnumeration operator;
+};
+
+partial interface SVGFETurbulenceElement {
+  [SameObject] readonly attribute SVGAnimatedEnumeration stitchTiles;
+  [SameObject] readonly attribute SVGAnimatedEnumeration type;
+};
+
+partial interface SVGClipPathElement {
+  [SameObject] readonly attribute SVGAnimatedEnumeration clipPathUnits;
+};
+
+partial interface SVGMaskElement {
+  [SameObject] readonly attribute SVGAnimatedEnumeration maskUnits;
+  [SameObject] readonly attribute SVGAnimatedEnumeration maskContentUnits;
+};

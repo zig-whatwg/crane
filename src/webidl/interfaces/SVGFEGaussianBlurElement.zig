@@ -112,6 +112,12 @@ pub const SVGFEGaussianBlurElement = struct {
             .{ "result", "get_result", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "edgeMode",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{
             .{ "setStdDeviation", "call_setStdDeviation", 2 },
@@ -268,6 +274,7 @@ pub const SVGFEGaussianBlurElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_edgeMode: ?*runtime.Instance = null,
             _internal: ?*SVGFEGaussianBlurElementImpl.InternalState = null,
         },
     );
@@ -389,6 +396,7 @@ pub const SVGFEGaussianBlurElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFEGaussianBlurElementImpl, "deinit") and @hasDecl(SVGFEGaussianBlurElementImpl, "deinitOwn")) @compileError("SVGFEGaussianBlurElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFEGaussianBlurElementImpl, "deinit")) return SVGFEGaussianBlurElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFEGaussianBlurElementImpl, "deinitOwn")) SVGFEGaussianBlurElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -415,8 +423,17 @@ pub const SVGFEGaussianBlurElement = struct {
         return try SVGFEGaussianBlurElementImpl.get_stdDeviationY(instance);
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_edgeMode(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEGaussianBlurElementImpl.get_edgeMode(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_edgeMode) |cached| {
+            return cached;
+        }
+        const value = try SVGFEGaussianBlurElementImpl.get_edgeMode(instance);
+        try @import("dom").same_object_cache.made(instance, value, "edgeMode", .per_miss);
+        state.own.cached_edgeMode = value;
+        return value;
     }
 
     pub const get_x = mixins.SVGFilterPrimitiveStandardAttributes.get_x;

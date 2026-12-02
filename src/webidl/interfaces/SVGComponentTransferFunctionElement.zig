@@ -107,6 +107,12 @@ pub const SVGComponentTransferFunctionElement = struct {
             .{ "offset", "get_offset", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "type",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -259,6 +265,7 @@ pub const SVGComponentTransferFunctionElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_type: ?*runtime.Instance = null,
             _internal: ?*SVGComponentTransferFunctionElementImpl.InternalState = null,
         },
     );
@@ -388,6 +395,7 @@ pub const SVGComponentTransferFunctionElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGComponentTransferFunctionElementImpl, "deinit") and @hasDecl(SVGComponentTransferFunctionElementImpl, "deinitOwn")) @compileError("SVGComponentTransferFunctionElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGComponentTransferFunctionElementImpl, "deinit")) return SVGComponentTransferFunctionElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGComponentTransferFunctionElementImpl, "deinitOwn")) SVGComponentTransferFunctionElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -402,8 +410,17 @@ pub const SVGComponentTransferFunctionElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_type(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGComponentTransferFunctionElementImpl.get_type(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_type) |cached| {
+            return cached;
+        }
+        const value = try SVGComponentTransferFunctionElementImpl.get_type(instance);
+        try @import("dom").same_object_cache.made(instance, value, "type", .per_miss);
+        state.own.cached_type = value;
+        return value;
     }
 
     pub fn get_tableValues(instance: *runtime.Instance) anyerror!*runtime.Instance {
