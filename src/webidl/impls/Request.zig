@@ -411,8 +411,22 @@ pub fn call_constructor(instance: *runtime.Instance, input: typedefs.RequestInfo
         else => return error.TypeError,
     };
 
+    // Step 13 reads "If init is not empty", and WebIDL 3.2.18 makes
+    // `{window: null}` an init with the member `window` present, so the spec
+    // text (and Safari 27) take it as non-empty and reset the referrer to
+    // "client" (13.5) and the rest. Chrome 157/158 and Firefox 161 treat an
+    // init whose only present member is `window` (null) as empty and keep
+    // the copied request's referrer and referrer policy (probe
+    // tmp/probes/codegen1/pages/p1.html, window_null;
+    // tests/wpt/crane/request-window-null-empty-init.html pins it). Golden
+    // rule 2: no newer spec is involved, the browsers differ from the spec
+    // text and split two against one, so the majority decides (the user
+    // ruling, 2026-12-01, "majority"). No WPT asserts it:
+    // fetch/api/request/request-init-001.sub.html checks only
+    // request.window. Step 10 above has already thrown for a non-null
+    // window, so `window` never counts toward a non-empty init here; every
+    // other present member, `{window: null, signal: null}` too, still does.
     const init_is_empty = (init_opts.method == null and
-        init_opts.window == null and
         init_opts.headers == null and
         // Present - `{body: null}` too - as WebIDL 3.2.18 makes it
         // (codegen1 N2; Chrome, Firefox and Safari agree).
