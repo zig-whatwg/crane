@@ -324,6 +324,18 @@ test "a native read of a select's options on a select only an isolated world wra
 // world's wrapper is kept by the main world's wrapper once script there has
 // the owner - the next read draws the edge on it - so the main world's
 // [SameObject] identity holds after the world lets go.
+//
+// A BEHAVIOUR GUARD, not a discriminating test: no owner Crane has today can
+// lose its world's wrapper while its relevant realm's lives. A node's
+// wrapper in a world is always a traced reference (WrapperCache.set) that
+// the walk keeps from the node's main-world anchor (node_wrappers
+// traceAnchor -> protocol_worlds.traceWorldWrappers), and world realms end
+// only with their main realm; the one owner that is no node,
+// ElementInternals (labels), always has its relevant realm's wrapper while
+// its element lives - attachInternals traces it from the element
+// (HTMLElement ensureInternals: engine.traceChildChecked wraps it there).
+// So `.other_worlds -> true` would pass here too; the mapping is for an
+// owner that breaks either fact.
 test "a select's options first read natively while only a world wrapped the select keeps its identity for the main world's script after the world drops it" {
     var leaked_heap_blocks: usize = 0;
     {
