@@ -205,8 +205,8 @@ pub const PresentationConnectionAvailableEvent = struct {
             return cached;
         }
         const value = try PresentationConnectionAvailableEventImpl.get_connection(instance);
+        try @import("dom").same_object_cache.made(instance, value, "connection", .impl_keeps);
         state.own.cached_connection = value;
-        @import("dom").same_object_cache.made(instance, value, "connection");
         return value;
     }
 };

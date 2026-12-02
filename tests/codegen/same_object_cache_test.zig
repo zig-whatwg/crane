@@ -66,15 +66,23 @@ test "a [SameObject] getter traces the child it caches from its owner" {
     defer testing.allocator.free(owner);
 
     const part = try function(owner, "get_part");
-    try testing.expect(contains(part, "state.own.cached_part = value;"));
-    try testing.expect(contains(part, "@import(\"dom\").same_object_cache.made(instance, value, \"part\");"));
+    const store = std.mem.indexOf(u8, part, "state.own.cached_part = value;") orelse return error.NoStore;
+    // The edge FIRST, and the cache names the child only once it is drawn;
+    // a failed keep gives the child back by what it is to its owner - the
+    // impl's, by default (lane keptchild1, queue 116: no entry in codegen's
+    // same_object_children.zig).
+    const keep = std.mem.indexOf(u8, part, "try @import(\"dom\").same_object_cache.made(instance, value, \"part\", .impl_keeps);") orelse {
+        std.debug.print("get_part:\n{s}\n", .{part});
+        return error.NoKeep;
+    };
+    try testing.expect(keep < store);
     // A cached child is returned as it is: nothing is traced again.
     const cached_return = std.mem.indexOf(u8, part, "return cached;").?;
     try testing.expect(std.mem.indexOf(u8, part, "same_object_cache").? > cached_return);
 
     // A nullable one traces only a child.
     const maybe = try function(owner, "get_maybePart");
-    try testing.expect(contains(maybe, "if (value) |child| @import(\"dom\").same_object_cache.made(instance, child, \"maybePart\");"));
+    try testing.expect(contains(maybe, "if (value) |child| try @import(\"dom\").same_object_cache.made(instance, child, \"maybePart\", .impl_keeps);"));
 
     // A JSValue has no generated cache (the impl keeps it): nothing to trace.
     const value = try function(owner, "get_value");

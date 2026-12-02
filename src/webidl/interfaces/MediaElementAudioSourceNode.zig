@@ -227,8 +227,8 @@ pub const MediaElementAudioSourceNode = struct {
             return cached;
         }
         const value = try MediaElementAudioSourceNodeImpl.get_mediaElement(instance);
+        try @import("dom").same_object_cache.made(instance, value, "mediaElement", .impl_keeps);
         state.own.cached_mediaElement = value;
-        @import("dom").same_object_cache.made(instance, value, "mediaElement");
         return value;
     }
 };

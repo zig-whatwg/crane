@@ -372,8 +372,8 @@ pub const SVGForeignObjectElement = struct {
             return cached;
         }
         const value = try SVGForeignObjectElementImpl.get_x(instance);
+        try @import("dom").same_object_cache.made(instance, value, "x", .impl_keeps);
         state.own.cached_x = value;
-        @import("dom").same_object_cache.made(instance, value, "x");
         return value;
     }
 
@@ -385,8 +385,8 @@ pub const SVGForeignObjectElement = struct {
             return cached;
         }
         const value = try SVGForeignObjectElementImpl.get_y(instance);
+        try @import("dom").same_object_cache.made(instance, value, "y", .impl_keeps);
         state.own.cached_y = value;
-        @import("dom").same_object_cache.made(instance, value, "y");
         return value;
     }
 
@@ -398,8 +398,8 @@ pub const SVGForeignObjectElement = struct {
             return cached;
         }
         const value = try SVGForeignObjectElementImpl.get_width(instance);
+        try @import("dom").same_object_cache.made(instance, value, "width", .impl_keeps);
         state.own.cached_width = value;
-        @import("dom").same_object_cache.made(instance, value, "width");
         return value;
     }
 
@@ -411,8 +411,8 @@ pub const SVGForeignObjectElement = struct {
             return cached;
         }
         const value = try SVGForeignObjectElementImpl.get_height(instance);
+        try @import("dom").same_object_cache.made(instance, value, "height", .impl_keeps);
         state.own.cached_height = value;
-        @import("dom").same_object_cache.made(instance, value, "height");
         return value;
     }
 };

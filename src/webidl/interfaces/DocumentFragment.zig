@@ -131,6 +131,7 @@ pub const DocumentFragment = struct {
         Meta.MixinTypes,
         struct {
             cached_children: ?*runtime.Instance = null,
+            cached_children_generation: u64 = 0,
             _internal: ?*DocumentFragmentImpl.InternalState = null,
         },
     );
@@ -267,11 +268,12 @@ pub const DocumentFragment = struct {
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_children) |cached| {
-            return cached;
+            if (@import("dom").same_object_cache.liveChild(cached, state.own.cached_children_generation)) return cached;
         }
         const value = try mixins.ParentNode.get_children(instance);
+        try @import("dom").same_object_cache.madeCollection(instance, value, "children", .per_miss);
         state.own.cached_children = value;
-        @import("dom").same_object_cache.made(instance, value, "children");
+        state.own.cached_children_generation = runtime.SlabAllocator.generationOf(value);
         return value;
     }
 

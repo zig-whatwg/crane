@@ -191,8 +191,8 @@ pub const GPUAdapter = struct {
             return cached;
         }
         const value = try GPUAdapterImpl.get_features(instance);
+        try @import("dom").same_object_cache.made(instance, value, "features", .impl_keeps);
         state.own.cached_features = value;
-        @import("dom").same_object_cache.made(instance, value, "features");
         return value;
     }
 
@@ -204,8 +204,8 @@ pub const GPUAdapter = struct {
             return cached;
         }
         const value = try GPUAdapterImpl.get_limits(instance);
+        try @import("dom").same_object_cache.made(instance, value, "limits", .impl_keeps);
         state.own.cached_limits = value;
-        @import("dom").same_object_cache.made(instance, value, "limits");
         return value;
     }
 
@@ -217,8 +217,8 @@ pub const GPUAdapter = struct {
             return cached;
         }
         const value = try GPUAdapterImpl.get_info(instance);
+        try @import("dom").same_object_cache.made(instance, value, "info", .impl_keeps);
         state.own.cached_info = value;
-        @import("dom").same_object_cache.made(instance, value, "info");
         return value;
     }
 

@@ -192,8 +192,8 @@ pub const XRGPUSubImage = struct {
             return cached;
         }
         const value = try XRGPUSubImageImpl.get_colorTexture(instance);
+        try @import("dom").same_object_cache.made(instance, value, "colorTexture", .impl_keeps);
         state.own.cached_colorTexture = value;
-        @import("dom").same_object_cache.made(instance, value, "colorTexture");
         return value;
     }
 
@@ -205,8 +205,8 @@ pub const XRGPUSubImage = struct {
             return cached;
         }
         const value = try XRGPUSubImageImpl.get_depthStencilTexture(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "depthStencilTexture", .impl_keeps);
         state.own.cached_depthStencilTexture = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "depthStencilTexture");
         return value;
     }
 
@@ -218,8 +218,8 @@ pub const XRGPUSubImage = struct {
             return cached;
         }
         const value = try XRGPUSubImageImpl.get_motionVectorTexture(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "motionVectorTexture", .impl_keeps);
         state.own.cached_motionVectorTexture = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "motionVectorTexture");
         return value;
     }
 

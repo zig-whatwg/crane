@@ -1943,13 +1943,28 @@ pub fn get_videoTracks(instance: *runtime.Instance) anyerror!*runtime.Instance {
 
 pub fn get_textTracks(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const self = data(instance);
-    if (self.text_tracks == null) {
+    const made_now = self.text_tracks == null;
+    if (made_now) {
         const list = try hooks.createTextTrackList(instance.ctx);
         self.text_tracks = list;
         self.tracks_keep.made(list);
     }
     const list = self.text_tracks.?;
-    try self.tracks_keep.handOut(instance, list, .{ .name = "textTracks" });
+    self.tracks_keep.handOut(instance, list, .{ .name = "textTracks" }) catch |err| {
+        // The hand-out's edge could not be drawn (its wrap ran out of memory;
+        // engine.traceChildChecked leaves the list unwrapped). A list made in
+        // this call is forgotten and freed whole: left, it was named by the
+        // element and freed by nothing - the teardown's sever frees no list
+        // (lane keptchild1, queue 116; traceerr1's rule, draw the edge before
+        // the owner names the child). One made earlier stays the element's,
+        // and the next read hands it out again.
+        if (made_now) {
+            self.text_tracks = null;
+            self.tracks_keep = .{};
+            runtime.gc.releaseOwned(list);
+        }
+        return err;
+    };
     return list;
 }
 

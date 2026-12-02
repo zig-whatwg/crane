@@ -29,11 +29,19 @@ pub const Entry = struct {
     spec: []const u8,
 };
 
-/// None yet: tests/v8/leak2_fresh_result_wrap_failure_test.zig's sweep reads
-/// every accessor of its fixtures with their wraps failing, and names any
-/// getter that left an object owned by nobody - an entry here, or a getter
-/// that should keep what it returns.
-pub const entries = [_]Entry{};
+/// tests/v8/leak2_fresh_result_wrap_failure_test.zig's sweep reads every
+/// accessor of its fixtures with their wraps failing, and names any getter
+/// that left an object owned by nobody - an entry here, or a getter that
+/// should keep what it returns. Its <video> fixture (lane keptchild1,
+/// [ruling keptchild1-10]) found the media element's three; HTML has no other
+/// attribute getter that returns a new platform object (audioTracks and
+/// videoTracks are [SameObject] live lists; getStartDate() is an operation
+/// returning a JavaScript Date).
+pub const entries = [_]Entry{
+    .{ .interface = "HTMLMediaElement", .attribute = "buffered", .spec = "HTML 4.8.11.5: \"The buffered getter steps are to return a new normalized TimeRanges object that represents the ranges of this's media resource\" (impls/HTMLMediaElement.zig get_buffered: interfaces.TimeRanges.init per call)" },
+    .{ .interface = "HTMLMediaElement", .attribute = "played", .spec = "HTML 4.8.11.8: \"The played getter steps are to return a new normalized TimeRanges object that represents the ranges of points on the media timeline\" (get_played: interfaces.TimeRanges.init per call)" },
+    .{ .interface = "HTMLMediaElement", .attribute = "seekable", .spec = "HTML 4.8.11.9: \"The seekable getter steps are to return a new normalized TimeRanges object that represents the ranges of the media resource\" (get_seekable: interfaces.TimeRanges.init per call)" },
+};
 
 pub const CheckError = error{FreshResultAttribute};
 

@@ -205,8 +205,8 @@ pub const DocumentPictureInPictureEvent = struct {
             return cached;
         }
         const value = try DocumentPictureInPictureEventImpl.get_window(instance);
+        try @import("dom").same_object_cache.made(instance, value, "window", .impl_keeps);
         state.own.cached_window = value;
-        @import("dom").same_object_cache.made(instance, value, "window");
         return value;
     }
 };

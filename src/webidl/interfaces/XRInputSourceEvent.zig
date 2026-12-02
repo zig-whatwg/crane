@@ -211,8 +211,8 @@ pub const XRInputSourceEvent = struct {
             return cached;
         }
         const value = try XRInputSourceEventImpl.get_frame(instance);
+        try @import("dom").same_object_cache.made(instance, value, "frame", .impl_keeps);
         state.own.cached_frame = value;
-        @import("dom").same_object_cache.made(instance, value, "frame");
         return value;
     }
 
@@ -224,8 +224,8 @@ pub const XRInputSourceEvent = struct {
             return cached;
         }
         const value = try XRInputSourceEventImpl.get_inputSource(instance);
+        try @import("dom").same_object_cache.made(instance, value, "inputSource", .impl_keeps);
         state.own.cached_inputSource = value;
-        @import("dom").same_object_cache.made(instance, value, "inputSource");
         return value;
     }
 };

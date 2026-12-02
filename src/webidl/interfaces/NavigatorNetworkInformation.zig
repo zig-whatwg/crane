@@ -73,8 +73,8 @@ pub const NavigatorNetworkInformation = struct {
             return cached;
         }
         const value = try NavigatorNetworkInformationImpl.get_connection(instance);
+        try @import("dom").same_object_cache.made(instance, value, "connection", .impl_keeps);
         state.own.cached_connection = value;
-        @import("dom").same_object_cache.made(instance, value, "connection");
         return value;
     }
 };

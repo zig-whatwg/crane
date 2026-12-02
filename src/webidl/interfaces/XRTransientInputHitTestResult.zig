@@ -178,8 +178,8 @@ pub const XRTransientInputHitTestResult = struct {
             return cached;
         }
         const value = try XRTransientInputHitTestResultImpl.get_inputSource(instance);
+        try @import("dom").same_object_cache.made(instance, value, "inputSource", .impl_keeps);
         state.own.cached_inputSource = value;
-        @import("dom").same_object_cache.made(instance, value, "inputSource");
         return value;
     }
 

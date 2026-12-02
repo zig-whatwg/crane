@@ -192,8 +192,8 @@ pub const NodeIterator = struct {
             return cached;
         }
         const value = try NodeIteratorImpl.get_root(instance);
+        try @import("dom").same_object_cache.made(instance, value, "root", .impl_keeps);
         state.own.cached_root = value;
-        @import("dom").same_object_cache.made(instance, value, "root");
         return value;
     }
 

@@ -195,8 +195,8 @@ pub const AbortController = struct {
             return cached;
         }
         const value = try AbortControllerImpl.get_signal(instance);
+        try @import("dom").same_object_cache.made(instance, value, "signal", .impl_keeps);
         state.own.cached_signal = value;
-        @import("dom").same_object_cache.made(instance, value, "signal");
         return value;
     }
 

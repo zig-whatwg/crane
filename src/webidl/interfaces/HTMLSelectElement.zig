@@ -317,8 +317,6 @@ pub const HTMLSelectElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
-            cached_options: ?*runtime.Instance = null,
-            cached_selectedOptions: ?*runtime.Instance = null,
             _internal: ?*HTMLSelectElementImpl.InternalState = null,
         },
     );
@@ -437,7 +435,6 @@ pub const HTMLSelectElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(HTMLSelectElementImpl, "deinit") and @hasDecl(HTMLSelectElementImpl, "deinitOwn")) @compileError("HTMLSelectElementImpl defines both deinit and deinitOwn");
-        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(HTMLSelectElementImpl, "deinit")) return HTMLSelectElementImpl.deinit(instance);
         if (comptime @hasDecl(HTMLSelectElementImpl, "deinitOwn")) HTMLSelectElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -581,15 +578,7 @@ pub const HTMLSelectElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_options(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        const state = instance.getState(State);
-        // [SameObject] - Return cached instance
-        if (state.own.cached_options) |cached| {
-            return cached;
-        }
-        const value = try HTMLSelectElementImpl.get_options(instance);
-        state.own.cached_options = value;
-        @import("dom").same_object_cache.made(instance, value, "options");
-        return value;
+        return try HTMLSelectElementImpl.get_options(instance);
     }
 
     /// Extended attributes: [CEReactions]
@@ -608,15 +597,7 @@ pub const HTMLSelectElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_selectedOptions(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        const state = instance.getState(State);
-        // [SameObject] - Return cached instance
-        if (state.own.cached_selectedOptions) |cached| {
-            return cached;
-        }
-        const value = try HTMLSelectElementImpl.get_selectedOptions(instance);
-        state.own.cached_selectedOptions = value;
-        @import("dom").same_object_cache.made(instance, value, "selectedOptions");
-        return value;
+        return try HTMLSelectElementImpl.get_selectedOptions(instance);
     }
 
     /// Extended attributes: [CEReactions]

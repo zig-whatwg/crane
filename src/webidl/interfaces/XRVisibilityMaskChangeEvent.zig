@@ -220,8 +220,8 @@ pub const XRVisibilityMaskChangeEvent = struct {
             return cached;
         }
         const value = try XRVisibilityMaskChangeEventImpl.get_session(instance);
+        try @import("dom").same_object_cache.made(instance, value, "session", .impl_keeps);
         state.own.cached_session = value;
-        @import("dom").same_object_cache.made(instance, value, "session");
         return value;
     }
 

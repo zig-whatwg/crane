@@ -489,3 +489,136 @@ test "KNOWN GAP (isolated worlds, [ruling keptchild1-3] (b)): a native read of c
         try testing.expect(after > before);
     }
 }
+
+// ============================================================================
+// Collections an impl keeps, or the generated cache alone keeps, read natively
+// ============================================================================
+
+/// A collection read natively on an element no script wrapped: an impl's own
+/// cache (a select's options, a form's elements, a table's rows) or the
+/// generated [SameObject] cache alone (a map's areas, a datalist's options;
+/// a Document's and a DocumentFragment's collections are the same generated
+/// cache, which leak2's sweep reads with its wraps failing).
+const Case = struct {
+    /// The body markup; its owner element has id "o".
+    markup: []const u8,
+    /// The same member read by script on the owner (wraps it): for the
+    /// templates the measured read needs.
+    script_read: []const u8,
+    read: *const fn (*runtime.Instance) anyerror!void,
+};
+
+const Reads = struct {
+    fn selectOptions(o: *runtime.Instance) anyerror!void {
+        _ = try interfaces.HTMLSelectElement.get_options(o);
+    }
+    fn selectedOptions(o: *runtime.Instance) anyerror!void {
+        _ = try interfaces.HTMLSelectElement.get_selectedOptions(o);
+    }
+    fn formElements(o: *runtime.Instance) anyerror!void {
+        _ = try interfaces.HTMLFormElement.get_elements(o);
+    }
+    fn fieldsetElements(o: *runtime.Instance) anyerror!void {
+        _ = try interfaces.HTMLFieldSetElement.get_elements(o);
+    }
+    fn tableRows(o: *runtime.Instance) anyerror!void {
+        _ = try interfaces.HTMLTableElement.get_rows(o);
+    }
+    fn tableBodies(o: *runtime.Instance) anyerror!void {
+        _ = try interfaces.HTMLTableElement.get_tBodies(o);
+    }
+    fn sectionRows(o: *runtime.Instance) anyerror!void {
+        _ = try interfaces.HTMLTableSectionElement.get_rows(o);
+    }
+    fn rowCells(o: *runtime.Instance) anyerror!void {
+        _ = try interfaces.HTMLTableRowElement.get_cells(o);
+    }
+    fn mapAreas(o: *runtime.Instance) anyerror!void {
+        _ = try interfaces.HTMLMapElement.get_areas(o);
+    }
+    fn datalistOptions(o: *runtime.Instance) anyerror!void {
+        _ = try interfaces.HTMLDataListElement.get_options(o);
+    }
+};
+
+const CaseRead = struct {
+    owner: *runtime.Instance,
+    read: *const fn (*runtime.Instance) anyerror!void,
+    failure: ?anyerror = null,
+
+    fn steps(data: ?*anyopaque) void {
+        const self: *CaseRead = @ptrCast(@alignCast(data.?));
+        self.read(self.owner) catch |err| {
+            self.failure = err;
+        };
+    }
+};
+
+fn makeCase(comptime case: Case) []const u8 {
+    return "globalThis.d = new Document().implementation.createHTMLDocument('t'); d.body.innerHTML = '" ++ case.markup ++ "'; 'made'";
+}
+
+/// The case's owner, found natively: no wrapper is made for it.
+fn caseOwner(page: Page) !*runtime.Instance {
+    const document = try page.instance("d");
+    const owner = (try interfaces.Document.call_getElementById(document, runtime.DOMString.initInterned("o"))) orelse return error.NoOwner;
+    try testing.expect(!protocol.hasWrapper(owner));
+    return owner;
+}
+
+fn expectCaseFreed(comptime case: Case, comptime label: []const u8) !void {
+    var leaked_heap_blocks: usize = 0;
+    {
+        const page = try Page.open(&leaked_heap_blocks);
+        defer page.close();
+        try page.expect(makeCase(case), "made");
+        try page.expect("void d.getElementById('o')" ++ case.script_read ++ "; globalThis.d = null; 'dropped'", "dropped");
+        try page.collect();
+        const before = page.live();
+        // The fixture alone leaves nothing.
+        try page.expect(makeCase(case), "made");
+        _ = try caseOwner(page);
+        try page.expect("globalThis.d = null; 'dropped'", "dropped");
+        try page.collect();
+        try testing.expectEqual(before, page.live());
+        // The native read, then the same drop.
+        try page.expect(makeCase(case), "made");
+        var native: CaseRead = .{ .owner = try caseOwner(page), .read = case.read };
+        try protocol.runInRealm(page.realm, CaseRead.steps, &native);
+        try testing.expectEqual(@as(?anyerror, null), native.failure);
+        try page.expect("globalThis.d = null; 'dropped'", "dropped");
+        try page.collect();
+        const after = page.live();
+        if (after != before) std.debug.print("native {s} on an unwrapped owner: platform objects {d} -> {d} after its document was dropped and collected\n", .{ label, before, after });
+        try testing.expectEqual(before, after);
+    }
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}
+
+test "a native read of a select's options on a select no script wrapped is freed with its tree (an impl's cache)" {
+    try expectCaseFreed(.{ .markup = "<select id=o><option>a</option><option selected>b</option></select>", .script_read = ".options", .read = Reads.selectOptions }, "select.options");
+}
+
+test "a native read of a select's selectedOptions on a select no script wrapped is freed with its tree (an impl's cache)" {
+    try expectCaseFreed(.{ .markup = "<select id=o><option>a</option><option selected>b</option></select>", .script_read = ".selectedOptions", .read = Reads.selectedOptions }, "select.selectedOptions");
+}
+
+test "a native read of a form's elements on a form no script wrapped is freed with its tree (an impl's cache)" {
+    try expectCaseFreed(.{ .markup = "<form id=o><input name=a></form>", .script_read = ".elements", .read = Reads.formElements }, "form.elements");
+}
+
+test "a native read of a fieldset's elements on a fieldset no script wrapped is freed with its tree (an impl's cache)" {
+    try expectCaseFreed(.{ .markup = "<fieldset id=o><input name=a></fieldset>", .script_read = ".elements", .read = Reads.fieldsetElements }, "fieldset.elements");
+}
+
+test "a native read of a table's rows and tBodies, a section's rows and a row's cells on owners no script wrapped is freed with its tree (tables.Collection)" {
+    try expectCaseFreed(.{ .markup = "<table id=o><tbody><tr><td>x</td></tr></tbody></table>", .script_read = ".rows", .read = Reads.tableRows }, "table.rows");
+    try expectCaseFreed(.{ .markup = "<table id=o><tbody><tr><td>x</td></tr></tbody></table>", .script_read = ".tBodies", .read = Reads.tableBodies }, "table.tBodies");
+    try expectCaseFreed(.{ .markup = "<table><tbody id=o><tr><td>x</td></tr></tbody></table>", .script_read = ".rows", .read = Reads.sectionRows }, "tbody.rows");
+    try expectCaseFreed(.{ .markup = "<table><tbody><tr id=o><td>x</td></tr></tbody></table>", .script_read = ".cells", .read = Reads.rowCells }, "tr.cells");
+}
+
+test "a native read of a map's areas and a datalist's options on owners no script wrapped is freed with its tree (the generated cache alone)" {
+    try expectCaseFreed(.{ .markup = "<map id=o><area href=x></map>", .script_read = ".areas", .read = Reads.mapAreas }, "map.areas");
+    try expectCaseFreed(.{ .markup = "<datalist id=o><option>a</option></datalist>", .script_read = ".options", .read = Reads.datalistOptions }, "datalist.options");
+}

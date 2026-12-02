@@ -212,8 +212,8 @@ pub const BufferedChangeEvent = struct {
             return cached;
         }
         const value = try BufferedChangeEventImpl.get_addedRanges(instance);
+        try @import("dom").same_object_cache.made(instance, value, "addedRanges", .impl_keeps);
         state.own.cached_addedRanges = value;
-        @import("dom").same_object_cache.made(instance, value, "addedRanges");
         return value;
     }
 
@@ -225,8 +225,8 @@ pub const BufferedChangeEvent = struct {
             return cached;
         }
         const value = try BufferedChangeEventImpl.get_removedRanges(instance);
+        try @import("dom").same_object_cache.made(instance, value, "removedRanges", .impl_keeps);
         state.own.cached_removedRanges = value;
-        @import("dom").same_object_cache.made(instance, value, "removedRanges");
         return value;
     }
 };

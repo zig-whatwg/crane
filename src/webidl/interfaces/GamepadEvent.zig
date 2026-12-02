@@ -204,8 +204,8 @@ pub const GamepadEvent = struct {
             return cached;
         }
         const value = try GamepadEventImpl.get_gamepad(instance);
+        try @import("dom").same_object_cache.made(instance, value, "gamepad", .impl_keeps);
         state.own.cached_gamepad = value;
-        @import("dom").same_object_cache.made(instance, value, "gamepad");
         return value;
     }
 };

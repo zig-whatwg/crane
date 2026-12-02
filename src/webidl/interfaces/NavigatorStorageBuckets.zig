@@ -75,8 +75,8 @@ pub const NavigatorStorageBuckets = struct {
             return cached;
         }
         const value = try NavigatorStorageBucketsImpl.get_storageBuckets(instance);
+        try @import("dom").same_object_cache.made(instance, value, "storageBuckets", .impl_keeps);
         state.own.cached_storageBuckets = value;
-        @import("dom").same_object_cache.made(instance, value, "storageBuckets");
         return value;
     }
 };

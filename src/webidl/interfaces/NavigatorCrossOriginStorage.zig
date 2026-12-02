@@ -80,8 +80,8 @@ pub const NavigatorCrossOriginStorage = struct {
             return cached;
         }
         const value = try NavigatorCrossOriginStorageImpl.get_crossOriginStorage(instance);
+        try @import("dom").same_object_cache.made(instance, value, "crossOriginStorage", .impl_keeps);
         state.own.cached_crossOriginStorage = value;
-        @import("dom").same_object_cache.made(instance, value, "crossOriginStorage");
         return value;
     }
 };

@@ -442,8 +442,8 @@ pub const SVGAElement = struct {
             return cached;
         }
         const value = try SVGAElementImpl.get_target(instance);
+        try @import("dom").same_object_cache.made(instance, value, "target", .impl_keeps);
         state.own.cached_target = value;
-        @import("dom").same_object_cache.made(instance, value, "target");
         return value;
     }
 
@@ -493,8 +493,8 @@ pub const SVGAElement = struct {
             return cached;
         }
         const value = if (comptime @hasDecl(SVGAElementImpl, "get_relList")) try SVGAElementImpl.get_relList(instance) else try reflection.get(*runtime.Instance, instance, .{ .name = "rel" });
+        try @import("dom").same_object_cache.made(instance, value, "relList", @as(@import("dom").same_object_cache.Made, if (comptime @hasDecl(SVGAElementImpl, "get_relList")) .impl_keeps else .per_miss));
         state.own.cached_relList = value;
-        @import("dom").same_object_cache.made(instance, value, "relList");
         return value;
     }
 
@@ -525,8 +525,8 @@ pub const SVGAElement = struct {
             return cached;
         }
         const value = try mixins.SVGURIReference.get_href(instance);
+        try @import("dom").same_object_cache.made(instance, value, "href", .per_miss);
         state.own.cached_href = value;
-        @import("dom").same_object_cache.made(instance, value, "href");
         return value;
     }
 

@@ -87,8 +87,8 @@ pub const HTMLOrSVGOrMathMLElement = struct {
             return cached;
         }
         const value = try HTMLOrSVGOrMathMLElementImpl.get_dataset(instance);
+        try @import("dom").same_object_cache.made(instance, value, "dataset", .per_miss);
         state.own.cached_dataset = value;
-        @import("dom").same_object_cache.made(instance, value, "dataset");
         return value;
     }
 

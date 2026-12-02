@@ -207,8 +207,8 @@ pub const BlobEvent = struct {
             return cached;
         }
         const value = try BlobEventImpl.get_data(instance);
+        try @import("dom").same_object_cache.made(instance, value, "data", .impl_keeps);
         state.own.cached_data = value;
-        @import("dom").same_object_cache.made(instance, value, "data");
         return value;
     }
 

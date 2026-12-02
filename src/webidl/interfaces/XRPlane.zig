@@ -189,8 +189,8 @@ pub const XRPlane = struct {
             return cached;
         }
         const value = try XRPlaneImpl.get_planeSpace(instance);
+        try @import("dom").same_object_cache.made(instance, value, "planeSpace", .impl_keeps);
         state.own.cached_planeSpace = value;
-        @import("dom").same_object_cache.made(instance, value, "planeSpace");
         return value;
     }
 

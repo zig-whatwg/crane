@@ -225,8 +225,8 @@ pub const PublicKeyCredential = struct {
             return cached;
         }
         const value = try PublicKeyCredentialImpl.get_response(instance);
+        try @import("dom").same_object_cache.made(instance, value, "response", .per_miss);
         state.own.cached_response = value;
-        @import("dom").same_object_cache.made(instance, value, "response");
         return value;
     }
 

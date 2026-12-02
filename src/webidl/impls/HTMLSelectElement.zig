@@ -299,8 +299,10 @@ pub fn deinit(instance: *runtime.Instance) void {
         internal.validation.deinit(instance.ctx.allocator);
         if (internal.options_traced) engine.forgetTracedChild(instance, .{ .name = "options" });
         if (internal.selected_options_traced) engine.forgetTracedChild(instance, .{ .name = "selectedOptions" });
-        if (!internal.options_traced) if (forms.liveChild(internal.options, internal.options_generation)) |child| runtime.Instance.deinit(child);
-        if (!internal.selected_options_traced) if (forms.liveChild(internal.selected_options, internal.selected_options_generation)) |child| runtime.Instance.deinit(child);
+        // Each one's destructor now; its storage now when no wrapper reaches
+        // it, else at its wrapper's end - a native read's has a weak one.
+        if (!internal.options_traced) if (forms.liveChild(internal.options, internal.options_generation)) |child| runtime.gc.releaseOwned(child);
+        if (!internal.selected_options_traced) if (forms.liveChild(internal.selected_options, internal.selected_options_generation)) |child| runtime.gc.releaseOwned(child);
         state.own._internal = null;
         States.destroy(instance);
     }
@@ -372,14 +374,19 @@ pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
 pub fn get_options(instance: *runtime.Instance) anyerror!*runtime.Instance {
     // HTML 4.10.7: a SameObject live HTMLOptionsCollection rooted here.
     const internal = try internalState(instance);
-    if (forms.liveChild(internal.options, internal.options_generation)) |collection| return collection;
+    // Kept as WebKit keeps a collection (dom.same_object_cache.keepCollection;
+    // lane keptchild1, GitHub #83): an edge once script has the owner, its
+    // own weak wrapper before - an edge from an owner no script wrapped held
+    // the collection strongly, and the collection's hold on its owner kept
+    // the owner's teardown, which ends that hold, from ever coming.
+    if (forms.liveChild(internal.options, internal.options_generation)) |collection| {
+        if (!internal.options_traced) internal.options_traced = try @import("dom").same_object_cache.keepCollection(instance, collection, .{ .name = "options" });
+        return collection;
+    }
     const collection = try interfaces.HTMLOptionsCollection.init(instance.ctx.allocator, instance.ctx);
     errdefer runtime.Instance.deinit(collection);
     try collections.selectOptions(collection, instance, false);
-    if (instance.ctx.hasEngine()) {
-        try engine.traceChildChecked(instance, collection, .{ .name = "options" });
-        internal.options_traced = true;
-    }
+    internal.options_traced = try @import("dom").same_object_cache.keepCollection(instance, collection, .{ .name = "options" });
     internal.options = collection;
     internal.options_generation = runtime.SlabAllocator.generationOf(collection);
     return collection;
@@ -397,14 +404,15 @@ pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
 /// Getter for selectedOptions
 pub fn get_selectedOptions(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const internal = try internalState(instance);
-    if (forms.liveChild(internal.selected_options, internal.selected_options_generation)) |collection| return collection;
+    // Kept as `get_options` keeps its collection.
+    if (forms.liveChild(internal.selected_options, internal.selected_options_generation)) |collection| {
+        if (!internal.selected_options_traced) internal.selected_options_traced = try @import("dom").same_object_cache.keepCollection(instance, collection, .{ .name = "selectedOptions" });
+        return collection;
+    }
     const collection = try interfaces.HTMLCollection.init(instance.ctx.allocator, instance.ctx);
     errdefer runtime.Instance.deinit(collection);
     try collections.selectOptions(collection, instance, true);
-    if (instance.ctx.hasEngine()) {
-        try engine.traceChildChecked(instance, collection, .{ .name = "selectedOptions" });
-        internal.selected_options_traced = true;
-    }
+    internal.selected_options_traced = try @import("dom").same_object_cache.keepCollection(instance, collection, .{ .name = "selectedOptions" });
     internal.selected_options = collection;
     internal.selected_options_generation = runtime.SlabAllocator.generationOf(collection);
     return collection;

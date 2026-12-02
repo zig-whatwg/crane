@@ -155,9 +155,6 @@ pub const InternalState = struct {
     /// members; top-layer and autofocus state remain independently lazy.
     interaction_state: ?*InteractionState = null,
 
-    /// Cached DOMImplementation instance ([SameObject])
-    implementation: ?*runtime.Instance,
-
     /// HTML 4.12.3: an inert template contents owner document reuses itself
     /// for nested templates. The one an ordinary document made for its
     /// templates is rare data (`rare`).
@@ -573,7 +570,6 @@ pub const InternalState = struct {
     pub fn init(allocator: std.mem.Allocator) InternalState {
         return .{
             .allocator = allocator,
-            .implementation = null,
             .base_uri = "",
             .content_type = runtime.DOMString.initEmpty(),
             .doc_type = .xml,

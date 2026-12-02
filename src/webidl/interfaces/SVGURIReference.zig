@@ -73,8 +73,8 @@ pub const SVGURIReference = struct {
             return cached;
         }
         const value = try SVGURIReferenceImpl.get_href(instance);
+        try @import("dom").same_object_cache.made(instance, value, "href", .per_miss);
         state.own.cached_href = value;
-        @import("dom").same_object_cache.made(instance, value, "href");
         return value;
     }
 };
