@@ -1,6 +1,7 @@
 # Workflow: A new Mac in the timing pool is ready only after its HostName is pinned and its first-boot iCloud work has stopped
 
 **Date**: 2026-12-02
+**Status** (2026-12-02, same lane): perf_bench now reads a Mac's host from its LocalHostName before `hostname -s` (window.zig `hostName`), in the window and in the journal, so an unset HostName no longer misnames a window. Pin it anyway: other tools still read `hostname`.
 **Lesson**: Before a new Mac carries timed windows, check two things: `hostname -s` prints its pool name, and no first-boot iCloud or analysis daemon is using CPU. Then run an A/A of two files of one console and score it against chat.local's own A/A.
 
 **Why**:
