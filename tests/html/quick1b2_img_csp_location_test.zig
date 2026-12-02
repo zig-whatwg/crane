@@ -10,6 +10,9 @@ const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
 const engine = @import("engine");
+/// The server that never answers (tests/html/unanswered_listener.zig): a
+/// refused port fails its fetch at once, as in the browsers.
+const Unanswered = @import("unanswered_listener.zig").Unanswered;
 
 fn onFreshThread(comptime exercise: fn () anyerror!void) !void {
     const Run = struct {
@@ -26,11 +29,19 @@ fn onFreshThread(comptime exercise: fn () anyerror!void) !void {
 }
 
 fn open(markup: []const u8) !*browser_mod.Browser {
+    return openWith(markup, null);
+}
+
+/// `open`, with each `__UNANSWERED__` in `markup` the origin of `unanswered`.
+fn openWith(markup: []const u8, unanswered: ?*Unanswered) !*browser_mod.Browser {
+    const allocator = testing.allocator;
+    const text = if (unanswered) |u| try std.mem.replaceOwned(u8, allocator, markup, "__UNANSWERED__", try u.origin()) else try allocator.dupe(u8, markup);
+    defer allocator.free(text);
     const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
     errdefer browser.deinit();
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;
-    try page.loadHTML(markup, .{ .base_url = "https://quick1.test/page.html" });
+    try page.loadHTML(text, .{ .base_url = "https://quick1.test/page.html" });
     _ = try browser.runEventLoopBlocking(50);
     return browser;
 }
@@ -84,16 +95,20 @@ const allowed_page =
     \\<body><script>
     \\globalThis.seen = [];
     \\globalThis.image = new Image();
-    \\image.src = 'http://127.0.0.1:65533/never-delivered';
+    \\image.src = '__UNANSWERED__/never-delivered';
     \\</script>
 ;
 
 fn cancelledFetchFreesItsLocation() !void {
-    const browser = try open(allowed_page);
+    var unanswered: Unanswered = undefined;
+    try unanswered.open();
+    // After the Browser, whose fetches end with it.
+    defer unanswered.close();
+    const browser = try openWith(allowed_page, &unanswered);
     defer browser.deinit();
     try expectTrue(browser, "image.complete === false");
     // A newer update cancels the fetch in flight, and the request with it.
-    try expectTrue(browser, "image.src = 'http://127.0.0.1:65533/also-never-delivered'; true");
+    try expectTrue(browser, "image.src = image.src.replace('never-delivered', 'also-never-delivered'); true");
     _ = try browser.runEventLoopBlocking(20);
     try expectTrue(browser, "image.complete === false && seen.length === 0");
 }
@@ -104,7 +119,11 @@ test "the request of a cancelled img fetch frees the location it carried" {
 
 // No policy: nothing is captured, and nothing reports.
 fn noPolicyCapturesNothing() !void {
-    const browser = try open("<!doctype html><body><script>globalThis.seen = []; globalThis.image = new Image(); image.src = 'http://127.0.0.1:65533/never-delivered';</script>");
+    var unanswered: Unanswered = undefined;
+    try unanswered.open();
+    // After the Browser, whose fetches end with it.
+    defer unanswered.close();
+    const browser = try openWith("<!doctype html><body><script>globalThis.seen = []; globalThis.image = new Image(); image.src = '__UNANSWERED__/never-delivered';</script>", &unanswered);
     defer browser.deinit();
     try expectTrue(browser, "image.complete === false && seen.length === 0");
 }
