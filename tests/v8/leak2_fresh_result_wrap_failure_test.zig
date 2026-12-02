@@ -252,56 +252,17 @@ const KeptChildClass = enum {
     b_whole_tree_stays,
 };
 
-/// The accessors the sweep finds leaving objects owned by nobody today, none
-/// of them a fresh result: each is a [SameObject] or cached child whose FIRST
-/// read's wrap failed, which its owner keeps though script never got it, and
-/// whose owner's teardown then never frees it ([ruling leak2-6]: the
-/// kept-child class is a queue item and an issue of its own; this lane's
-/// binding never touches these - the default-keep control above). Keyed
-/// `<the fixture's constructor>.<attribute>`. It only goes down: a key no
-/// longer leaking fails the sweep until it is removed here.
-const known_kept_child_leaks = [_]struct { []const u8, KeptChildClass }{
-    .{ "DOMQuad.p1", .a_child_outlives_owner },
-    .{ "DOMQuad.p2", .a_child_outlives_owner },
-    .{ "DOMQuad.p3", .a_child_outlives_owner },
-    .{ "DOMQuad.p4", .a_child_outlives_owner },
-    .{ "Document.implementation", .a_child_outlives_owner },
-    .{ "Document.applets", .a_child_outlives_owner },
-    .{ "Document.anchors", .b_whole_tree_stays },
-    .{ "Document.childNodes", .b_whole_tree_stays },
-    .{ "Document.children", .b_whole_tree_stays },
-    .{ "Document.embeds", .b_whole_tree_stays },
-    .{ "Document.forms", .b_whole_tree_stays },
-    .{ "Document.images", .b_whole_tree_stays },
-    .{ "Document.links", .b_whole_tree_stays },
-    .{ "Document.plugins", .b_whole_tree_stays },
-    .{ "Document.scripts", .b_whole_tree_stays },
-    .{ "HTMLInputElement.attributeStyleMap", .a_child_outlives_owner },
-    .{ "HTMLInputElement.classList", .a_child_outlives_owner },
-    .{ "HTMLInputElement.dataset", .a_child_outlives_owner },
-    .{ "HTMLInputElement.part", .a_child_outlives_owner },
-    .{ "HTMLInputElement.childNodes", .b_whole_tree_stays },
-    .{ "HTMLInputElement.children", .b_whole_tree_stays },
-    .{ "HTMLFormElement.attributeStyleMap", .a_child_outlives_owner },
-    .{ "HTMLFormElement.classList", .a_child_outlives_owner },
-    .{ "HTMLFormElement.dataset", .a_child_outlives_owner },
-    .{ "HTMLFormElement.part", .a_child_outlives_owner },
-    .{ "HTMLFormElement.relList", .a_child_outlives_owner },
-    .{ "HTMLFormElement.childNodes", .b_whole_tree_stays },
-    .{ "HTMLFormElement.children", .b_whole_tree_stays },
-    .{ "HTMLSelectElement.attributeStyleMap", .a_child_outlives_owner },
-    .{ "HTMLSelectElement.classList", .a_child_outlives_owner },
-    .{ "HTMLSelectElement.dataset", .a_child_outlives_owner },
-    .{ "HTMLSelectElement.part", .a_child_outlives_owner },
-    .{ "HTMLSelectElement.childNodes", .b_whole_tree_stays },
-    .{ "HTMLSelectElement.children", .b_whole_tree_stays },
-    .{ "HTMLTableElement.attributeStyleMap", .a_child_outlives_owner },
-    .{ "HTMLTableElement.classList", .a_child_outlives_owner },
-    .{ "HTMLTableElement.dataset", .a_child_outlives_owner },
-    .{ "HTMLTableElement.part", .a_child_outlives_owner },
-    .{ "HTMLTableElement.childNodes", .b_whole_tree_stays },
-    .{ "HTMLTableElement.children", .b_whole_tree_stays },
-};
+/// The accessors the sweep finds leaving objects owned by nobody: [SameObject]
+/// or cached children whose FIRST read's wrap failed, kept by their owner
+/// though script never got them ([ruling leak2-6]). EMPTY since lane
+/// keptchild1 (queue 116 / GitHub #77): a generated [SameObject] getter draws
+/// the child's edge first and names it only once drawn, and gives a child
+/// whose keep failed back by what codegen declares it to be
+/// (dom.same_object_cache.Made; src/webidl/codegen/same_object_children.zig)
+/// - the 42 it held went with that, and with the impls' own caches drawing
+/// theirs first. Keyed `<the fixture's constructor>.<attribute>`. It stays
+/// empty: a kept child that leaks again fails the sweep as unknown.
+const known_kept_child_leaks = [_]struct { []const u8, KeptChildClass }{};
 
 fn knownKeptChildLeak(key: []const u8) ?usize {
     for (known_kept_child_leaks, 0..) |known, i| {
