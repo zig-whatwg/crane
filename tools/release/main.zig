@@ -33,8 +33,8 @@
 //! the macOS host over ssh, with this tool built there from the same
 //! commit), checks and runs each binary there (`build-target`), gathers the
 //! assets and their SHA256SUMS in ~/crane-release-assets/builds/<tag>/,
-//! publishes the GitHub pre-release with notes that say where each asset
-//! was built and how it was checked, and prunes (tools/release/retention.zig:
+//! publishes the GitHub pre-release with notes that say how each asset was
+//! checked and never which machine built it (tools/release/notes.zig), and prunes (tools/release/retention.zig:
 //! tonight's and the two nights before; a per-target Zig cache over its cap
 //! is deleted whole; the macOS host's dist/ is emptied after each copy).
 //!
@@ -73,6 +73,7 @@ const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const linkage = @import("release_linkage");
+const notes_text = @import("release_notes");
 const package = @import("release_package");
 const pool_slot = @import("release_pool_slot");
 const workflows = @import("release_workflows");
@@ -413,8 +414,7 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
 
     // SHA256SUMS.txt over the assets, in name order, as sha256sum -c reads it.
     var sums: std.ArrayList(u8) = .empty;
-    var notes: std.ArrayList(u8) = .empty;
-    try notes.print(c.arena, "Automated nightly build of `main` at `{s}` ({s}). Not a release: Crane 0.1 is not tagged yet.\n\nEach asset was built, checked and run on its own host:\n\n", .{ short_sha, full_sha });
+    var entries: std.ArrayList(notes_text.Entry) = .empty;
     std.mem.sort(targets.Target, chosen.items, {}, struct {
         fn lessThan(_: void, a: targets.Target, b: targets.Target) bool {
             return std.mem.order(u8, a.name, b.name) == .lt;
@@ -426,12 +426,12 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
         try window_common.sha256File(io, try std.fs.path.join(c.arena, &.{ staging, asset }), &hex);
         try sums.print(c.arena, "{s}  {s}\n", .{ &hex, asset });
         const record = Io.Dir.cwd().readFileAlloc(io, try std.fmt.allocPrint(c.arena, "{s}/crane-{s}-{s}.info", .{ staging, tag, t.name }), c.arena, .limited(64 << 10)) catch "";
-        try notes.print(c.arena, "- `{s}`: {s}\n", .{ asset, field(record, "summary") orelse "(no build record)" });
+        try entries.append(c.arena, .{ .asset = asset, .summary = field(record, "summary") orelse "(no build record)" });
     }
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "SHA256SUMS.txt" }), .data = sums.items });
     var built_buffer: [40]u8 = undefined;
-    try notes.print(c.arena, "\nGathered on server1 at {s}. Verify with `sha256sum -c SHA256SUMS.txt` (macOS: `shasum -a 256 -c SHA256SUMS.txt`).\n", .{window_common.easternTime(&built_buffer, nowSeconds(io), true)});
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "NOTES.md" }), .data = notes.items });
+    const notes = try notes_text.releaseNotes(c.arena, short_sha, full_sha, entries.items, window_common.easternTime(&built_buffer, nowSeconds(io), true));
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "NOTES.md" }), .data = notes });
 
     const final = try std.fs.path.join(c.arena, &.{ c.paths.builds, tag });
     Io.Dir.cwd().deleteTree(io, final) catch {};
@@ -511,20 +511,6 @@ fn treeSize(arena: Allocator, io: Io, path: []const u8) !u64 {
         total += stat.size;
     }
     return total;
-}
-
-fn hostDescription(c: *Context) ![]const u8 {
-    const uts = std.posix.uname();
-    const node = std.mem.sliceTo(&uts.nodename, 0);
-    const machine = std.mem.sliceTo(&uts.machine, 0);
-    if (Io.Dir.cwd().readFileAlloc(c.io, "/etc/os-release", c.arena, .limited(64 << 10))) |text| {
-        var lines = std.mem.splitScalar(u8, text, '\n');
-        while (lines.next()) |line| if (std.mem.startsWith(u8, line, "PRETTY_NAME=")) {
-            return std.fmt.allocPrint(c.arena, "{s} ({s}, {s})", .{ node, std.mem.trim(u8, line["PRETTY_NAME=".len..], "\""), machine });
-        };
-    } else |_| {}
-    const version = c.capture(null, &.{ "sw_vers", "-productVersion" }) catch "?";
-    return std.fmt.allocPrint(c.arena, "{s} (macOS {s}, {s})", .{ node, version, machine });
 }
 
 /// One target: see the file's comment.
@@ -703,14 +689,14 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
 
     // Run it, as the user would: here, under Rosetta, or under qemu-user.
     const log_path = try std.fmt.allocPrint(a, "{s}/crane-{s}-{s}.smoke.log", .{ out, tag, t.name });
-    var ran: []const u8 = "";
+    var ran: notes_text.Smoke = .not_run;
     switch (t.run) {
         .native, .rosetta => {
             const result = try smoke.run(c.gpa, io, &.{}, binary, log_path);
             defer c.gpa.free(result.banner);
             c.log.line("{s}: smoke: {s}; exit status after SIGINT: {?d}; banner: {s}", .{ t.name, if (result.ran) "ran 42" else "NO ran 42", result.exit_status, result.banner });
             if (!result.passed()) return error.Smoke;
-            ran = if (t.run == .native) "ran here" else "ran under Rosetta 2";
+            ran = if (t.run == .native) .native else .rosetta;
         },
         .qemu => {
             const libc = try t.qemuLdPrefix(a);
@@ -719,39 +705,37 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
                 defer c.gpa.free(result.banner);
                 c.log.line("{s}: smoke under qemu-aarch64: {s}; exit status after SIGINT: {?d}", .{ t.name, if (result.ran) "ran 42" else "NO ran 42", result.exit_status });
                 if (!result.passed()) return error.Smoke;
-                ran = "ran under qemu-aarch64";
+                ran = .qemu;
             } else |_| {
                 c.log.line("{s}: NOT RUN: no {s} (Ubuntu's libc6-arm64-cross) for qemu-aarch64", .{ t.name, libc });
-                ran = "NOT RUN (no arm64 C library for qemu-user on the builder)";
+                ran = .not_run;
             }
         },
     }
 
     // The asset.
     const name = try std.fmt.allocPrint(a, "crane-{s}-{s}", .{ tag, t.name });
-    const host = try hostDescription(c);
     const zig_version = c.capture(null, &.{ c.zig, "version" }) catch "?";
     const provenance = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ engine_dir, "PROVENANCE" }), a, .limited(64 << 10)) catch "";
-    const engine_line = std.mem.sliceTo(provenance, '\n');
+    // Only "V8 <tag> (<commit>)": the first line also names the host that built V8.
+    const engine_line = notes_text.v8Line(provenance);
     var floor_text: []const u8 = "";
     if (t.glibcFloor()) |f| floor_text = try std.fmt.allocPrint(a, "glibc {s}+", .{f});
     if (t.macosFloor()) |f| floor_text = try std.fmt.allocPrint(a, "macOS {s}+", .{f});
     // Run under an emulator: the builder is another architecture.
     const cross = t.run != .native;
-    const summary_line = try std.fmt.allocPrint(a, "{s} on {s}; runs on {s}; loads system libraries only; {s}", .{ if (cross) "cross-compiled" else "built", host, floor_text, ran });
-    const build_info = try std.fmt.allocPrint(a,
-        \\target={s}
-        \\tag={s}
-        \\commit={s}
-        \\built_on={s}
-        \\zig={s}
-        \\v8={s}
-        \\floor={s}
-        \\linkage={s}
-        \\run={s}
-        \\summary={s}
-        \\
-    , .{ t.name, tag, short_sha, host, zig_version, engine_line, floor_text, std.mem.trim(u8, summary_text.written(), "\n"), ran, summary_line });
+    const summary_line = try notes_text.summaryLine(a, cross, floor_text, ran);
+    const build_info = try notes_text.buildInfo(a, .{
+        .target = t.name,
+        .tag = tag,
+        .commit = short_sha,
+        .zig = zig_version,
+        .v8 = engine_line,
+        .floor = floor_text,
+        .linkage = std.mem.trim(u8, summary_text.written(), "\n"),
+        .smoke = ran,
+        .summary = summary_line,
+    });
     const info_path = try std.fmt.allocPrint(a, "{s}/{s}.info", .{ out, name });
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = info_path, .data = build_info });
 
