@@ -32,6 +32,8 @@ pub const SpeechRecognitionResult = struct {
         pub const properties = .{
             .{ "length", "get_length", null },
             .{ "isFinal", "get_isFinal", null },
+            .{ "speechStartTime", "get_speechStartTime", null },
+            .{ "speechEndTime", "get_speechEndTime", null },
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
@@ -51,6 +53,8 @@ pub const SpeechRecognitionResult = struct {
         pub const eager_properties = .{
             .{ "length", "get_length", null },
             .{ "isFinal", "get_isFinal", null },
+            .{ "speechStartTime", "get_speechStartTime", null },
+            .{ "speechEndTime", "get_speechEndTime", null },
         };
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
@@ -77,6 +81,8 @@ pub const SpeechRecognitionResult = struct {
     const delegates = .{
         .get_isFinal = &get_isFinal,
         .get_length = &get_length,
+        .get_speechEndTime = &get_speechEndTime,
+        .get_speechStartTime = &get_speechStartTime,
 
         .call_item = &call_item,
 
@@ -174,6 +180,14 @@ pub const SpeechRecognitionResult = struct {
 
     pub fn get_isFinal(instance: *runtime.Instance) anyerror!bool {
         return try SpeechRecognitionResultImpl.get_isFinal(instance);
+    }
+
+    pub fn get_speechStartTime(instance: *runtime.Instance) anyerror!f64 {
+        return try SpeechRecognitionResultImpl.get_speechStartTime(instance);
+    }
+
+    pub fn get_speechEndTime(instance: *runtime.Instance) anyerror!f64 {
+        return try SpeechRecognitionResultImpl.get_speechEndTime(instance);
     }
 
     pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?*runtime.Instance {

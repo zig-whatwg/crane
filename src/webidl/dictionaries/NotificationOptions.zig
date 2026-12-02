@@ -18,7 +18,6 @@ pub const NotificationOptions = struct {
     image: ?runtime.USVString = null,
     icon: ?runtime.USVString = null,
     badge: ?runtime.USVString = null,
-    vibrate: ?typedefs.VibratePattern = null,
     timestamp: ?typedefs.EpochTimeStamp = null,
     renotify: ?bool = null,
     silent: ?bool = null,

@@ -22,10 +22,17 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const engine = @import("engine");
+const direct = @import("direct.zig");
 
 /// The realm a component is compiled and matched in: the URLPattern
 /// operation's. BORROWED for each call; never kept.
-pub const Realm = engine.Context;
+///
+/// Null: no engine (lane mcp4 F1, [ruling mcp4-16]) - Chrome's
+/// url_pattern::SimpleUrlPatternMatcher's case: a pattern with no custom
+/// regexp group and no ignoreCase, matched with `test` only, by direct.zig.
+/// `create` accepts only the generated grammar, `matches` runs it, and
+/// `exec` (captures) is error.NotSupported.
+pub const Realm = ?engine.Context;
 
 pub const Error = error{
     /// RegExpCreate threw: URLPattern turns it into a TypeError.
@@ -48,7 +55,12 @@ pub const Regexp = struct {
     /// "Compile a component" steps 3-6: RegExpCreate(`source`, "vi" when
     /// `ignore_case`, else "v"). A throw is error.InvalidPattern.
     pub fn create(realm: Realm, source: []const u8, ignore_case: bool) Error!Regexp {
-        try engine.regExpCreateCheck(realm, source, ignore_case);
+        const r = realm orelse {
+            if (ignore_case) return error.NotSupported;
+            try direct.check(source);
+            return .{ .source = source, .ignore_case = ignore_case };
+        };
+        try engine.regExpCreateCheck(r, source, ignore_case);
         return .{ .source = source, .ignore_case = ignore_case };
     }
 
@@ -57,12 +69,14 @@ pub const Regexp = struct {
     /// compiled the same string with the same flags, so it compiles again
     /// if the engine has let its copy go; InvalidPattern cannot come back.
     pub fn exec(self: Regexp, realm: Realm, input: []const u8, allocator: Allocator) Error!?Captures {
-        const values = try engine.regExpBuiltinExecCaptures(realm, self.source, self.ignore_case, input, allocator) orelse return null;
+        const r = realm orelse return error.NotSupported;
+        const values = try engine.regExpBuiltinExecCaptures(r, self.source, self.ignore_case, input, allocator) orelse return null;
         return .{ .values = values, .allocator = allocator };
     }
 
     /// Whether RegExpBuiltinExec(this regexp, `input`) is not null.
     pub fn matches(self: Regexp, realm: Realm, input: []const u8, allocator: Allocator) Error!bool {
+        if (realm == null) return direct.matches(allocator, self.source, input);
         var captures = try self.exec(realm, input, allocator) orelse return false;
         captures.deinit();
         return true;

@@ -104,7 +104,12 @@ test "the [HTMLConstructor] table is the 77 interfaces HTML and its applicable s
 /// own properties, in order - every key with its kind and attributes - in
 /// a secure Window realm, as main 5a621f2cb made them: `name:fnv1a32/count`.
 /// Recorded from this test's own output on that tree (an empty entry prints
-/// what it reads).
+/// what it reads). Four re-recorded at @webref/idl@3.86.0 (lane webref1), the
+/// IDL's own changes: HTMLElement 152 -> 153 (Web Install's oninstallresult
+/// joins GlobalEventHandlers), HTMLInputElement 63 -> 65 (obsolete hspace and
+/// vspace), HTMLInstallElement 8 -> 7 (oninstallresult moved out; isValid,
+/// invalidReason and onvalidationstatuschange its own), HTMLScriptElement 18
+/// (webref's member order for src, innerText, textContent and text).
 const prototype_shapes = "{" ++
     "'HTMLAnchorElement':'a0797347/29'," ++
     "'HTMLAreaElement':'3727badd/26'," ++
@@ -122,7 +127,7 @@ const prototype_shapes = "{" ++
     "'HTMLDialogElement':'85c45e20/9'," ++
     "'HTMLDirectoryElement':'1f1b9d0d/3'," ++
     "'HTMLDivElement':'8c4c7915/3'," ++
-    "'HTMLElement':'d020e339/152'," ++
+    "'HTMLElement':'1c88c0a5/153'," ++
     "'HTMLEmbedElement':'770c2ddc/9'," ++
     "'HTMLFencedFrameElement':'88e1bb07/7'," ++
     "'HTMLFieldSetElement':'8e103add/13'," ++
@@ -137,8 +142,8 @@ const prototype_shapes = "{" ++
     "'HTMLHtmlElement':'a4a8752e/3'," ++
     "'HTMLIFrameElement':'1c33c66b/26'," ++
     "'HTMLImageElement':'0bc3edcf/30'," ++
-    "'HTMLInputElement':'0ce32926/63'," ++
-    "'HTMLInstallElement':'46cf9b9c/8'," ++
+    "'HTMLInputElement':'1fd084b2/65'," ++
+    "'HTMLInstallElement':'f9fc7a6c/7'," ++
     "'HTMLLIElement':'9d39cf04/4'," ++
     "'HTMLLabelElement':'acfbbe3d/5'," ++
     "'HTMLLegendElement':'0ae285cb/4'," ++
@@ -162,7 +167,7 @@ const prototype_shapes = "{" ++
     "'HTMLPreElement':'4a794be6/3'," ++
     "'HTMLProgressElement':'13ca2f02/6'," ++
     "'HTMLQuoteElement':'be0a6495/3'," ++
-    "'HTMLScriptElement':'6dfa1a9b/18'," ++
+    "'HTMLScriptElement':'e6497ce9/18'," ++
     "'HTMLSelectElement':'705f67ac/28'," ++
     "'HTMLSelectedContentElement':'79735475/2'," ++
     "'HTMLSlotElement':'b9ba0c41/6'," ++

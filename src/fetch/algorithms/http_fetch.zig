@@ -843,7 +843,7 @@ pub fn httpNetworkOrCacheFetchStart(
     // Emulated network conditions (CDP Network.emulateNetworkConditions*):
     // evaluated right before the network request (below the HTTP cache, as
     // Chrome's ThrottlingNetworkTransaction sits below HttpCache::Transaction).
-    const net_cond = networkConditionsOf(request);
+    const net_cond = try networkConditionsOf(allocator, request);
     if (net_cond.offline) {
         const failed = try internal_response.networkErrorWith(allocator, .internet_disconnected);
         if (transaction) |*t| t.deinit();
@@ -1553,8 +1553,7 @@ pub const UserAgentOverride = struct {
     /// client: Chrome's page session does not reach a worker's requests.
     extra_headers: []const ExtraHeader = &.{},
     /// Emulated network conditions (CDP Network.emulateNetworkConditions*):
-    /// global offline flag and URL-matched rules.
-    network_offline: bool = false,
+    /// URL-matched rules, the first match winning.
     network_rules: []const NetworkRule = &.{},
     /// The tab these overrides are of - its top-level traversable's
     /// navigable id - for a request made now from them and fetched away
@@ -1596,7 +1595,6 @@ pub fn userAgentOverrideOf(request: *const InternalRequest) UserAgentOverride {
         .user_agent = snapshot.user_agent,
         .accept_language = snapshot.accept_language,
         .extra_headers = snapshot.extra_headers,
-        .network_offline = snapshot.network_offline,
         .network_rules = snapshot.network_rules,
     };
     const reader = user_agent_override_reader.get() orelse return .{};
@@ -1611,10 +1609,13 @@ pub fn userAgentOverrideOf(request: *const InternalRequest) UserAgentOverride {
     };
 }
 
-/// Effective emulated network conditions for `request`'s current URL.
-pub fn networkConditionsOf(request: *const InternalRequest) NetworkConditions {
+/// Effective emulated network conditions for `request`'s current URL: the
+/// first rule whose URL pattern matches it. With no rule installed (no
+/// DevTools emulation) nothing is parsed or allocated; a pattern's match
+/// takes its temporaries from `allocator`.
+pub fn networkConditionsOf(allocator: Allocator, request: *const InternalRequest) Allocator.Error!NetworkConditions {
     const ov = userAgentOverrideOf(request);
-    return internal_request.resolveNetworkConditions(ov.network_offline, ov.network_rules, request.currentUrl());
+    return internal_request.resolveNetworkConditions(allocator, ov.network_rules, request.currentUrl());
 }
 
 /// The proxy `request` goes through: its Browser's for its URL (null: the
@@ -2167,7 +2168,7 @@ fn buildPreflightRequest(allocator: Allocator, request: *InternalRequest) !Netwo
     const header_slice = try headers.toOwnedSlice(allocator);
     errdefer allocator.free(header_slice);
     const owned_values = try owned.toOwnedSlice(allocator);
-    const net_cond = networkConditionsOf(request);
+    const net_cond = try networkConditionsOf(allocator, request);
     return .{
         .url = stripped_url orelse request.currentUrl(),
         .method = "OPTIONS",

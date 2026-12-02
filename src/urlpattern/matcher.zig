@@ -200,8 +200,31 @@ pub fn testMatchInput(
     input: URLPatternInput,
     base_url: ?[]const u8,
 ) MatchError!bool {
+    if (realm == null) return testDirect(allocator, pattern, input, base_url);
     var result = try execInput(allocator, realm, pattern, input, base_url) orelse return false;
     result.deinit();
+    return true;
+}
+
+/// "Match" is not null, with no engine (a null realm, regexp.zig): steps 1-13
+/// as execInput takes them, then each component's regular expression run
+/// for a match alone, without its captures - what Chrome's
+/// url_pattern::SimpleUrlPatternMatcher::Match does (lane mcp4 F1).
+fn testDirect(allocator: Allocator, pattern: *const URLPattern, input: URLPatternInput, base_url: ?[]const u8) MatchError!bool {
+    var url_parts = parseInput(allocator, input, base_url) catch |err| switch (err) {
+        error.InvalidURL => return false,
+        error.InvalidInput => return error.InvalidInput,
+        error.OutOfMemory => return error.OutOfMemory,
+    };
+    defer url_parts.deinit(allocator);
+    inline for (.{ "protocol", "username", "password", "hostname", "port", "pathname", "search", "hash" }) |name| {
+        const matched = @field(pattern, name).regexp.matches(null, @field(url_parts, name), allocator) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.NotSupported => return error.NotSupported,
+            error.InvalidPattern => return false,
+        };
+        if (!matched) return false;
+    }
     return true;
 }
 

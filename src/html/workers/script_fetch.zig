@@ -476,7 +476,6 @@ pub fn workerScriptRequest(
         client_override.user_agent,
         client_override.accept_language,
         client_override.extra_headers,
-        client_override.network_offline,
         client_override.network_rules,
     ) catch return WorkerScriptError.OutOfMemory;
     return internal_request;

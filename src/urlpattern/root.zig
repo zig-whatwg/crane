@@ -36,6 +36,8 @@ const std = @import("std");
 pub const tokenizer = @import("tokenizer.zig");
 pub const parser = @import("parser.zig");
 pub const regexp = @import("regexp.zig");
+/// A component's regular expression matched with no engine (lane mcp4 F1).
+pub const direct = @import("direct.zig");
 pub const regex_generator = @import("regex_generator.zig");
 pub const pattern_string = @import("pattern_string.zig");
 pub const process_init = @import("process_init.zig");
@@ -126,4 +128,5 @@ test {
     std.testing.refAllDecls(pattern_string);
     std.testing.refAllDecls(process_init);
     std.testing.refAllDecls(canonicalize);
+    std.testing.refAllDecls(direct);
 }

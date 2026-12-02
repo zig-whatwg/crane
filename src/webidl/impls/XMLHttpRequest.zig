@@ -1204,6 +1204,7 @@ pub fn call_send(instance: *runtime.Instance, body: webidl.Opt(?typedefs.Documen
         .document = if (relevantDocument(instance)) |document| same_object.Link.to(document) else null,
         .body = if (effective_body != null) owned_body else null,
         .started_ms = clock.monotonicMillis(),
+        .sent_in_unload = if (relevantDocument(instance)) |document| dom_mod.document_internals.isRunningUnload(document) else false,
     };
     // The XHR is kept for the fetch's length (lane traceerr1: taken before
     // the fetch starts, so a keep that fails leaves no fetch to undo).
@@ -1302,6 +1303,14 @@ fn abortFetchesIn(realm: runtime.Context) void {
 /// timer; Firefox does not keep the page (its document abort cancels the
 /// request). The page is kept (Chrome, Safari) and the request ends (Safari,
 /// Firefox): Safari's behaviour.
+///
+/// Except a request the page's own pagehide or unload listeners sent
+/// (`sent_in_unload`): it goes on, and its events wait with the page, as for
+/// fetch() - the integrator's rulings flakes5-1 (the majority, Chrome and
+/// Firefox, and HTML, which aborts the requests only of a document it
+/// destroys) and flakes5-2 (not one its beforeunload listeners sent: only
+/// Chrome lets that through). The evidence is at WindowOrWorkerGlobalScope's
+/// FetchCall.storeInCache.
 fn storeInCache(realm: runtime.Context) void {
     var i = pendingIn(realm).len;
     while (i > 0) {
@@ -1311,6 +1320,7 @@ fn storeInCache(realm: runtime.Context) void {
         if (pending.context != realm or pending.cancelled or pending.complete) continue;
         if (pending.document == null) continue;
         if (!pending.nativeOwnerLive() or !getXHRState(pending.instance).send_flag) continue;
+        if (pending.sent_in_unload) continue;
         pending.failForCache();
     }
 }
@@ -1441,6 +1451,11 @@ const PendingFetch = struct {
     running: bool = false,
     /// When the fetch began, which is what `timeout` counts from.
     started_ms: i64,
+    /// Sent while its document ran "unload a document" - by its pagehide or
+    /// unload listeners, or the microtasks after them
+    /// (dom.document_internals.isRunningUnload): the back/forward cache's
+    /// store step leaves it (`storeInCache`).
+    sent_in_unload: bool = false,
     /// The XMLHttpRequest's wrapper, held strongly while this exists. XHR
     /// §3.2: an XMLHttpRequest whose request is outstanding "must not be
     /// garbage collected" - its events are still to come, and script need not
@@ -1516,11 +1531,39 @@ const PendingFetch = struct {
     /// Queue the task that acts on what has arrived, on the realm's event
     /// loop - a window's, or a worker's own. (send() takes this path only for
     /// a realm that has one.)
+    ///
+    /// It is a fetch task (XHR send() steps 11-12's processResponse and the
+    /// body's chunks: Fetch "queue a fetch task" - a global task on the
+    /// networking task source given the request's client's global object), so
+    /// in a window it names its Window: the event loop holds it while the
+    /// Window's document is not fully active - a page the back/forward cache
+    /// keeps - and runs it once the page is shown again, as fetch()'s settle
+    /// task does (WindowOrWorkerGlobalScope FetchCall.taskWindow). Unnamed, it
+    /// was not held with the page: a request the page's pagehide listener
+    /// sent, answered while the page was cached, fired no event at all once
+    /// the page was shown again (lane flakes5; tests/html/
+    /// nav4_inflight_fetch_bfcache_test.zig).
     fn queueTask(self: *PendingFetch) void {
         if (self.task_queued or self.cancelled) return;
         const loop = self.context.getOptionalEventLoop() orelse return;
         self.task_queued = true;
-        loop.queueTask(.{ .callback = run, .context = self, .drop = drop, .source = .networking });
+        const window = self.taskWindow();
+        loop.queueTask(.{
+            .callback = run,
+            .context = self,
+            .drop = drop,
+            .document = window,
+            .document_generation = if (window) |w| runtime.SlabAllocator.generationOf(w) else 0,
+            .source = .networking,
+        });
+    }
+
+    /// The Window whose global task this request's fetch task is, or null in
+    /// a worker's realm, whose tasks have no document.
+    fn taskWindow(self: *const PendingFetch) ?*runtime.Instance {
+        if (!self.context.isWindow()) return null;
+        const record = self.context.getRealm() orelse return null;
+        return @ptrCast(@alignCast(record.global_object orelse return null));
     }
 
     /// The task: send() steps 11.9 onwards - the response's headers once,

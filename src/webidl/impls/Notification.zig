@@ -47,8 +47,6 @@ pub const InternalState = struct {
     image_url: ?[]const u8 = null,
     icon_url: ?[]const u8 = null,
     badge_url: ?[]const u8 = null,
-    /// The vibration pattern: a list of durations, validated and normalized.
-    vibration_pattern: []u32,
     timestamp: typedefs.EpochTimeStamp,
     renotify: bool,
     silent: ?bool,
@@ -60,7 +58,6 @@ pub const InternalState = struct {
     kept_alive: bool = false,
     /// The [SameObject] attributes' values were made (and are traced from
     /// the object's wrapper).
-    has_vibrate: bool = false,
     has_data: bool = false,
     has_actions: bool = false,
 
@@ -74,13 +71,11 @@ pub const InternalState = struct {
         if (self.image_url) |url| allocator.free(url);
         if (self.icon_url) |url| allocator.free(url);
         if (self.badge_url) |url| allocator.free(url);
-        allocator.free(self.vibration_pattern);
         allocator.free(self.data);
         allocator.destroy(self);
     }
 };
 
-const vibrate_slot: engine.TracedSlot = .{ .name = "vibrate" };
 const data_slot: engine.TracedSlot = .{ .name = "data" };
 const actions_slot: engine.TracedSlot = .{ .name = "actions" };
 
@@ -96,7 +91,6 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
     const internal = state.own._internal orelse return;
     // The [SameObject] values an object freed before it was wrapped still
     // waits to hand to its wrapper.
-    if (internal.has_vibrate) engine.forgetTracedChild(instance, vibrate_slot);
     if (internal.has_data) engine.forgetTracedChild(instance, data_slot);
     if (internal.has_actions) engine.forgetTracedChild(instance, actions_slot);
     if (internal.kept_alive) {
@@ -161,29 +155,6 @@ fn parseUrl(allocator: std.mem.Allocator, text: []const u8, base: ?[]const u8) !
     return try @import("url_serializer").serialize(allocator, &parsed, false);
 }
 
-/// Vibration API "validate and normalize" a vibration pattern.
-fn validateAndNormalize(allocator: std.mem.Allocator, pattern: typedefs.VibratePattern) ![]u32 {
-    // 1. If pattern is a list, proceed to the next step. Otherwise let list
-    //    be a list holding pattern, and set pattern to list.
-    const single = switch (pattern) {
-        .ulong => |value| [1]u32{value},
-        .ulong_sequence => [1]u32{0},
-    };
-    const entries: []const u32 = switch (pattern) {
-        .ulong => single[0..],
-        .ulong_sequence => |list| list,
-    };
-    // 2-3. Let max length be 10; truncate pattern to its first max length
-    //      entries.
-    const max_length = 10;
-    const kept = try allocator.dupe(u32, entries[0..@min(entries.len, max_length)]);
-    // 4-5. Let max duration be 10000; an entry above it becomes max duration.
-    const max_duration = 10000;
-    for (kept) |*entry| entry.* = @min(entry.*, max_duration);
-    // 6. Return pattern.
-    return kept;
-}
-
 /// Whether the settings object of `ctx` has its cross-origin isolated
 /// capability.
 fn crossOriginIsolated(ctx: runtime.Context) bool {
@@ -220,7 +191,17 @@ fn domString(member: ?runtime.DOMString) []const u8 {
     return if (member) |value| value.asSlice() else "";
 }
 
-/// "Create a notification" (2.2): steps 1-21.
+/// "Create a notification" (2.2): steps 1-19.
+///
+/// No vibration: whatwg/notifications 7dc3884 (2026-10-14, "Remove
+/// Notification's vibrate feature": "Vibration via notifications no longer has
+/// sufficient support from implementers"; WPT notifications/historical.any.js)
+/// removed the vibration pattern, NotificationOptions' vibrate, the silent +
+/// vibrate TypeError (old step 2), the validate-and-normalize step (old step
+/// 15) and Notification.vibrate; @webref/idl@3.86.0 dropped the IDL. Golden
+/// rule 2, the spec updated and shipped: Firefox 161 and Safari 27.2 pass
+/// historical.any.js 2/2, Chrome 158 1/2 (wpt.fyi runs 5404440648220672,
+/// 5083254538108928, 6307612141027328, 2026-11-30/12-01; ruling webref1-4).
 fn createNotification(
     allocator: std.mem.Allocator,
     ctx: runtime.Context,
@@ -229,17 +210,12 @@ fn createNotification(
     base_url: ?[]const u8,
     fallback_timestamp: typedefs.EpochTimeStamp,
 ) !*InternalState {
-    // 2. If options["silent"] is true and options["vibrate"] exists, then
-    //    throw a TypeError.
-    if (options.silent orelse false) {
-        if (options.vibrate != null) return error.TypeError;
-    }
-    // 3. If options["renotify"] is true and options["tag"] is the empty
+    // 2. If options["renotify"] is true and options["tag"] is the empty
     //    string, then throw a TypeError.
     if (options.renotify orelse false) {
         if (domString(options.tag).len == 0) return error.TypeError;
     }
-    // 4. Set notification's data to StructuredSerializeForStorage(options
+    // 3. Set notification's data to StructuredSerializeForStorage(options
     //    ["data"]) - which throws a DataCloneError for what cannot be
     //    stored (a WebAssembly.Module, a SharedArrayBuffer). An absent data
     //    member is its default, null.
@@ -250,22 +226,18 @@ fn createNotification(
     //    throw, which create nothing observable.)
     const notification = try allocator.create(InternalState);
     errdefer allocator.destroy(notification);
-    // 5. Set notification's title to title.
+    // 4. Set notification's title to title.
     const title_copy = try allocator.dupe(u8, title);
     errdefer allocator.free(title_copy);
-    // 7. Set notification's language to options["lang"].
+    // 6. Set notification's language to options["lang"].
     const language = try allocator.dupe(u8, domString(options.lang));
     errdefer allocator.free(language);
-    // 9. Set notification's body to options["body"].
+    // 8. Set notification's body to options["body"].
     const body = try allocator.dupe(u8, domString(options.body));
     errdefer allocator.free(body);
-    // 11. Set notification's tag to options["tag"].
+    // 10. Set notification's tag to options["tag"].
     const tag = try allocator.dupe(u8, domString(options.tag));
     errdefer allocator.free(tag);
-    // 15. If options["vibrate"] exists, then validate and normalize it and
-    //     set notification's vibration pattern to the return value.
-    const vibration_pattern: []u32 = if (options.vibrate) |pattern| try validateAndNormalize(allocator, pattern) else try allocator.alloc(u32, 0);
-    errdefer allocator.free(vibration_pattern);
 
     notification.* = .{
         .allocator = allocator,
@@ -273,17 +245,16 @@ fn createNotification(
         .body = body,
         .language = language,
         .tag = tag,
-        // 6. Set notification's direction to options["dir"].
+        // 5. Set notification's direction to options["dir"].
         .direction = options.dir orelse ._auto_,
-        .vibration_pattern = vibration_pattern,
-        // 16. If options["timestamp"] exists, then set notification's
+        // 14. If options["timestamp"] exists, then set notification's
         //     timestamp to the value. Otherwise, set it to fallbackTimestamp.
         .timestamp = options.timestamp orelse fallback_timestamp,
-        // 17. Set notification's renotify preference to options["renotify"].
+        // 15. Set notification's renotify preference to options["renotify"].
         .renotify = options.renotify orelse false,
-        // 18. Set notification's silent preference to options["silent"].
+        // 16. Set notification's silent preference to options["silent"].
         .silent = options.silent,
-        // 19. Set notification's require interaction preference to
+        // 17. Set notification's require interaction preference to
         //     options["requireInteraction"].
         .require_interaction = options.requireInteraction orelse false,
         .data = data,
@@ -294,18 +265,18 @@ fn createNotification(
         if (notification.icon_url) |url| allocator.free(url);
         if (notification.badge_url) |url| allocator.free(url);
     }
-    // 8. Set notification's origin to origin. (Step 1 of the settings-object
+    // 7. Set notification's origin to origin. (Step 1 of the settings-object
     //    steps: the object's realm's.)
-    // 10. If options["navigate"] exists, then parse it using baseURL, and if
-    //     that does not return failure, set notification's navigation URL to
-    //     the return value.
+    // 9. If options["navigate"] exists, then parse it using baseURL, and if
+    //    that does not return failure, set notification's navigation URL to
+    //    the return value.
     if (options.navigate) |text| notification.navigation_url = try parseUrl(allocator, text, base_url);
-    // 12-14. The same for image, icon and badge.
+    // 11-13. The same for image, icon and badge.
     if (options.image) |text| notification.image_url = try parseUrl(allocator, text, base_url);
     if (options.icon) |text| notification.icon_url = try parseUrl(allocator, text, base_url);
     if (options.badge) |text| notification.badge_url = try parseUrl(allocator, text, base_url);
-    // 20. Set notification's actions to « ».
-    // 21. For each entry in options["actions"], up to the maximum number of
+    // 18. Set notification's actions to « ».
+    // 19. For each entry in options["actions"], up to the maximum number of
     //     actions supported (skip any excess entries): ... The maximum is 0
     //     (maxActions: nothing displays a notification), so every entry is
     //     skipped. The constructor has already thrown for a non-empty list
@@ -514,23 +485,6 @@ fn keepSameObject(instance: *runtime.Instance, slot: engine.TracedSlot, made: *b
     };
     made.* = true;
     return value.take();
-}
-
-fn frozenNumbers(ctx: runtime.Context, numbers: []const u32) !engine.Owned {
-    const values = try ctx.allocator.alloc(runtime.JSValue, numbers.len);
-    defer ctx.allocator.free(values);
-    for (numbers, values) |number, *value| value.* = .{ .number = @floatFromInt(number) };
-    return engine.createFrozenArray(ctx, values);
-}
-
-/// The vibrate getter steps are to return this's notification's vibration
-/// pattern: a [SameObject] FrozenArray<unsigned long>.
-pub fn get_vibrate(instance: *runtime.Instance) anyerror!runtime.JSValue {
-    const internal = getInternal(instance) orelse return error.NotImplemented;
-    if (internal.has_vibrate) {
-        if (engine.tracedValue(instance, vibrate_slot)) |value| return value.take();
-    }
-    return try keepSameObject(instance, vibrate_slot, &internal.has_vibrate, try frozenNumbers(instance.ctx, internal.vibration_pattern));
 }
 
 /// The timestamp getter steps are to return this's notification's

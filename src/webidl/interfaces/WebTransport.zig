@@ -61,12 +61,6 @@ pub const WebTransport = struct {
             .{ "incomingUnidirectionalStreams", "get_incomingUnidirectionalStreams", null },
         };
 
-        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
-        /// data or its impl): the binding ties the child's wrapper to the owner's.
-        pub const same_object_attributes = .{
-            "responseHeaders",
-        };
-
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{
             .{ "getStats", "call_getStats", 0 },
@@ -121,7 +115,6 @@ pub const WebTransport = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
-            cached_responseHeaders: ?*runtime.Instance = null,
             _internal: ?*WebTransportImpl.InternalState = null,
         },
     );
@@ -225,7 +218,6 @@ pub const WebTransport = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(WebTransportImpl, "deinit") and @hasDecl(WebTransportImpl, "deinitOwn")) @compileError("WebTransportImpl defines both deinit and deinitOwn");
-        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(WebTransportImpl, "deinit")) return WebTransportImpl.deinit(instance);
         if (comptime @hasDecl(WebTransportImpl, "deinitOwn")) WebTransportImpl.deinitOwn(instance);
     }
@@ -293,17 +285,8 @@ pub const WebTransport = struct {
         try WebTransportImpl.set_anticipatedConcurrentIncomingBidirectionalStreams(instance, value);
     }
 
-    /// Extended attributes: [SameObject]
     pub fn get_responseHeaders(instance: *runtime.Instance) anyerror!?*runtime.Instance {
-        const state = instance.getState(State);
-        // [SameObject] - Return cached instance
-        if (state.own.cached_responseHeaders) |cached| {
-            return cached;
-        }
-        const value = try WebTransportImpl.get_responseHeaders(instance);
-        state.own.cached_responseHeaders = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "responseHeaders");
-        return value;
+        return try WebTransportImpl.get_responseHeaders(instance);
     }
 
     pub fn get_protocol(instance: *runtime.Instance) anyerror!runtime.DOMString {

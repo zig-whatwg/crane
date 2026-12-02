@@ -641,6 +641,11 @@ const FetchCall = struct {
     /// The request's keepalive flag: such a fetch outlives its document
     /// (`abortIn` leaves it).
     keepalive: bool = false,
+    /// Made while its document ran "unload a document" - by its pagehide or
+    /// unload listeners, or the microtasks after them
+    /// (dom.document_internals.isRunningUnload): the back/forward cache's
+    /// store step leaves it (`storeInCache`).
+    started_in_unload: bool = false,
     /// A keepalive request's body bytes in this's relevant settings
     /// object's fetch group, from the start of the fetch until it is done
     /// or terminated (dom.keepalive_fetch.Reservation). Released once
@@ -1097,19 +1102,52 @@ const FetchCall = struct {
 
     /// dom.bfcache store step, for the realm of a document the back/forward
     /// cache keeps (unload step 18): each fetch() call of that document still
-    /// in flight - one its pagehide or unload listeners started, after the
-    /// navigation's "abort a document" (navigate step 24.3) cancelled the
-    /// others - is cancelled as a network failure, and p - or, once p was
-    /// resolved, the response's body - fails with a TypeError when the page is
-    /// shown again. Nothing of it reaches the page while it is cached. A
-    /// keepalive fetch goes on: it is meant to outlive its document (Fetch
-    /// "terminated" step 1). WebKit cancels a page's loads as it caches it
-    /// (BackForwardCache::addIfCacheable -> FrameLoader::stopForBackForwardCache
-    /// -> DocumentLoader::stopLoading), and a fetch so cancelled fails with
-    /// "TypeError: Load failed". Its settling is a fetch task of the page's
-    /// Window (`queueSettle`), so it waits with the page; a body still
-    /// arriving fails through its pipe, whose stream hears it in a task of
-    /// that Window too (fetch_body.PipeStream).
+    /// in flight that was started before its unload - one a traversal left
+    /// running (a navigation's "abort a document", navigate step 24.3,
+    /// cancelled the others), or one its beforeunload listeners started - is
+    /// cancelled as a network failure, and p - or, once p was resolved, the
+    /// response's body - fails with a TypeError when the page is shown again.
+    /// Nothing of it reaches the page while it is cached. WebKit cancels a
+    /// page's loads as it caches it (BackForwardCache::addIfCacheable ->
+    /// FrameLoader::stopForBackForwardCache -> DocumentLoader::stopLoading),
+    /// and a fetch so cancelled fails with "TypeError: Load failed"; the
+    /// integrator's ruling of 2026-11-14 chose that (golden rule 2, mechanism
+    /// by mechanism). Its settling is a fetch task of the page's Window
+    /// (`queueSettle`), so it waits with the page; a body still arriving
+    /// fails through its pipe, whose stream hears it in a task of that Window
+    /// too (fetch_body.PipeStream).
+    ///
+    /// Two kinds go on:
+    /// - a keepalive fetch: it is meant to outlive its document (Fetch
+    ///   "terminated" step 1);
+    /// - a fetch the page's own pagehide or unload listeners started
+    ///   (`started_in_unload`). HTML aborts the fetches only of a document it
+    ///   destroys ("unload a document" step 20, "destroy a document" step 2),
+    ///   and Chrome and Firefox send such a request: Chrome's frozen loaders
+    ///   buffer what arrives while the page is cached (blink
+    ///   ResourceLoader::SetDefersLoading, LoaderFreezeMode::kBufferIncoming,
+    ///   chromium 1b60e6a1a9), and Firefox decides on a page's requests at the
+    ///   traversal's start, before its unload (nsDocShell::InternalLoad's
+    ///   Document::CanSavePresentation check before Stop(), firefox
+    ///   5704be9606) - both pass html/browsers/browsing-the-web/
+    ///   back-forward-cache/pagehide-event-handler-microtasks.window.js 8/8 on
+    ///   wpt.fyi (stable to 2026-12-02), whose result POST a pagehide
+    ///   listener's microtask sends; Safari 27.2 cancels it before it leaves
+    ///   (TIMEOUT 8/8). The integrator's ruling flakes5-1: the majority and
+    ///   the spec. Its response task waits with the page, and it settles once
+    ///   the page is shown again (crane/
+    ///   flakes5-bfcache-pagehide-fetch-goes-on.window.js). Cancelling it here
+    ///   was also a race: the request goes out on the Browser's network
+    ///   thread, so whether it had left before this cancel reached the thread
+    ///   decided whether the server ever saw it (lane flakes5: on the wire in
+    ///   55 of 60 runs, unsent in the other 5, each of which timed out).
+    ///   One a beforeunload listener started is not left (ruling flakes5-2):
+    ///   a three-browser probe of a traversal away from a page whose
+    ///   beforeunload starts a fetch, then back (2026-12-02) - Chrome 157
+    ///   sent it and resolved it after the restore; Safari 27.0 sent it but
+    ///   rejected it with a TypeError after the restore; Firefox 161 never
+    ///   sent it and kept no page with the request in flight. Only Chrome
+    ///   lets it through.
     fn storeInCache(realm: runtime.Context) void {
         // Backwards: a cancel can free its call, which swapRemove replaces
         // with one already visited.
@@ -1119,6 +1157,7 @@ const FetchCall = struct {
             if (i >= liveIn(realm).len) continue;
             const call = liveIn(realm)[i];
             if (call.ctx != realm or call.document_aborted or call.keepalive) continue;
+            if (call.started_in_unload) continue;
             call.cancelForCache();
         }
     }
@@ -1476,6 +1515,7 @@ pub fn call_fetch(instance: *runtime.Instance, input: typedefs.RequestInfo, init
         .keepalive = fetched_request.keepalive,
         .keepalive_reservation = keepalive_reservation,
         .document = if (fetchDocument(instance.ctx)) |document| same_object.Link.to(document) else null,
+        .started_in_unload = if (fetchDocument(instance.ctx)) |document| @import("dom").document_internals.isRunningUnload(document) else false,
     };
     // Only HTTP(S) transmits a request body (HTTP-network fetch); a data:,
     // blob: or about: fetch never reads it, so neither does this - a stream
