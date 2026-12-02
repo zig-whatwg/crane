@@ -2229,3 +2229,58 @@ test "a shared pass's records counted per console: two tips of one engine, each 
     try records.append(a, stray);
     try testing.expectEqual(@as(u32, 1), (try countRecords(a, records.items, &workloads, 2, &pins)).foreign);
 }
+
+test "the timing hosts: chat.local and chat3.local (the user, 2026-12-02, lane chat3cal1)" {
+    // Pinned: a host joins the list only with an A/A of its own (docs/performance.md, "The rules").
+    try testing.expectEqual(@as(usize, 2), timing_hosts.len);
+    try testing.expectEqualStrings("chat", timing_hosts[0]);
+    try testing.expectEqualStrings("chat3", timing_hosts[1]);
+    try testing.expect(isTimingHost(&timing_hosts, "chat"));
+    try testing.expect(isTimingHost(&timing_hosts, "chat3"));
+    // chat2, server1, a host the network named, a full name and nothing are not.
+    for ([_][]const u8{ "chat2", "server1", "Mac", "chat3.local", "chat3x", "" }) |h| try testing.expect(!isTimingHost(&timing_hosts, h));
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const said = try timingHostsText(arena.allocator(), &timing_hosts);
+    try testing.expectEqualStrings("chat.local or chat3.local", said);
+}
+
+test "the window's host: the Mac's LocalHostName, else hostname -s" {
+    // chat3 on 2026-12-01: LocalHostName chat3, `hostname -s` Mac (HostName unset: the network's name).
+    try testing.expectEqualStrings("chat3", hostNameFrom("chat3\n", "Mac\n"));
+    // Linux has no scutil: hostname -s.
+    try testing.expectEqualStrings("server1", hostNameFrom(null, "server1\n"));
+    try testing.expectEqualStrings("server1", hostNameFrom("  \n", "server1"));
+}
+
+test "BUILD_INFO's host, and a console timed only on the host that built it" {
+    try testing.expectEqualStrings("chat3", hostOf("host=chat3 built 2026-12-01 19:19:55 UTC zig=0.17.1-dev+77c319a0f0 v8=15.7.112.43 tree=main-d186db350 commit=d186db350").?);
+    try testing.expectEqual(@as(?[]const u8, null), hostOf("tree=base-d186db350 commit=d186db350 v8=15.7.112.43"));
+    try testing.expectEqual(@as(?[]const u8, null), hostOf("host= v8=15.7.112.43"));
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var c: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat3 built 2026-12-01 v8=15.7.112.43 commit=1111111aa" };
+    try testing.expect((try consoleHostProblem(a, c, "chat3")) == null);
+    try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "chat")).?, "built on chat3, timed on chat") != null);
+    c.build_info = "tree=main-1 commit=1111111aa v8=15.7.112.43";
+    try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "chat")).?, "names no host=") != null);
+}
+
+test "a pair's two consoles are built on one host" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat3 v8=15.7.112.43 commit=1111111aa" };
+    var tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat3 v8=15.7.112.43 commit=2222222bb" };
+    try testing.expect((try pairProblem(a, tip, base, false)) == null);
+    tip.build_info = "host=chat2 v8=15.7.112.43 commit=2222222bb";
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, tip, base, false)).?, "two hosts") != null);
+    // A base-vs-base pair too: two builds of one commit on two hosts are two layouts.
+    var rebuilt = base;
+    rebuilt.build_info = "host=chat v8=15.7.112.43 commit=1111111aa";
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, rebuilt, base, true)).?, "two hosts") != null);
+    // A console that names no host is the timing host's question (consoleHostProblem), not the pair's.
+    tip.build_info = "tree=tip-2 v8=15.7.112.43 commit=2222222bb";
+    try testing.expect((try pairProblem(a, tip, base, false)) == null);
+}
