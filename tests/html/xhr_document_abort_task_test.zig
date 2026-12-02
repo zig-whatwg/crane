@@ -10,46 +10,8 @@ const browser_mod = @import("browser");
 const document_fetches = @import("dom").document_fetches;
 const clock = @import("clock");
 
-/// A loopback port that takes connections and never answers: a listener
-/// whose connections wait in the kernel's backlog, never accepted. A request
-/// to it stays in flight until something in the test ends it, however long
-/// the host takes. The fixed port these tests used (127.0.0.1:65533) did
-/// neither: it refused, and the scheduler's connection retries ended the
-/// request with a network error some 300 ms in (curl_backend's
-/// retryBackoffNs: 100 ms, then 200 ms) - a deadline the test raced - and
-/// it lies in the ephemeral range, where any other process may listen.
-const Unanswered = struct {
-    server: std.Io.net.Server,
-    origin_buf: [32]u8 = undefined,
-
-    fn open(self: *Unanswered) !void {
-        const address: std.Io.net.IpAddress = .{ .ip4 = std.Io.net.Ip4Address.loopback(0) };
-        self.* = .{ .server = try address.listen(std.testing.io, .{}) };
-    }
-
-    /// Ends every connection still waiting: after the Browser, whose
-    /// fetches end with it.
-    fn close(self: *Unanswered) void {
-        self.server.deinit(std.testing.io);
-    }
-
-    /// "http://127.0.0.1:<port>", the page's origin.
-    fn origin(self: *Unanswered) ![]const u8 {
-        return std.fmt.bufPrint(&self.origin_buf, "http://127.0.0.1:{d}", .{self.server.socket.address.getPort()});
-    }
-
-    /// Loads the page from the port, and names its origin `server` for the
-    /// page's scripts.
-    fn loadPage(self: *Unanswered, page: anytype) !void {
-        const allocator = std.testing.allocator;
-        const base_url = try std.fmt.allocPrint(allocator, "{s}/start", .{try self.origin()});
-        defer allocator.free(base_url);
-        try page.loadHTML("<!doctype html><link rel=\"icon\" href=\"data:,\"><body></body>", .{ .base_url = base_url });
-        const script = try std.fmt.allocPrint(allocator, "globalThis.server = '{s}';", .{try self.origin()});
-        defer allocator.free(script);
-        try page.runScript(script);
-    }
-};
+/// The never-answering port (tests/html/unanswered_listener.zig).
+const Unanswered = @import("unanswered_listener.zig").Unanswered;
 
 /// The most a test waits for its Browser's event loop to settle. A bound on
 /// a test that would never settle, not a budget the work must fit in.

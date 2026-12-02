@@ -25,7 +25,6 @@ src/dom/performance_timeline.zig extern.getentropy 1
 src/dom/user_activation_state.zig clock.@import 1
 src/dom/user_activation_state.zig clock.monotonicNanos 1
 src/fetch/algorithms/async_fetch.zig clock.@import 1
-src/fetch/algorithms/async_fetch.zig clock.monotonicMillis 2
 src/fetch/algorithms/http_fetch.zig clock.@import 1
 src/fetch/algorithms/http_fetch.zig clock.monotonicNanos 1
 src/fetch/algorithms/main_fetch.zig clock.@import 1
@@ -83,12 +82,9 @@ src/fetch/network/connection_pool.zig curl.CURL_HTTP_VERSION_1_1 2
 src/fetch/network/connection_pool.zig curl.CURL_HTTP_VERSION_2_0 2
 src/fetch/network/connection_pool.zig curl.CURL_HTTP_VERSION_3 2
 src/fetch/network/connection_pool.zig curl.CURLcode 1
-src/fetch/network/curl_backend.zig clock.@import 1
-src/fetch/network/curl_backend.zig clock.sleep 1
 src/fetch/network/curl_backend.zig curl-wrapper.curl_error.mapCurlError 2
 src/fetch/network/curl_backend.zig curl-wrapper.curl_options.mbedtls 1
 src/fetch/network/curl_backend.zig curl.CURL 4
-src/fetch/network/curl_backend.zig curl.CURLE_COULDNT_CONNECT 1
 src/fetch/network/curl_backend.zig curl.CURLE_OK 4
 src/fetch/network/curl_backend.zig curl.CURLE_RECV_ERROR 2
 src/fetch/network/curl_backend.zig curl.CURLINFO_APPCONNECT_TIME 1
@@ -139,7 +135,7 @@ src/fetch/network/curl_backend.zig curl.CURL_HTTP_VERSION_2_0 2
 src/fetch/network/curl_backend.zig curl.CURL_HTTP_VERSION_3 3
 src/fetch/network/curl_backend.zig curl.CURL_PREREQFUNC_ABORT 2
 src/fetch/network/curl_backend.zig curl.CURL_PREREQFUNC_OK 1
-src/fetch/network/curl_backend.zig curl.CURLcode 6
+src/fetch/network/curl_backend.zig curl.CURLcode 4
 src/fetch/network/curl_backend.zig extern.mbedtls_ssl_get_alpn_protocol 1
 src/fetch/network/curl_backend.zig mbedtls.mbedtls_ssl_get_alpn_protocol 2
 src/fetch/network/curl_error.zig curl.CURLE_ABORTED_BY_CALLBACK 1

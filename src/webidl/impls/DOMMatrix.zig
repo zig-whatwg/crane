@@ -11,8 +11,9 @@
 //! written once. DOMMatrix's own State slots (codegen gives each `inherit
 //! attribute` one) are not used.
 //!
-//! Not yet: the mutable transform methods (multiplySelf, translateSelf, ...).
-//! setMatrixValue parses through css.geometry's parseTransformList.
+//! The mutable transform methods (6.6) apply css.geometry's algorithms to
+//! the current matrix and return the same object. setMatrixValue parses
+//! through css.geometry's parseTransformList.
 
 const std = @import("std");
 const runtime = @import("runtime");
@@ -86,6 +87,21 @@ fn setElement(instance: *runtime.Instance, i: usize, value: f64) !void {
     var matrix = try matrixOf(instance);
     matrix.setElement(i, value);
     try geometry_storage.setMatrix(instance, matrix);
+}
+
+/// Set `instance`'s matrix to `matrix` and return it: every mutable
+/// transformation method ends "Return the current matrix".
+fn apply(instance: *runtime.Instance, matrix: geometry.Matrix) !*runtime.Instance {
+    try geometry_storage.setMatrix(instance, matrix);
+    return instance;
+}
+
+/// Geometry 6.3, "create a DOMMatrix from the dictionary" `other` (`{}` when
+/// omitted), as the abstract matrix: validate and fixup, then a 2d or 3d
+/// matrix.
+fn matrixFromDictionary(other: webidl.Opt(dictionaries.DOMMatrixInit)) !geometry.Matrix {
+    const dict = if (other.was_passed) other.value else dictionaries.DOMMatrixInit{ .base = .{} };
+    return geometry.fromDictionary(geometry.matrixInitFrom(dict));
 }
 
 /// Geometry 6.3, the DOMMatrix(init) constructor: as DOMMatrixReadOnly's,
@@ -332,22 +348,22 @@ pub fn set_m44(instance: *runtime.Instance, value: f64) anyerror!void {
     try setElement(instance, geometry.index(4, 4), value);
 }
 
+/// Geometry 6.6, scaleSelf(scaleX, scaleY, scaleZ, originX, originY,
+/// originZ).
 pub fn call_scaleSelf(instance: *runtime.Instance, scaleX: webidl.Opt(f64), scaleY: webidl.Opt(f64), scaleZ: webidl.Opt(f64), originX: webidl.Opt(f64), originY: webidl.Opt(f64), originZ: webidl.Opt(f64)) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = scaleX;
-    _ = scaleY;
-    _ = scaleZ;
-    _ = originX;
-    _ = originY;
-    _ = originZ;
-    return error.NotImplemented;
+    return apply(instance, (try matrixOf(instance)).scaleSelf(
+        scaleX.getOrDefault(1),
+        if (scaleY.was_passed) scaleY.value else null,
+        scaleZ.getOrDefault(1),
+        originX.getOrDefault(0),
+        originY.getOrDefault(0),
+        originZ.getOrDefault(0),
+    ));
 }
 
+/// Geometry 6.6, rotateFromVectorSelf(x, y).
 pub fn call_rotateFromVectorSelf(instance: *runtime.Instance, x: webidl.Opt(f64), y: webidl.Opt(f64)) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = x;
-    _ = y;
-    return error.NotImplemented;
+    return apply(instance, (try matrixOf(instance)).rotateFromVectorSelf(x.getOrDefault(0), y.getOrDefault(0)));
 }
 
 /// Geometry 6.5, setMatrixValue(transformList).
@@ -363,67 +379,73 @@ pub fn call_setMatrixValue(instance: *runtime.Instance, transformList: runtime.D
     return instance;
 }
 
+/// Geometry 6.6, rotateAxisAngleSelf(x, y, z, angle).
 pub fn call_rotateAxisAngleSelf(instance: *runtime.Instance, x: webidl.Opt(f64), y: webidl.Opt(f64), z: webidl.Opt(f64), angle: webidl.Opt(f64)) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = x;
-    _ = y;
-    _ = z;
-    _ = angle;
-    return error.NotImplemented;
+    return apply(instance, (try matrixOf(instance)).rotateAxisAngleSelf(
+        x.getOrDefault(0),
+        y.getOrDefault(0),
+        z.getOrDefault(0),
+        angle.getOrDefault(0),
+    ));
 }
 
+/// Geometry 6.6, scale3dSelf(scale, originX, originY, originZ).
 pub fn call_scale3dSelf(instance: *runtime.Instance, scale: webidl.Opt(f64), originX: webidl.Opt(f64), originY: webidl.Opt(f64), originZ: webidl.Opt(f64)) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = scale;
-    _ = originX;
-    _ = originY;
-    _ = originZ;
-    return error.NotImplemented;
+    return apply(instance, (try matrixOf(instance)).scale3dSelf(
+        scale.getOrDefault(1),
+        originX.getOrDefault(0),
+        originY.getOrDefault(0),
+        originZ.getOrDefault(0),
+    ));
 }
 
+/// Geometry 6.6, rotateSelf(rotX, rotY, rotZ); rotY and rotZ have no
+/// default - "missing" is what the algorithm's steps 1-3 read.
 pub fn call_rotateSelf(instance: *runtime.Instance, rotX: webidl.Opt(f64), rotY: webidl.Opt(f64), rotZ: webidl.Opt(f64)) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = rotX;
-    _ = rotY;
-    _ = rotZ;
-    return error.NotImplemented;
+    return apply(instance, (try matrixOf(instance)).rotateSelf(
+        rotX.getOrDefault(0),
+        if (rotY.was_passed) rotY.value else null,
+        if (rotZ.was_passed) rotZ.value else null,
+    ));
 }
 
+/// Geometry 6.6, translateSelf(tx, ty, tz).
 pub fn call_translateSelf(instance: *runtime.Instance, tx: webidl.Opt(f64), ty: webidl.Opt(f64), tz: webidl.Opt(f64)) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = tx;
-    _ = ty;
-    _ = tz;
-    return error.NotImplemented;
+    return apply(instance, (try matrixOf(instance)).translateSelf(
+        tx.getOrDefault(0),
+        ty.getOrDefault(0),
+        tz.getOrDefault(0),
+    ));
 }
 
+/// Geometry 6.6, multiplySelf(other): 1. Let otherObject be the result of
+/// create a DOMMatrix from the dictionary other (a TypeError throws before
+/// the matrix changes). 2-3. Post-multiply it; is 2D follows. 4. Return the
+/// current matrix.
 pub fn call_multiplySelf(instance: *runtime.Instance, other: webidl.Opt(dictionaries.DOMMatrixInit)) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = other;
-    return error.NotImplemented;
+    const other_object = try matrixFromDictionary(other);
+    return apply(instance, (try matrixOf(instance)).multiplySelf(other_object));
 }
 
+/// Geometry 6.6, skewXSelf(sx).
 pub fn call_skewXSelf(instance: *runtime.Instance, sx: webidl.Opt(f64)) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = sx;
-    return error.NotImplemented;
+    return apply(instance, (try matrixOf(instance)).skewXSelf(sx.getOrDefault(0)));
 }
 
+/// Geometry 6.6, skewYSelf(sy).
 pub fn call_skewYSelf(instance: *runtime.Instance, sy: webidl.Opt(f64)) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = sy;
-    return error.NotImplemented;
+    return apply(instance, (try matrixOf(instance)).skewYSelf(sy.getOrDefault(0)));
 }
 
+/// Geometry 6.6, invertSelf().
 pub fn call_invertSelf(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return apply(instance, (try matrixOf(instance)).invertSelf());
 }
 
+/// Geometry 6.6, preMultiplySelf(other): as multiplySelf, pre-multiplied.
 pub fn call_preMultiplySelf(instance: *runtime.Instance, other: webidl.Opt(dictionaries.DOMMatrixInit)) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = other;
-    return error.NotImplemented;
+    const other_object = try matrixFromDictionary(other);
+    return apply(instance, (try matrixOf(instance)).preMultiplySelf(other_object));
 }
 
 // ============================================================================

@@ -20,6 +20,15 @@ These are the user's (2026-11-02 and 2026-11-04) and the runner enforces what it
 - **Comparisons run only on chat.local**, in a closed timed window, with pinned engine versions
   recorded in every row, the engines in alternating order, the same pages for every engine.
   Never on the Mac. A run anywhere else is a dry run: its numbers are not results.
+  **A lane's cost pair may also run on chat3.local** (the user, 2026-12-02: "allow"; lane
+  chat3cal1): lane cost windows run on chat.local or chat3.local (`perf_bench window`'s
+  `timing_hosts`), each pair's two consoles built on the host that times it; the published
+  rounds and every browser comparison stay on chat.local. chat3's A/A (two files of one console,
+  wpt-results/lanes/chat3cal1/evidence/aa2-d186db350/) read mean |tip/base - 1| time .0081,
+  memory-pass steady .0018 and peak .0010, against chat.local's own A/A (lane tools3,
+  control-f598cee2b) .0113, .0043 and .0029, and two real pairs measured on both hosts (lanes
+  smalls3 and retain1) gave chat.local's verdict, every real row reproduced. A host joins the
+  list only with an A/A of its own.
 - **Crane is timed in its release build**: the console (`repl <url>`, Crane's headless browser)
   built with `zig build repl-exe -Dwpt-runner-release` - every part
   ReleaseSafe (Crane's modules, the C libraries, the root), the C code at ReleaseSafe's `.trap`
@@ -572,11 +581,14 @@ over them, and BUILD_INFO naming its commit and `v8=<version>`). Before anything
 window refuses, with exit 2 and the reason: an `--out` that exists (an earlier run's records
 would be read as this window's; `--out-exists=move-aside` renames it with a stamp), a console
 that does not match its SHA256SUMS, is not the ReleaseSafe release build for `apple_m1`, or
-whose BUILD_INFO does not name the commit given, two sides that are one binary or one commit
+whose BUILD_INFO does not name the commit given or the host that times it (`host=`, written by
+`scutil --get LocalHostName`: a timed console is built on its timing host, and a pair's two consoles
+on one host - lane chat3cal1, 2026-12-02), two sides that are one binary or one commit
 (`--same-commit` allows that pair: a base-vs-base pair, one commit against itself, whose rows are
 the pair's own noise - lane gatefix2, 2026-11-29; two commits under the flag are refused), a mirror whose
 `tree.head` is not the tip (`--tree-differs=<reason>` measures anyway and prints the reason), a
-host other than chat.local (`--any-host`: a mechanism run, never a figure), and a `perf_bench
+host outside the timing hosts, chat.local and chat3.local, named by the Mac's LocalHostName
+(`--any-host`: a mechanism run, never a figure), and a `perf_bench
 check` that fails. It writes the pins itself, then runs D (the default pass, `--runs=7`), M (the
 memory pass: `MallocLargeCache=0 MallocMaxMagazines=1`, `--collected`, `--memory-runs=9`) and C
 (`perf_bench cost`), each pass after a quiet-host gate - and, before C, P (the pressure pass) for
@@ -909,7 +921,8 @@ peak and collected alike -
 one side's launches of `dom.event-ctor` read 45.6 to 57.3 MB, the other's 47.2 to 54.3, one wide
 level (glibc keeps freed memory in per-thread arenas: lane mem2). So `cost` says OVER THE BAR for
 a pair that is one binary: on Linux, 7 launches a side do not read a 3% memory bar on these rows,
-and a Linux pair's memory verdict is evidence to weigh, not a gate. The bar is read on chat.local.
+and a Linux pair's memory verdict is evidence to weigh, not a gate. The bar is read on chat.local
+or chat3.local.
 
 ## /performance/
 
