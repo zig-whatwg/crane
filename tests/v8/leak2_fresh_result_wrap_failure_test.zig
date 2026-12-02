@@ -20,9 +20,9 @@
 //! makes them: every allocation of the realm cache's allocator, its free
 //! records set aside. The sweep at the end reads every accessor of a set of
 //! constructible objects with its wraps failing and names each one that left
-//! a platform object owned by nothing: today none is a fresh result, and the
-//! kept children it finds are pinned as a known list that only goes down
-//! ([ruling leak2-6]).
+//! a platform object owned by nothing: none is a fresh result, and since
+//! lane keptchild1 none is a kept child either (queue 116; the 42 it pinned
+//! as a known list, [ruling leak2-6], are gone) - any it finds fails it.
 
 const std = @import("std");
 const test_process = @import("test_process.zig");
@@ -244,38 +244,27 @@ const fixtures =
     \\ () => new Range(), () => ((d) => new StaticRange({ startContainer: d, startOffset: 0, endContainer: d, endOffset: 0 }))(new Document())]
 ;
 
-/// What a kept child whose first read's wrap failed leaves behind.
-const KeptChildClass = enum {
-    /// The child outlives its owner: one object.
-    a_child_outlives_owner,
-    /// The whole tree stays: the owner and its node document with it.
-    b_whole_tree_stays,
-};
-
-/// The accessors the sweep finds leaving objects owned by nobody: [SameObject]
-/// or cached children whose FIRST read's wrap failed, kept by their owner
-/// though script never got them ([ruling leak2-6]). EMPTY since lane
-/// keptchild1 (queue 116 / GitHub #77): a generated [SameObject] getter draws
-/// the child's edge first and names it only once drawn, and gives a child
-/// whose keep failed back by what codegen declares it to be
-/// (dom.same_object_cache.Made; src/webidl/codegen/same_object_children.zig)
-/// - the 42 it held went with that, and with the impls' own caches drawing
-/// theirs first. Keyed `<the fixture's constructor>.<attribute>`. It stays
-/// empty: a kept child that leaks again fails the sweep as unknown.
-const known_kept_child_leaks = [_]struct { []const u8, KeptChildClass }{};
-
-fn knownKeptChildLeak(key: []const u8) ?usize {
-    for (known_kept_child_leaks, 0..) |known, i| {
-        if (std.mem.eql(u8, known[0], key)) return i;
-    }
-    return null;
+/// What a kept child whose first read's wrap failed leaves behind, named in
+/// a failure: one object (the child outlived its owner), or more (a live
+/// collection held its owner, and the whole tree stayed).
+///
+/// None is expected. The sweep pinned 42 such accessors as a known list
+/// ([ruling leak2-6]) until lane keptchild1 (queue 116 / GitHub #77): a
+/// generated [SameObject] getter draws its child's edge first and names it
+/// only once drawn, gives a child whose keep failed back by what codegen
+/// declares it to be (dom.same_object_cache.Made;
+/// src/webidl/codegen/same_object_children.zig), and the impls' own caches
+/// draw theirs first. Any accessor that leaves an object behind now fails.
+fn keptChildShape(left: usize) []const u8 {
+    return if (left == 1) "the child outlives its owner" else "the whole tree stays";
 }
 
-test "the sweep: every accessor of a constructible object, read with its wraps failing, leaves nothing owned by nobody but the known kept children" {
-    // The known kept children leave objects behind by definition: in a
-    // scope of the test's own, which takes their heap blocks' count at its
-    // end instead of reporting them (`heap_leak_count_out`), so the process
-    // the next test inherits is as this one found it.
+test "the sweep: every accessor of a constructible object, read with its wraps failing, leaves nothing owned by nobody" {
+    // A leak the sweep finds leaves objects behind: in a scope of the
+    // test's own, which takes their heap blocks' count at its end instead of
+    // reporting them (`heap_leak_count_out`), so the process the next test
+    // inherits is as this one found it, and the sweep's own failure names
+    // them.
     var leaked_heap_blocks: usize = 0;
     const scope = try std.heap.c_allocator.create(runtime.BrowserScope);
     scope.* = runtime.BrowserScope.init(std.heap.c_allocator);
@@ -310,10 +299,8 @@ test "the sweep: every accessor of a constructible object, read with its wraps f
         \\})()
     );
     defer testing.allocator.free(list);
-    var unknown: usize = 0;
-    var wrong_class: usize = 0;
+    var leaking: usize = 0;
     var members: usize = 0;
-    var seen: [known_kept_child_leaks.len]bool = @splat(false);
     var lines = std.mem.tokenizeScalar(u8, list, '\n');
     while (lines.next()) |entry| {
         const colon = std.mem.indexOfScalar(u8, entry, ':') orelse continue;
@@ -339,29 +326,12 @@ test "the sweep: every accessor of a constructible object, read with its wraps f
         const after = live(scope);
         if (after <= before) continue;
         const left = after - before;
-        const known = knownKeptChildLeak(key) orelse {
-            unknown += 1;
-            std.debug.print("sweep: {s} left {d} platform object(s) owned by nothing, and is not a known kept child\n", .{ key, left });
-            continue;
-        };
-        seen[known] = true;
-        const class: KeptChildClass = if (left == 1) .a_child_outlives_owner else .b_whole_tree_stays;
-        if (class != known_kept_child_leaks[known][1]) {
-            wrong_class += 1;
-            std.debug.print("sweep: {s} left {d} platform object(s): class {s}, listed as {s}\n", .{ key, left, @tagName(class), @tagName(known_kept_child_leaks[known][1]) });
-        }
+        leaking += 1;
+        std.debug.print("sweep: {s} left {d} platform object(s) owned by nothing ({s})\n", .{ key, left, keptChildShape(left) });
     }
-    var gone: usize = 0;
-    for (known_kept_child_leaks, seen) |known, was_seen| {
-        if (was_seen) continue;
-        gone += 1;
-        std.debug.print("sweep: {s} no longer leaks: remove it from known_kept_child_leaks\n", .{known[0]});
-    }
-    std.debug.print("sweep: {d} accessors read with their wraps failing; {d} known kept children still leak, {d} unknown leaks, {d} known no longer leak\n", .{ members, known_kept_child_leaks.len - gone, unknown, gone });
+    std.debug.print("sweep: {d} accessors read with their wraps failing; {d} left objects owned by nothing\n", .{ members, leaking });
     try testing.expect(members > 1000);
-    try testing.expectEqual(@as(usize, 0), unknown);
-    try testing.expectEqual(@as(usize, 0), wrong_class);
-    try testing.expectEqual(@as(usize, 0), gone);
+    try testing.expectEqual(@as(usize, 0), leaking);
 }
 
 test "the binding frees a fresh result only when nothing else may own it: a pending-activity keep or a wrapper leaves it" {
