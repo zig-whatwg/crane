@@ -34,9 +34,11 @@
 //!   come.
 //!
 //! - The animated values: each target attribute's value from the
-//!   highest-priority contributing <set> (SMIL Animation 3.5, the animation
-//!   sandwich: later begin wins, then later in tree order), read by the SVG
-//!   DOM's animVal (SVGAnimatedString). Computed again on read after any
+//!   highest-priority contributing <set> or <animate> (SMIL Animation 3.5,
+//!   the animation sandwich: later begin wins, then later in tree order; an
+//!   <animate>'s value from its animation function, animation_function.zig,
+//!   for the types attribute_types.zig names), read by the SVG DOM's animVal
+//!   (SVGAnimatedString, SVGAnimatedEnumeration). Computed again on read after any
 //!   change (`values_dirty`); the DOM attribute itself never changes.
 //!
 //! Lifetimes. The per-element states are their impls' (SVGAnimationElement
@@ -75,6 +77,8 @@ const csp_violations = @import("../csp_violations.zig");
 const time_mod = @import("time.zig");
 const parse = @import("parse.zig");
 const timed = @import("timed_element.zig");
+const animation_function = @import("animation_function.zig");
+const attribute_types = @import("attribute_types.zig");
 const TimeContainer = @import("time_container.zig").TimeContainer;
 
 const Time = time_mod.Time;
@@ -556,7 +560,7 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old_
     } else if (std.mem.eql(u8, local_name, "href")) {
         targetChanged(state);
         return;
-    } else if (std.mem.eql(u8, local_name, "attributeName") or std.mem.eql(u8, local_name, "to") or std.mem.eql(u8, local_name, "attributeType")) {
+    } else if (isAnimationValueAttribute(local_name)) {
         markValuesDirty(element);
         return;
     } else if (handlerEventType(local_name)) |event_type| {
@@ -566,6 +570,17 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old_
         return;
     }
     if (documentOf(element)) |document| requestFrameIfNeeded(document);
+}
+
+/// The attributes that decide an animation's values: its target attribute
+/// (SVG Animations 2 2.6) and the animation value and addition attributes
+/// (2.10, 2.11).
+fn isAnimationValueAttribute(local_name: []const u8) bool {
+    const names = [_][]const u8{ "attributeName", "attributeType", "to", "from", "by", "values", "calcMode", "keyTimes", "keySplines", "additive", "accumulate" };
+    for (names) |name| {
+        if (std.mem.eql(u8, local_name, name)) return true;
+    }
+    return false;
 }
 
 /// The animation event attributes (SVG 2 15.8: onbegin, onend, onrepeat)
@@ -871,7 +886,7 @@ pub fn setCurrentTime(svg: *runtime.Instance, seconds: f32) void {
 // ============================================================================
 
 /// The animated value of `target`'s attribute (`namespace`, `local_name`):
-/// the highest-priority <set> contributing to it, or null when no
+/// the highest-priority <set> or <animate> contributing to it, or null when no
 /// animation does. BORROWED until the document's animations next change.
 pub fn animatedAttributeValue(target: *runtime.Instance, namespace: ?[]const u8, local_name: []const u8) ?[]const u8 {
     const document = documentOf(target) orelse return null;
@@ -941,9 +956,8 @@ fn recomputeValues(document: *runtime.Instance, state: *DocumentState) void {
             const animation = AnimationState.fromTimed(timed_element);
             const target = targetElement(animation) orelse continue;
             const view = element_data.of(animation.element) orelse continue;
-            // <set>: the value is its 'to' attribute (SVG Animations 2 2.14).
-            if (kindOf(view.name.local_name) != .set) continue;
-            const to = view.findValue(null, "to") orelse continue;
+            const kind = kindOf(view.name.local_name) orelse continue;
+            if (kind != .set and kind != .animate) continue;
             const attribute_name = view.findValue(null, "attributeName") orelse continue;
             // SVG Animations 2 2.6: "the implementation must first search
             // through the list of CSS properties for a matching property
@@ -954,12 +968,23 @@ fn recomputeValues(document: *runtime.Instance, state: *DocumentState) void {
             if (std.mem.indexOfScalar(u8, attribute_name, ':') == null and
                 css.svg_presentation.lookup(svg_namespace, target_name, attribute_name) != null)
             {
-                addCssCandidate(allocator, &css_candidates, .{ .target = target, .property = attribute_name, .value = to, .source = timed_element, .time = time });
+                const css_value = switch (kind) {
+                    // <set>: the value is its 'to' attribute (SVG Animations 2 2.14).
+                    .set => view.findValue(null, "to") orelse continue,
+                    .animate => animateCssValue(allocator, view, timed_element, time, target, target_name, attribute_name) orelse continue,
+                    else => unreachable,
+                };
+                addCssCandidate(allocator, &css_candidates, .{ .target = target, .property = attribute_name, .value = css_value, .source = timed_element, .time = time });
                 continue;
             }
             const name = resolveAttributeName(allocator, animation.element, attribute_name) orelse continue;
             var namespace = name.namespace;
             defer if (namespace) |ns| allocator.free(ns);
+            const to = switch (kind) {
+                .set => view.findValue(null, "to") orelse continue,
+                .animate => animateAttributeValue(allocator, view, timed_element, time, target_name, namespace, name.local_name) orelse continue,
+                else => unreachable,
+            };
             const existing: ?usize = for (state.values.items, 0..) |entry, i| {
                 if (entry.target.instance == target and optionalEql(entry.namespace, namespace) and std.mem.eql(u8, entry.local_name, name.local_name)) break i;
             } else null;
@@ -992,6 +1017,146 @@ fn recomputeValues(document: *runtime.Instance, state: *DocumentState) void {
         }
     }
     buildStyles(document, state, css_candidates.items);
+}
+
+// ============================================================================
+// <animate>'s value (SMIL Animation 3.2.2-3.2.3; animation_function.zig)
+// ============================================================================
+
+/// The animation function the animation value attributes of `view` (an
+/// <animate> element) describe, for a target type with or without addition;
+/// null when the animation has no effect (SMIL Animation 3.4).
+fn animationFunction(allocator: Allocator, view: anytype, timed_element: *const TimedElement, supports_addition: bool) ?animation_function.Function {
+    return animation_function.Function.init(allocator, .{
+        .values = view.findValue(null, "values"),
+        .from = view.findValue(null, "from"),
+        .to = view.findValue(null, "to"),
+        .by = view.findValue(null, "by"),
+        .calc_mode = view.findValue(null, "calcMode"),
+        .key_times = view.findValue(null, "keyTimes"),
+        .key_splines = view.findValue(null, "keySplines"),
+        .additive = view.findValue(null, "additive"),
+        .accumulate = view.findValue(null, "accumulate"),
+    }, .{
+        .supports_addition = supports_addition,
+        .simple_duration_indefinite = timed_element.simpleDuration().isIndefinite(),
+    }) catch null;
+}
+
+/// A value chosen, never computed: the strings are the animation element's.
+const DiscreteOps = struct {
+    pub fn interpolate(_: DiscreteOps, a: []const u8, b: []const u8, t: f64) ![]const u8 {
+        return if (t < 1) a else b;
+    }
+    pub fn add(_: DiscreteOps, underlying: []const u8, value: []const u8) ![]const u8 {
+        _ = underlying;
+        return value;
+    }
+    pub fn accumulate(_: DiscreteOps, value: []const u8, last: []const u8, count: u32) ![]const u8 {
+        _ = last;
+        _ = count;
+        return value;
+    }
+    pub fn zero(_: DiscreteOps, like: []const u8) ![]const u8 {
+        return like;
+    }
+    pub fn retain(_: DiscreteOps, v: []const u8) []const u8 {
+        return v;
+    }
+    pub fn release(_: DiscreteOps, v: []const u8) void {
+        _ = v;
+    }
+};
+
+/// The value of a discrete animation function at `time`: the value string
+/// its sample falls on (borrowed from the animation element's attributes),
+/// or null for a to-animation's first half, which is the underlying value
+/// (SVG Animations 2 2.10) - no contribution, so the lower layers of the
+/// sandwich show.
+fn discreteValue(function: *const animation_function.Function, timed_element: *const TimedElement, time: Time) ?[]const u8 {
+    // The fraction of the simple duration and the iteration, frozen at the
+    // active end (SMIL Animation 3.3.5), f(0) for an indefinite simple
+    // duration (3.2.2).
+    const progress = timed_element.calculateProgress(time);
+    const sample = function.sample(progress.fraction, null);
+    return animation_function.effectValue([]const u8, DiscreteOps{}, function, function.values.items, sample, progress.repeat, null) catch null;
+}
+
+/// <animate> of SVG attribute (`namespace`, `local_name`) of a `target_name`
+/// element: its value at `time`, or null when it contributes none. The
+/// attribute's type (attribute_types) decides: a string, enumeration or
+/// boolean has no addition and animates discretely (SMIL Animation 3.2.3).
+fn animateAttributeValue(allocator: Allocator, view: anytype, timed_element: *const TimedElement, time: Time, target_name: []const u8, namespace: ?[]const u8, local_name: []const u8) ?[]const u8 {
+    const value_type = attribute_types.ofAttribute(target_name, namespace, local_name) orelse return null;
+    switch (value_type) {
+        .string, .enumeration, .boolean => {},
+        // TODO(queue 133, typed SVG DOM): numbers, lengths, angles, lists,
+        // rects, points, preserveAspectRatio and the rest need their SVG DOM
+        // types to parse, interpolate and serialize (Blink
+        // SVGAnimateElement::CreatePropertyForAttributeAnimation); their
+        // SVGAnimated* animVal readers are not built yet, so no animated
+        // value is produced for them.
+        else => return null,
+    }
+    var function = animationFunction(allocator, view, timed_element, false) orelse return null;
+    defer function.deinit();
+    // SMIL Animation 3.2.2: "If any values ... are not legal, the animation
+    // will have no effect." A boolean is "true" or "false" (SVG 2
+    // types.html, <boolean>).
+    // TODO(svgenum1): an enumeration's values are checked against its
+    // keyword table once dom.svg_enumerations is on this branch.
+    if (value_type == .boolean) {
+        for (function.values.items) |value| {
+            if (!std.mem.eql(u8, value, "true") and !std.mem.eql(u8, value, "false")) return null;
+        }
+    }
+    return discreteValue(&function, timed_element, time);
+}
+
+/// <animate> of CSS property `property` (SVG Animations 2 2.6) on `target`:
+/// its value at `time` for the override style, or null when it contributes
+/// none. The property's type is Chrome's and Safari's (attribute_types.
+/// ofCssProperty, ruling smil2-2): a keyword property animates discretely.
+fn animateCssValue(allocator: Allocator, view: anytype, timed_element: *const TimedElement, time: Time, target: *runtime.Instance, target_name: []const u8, property: []const u8) ?[]const u8 {
+    const value_type = attribute_types.ofCssProperty(property) orelse return null;
+    // <animateTransform> alone animates a transform (SVG Animations 2 2.16).
+    if (value_type == .transform_list) return null;
+    const additive_type = value_type.supportsAddition();
+    var function = animationFunction(allocator, view, timed_element, additive_type) orelse return null;
+    defer function.deinit();
+    if (additive_type) {
+        // TODO(smil2 batch B, #89): an interpolated, additive or cumulative
+        // value of a color, number, length or length list needs computed
+        // values - from/to/by in the target's context (currentcolor,
+        // inherit, em) and the underlying value from the style without SMIL
+        // (Gecko SMILCSSProperty::GetBaseValue). Until then only what needs
+        // none animates: a discrete pick between specified values.
+        if (function.calc_mode != .discrete or function.additive or function.accumulate) return null;
+        switch (function.mode) {
+            .values, .from_to, .to => {},
+            else => return null,
+        }
+    }
+    // SMIL Animation 3.2.2: an illegal value - one that does not parse as
+    // the property's (SVG Animations 2 2.10: "parsed using the rules for
+    // parsing the attribute") - and the animation has no effect.
+    for (function.values.items) |value| {
+        if (!cssValueParses(allocator, target, target_name, property, value)) return null;
+    }
+    return discreteValue(&function, timed_element, time);
+}
+
+/// Whether `value` parses as the presentation attribute `property` of
+/// `target` would (SVG 2 6.6: a property value, attribute syntax).
+fn cssValueParses(allocator: Allocator, target: *runtime.Instance, target_name: []const u8, property: []const u8, value: []const u8) bool {
+    var context = resource_loading.inlineParseContext(target, allocator, false, value) catch return false;
+    defer context.deinit();
+    var assignments: std.ArrayList(css.properties.Assignment) = .empty;
+    defer {
+        for (assignments.items) |a| a.value.release();
+        assignments.deinit(allocator);
+    }
+    return css.svg_presentation.parse(context.options(), svg_namespace, target_name, property, value, &assignments) catch false;
 }
 
 /// Keep the highest-priority candidate per target property.
