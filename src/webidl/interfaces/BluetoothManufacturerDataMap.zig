@@ -1,4 +1,4 @@
-//! Generated from: web-bluetooth.idl
+//! Generated from: bluetooth.idl
 //!
 //! This file is AUTO-GENERATED. Do not edit manually.
 

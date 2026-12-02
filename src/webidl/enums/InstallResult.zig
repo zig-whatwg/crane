@@ -8,5 +8,5 @@ pub const InstallResult = enum {
     _invalid_data_,
 
     /// Each variant's value exactly as the IDL spells it, by variant index.
-    pub const idl_values = [_][]const u8{ "success", "aborted", "invalid_data" };
+    pub const idl_values = [_][]const u8{ "success", "aborted", "invalid-data" };
 };

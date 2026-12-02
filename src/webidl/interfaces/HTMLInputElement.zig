@@ -157,6 +157,8 @@ pub const HTMLInputElement = struct {
             .{ "capture", "get_capture", "set_capture" },
             .{ "align", "get_align", "set_align" },
             .{ "useMap", "get_useMap", "set_useMap" },
+            .{ "hspace", "get_hspace", "set_hspace" },
+            .{ "vspace", "get_vspace", "set_vspace" },
             .{ "popoverTargetElement", "get_popoverTargetElement", "set_popoverTargetElement" },
             .{ "popoverTargetAction", "get_popoverTargetAction", "set_popoverTargetAction" },
         };
@@ -256,18 +258,18 @@ pub const HTMLInputElement = struct {
             "scrollBy",
             "scrollBy",
             "requestFullscreen",
-            "appendHTML",
-            "prependHTML",
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "appendHTMLUnsafe",
-            "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "appendHTML",
+            "prependHTML",
             "setHTMLUnsafe",
+            "appendHTMLUnsafe",
+            "prependHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",
@@ -285,18 +287,18 @@ pub const HTMLInputElement = struct {
             "moveBefore",
             "querySelector",
             "querySelectorAll",
-            "beforeHTML",
-            "afterHTML",
-            "replaceWithHTML",
             "streamBeforeHTML",
             "streamAfterHTML",
             "streamReplaceWithHTML",
-            "beforeHTMLUnsafe",
-            "afterHTMLUnsafe",
-            "replaceWithHTMLUnsafe",
             "streamBeforeHTMLUnsafe",
             "streamAfterHTMLUnsafe",
             "streamReplaceWithHTMLUnsafe",
+            "beforeHTML",
+            "afterHTML",
+            "replaceWithHTML",
+            "beforeHTMLUnsafe",
+            "afterHTMLUnsafe",
+            "replaceWithHTMLUnsafe",
             "before",
             "after",
             "replaceWith",
@@ -365,6 +367,8 @@ pub const HTMLInputElement = struct {
             .{ "capture", "get_capture", "set_capture" },
             .{ "align", "get_align", "set_align" },
             .{ "useMap", "get_useMap", "set_useMap" },
+            .{ "hspace", "get_hspace", "set_hspace" },
+            .{ "vspace", "get_vspace", "set_vspace" },
             .{ "popoverTargetElement", "get_popoverTargetElement", "set_popoverTargetElement" },
             .{ "popoverTargetAction", "get_popoverTargetAction", "set_popoverTargetAction" },
         };
@@ -409,6 +413,7 @@ pub const HTMLInputElement = struct {
         .get_formNoValidate = &get_formNoValidate,
         .get_formTarget = &get_formTarget,
         .get_height = &get_height,
+        .get_hspace = &get_hspace,
         .get_indeterminate = &get_indeterminate,
         .get_labels = &get_labels,
         .get_list = &get_list,
@@ -437,6 +442,7 @@ pub const HTMLInputElement = struct {
         .get_value = &get_value,
         .get_valueAsDate = &get_valueAsDate,
         .get_valueAsNumber = &get_valueAsNumber,
+        .get_vspace = &get_vspace,
         .get_webkitEntries = &get_webkitEntries,
         .get_webkitdirectory = &get_webkitdirectory,
         .get_width = &get_width,
@@ -461,6 +467,7 @@ pub const HTMLInputElement = struct {
         .set_formNoValidate = &set_formNoValidate,
         .set_formTarget = &set_formTarget,
         .set_height = &set_height,
+        .set_hspace = &set_hspace,
         .set_indeterminate = &set_indeterminate,
         .set_max = &set_max,
         .set_maxLength = &set_maxLength,
@@ -485,6 +492,7 @@ pub const HTMLInputElement = struct {
         .set_value = &set_value,
         .set_valueAsDate = &set_valueAsDate,
         .set_valueAsNumber = &set_valueAsNumber,
+        .set_vspace = &set_vspace,
         .set_webkitdirectory = &set_webkitdirectory,
         .set_width = &set_width,
 
@@ -1240,6 +1248,38 @@ pub const HTMLInputElement = struct {
         try reflection.set(runtime.DOMString, instance, .{ .name = "usemap" }, value);
     }
 
+    /// Extended attributes: [CEReactions], [Reflect]
+    pub fn get_hspace(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime @hasDecl(HTMLInputElementImpl, "get_hspace")) return try HTMLInputElementImpl.get_hspace(instance);
+        return try reflection.get(u32, instance, .{ .name = "hspace" });
+    }
+
+    /// Extended attributes: [CEReactions], [Reflect]
+    pub fn set_hspace(instance: *runtime.Instance, value: u32) anyerror!void {
+        // [CEReactions] - Trigger Custom Element lifecycle callbacks
+        const ce_scope = runtime.CEReactions.begin(instance);
+        defer runtime.CEReactions.end(ce_scope);
+
+        if (comptime @hasDecl(HTMLInputElementImpl, "set_hspace")) return try HTMLInputElementImpl.set_hspace(instance, value);
+        try reflection.set(u32, instance, .{ .name = "hspace" }, value);
+    }
+
+    /// Extended attributes: [CEReactions], [Reflect]
+    pub fn get_vspace(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime @hasDecl(HTMLInputElementImpl, "get_vspace")) return try HTMLInputElementImpl.get_vspace(instance);
+        return try reflection.get(u32, instance, .{ .name = "vspace" });
+    }
+
+    /// Extended attributes: [CEReactions], [Reflect]
+    pub fn set_vspace(instance: *runtime.Instance, value: u32) anyerror!void {
+        // [CEReactions] - Trigger Custom Element lifecycle callbacks
+        const ce_scope = runtime.CEReactions.begin(instance);
+        defer runtime.CEReactions.end(ce_scope);
+
+        if (comptime @hasDecl(HTMLInputElementImpl, "set_vspace")) return try HTMLInputElementImpl.set_vspace(instance, value);
+        try reflection.set(u32, instance, .{ .name = "vspace" }, value);
+    }
+
     /// Extended attributes: [CEReactions], [Reflect="popovertarget"]
     pub const get_popoverTargetElement = mixins.PopoverTargetAttributes.get_popoverTargetElement;
     pub const set_popoverTargetElement = mixins.PopoverTargetAttributes.set_popoverTargetElement;
@@ -1357,6 +1397,8 @@ pub const HTMLInputElement = struct {
         "set_capture",
         "set_align",
         "set_useMap",
+        "set_hspace",
+        "set_vspace",
         "set_popoverTargetElement",
         "set_popoverTargetAction",
     };

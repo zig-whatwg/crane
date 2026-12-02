@@ -4,11 +4,20 @@
 //! Uses absolute paths for output locations.
 
 const std = @import("std");
+const overrides_mod = @import("member_overrides.zig");
+const removals_mod = @import("member_removals.zig");
 
 /// Configuration for WebIDL code generation
 pub const CodegenConfig = struct {
     /// Allocator for config operations
     allocator: std.mem.Allocator,
+
+    /// The members a supplementary file replaces and the members left out:
+    /// member_overrides.zig's and member_removals.zig's live tables, unless
+    /// a test's fixtures give tables of their own (ir.zig, IR.overrides and
+    /// IR.removals).
+    member_overrides: []const overrides_mod.Override = &overrides_mod.table,
+    member_removals: []const removals_mod.Removal = &removals_mod.table,
 
     /// Root destination directory for all generated code
     /// All subdirectories will be created under this root

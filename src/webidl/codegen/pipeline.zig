@@ -165,6 +165,8 @@ pub fn processFiles(
     // Stage 1: Parse all files into IR
     var ir = try ir_mod.IR.init(allocator);
     defer ir.deinit();
+    ir.overrides = cfg.member_overrides;
+    ir.removals = cfg.member_removals;
 
     // Keep all parsed IDL data alive until we're done (they contain strings referenced by IR)
     var parsed_files = std.ArrayList(parser.ParsedIDL).empty;

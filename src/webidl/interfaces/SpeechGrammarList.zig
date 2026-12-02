@@ -36,14 +36,14 @@ pub const SpeechGrammarList = struct {
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{
             .{ "item", "call_item", 1 },
-            .{ "addFromURI", "call_addFromURI", 1 },
+            .{ "addFromUri", "call_addFromUri", 1 },
             .{ "addFromString", "call_addFromString", 1 },
         };
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
             "item",
-            "addFromURI",
+            "addFromUri",
             "addFromString",
         };
 
@@ -80,7 +80,7 @@ pub const SpeechGrammarList = struct {
         .get_length = &get_length,
 
         .call_addFromString = &call_addFromString,
-        .call_addFromURI = &call_addFromURI,
+        .call_addFromUri = &call_addFromUri,
         .call_item = &call_item,
 
         .deinit = &deinit,
@@ -201,8 +201,8 @@ pub const SpeechGrammarList = struct {
         return try SpeechGrammarListImpl.call_addFromString(instance, string, weight);
     }
 
-    pub fn call_addFromURI(instance: *runtime.Instance, src: runtime.DOMString, weight: webidl.Opt(f32)) anyerror!void {
-        return try SpeechGrammarListImpl.call_addFromURI(instance, src, weight);
+    pub fn call_addFromUri(instance: *runtime.Instance, src: runtime.DOMString, weight: webidl.Opt(f32)) anyerror!void {
+        return try SpeechGrammarListImpl.call_addFromUri(instance, src, weight);
     }
 
     pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?*runtime.Instance {
@@ -214,6 +214,6 @@ pub const SpeechGrammarList = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "call_addFromString", 0b10 },
-        .{ "call_addFromURI", 0b10 },
+        .{ "call_addFromUri", 0b10 },
     };
 };

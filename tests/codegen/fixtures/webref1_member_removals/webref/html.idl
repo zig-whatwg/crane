@@ -1,0 +1,24 @@
+// MessagePort as html.idl declared it before whatwg/html#13016 (2026-10)
+// removed the close event; webref dropped onclose at @webref/idl@3.86.0
+// (tests/codegen/webref1_member_tables_test.zig).
+[LegacyTreatNonObjectAsNull]
+callback EventHandlerNonNull = any (Event event);
+typedef EventHandlerNonNull? EventHandler;
+
+[Exposed=*]
+interface Event {
+  readonly attribute DOMString type;
+};
+
+[Exposed=*]
+interface EventTarget {
+};
+
+[Exposed=(Window,Worker,AudioWorklet), Transferable]
+interface MessagePort : EventTarget {
+  undefined start();
+  undefined close();
+
+  // event handlers
+  attribute EventHandler onclose;
+};

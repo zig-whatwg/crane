@@ -35,34 +35,34 @@ pub const NonDocumentTypeChildNode = struct {
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{
-            .{ "beforeHTML", "call_beforeHTML", 1 },
-            .{ "afterHTML", "call_afterHTML", 1 },
-            .{ "replaceWithHTML", "call_replaceWithHTML", 1 },
             .{ "streamBeforeHTML", "call_streamBeforeHTML", 0 },
             .{ "streamAfterHTML", "call_streamAfterHTML", 0 },
             .{ "streamReplaceWithHTML", "call_streamReplaceWithHTML", 0 },
-            .{ "beforeHTMLUnsafe", "call_beforeHTMLUnsafe", 1 },
-            .{ "afterHTMLUnsafe", "call_afterHTMLUnsafe", 1 },
-            .{ "replaceWithHTMLUnsafe", "call_replaceWithHTMLUnsafe", 1 },
             .{ "streamBeforeHTMLUnsafe", "call_streamBeforeHTMLUnsafe", 0 },
             .{ "streamAfterHTMLUnsafe", "call_streamAfterHTMLUnsafe", 0 },
             .{ "streamReplaceWithHTMLUnsafe", "call_streamReplaceWithHTMLUnsafe", 0 },
+            .{ "beforeHTML", "call_beforeHTML", 1 },
+            .{ "afterHTML", "call_afterHTML", 1 },
+            .{ "replaceWithHTML", "call_replaceWithHTML", 1 },
+            .{ "beforeHTMLUnsafe", "call_beforeHTMLUnsafe", 1 },
+            .{ "afterHTMLUnsafe", "call_afterHTMLUnsafe", 1 },
+            .{ "replaceWithHTMLUnsafe", "call_replaceWithHTMLUnsafe", 1 },
         };
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
-            "beforeHTML",
-            "afterHTML",
-            "replaceWithHTML",
             "streamBeforeHTML",
             "streamAfterHTML",
             "streamReplaceWithHTML",
-            "beforeHTMLUnsafe",
-            "afterHTMLUnsafe",
-            "replaceWithHTMLUnsafe",
             "streamBeforeHTMLUnsafe",
             "streamAfterHTMLUnsafe",
             "streamReplaceWithHTMLUnsafe",
+            "beforeHTML",
+            "afterHTML",
+            "replaceWithHTML",
+            "beforeHTMLUnsafe",
+            "afterHTMLUnsafe",
+            "replaceWithHTMLUnsafe",
         };
 
         /// Methods inherited from parent/mixins (rely on V8 prototype chain)
@@ -172,6 +172,13 @@ pub const NonDocumentTypeChildNode = struct {
         return try NonDocumentTypeChildNodeImpl.call_streamAfterHTML(instance, options);
     }
 
+    /// Extended attributes: [NewObject]
+    pub fn call_streamAfterHTMLUnsafe(instance: *runtime.Instance, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!*runtime.Instance {
+        // [NewObject] - Caller owns the returned object
+
+        return try NonDocumentTypeChildNodeImpl.call_streamAfterHTMLUnsafe(instance, options);
+    }
+
     /// Extended attributes: [CEReactions]
     pub fn call_beforeHTMLUnsafe(instance: *runtime.Instance, html: TrustedHTMLOrDOMString, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!void {
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
@@ -179,13 +186,6 @@ pub const NonDocumentTypeChildNode = struct {
         defer runtime.CEReactions.end(ce_scope);
 
         return try NonDocumentTypeChildNodeImpl.call_beforeHTMLUnsafe(instance, html, options);
-    }
-
-    /// Extended attributes: [NewObject]
-    pub fn call_streamAfterHTMLUnsafe(instance: *runtime.Instance, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!*runtime.Instance {
-        // [NewObject] - Caller owns the returned object
-
-        return try NonDocumentTypeChildNodeImpl.call_streamAfterHTMLUnsafe(instance, options);
     }
 
     /// Extended attributes: [CEReactions]

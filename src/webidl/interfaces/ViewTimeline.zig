@@ -170,12 +170,12 @@ pub const ViewTimeline = struct {
         }
     }
 
-    pub const constructor_required_arguments: usize = 0;
+    pub const constructor_required_arguments: usize = 1;
 
     /// WebIDL constructor
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
-    pub fn call_constructor(ctx: runtime.Context, options: webidl.Opt(ViewTimelineOptions)) !*runtime.Instance {
+    pub fn call_constructor(ctx: runtime.Context, options: ViewTimelineOptions) !*runtime.Instance {
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ViewTimelineImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only

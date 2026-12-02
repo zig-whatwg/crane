@@ -42,11 +42,11 @@ pub const PerformanceLongAnimationFrameTiming = struct {
             .{ "entryType", "get_entryType", null },
             .{ "renderStart", "get_renderStart", null },
             .{ "styleAndLayoutStart", "get_styleAndLayoutStart", null },
+            .{ "styleDuration", "get_styleDuration", null },
+            .{ "layoutDuration", "get_layoutDuration", null },
             .{ "blockingDuration", "get_blockingDuration", null },
             .{ "firstUIEventTimestamp", "get_firstUIEventTimestamp", null },
             .{ "scripts", "get_scripts", null },
-            .{ "styleDuration", "get_styleDuration", null },
-            .{ "layoutDuration", "get_layoutDuration", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
         };
@@ -78,11 +78,11 @@ pub const PerformanceLongAnimationFrameTiming = struct {
             .{ "entryType", "get_entryType", null },
             .{ "renderStart", "get_renderStart", null },
             .{ "styleAndLayoutStart", "get_styleAndLayoutStart", null },
+            .{ "styleDuration", "get_styleDuration", null },
+            .{ "layoutDuration", "get_layoutDuration", null },
             .{ "blockingDuration", "get_blockingDuration", null },
             .{ "firstUIEventTimestamp", "get_firstUIEventTimestamp", null },
             .{ "scripts", "get_scripts", null },
-            .{ "styleDuration", "get_styleDuration", null },
-            .{ "layoutDuration", "get_layoutDuration", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
         };
@@ -122,11 +122,11 @@ pub const PerformanceLongAnimationFrameTiming = struct {
         .{ "entryType", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_entryType" },
         .{ "renderStart", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_renderStart" },
         .{ "styleAndLayoutStart", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_styleAndLayoutStart" },
+        .{ "styleDuration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_styleDuration" },
+        .{ "layoutDuration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_layoutDuration" },
         .{ "blockingDuration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_blockingDuration" },
         .{ "firstUIEventTimestamp", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_firstUIEventTimestamp" },
         .{ "scripts", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_scripts" },
-        .{ "styleDuration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_styleDuration" },
-        .{ "layoutDuration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_layoutDuration" },
         .{ "paintTime", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_paintTime" },
         .{ "presentationTime", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_presentationTime" },
     };
@@ -261,6 +261,14 @@ pub const PerformanceLongAnimationFrameTiming = struct {
         return try PerformanceLongAnimationFrameTimingImpl.get_styleAndLayoutStart(instance);
     }
 
+    pub fn get_styleDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        return try PerformanceLongAnimationFrameTimingImpl.get_styleDuration(instance);
+    }
+
+    pub fn get_layoutDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        return try PerformanceLongAnimationFrameTimingImpl.get_layoutDuration(instance);
+    }
+
     pub fn get_blockingDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
         return try PerformanceLongAnimationFrameTimingImpl.get_blockingDuration(instance);
     }
@@ -272,14 +280,6 @@ pub const PerformanceLongAnimationFrameTiming = struct {
     /// Extended attributes: [SameObject]
     pub fn get_scripts(instance: *runtime.Instance) anyerror!runtime.JSValue {
         return try PerformanceLongAnimationFrameTimingImpl.get_scripts(instance);
-    }
-
-    pub fn get_styleDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
-        return try PerformanceLongAnimationFrameTimingImpl.get_styleDuration(instance);
-    }
-
-    pub fn get_layoutDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
-        return try PerformanceLongAnimationFrameTimingImpl.get_layoutDuration(instance);
     }
 
     /// Extended attributes: [Exposed=Window]

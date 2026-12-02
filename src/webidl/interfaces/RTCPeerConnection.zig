@@ -121,8 +121,8 @@ pub const RTCPeerConnection = struct {
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
         pub const static_methods = .{
             .{ "startDiagnosticLogging", "call_static_startDiagnosticLogging", 0 },
-            .{ "finishDiagnosticLogging", "call_static_finishDiagnosticLogging", 0 },
-            .{ "discardDiagnosticLogging", "call_static_discardDiagnosticLogging", 0 },
+            .{ "stopDiagnosticLogging", "call_static_stopDiagnosticLogging", 0 },
+            .{ "cancelDiagnosticLogging", "call_static_cancelDiagnosticLogging", 0 },
             .{ "generateCertificate", "call_static_generateCertificate", 1 },
         };
 
@@ -138,8 +138,8 @@ pub const RTCPeerConnection = struct {
             "setConfiguration",
             "close",
             "startDiagnosticLogging",
-            "finishDiagnosticLogging",
-            "discardDiagnosticLogging",
+            "stopDiagnosticLogging",
+            "cancelDiagnosticLogging",
             "setIdentityProvider",
             "getIdentityAssertion",
             "generateCertificate",
@@ -196,8 +196,8 @@ pub const RTCPeerConnection = struct {
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
         pub const exposed_static_members = .{
             .{ "startDiagnosticLogging", .{"Window"} },
-            .{ "finishDiagnosticLogging", .{"Window"} },
-            .{ "discardDiagnosticLogging", .{"Window"} },
+            .{ "stopDiagnosticLogging", .{"Window"} },
+            .{ "cancelDiagnosticLogging", .{"Window"} },
         };
     };
 
@@ -533,13 +533,13 @@ pub const RTCPeerConnection = struct {
         return try RTCPeerConnectionImpl.call_getConfiguration(instance);
     }
 
-    /// Extended attributes: [Exposed=Window]
-    pub fn call_static_finishDiagnosticLogging(instance: *runtime.Instance, options: webidl.Opt(RTCDiagnosticLoggingOptions)) anyerror!runtime.JSValue {
-        return try RTCPeerConnectionImpl.call_static_finishDiagnosticLogging(instance, options);
-    }
-
     pub fn call_static_generateCertificate(instance: *runtime.Instance, keygenAlgorithm: AlgorithmIdentifier) anyerror!runtime.JSValue {
         return try RTCPeerConnectionImpl.call_static_generateCertificate(instance, keygenAlgorithm);
+    }
+
+    /// Extended attributes: [Exposed=Window]
+    pub fn call_static_stopDiagnosticLogging(instance: *runtime.Instance) anyerror!void {
+        return try RTCPeerConnectionImpl.call_static_stopDiagnosticLogging(instance);
     }
 
     pub fn call_getStats(instance: *runtime.Instance, selector: webidl.Opt(?*runtime.Instance)) anyerror!runtime.JSValue {
@@ -563,7 +563,7 @@ pub const RTCPeerConnection = struct {
     }
 
     /// Extended attributes: [Exposed=Window]
-    pub fn call_static_startDiagnosticLogging(instance: *runtime.Instance, options: webidl.Opt(RTCDiagnosticLoggingOptions)) anyerror!runtime.JSValue {
+    pub fn call_static_startDiagnosticLogging(instance: *runtime.Instance, options: webidl.Opt(RTCDiagnosticLoggingOptions)) anyerror!runtime.DOMString {
         return try RTCPeerConnectionImpl.call_static_startDiagnosticLogging(instance, options);
     }
 
@@ -584,8 +584,8 @@ pub const RTCPeerConnection = struct {
     }
 
     /// Extended attributes: [Exposed=Window]
-    pub fn call_static_discardDiagnosticLogging(instance: *runtime.Instance) anyerror!runtime.JSValue {
-        return try RTCPeerConnectionImpl.call_static_discardDiagnosticLogging(instance);
+    pub fn call_static_cancelDiagnosticLogging(instance: *runtime.Instance) anyerror!void {
+        return try RTCPeerConnectionImpl.call_static_cancelDiagnosticLogging(instance);
     }
 
     pub fn call_createOffer(instance: *runtime.Instance, options: webidl.Opt(RTCOfferOptions)) anyerror!runtime.JSValue {
@@ -710,18 +710,15 @@ pub const RTCPeerConnection = struct {
     /// So does a promise-typed attribute's getter.
     pub const promise_returning = .{
         "get_peerIdentity",
-        "call_static_finishDiagnosticLogging",
         "call_static_generateCertificate",
         "call_getStats",
         "call_setRemoteDescription",
         "call_setRemoteDescription__1",
         "call_addIceCandidate",
         "call_addIceCandidate__1",
-        "call_static_startDiagnosticLogging",
         "call_createAnswer",
         "call_createAnswer__1",
         "call_getIdentityAssertion",
-        "call_static_discardDiagnosticLogging",
         "call_createOffer",
         "call_createOffer__1",
         "call_setLocalDescription",

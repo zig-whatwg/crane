@@ -1,4 +1,4 @@
-//! Generated from: webhid.idl
+//! Generated from: hid.idl
 //!
 //! This file is AUTO-GENERATED. Do not edit manually.
 

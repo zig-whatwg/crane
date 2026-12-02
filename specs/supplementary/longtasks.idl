@@ -1,7 +1,19 @@
+// Long Tasks (https://wicg.github.io/longtasks/): PerformanceLongTaskTiming
+// and TaskAttributionTiming.
+//
+// Crane's own copy of a webref file the pinned snapshot (specs/idl,
+// @webref/idl@3.86.0, curated bb927df3d6cc, 2026-10-22) lost: the spec moved
+// from https://w3c.github.io/longtasks/ to the WICG URL and 3.86.0 has no
+// longtasks.idl, though the spec removed nothing. 3.85.2 had it, and
+// @webref/idl@3.87.0 (curated 8e683c5e65b0, 2026-11-13) has it again; the
+// text below is 3.87.0's (it differs from 3.84.0's only in its Source line).
+// DELETE THIS FILE at the next webref snapshot update, which has the file back
+// (specs/idl/WEBREF.md, "Updating"; lane webref1, ruling webref1-1).
+
 // GENERATED CONTENT - DO NOT EDIT
 // Content was automatically extracted by Reffy into webref
 // (https://github.com/w3c/webref)
-// Source: Long Tasks API (https://w3c.github.io/longtasks/)
+// Source: Long Tasks API (https://wicg.github.io/longtasks/)
 
 [Exposed=Window]
 interface PerformanceLongTaskTiming : PerformanceEntry {

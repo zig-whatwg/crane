@@ -1,8 +1,8 @@
-//! WebIDL enum: AvailabilityStatus
+//! WebIDL enum: SpeechRecognitionAvailabilityStatus
 //!
 //! This file is AUTO-GENERATED. Do not edit manually.
 
-pub const AvailabilityStatus = enum {
+pub const SpeechRecognitionAvailabilityStatus = enum {
     _unavailable_,
     _downloadable_,
     _downloading_,

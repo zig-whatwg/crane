@@ -695,8 +695,8 @@ fn closedHook(receiver: *anyopaque, generation: u64) void {
 /// activity ends. No event is fired: whatwg/html#13016 (2026-10) removed
 /// MessagePort's `close` event and `onclose` - "no browser ships the close
 /// events" - and Chrome, Firefox and Safari fire none
-/// (webmessaging/message-channels/historical.any.js; the IDL member goes
-/// through codegen's member_removals.zig). The port lifetime rules the
+/// (webmessaging/message-channels/historical.any.js; webref dropped the IDL
+/// member at @webref/idl@3.86.0). The port lifetime rules the
 /// revert restored are not changed here: a port stays held exactly as
 /// before, while its queue is enabled and it is entangled.
 fn peerDisentangledSteps(data: ?*anyopaque) void {
