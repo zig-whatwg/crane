@@ -66,6 +66,7 @@ fn listConsoleMessages(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, re
     const page_size = pageSize(args);
     const shown = try paginate(ctx.arena, groups.items.len, page_size, pageIdx(args), &lines);
     var any_stack = false;
+    var items: std.json.Array = .init(ctx.arena);
     for (groups.items[shown.start..shown.end]) |group| {
         var out: std.Io.Writer.Allocating = .init(ctx.arena);
         var stack: ?[]const u8 = null;
@@ -81,9 +82,13 @@ fn listConsoleMessages(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, re
         }
         try console.writeConcise(&out.writer, group.message, group.count, stack);
         try lines.append(ctx.arena, out.written());
+        try items.append(try conciseJson(ctx.arena, group.message, group.count, stack));
     }
     if (any_stack) try lines.append(ctx.arena, "Note: stack trace line and column numbers use 1-based indexing");
     response.console_list = lines.items;
+    // structuredContent: pagination, consoleMessages (each toJSON).
+    response.console_pagination_json = try shown.json(ctx.arena);
+    response.console_list_json = .{ .array = items };
 }
 
 fn getConsoleMessage(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Response) anyerror!void {
@@ -95,11 +100,31 @@ fn getConsoleMessage(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, resp
     if (id_value < 1 or id_value != @floor(id_value) or id_value > std.math.maxInt(u32)) return ctx.failPlain("Request not found for selected page", .{});
     const id: u32 = @intFromFloat(id_value);
     const message = target.console.byId(id) orelse return ctx.failPlain("Request not found for selected page", .{});
-    response.detailed_console = try detailed(ctx, target, message);
+    const formatted = try detailed(ctx, target, message);
+    response.detailed_console = formatted.text;
+    response.console_detail_json = formatted.json;
 }
 
-/// toStringDetailed of ConsoleFormatter.from(message, {fetchDetailedData}).
-fn detailed(ctx: *Context, page: *Page, message: *console.Message) ![]const u8 {
+/// ConsoleFormatter.toJSON (src/formatters/ConsoleFormatter.ts at
+/// chrome-devtools-mcp-v1.13.0, Copyright 2025 Google LLC, Apache-2.0;
+/// THIRD_PARTY_NOTICES.md): `{type, text, argsCount, id}`, the concise
+/// stack when stacks were asked for, and GroupedConsoleFormatter's `count`
+/// for a run of the same message.
+fn conciseJson(arena: Allocator, message: *const console.Message, count: u32, stack: ?[]const u8) !std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "type", .{ .string = message.type });
+    try o.put(arena, "text", .{ .string = message.text });
+    try o.put(arena, "argsCount", .{ .integer = message.arg_count });
+    try o.put(arena, "id", .{ .integer = message.id });
+    if (stack) |s| if (s.len != 0) try o.put(arena, "stackTrace", .{ .string = s });
+    if (count > 1) try o.put(arena, "count", .{ .integer = count });
+    return .{ .object = o };
+}
+
+/// toStringDetailed of ConsoleFormatter.from(message, {fetchDetailedData}),
+/// and its toJSONDetailed: `{id, type, text, argsCount, args (each
+/// formatArg), stackTrace}` (undefined when there is none).
+fn detailed(ctx: *Context, page: *Page, message: *console.Message) !struct { text: []const u8, json: std.json.Value } {
     const arena = ctx.arena;
     var text: []const u8 = message.text;
     var stack_text: ?[]const u8 = null;
@@ -143,7 +168,16 @@ fn detailed(ctx: *Context, page: *Page, message: *console.Message) ![]const u8 {
         try lines.append(arena, "### Stack trace");
         try lines.append(arena, s);
     }
-    return std.mem.join(arena, "\n", lines.items);
+    var json: std.json.ObjectMap = .empty;
+    try json.put(arena, "id", .{ .integer = message.id });
+    try json.put(arena, "type", .{ .string = message.type });
+    try json.put(arena, "text", .{ .string = text });
+    try json.put(arena, "argsCount", .{ .integer = message.arg_count });
+    var args: std.json.Array = .init(arena);
+    for (arg_texts.items) |a| try args.append(.{ .string = a });
+    try json.put(arena, "args", .{ .array = args });
+    if (stack_text) |s| try json.put(arena, "stackTrace", .{ .string = s });
+    return .{ .text = try std.mem.join(arena, "\n", lines.items), .json = .{ .object = json } };
 }
 
 /// One argument as ConsoleFormatter.from resolves and formatArg prints it.
@@ -516,7 +550,28 @@ pub fn pageIdx(args: std.json.ObjectMap) ?i64 {
     return @intFromFloat(v);
 }
 
-pub const Shown = struct { start: usize, end: usize };
+pub const Shown = struct {
+    start: usize,
+    end: usize,
+    current_page: usize = 0,
+    total_pages: usize = 1,
+    invalid_page: bool = false,
+
+    /// #dataWithPagination's `pagination` member (src/McpResponse.ts,
+    /// paginate in src/utils/pagination.ts; chrome-devtools-mcp-v1.13.0,
+    /// Apache-2.0): structuredContent.pagination.
+    pub fn json(self: Shown, arena: Allocator) !std.json.Value {
+        var o: std.json.ObjectMap = .empty;
+        try o.put(arena, "currentPage", .{ .integer = @intCast(self.current_page) });
+        try o.put(arena, "totalPages", .{ .integer = @intCast(self.total_pages) });
+        try o.put(arena, "hasNextPage", .{ .bool = self.current_page + 1 < self.total_pages });
+        try o.put(arena, "hasPreviousPage", .{ .bool = self.current_page > 0 });
+        try o.put(arena, "startIndex", .{ .integer = @intCast(self.start) });
+        try o.put(arena, "endIndex", .{ .integer = @intCast(self.end) });
+        try o.put(arena, "invalidPage", .{ .bool = self.invalid_page });
+        return .{ .object = o };
+    }
+};
 
 /// paginate + #dataWithPagination's info lines (appended to `lines`).
 pub fn paginate(arena: Allocator, total: usize, page_size: ?usize, page_idx: ?i64, lines: *std.ArrayList([]const u8)) !Shown {
@@ -537,5 +592,5 @@ pub fn paginate(arena: Allocator, total: usize, page_size: ?usize, page_idx: ?i6
     try lines.append(arena, try std.fmt.allocPrint(arena, "Showing {d}-{d} of {d} (Page {d} of {d}).", .{ if (total == 0) @as(usize, 0) else start + 1, end, total, current + 1, total_pages }));
     if (current < total_pages - 1) try lines.append(arena, try std.fmt.allocPrint(arena, "Next page: {d}", .{current + 1}));
     if (current > 0) try lines.append(arena, try std.fmt.allocPrint(arena, "Previous page: {d}", .{current - 1}));
-    return .{ .start = start, .end = end };
+    return .{ .start = start, .end = end, .current_page = current, .total_pages = total_pages, .invalid_page = invalid };
 }
