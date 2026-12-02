@@ -119,8 +119,8 @@ pub const Options = struct {
     /// or another build of its commit (`pairProblem`).
     same_commit: bool = false,
     dry_run: bool = false,
-    /// The host a cost pair is timed on.
-    timing_host: []const u8 = "chat",
+    /// The hosts a cost pair is timed on (`timing_hosts`).
+    timing_hosts: []const []const u8 = &timing_hosts,
 };
 
 /// "D,M,C" (or "D M C"): the steps, in order.
@@ -139,6 +139,78 @@ pub fn parseSteps(arena: Allocator, text: []const u8) error{ OutOfMemory, Unknow
 pub fn v8Of(build_info: []const u8) ?[]const u8 {
     var it = std.mem.tokenizeAny(u8, build_info, " \t\r\n,;");
     while (it.next()) |tok| if (std.mem.startsWith(u8, tok, "v8=") and tok.len > 3) return tok[3..];
+    return null;
+}
+
+/// BUILD_INFO's `host=<name>`: the host that built the console (every freeze
+/// recipe writes `host=$(scutil --get LocalHostName)`).
+pub fn hostOf(build_info: []const u8) ?[]const u8 {
+    var it = std.mem.tokenizeAny(u8, build_info, " \t\r\n,;");
+    while (it.next()) |tok| if (std.mem.startsWith(u8, tok, "host=") and tok.len > 5) return tok[5..];
+    return null;
+}
+
+/// The hosts a lane's cost pair is timed on (docs/performance.md, "The
+/// rules"): chat.local, and chat3.local since the user's "allow" of
+/// 2026-12-02 (lane chat3cal1). Published rounds and the browser
+/// comparisons stay on chat.local, the perf role. chat3's A/A - two files of
+/// one console of main d186db350, wpt-results/lanes/chat3cal1/evidence/
+/// aa2-d186db350 - read mean |tip/base - 1| time .0081, memory-pass steady
+/// .0018 and peak .0010, against chat.local's own A/A (lane tools3,
+/// control-f598cee2b) .0113, .0043 and .0029; and two real pairs measured on
+/// both hosts (lanes smalls3 and retain1) read chat.local's verdict, every
+/// real row reproduced. A host joins the list only with an A/A of its own.
+/// The names are the Macs' LocalHostNames (`hostName`).
+pub const timing_hosts = [_][]const u8{ "chat", "chat3" };
+
+/// Whether `name` is one of `hosts`.
+pub fn isTimingHost(hosts: []const []const u8, name: []const u8) bool {
+    for (hosts) |h| if (std.mem.eql(u8, h, name)) return true;
+    return false;
+}
+
+/// The list as a message names it: "chat.local or chat3.local".
+pub fn timingHostsText(arena: Allocator, hosts: []const []const u8) Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (hosts, 0..) |h, i| {
+        if (i > 0) try out.appendSlice(arena, if (i + 1 == hosts.len) " or " else ", ");
+        try out.appendSlice(arena, h);
+        try out.appendSlice(arena, ".local");
+    }
+    return out.items;
+}
+
+/// The window's host, from `scutil --get LocalHostName`'s output (null
+/// where there is none: Linux) and `hostname -s`'s. A Mac's LocalHostName
+/// is set by hand and is the name BUILD_INFO's `host=` records; `hostname -s`
+/// follows the network when the Mac's HostName is unset (chat3 read "Mac" on
+/// 2026-12-01, lane chat3cal1).
+pub fn hostNameFrom(local_host_name: ?[]const u8, hostname_s: []const u8) []const u8 {
+    if (local_host_name) |l| {
+        const t = std.mem.trim(u8, l, " \t\r\n");
+        if (t.len > 0) return t;
+    }
+    return std.mem.trim(u8, hostname_s, " \t\r\n");
+}
+
+/// The host this process runs on, as a window and its journals name it
+/// (`hostNameFrom`).
+pub fn hostName(arena: Allocator, io: Io) ![]const u8 {
+    const local: ?[]const u8 = if (std.process.run(arena, io, .{ .argv = &.{ "scutil", "--get", "LocalHostName" } })) |r|
+        (if (r.term.success()) r.stdout else null)
+    else |_|
+        null;
+    const short = (try std.process.run(arena, io, .{ .argv = &.{ "hostname", "-s" } })).stdout;
+    return hostNameFrom(local, short);
+}
+
+/// A console timed on `host` was built there: its BUILD_INFO names the host
+/// (docs/performance.md, "A micro row is one build's layout": every console
+/// of a timed comparison is built on the host that times it, and two hosts'
+/// builds of one source are two layouts and two SDKs).
+pub fn consoleHostProblem(arena: Allocator, c: Console, host: []const u8) Allocator.Error!?[]const u8 {
+    const built = hostOf(c.build_info) orelse return try std.fmt.allocPrint(arena, "{s}/BUILD_INFO names no host=<name>: where the console was built is not said (a timed console is built on the host that times it; freeze it with host=$(scutil --get LocalHostName))", .{c.dir});
+    if (!std.mem.eql(u8, built, host)) return try std.fmt.allocPrint(arena, "{s} was built on {s}, timed on {s}: a timed console is built on the host that times it (two hosts' builds are two layouts)", .{ c.dir, built, host });
     return null;
 }
 
@@ -257,6 +329,11 @@ pub fn fileContains(gpa: Allocator, io: Io, path: []const u8, needle: []const u8
 /// itself - the same console dir twice, or two builds of it - which measures
 /// the pair's own noise, never a change's cost; two commits are refused.
 pub fn pairProblem(arena: Allocator, tip: Console, base: Console, same_commit: bool) !?[]const u8 {
+    // Two builds from two hosts are two layouts (docs/performance.md, "A micro
+    // row is one build's layout"), base-vs-base pairs included. A console that
+    // names no host is the timing host's question (`consoleHostProblem`).
+    if (hostOf(tip.build_info)) |th| if (hostOf(base.build_info)) |bh| if (!std.mem.eql(u8, th, bh))
+        return try std.fmt.allocPrint(arena, "the tip was built on {s} and the base on {s}: a pair's consoles are built on one host, never two hosts (two layouts)", .{ th, bh });
     if (same_commit) {
         if (!sameCommit(tip.commit, base.commit)) return try std.fmt.allocPrint(arena, "--same-commit, but the tip ({s}) and the base ({s}) are two commits: a base-vs-base pair is one commit against itself", .{ tip.commit, base.commit });
         return null;
@@ -622,12 +699,12 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
         w.say("STOP ({s}) present: not started", .{f});
         return .stopped;
     }
-    // The host a pair is timed on (docs/performance.md, "The rules").
-    const host = (try std.process.run(arena, io, .{ .argv = &.{ "hostname", "-s" } })).stdout;
-    const host_name = std.mem.trim(u8, host, " \t\r\n");
-    if (!std.mem.eql(u8, host_name, opts.timing_host)) {
-        if (!opts.any_host) return input(&w, "a cost pair is timed on {s}.local only; this is {s} (--any-host: a mechanism run, never a published figure)", .{ opts.timing_host, host_name });
-        w.say("check: host {s}, not {s}: --any-host - A MECHANISM RUN, never a published figure", .{ host_name, opts.timing_host });
+    // The hosts a pair is timed on (docs/performance.md, "The rules").
+    const host_name = try hostName(arena, io);
+    const hosts_text = try timingHostsText(arena, opts.timing_hosts);
+    if (!isTimingHost(opts.timing_hosts, host_name)) {
+        if (!opts.any_host) return input(&w, "a cost pair is timed on {s} only; this is {s} (--any-host: a mechanism run, never a published figure)", .{ hosts_text, host_name });
+        w.say("check: host {s}, not {s}: --any-host - A MECHANISM RUN, never a published figure", .{ host_name, hosts_text });
     }
     if (!std.fs.path.isAbsolute(opts.out)) return input(&w, "--out={s}: name it by its absolute path", .{opts.out});
 
@@ -637,6 +714,10 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
         .problem => |p| return input(&w, "{s}", .{p}),
     };
     w.say("check: tip {s} OK: {s}", .{ tip.dir, tip.build_info[0..@min(tip.build_info.len, 200)] });
+    if (try consoleHostProblem(arena, tip, host_name)) |p| {
+        if (!opts.any_host) return input(&w, "{s}", .{p});
+        w.say("check: --any-host: {s}", .{p});
+    }
     var base: ?Console = null;
     if (opts.base) |dir| {
         const commit = opts.base_commit orelse return input(&w, "--base needs --base-commit=<sha>", .{});
@@ -645,6 +726,10 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
             .problem => |p| return input(&w, "{s}", .{p}),
         };
         w.say("check: base {s} OK: {s}", .{ base.?.dir, base.?.build_info[0..@min(base.?.build_info.len, 200)] });
+        if (try consoleHostProblem(arena, base.?, host_name)) |p| {
+            if (!opts.any_host) return input(&w, "{s}", .{p});
+            w.say("check: --any-host: {s}", .{p});
+        }
         if (try pairProblem(arena, tip, base.?, opts.same_commit)) |p| return input(&w, "{s}", .{p});
         if (opts.same_commit) {
             w.say("check: --same-commit: a BASE-VS-BASE pair, {s} against itself ({s}): its rows are the pair's noise, never a change's cost", .{ tip.commit, if (std.mem.eql(u8, tip.repl_sha256, base.?.repl_sha256)) "one repl binary" else "two builds of it" });
@@ -1111,6 +1196,10 @@ pub fn memberProblem(arena: Allocator, io: Io, head: Member, head_hash: [64]u8, 
         .problem => |p| return p,
     };
     if (try pairProblem(arena, tip, base, m.opts.same_commit)) |p| return p;
+    // The base names the host it was built on, so the tip must name it too
+    // (`pairProblem` compares the two; the window checks the base's).
+    if (hostOf(base.build_info)) |bh| if (hostOf(tip.build_info) == null)
+        return try std.fmt.allocPrint(arena, "{s}/BUILD_INFO names no host=<name>, and the base was built on {s}: a pair's consoles are built on one host", .{ tip.dir, bh });
     for (earlier) |e| {
         if (std.mem.eql(u8, e.tip.dir, tip.dir)) return try std.fmt.allocPrint(arena, "its tip console {s} is {s}'s too", .{ tip.dir, e.member.owner });
         if (std.mem.eql(u8, e.member.owner, m.owner)) return "its owner is in the group already";
@@ -1337,11 +1426,11 @@ pub fn runGroup(gpa: Allocator, arena: Allocator, io: Io, lines: []const MemberL
         }
     }.f;
     // The host, as a pair window checks it.
-    const host = (try std.process.run(arena, io, .{ .argv = &.{ "hostname", "-s" } })).stdout;
-    const host_name = std.mem.trim(u8, host, " \t\r\n");
-    if (!std.mem.eql(u8, host_name, opts.timing_host)) {
-        if (!opts.any_host) return input(&w, "a cost pair is timed on {s}.local only; this is {s} (--any-host: a mechanism run, never a published figure)", .{ opts.timing_host, host_name });
-        w.say("check: host {s}, not {s}: --any-host - A MECHANISM RUN, never a published figure", .{ host_name, opts.timing_host });
+    const host_name = try hostName(arena, io);
+    const hosts_text = try timingHostsText(arena, opts.timing_hosts);
+    if (!isTimingHost(opts.timing_hosts, host_name)) {
+        if (!opts.any_host) return input(&w, "a cost pair is timed on {s} only; this is {s} (--any-host: a mechanism run, never a published figure)", .{ hosts_text, host_name });
+        w.say("check: host {s}, not {s}: --any-host - A MECHANISM RUN, never a published figure", .{ host_name, hosts_text });
     }
     if (!std.fs.path.isAbsolute(group_out)) return input(&w, "--group-out={s}: name it by its absolute path", .{group_out});
     // Every member, checked as the plan checked it: a member the keeper
@@ -1356,6 +1445,18 @@ pub fn runGroup(gpa: Allocator, arena: Allocator, io: Io, lines: []const MemberL
         .problem => |p| return input(&w, "{s}", .{p}),
     };
     w.say("check: base {s} OK: {s}", .{ base.dir, base.build_info[0..@min(base.build_info.len, 200)] });
+    // The base built here; each member's tip was built where the base was
+    // (`pairProblem` and `memberProblem` kept any other out of the plan).
+    if (try consoleHostProblem(arena, base, host_name)) |p| {
+        if (!opts.any_host) return input(&w, "{s}", .{p});
+        w.say("check: --any-host: {s}", .{p});
+    }
+    for (members) |j| {
+        if (try consoleHostProblem(arena, j.tip, host_name)) |p| {
+            if (!opts.any_host) return input(&w, "member {s}: {s}", .{ j.member.owner, p });
+            w.say("check: --any-host: member {s}: {s}", .{ j.member.owner, p });
+        }
+    }
     var stops: std.ArrayList([]const u8) = .empty;
     for (members, 0..) |j, i| {
         w.say("check: member {d} {s}: tip {s} OK ({s}){s}{s}", .{ i + 1, j.member.owner, j.tip.dir, j.tip.commit, if (j.tree_head != null) ", tree.head is its tip" else "", if (j.member.opts.tree_differs) |r| try std.fmt.allocPrint(arena, " (tree differs: {s})", .{r}) else "" });
@@ -2228,4 +2329,59 @@ test "a shared pass's records counted per console: two tips of one engine, each 
     stray.engine.binary = "/t3/repl";
     try records.append(a, stray);
     try testing.expectEqual(@as(u32, 1), (try countRecords(a, records.items, &workloads, 2, &pins)).foreign);
+}
+
+test "the timing hosts: chat.local and chat3.local (the user, 2026-12-02, lane chat3cal1)" {
+    // Pinned: a host joins the list only with an A/A of its own (docs/performance.md, "The rules").
+    try testing.expectEqual(@as(usize, 2), timing_hosts.len);
+    try testing.expectEqualStrings("chat", timing_hosts[0]);
+    try testing.expectEqualStrings("chat3", timing_hosts[1]);
+    try testing.expect(isTimingHost(&timing_hosts, "chat"));
+    try testing.expect(isTimingHost(&timing_hosts, "chat3"));
+    // chat2, server1, a host the network named, a full name and nothing are not.
+    for ([_][]const u8{ "chat2", "server1", "Mac", "chat3.local", "chat3x", "" }) |h| try testing.expect(!isTimingHost(&timing_hosts, h));
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const said = try timingHostsText(arena.allocator(), &timing_hosts);
+    try testing.expectEqualStrings("chat.local or chat3.local", said);
+}
+
+test "the window's host: the Mac's LocalHostName, else hostname -s" {
+    // chat3 on 2026-12-01: LocalHostName chat3, `hostname -s` Mac (HostName unset: the network's name).
+    try testing.expectEqualStrings("chat3", hostNameFrom("chat3\n", "Mac\n"));
+    // Linux has no scutil: hostname -s.
+    try testing.expectEqualStrings("server1", hostNameFrom(null, "server1\n"));
+    try testing.expectEqualStrings("server1", hostNameFrom("  \n", "server1"));
+}
+
+test "BUILD_INFO's host, and a console timed only on the host that built it" {
+    try testing.expectEqualStrings("chat3", hostOf("host=chat3 built 2026-12-01 19:19:55 UTC zig=0.17.1-dev+77c319a0f0 v8=15.7.112.43 tree=main-d186db350 commit=d186db350").?);
+    try testing.expectEqual(@as(?[]const u8, null), hostOf("tree=base-d186db350 commit=d186db350 v8=15.7.112.43"));
+    try testing.expectEqual(@as(?[]const u8, null), hostOf("host= v8=15.7.112.43"));
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var c: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat3 built 2026-12-01 v8=15.7.112.43 commit=1111111aa" };
+    try testing.expect((try consoleHostProblem(a, c, "chat3")) == null);
+    try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "chat")).?, "built on chat3, timed on chat") != null);
+    c.build_info = "tree=main-1 commit=1111111aa v8=15.7.112.43";
+    try testing.expect(std.mem.indexOf(u8, (try consoleHostProblem(a, c, "chat")).?, "names no host=") != null);
+}
+
+test "a pair's two consoles are built on one host" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base: Console = .{ .dir = "/b/main-1", .commit = "1111111aa", .repl_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat3 v8=15.7.112.43 commit=1111111aa" };
+    var tip: Console = .{ .dir = "/b/tip-2", .commit = "2222222bb", .repl_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "host=chat3 v8=15.7.112.43 commit=2222222bb" };
+    try testing.expect((try pairProblem(a, tip, base, false)) == null);
+    tip.build_info = "host=chat2 v8=15.7.112.43 commit=2222222bb";
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, tip, base, false)).?, "two hosts") != null);
+    // A base-vs-base pair too: two builds of one commit on two hosts are two layouts.
+    var rebuilt = base;
+    rebuilt.build_info = "host=chat v8=15.7.112.43 commit=1111111aa";
+    try testing.expect(std.mem.indexOf(u8, (try pairProblem(a, rebuilt, base, true)).?, "two hosts") != null);
+    // A console that names no host is the timing host's question (consoleHostProblem), not the pair's.
+    tip.build_info = "tree=tip-2 v8=15.7.112.43 commit=2222222bb";
+    try testing.expect((try pairProblem(a, tip, base, false)) == null);
 }

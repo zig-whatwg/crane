@@ -51,3 +51,9 @@ pub const interface_arguments = .{
     .{ "call_evaluate", 1, "Node" },
     .{ "call_evaluate", 4, "XPathResult" },
 };
+
+/// WebIDL [NewObject] operations: a new platform object per call, which
+/// the binding frees itself when it cannot wrap it.
+pub const new_object_operations = .{
+    "call_createExpression",
+};

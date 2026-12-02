@@ -628,6 +628,30 @@ pub const DOMMatrixReadOnly = struct {
         return try DOMMatrixReadOnlyImpl.call_scaleNonUniform(instance, scaleX, scaleY);
     }
 
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_rotate",
+        "call_flipX",
+        "call_multiply",
+        "call_transformPoint",
+        "call_inverse",
+        "call_scale",
+        "call_rotateFromVector",
+        "call_translate",
+        "call_flipY",
+        "call_skewY",
+        "call_toFloat64Array",
+        "call_scale3d",
+        "call_static_fromMatrix",
+        "call_skewX",
+        "call_static_fromFloat32Array",
+        "call_static_fromFloat64Array",
+        "call_toFloat32Array",
+        "call_rotateAxisAngle",
+        "call_scaleNonUniform",
+    };
+
     /// Stringifier delegate - toString() implementation
     /// Per WebIDL spec: https://webidl.spec.whatwg.org/#es-stringifier
     pub fn serialize(instance: *runtime.Instance) anyerror!runtime.USVString {

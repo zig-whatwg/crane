@@ -220,4 +220,10 @@ pub const TaskSignal = struct {
     pub const interface_arguments = .{
         .{ "call_static_any", 0, "AbortSignal" },
     };
+
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_static_any",
+    };
 };

@@ -7296,6 +7296,603 @@
         }
       ],
       "structured_content": true
+    },
+    {
+      "name": "structured: memory: take_heapsnapshot",
+      "about": "The same calls with --experimentalStructuredContent on both servers: the heap tools' heapSnapshot* members (McpResponse.format's #heapSnapshotOptions block) compared after the text (lane mcp4 batch E2). take_heapsnapshot under --filesystemRoot: .heapsnapshot saved, extension replaced or appended, valid V8 snapshot containing page objects; outside roots, URL, path escape, and missing page refused.",
+      "files": true,
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/heap.html"
+          }
+        },
+        {
+          "tool": "take_heapsnapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "{files}/snap.heapsnapshot"
+          }
+        },
+        {
+          "tool": "take_heapsnapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "{files}/renamed.json"
+          }
+        },
+        {
+          "tool": "take_heapsnapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "{files}/noext"
+          }
+        },
+        {
+          "tool": "take_heapsnapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "/etc/crane-mcp-diff/x.heapsnapshot"
+          }
+        },
+        {
+          "tool": "take_heapsnapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "https://example.com/x.heapsnapshot"
+          }
+        },
+        {
+          "tool": "take_heapsnapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "{files}/../escape.heapsnapshot"
+          }
+        },
+        {
+          "tool": "take_heapsnapshot",
+          "args": {
+            "pageId": 9,
+            "filePath": "{files}/missing-page.heapsnapshot"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: memory: heapsnapshot analysis",
+      "about": "The same calls with --experimentalStructuredContent on both servers: the heap tools' heapSnapshot* members (McpResponse.format's #heapSnapshotOptions block) compared after the text (lane mcp4 batch E2). The 8 core --memoryDebugging heap snapshot analysis tools on a deterministic V8 .heapsnapshot fixture: summary (stats, staticData, nativeContexts, retainedByContextSummary), details (all + detached DOM + context + nativeContext filters + pagination), class nodes, object details (detached DOM, cons string, plain object), outgoing edges (sort + excludePrimitives + byte range), retainers, dominators, close, and extension/missing-node errors.",
+      "files": true,
+      "memory_debugging": true,
+      "copy_fixtures": [
+        "sample.heapsnapshot"
+      ],
+      "calls": [
+        {
+          "tool": "get_heapsnapshot_summary",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot"
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_details",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot"
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_details",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "filterName": "objectsRetainedByDetachedDomNodes"
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_details",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "filterName": "objectsRetainedByContexts"
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_details",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "filterName": "attributedToSpecificNativeContext",
+            "objectId": 9
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_class_nodes",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "id": 3
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_object_details",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "nodeId": 25
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_object_details",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "nodeId": 33
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_object_details",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "nodeId": 31
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_edges",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "nodeId": 13
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_edges",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "nodeId": 13,
+            "excludePrimitives": false,
+            "sortBy": "name"
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_edges",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "nodeId": 13,
+            "retainedSize": "100B-"
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_retainers",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "nodeId": 25
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_dominators",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "nodeId": 39
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_object_details",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "nodeId": 999999
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_summary",
+          "args": {
+            "filePath": "{files}/bad.txt"
+          }
+        },
+        {
+          "tool": "close_heapsnapshot",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot"
+          }
+        },
+        {
+          "tool": "close_heapsnapshot",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: memory: heapsnapshot analysis advanced",
+      "about": "The same calls with --experimentalStructuredContent on both servers: the heap tools' heapSnapshot* members (McpResponse.format's #heapSnapshotOptions block) compared after the text (lane mcp4 batch E2). The 5 advanced --memoryDebugging heap snapshot analysis tools on deterministic V8 fixtures (sample + sample_v2): retaining paths (full + depth limit + missing node), duplicate strings (normal + truncated), query objects (className regex, propertyName, nodeType, retainedSize/selfSize ranges, isDetached, sortBy), compare_heapsnapshots (summary + detailed classIndex + invalid classIndex), and analyze_heapsnapshot_contexts (live vs dead fields, scriptsWithoutScopes, retainedSize & scopeInfoNodeId filters).",
+      "files": true,
+      "memory_debugging": true,
+      "copy_fixtures": [
+        "sample.heapsnapshot",
+        "sample_v2.heapsnapshot"
+      ],
+      "calls": [
+        {
+          "tool": "get_heapsnapshot_retaining_paths",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 81
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_retaining_paths",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 81,
+            "maxDepth": 1
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_retaining_paths",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 999999
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_duplicate_strings",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot"
+          }
+        },
+        {
+          "tool": "query_heapsnapshot_objects",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "className": "leakywidget|cache"
+          }
+        },
+        {
+          "tool": "query_heapsnapshot_objects",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "propertyName": "^detached",
+            "nodeType": "object"
+          }
+        },
+        {
+          "tool": "query_heapsnapshot_objects",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "isDetached": true,
+            "selfSize": "100B-600B"
+          }
+        },
+        {
+          "tool": "query_heapsnapshot_objects",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeType": "string",
+            "retainedSize": "50B-100B",
+            "sortBy": "id"
+          }
+        },
+        {
+          "tool": "compare_heapsnapshots",
+          "args": {
+            "baseFilePath": "{files}/sample.heapsnapshot",
+            "currentFilePath": "{files}/sample_v2.heapsnapshot"
+          }
+        },
+        {
+          "tool": "compare_heapsnapshots",
+          "args": {
+            "baseFilePath": "{files}/sample.heapsnapshot",
+            "currentFilePath": "{files}/sample_v2.heapsnapshot",
+            "classIndex": 0
+          }
+        },
+        {
+          "tool": "compare_heapsnapshots",
+          "args": {
+            "baseFilePath": "{files}/sample.heapsnapshot",
+            "currentFilePath": "{files}/sample_v2.heapsnapshot",
+            "classIndex": 999
+          }
+        },
+        {
+          "tool": "analyze_heapsnapshot_contexts",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot"
+          }
+        },
+        {
+          "tool": "analyze_heapsnapshot_contexts",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "scopeInfoNodeId": 105,
+            "retainedSize": "1KB-"
+          }
+        },
+        {
+          "tool": "analyze_heapsnapshot_contexts",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "retainedSize": "10MB-"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: memory: analysis of a heap snapshot Chrome took of a page",
+      "about": "The same calls with --experimentalStructuredContent on both servers: the heap tools' heapSnapshot* members (McpResponse.format's #heapSnapshotOptions block) compared after the text (lane mcp4 batch E2). Audit M6: the --memoryDebugging analysis tools on a full-size heap (Chrome's own snapshot of a fixture page, before and after 2,000 more objects, copied to Crane's side), not only the hand-made fixtures.",
+      "memory_debugging": true,
+      "files": true,
+      "copy_to_crane": [
+        "real.heapsnapshot",
+        "real2.heapsnapshot"
+      ],
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/heap.html"
+          }
+        },
+        {
+          "tool": "take_heapsnapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "{files}/real.heapsnapshot"
+          },
+          "side": "chrome"
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "() => { window.__more = Array.from({length: 2000}, (_, i) => new CraneHeapMarkerObject('m' + i)); return window.__more.length; }"
+          },
+          "side": "chrome"
+        },
+        {
+          "tool": "take_heapsnapshot",
+          "args": {
+            "pageId": 1,
+            "filePath": "{files}/real2.heapsnapshot"
+          },
+          "side": "chrome"
+        },
+        {
+          "tool": "get_heapsnapshot_summary",
+          "args": {
+            "filePath": "{files}/real.heapsnapshot"
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_details",
+          "args": {
+            "filePath": "{files}/real.heapsnapshot",
+            "pageSize": 20
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_class_nodes",
+          "args": {
+            "filePath": "{files}/real.heapsnapshot",
+            "id": 0,
+            "pageSize": 5
+          }
+        },
+        {
+          "tool": "query_heapsnapshot_objects",
+          "args": {
+            "filePath": "{files}/real2.heapsnapshot",
+            "className": "CraneHeapMarkerObject",
+            "pageSize": 5
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_duplicate_strings",
+          "args": {
+            "filePath": "{files}/real.heapsnapshot",
+            "pageSize": 10
+          }
+        },
+        {
+          "tool": "analyze_heapsnapshot_contexts",
+          "args": {
+            "filePath": "{files}/real.heapsnapshot",
+            "pageSize": 5
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_object_details",
+          "args": {
+            "filePath": "{files}/real.heapsnapshot",
+            "nodeId": 1
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_edges",
+          "args": {
+            "filePath": "{files}/real.heapsnapshot",
+            "nodeId": 1,
+            "pageSize": 20
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_retainers",
+          "args": {
+            "filePath": "{files}/real.heapsnapshot",
+            "nodeId": 3,
+            "pageSize": 10
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_dominators",
+          "args": {
+            "filePath": "{files}/real.heapsnapshot",
+            "nodeId": 3
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_retaining_paths",
+          "args": {
+            "filePath": "{files}/real.heapsnapshot",
+            "nodeId": 3,
+            "maxDepth": 2
+          }
+        },
+        {
+          "tool": "compare_heapsnapshots",
+          "args": {
+            "baseFilePath": "{files}/real.heapsnapshot",
+            "currentFilePath": "{files}/real2.heapsnapshot",
+            "pageSize": 10
+          }
+        },
+        {
+          "tool": "close_heapsnapshot",
+          "args": {
+            "filePath": "{files}/real.heapsnapshot"
+          }
+        }
+      ],
+      "structured_content": true
+    },
+    {
+      "name": "structured: memory: paging, name lengths, filters and path limits",
+      "about": "The same calls with --experimentalStructuredContent on both servers: the heap tools' heapSnapshot* members (McpResponse.format's #heapSnapshotOptions block) compared after the text (lane mcp4 batch E2). The heap analysis tools' pageIdx, maxNameLength, get_heapsnapshot_class_nodes' filterName and objectId, and get_heapsnapshot_retaining_paths' maxNodes and maxSiblings (lane mcp4; design section 8).",
+      "files": true,
+      "memory_debugging": true,
+      "copy_fixtures": [
+        "sample.heapsnapshot",
+        "sample_v2.heapsnapshot"
+      ],
+      "calls": [
+        {
+          "tool": "get_heapsnapshot_summary",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "maxNameLength": 8
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_details",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "pageSize": 3,
+            "pageIdx": 1,
+            "maxNameLength": 10
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_class_nodes",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "id": 3,
+            "pageSize": 2,
+            "pageIdx": 1,
+            "maxNameLength": 6
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_class_nodes",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "id": 3,
+            "filterName": "attributedToSpecificNativeContext",
+            "objectId": 9
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_class_nodes",
+          "args": {
+            "filePath": "{files}/sample.heapsnapshot",
+            "id": 3,
+            "filterName": "objectsRetainedByDetachedDomNodes"
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_edges",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 13,
+            "pageSize": 2,
+            "pageIdx": 1,
+            "maxNameLength": 5
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_retainers",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 25,
+            "pageSize": 1,
+            "pageIdx": 1,
+            "maxNameLength": 5
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_dominators",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 39,
+            "maxNameLength": 4
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_object_details",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 25,
+            "maxNameLength": 4
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_retaining_paths",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeId": 81,
+            "maxNodes": 2,
+            "maxSiblings": 1,
+            "maxNameLength": 6
+          }
+        },
+        {
+          "tool": "get_heapsnapshot_duplicate_strings",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "pageSize": 1,
+            "pageIdx": 1,
+            "maxNameLength": 6
+          }
+        },
+        {
+          "tool": "query_heapsnapshot_objects",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "nodeType": "object",
+            "pageSize": 2,
+            "pageIdx": 1,
+            "maxNameLength": 6
+          }
+        },
+        {
+          "tool": "compare_heapsnapshots",
+          "args": {
+            "baseFilePath": "{files}/sample.heapsnapshot",
+            "currentFilePath": "{files}/sample_v2.heapsnapshot",
+            "pageSize": 2,
+            "pageIdx": 1,
+            "maxNameLength": 6
+          }
+        },
+        {
+          "tool": "analyze_heapsnapshot_contexts",
+          "args": {
+            "filePath": "{files}/sample_v2.heapsnapshot",
+            "pageSize": 1,
+            "pageIdx": 1,
+            "maxNameLength": 6
+          }
+        }
+      ],
+      "structured_content": true
     }
   ],
   "expected": [

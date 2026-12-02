@@ -46,15 +46,17 @@ pub const Rect = struct {
     }
 };
 
-/// ECMAScript Math.min of two numbers: NaN wins, and -0 is less than +0.
-fn jsMin(a: f64, b: f64) f64 {
+/// ECMAScript Math.min of two numbers: NaN wins, and -0 is less than +0
+/// (Geometry's "NaN-safe minimum").
+pub fn jsMin(a: f64, b: f64) f64 {
     if (std.math.isNan(a) or std.math.isNan(b)) return std.math.nan(f64);
     if (a == 0 and b == 0) return if (std.math.signbit(a)) a else b;
     return @min(a, b);
 }
 
-/// ECMAScript Math.max of two numbers: NaN wins, and +0 is greater than -0.
-fn jsMax(a: f64, b: f64) f64 {
+/// ECMAScript Math.max of two numbers: NaN wins, and +0 is greater than -0
+/// (Geometry's "NaN-safe maximum").
+pub fn jsMax(a: f64, b: f64) f64 {
     if (std.math.isNan(a) or std.math.isNan(b)) return std.math.nan(f64);
     if (a == 0 and b == 0) return if (std.math.signbit(a)) b else a;
     return @max(a, b);
@@ -142,6 +144,291 @@ pub const Matrix = struct {
                 self.is_2d = false;
             },
         }
+    }
+
+    /// CSS Transforms 1 "post-multiply": the product `self . other` of two
+    /// column-major 4x4 matrices (a vector is a column, so `other` applies
+    /// first). Elements only; the callers decide is 2D.
+    fn product(self: [16]f64, other: [16]f64) [16]f64 {
+        var out: [16]f64 = undefined;
+        for (0..4) |column| {
+            for (0..4) |row| {
+                var sum: f64 = 0;
+                for (0..4) |k| sum += self[k * 4 + row] * other[column * 4 + k];
+                out[column * 4 + row] = sum;
+            }
+        }
+        return out;
+    }
+
+    /// Geometry 6.6 multiplySelf(other), `other` being the abstract matrix
+    /// "create a DOMMatrix from the dictionary" made (the caller's step 1):
+    /// 2. The otherObject matrix gets post-multiplied to the current matrix.
+    /// 3. If is 2D of otherObject is false, set is 2D of the current matrix
+    ///    to false.
+    pub fn multiplySelf(self: Matrix, other: Matrix) Matrix {
+        return .{ .m = product(self.m, other.m), .is_2d = self.is_2d and other.is_2d };
+    }
+
+    /// Geometry 6.6 preMultiplySelf(other): as multiplySelf, with the
+    /// otherObject matrix pre-multiplied to the current matrix.
+    pub fn preMultiplySelf(self: Matrix, other: Matrix) Matrix {
+        return .{ .m = product(other.m, self.m), .is_2d = self.is_2d and other.is_2d };
+    }
+
+    /// Geometry 6.6 translateSelf(tx, ty, tz):
+    /// 1. Post-multiply a translation transformation on the current matrix
+    ///    (CSS Transforms 1 TranslateDefined, a 3D translation matrix).
+    /// 2. If tz is specified and not 0 or -0, set is 2D to false. (tz's IDL
+    ///    default is 0, so an absent tz is the same case.)
+    /// 3. Return the current matrix.
+    pub fn translateSelf(self: Matrix, tx: f64, ty: f64, tz: f64) Matrix {
+        var translation = identity.m;
+        translation[index(4, 1)] = tx;
+        translation[index(4, 2)] = ty;
+        translation[index(4, 3)] = tz;
+        return .{ .m = product(self.m, translation), .is_2d = self.is_2d and tz == 0 };
+    }
+
+    /// Geometry 6.6 scaleSelf(scaleX, scaleY, scaleZ, originX, originY,
+    /// originZ); `scale_y` null is "scaleY is missing".
+    pub fn scaleSelf(self: Matrix, scale_x: f64, scale_y: ?f64, scale_z: f64, origin_x: f64, origin_y: f64, origin_z: f64) Matrix {
+        // 1. Perform a translateSelf() transformation on the current matrix
+        //    with the arguments originX, originY, originZ.
+        var result = self.translateSelf(origin_x, origin_y, origin_z);
+        // 2. If scaleY is missing, set scaleY to the value of scaleX.
+        // 3. Post-multiply a non-uniform scale transformation on the current
+        //    matrix (CSS Transforms 1 ScaleDefined with sx = scaleX, sy =
+        //    scaleY and sz = scaleZ).
+        var scaling = identity.m;
+        scaling[index(1, 1)] = scale_x;
+        scaling[index(2, 2)] = scale_y orelse scale_x;
+        scaling[index(3, 3)] = scale_z;
+        result.m = product(result.m, scaling);
+        // 4. Negate originX, originY and originZ.
+        // 5. Perform a translateSelf() transformation on the current matrix
+        //    with the arguments originX, originY, originZ.
+        result = result.translateSelf(-origin_x, -origin_y, -origin_z);
+        // 6. If scaleZ is not 1, set is 2D of the current matrix to false.
+        if (scale_z != 1) result.is_2d = false;
+        // 7. Return the current matrix.
+        return result;
+    }
+
+    /// Geometry 6.6 scale3dSelf(scale, originX, originY, originZ).
+    pub fn scale3dSelf(self: Matrix, scale: f64, origin_x: f64, origin_y: f64, origin_z: f64) Matrix {
+        // 1. Apply a translateSelf() transformation to the current matrix
+        //    with the arguments originX, originY, originZ.
+        var result = self.translateSelf(origin_x, origin_y, origin_z);
+        // 2. Post-multiply a uniform 3D scale transformation (m11 = m22 =
+        //    m33 = scale) on the current matrix.
+        var scaling = identity.m;
+        scaling[index(1, 1)] = scale;
+        scaling[index(2, 2)] = scale;
+        scaling[index(3, 3)] = scale;
+        result.m = product(result.m, scaling);
+        // 3. Apply a translateSelf() transformation to the current matrix
+        //    with the arguments -originX, -originY, -originZ.
+        result = result.translateSelf(-origin_x, -origin_y, -origin_z);
+        // 4. If scale is not 1, set is 2D of the current matrix to false.
+        if (scale != 1) result.is_2d = false;
+        // 5. Return the current matrix.
+        return result;
+    }
+
+    /// CSS Transforms 1 RotateDefined: the 3D rotation matrix about the
+    /// vector (x, y, z) by `radians`. The vector is normalized first; a
+    /// zero-length vector (CSS Transforms 2's rotate3d(): "no rotation")
+    /// rotates nothing. A vector along a single axis is built from
+    /// cos(angle) and sin(angle) directly - the closed form of the same
+    /// matrix, without the half-angle products' rounding (rotate(90deg)'s
+    /// m11 is cos(pi/2), 6.1e-17, not 2.2e-16); the spec fixes no arithmetic.
+    fn rotation(x: f64, y: f64, z: f64, radians: f64) [16]f64 {
+        const length = @sqrt(x * x + y * y + z * z);
+        if (length == 0) return identity.m;
+        const nx = x / length;
+        const ny = y / length;
+        const nz = z / length;
+        var out = identity.m;
+        if (nx == 0 and ny == 0) {
+            const c = @cos(radians);
+            const s = @sin(radians) * nz;
+            out[index(1, 1)] = c;
+            out[index(1, 2)] = s;
+            out[index(2, 1)] = -s;
+            out[index(2, 2)] = c;
+        } else if (nx == 0 and nz == 0) {
+            const c = @cos(radians);
+            const s = @sin(radians) * ny;
+            out[index(1, 1)] = c;
+            out[index(1, 3)] = -s;
+            out[index(3, 1)] = s;
+            out[index(3, 3)] = c;
+        } else if (ny == 0 and nz == 0) {
+            const c = @cos(radians);
+            const s = @sin(radians) * nx;
+            out[index(2, 2)] = c;
+            out[index(2, 3)] = s;
+            out[index(3, 2)] = -s;
+            out[index(3, 3)] = c;
+        } else {
+            const half = radians / 2;
+            const sc = @sin(half) * @cos(half);
+            const sq = @sin(half) * @sin(half);
+            out[index(1, 1)] = 1 - 2 * (ny * ny + nz * nz) * sq;
+            out[index(1, 2)] = 2 * (nx * ny * sq + nz * sc);
+            out[index(1, 3)] = 2 * (nx * nz * sq - ny * sc);
+            out[index(2, 1)] = 2 * (nx * ny * sq - nz * sc);
+            out[index(2, 2)] = 1 - 2 * (nx * nx + nz * nz) * sq;
+            out[index(2, 3)] = 2 * (ny * nz * sq + nx * sc);
+            out[index(3, 1)] = 2 * (nx * nz * sq + ny * sc);
+            out[index(3, 2)] = 2 * (ny * nz * sq - nx * sc);
+            out[index(3, 3)] = 1 - 2 * (nx * nx + ny * ny) * sq;
+        }
+        return out;
+    }
+
+    fn radiansOf(degrees: f64) f64 {
+        return degrees * std.math.pi / 180.0;
+    }
+
+    /// A post-multiplied rotation, keeping is 2D as it is.
+    fn rotated(self: Matrix, x: f64, y: f64, z: f64, degrees: f64) Matrix {
+        return .{ .m = product(self.m, rotation(x, y, z, radiansOf(degrees))), .is_2d = self.is_2d };
+    }
+
+    /// Geometry 6.6 rotateSelf(rotX, rotY, rotZ); `rot_y` and `rot_z` null
+    /// are "missing" (rotX's IDL default is 0).
+    pub fn rotateSelf(self: Matrix, rot_x_in: f64, rot_y_in: ?f64, rot_z_in: ?f64) Matrix {
+        var rot_x = rot_x_in;
+        var rot_y = rot_y_in;
+        var rot_z = rot_z_in;
+        // 1. If rotY and rotZ are both missing, set rotZ to the value of rotX
+        //    and set rotX and rotY to 0.
+        if (rot_y == null and rot_z == null) {
+            rot_z = rot_x;
+            rot_x = 0;
+            rot_y = 0;
+        }
+        // 2. If rotY is still missing, set rotY to 0.
+        // 3. If rotZ is still missing, set rotZ to 0.
+        const y = rot_y orelse 0;
+        const z = rot_z orelse 0;
+        var result = self;
+        // 4. If rotX or rotY are not 0 or -0, set is 2D of the current
+        //    matrix to false.
+        if (rot_x != 0 or y != 0) result.is_2d = false;
+        // 5. Post-multiply a rotation about the vector 0, 0, 1 by rotZ in
+        //    degrees.
+        result = result.rotated(0, 0, 1, z);
+        // 6. Post-multiply a rotation about the vector 0, 1, 0 by rotY in
+        //    degrees.
+        result = result.rotated(0, 1, 0, y);
+        // 7. Post-multiply a rotation about the vector 1, 0, 0 by rotX in
+        //    degrees.
+        result = result.rotated(1, 0, 0, rot_x);
+        // 8. Return the current matrix.
+        return result;
+    }
+
+    /// Geometry 6.6 rotateFromVectorSelf(x, y).
+    pub fn rotateFromVectorSelf(self: Matrix, x: f64, y: f64) Matrix {
+        // 1. Post-multiply a rotation transformation on the current matrix:
+        //    the angle between the vector (1,0) and (x,y), clockwise; if x
+        //    and y are both 0 or -0, the angle is 0.
+        const radians = if (x == 0 and y == 0) 0 else std.math.atan2(y, x);
+        return .{ .m = product(self.m, rotation(0, 0, 1, radians)), .is_2d = self.is_2d };
+    }
+
+    /// Geometry 6.6 rotateAxisAngleSelf(x, y, z, angle).
+    pub fn rotateAxisAngleSelf(self: Matrix, x: f64, y: f64, z: f64, angle: f64) Matrix {
+        // 1. Post-multiply a rotation transformation on the current matrix
+        //    around the vector x, y, z by angle in degrees.
+        var result = self.rotated(x, y, z, angle);
+        // 2. If x or y are not 0 or -0, set is 2D of the current matrix to
+        //    false.
+        if (x != 0 or y != 0) result.is_2d = false;
+        // 3. Return the current matrix.
+        return result;
+    }
+
+    /// Geometry 6.6 skewXSelf(sx): post-multiply a skewX transformation by
+    /// the angle sx in degrees (CSS Transforms 1 SkewXDefined: m21 = tan).
+    pub fn skewXSelf(self: Matrix, sx: f64) Matrix {
+        var skew = identity.m;
+        skew[index(2, 1)] = @tan(radiansOf(sx));
+        return .{ .m = product(self.m, skew), .is_2d = self.is_2d };
+    }
+
+    /// Geometry 6.6 skewYSelf(sy): post-multiply a skewY transformation by
+    /// the angle sy in degrees (SkewYDefined: m12 = tan). (The spec's step
+    /// text says "skewX" there; its own link and matrix are skewY's.)
+    pub fn skewYSelf(self: Matrix, sy: f64) Matrix {
+        var skew = identity.m;
+        skew[index(1, 2)] = @tan(radiansOf(sy));
+        return .{ .m = product(self.m, skew), .is_2d = self.is_2d };
+    }
+
+    /// Geometry 6.5 flipX(): post-multiply `new DOMMatrix([-1, 0, 0, 1, 0, 0])`.
+    pub fn flipX(self: Matrix) Matrix {
+        return self.multiplySelf(create2d(.{ -1, 0, 0, 1, 0, 0 }));
+    }
+
+    /// Geometry 6.5 flipY(): post-multiply `new DOMMatrix([1, 0, 0, -1, 0, 0])`.
+    pub fn flipY(self: Matrix) Matrix {
+        return self.multiplySelf(create2d(.{ 1, 0, 0, -1, 0, 0 }));
+    }
+
+    /// Geometry 6.6 invertSelf().
+    pub fn invertSelf(self: Matrix) Matrix {
+        // 1. Invert the current matrix.
+        if (inverted(self)) |inverse| return inverse;
+        // 2. If the current matrix is not invertible set all attributes to
+        //    NaN and set is 2D to false.
+        return .{ .m = @splat(std.math.nan(f64)), .is_2d = false };
+    }
+
+    /// The inverse of `self`, or null when it has none: a determinant that is
+    /// 0, -0 or not finite. A 2D matrix is inverted as the 3x2 it is, which
+    /// keeps its 3D elements exact and the result 2D.
+    fn inverted(self: Matrix) ?Matrix {
+        const m = self.m;
+        if (self.is_2d) {
+            const a = m[index(1, 1)];
+            const b = m[index(1, 2)];
+            const c = m[index(2, 1)];
+            const d = m[index(2, 2)];
+            const e = m[index(4, 1)];
+            const f = m[index(4, 2)];
+            const det = a * d - b * c;
+            if (det == 0 or !std.math.isFinite(det)) return null;
+            const result = create2d(.{ d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det });
+            for (result.m) |value| if (!std.math.isFinite(value)) return null;
+            return result;
+        }
+        // The adjugate over the determinant, by cofactors of the 4x4.
+        var inv: [16]f64 = undefined;
+        inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+        inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+        inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+        inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+        inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+        inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+        inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+        inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+        inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+        inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+        inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+        inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+        inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+        inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+        inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+        inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+        const det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+        if (det == 0 or !std.math.isFinite(det)) return null;
+        for (&inv) |*value| value.* /= det;
+        for (inv) |value| if (!std.math.isFinite(value)) return null;
+        return .{ .m = inv, .is_2d = false };
     }
 
     /// 2.1 "transform a point with a matrix": the point's column vector
@@ -283,6 +570,7 @@ pub fn fromDictionary(other: MatrixInit) error{TypeError}!Matrix {
 pub fn parseTransformList(allocator: std.mem.Allocator, transform_list: []const u8) std.mem.Allocator.Error!?Matrix {
     const properties = @import("properties.zig");
     const box_transform_values = @import("box_transform_values.zig");
+    const math = @import("math_values.zig");
     // 1. The empty string is "matrix(1, 0, 0, 1, 0, 0)".
     const text = if (transform_list.len == 0) "matrix(1, 0, 0, 1, 0, 0)" else transform_list;
     // 2. Parse it with the transform property's grammar. A CSS-wide keyword
@@ -311,32 +599,67 @@ pub fn parseTransformList(allocator: std.mem.Allocator, transform_list: []const 
             if (unit == .percent or unit.absoluteScale() == null) return null;
         }
     };
+    // sibling-index() and sibling-count() count a tree this parse has none of:
+    // failure (the spec's "keyword other than none ... relative" rule reaches
+    // every value the string cannot settle by itself).
+    if (list.needsTreeCounts()) return null;
     const computed = try list.compute(allocator, .{});
     defer computed.unref();
-    const doubled = try list.compute(allocator, .{
-        .font_size = 32,
-        .root_font_size = 32,
-        .line_height = 38.4,
-        .root_line_height = 38.4,
-        .viewport_width = 2048,
-        .viewport_height = 1536,
-    });
-    defer doubled.unref();
+    // A value that moves with the font and viewport metrics is relative, one
+    // that does not is absolute. A calculation that mentions a relative unit
+    // can still be flat at two metric sets (sign(1em) is 1 at 16px and at
+    // 32px), so the computed value is read under four sets: the defaults,
+    // doubled, all zero (sign(1em - 10px) is -1 there) and very large.
+    const metrics = [_]math.Context{
+        .{
+            .font_size = 32,
+            .root_font_size = 32,
+            .line_height = 38.4,
+            .root_line_height = 38.4,
+            .viewport_width = 2048,
+            .viewport_height = 1536,
+        },
+        .{
+            .font_size = 0,
+            .root_font_size = 0,
+            .line_height = 0,
+            .root_line_height = 0,
+            .viewport_width = 0,
+            .viewport_height = 0,
+        },
+        .{
+            .font_size = 1e6,
+            .root_font_size = 1e6,
+            .line_height = 1.2e6,
+            .root_line_height = 1.2e6,
+            .viewport_width = 1e7,
+            .viewport_height = 1e7,
+        },
+    };
     // 4. 2dTransform: false when any function is a three-dimensional one
     //    (CSS Transforms 2 §13: matrix3d, translate3d, translateZ, scale3d,
     //    scaleZ, rotate3d, rotateX, rotateY, rotateZ, perspective).
     var two_dimensional = true;
-    for (computed.items, doubled.items) |function, other| {
-        for (function.arguments, other.arguments) |argument, again| {
-            if (argument != .literal or again != .literal) return null;
+    for (computed.items) |function| {
+        for (function.arguments) |argument| {
+            if (argument != .literal) return null;
             if (argument.literal.unit == .percent) return null;
-            const a = argument.literal.value;
-            const b = again.literal.value;
-            if (a != b and !(std.math.isNan(a) and std.math.isNan(b))) return null;
         }
         switch (function.kind) {
             .matrix3d, .translate3d, .translateZ, .scale3d, .scaleZ, .rotate3d, .rotateX, .rotateY, .rotateZ, .perspective => two_dimensional = false,
             else => {},
+        }
+    }
+    for (metrics) |context| {
+        const other = try list.compute(allocator, context);
+        defer other.unref();
+        for (computed.items, other.items) |function, again_function| {
+            for (function.arguments, again_function.arguments) |argument, again| {
+                if (again != .literal) return null;
+                const a = argument.literal.value;
+                const b = again.literal.value;
+                if (a != b and !(std.math.isNan(a) and std.math.isNan(b))) return null;
+            }
         }
     }
     // 5-6. Each function's matrix (Transforms 1 §15), post-multiplied left
@@ -381,6 +704,21 @@ test "6.2 parse a string into an abstract matrix" {
     try testing.expect((try parseTransformList(allocator, "translateX(10%)")) == null);
     try testing.expect((try parseTransformList(allocator, "translate(1vw)")) == null);
     try testing.expect((try parseTransformList(allocator, "translateX(calc(1px + 1em))")) == null);
+    // A math function over a relative unit, or over the element tree, is as
+    // relative as the unit: sign(1em) is 1 at every font size but is not a
+    // value the string settles on its own.
+    try testing.expect((try parseTransformList(allocator, "scale(sign(1em))")) == null);
+    try testing.expect((try parseTransformList(allocator, "scale(sibling-index())")) == null);
+    try testing.expect((try parseTransformList(allocator, "translateX(calc(10px * sign(1em - 10px)))")) == null);
+    try testing.expect((try parseTransformList(allocator, "translateX(calc(10px * sibling-index()))")) == null);
+    try testing.expect((try parseTransformList(allocator, "rotate(calc(5deg * sign(1em - 10px)))")) == null);
+    try testing.expect((try parseTransformList(allocator, "rotate(calc(5deg * sibling-count()))")) == null);
+    try testing.expect((try parseTransformList(allocator, "translateX(calc(1vw * sign(1vh - 10px)))")) == null);
+    // Absolute math stays: calc(), sign() of absolute lengths, min().
+    const flat = (try parseTransformList(allocator, "translateX(calc(2 * 2.5px)) scale(sign(2px - 1px))")).?;
+    try testing.expectEqual(@as(f64, 5), flat.m[index(4, 1)]);
+    try testing.expectEqual(@as(f64, 1), flat.m[index(1, 1)]);
+    try testing.expect((try parseTransformList(allocator, "translateX(min(10px, 20px))")) != null);
     try testing.expect((try parseTransformList(allocator, "inherit")) == null);
     try testing.expect((try parseTransformList(allocator, "nonsense(1px)")) == null);
 }
@@ -490,4 +828,161 @@ test "a rectangle's edges follow negative dimensions and NaN" {
     try testing.expectEqual(@as(f64, 6), rect.bottom());
     const nan: Rect = .{ .x = std.math.nan(f64) };
     try testing.expect(std.math.isNan(nan.left()));
+}
+
+fn expectMatrixApprox(expected: [16]f64, actual: Matrix) !void {
+    for (expected, actual.m) |e, a| try testing.expectApproxEqAbs(e, a, 1e-12);
+}
+
+test "6.6 multiplySelf post-multiplies and preMultiplySelf pre-multiplies, is 2D follows the other" {
+    const a = Matrix.create2d(.{ 1, 2, 3, 4, 5, 6 });
+    const b = Matrix.create2d(.{ 7, 8, 9, 10, 11, 12 });
+    // a . b: column 1 = a . (7, 8) ...
+    const post = a.multiplySelf(b);
+    try testing.expect(post.is_2d);
+    try testing.expectEqualSlices(f64, &.{ 1 * 7 + 3 * 8, 2 * 7 + 4 * 8, 0, 0, 1 * 9 + 3 * 10, 2 * 9 + 4 * 10, 0, 0, 0, 0, 1, 0, 1 * 11 + 3 * 12 + 5, 2 * 11 + 4 * 12 + 6, 0, 1 }, &post.m);
+    const pre = a.preMultiplySelf(b);
+    try testing.expectEqualSlices(f64, &b.multiplySelf(a).m, &pre.m);
+    // A 3D other makes the result 3D, a 3D self stays 3D.
+    var three_d = Matrix.identity;
+    three_d.m[index(3, 3)] = 2;
+    three_d.is_2d = false;
+    try testing.expect(!a.multiplySelf(three_d).is_2d);
+    try testing.expect(!three_d.multiplySelf(a).is_2d);
+    try testing.expect(!a.preMultiplySelf(three_d).is_2d);
+}
+
+test "6.6 translateSelf: 3D only when tz is not 0 or -0" {
+    const t = Matrix.identity.translateSelf(20, 30, 0);
+    try testing.expect(t.is_2d);
+    try testing.expectEqual(@as(f64, 20), t.m[index(4, 1)]);
+    try testing.expectEqual(@as(f64, 30), t.m[index(4, 2)]);
+    try testing.expect(Matrix.identity.translateSelf(1, 2, -0.0).is_2d);
+    const z = Matrix.identity.translateSelf(1, 2, 3);
+    try testing.expect(!z.is_2d);
+    try testing.expectEqual(@as(f64, 3), z.m[index(4, 3)]);
+    // Post-multiplied: scale then translate moves by the scaled amount.
+    const s = Matrix.create2d(.{ 2, 0, 0, 2, 0, 0 }).translateSelf(10, 10, 0);
+    try testing.expectEqual(@as(f64, 20), s.m[index(4, 1)]);
+}
+
+test "6.6 scaleSelf: scaleY defaults to scaleX, an origin moves the fixed point, scaleZ not 1 is 3D" {
+    const uniform = Matrix.identity.scaleSelf(2, null, 1, 0, 0, 0);
+    try testing.expect(uniform.is_2d);
+    try testing.expectEqual(@as(f64, 2), uniform.m[index(1, 1)]);
+    try testing.expectEqual(@as(f64, 2), uniform.m[index(2, 2)]);
+    const about = Matrix.identity.scaleSelf(2, 3, 1, 10, 10, 0);
+    // translate(10,10) scale(2,3) translate(-10,-10): e = 10 - 2*10, f = 10 - 3*10.
+    try testing.expectEqual(@as(f64, -10), about.m[index(4, 1)]);
+    try testing.expectEqual(@as(f64, -20), about.m[index(4, 2)]);
+    try testing.expect(about.is_2d);
+    try testing.expect(!Matrix.identity.scaleSelf(1, null, 2, 0, 0, 0).is_2d);
+    try testing.expect(!Matrix.identity.scaleSelf(1, null, 1, 0, 0, 5).is_2d);
+}
+
+test "6.6 scale3dSelf: a uniform scale about an origin; scale not 1 is 3D" {
+    const m = Matrix.identity.scale3dSelf(2, 1, 1, 1);
+    try testing.expect(!m.is_2d);
+    try testing.expectEqualSlices(f64, &.{ 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -1, -1, -1, 1 }, &m.m);
+    try testing.expect(Matrix.identity.scale3dSelf(1, 0, 0, 0).is_2d);
+}
+
+test "6.6 rotateSelf: one argument is rotZ, order Z then Y then X, 3D when rotX or rotY is not 0" {
+    // rotX alone is the rotation about the z axis.
+    const z = Matrix.identity.rotateSelf(90, null, null);
+    try testing.expect(z.is_2d);
+    try expectMatrixApprox(.{ 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }, z);
+    const y = Matrix.identity.rotateSelf(0, 90, 0);
+    try testing.expect(!y.is_2d);
+    // rotateY(90deg): m11 = cos, m13 = -sin.
+    try expectMatrixApprox(.{ 0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1 }, y);
+    // rotZ given: rotX is rotX.
+    const x = Matrix.identity.rotateSelf(90, 0, 0);
+    try testing.expect(!x.is_2d);
+    try expectMatrixApprox(.{ 1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1 }, x);
+    // rotY present with rotZ missing: rotZ is 0.
+    try testing.expect(Matrix.identity.rotateSelf(0, 0, null).is_2d);
+    try expectMatrixApprox(Matrix.identity.m, Matrix.identity.rotateSelf(0, 0, null));
+    // Order: rotateSelf(a, b, c) is rotZ(c) . rotY(b) . rotX(a), post-multiplied.
+    const all = Matrix.identity.rotateSelf(30, 40, 50);
+    const seq = Matrix.identity.rotateAxisAngleSelf(0, 0, 1, 50).rotateAxisAngleSelf(0, 1, 0, 40).rotateAxisAngleSelf(1, 0, 0, 30);
+    try expectMatrixApprox(seq.m, all);
+}
+
+test "6.6 rotateFromVectorSelf: the angle of (x, y) from (1, 0); (0, 0) is 0" {
+    try expectMatrixApprox(Matrix.identity.rotateSelf(45, null, null).m, Matrix.identity.rotateFromVectorSelf(1, 1));
+    try expectMatrixApprox(Matrix.identity.rotateSelf(90, null, null).m, Matrix.identity.rotateFromVectorSelf(0, 1));
+    try expectMatrixApprox(Matrix.identity.m, Matrix.identity.rotateFromVectorSelf(1, 0));
+    try expectMatrixApprox(Matrix.identity.m, Matrix.identity.rotateFromVectorSelf(0, 0));
+    try expectMatrixApprox(Matrix.identity.m, Matrix.identity.rotateFromVectorSelf(-0.0, 0));
+    try testing.expect(Matrix.identity.rotateFromVectorSelf(3, 4).is_2d);
+}
+
+test "6.6 rotateAxisAngleSelf: the 3D rotation about a normalized axis; 3D when x or y is not 0" {
+    // About z: 2D stays 2D.
+    const z = Matrix.create2d(.{ 1, 1, 1, 1, 1, 1 }).rotateAxisAngleSelf(0, 0, 3, 90);
+    try testing.expect(z.is_2d);
+    try expectMatrixApprox(Matrix.create2d(.{ 1, 1, -1, -1, 1, 1 }).m, z);
+    // About (1, 1, 1) by 120 degrees permutes the axes.
+    const diagonal = Matrix.identity.rotateAxisAngleSelf(1, 1, 1, 120);
+    try testing.expect(!diagonal.is_2d);
+    try expectMatrixApprox(.{ 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1 }, diagonal);
+    // A zero axis rotates nothing.
+    try expectMatrixApprox(Matrix.identity.m, Matrix.identity.rotateAxisAngleSelf(0, 0, 0, 90));
+    // The sign of the axis reverses the angle.
+    try expectMatrixApprox(Matrix.identity.rotateAxisAngleSelf(0, 0, 1, -90).m, Matrix.identity.rotateAxisAngleSelf(0, 0, -1, 90));
+}
+
+test "6.6 skewXSelf and skewYSelf put tan(angle) in m21 and m12, and stay 2D" {
+    const x = Matrix.identity.skewXSelf(45);
+    try testing.expect(x.is_2d);
+    try testing.expectApproxEqAbs(@as(f64, 1), x.m[index(2, 1)], 1e-12);
+    try testing.expectEqual(@as(f64, 0), x.m[index(1, 2)]);
+    const y = Matrix.identity.skewYSelf(45);
+    try testing.expect(y.is_2d);
+    try testing.expectApproxEqAbs(@as(f64, 1), y.m[index(1, 2)], 1e-12);
+    try testing.expectEqual(@as(f64, 0), y.m[index(2, 1)]);
+}
+
+test "6.6 invertSelf: 2D and 3D inverses, and NaN for a matrix that has none" {
+    const two_d = Matrix.create2d(.{ 4, 0, 0, -0.5, 10, 20 });
+    const inverse = two_d.invertSelf();
+    try testing.expect(inverse.is_2d);
+    try testing.expectEqualSlices(f64, &Matrix.create2d(.{ 0.25, 0, 0, -2, -2.5, 40 }).m, &inverse.m);
+    try expectMatrixApprox(Matrix.identity.m, two_d.multiplySelf(inverse));
+
+    const three_d = Matrix.create3d(.{ 1, -0.5, 0.5, 0, 0.5, 2, -0.5, 0, 0, 0, 1, 0, 10, 20, 10, 1 });
+    const back = three_d.invertSelf();
+    try testing.expect(!back.is_2d);
+    const product = three_d.multiplySelf(back);
+    try expectMatrixApprox(Matrix.create3d(Matrix.identity.m).m, product);
+
+    var singular = Matrix.identity;
+    singular.m[index(1, 1)] = 0;
+    const none = singular.invertSelf();
+    try testing.expect(!none.is_2d);
+    for (none.m) |value| try testing.expect(std.math.isNan(value));
+    var singular_3d = Matrix.create3d(Matrix.identity.m);
+    singular_3d.m[index(3, 3)] = 0;
+    try testing.expect(std.math.isNan(singular_3d.invertSelf().m[0]));
+    // Non-finite elements have no inverse either.
+    var infinite = Matrix.identity;
+    infinite.m[index(1, 1)] = std.math.inf(f64);
+    try testing.expect(std.math.isNan(infinite.invertSelf().m[5]));
+}
+
+test "6.5 flipX and flipY post-multiply a mirror and keep is 2D" {
+    const m = Matrix.create2d(.{ 1, 2, 3, 4, 5, 6 });
+    try testing.expectEqualSlices(f64, &m.multiplySelf(Matrix.create2d(.{ -1, 0, 0, 1, 0, 0 })).m, &m.flipX().m);
+    try testing.expectEqualSlices(f64, &m.multiplySelf(Matrix.create2d(.{ 1, 0, 0, -1, 0, 0 })).m, &m.flipY().m);
+    try testing.expect(m.flipX().is_2d);
+}
+
+test "NaN-safe minimum and maximum: one NaN makes NaN, -0 is below +0" {
+    try testing.expect(std.math.isNan(jsMin(1, std.math.nan(f64))));
+    try testing.expect(std.math.isNan(jsMax(std.math.nan(f64), 1)));
+    try testing.expect(std.math.isNan(jsMin(jsMin(0, 0), jsMin(std.math.nan(f64), 0))));
+    try testing.expect(std.math.signbit(jsMin(0.0, -0.0)));
+    try testing.expect(!std.math.signbit(jsMax(-0.0, 0.0)));
+    try testing.expectEqual(@as(f64, -std.math.inf(f64)), jsMin(-std.math.inf(f64), 3));
 }

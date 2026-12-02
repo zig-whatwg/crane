@@ -293,4 +293,11 @@ pub const IDBDatabase = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onabort", "set_onclose", "set_onerror", "set_onversionchange" };
+
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_createObjectStore",
+        "call_transaction",
+    };
 };

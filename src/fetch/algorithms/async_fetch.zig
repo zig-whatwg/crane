@@ -479,18 +479,6 @@ pub const AsyncFetch = struct {
         return outcome;
     }
 
-    /// Whether this fetch's response has started arriving and not ended:
-    /// lines of its header block are in, or its head is and its body is still
-    /// coming off a transfer that is not paused. What `catchUp` waits on.
-    pub fn isArriving(self: *const AsyncFetch) bool {
-        // A service worker's body comes off no socket: catching up with the
-        // network does nothing for it.
-        const job = self.transfer orelse return false;
-        if (job.paused) return false;
-        if (!self.awaiting_head) return self.source != null;
-        return job.headStarted();
-    }
-
     /// Whether the fetch is over: its response delivered, and no body left
     /// arriving - and no next manual redirect for the client to process (a
     /// navigation's redirect: the fetch goes on when the client asks).
@@ -1423,12 +1411,25 @@ pub const AgentFetches = struct {
     /// swept - its client outlived its agent - and is left as it is: ending
     /// it would reach an engine that is gone.
     ///
-    /// A worker's agent ends with its global, so a keepalive fetch of a
-    /// worker ends here too, soon after the worker: unlike the browsers -
-    /// Chromium's KeepAliveURLLoaderService and Gecko's parent-process
-    /// FetchService outlive every worker - Crane has no network side above
-    /// the agent to hand it to (a worker's transfers are on its own
-    /// thread's multi handle). Feature-queue "KEEPALIVE PAST A WORKER'S END".
+    /// A worker's agent ends with its global, so a worker's kept keepalive
+    /// fetch ends here too. Its request has usually left by then (the
+    /// Browser's network thread sends it at once), but nothing that comes
+    /// after the worker's end is followed - a redirect, a slow answer, the
+    /// rest of an upload.
+    ///
+    /// GOLDEN RULE 2, a deviation from the spec text, as Chrome does. Fetch's
+    /// "terminate a fetch group" ends only the records whose request's
+    /// keepalive is false, so a worker's keepalive fetch would go on through
+    /// its redirect after the worker closes, and Firefox 161 and Safari 27 do
+    /// that. Chrome 157 drops it at the redirect: the first hop reaches the
+    /// server, the redirect's target never does (KeepAliveURLLoader, which
+    /// outlives a renderer, is a document's - content/browser/loader/
+    /// keep_alive_url_loader.h). Crane follows Chrome: the user's ruling
+    /// netthread1-8, 2026-12-02 (GitHub #32), on lane netthread1's probe of
+    /// all three (a dedicated worker's fetch(keepalive) to a 302 answered
+    /// 0 or 500 ms later, then self.close(); tmp/netthread1-q97/probe).
+    /// Pinned by tests/wpt/crane/netthread1-keepalive-closed-worker-
+    /// redirect.html.
     pub fn deinit(self: *AgentFetches) void {
         var i: usize = 0;
         while (i < self.live.items.len) {
@@ -1569,38 +1570,6 @@ pub const AgentFetches = struct {
             break;
         }
         return progressed;
-    }
-
-    /// INTERIM - let a response that has started arriving be delivered, for
-    /// at most `budget_ms`, before a deadline is judged. Before lane
-    /// netthread1 Crane's networking advanced only between tasks, so a
-    /// response that started arriving while script held the loop sat
-    /// half-read - and a peer that holds the rest until its first segment is
-    /// acknowledged (Nagle; wptserve writes a header block line by line)
-    /// released it only after Crane's first read, one round trip later
-    /// (xhr/xhr-timeout-longtask.any.js; docs/lessons/architecture-a-
-    /// deferred-read-defers-the-peer-nagle-and-delayed-ack.md). The Browser's
-    /// network thread now reads it while script runs, so this only pumps in
-    /// what the thread has published and waits for news while the rest is
-    /// still on its way. It goes, with XMLHttpRequest's call, as a follow-up
-    /// once that file is free (queue: traceerr1 holds it).
-    ///
-    /// Bounded and inert: it pumps and waits for the network's news - never
-    /// runs script, never dispatches an event, never past the budget - and
-    /// only while `fetch_slot`'s fetch is arriving (`AsyncFetch.isArriving`).
-    /// A response that has not started arriving returns at once, and is
-    /// judged as it always was. `fetch_slot` is the caller's handle, which
-    /// the fetch's `finished`/`gone` callbacks clear: a pump may end and free
-    /// the fetch.
-    pub fn catchUp(self: *AgentFetches, fetch_slot: *const ?*AsyncFetch, budget_ms: u32) void {
-        const deadline = clock.monotonicMillis() + budget_ms;
-        while (fetch_slot.*) |f| {
-            if (!f.isArriving()) return;
-            const now = clock.monotonicMillis();
-            if (now >= deadline) return;
-            self.scheduler.waitForSockets(@intCast(@min(deadline - now, 1)));
-            _ = self.pump();
-        }
     }
 
     /// Terminate every fetch whose client is gone, and tell each client so -
