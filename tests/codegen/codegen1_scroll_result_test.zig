@@ -1,7 +1,8 @@
 //! CSSOM View's scroll methods return Promise<ScrollResult> (lane codegen1,
 //! item 2, ruling codegen1-4): specs/supplementary/cssom-view-scroll-result.idl
-//! restates ScrollResult and the 13 declarations the pinned webref snapshot
-//! keeps as Promise<undefined>, and member_overrides.zig lets each replace
+//! restated ScrollResult and the 13 declarations the pinned webref snapshot
+//! kept as Promise<undefined> until @webref/idl@3.86.0 (lane webref1; these
+//! fixtures keep the case, with their own table), and member_overrides.zig let each replace
 //! cssom-view.idl's - EVERY overload, the k-th replacing the k-th, whichever
 //! file merges first (ir.zig mergeInterfacePartial). Before, an override
 //! replaced only the first operation of its name: scroll(x, y) would have
@@ -17,6 +18,20 @@ fn contains(haystack: []const u8, needle: []const u8) bool {
     return std.mem.indexOf(u8, haystack, needle) != null;
 }
 
+/// The fixtures' own member_overrides table: the 7 entries the live table
+/// held until @webref/idl@3.86.0 declared Promise<ScrollResult> itself and
+/// specs/supplementary/cssom-view-scroll-result.idl went (lane webref1).
+const scroll_reason = "fixture: CSSOM View's scroll methods return Promise<ScrollResult>";
+const scroll_overrides = [_]codegen.member_overrides.Override{
+    .{ .interface = "Window", .member = "scroll", .file = "cssom-view-scroll-result.idl", .reason = scroll_reason },
+    .{ .interface = "Window", .member = "scrollTo", .file = "cssom-view-scroll-result.idl", .reason = scroll_reason },
+    .{ .interface = "Window", .member = "scrollBy", .file = "cssom-view-scroll-result.idl", .reason = scroll_reason },
+    .{ .interface = "Element", .member = "scrollIntoView", .file = "cssom-view-scroll-result.idl", .reason = scroll_reason },
+    .{ .interface = "Element", .member = "scroll", .file = "cssom-view-scroll-result.idl", .reason = scroll_reason },
+    .{ .interface = "Element", .member = "scrollTo", .file = "cssom-view-scroll-result.idl", .reason = scroll_reason },
+    .{ .interface = "Element", .member = "scrollBy", .file = "cssom-view-scroll-result.idl", .reason = scroll_reason },
+};
+
 const Generated = struct {
     tmp: testing.TmpDir,
     root: [:0]u8,
@@ -27,7 +42,7 @@ const Generated = struct {
         errdefer tmp.cleanup();
         const root = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
         errdefer testing.allocator.free(root);
-        var cfg = codegen.config.CodegenConfig{ .allocator = testing.allocator, .dest_root = root };
+        var cfg = codegen.config.CodegenConfig{ .allocator = testing.allocator, .dest_root = root, .member_overrides = &scroll_overrides };
         defer cfg.deinit();
         try codegen.processSources(testing.allocator, &.{ fixture ++ "/webref", fixture ++ "/supplementary" }, &cfg);
         return .{ .tmp = tmp, .root = root };

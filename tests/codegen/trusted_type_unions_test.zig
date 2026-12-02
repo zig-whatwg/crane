@@ -1,7 +1,8 @@
 //! Trusted Types sinks: a union with a Trusted Type member becomes a named
 //! union typedef in every position (argument_unions.nameTrustedTypeUnions),
 //! so a sink sees which arm the binding took; and a supplementary partial may
-//! replace a member only where member_overrides.zig names it.
+//! replace a member only where member_overrides.zig names it (the fixtures
+//! pass their own table through CodegenConfig.member_overrides).
 
 const std = @import("std");
 const codegen = @import("codegen");
@@ -21,11 +22,16 @@ const Generated = struct {
 
     /// The first source is webref's; every later one supplementary.
     fn initSources(sources: []const []const u8) !Generated {
+        return initOverrides(sources, &codegen.member_overrides.table);
+    }
+
+    /// As initSources, with `overrides` for member_overrides.zig's table.
+    fn initOverrides(sources: []const []const u8, overrides: []const codegen.member_overrides.Override) !Generated {
         var tmp = testing.tmpDir(.{});
         errdefer tmp.cleanup();
         const root = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
         errdefer testing.allocator.free(root);
-        var cfg = codegen.config.CodegenConfig{ .allocator = testing.allocator, .dest_root = root };
+        var cfg = codegen.config.CodegenConfig{ .allocator = testing.allocator, .dest_root = root, .member_overrides = overrides };
         defer cfg.deinit();
         try codegen.processSources(testing.allocator, sources, &cfg);
         return .{ .tmp = tmp, .root = root };
@@ -119,8 +125,18 @@ test "an attribute's getter keeps the string type and its setter takes the named
     try expectIn(stub, "impls_tmp/Sink.zig", "pub fn set_innerHTML(instance: *runtime.Instance, value: typedefs.TrustedHTMLOrDOMString)");
 }
 
+/// The member_overrides fixture's own table, as the live one listed these
+/// until @webref/idl@3.86.0 declared HTMLScriptElement's Trusted Types
+/// members itself (lane webref1): a table entry is what the tests below
+/// exercise, not whichever entries specs/supplementary needs today.
+const fixture_overrides = [_]codegen.member_overrides.Override{
+    .{ .interface = "HTMLScriptElement", .member = "src", .file = "trusted-types-script.idl", .reason = "fixture: Trusted Types restates src" },
+    .{ .interface = "HTMLScriptElement", .member = "text", .file = "trusted-types-script.idl", .reason = "fixture: Trusted Types restates text" },
+    .{ .interface = "Document", .member = "execCommand", .file = "execcommand.idl", .reason = "fixture: the editing spec restates execCommand" },
+};
+
 test "a member member_overrides.zig lists is replaced by the supplementary declaration, in place" {
-    var out = try Generated.initSources(&.{ "tests/codegen/fixtures/member_overrides/webref", "tests/codegen/fixtures/member_overrides/supplementary" });
+    var out = try Generated.initOverrides(&.{ "tests/codegen/fixtures/member_overrides/webref", "tests/codegen/fixtures/member_overrides/supplementary" }, &fixture_overrides);
     defer out.deinit();
     const text = try out.read("interfaces/HTMLScriptElement.zig");
     defer testing.allocator.free(text);
@@ -140,7 +156,7 @@ test "a member member_overrides.zig lists is replaced by the supplementary decla
 }
 
 test "an operation member_overrides.zig lists is replaced by the supplementary declaration, not overloaded" {
-    var out = try Generated.initSources(&.{ "tests/codegen/fixtures/member_overrides/webref", "tests/codegen/fixtures/member_overrides/supplementary" });
+    var out = try Generated.initOverrides(&.{ "tests/codegen/fixtures/member_overrides/webref", "tests/codegen/fixtures/member_overrides/supplementary" }, &fixture_overrides);
     defer out.deinit();
     const text = try out.read("interfaces/Document.zig");
     defer testing.allocator.free(text);
