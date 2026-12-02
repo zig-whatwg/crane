@@ -92,6 +92,16 @@ pub const Cell = struct {
     spread: ?f64 = null,
     cpu_ms: ?f64 = null,
     instructions: ?u64 = null,
+    /// The clock the workload ran at, GHz: the median over runs of each
+    /// run's cycles over its CPU time between the marks, where the host
+    /// counts cycles (journal `cycles`; none on Linux) - a time that moved
+    /// with the clock, not with the code, shows here (GitHub #76).
+    clock_ghz: ?f64 = null,
+    /// The warm-up floor its runs were held to (journal `Warmup`): at least
+    /// `warmup_min_runs` runs for at least `warmup_min_ms`; null for rows
+    /// written before the floor was recorded.
+    warmup_min_runs: ?u32 = null,
+    warmup_min_ms: ?f64 = null,
     /// Median over runs of the footprint at the end (bytes).
     footprint: ?u64 = null,
     /// ... once the workload was over and the page idle (steady), when read.
@@ -351,6 +361,7 @@ fn summarise(arena: Allocator, c: *Cell, runs: []const journal.Record) !void {
     var times: std.ArrayList(f64) = .empty;
     var cpus: std.ArrayList(f64) = .empty;
     var ins: std.ArrayList(u64) = .empty;
+    var clocks: std.ArrayList(f64) = .empty;
     var foot: std.ArrayList(u64) = .empty;
     var settled: std.ArrayList(u64) = .empty;
     var peak: std.ArrayList(u64) = .empty;
@@ -377,6 +388,12 @@ fn summarise(arena: Allocator, c: *Cell, runs: []const journal.Record) !void {
         if (try stats.median(arena, r.wall_ms)) |m| try times.append(arena, m);
         if (r.cpu_ms) |v| try cpus.append(arena, v);
         if (r.instructions) |v| try ins.append(arena, v);
+        // The clock: cycles over CPU time, where the host counts cycles.
+        if (r.cycles) |cyc| if (r.cpu_ms) |cpu| if (cpu > 0) try clocks.append(arena, @as(f64, @floatFromInt(cyc)) / (cpu * 1e6));
+        if (r.warmup) |wu| {
+            c.warmup_min_runs = wu.min_runs;
+            c.warmup_min_ms = wu.min_ms;
+        }
         if (r.memory) |m| {
             try foot.append(arena, m.footprint_end);
             if (m.footprint_settled) |v| try settled.append(arena, v);
@@ -402,6 +419,7 @@ fn summarise(arena: Allocator, c: *Cell, runs: []const journal.Record) !void {
     c.spread = try stats.relativeMad(arena, times.items);
     c.cpu_ms = try stats.median(arena, cpus.items);
     c.instructions = try stats.medianU64(arena, ins.items);
+    c.clock_ghz = try stats.median(arena, clocks.items);
     c.footprint = try stats.medianU64(arena, foot.items);
     c.settled = try stats.medianU64(arena, settled.items);
     // The levels of the values the memory figure is the median of.
@@ -1628,6 +1646,7 @@ fn writeProgress(w: W, arena: Allocator, m: *const Model) !void {
     }
     try w.writeAll("</div>\n");
     try writeTargetNotes(w, try targetChanges(arena, m));
+    try writeWarmupNotes(w, try warmupChanges(arena, m));
     try w.writeAll("<ul class=\"round-notes\">\n");
     for (pts, 0..) |p, i| {
         try w.print("<li><strong>Round {d}</strong>, ", .{p.round});
@@ -1675,6 +1694,52 @@ fn writeTargetNotes(w: W, changes: []const TargetChange) !void {
             try w.print(", within noise (both within {d:.0}%).</p>\n", .{drift_limit * 100})
         else
             try w.print(", beyond the {d:.0}% noise limit.</p>\n", .{drift_limit * 100});
+    }
+}
+
+/// A round from which Crane's timed workloads warm up for a different least time
+/// (`warmupFloor`), and the floor before it (0: a count of runs alone).
+pub const WarmupChange = struct { round: u32, min_runs: u32, min_ms: f64, before_ms: f64 };
+
+/// The warm-up floor in time of Crane's (`crane`) timed rows in `round`: the
+/// floor any of them carries, null where none carries one.
+pub fn warmupFloor(m: *const Model, round: u32) ?WarmupChange {
+    for (m.cells) |c| {
+        if (c.round != round or c.engine != .crane or c.kind != .timed) continue;
+        const ms = c.warmup_min_ms orelse continue;
+        return .{ .round = round, .min_runs = c.warmup_min_runs orelse 0, .min_ms = ms, .before_ms = 0 };
+    }
+    return null;
+}
+
+/// Each round whose warm-up floor differs from the round before it: a change of
+/// method the report marks where it lands (`writeWarmupNotes`).
+pub fn warmupChanges(arena: Allocator, m: *const Model) ![]const WarmupChange {
+    var out: std.ArrayList(WarmupChange) = .empty;
+    // A round with no Crane rows (none of `crane`) neither changes the floor
+    // nor resets it; a round of rows from before the floor was recorded is 0.
+    var before: ?f64 = null;
+    for (m.rounds) |r| {
+        if (!hasEngine(m, r, .crane)) continue;
+        const floor = warmupFloor(m, r);
+        const ms = if (floor) |f| f.min_ms else 0;
+        if (before) |b| if (ms != b and ms > 0) {
+            var change = floor.?;
+            change.before_ms = b;
+            try out.append(arena, change);
+        };
+        before = ms;
+    }
+    return out.items;
+}
+
+/// The footnote for each change of the warm-up floor (`warmupChanges`): a method
+/// change, said in a sentence where it lands, never drawn as a point.
+fn writeWarmupNotes(w: W, changes: []const WarmupChange) !void {
+    for (changes) |c| {
+        try w.print("<p class=\"chart-note\">From round {d} each timed workload warms up for at least {d:.0} ms", .{ c.round, c.min_ms });
+        if (c.before_ms > 0) try w.print(" ({d:.0} ms before)", .{c.before_ms});
+        try w.print(" as well as its {d} runs before it is timed: after the idle time before a workload the CPU&rsquo;s clock is still rising, and a workload whose runs are short was timed on the rise (GitHub #76). Such rows read lower from round {d} on: a change of method, not of Crane.</p>\n", .{ c.min_runs, c.round });
     }
 }
 
@@ -2047,7 +2112,13 @@ fn writeTimeCell(w: W, c: ?*const Cell) !void {
     const cell = c orelse return w.writeAll("<td class=\"n\">&ndash;</td>");
     if (cell.ok == 0) return writeFailure(w, cell);
     const t = cell.timeFigure() orelse return w.writeAll("<td class=\"n\">&ndash;</td>");
-    try w.writeAll("<td class=\"n\">");
+    // The clock a timed row ran at, where the host counts cycles (none on
+    // Linux): a time that moved with the clock and not the code shows it.
+    const clock: ?f64 = if (cell.kind == .timed) cell.clock_ghz else null;
+    if (clock) |ghz|
+        try w.print("<td class=\"n\" title=\"ran at {d:.2} GHz: cycles over CPU time between the workload&rsquo;s marks\">", .{ghz})
+    else
+        try w.writeAll("<td class=\"n\">");
     // Per op for a timed row; ms per load (chain, startup) otherwise.
     try writeTime(w, if (cell.kind == .timed) t else t * 1000.0);
     if (cell.spread) |s| if (s >= 0.05) try w.print(" <span class=\"quiet\" title=\"spread of the runs (relative MAD)\">&plusmn;{d:.0}%</span>", .{s * 100});
@@ -2168,6 +2239,8 @@ fn writeRound(w: W, arena: Allocator, m: *const Model) !void {
     try w.writeAll("<p>Time is per operation for a timed workload (the median sample divided by its operations) and per load for a page load; memory is the engine&rsquo;s whole process set (phys_footprint, summed) when the workload ended, or what each page or instance adds. The percentage beside a browser is Crane&rsquo;s figure as a share of it.");
     if (carriedFrom(m, round)) |r| try w.print(" The browsers&rsquo; figures are round {d}&rsquo;s.", .{r});
     try w.writeAll("</p>\n");
+    // The round where the warm-up's floor changed says so here too.
+    for (try warmupChanges(arena, m)) |c| if (c.round == round) try writeWarmupNotes(w, &.{c});
     for ([_]Measure{ .time, .steady, .peak }) |measure| {
         const is_time = measure == .time;
         try w.print("<h3>{s}</h3>\n<div class=\"table-wrap\"><table class=\"listing\"><thead><tr><th scope=\"col\">Workload</th><th scope=\"col\" class=\"n\">Crane</th>", .{switch (measure) {
@@ -3101,6 +3174,67 @@ test "the CPU target's footnote: what re-measuring a round's source for the new 
     try testing.expect(std.mem.indexOf(u8, out.written(), "changed time by 1.100&times; and memory by 1.010&times;, beyond the 5% noise limit.") != null);
     out.clearRetainingCapacity();
     try writeTargetNotes(&out.writer, &.{});
+    try testing.expectEqual(@as(usize, 0), out.written().len);
+}
+
+test "a row's clock: cycles over CPU time in its time cell's title where the host counts cycles; no clock on a Linux row" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // macOS: 3.9 GHz in two runs, 4.1 in a third (the median is 3.9).
+    var mac0 = try timed(a, 0, .crane, "abc", "fetch.a", 0, 10, 100);
+    mac0.instructions = 60_000_000;
+    mac0.cycles = 39_000_000;
+    var mac1 = try timed(a, 0, .crane, "abc", "fetch.a", 1, 10, 100);
+    mac1.cycles = 39_000_000;
+    var mac2 = try timed(a, 0, .crane, "abc", "fetch.a", 2, 10, 100);
+    mac2.cycles = 41_000_000;
+    // Linux: CPU time, and neither instructions nor cycles (proc_linux.zig).
+    var linux = try timed(a, 0, .crane, "abc", "fetch.b", 0, 10, 100);
+    linux.host.os = "Linux 6.8";
+    const m = try build(a, &.{ mac0, mac1, mac2, linux });
+    const mac_cell = m.current(0, .crane, "fetch.a").?;
+    try testing.expectApproxEqAbs(@as(f64, 3.9), mac_cell.clock_ghz.?, 1e-9);
+    const linux_cell = m.current(0, .crane, "fetch.b").?;
+    try testing.expectEqual(@as(?f64, null), linux_cell.clock_ghz);
+    var out: Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try writeTimeCell(&out.writer, mac_cell);
+    try testing.expectEqualStrings("<td class=\"n\" title=\"ran at 3.90 GHz: cycles over CPU time between the workload&rsquo;s marks\">10.0 &micro;s</td>", out.written());
+    out.clearRetainingCapacity();
+    try writeTimeCell(&out.writer, linux_cell);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "GHz") == null);
+    try testing.expect(std.mem.indexOf(u8, out.written(), "title=") == null);
+}
+
+test "the warm-up floor: the round where it changes is marked, in a sentence, and no other round" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const floor: journal.Warmup = .{ .min_runs = 3, .min_ms = 200, .runs = 40, .ms = 201 };
+    var r1 = try timed(a, 1, .crane, "def", "fetch.a", 0, 8, 100);
+    r1.warmup = floor;
+    var r2 = try timed(a, 2, .crane, "ghi", "fetch.a", 0, 8, 100);
+    r2.warmup = floor;
+    // A browser's rows carry the floor too; the change is Crane's rounds'.
+    var chrome1 = try timed(a, 1, .chrome, "157", "fetch.a", 0, 4, 400);
+    chrome1.warmup = floor;
+    const m = try build(a, &.{ try timed(a, 0, .crane, "abc", "fetch.a", 0, 10, 100), r1, chrome1, r2 });
+    try testing.expectEqual(@as(?WarmupChange, null), warmupFloor(&m, 0));
+    try testing.expectEqual(@as(f64, 200), warmupFloor(&m, 1).?.min_ms);
+    const changes = try warmupChanges(a, &m);
+    try testing.expectEqual(@as(usize, 1), changes.len);
+    try testing.expectEqual(WarmupChange{ .round = 1, .min_runs = 3, .min_ms = 200, .before_ms = 0 }, changes[0]);
+    var out: Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try writeWarmupNotes(&out.writer, changes);
+    try testing.expectEqualStrings("<p class=\"chart-note\">From round 1 each timed workload warms up for at least 200 ms as well as its 3 runs before it is timed: after the idle time before a workload the CPU&rsquo;s clock is still rising, and a workload whose runs are short was timed on the rise (GitHub #76). Such rows read lower from round 1 on: a change of method, not of Crane.</p>\n", out.written());
+    // A later change of the floor says what it was.
+    out.clearRetainingCapacity();
+    try writeWarmupNotes(&out.writer, &.{.{ .round = 5, .min_runs = 3, .min_ms = 300, .before_ms = 200 }});
+    try testing.expect(std.mem.startsWith(u8, out.written(), "<p class=\"chart-note\">From round 5 each timed workload warms up for at least 300 ms (200 ms before) as well as its 3 runs before it is timed"));
+    out.clearRetainingCapacity();
+    try writeWarmupNotes(&out.writer, &.{});
     try testing.expectEqual(@as(usize, 0), out.written().len);
 }
 

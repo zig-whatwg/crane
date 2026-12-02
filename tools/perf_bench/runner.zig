@@ -64,6 +64,11 @@ pub const Config = struct {
     only: ?[]const u8 = null,
     iterations: u32 = 10,
     warmup: u32 = 3,
+    /// The least time a timed workload's warm-up runs, beside its `warmup`
+    /// runs (`--warmup-ms`): the harness keeps warming up until both are
+    /// met (GitHub #76: after the settle time the CPU's clock is still
+    /// rising, and a workload whose runs are short was timed on the rise).
+    warmup_ms: u32 = 200,
     /// How long a page is left alone after each timed workload (and before
     /// its done mark) for the steady footprint (`footprint_settled`).
     settle_ms: u32 = 500,
@@ -667,6 +672,8 @@ pub const Runner = struct {
         const time = try self.nowRfc3339(arena);
         const n_instances: u32 = if (page.kind == .instances) @min(page.instances, max_instances) else 1;
 
+        // The floor the collector holds a timed page's warm-up to.
+        const floor = warmupFloorFor(page, self.config.warmup, self.config.warmup_ms);
         // The flags the journal records are the first instance's.
         var collector: Collector = .{
             .arena = collector_arena.allocator(),
@@ -690,6 +697,8 @@ pub const Runner = struct {
                 .run = run_index,
             },
             .page = page,
+            .warmup_min_runs = floor.runs,
+            .warmup_min_ms = floor.ms,
         };
 
         var log_file = try self.out.createFile(self.io, try std.fmt.allocPrint(arena, "logs/{s}.log", .{token}), .{});
@@ -944,7 +953,7 @@ pub const Runner = struct {
     }
 
     fn pageUrl(self: *const Runner, arena: Allocator, page: suite_mod.Page, token: []const u8) ![]const u8 {
-        const url = try pageUrlFor(arena, self.server.port(), page, token, self.config.iterations, self.config.warmup, self.config.settle_ms);
+        const url = try pageUrlFor(arena, self.server.port(), page, token, self.config.iterations, self.config.warmup, self.config.warmup_ms, self.config.settle_ms);
         if (self.config.pressure) return pressureUrl(arena, page, url);
         return if (self.config.collected) collectedUrl(arena, page, url) else url;
     }
@@ -980,14 +989,29 @@ pub fn pageSelected(page: suite_mod.Page, only: ?[]const u8) bool {
 /// (tests/perf/harness.js). A retained page's settle time is its own (the
 /// suite's `settle_ms`, the idle time before each reading) and it adds the
 /// number of objects to make, `count`, so every engine makes the same
-/// number; every other page's URL is what it always was.
-pub fn pageUrlFor(arena: Allocator, port: u16, page: suite_mod.Page, token: []const u8, iterations: u32, warmup: u32, settle_ms: u32) ![]const u8 {
+/// number; a timed page's adds its warm-up's floor in time, `warmup_ms`;
+/// every other page's URL is what it always was.
+pub fn pageUrlFor(arena: Allocator, port: u16, page: suite_mod.Page, token: []const u8, iterations: u32, warmup: u32, warmup_ms: u32, settle_ms: u32) ![]const u8 {
+    // A timed page's warm-up has a floor in time too (`Config.warmup_ms`).
+    if (page.kind == .timed) return std.fmt.allocPrint(arena, "http://127.0.0.1:{d}/{s}?perf={s}&iterations={d}&warmup={d}&warmup_ms={d}&steps={d}&settle={d}", .{
+        port, page.page, token, iterations, warmup, warmup_ms, page.steps, settle_ms,
+    });
     if (page.kind == .retained) return std.fmt.allocPrint(arena, "http://127.0.0.1:{d}/{s}?perf={s}&iterations={d}&warmup={d}&steps={d}&settle={d}&count={d}", .{
         port, page.page, token, iterations, warmup, page.steps, page.settle_ms, page.count,
     });
     return std.fmt.allocPrint(arena, "http://127.0.0.1:{d}/{s}?perf={s}&iterations={d}&warmup={d}&steps={d}&settle={d}", .{
         port, page.page, token, iterations, warmup, page.steps, settle_ms,
     });
+}
+
+/// The warm-up floor a launch's collector holds the page to: the run's
+/// `warmup` runs and `warmup_ms` for a timed page, whose harness warms up
+/// before each workload; none for any other page, which has no warm-up.
+pub const WarmupFloor = struct { runs: u32 = 0, ms: u32 = 0 };
+
+pub fn warmupFloorFor(page: suite_mod.Page, warmup: u32, warmup_ms: u32) WarmupFloor {
+    if (page.kind != .timed) return .{};
+    return .{ .runs = warmup, .ms = warmup_ms };
 }
 
 /// A timed page's URL in the pressure pass (`Config.pressure`): its collected
@@ -1444,20 +1468,31 @@ test "the launch order: rotation for a run, and a balanced (Williams) order for 
     try testing.expect(!std.mem.eql(usize, buf[0..3], rot[0..3]));
 }
 
-test "a page's URL: a retained page's count and settle time; every other page's as it was" {
+test "a page's URL: a timed page's warm-up floor in time; a retained page's count and settle time; every other page's as it was" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     // The URL every page had before retained pages existed, byte for byte.
     const timed: suite_mod.Page = .{ .page = "workloads/attributes.html", .kind = .timed, .workloads = &.{"dom.getter-loop"} };
-    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/attributes.html?perf=chrome.2.0.0&iterations=10&warmup=3&steps=0&settle=500", try pageUrlFor(a, 8123, timed, "chrome.2.0.0", 10, 3, 500));
+    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/attributes.html?perf=chrome.2.0.0&iterations=10&warmup=3&warmup_ms=200&steps=0&settle=500", try pageUrlFor(a, 8123, timed, "chrome.2.0.0", 10, 3, 200, 500));
     const chain: suite_mod.Page = .{ .page = "load/news.html", .kind = .chain, .steps = 10, .workloads = &.{"load.news"} };
-    try testing.expectEqualStrings("http://127.0.0.1:8123/load/news.html?perf=t.0&iterations=10&warmup=3&steps=10&settle=500", try pageUrlFor(a, 8123, chain, "t.0", 10, 3, 500));
+    try testing.expectEqualStrings("http://127.0.0.1:8123/load/news.html?perf=t.0&iterations=10&warmup=3&steps=10&settle=500", try pageUrlFor(a, 8123, chain, "t.0", 10, 3, 200, 500));
     const idle: suite_mod.Page = .{ .page = "memory/idle.html", .kind = .idle, .settle_ms = 3000, .workloads = &.{"memory.idle-page"} };
-    try testing.expectEqualStrings("http://127.0.0.1:8123/memory/idle.html?perf=t.0&iterations=10&warmup=3&steps=0&settle=500", try pageUrlFor(a, 8123, idle, "t.0", 10, 3, 500));
+    try testing.expectEqualStrings("http://127.0.0.1:8123/memory/idle.html?perf=t.0&iterations=10&warmup=3&steps=0&settle=500", try pageUrlFor(a, 8123, idle, "t.0", 10, 3, 200, 500));
     // A retained page: its own settle time and its count.
     const retained: suite_mod.Page = .{ .page = "memory/elements-detached-div.html", .kind = .retained, .count = 100000, .settle_ms = 3000, .workloads = &.{"elements.detached-div"} };
-    try testing.expectEqualStrings("http://127.0.0.1:8123/memory/elements-detached-div.html?perf=crane.17.0.0&iterations=10&warmup=3&steps=0&settle=3000&count=100000", try pageUrlFor(a, 8123, retained, "crane.17.0.0", 10, 3, 500));
+    try testing.expectEqualStrings("http://127.0.0.1:8123/memory/elements-detached-div.html?perf=crane.17.0.0&iterations=10&warmup=3&steps=0&settle=3000&count=100000", try pageUrlFor(a, 8123, retained, "crane.17.0.0", 10, 3, 200, 500));
+}
+
+test "the warm-up floor a launch holds its page to: the run's for a timed page, none for any other" {
+    const timed: suite_mod.Page = .{ .page = "workloads/fetch.html", .kind = .timed, .workloads = &.{"fetch.loopback-stream"} };
+    try testing.expectEqual(WarmupFloor{ .runs = 3, .ms = 200 }, warmupFloorFor(timed, 3, 200));
+    try testing.expectEqual(WarmupFloor{ .runs = 0, .ms = 0 }, warmupFloorFor(timed, 0, 0));
+    for ([_]suite_mod.Page{
+        .{ .page = "load/news.html", .kind = .chain, .steps = 10, .workloads = &.{"load.news"} },
+        .{ .page = "memory/idle.html", .kind = .idle, .settle_ms = 3000, .workloads = &.{"memory.idle-page"} },
+        .{ .page = "memory/elements-detached-div.html", .kind = .retained, .count = 100000, .settle_ms = 3000, .workloads = &.{"elements.detached-div"} },
+    }) |page| try testing.expectEqual(WarmupFloor{}, warmupFloorFor(page, 3, 200));
 }
 
 test "a collected pass: a timed page's URL asks for it, and no other page's URL changes" {
@@ -1465,15 +1500,15 @@ test "a collected pass: a timed page's URL asks for it, and no other page's URL 
     defer arena.deinit();
     const a = arena.allocator();
     const timed: suite_mod.Page = .{ .page = "workloads/streams.html", .kind = .timed, .workloads = &.{"streams.reader"} };
-    const plain = try pageUrlFor(a, 8123, timed, "crane.2.0.0", 10, 3, 500);
-    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/streams.html?perf=crane.2.0.0&iterations=10&warmup=3&steps=0&settle=500&collect=1", try collectedUrl(a, timed, plain));
+    const plain = try pageUrlFor(a, 8123, timed, "crane.2.0.0", 10, 3, 200, 500);
+    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/streams.html?perf=crane.2.0.0&iterations=10&warmup=3&warmup_ms=200&steps=0&settle=500&collect=1", try collectedUrl(a, timed, plain));
     for ([_]suite_mod.Page{
         .{ .page = "load/news.html", .kind = .chain, .steps = 10, .workloads = &.{"load.news"} },
         .{ .page = "memory/idle.html", .kind = .idle, .settle_ms = 3000, .workloads = &.{"memory.idle-page"} },
         .{ .page = "memory/instance.html", .kind = .instances, .instances = 4, .workloads = &.{"memory.instances"} },
         .{ .page = "memory/elements-detached-div.html", .kind = .retained, .count = 100000, .settle_ms = 3000, .workloads = &.{"elements.detached-div"} },
     }) |page| {
-        const url = try pageUrlFor(a, 8123, page, "t.0", 10, 3, 500);
+        const url = try pageUrlFor(a, 8123, page, "t.0", 10, 3, 200, 500);
         try testing.expectEqualStrings(url, try collectedUrl(a, page, url));
     }
 }
@@ -1550,15 +1585,15 @@ test "the pressure pass alone runs Crane in its remote-debugging mode and asks t
     defer arena.deinit();
     const a = arena.allocator();
     const timed: suite_mod.Page = .{ .page = "workloads/timers.html", .kind = .timed, .workloads = &.{"timers.message-channel"} };
-    const plain = try pageUrlFor(a, 8123, timed, "crane.3.0.0", 10, 3, 500);
+    const plain = try pageUrlFor(a, 8123, timed, "crane.3.0.0", 10, 3, 200, 500);
     const collected = try collectedUrl(a, timed, plain);
     // The memory pass's URL: collect=1 and nothing else, as before lane mempress1.
-    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/timers.html?perf=crane.3.0.0&iterations=10&warmup=3&steps=0&settle=500&collect=1", collected);
+    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/timers.html?perf=crane.3.0.0&iterations=10&warmup=3&warmup_ms=200&steps=0&settle=500&collect=1", collected);
     // The pressure pass's: the same, and pressure=1.
-    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/timers.html?perf=crane.3.0.0&iterations=10&warmup=3&steps=0&settle=500&collect=1&pressure=1", try pressureUrl(a, timed, plain));
+    try testing.expectEqualStrings("http://127.0.0.1:8123/workloads/timers.html?perf=crane.3.0.0&iterations=10&warmup=3&warmup_ms=200&steps=0&settle=500&collect=1&pressure=1", try pressureUrl(a, timed, plain));
     // No other kind of page is asked for it.
     const chain: suite_mod.Page = .{ .page = "load/news.html", .kind = .chain, .steps = 10, .workloads = &.{"load.news"} };
-    const chain_url = try pageUrlFor(a, 8123, chain, "t.0", 10, 3, 500);
+    const chain_url = try pageUrlFor(a, 8123, chain, "t.0", 10, 3, 200, 500);
     try testing.expectEqualStrings(chain_url, try pressureUrl(a, chain, chain_url));
     const sha = "abababababababababababababababababababababababababababababababab";
     const crane: engines.Pin = .{ .name = .crane, .version = "v", .build = "b", .binary = "/b/repl", .sha256 = sha };

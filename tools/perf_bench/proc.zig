@@ -1,5 +1,5 @@
 //! An engine's process set and what it uses: CPU time, instructions retired
-//! where the host counts them, the memory it holds and its resident size,
+//! and cycles where the host counts them, the memory it holds and its resident size,
 //! read per process and summed over the set. The reading itself is the
 //! operating system's:
 //! - macOS (proc_darwin.zig): proc_pid_rusage (RUSAGE_INFO_V4), the method
@@ -11,8 +11,8 @@
 //! - Linux (proc_linux.zig, lane tl2): /proc/<pid>/stat and
 //!   /proc/<pid>/status. The footprint is RssAnon + VmSwap, the process's
 //!   own anonymous memory, resident or swapped; CPU moves in clock ticks
-//!   (10 ms); instructions are not measured (0, which the collector writes
-//!   as "not measured"). Every published figure is macOS's: a Linux row is
+//!   (10 ms); instructions and cycles are not measured (0, which the
+//!   collector writes as "not measured"). Every published figure is macOS's: a Linux row is
 //!   compared only with a Linux row of the same host.
 //!
 //! The set is the launched process and all its descendants, plus - for an
@@ -61,6 +61,9 @@ pub const Usage = struct {
     /// User + system CPU, nanoseconds.
     cpu_ns: u64,
     instructions: u64,
+    /// CPU cycles the process ran, where the host counts them (macOS:
+    /// `ri_cycles`); 0 where it does not (Linux), as `instructions`.
+    cycles: u64,
     footprint: u64,
     resident: u64,
     /// When the process started (the host's unit: `absoluteNow`).
@@ -224,20 +227,23 @@ pub const Reading = struct {
         return t;
     }
 
-    /// CPU and instructions used from `before` to `r`: per pid, a process
-    /// new since `before` counting from zero.
+    /// CPU, instructions and cycles used from `before` to `r`: per pid, a
+    /// process new since `before` counting from zero.
     pub fn since(r: *const Reading, before: *const Reading) Delta {
         var d: Delta = .{};
         for (r.all()) |u| {
             var cpu0: u64 = 0;
             var ins0: u64 = 0;
+            var cyc0: u64 = 0;
             for (before.all()) |b| if (b.pid == u.pid) {
                 cpu0 = b.cpu_ns;
                 ins0 = b.instructions;
+                cyc0 = b.cycles;
                 break;
             };
             d.cpu_ns += u.cpu_ns -| cpu0;
             d.instructions += u.instructions -| ins0;
+            d.cycles += u.cycles -| cyc0;
         }
         return d;
     }
@@ -246,6 +252,7 @@ pub const Reading = struct {
 pub const Delta = struct {
     cpu_ns: u64 = 0,
     instructions: u64 = 0,
+    cycles: u64 = 0,
 
     pub fn cpuMs(d: Delta) f64 {
         return @as(f64, @floatFromInt(d.cpu_ns)) / 1e6;
@@ -315,6 +322,9 @@ test "this process reads: CPU and a footprint, and instructions where the host c
     // Macs always report > 0.
     if (!isVirtualizedMacOS()) {
         try testing.expectEqual(counts_instructions, a.instructions > 0);
+        // Cycles where instructions are counted, none where they are not
+        // (GitHub #76: a row's clock is its cycles over its CPU time).
+        try testing.expectEqual(counts_instructions, a.cycles > 0);
     }
     // Burn CPU, a millisecond at a time, until the reading moves forward: at
     // once on macOS, within a clock tick or two (10 ms each) on Linux. The
@@ -454,15 +464,16 @@ test "a pid that does not exist reads as nothing" {
 
 test "a delta counts a new process from zero and an old one from its first reading" {
     var before: Reading = .{};
-    before.usages[0] = .{ .pid = 1, .cpu_ns = 100, .instructions = 10, .footprint = 0, .resident = 0 };
+    before.usages[0] = .{ .pid = 1, .cpu_ns = 100, .instructions = 10, .cycles = 40, .footprint = 0, .resident = 0 };
     before.count = 1;
     var after: Reading = .{};
-    after.usages[0] = .{ .pid = 1, .cpu_ns = 150, .instructions = 15, .footprint = 5, .resident = 7 };
-    after.usages[1] = .{ .pid = 2, .cpu_ns = 30, .instructions = 3, .footprint = 6, .resident = 8 };
+    after.usages[0] = .{ .pid = 1, .cpu_ns = 150, .instructions = 15, .cycles = 60, .footprint = 5, .resident = 7 };
+    after.usages[1] = .{ .pid = 2, .cpu_ns = 30, .instructions = 3, .cycles = 12, .footprint = 6, .resident = 8 };
     after.count = 2;
     const d = after.since(&before);
     try testing.expectEqual(@as(u64, 80), d.cpu_ns);
     try testing.expectEqual(@as(u64, 8), d.instructions);
+    try testing.expectEqual(@as(u64, 32), d.cycles);
     try testing.expectEqual(@as(u64, 11), after.footprint());
     try testing.expectEqual(@as(u64, 15), after.resident());
 }
