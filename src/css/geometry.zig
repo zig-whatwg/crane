@@ -491,3 +491,152 @@ test "a rectangle's edges follow negative dimensions and NaN" {
     const nan: Rect = .{ .x = std.math.nan(f64) };
     try testing.expect(std.math.isNan(nan.left()));
 }
+
+fn expectMatrixApprox(expected: [16]f64, actual: Matrix) !void {
+    for (expected, actual.m) |e, a| try testing.expectApproxEqAbs(e, a, 1e-12);
+}
+
+test "6.6 multiplySelf post-multiplies and preMultiplySelf pre-multiplies, is 2D follows the other" {
+    const a = Matrix.create2d(.{ 1, 2, 3, 4, 5, 6 });
+    const b = Matrix.create2d(.{ 7, 8, 9, 10, 11, 12 });
+    // a . b: column 1 = a . (7, 8) ...
+    const post = a.multiplySelf(b);
+    try testing.expect(post.is_2d);
+    try testing.expectEqualSlices(f64, &.{ 1 * 7 + 3 * 8, 2 * 7 + 4 * 8, 0, 0, 1 * 9 + 3 * 10, 2 * 9 + 4 * 10, 0, 0, 0, 0, 1, 0, 1 * 11 + 3 * 12 + 5, 2 * 11 + 4 * 12 + 6, 0, 1 }, &post.m);
+    const pre = a.preMultiplySelf(b);
+    try testing.expectEqualSlices(f64, &b.multiplySelf(a).m, &pre.m);
+    // A 3D other makes the result 3D, a 3D self stays 3D.
+    var three_d = Matrix.identity;
+    three_d.m[index(3, 3)] = 2;
+    three_d.is_2d = false;
+    try testing.expect(!a.multiplySelf(three_d).is_2d);
+    try testing.expect(!three_d.multiplySelf(a).is_2d);
+    try testing.expect(!a.preMultiplySelf(three_d).is_2d);
+}
+
+test "6.6 translateSelf: 3D only when tz is not 0 or -0" {
+    const t = Matrix.identity.translateSelf(20, 30, 0);
+    try testing.expect(t.is_2d);
+    try testing.expectEqual(@as(f64, 20), t.m[index(4, 1)]);
+    try testing.expectEqual(@as(f64, 30), t.m[index(4, 2)]);
+    try testing.expect(Matrix.identity.translateSelf(1, 2, -0.0).is_2d);
+    const z = Matrix.identity.translateSelf(1, 2, 3);
+    try testing.expect(!z.is_2d);
+    try testing.expectEqual(@as(f64, 3), z.m[index(4, 3)]);
+    // Post-multiplied: scale then translate moves by the scaled amount.
+    const s = Matrix.create2d(.{ 2, 0, 0, 2, 0, 0 }).translateSelf(10, 10, 0);
+    try testing.expectEqual(@as(f64, 20), s.m[index(4, 1)]);
+}
+
+test "6.6 scaleSelf: scaleY defaults to scaleX, an origin moves the fixed point, scaleZ not 1 is 3D" {
+    const uniform = Matrix.identity.scaleSelf(2, null, 1, 0, 0, 0);
+    try testing.expect(uniform.is_2d);
+    try testing.expectEqual(@as(f64, 2), uniform.m[index(1, 1)]);
+    try testing.expectEqual(@as(f64, 2), uniform.m[index(2, 2)]);
+    const about = Matrix.identity.scaleSelf(2, 3, 1, 10, 10, 0);
+    // translate(10,10) scale(2,3) translate(-10,-10): e = 10 - 2*10, f = 10 - 3*10.
+    try testing.expectEqual(@as(f64, -10), about.m[index(4, 1)]);
+    try testing.expectEqual(@as(f64, -20), about.m[index(4, 2)]);
+    try testing.expect(about.is_2d);
+    try testing.expect(!Matrix.identity.scaleSelf(1, null, 2, 0, 0, 0).is_2d);
+    try testing.expect(!Matrix.identity.scaleSelf(1, null, 1, 0, 0, 5).is_2d);
+}
+
+test "6.6 scale3dSelf: a uniform scale about an origin; scale not 1 is 3D" {
+    const m = Matrix.identity.scale3dSelf(2, 1, 1, 1);
+    try testing.expect(!m.is_2d);
+    try testing.expectEqualSlices(f64, &.{ 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -1, -1, -1, 1 }, &m.m);
+    try testing.expect(Matrix.identity.scale3dSelf(1, 0, 0, 0).is_2d);
+}
+
+test "6.6 rotateSelf: one argument is rotZ, order Z then Y then X, 3D when rotX or rotY is not 0" {
+    // rotX alone is the rotation about the z axis.
+    const z = Matrix.identity.rotateSelf(90, null, null);
+    try testing.expect(z.is_2d);
+    try expectMatrixApprox(.{ 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }, z);
+    const y = Matrix.identity.rotateSelf(0, 90, 0);
+    try testing.expect(!y.is_2d);
+    // rotateY(90deg): m11 = cos, m13 = -sin.
+    try expectMatrixApprox(.{ 0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1 }, y);
+    // rotZ given: rotX is rotX.
+    const x = Matrix.identity.rotateSelf(90, 0, 0);
+    try testing.expect(!x.is_2d);
+    try expectMatrixApprox(.{ 1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1 }, x);
+    // rotY present with rotZ missing: rotZ is 0.
+    try testing.expect(Matrix.identity.rotateSelf(0, 0, null).is_2d);
+    try expectMatrixApprox(Matrix.identity.m, Matrix.identity.rotateSelf(0, 0, null));
+    // Order: rotateSelf(a, b, c) is rotZ(c) . rotY(b) . rotX(a), post-multiplied.
+    const all = Matrix.identity.rotateSelf(30, 40, 50);
+    const seq = Matrix.identity.rotateAxisAngleSelf(0, 0, 1, 50).rotateAxisAngleSelf(0, 1, 0, 40).rotateAxisAngleSelf(1, 0, 0, 30);
+    try expectMatrixApprox(seq.m, all);
+}
+
+test "6.6 rotateFromVectorSelf: the angle of (x, y) from (1, 0); (0, 0) is 0" {
+    try expectMatrixApprox(Matrix.identity.rotateSelf(45, null, null).m, Matrix.identity.rotateFromVectorSelf(1, 1));
+    try expectMatrixApprox(Matrix.identity.rotateSelf(90, null, null).m, Matrix.identity.rotateFromVectorSelf(0, 1));
+    try expectMatrixApprox(Matrix.identity.m, Matrix.identity.rotateFromVectorSelf(1, 0));
+    try expectMatrixApprox(Matrix.identity.m, Matrix.identity.rotateFromVectorSelf(0, 0));
+    try expectMatrixApprox(Matrix.identity.m, Matrix.identity.rotateFromVectorSelf(-0.0, 0));
+    try testing.expect(Matrix.identity.rotateFromVectorSelf(3, 4).is_2d);
+}
+
+test "6.6 rotateAxisAngleSelf: the 3D rotation about a normalized axis; 3D when x or y is not 0" {
+    // About z: 2D stays 2D.
+    const z = Matrix.create2d(.{ 1, 1, 1, 1, 1, 1 }).rotateAxisAngleSelf(0, 0, 3, 90);
+    try testing.expect(z.is_2d);
+    try expectMatrixApprox(Matrix.create2d(.{ 1, 1, -1, -1, 1, 1 }).m, z);
+    // About (1, 1, 1) by 120 degrees permutes the axes.
+    const diagonal = Matrix.identity.rotateAxisAngleSelf(1, 1, 1, 120);
+    try testing.expect(!diagonal.is_2d);
+    try expectMatrixApprox(.{ 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1 }, diagonal);
+    // A zero axis rotates nothing.
+    try expectMatrixApprox(Matrix.identity.m, Matrix.identity.rotateAxisAngleSelf(0, 0, 0, 90));
+    // The sign of the axis reverses the angle.
+    try expectMatrixApprox(Matrix.identity.rotateAxisAngleSelf(0, 0, 1, -90).m, Matrix.identity.rotateAxisAngleSelf(0, 0, -1, 90));
+}
+
+test "6.6 skewXSelf and skewYSelf put tan(angle) in m21 and m12, and stay 2D" {
+    const x = Matrix.identity.skewXSelf(45);
+    try testing.expect(x.is_2d);
+    try testing.expectApproxEqAbs(@as(f64, 1), x.m[index(2, 1)], 1e-12);
+    try testing.expectEqual(@as(f64, 0), x.m[index(1, 2)]);
+    const y = Matrix.identity.skewYSelf(45);
+    try testing.expect(y.is_2d);
+    try testing.expectApproxEqAbs(@as(f64, 1), y.m[index(1, 2)], 1e-12);
+    try testing.expectEqual(@as(f64, 0), y.m[index(2, 1)]);
+}
+
+test "6.6 invertSelf: 2D and 3D inverses, and NaN for a matrix that has none" {
+    const two_d = Matrix.create2d(.{ 4, 0, 0, -0.5, 10, 20 });
+    const inverse = two_d.invertSelf();
+    try testing.expect(inverse.is_2d);
+    try testing.expectEqualSlices(f64, &Matrix.create2d(.{ 0.25, 0, 0, -2, -2.5, -40 }).m, &inverse.m);
+    try expectMatrixApprox(Matrix.identity.m, two_d.multiplySelf(inverse));
+
+    var three_d = Matrix.create3d(.{ 1, -0.5, 0.5, 0, 0.5, 2, -0.5, 0, 0, 0, 1, 0, 10, 20, 10, 1 });
+    const back = three_d.invertSelf();
+    try testing.expect(!back.is_2d);
+    const product = three_d.multiplySelf(back);
+    try expectMatrixApprox(Matrix.create3d(Matrix.identity.m).m, product);
+    three_d = Matrix.identity;
+
+    var singular = Matrix.identity;
+    singular.m[index(1, 1)] = 0;
+    const none = singular.invertSelf();
+    try testing.expect(!none.is_2d);
+    for (none.m) |value| try testing.expect(std.math.isNan(value));
+    var singular_3d = Matrix.create3d(Matrix.identity.m);
+    singular_3d.m[index(3, 3)] = 0;
+    try testing.expect(std.math.isNan(singular_3d.invertSelf().m[0]));
+    // Non-finite elements have no inverse either.
+    var infinite = Matrix.identity;
+    infinite.m[index(1, 1)] = std.math.inf(f64);
+    try testing.expect(std.math.isNan(infinite.invertSelf().m[5]));
+}
+
+test "6.5 flipX and flipY post-multiply a mirror and keep is 2D" {
+    const m = Matrix.create2d(.{ 1, 2, 3, 4, 5, 6 });
+    try testing.expectEqualSlices(f64, &m.multiplySelf(Matrix.create2d(.{ -1, 0, 0, 1, 0, 0 })).m, &m.flipX().m);
+    try testing.expectEqualSlices(f64, &m.multiplySelf(Matrix.create2d(.{ 1, 0, 0, -1, 0, 0 })).m, &m.flipY().m);
+    try testing.expect(m.flipX().is_2d);
+}
