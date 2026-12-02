@@ -177,7 +177,9 @@ mutator only in slices: at most 500 us when an allocation needs memory (V8
 and it finishes what is left before the next full collection marks
 (src/heap/heap.cc:1868-1874, :2243-2245). So:
 - the outermost binding exit runs a slice of at most 500 us. After a slice
-  that ran out of time, none runs until 1 ms of script has passed. The queue
+  that ran out of time, none runs until 0.5 ms of script has passed (ruling
+  finpace1-4: lane finpace1's window measured 1 ms against 0.5 ms; at 1 ms
+  blob.slice's steady memory was 32% over main's, at 0.5 ms 5% under). The queue
   lets 32 exits pass between two looks at the adapter's clock
   (`finalizer_skip`), and a collection that queues more (`Owed.batch`) ends
   the wait at once. The fresh finalizers inside a callback are sliced the

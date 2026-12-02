@@ -4164,8 +4164,13 @@ struct FinalizerSlicing {
     /// C++ heap's lazy sweep at an allocation (15.7.112.43 src/heap/
     /// cppgc-internal/object-allocator.cc:265, 500 us).
     int64_t in_script_ns = 500'000;
-    /// ...then no other in-script slice until this long after it ended.
-    int64_t gap_ns = 1'000'000;
+    /// ...then no other in-script slice until this long after it ended:
+    /// half of the task's time at most while a backlog lasts (ruling
+    /// finpace1-4: lane finpace1's window measured 1 ms against 0.5 ms on
+    /// chat3, 2026-12-02 - at 1 ms blob.slice's steady memory read 77.7 MB
+    /// against main's 58.7, at 0.5 ms 55.8; its worst in-script pause 0.8 ms
+    /// against 5.0, main's 11.2).
+    int64_t gap_ns = 500'000;
     /// A pump between tasks: a slice of at most this long - cppgc's
     /// IncrementalSweepTask (sweeper.cc:1448, kMaxSweepDuration, 5 ms).
     int64_t task_ns = 5'000'000;
@@ -4742,7 +4747,7 @@ static bool runFinalizerRecord(WeakCallbackData* data) {
 // So here:
 //   * a binding's return into script runs a slice of at most
 //     FinalizerSlicing::in_script_ns (500 us), and after a slice that ran
-//     out of time none until gap_ns (1 ms) has passed - the queue lets
+//     out of time none until gap_ns (0.5 ms) has passed - the queue lets
 //     skip_exits binding exits pass between two looks at the clock
 //     (DeferredTeardown.finalizer_skip) - unless a collection has queued
 //     since (`batch_since_slice`): its first exit slices at once;
