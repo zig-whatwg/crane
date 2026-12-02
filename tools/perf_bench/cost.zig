@@ -831,21 +831,35 @@ fn writeLaunches(w: W, gpa: Allocator, m: Measure, label: []const u8, values: []
     try w.writeByte('\n');
 }
 
-/// A level's figure in the measure's unit: "297.0 MB", "2753.0 M",
-/// "9.375 ms".
-fn writeLevelValue(w: W, m: Measure, v: u64) !void {
+/// A level's figure in the measure's unit, without the unit: "297.0"
+/// (MB), "2753.0" (M), "9.375" (ms).
+fn writeLevelNumber(w: W, m: Measure, v: u64) !void {
     switch (m) {
-        .time, .cpu => try w.print("{d:.3} ms", .{f64Of(v) / levelUnits(m)}),
-        .instructions => try w.print("{d:.1} M", .{f64Of(v) / 1e6}),
-        .steady, .peak, .collected => try w.print("{d:.1} MB", .{f64Of(v) / mb}),
+        .time, .cpu => try w.print("{d:.3}", .{f64Of(v) / levelUnits(m)}),
+        .instructions => try w.print("{d:.1}", .{f64Of(v) / 1e6}),
+        .steady, .peak, .collected => try w.print("{d:.1}", .{f64Of(v) / mb}),
     }
+}
+
+fn levelUnit(m: Measure) []const u8 {
+    return switch (m) {
+        .time, .cpu => "ms",
+        .instructions => "M",
+        .steady, .peak, .collected => "MB",
+    };
+}
+
+/// A level's figure with its unit: "297.0 MB", "2753.0 M", "9.375 ms".
+fn writeLevelValue(w: W, m: Measure, v: u64) !void {
+    try writeLevelNumber(w, m, v);
+    try w.print(" {s}", .{levelUnit(m)});
 }
 
 /// The levels line of a reading: "levels of both sides together: 297.3
 /// and 308.1 MB; tip 2 low / 7 high, base 6 low / 3 high (...)".
 fn writeLevels(w: W, m: Measure, l: Joint.Levels) !void {
     try w.writeAll("      levels of both sides together: ");
-    try writeLevelValue(w, m, l.low);
+    try writeLevelNumber(w, m, l.low);
     try w.writeAll(" and ");
     try writeLevelValue(w, m, l.high);
     try w.print("; tip {d} low / {d} high, base {d} low / {d} high", .{ l.tip_low, l.tip_high, l.base_low, l.base_high });
