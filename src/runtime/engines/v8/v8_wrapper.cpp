@@ -4777,6 +4777,14 @@ static void noteFinalizerSlice(IsolateData* record, bool in_script, int64_t ns, 
     if (older_left > stats.older_left_max) stats.older_left_max = older_left;
 }
 
+/// A safe point ran `records` records an earlier collection had queued, as
+/// the bound asks (`drainFinalizers`).
+static void noteForcedFinish(IsolateData* record, uint32_t records) {
+    CraneFinalizerSliceStats& stats = record->finalizer_stats;
+    stats.forced_finishes += 1;
+    if (records > stats.forced_records_max) stats.forced_records_max = records;
+}
+
 /// Take the next record a drain runs: those a callback's exit set aside for
 /// depth zero first - they are the older ones - then the rest, each list
 /// from its front. False when none waits.
@@ -4811,10 +4819,31 @@ static SliceResult drainFinalizers(Isolate* isolate, IsolateData* record, SliceB
     const bool bounded = budget.ns >= 0;
     const int64_t deadline = bounded ? started + budget.ns : 0;
     const uint32_t newest = record->latest_queue_epoch;
-    uint32_t taken = 0;
     FinalizerList::Entry entry;
+    // THE BOUND: every record a collection before the newest one queued
+    // runs now, whatever the budget. Chrome finishes the previous sweep -
+    // destructors included - before the next full collection starts marking
+    // (15.7.112.43 src/heap/heap.cc:1868-1874, :2243-2245 ->
+    // CompleteSweepingFull -> CppHeap::FinishSweepingIfRunning, :7627);
+    // Crane cannot run a finalizer inside the collection, so its first safe
+    // point after does. At most one collection's dead objects wait past the
+    // next collection; a forced finish happens only where the slices fell
+    // behind. Counted afresh each record: a finalizer may end a realm, whose
+    // cache takes its records off the lists.
+    uint32_t forced = 0;
+    if (bounded) {
+        while (finalizersBefore(record, newest) != 0 && takeNextFinalizer(record, &entry)) {
+            forced += 1;
+            result.progress = true;
+            if (runFinalizerRecord(entry.data)) result.ran = true;
+        }
+        if (forced != 0) noteForcedFinish(record, forced);
+    }
+    // Then the newest batch, for what is left of the budget: at least one
+    // record, unless the bound took the slice's time.
+    uint32_t taken = 0;
     for (;;) {
-        if (bounded && taken != 0) {
+        if (bounded && (taken != 0 || forced != 0)) {
             if (budget.max_records != 0 && taken >= budget.max_records) break;
             if (taken % kSliceClockEvery == 0 && finalizerClockNs() >= deadline) break;
         }
@@ -5023,17 +5052,22 @@ extern "C" bool v8_Isolate_RunFreshFinalizers(Isolate* isolate, uint32_t innermo
     uint32_t looked = 0;
     uint32_t ran = 0;
     bool out_of_time = false;
-    size_t older_left = 0;
+    uint32_t forced = 0;
     while (!looking.empty()) {
         const FinalizerList::Entry entry = looking.pop_front();
         if (!out_of_time && looked != 0) {
             if (slicing.max_records != 0 && ran >= slicing.max_records) out_of_time = true;
             else if (looked % kSliceClockEvery == 0 && finalizerClockNs() >= deadline) out_of_time = true;
         }
+        // The bound (`drainFinalizers`): a record a collection before the
+        // newest one queued is looked at whatever the budget - and run if it
+        // is fresh; one that is not waits for depth zero, as always.
         if (out_of_time) {
-            if (entry.epoch < newest) older_left += 1;
-            stay.push_back(entry);
-            continue;
+            if (entry.epoch >= newest) {
+                stay.push_back(entry);
+                continue;
+            }
+            forced += 1;
         }
         looked += 1;
         WeakCallbackData* data = entry.data;
@@ -5053,7 +5087,8 @@ extern "C" bool v8_Isolate_RunFreshFinalizers(Isolate* isolate, uint32_t innermo
     record->unjudged_finalizers.forEach([&](const FinalizerList::Entry& entry) { stay.push_back(entry); });
     record->unjudged_finalizers.swap(stay);
     record->finalizers_running = false;
-    noteFinalizerSlice(record, true, finalizerClockNs() - started, older_left);
+    if (forced != 0) noteForcedFinish(record, forced);
+    noteFinalizerSlice(record, true, finalizerClockNs() - started, 0);
     afterInScriptSlice(record, out_of_time, skip);
     *waiting = newest_kept;
     // Looked at, every one - unless the slice ran out of time, or a
