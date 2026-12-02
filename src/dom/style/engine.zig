@@ -58,6 +58,7 @@ const custom_elements = @import("../custom_elements.zig");
 const tree_scope = @import("../tree_scope.zig");
 const navigable_container = @import("../navigable_container.zig");
 const top_layer_mod = @import("../top_layer.zig");
+const svg_use_shadow = @import("../svg_use_shadow.zig");
 const view_transition_tree = @import("../view_transitions.zig");
 const selector_matching = @import("../selector_matching.zig");
 const html_pseudo_classes = @import("../html_pseudo_classes.zig");
@@ -3049,7 +3050,31 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
         for (scope.sheets.items) |*s| {
             try matchContents(res, &matcher, element, keys, s.contents, pseudo, is_html, quirks, .{ .origin = .author, .order = s.order_base, .tree_depth = scope.depth, .tree_scope = .{ .serial = scopeSerial(scope.root) } }, s, null);
         }
-    } else if (isShadowRoot(root)) own_depth = shadowDepth(root);
+    } else if (isShadowRoot(root)) {
+        own_depth = shadowDepth(root);
+        // SVG 2 5.5.3: an element instance of a use-element shadow tree,
+        // which has no sheets of its own (no style element is instanced),
+        // matches the sheets of the tree its use element's reference
+        // resolved in (dom.svg_use_shadow.ruleTreeOf, which cites the
+        // browsers) - matched in its own shadow tree (`matcher`: the use
+        // element is the featureless host, so a selector whose ancestors
+        // were not cloned does not match), in its own tree context as its
+        // style attribute is (Blink MatchElementScopeRules:
+        // BeginAddingAuthorRulesForTreeScope(element.GetTreeScope())), the
+        // values keeping the sheets' tree scope for the names they reference
+        // (Blink ScopedRuleTreeScope(element_scope_resolver->GetTreeScope())).
+        if (svg_use_shadow.ruleTreeOf(root)) |tree| {
+            if (tree.node_type == NodeBase.DOCUMENT_NODE) {
+                for (res.active.sheets.items) |*s| {
+                    try matchContents(res, &matcher, element, keys, s.contents, pseudo, is_html, quirks, .{ .origin = .author, .order = s.order_base, .tree_depth = own_depth }, s, null);
+                }
+            } else if (res.active.scopeOf(tree)) |scope| {
+                for (scope.sheets.items) |*s| {
+                    try matchContents(res, &matcher, element, keys, s.contents, pseudo, is_html, quirks, .{ .origin = .author, .order = s.order_base, .tree_depth = own_depth, .tree_scope = .{ .serial = scopeSerial(scope.root) } }, s, null);
+                }
+            }
+        }
+    }
     // A shadow host: its shadow tree's :host rules, the host featureless
     // there (3.1.1), in the shadow tree's - inner - context.
     if (node.is_shadow_host) if (custom_elements.shadowRootOf(element)) |shadow| if (instance_bridge.getNodeBase(shadow)) |shadow_node| {

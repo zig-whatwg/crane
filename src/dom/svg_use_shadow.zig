@@ -50,8 +50,11 @@
 //!   - a reference into another document clones from that document once its
 //!     download completes (ResourceNotifyFinished; style/svg_resources.zig).
 //!
-//! Not done here (queued, integrator 2026-11-28 7:12 AM ET): SVG 2 5.5.3's
-//! style scoping (document rules matching instances), the width/height
+//! SVG 2 5.5.3's style scoping: `ruleTreeOf` names the tree whose style
+//! sheets match a use-element shadow tree's instances (the style engine,
+//! style/engine.zig collectMatched, matches them).
+//!
+//! Not done here (queued, integrator 2026-11-28 7:12 AM ET): the width/height
 //! transfer to an svg or symbol instance root (5.5.2, layout), and Blink's
 //! copying of non-markup event listeners to instances (Blink only).
 //!
@@ -335,6 +338,48 @@ fn originatingScope(use: *Instance) *Instance {
         const root = node.getRoot();
         const host = useHostOfRoot(root) orelse return instance_bridge.getInstanceTyped(Instance, root) orelse element;
         element = host;
+    }
+}
+
+// ============================================================================
+// Style scoping
+// ============================================================================
+
+/// SVG 2 5.5.3: when `root` is the root of a use-element shadow tree, the
+/// root of the tree whose style sheets match its element instances; null for
+/// any other root.
+///
+/// "The shadow tree maintains its own list of stylesheets, whose CSS rules
+/// are matched against elements in the shadow tree"; "when the referenced
+/// element is from the same document as the use element, the same document
+/// stylesheets will apply in both the original document and the shadow tree
+/// document fragment". The referenced element is in the tree the use
+/// element's reference resolves in (`originatingScope`): the use element's
+/// own tree, or - for an instance of a use element, in a nested use tree -
+/// the tree of the use element that generated it, recursively.
+///
+/// Golden rule 2: the browsers split, and the majority is the spec's.
+///   - Blink (chromium cdc82caac4d, core/css/resolver/style_resolver.cc
+///     ScopedResolverFor and MatchElementScopeRules) takes the rules of the
+///     tree scope of an instance's CorrespondingElement() and collects them
+///     with the instance's own tree root as the scope, so selectors are
+///     matched in the shadow tree (core/css/selector_checker.cc ParentElement
+///     and IsAtShadowHost: the use element is the featureless host);
+///   - Gecko (firefox 24ee853c9fe, servo/components/style/rule_collector.rs
+///     containing_shadow_ignoring_svg_use) matches an instance with the rules
+///     of the tree enclosing its use element, skipping use-element shadow
+///     trees, in the shadow tree likewise;
+///   - WebKit (86e6d18dcd5, Source/WebCore/svg/SVGElement.cpp
+///     SVGElement::resolveCustomStyle) resolves an instance's style as the
+///     original element's, matched in the original's own tree: wpt.fyi
+///     (2358bd4835) shows Safari alone failing svg/struct/reftests/
+///     use-inheritance-001.svg and its :nth-child(of) variants.
+/// The same-document case is Blink's and Gecko's (and the spec's).
+pub fn ruleTreeOf(root: *NodeBase) ?*NodeBase {
+    var host = useHostOfRoot(root) orelse return null;
+    while (true) {
+        const host_root = (instance_bridge.getNodeBase(host) orelse return null).getRoot();
+        host = useHostOfRoot(host_root) orelse return host_root;
     }
 }
 
