@@ -191,31 +191,50 @@ pub fn overrideNetworkState(session: *PageSession, params: N.overrideNetworkStat
 }
 
 /// Chrome's NetworkHandler::EmulateNetworkConditionsByRule
-/// (content/browser/devtools/protocol/network_handler.cc; BSD, reproduced):
-/// installs per-URL (or global, empty urlPattern) offline/latency/throughput
-/// rules on the tab's host_overrides without modifying navigator.onLine, and
-/// returns one 32-uppercase-hex rule id per matchedNetworkConditions entry.
+/// (content/browser/devtools/protocol/network_handler.cc, Chromium
+/// 157.0.8103.78; BSD, reproduced): installs the URL rules on the tab's
+/// host_overrides without modifying navigator.onLine, and returns one
+/// 32-uppercase-hex rule id per matchedNetworkConditions entry. Measured
+/// against Chrome for Testing 157 over raw CDP (lane mcp4 probe,
+/// tmp/probes/mcp4-netrules, 2:14 AM ET 2026-12-02):
+/// - each non-empty urlPattern must be a URLPattern constructor string
+///   url_pattern::SimpleUrlPatternMatcher takes (no base URL, no regexp
+///   group), else InvalidParams `Pattern "<p>" failed to parse as a
+///   URLPattern.` - before any rule is installed (probe A2-A4, A7, A9);
+/// - a top-level `offline` replaces each rule's own flag
+///   (`offline.has_value() ? offline.value() : GetOffline(false)`); it
+///   reaches no request no rule matches (probe B2, B3, B10). Chrome also
+///   hands it to SetNetworkConditions as the service worker's offline
+///   state (emulateOfflineServiceWorker defaulting to it), which
+///   BackgroundSyncRestorer applies only to a service-worker target's
+///   background sync; this handler answers page targets alone;
+/// - latency is not checked (probe A6; a negative one is no latency here);
+/// - a rule with default conditions still matches, shadowing later rules
+///   (each rule is its own matcher, throttling_controller.cc).
 pub fn emulateNetworkConditionsByRule(session: *PageSession, params: N.emulateNetworkConditionsByRule.Params) !N.emulateNetworkConditionsByRule.Result {
     const bc = frames.navigable(session, session.tab) orelse return session.fail("Target is not a page");
     const arena = session.arena.?;
     const rules = try arena.alloc(host_overrides.NetworkRule, params.matchedNetworkConditions.len);
-    var any_active = params.offline orelse false;
+    @memset(rules, .{});
+    // The compiled patterns go when the call ends: host_overrides keeps
+    // copies of them.
+    defer for (rules) |r| if (r.matcher) |m| m.destroy(bc.allocator);
     for (params.matchedNetworkConditions, rules) |c, *out| {
-        if (c.latency < 0) return session.failWithCode(.invalid_params, "Latency cannot be negative");
-        const cond: host_overrides.NetworkConditions = .{
-            .offline = c.offline orelse false,
+        if (c.urlPattern.len > 0) {
+            out.matcher = PatternMatcher.create(bc.allocator, c.urlPattern) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.ParseFailed => return session.failWithCode(.invalid_params, try std.fmt.allocPrint(arena, "Pattern \"{s}\" failed to parse as a URLPattern.", .{c.urlPattern})),
+            };
+        }
+        out.url_pattern = c.urlPattern;
+        out.conditions = .{
+            .offline = params.offline orelse c.offline orelse false,
             .latency_ms = latencyMs(c.latency),
             .download_bps = throughputBps(c.downloadThroughput),
             .upload_bps = throughputBps(c.uploadThroughput),
         };
-        if (!cond.isDefault()) any_active = true;
-        out.* = .{ .url_pattern = c.urlPattern, .conditions = cond };
     }
-    if (any_active) {
-        try bc.host_overrides.setNetworkConditions(bc.allocator, @intFromPtr(session), params.offline orelse false, rules);
-    } else {
-        try bc.host_overrides.setNetworkConditions(bc.allocator, @intFromPtr(session), false, &.{});
-    }
+    try bc.host_overrides.setNetworkConditions(bc.allocator, @intFromPtr(session), rules);
     const ids = try arena.alloc([]const u8, params.matchedNetworkConditions.len);
     for (ids) |*id| {
         var bytes: [16]u8 = undefined;
@@ -241,14 +260,63 @@ pub fn emulateNetworkConditions(session: *PageSession, params: N.emulateNetworkC
     };
     const changed = bc.host_overrides.setNetworkStateOffline(owner, params.offline);
     if (cond.isDefault()) {
-        try bc.host_overrides.setNetworkConditions(bc.allocator, owner, false, &.{});
+        try bc.host_overrides.setNetworkConditions(bc.allocator, owner, &.{});
     } else {
         const one = [_]host_overrides.NetworkRule{.{ .url_pattern = "", .conditions = cond }};
-        try bc.host_overrides.setNetworkConditions(bc.allocator, owner, false, &one);
+        try bc.host_overrides.setNetworkConditions(bc.allocator, owner, &one);
     }
     if (changed) fireOnlineOfflineEvent(session, bc, if (params.offline) "offline" else "online");
     return .{};
 }
+
+/// A rule's urlPattern compiled as Chrome's network service compiles it -
+/// url_pattern::SimpleUrlPatternMatcher::Create(pattern, base_url=nullptr)
+/// (components/url_pattern/simple_url_pattern_matcher.h): a URLPattern
+/// constructor string with no base URL, matched with no engine
+/// (urlpattern's null realm: no regexp group, no ignoreCase, `test`
+/// only) - so on any thread. Behind fetch's UrlMatcher (fetch does not
+/// import URLPattern).
+const PatternMatcher = struct {
+    pattern: urlpattern.URLPattern,
+
+    const vtable: fetch_request.UrlMatcher.VTable = .{ .matches = matches, .clone = clone, .destroy = destroy };
+
+    fn create(allocator: std.mem.Allocator, text: []const u8) error{ ParseFailed, OutOfMemory }!fetch_request.UrlMatcher {
+        var pattern = urlpattern.URLPattern.create(allocator, null, .{ .string = text }, .{}) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.ParseFailed,
+        };
+        errdefer pattern.deinit(allocator);
+        const self = try allocator.create(PatternMatcher);
+        self.* = .{ .pattern = pattern };
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    fn matches(ptr: *anyopaque, allocator: std.mem.Allocator, url: []const u8) std.mem.Allocator.Error!bool {
+        const self: *PatternMatcher = @ptrCast(@alignCast(ptr));
+        return urlpattern.testMatch(allocator, null, &self.pattern, url, null) catch |err| switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            // Not a URL (SimpleUrlPatternMatcher::Match takes a GURL), or a
+            // component the engine-free matcher cannot run: no match.
+            else => false,
+        };
+    }
+
+    fn clone(ptr: *anyopaque, allocator: std.mem.Allocator) std.mem.Allocator.Error!fetch_request.UrlMatcher {
+        const self: *PatternMatcher = @ptrCast(@alignCast(ptr));
+        var pattern = try self.pattern.clone(allocator);
+        errdefer pattern.deinit(allocator);
+        const copy = try allocator.create(PatternMatcher);
+        copy.* = .{ .pattern = pattern };
+        return .{ .ptr = copy, .vtable = &vtable };
+    }
+
+    fn destroy(ptr: *anyopaque, allocator: std.mem.Allocator) void {
+        const self: *PatternMatcher = @ptrCast(@alignCast(ptr));
+        self.pattern.deinit(allocator);
+        allocator.destroy(self);
+    }
+};
 
 fn latencyMs(latency: f64) u32 {
     if (!std.math.isFinite(latency) or latency <= 0) return 0;
@@ -335,6 +403,8 @@ pub fn setExtraHTTPHeaders(session: *PageSession, params: N.setExtraHTTPHeaders.
 }
 
 const host_overrides = @import("html").window.host_overrides;
+const urlpattern = @import("urlpattern");
+const fetch_request = @import("fetch").internal.request;
 
 /// net::HttpUtil::IsValidHeaderName: a non-empty RFC 7230 token.
 fn validHeaderName(name: []const u8) bool {

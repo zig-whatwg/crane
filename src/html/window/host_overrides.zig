@@ -122,9 +122,9 @@ pub const HostOverrides = struct {
     network_state_offline: bool = false,
     network_state_owner: Owner = 0,
     /// CDP Network.emulateNetworkConditionsByRule (and legacy
-    /// emulateNetworkConditions): global offline flag and URL-matched request
-    /// rules. OWNED (`url_pattern` strings when non-empty, and the slice).
-    network_offline: bool = false,
+    /// emulateNetworkConditions): URL-matched request rules, the first
+    /// match winning. OWNED (`url_pattern` strings when non-empty, each
+    /// rule's matcher, and the slice).
     network_rules: []NetworkRule = &.{},
     network_conditions_owner: Owner = 0,
     /// W3C Geolocation §12 emulated position data (CDP
@@ -235,45 +235,49 @@ pub const HostOverrides = struct {
         return changed;
     }
 
-    /// Replace emulated network conditions (global offline flag and URL rules).
+    /// Replace the emulated network conditions' URL rules with a copy of
+    /// `rules` (their patterns and matchers copied; none: no emulation).
     pub fn setNetworkConditions(
         self: *HostOverrides,
         allocator: Allocator,
         owner: Owner,
-        offline: bool,
         rules: []const NetworkRule,
     ) Allocator.Error!void {
-        if (!offline and rules.len == 0) {
+        if (rules.len == 0) {
             self.freeNetworkConditions(allocator);
             return;
         }
-        const copy: []NetworkRule = if (rules.len > 0) try allocator.alloc(NetworkRule, rules.len) else &.{};
+        const copy = try allocator.alloc(NetworkRule, rules.len);
         var made: usize = 0;
         errdefer {
-            for (copy[0..made]) |r| {
-                if (r.url_pattern.len > 0) allocator.free(r.url_pattern);
-            }
-            if (copy.len > 0) allocator.free(copy);
+            freeRules(allocator, copy[0..made]);
+            allocator.free(copy);
         }
         for (rules, 0..) |r, i| {
+            const pattern = if (r.url_pattern.len > 0) try allocator.dupe(u8, r.url_pattern) else "";
+            errdefer if (pattern.len > 0) allocator.free(pattern);
             copy[i] = .{
-                .url_pattern = if (r.url_pattern.len > 0) try allocator.dupe(u8, r.url_pattern) else "",
+                .url_pattern = pattern,
+                .matcher = if (r.matcher) |m| try m.clone(allocator) else null,
                 .conditions = r.conditions,
             };
             made += 1;
         }
         self.freeNetworkConditions(allocator);
-        self.network_offline = offline;
         self.network_rules = copy;
         self.network_conditions_owner = owner;
     }
 
-    pub fn freeNetworkConditions(self: *HostOverrides, allocator: Allocator) void {
-        for (self.network_rules) |r| {
+    fn freeRules(allocator: Allocator, rules: []const NetworkRule) void {
+        for (rules) |r| {
             if (r.url_pattern.len > 0) allocator.free(r.url_pattern);
+            if (r.matcher) |m| m.destroy(allocator);
         }
+    }
+
+    pub fn freeNetworkConditions(self: *HostOverrides, allocator: Allocator) void {
+        freeRules(allocator, self.network_rules);
         if (self.network_rules.len > 0) allocator.free(self.network_rules);
-        self.network_offline = false;
         self.network_rules = &.{};
         self.network_conditions_owner = 0;
     }
@@ -509,10 +513,10 @@ test "network state and network conditions overrides respect ownership and clear
     try std.testing.expect(overrides.network_state_offline);
 
     const rules = [_]NetworkRule{
-        .{ .url_pattern = "*api*", .conditions = .{ .offline = true } },
+        .{ .url_pattern = "", .conditions = .{ .offline = true } },
         .{ .url_pattern = "", .conditions = .{ .latency_ms = 150, .download_bps = 50000 } },
     };
-    try overrides.setNetworkConditions(allocator, 2, false, &rules);
+    try overrides.setNetworkConditions(allocator, 2, &rules);
     try std.testing.expectEqual(@as(usize, 2), overrides.network_rules.len);
 
     // Owner 1 going clears navigator offline but leaves owner 2's rules.

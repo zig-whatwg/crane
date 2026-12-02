@@ -326,50 +326,65 @@ pub const NetworkConditions = struct {
     }
 };
 
-/// One URL-scoped network condition rule (CDP
-/// Network.emulateNetworkConditionsByRule). Empty `url_pattern` matches all
-/// URLs; otherwise `*` matches any sequence of bytes.
-pub const NetworkRule = struct {
-    url_pattern: []const u8 = "",
-    conditions: NetworkConditions = .{},
+/// A network rule's URL pattern, compiled where the rule is set and run
+/// where the request is: CDP Network.emulateNetworkConditionsByRule's
+/// urlPattern is a URLPattern constructor string, which Chrome's network
+/// service matches with url_pattern::SimpleUrlPatternMatcher
+/// (services/network/throttling/throttling_controller.cc FindInterceptor,
+/// Chromium 157). Fetch does not import URLPattern (it would bring the
+/// engine below fetch): the rule's setter (src/devtools) compiles the
+/// pattern and hands it over behind this interface. Read only once made,
+/// so any thread may run it - the network thread included. OWNED by its
+/// rule: `clone` and `destroy` follow the rule's copies.
+pub const UrlMatcher = struct {
+    ptr: *anyopaque,
+    vtable: *const VTable,
+
+    pub const VTable = struct {
+        /// Whether `url` (serialized) matches; temporaries from `allocator`.
+        matches: *const fn (ptr: *anyopaque, allocator: Allocator, url: []const u8) Allocator.Error!bool,
+        clone: *const fn (ptr: *anyopaque, allocator: Allocator) Allocator.Error!UrlMatcher,
+        destroy: *const fn (ptr: *anyopaque, allocator: Allocator) void,
+    };
+
+    pub fn matches(self: UrlMatcher, allocator: Allocator, url: []const u8) Allocator.Error!bool {
+        return self.vtable.matches(self.ptr, allocator, url);
+    }
+    pub fn clone(self: UrlMatcher, allocator: Allocator) Allocator.Error!UrlMatcher {
+        return self.vtable.clone(self.ptr, allocator);
+    }
+    pub fn destroy(self: UrlMatcher, allocator: Allocator) void {
+        self.vtable.destroy(self.ptr, allocator);
+    }
 };
 
-/// Whether `url` matches a CDP network-condition `pattern`: empty matches all;
-/// `*` matches any sequence of bytes (linear-space wildcard match).
-pub fn matchesUrlPattern(pattern: []const u8, url: []const u8) bool {
-    if (pattern.len == 0) return true;
-    var p: usize = 0;
-    var u: usize = 0;
-    var star_p: ?usize = null;
-    var star_u: usize = 0;
-    while (u < url.len) {
-        if (p < pattern.len and pattern[p] == '*') {
-            star_p = p;
-            star_u = u;
-            p += 1;
-        } else if (p < pattern.len and pattern[p] == url[u]) {
-            p += 1;
-            u += 1;
-        } else if (star_p) |sp| {
-            p = sp + 1;
-            star_u += 1;
-            u = star_u;
-        } else {
-            return false;
-        }
-    }
-    while (p < pattern.len and pattern[p] == '*') p += 1;
-    return p == pattern.len;
-}
+/// One URL-scoped network condition rule (CDP
+/// Network.emulateNetworkConditionsByRule). An empty `url_pattern` (and no
+/// matcher) matches every URL, as Chrome's matcher list takes an empty
+/// pattern (throttling_controller.cc: `pattern.first.empty() ||
+/// pattern.second->Match(url)`).
+pub const NetworkRule = struct {
+    url_pattern: []const u8 = "",
+    /// The compiled `url_pattern`; null for the empty one.
+    matcher: ?UrlMatcher = null,
+    conditions: NetworkConditions = .{},
 
-/// Resolve effective network conditions for `url`: global `offline` wins,
-/// otherwise the first matching rule in `rules` wins (CDP
-/// Network.emulateNetworkConditionsByRule: "If multiple entries match a
-/// request, the first entry wins").
-pub fn resolveNetworkConditions(offline: bool, rules: []const NetworkRule, url: []const u8) NetworkConditions {
-    if (offline) return .{ .offline = true };
+    pub fn matches(self: NetworkRule, allocator: Allocator, url: []const u8) Allocator.Error!bool {
+        const m = self.matcher orelse return true;
+        return m.matches(allocator, url);
+    }
+};
+
+/// The emulated network conditions for `url`: the first rule whose pattern
+/// matches it, or none. Chrome's ThrottlingProfile::FindInterceptor walks
+/// its matchers in the rules' order, one per rule (each rule's conditions
+/// carry their own rule_id, so no two compare equal and none merge:
+/// throttling_controller.cc FindConditions, network_conditions.h
+/// operator==): the first entry wins. Measured on Chrome 157 (lane mcp4
+/// probe, step B8).
+pub fn resolveNetworkConditions(allocator: Allocator, rules: []const NetworkRule, url: []const u8) Allocator.Error!NetworkConditions {
     for (rules) |rule| {
-        if (matchesUrlPattern(rule.url_pattern, url)) return rule.conditions;
+        if (try rule.matches(allocator, url)) return rule.conditions;
     }
     return .{};
 }
@@ -382,12 +397,11 @@ pub const OverrideSnapshot = struct {
     user_agent: ?[]const u8 = null,
     accept_language: ?[]const u8 = null,
     extra_headers: []const ExtraHeader = &.{},
-    network_offline: bool = false,
     network_rules: []const NetworkRule = &.{},
 
     /// A copy of the given override, or null when it overrides nothing.
     pub fn create(allocator: Allocator, user_agent: ?[]const u8, accept_language: ?[]const u8, extra_headers: []const ExtraHeader) Allocator.Error!?*OverrideSnapshot {
-        return createWithNetwork(allocator, user_agent, accept_language, extra_headers, false, &.{});
+        return createWithNetwork(allocator, user_agent, accept_language, extra_headers, &.{});
     }
 
     pub fn createWithNetwork(
@@ -395,12 +409,11 @@ pub const OverrideSnapshot = struct {
         user_agent: ?[]const u8,
         accept_language: ?[]const u8,
         extra_headers: []const ExtraHeader,
-        network_offline: bool,
         network_rules: []const NetworkRule,
     ) Allocator.Error!?*OverrideSnapshot {
-        if (user_agent == null and accept_language == null and extra_headers.len == 0 and !network_offline and network_rules.len == 0) return null;
+        if (user_agent == null and accept_language == null and extra_headers.len == 0 and network_rules.len == 0) return null;
         const self = try allocator.create(OverrideSnapshot);
-        self.* = .{ .network_offline = network_offline };
+        self.* = .{};
         errdefer self.destroy(allocator);
         if (user_agent) |ua| self.user_agent = try allocator.dupe(u8, ua);
         if (accept_language) |al| self.accept_language = try allocator.dupe(u8, al);
@@ -421,6 +434,7 @@ pub const OverrideSnapshot = struct {
             self.network_rules = rules;
             for (network_rules, rules) |from, *to| {
                 to.url_pattern = if (from.url_pattern.len > 0) try allocator.dupe(u8, from.url_pattern) else "";
+                if (from.matcher) |m| to.matcher = try m.clone(allocator);
                 to.conditions = from.conditions;
             }
         }
@@ -428,7 +442,7 @@ pub const OverrideSnapshot = struct {
     }
 
     pub fn clone(self: *const OverrideSnapshot, allocator: Allocator) Allocator.Error!?*OverrideSnapshot {
-        return createWithNetwork(allocator, self.user_agent, self.accept_language, self.extra_headers, self.network_offline, self.network_rules);
+        return createWithNetwork(allocator, self.user_agent, self.accept_language, self.extra_headers, self.network_rules);
     }
 
     pub fn destroy(self: *OverrideSnapshot, allocator: Allocator) void {
@@ -441,6 +455,7 @@ pub const OverrideSnapshot = struct {
         if (self.extra_headers.len > 0) allocator.free(self.extra_headers);
         for (self.network_rules) |rule| {
             if (rule.url_pattern.len > 0) allocator.free(rule.url_pattern);
+            if (rule.matcher) |m| m.destroy(allocator);
         }
         if (self.network_rules.len > 0) allocator.free(self.network_rules);
         allocator.destroy(self);
@@ -921,7 +936,7 @@ pub const InternalRequest = struct {
     /// Set `override_snapshot` to a copy of the given override (null when it
     /// overrides nothing), releasing one it replaces.
     pub fn setOverrideSnapshot(self: *Self, user_agent: ?[]const u8, accept_language: ?[]const u8, extra_headers: []const ExtraHeader) Allocator.Error!void {
-        return self.setOverrideSnapshotWithNetwork(user_agent, accept_language, extra_headers, false, &.{});
+        return self.setOverrideSnapshotWithNetwork(user_agent, accept_language, extra_headers, &.{});
     }
 
     pub fn setOverrideSnapshotWithNetwork(
@@ -929,10 +944,9 @@ pub const InternalRequest = struct {
         user_agent: ?[]const u8,
         accept_language: ?[]const u8,
         extra_headers: []const ExtraHeader,
-        network_offline: bool,
         network_rules: []const NetworkRule,
     ) Allocator.Error!void {
-        const copy = try OverrideSnapshot.createWithNetwork(self.allocator, user_agent, accept_language, extra_headers, network_offline, network_rules);
+        const copy = try OverrideSnapshot.createWithNetwork(self.allocator, user_agent, accept_language, extra_headers, network_rules);
         if (self.override_snapshot) |old| old.destroy(self.allocator);
         self.override_snapshot = copy;
     }
@@ -1659,28 +1673,66 @@ test "copying a user agent override with no memory leaks nothing" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, overrideSnapshotUnderAllocationFailure, .{});
 }
 
-test "network condition pattern matching and snapshot cloning" {
-    try std.testing.expect(matchesUrlPattern("", "http://127.0.0.1:8080/a"));
-    try std.testing.expect(matchesUrlPattern("*data.json", "http://127.0.0.1:8080/data.json"));
-    try std.testing.expect(!matchesUrlPattern("*data.json", "http://127.0.0.1:8080/app.js"));
-    try std.testing.expect(matchesUrlPattern("http://*/api/*", "http://example.com/api/v1/users"));
-    try std.testing.expect(!matchesUrlPattern("https://*/api/*", "http://example.com/api/v1/users"));
+/// A test matcher: matches a URL containing its text. Counts its live
+/// copies, so a snapshot's clone and destroy show.
+const ContainsMatcher = struct {
+    needle: []const u8,
+    live: *usize,
 
+    const vtable: UrlMatcher.VTable = .{ .matches = matches, .clone = clone, .destroy = destroy };
+
+    fn make(allocator: Allocator, needle: []const u8, live: *usize) !UrlMatcher {
+        const self = try allocator.create(ContainsMatcher);
+        self.* = .{ .needle = needle, .live = live };
+        live.* += 1;
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+    fn matches(ptr: *anyopaque, _: Allocator, url: []const u8) Allocator.Error!bool {
+        const self: *ContainsMatcher = @ptrCast(@alignCast(ptr));
+        return std.mem.indexOf(u8, url, self.needle) != null;
+    }
+    fn clone(ptr: *anyopaque, allocator: Allocator) Allocator.Error!UrlMatcher {
+        const self: *ContainsMatcher = @ptrCast(@alignCast(ptr));
+        return make(allocator, self.needle, self.live);
+    }
+    fn destroy(ptr: *anyopaque, allocator: Allocator) void {
+        const self: *ContainsMatcher = @ptrCast(@alignCast(ptr));
+        self.live.* -= 1;
+        allocator.destroy(self);
+    }
+};
+
+test "network rules: the first match wins, an empty pattern matches all, and a snapshot owns its matchers' copies" {
+    const allocator = std.testing.allocator;
+    var live: usize = 0;
+    const api = try ContainsMatcher.make(allocator, "/api/", &live);
+    defer api.destroy(allocator);
     const rules = [_]NetworkRule{
-        .{ .url_pattern = "*api*", .conditions = .{ .offline = true } },
+        .{ .url_pattern = "*://*/api/*", .matcher = api, .conditions = .{ .offline = true } },
         .{ .url_pattern = "", .conditions = .{ .latency_ms = 200, .download_bps = 50000 } },
     };
-    try std.testing.expect(resolveNetworkConditions(false, &rules, "http://a.test/api/x").offline);
-    try std.testing.expectEqual(@as(u32, 200), resolveNetworkConditions(false, &rules, "http://a.test/other").latency_ms);
-    try std.testing.expect(resolveNetworkConditions(true, &rules, "http://a.test/other").offline);
+    try std.testing.expect((try resolveNetworkConditions(allocator, &rules, "http://a.test/api/x")).offline);
+    try std.testing.expectEqual(@as(u32, 200), (try resolveNetworkConditions(allocator, &rules, "http://a.test/other")).latency_ms);
 
-    const allocator = std.testing.allocator;
     const req = try InternalRequest.init(allocator, "http://a.test/api/x");
     defer req.deinit();
-    try req.setOverrideSnapshotWithNetwork(null, null, &.{}, false, &rules);
+    try req.setOverrideSnapshotWithNetwork(null, null, &.{}, &rules);
     try std.testing.expect(req.override_snapshot != null);
+    try std.testing.expectEqual(@as(usize, 2), live);
     const cloned = try req.clone();
-    defer cloned.deinit();
+    try std.testing.expectEqual(@as(usize, 3), live);
     try std.testing.expectEqual(@as(usize, 2), cloned.override_snapshot.?.network_rules.len);
-    try std.testing.expectEqualStrings("*api*", cloned.override_snapshot.?.network_rules[0].url_pattern);
+    try std.testing.expectEqualStrings("*://*/api/*", cloned.override_snapshot.?.network_rules[0].url_pattern);
+    try std.testing.expect(try cloned.override_snapshot.?.network_rules[0].matches(allocator, "http://b.test/api/y"));
+    cloned.deinit();
+    try std.testing.expectEqual(@as(usize, 2), live);
+}
+
+test "network rules: with none installed, resolving a request's conditions allocates nothing" {
+    // The common case - no DevTools emulation - pays no URL parse and no
+    // allocation per request (main's condition, 2:25 AM ET 2026-12-02).
+    try std.testing.expectEqual(NetworkConditions{}, try resolveNetworkConditions(std.testing.failing_allocator, &.{}, "http://a.test/x"));
+    // Nor does an empty pattern, which matches without a matcher.
+    const all = [_]NetworkRule{.{ .conditions = .{ .offline = true } }};
+    try std.testing.expect((try resolveNetworkConditions(std.testing.failing_allocator, &all, "http://a.test/x")).offline);
 }

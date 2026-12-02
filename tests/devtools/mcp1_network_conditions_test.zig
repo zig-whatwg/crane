@@ -143,7 +143,11 @@ test "CDP Network.emulateNetworkConditionsByRule: per-URL offline, latency, down
     //    /app.js still succeeds, and navigator.onLine stays true.
     var by_rule = try page.client.call(
         "Network.emulateNetworkConditionsByRule",
-        "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*data.json\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}",
+        // A URLPattern constructor string, as Chrome's
+        // url_pattern::SimpleUrlPatternMatcher takes it: Chrome refuses the
+        // glob "*data.json" (lane mcp4 probe step A9, tmp/probes/
+        // mcp4-netrules, 2:14 AM ET 2026-12-02).
+        "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/data.json\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}",
         page.session,
     );
     defer by_rule.deinit();
@@ -201,10 +205,12 @@ test "CDP Network.emulateNetworkConditionsByRule: per-URL offline, latency, down
     try testing.expectEqualStrings("65536", dl_res);
     try testing.expect(dl_ms >= 350);
 
-    // 4. Network.disable clears rules: global offline cleared immediately.
+    // 4. Network.disable clears rules. Everything offline is a "" rule
+    //    with offline:true: a top-level offline with no rule reaches no
+    //    request in Chrome (lane mcp4 probe step B10).
     var off_all = try page.client.call(
         "Network.emulateNetworkConditionsByRule",
-        "{\"offline\":true,\"matchedNetworkConditions\":[]}",
+        "{\"matchedNetworkConditions\":[{\"urlPattern\":\"\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}",
         page.session,
     );
     defer off_all.deinit();
