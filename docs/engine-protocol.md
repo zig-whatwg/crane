@@ -166,6 +166,62 @@ trampoline); everything else - nodes, what an operation returned, older
 objects, the trees, the relief, the drain, the report - waits for depth zero
 (src/runtime/engines/v8/finalizer_safe_point.zig).
 
+The finalizers run in SLICES, as Blink's mutator finalizes dead wrappables
+(lane finpace1, GitHub #90; v8_wrapper.cpp "The finalizers' slices"). Until
+then each safe point ran all of them: the first binding exit after a
+scavenge ran 65,400 dead Blobs' finalizers in about 13 ms (lane stalls1).
+Chrome's C++ heap sweeps after a full collection and runs destructors on the
+mutator only in slices: at most 500 us when an allocation needs memory (V8
+15.7.112.43 src/heap/cppgc-internal/object-allocator.cc:265) and at most
+5 ms in a posted non-nestable task (sweeper.cc:1448, IncrementalSweepTask),
+and it finishes what is left before the next full collection marks
+(src/heap/heap.cc:1868-1874, :2243-2245). So:
+- the outermost binding exit runs a slice of at most 500 us. After a slice
+  that ran out of time, none runs until 1 ms of script has passed. The queue
+  lets 32 exits pass between two looks at the adapter's clock
+  (`finalizer_skip`), and a collection that queues more (`Owed.batch`) ends
+  the wait at once. The fresh finalizers inside a callback are sliced the
+  same way;
+- the engine-task step runs a slice of at most 5 ms after its platform
+  tasks. The event loops keep turning while finalizers wait
+  (`finalizersWaiting`), so an idle agent finalizes in back-to-back slices
+  of at most 5 ms, with its timers serviced between them (ruling
+  finpace1-2);
+- a requested collection and memory pressure still run every finalizer
+  before they return;
+- THE BOUND: the first safe point after a collection queues runs, whatever
+  the budget, every record an earlier collection queued. At most one
+  collection's dead objects wait past the next collection, so a long loop
+  that drops objects keeps its memory (300,000 Events: 168 MB, not 392);
+- a full collection's prediction of the trees that die with its dead
+  wrappers (dom.dying_trees) settles only once that collection's
+  finalizers have run too: a dead holder's reference to a tree goes with
+  its finalizer.
+
+ONE HALF OF BLINK'S PATH CRANE DOES NOT TAKE (ruling finpace1-1, with this
+evidence). In Chrome a scavenge creates no finalizer work at all:
+`BlinkRootsHandler::ResetRoot` only clears the dying wrapper's slot
+(Chromium 157.0.8103.51 third_party/blink/renderer/platform/heap/
+thread_state.cc:38-56), and the C++ object lives until the next full
+collection sweeps it. Crane queues a young-dropped wrapper's finalizer at the
+scavenge and frees the instance at the next slice. The reasons:
+- V8's scheduling already follows Blink's. V8 is told that a young-dropped
+  instance's bytes stay until the next full collection (v8_wrapper.cpp "What
+  the instances behind non-node wrappers hold", `instance_bytes_dead`; the
+  user's ruling of 2026-11-15). Holding the memory as well would only add
+  residency.
+- Holding it costs every scavenge's dead native state until a full
+  collection. In blob.slice each scavenge's 65,400 Blobs (about 30-36 MB)
+  would wait about 21 ms longer (stalls1's collection timeline). Lane v8up
+  b7 measured one extra young generation of dead Events at 113.5 MB of
+  state against 66.8 MB.
+- It removes no work from the mutator. Crane's finalizers do engine work and
+  Zig teardown on the agent's thread, as cppgc's destructors run on the
+  mutator, so the batch after a full collection would only be larger and
+  would still need the same slices. Blink gains from waiting because its
+  concurrent sweeper frees finalizer-less objects off the thread. Crane has
+  no counterpart for Zig instances.
+
 **External memory: the engine counts the host's DOM.** The engine collects
 when its own heap grows, and a wrapper of a few dozen bytes keeps a native
 tree alive, so a script that makes and drops trees allocates almost nothing the

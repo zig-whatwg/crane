@@ -24,7 +24,13 @@
 //!   store: the pass calls nothing of Zig's for it;
 //! - the queue's finalizer steps (`step`, installed here beside the report
 //!   steps external_memory.zig installs) run the queued finalizers at the
-//!   exit that finds the bit, before the frees and the report it also owes.
+//!   exit that finds the bit, before the frees and the report it also owes -
+//!   a SLICE of them (lane finpace1, v8_wrapper.cpp "The finalizers'
+//!   slices"): at most 500 us, then none until 1 ms has passed, the queue
+//!   letting exits pass meanwhile (DeferredTeardown.finalizer_skip) unless a
+//!   collection queued more (the bit `Owed.batch`, which the first pass also
+//!   sets); the first safe point after a collection runs every record an
+//!   earlier collection queued (the bound).
 //!
 //! A binding exit with nothing owed is unchanged: its one check of what the
 //! queue owes - the same compare as before - covers this bit too.
@@ -46,7 +52,9 @@
 //! InlinedFinalizationBuilder::AddFinalizer -> HeapObjectHeader::Finalize,
 //! heap-object-header.cc:27-39 -> the destructor). Crane's finalizers do
 //! engine work a cppgc destructor may not, so they run where that is
-//! allowed - the binding's return, not the allocation.
+//! allowed - the binding's return, not the allocation - and in slices of
+//! the same 500 us (lane finpace1): the drain of a whole collection's dead
+//! there was the stall lane stalls1 measured (65,400 Blobs, about 13 ms).
 //!
 //! INSIDE A CALLBACK. Script a native algorithm calls - a timer callback,
 //! an event listener, an observer - runs with that algorithm on the stack
