@@ -156,6 +156,14 @@ pub const HTMLMediaElement = struct {
             "remote",
         };
 
+        /// Attributes whose getter makes a new platform object per read
+        /// (codegen fresh_results.zig): one the binding cannot wrap is freed.
+        pub const fresh_result_attributes = .{
+            "buffered",
+            "played",
+            "seekable",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{
             .{ "load", "call_load", 0 },
