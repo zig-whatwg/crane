@@ -433,8 +433,10 @@ pub const LibcurlBackend = struct {
         // value is empty is sent as "Name;", curl's form for an empty value:
         // "Name:" would remove it instead.
         var has_content_type = false;
+        var has_content_length = false;
         for (request.headers) |header| {
             if (std.ascii.eqlIgnoreCase(header.name, "content-type")) has_content_type = true;
+            if (std.ascii.eqlIgnoreCase(header.name, "content-length")) has_content_length = true;
             const header_z = if (header.value.len == 0)
                 try std.fmt.allocPrintSentinel(ctx.allocator, "{s};", .{header.name}, 0)
             else
@@ -445,6 +447,19 @@ pub const LibcurlBackend = struct {
         if (request.body != null) {
             if (!has_content_type) ctx.header_list = curl.slist_append(ctx.header_list, "Content-Type:");
             ctx.header_list = curl.slist_append(ctx.header_list, "Expect:");
+            // A body Fetch gave no length - one made from a ReadableStream:
+            // HTTP-network-or-cache fetch steps 8.5-8.9 append no
+            // Content-Length - goes out with none. It goes out only on
+            // HTTP/2 (`require_http2`, HTTP-network fetch step 8.3), whose
+            // DATA frames end it; curl would add a length of its own from
+            // the bytes it holds (lib/http.c, unless the request names
+            // one). Chrome sends a request stream with neither header there
+            // (ruling smalls5-3): BuildRequestHeaders marks a chunked
+            // upload `Transfer-Encoding: chunked`, not a length, and
+            // CreateSpdyHeadersFromHttpRequest drops transfer-encoding
+            // (net/http/http_network_transaction.cc,
+            // net/spdy/spdy_http_utils.cc, at 263d3deaf7ce).
+            if (request.require_http2 and !has_content_length) ctx.header_list = curl.slist_append(ctx.header_list, "Content-Length:");
         }
         if (ctx.header_list != null) {
             _ = curl.easy_setopt(handle, curl.CURLOPT_HTTPHEADER, ctx.header_list);
