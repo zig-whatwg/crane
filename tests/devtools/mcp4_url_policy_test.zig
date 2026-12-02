@@ -64,10 +64,17 @@ test "--blockedUrlPattern: a blocked subresource fails, others load, emulate wil
     try testing.expect(!(try h.tool("emulate", "{\"pageId\":1,\"colorScheme\":\"dark\"}")).is_error);
 
     // McpContext.loadResource: validateUrlNotBlocked before the read (the
-    // file need not exist), inside resolveScriptSource's message.
-    const blocked = try h.tool("evaluate_script", "{\"pageId\":1,\"sourcePath\":\"file:///tmp/mcp4-blocked/source.js\"}");
+    // file need not exist), inside resolveScriptSource's message. The
+    // directory is canonical (no symbolic link on its path - macOS's /tmp is
+    // one), as the tool's path check makes every path.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "mcp4-blocked");
+    const dir = try tmp.dir.realPathFileAlloc(testing.io, "mcp4-blocked", h.arena.allocator());
+    const source_url = try std.fmt.allocPrint(h.arena.allocator(), "file://{s}/source.js", .{dir});
+    const blocked = try h.tool("evaluate_script", try std.fmt.allocPrint(h.arena.allocator(), "{{\"pageId\":1,\"sourcePath\":\"{s}\"}}", .{source_url}));
     try testing.expect(blocked.is_error);
-    try testing.expectEqualStrings("Error: Unable to read script source from file:///tmp/mcp4-blocked/source.js: Blocked by blocklist: file:///tmp/mcp4-blocked/source.js", blocked.text);
+    try testing.expectEqualStrings(try std.fmt.allocPrint(h.arena.allocator(), "Error: Unable to read script source from {s}: Blocked by blocklist: {s}", .{ source_url, source_url }), blocked.text);
 
     // Frame.goto refuses a URL the rules block, before navigating.
     var buf: [128]u8 = undefined;
