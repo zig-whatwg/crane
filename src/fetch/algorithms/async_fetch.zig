@@ -1411,12 +1411,25 @@ pub const AgentFetches = struct {
     /// swept - its client outlived its agent - and is left as it is: ending
     /// it would reach an engine that is gone.
     ///
-    /// A worker's agent ends with its global, so a keepalive fetch of a
-    /// worker ends here too, soon after the worker: unlike the browsers -
-    /// Chromium's KeepAliveURLLoaderService and Gecko's parent-process
-    /// FetchService outlive every worker - Crane has no network side above
-    /// the agent to hand it to (a worker's transfers are on its own
-    /// thread's multi handle). Feature-queue "KEEPALIVE PAST A WORKER'S END".
+    /// A worker's agent ends with its global, so a worker's kept keepalive
+    /// fetch ends here too. Its request has usually left by then (the
+    /// Browser's network thread sends it at once), but nothing that comes
+    /// after the worker's end is followed - a redirect, a slow answer, the
+    /// rest of an upload.
+    ///
+    /// GOLDEN RULE 2, a deviation from the spec text, as Chrome does. Fetch's
+    /// "terminate a fetch group" ends only the records whose request's
+    /// keepalive is false, so a worker's keepalive fetch would go on through
+    /// its redirect after the worker closes, and Firefox 161 and Safari 27 do
+    /// that. Chrome 157 drops it at the redirect: the first hop reaches the
+    /// server, the redirect's target never does (KeepAliveURLLoader, which
+    /// outlives a renderer, is a document's - content/browser/loader/
+    /// keep_alive_url_loader.h). Crane follows Chrome: the user's ruling
+    /// netthread1-8, 2026-12-02 (GitHub #32), on lane netthread1's probe of
+    /// all three (a dedicated worker's fetch(keepalive) to a 302 answered
+    /// 0 or 500 ms later, then self.close(); tmp/netthread1-q97/probe).
+    /// Pinned by tests/wpt/crane/netthread1-keepalive-closed-worker-
+    /// redirect.html.
     pub fn deinit(self: *AgentFetches) void {
         var i: usize = 0;
         while (i < self.live.items.len) {
