@@ -9115,6 +9115,8 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
         devtools_mod.addImport("platform", platform_mod);
         devtools_mod.addImport("browser", browser_mod);
         devtools_mod.addImport("html", html_mod);
+        // Network.emulateNetworkConditionsByRule's urlPattern (lane mcp4 F1).
+        devtools_mod.addImport("urlpattern", urlpattern_mod);
         devtools_mod.addImport("dom", dom_mod);
         devtools_mod.addImport("runtime", runtime_mod);
         devtools_mod.addImport("engine", engine_mod);

@@ -1185,7 +1185,8 @@ pub const FetchJob = struct {
         // `corsPreflightAnswered`.
         const needed = http_fetch.corsPreflightNeeded(allocator, self.request) catch return FetchError.OutOfMemory;
         if (!needed) return self.httpNetworkOrCacheFetch();
-        if (http_fetch.networkConditionsOf(self.request).offline) {
+        const conditions = http_fetch.networkConditionsOf(allocator, self.request) catch return FetchError.OutOfMemory;
+        if (conditions.offline) {
             const failed = internal_response.networkErrorWith(allocator, .internet_disconnected) catch return FetchError.OutOfMemory;
             return self.mainFetchFetched(failed);
         }

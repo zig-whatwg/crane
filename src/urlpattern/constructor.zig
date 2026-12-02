@@ -348,7 +348,14 @@ fn portEncoding(allocator: Allocator, value: []const u8) canonicalize.Canonicali
 }
 
 fn hostnameIsIPv6(value: []const u8) bool {
-    // Hostname pattern is an IPv6 address, steps 1-4.
+    // Hostname pattern is an IPv6 address.
+    // 1. If input's code point length is less than 2, return false. Each
+    //    prefix below is ASCII, so a byte length under 2 is the same test
+    //    for them: a lone "[" is a hostname, which the URL parser refuses
+    //    ("http://[": TypeError in Chrome 157 and in Node's URLPattern,
+    //    lane mcp4 probe tmp/probes/mcp4-netrules/ctor.mjs).
+    if (value.len < 2) return false;
+    // 2-5. "[", "{[" or "\\[" at its start.
     return std.mem.startsWith(u8, value, "[") or std.mem.startsWith(u8, value, "{[") or std.mem.startsWith(u8, value, "\\[");
 }
 
@@ -405,6 +412,13 @@ fn compileComponent(
     // RegExpCreate(regular expression string, flags), a throw caught and
     // turned into a TypeError (InvalidPattern, which the binding throws as
     // one). Evaluated now, so an invalid custom regexp fails construction.
+    // With no engine (a null realm, regexp.zig), a custom regexp group
+    // cannot run: refused, as Chrome's url_pattern::SimpleUrlPatternMatcher
+    // refuses a pattern with one (simple_url_pattern_matcher.h).
+    if (realm == null and hasRegexpGroups(parse_result.parts)) {
+        gen_result.deinit();
+        return ConstructorError.NotSupported;
+    }
     const regexp = Regexp.create(realm, gen_result.regex, ignore_case) catch |err| {
         gen_result.deinit();
         return switch (err) {
