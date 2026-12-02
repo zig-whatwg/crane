@@ -221,8 +221,8 @@ pub const XRInputSourcesChangeEvent = struct {
             return cached;
         }
         const value = try XRInputSourcesChangeEventImpl.get_session(instance);
+        try @import("dom").same_object_cache.made(instance, value, "session", .impl_keeps);
         state.own.cached_session = value;
-        @import("dom").same_object_cache.made(instance, value, "session");
         return value;
     }
 

@@ -156,6 +156,14 @@ pub const HTMLMediaElement = struct {
             "remote",
         };
 
+        /// Attributes whose getter makes a new platform object per read
+        /// (codegen fresh_results.zig): one the binding cannot wrap is freed.
+        pub const fresh_result_attributes = .{
+            "buffered",
+            "played",
+            "seekable",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{
             .{ "load", "call_load", 0 },
@@ -839,8 +847,8 @@ pub const HTMLMediaElement = struct {
             return cached;
         }
         const value = try HTMLMediaElementImpl.get_audioTracks(instance);
+        try @import("dom").same_object_cache.made(instance, value, "audioTracks", .impl_keeps);
         state.own.cached_audioTracks = value;
-        @import("dom").same_object_cache.made(instance, value, "audioTracks");
         return value;
     }
 
@@ -852,8 +860,8 @@ pub const HTMLMediaElement = struct {
             return cached;
         }
         const value = try HTMLMediaElementImpl.get_videoTracks(instance);
+        try @import("dom").same_object_cache.made(instance, value, "videoTracks", .impl_keeps);
         state.own.cached_videoTracks = value;
-        @import("dom").same_object_cache.made(instance, value, "videoTracks");
         return value;
     }
 
@@ -865,8 +873,8 @@ pub const HTMLMediaElement = struct {
             return cached;
         }
         const value = try HTMLMediaElementImpl.get_textTracks(instance);
+        try @import("dom").same_object_cache.made(instance, value, "textTracks", .impl_keeps);
         state.own.cached_textTracks = value;
-        @import("dom").same_object_cache.made(instance, value, "textTracks");
         return value;
     }
 
@@ -914,8 +922,8 @@ pub const HTMLMediaElement = struct {
             return cached;
         }
         const value = try HTMLMediaElementImpl.get_remote(instance);
+        try @import("dom").same_object_cache.made(instance, value, "remote", .impl_keeps);
         state.own.cached_remote = value;
-        @import("dom").same_object_cache.made(instance, value, "remote");
         return value;
     }
 

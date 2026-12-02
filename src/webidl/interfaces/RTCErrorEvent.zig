@@ -204,8 +204,8 @@ pub const RTCErrorEvent = struct {
             return cached;
         }
         const value = try RTCErrorEventImpl.get_error(instance);
+        try @import("dom").same_object_cache.made(instance, value, "error", .impl_keeps);
         state.own.cached_error = value;
-        @import("dom").same_object_cache.made(instance, value, "error");
         return value;
     }
 };

@@ -182,8 +182,8 @@ pub const XRPose = struct {
             return cached;
         }
         const value = try XRPoseImpl.get_transform(instance);
+        try @import("dom").same_object_cache.made(instance, value, "transform", .impl_keeps);
         state.own.cached_transform = value;
-        @import("dom").same_object_cache.made(instance, value, "transform");
         return value;
     }
 
@@ -195,8 +195,8 @@ pub const XRPose = struct {
             return cached;
         }
         const value = try XRPoseImpl.get_linearVelocity(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "linearVelocity", .impl_keeps);
         state.own.cached_linearVelocity = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "linearVelocity");
         return value;
     }
 
@@ -208,8 +208,8 @@ pub const XRPose = struct {
             return cached;
         }
         const value = try XRPoseImpl.get_angularVelocity(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "angularVelocity", .impl_keeps);
         state.own.cached_angularVelocity = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "angularVelocity");
         return value;
     }
 

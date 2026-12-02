@@ -201,8 +201,8 @@ pub const PushSubscription = struct {
             return cached;
         }
         const value = try PushSubscriptionImpl.get_options(instance);
+        try @import("dom").same_object_cache.made(instance, value, "options", .impl_keeps);
         state.own.cached_options = value;
-        @import("dom").same_object_cache.made(instance, value, "options");
         return value;
     }
 

@@ -204,8 +204,8 @@ pub const XRRigidTransform = struct {
             return cached;
         }
         const value = try XRRigidTransformImpl.get_position(instance);
+        try @import("dom").same_object_cache.made(instance, value, "position", .impl_keeps);
         state.own.cached_position = value;
-        @import("dom").same_object_cache.made(instance, value, "position");
         return value;
     }
 
@@ -217,8 +217,8 @@ pub const XRRigidTransform = struct {
             return cached;
         }
         const value = try XRRigidTransformImpl.get_orientation(instance);
+        try @import("dom").same_object_cache.made(instance, value, "orientation", .impl_keeps);
         state.own.cached_orientation = value;
-        @import("dom").same_object_cache.made(instance, value, "orientation");
         return value;
     }
 
@@ -234,8 +234,8 @@ pub const XRRigidTransform = struct {
             return cached;
         }
         const value = try XRRigidTransformImpl.get_inverse(instance);
+        try @import("dom").same_object_cache.made(instance, value, "inverse", .impl_keeps);
         state.own.cached_inverse = value;
-        @import("dom").same_object_cache.made(instance, value, "inverse");
         return value;
     }
 };

@@ -388,8 +388,8 @@ pub const SVGRectElement = struct {
             return cached;
         }
         const value = try SVGRectElementImpl.get_x(instance);
+        try @import("dom").same_object_cache.made(instance, value, "x", .impl_keeps);
         state.own.cached_x = value;
-        @import("dom").same_object_cache.made(instance, value, "x");
         return value;
     }
 
@@ -401,8 +401,8 @@ pub const SVGRectElement = struct {
             return cached;
         }
         const value = try SVGRectElementImpl.get_y(instance);
+        try @import("dom").same_object_cache.made(instance, value, "y", .impl_keeps);
         state.own.cached_y = value;
-        @import("dom").same_object_cache.made(instance, value, "y");
         return value;
     }
 
@@ -414,8 +414,8 @@ pub const SVGRectElement = struct {
             return cached;
         }
         const value = try SVGRectElementImpl.get_width(instance);
+        try @import("dom").same_object_cache.made(instance, value, "width", .impl_keeps);
         state.own.cached_width = value;
-        @import("dom").same_object_cache.made(instance, value, "width");
         return value;
     }
 
@@ -427,8 +427,8 @@ pub const SVGRectElement = struct {
             return cached;
         }
         const value = try SVGRectElementImpl.get_height(instance);
+        try @import("dom").same_object_cache.made(instance, value, "height", .impl_keeps);
         state.own.cached_height = value;
-        @import("dom").same_object_cache.made(instance, value, "height");
         return value;
     }
 
@@ -440,8 +440,8 @@ pub const SVGRectElement = struct {
             return cached;
         }
         const value = try SVGRectElementImpl.get_rx(instance);
+        try @import("dom").same_object_cache.made(instance, value, "rx", .impl_keeps);
         state.own.cached_rx = value;
-        @import("dom").same_object_cache.made(instance, value, "rx");
         return value;
     }
 
@@ -453,8 +453,8 @@ pub const SVGRectElement = struct {
             return cached;
         }
         const value = try SVGRectElementImpl.get_ry(instance);
+        try @import("dom").same_object_cache.made(instance, value, "ry", .impl_keeps);
         state.own.cached_ry = value;
-        @import("dom").same_object_cache.made(instance, value, "ry");
         return value;
     }
 };

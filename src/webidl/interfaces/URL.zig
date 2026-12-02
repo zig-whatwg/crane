@@ -340,8 +340,8 @@ pub const URL = struct {
             return cached;
         }
         const value = try URLImpl.get_searchParams(instance);
+        try @import("dom").same_object_cache.made(instance, value, "searchParams", .impl_keeps);
         state.own.cached_searchParams = value;
-        @import("dom").same_object_cache.made(instance, value, "searchParams");
         return value;
     }
 

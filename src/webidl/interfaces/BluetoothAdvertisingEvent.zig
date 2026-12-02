@@ -239,8 +239,8 @@ pub const BluetoothAdvertisingEvent = struct {
             return cached;
         }
         const value = try BluetoothAdvertisingEventImpl.get_device(instance);
+        try @import("dom").same_object_cache.made(instance, value, "device", .impl_keeps);
         state.own.cached_device = value;
-        @import("dom").same_object_cache.made(instance, value, "device");
         return value;
     }
 
@@ -272,8 +272,8 @@ pub const BluetoothAdvertisingEvent = struct {
             return cached;
         }
         const value = try BluetoothAdvertisingEventImpl.get_manufacturerData(instance);
+        try @import("dom").same_object_cache.made(instance, value, "manufacturerData", .impl_keeps);
         state.own.cached_manufacturerData = value;
-        @import("dom").same_object_cache.made(instance, value, "manufacturerData");
         return value;
     }
 
@@ -285,8 +285,8 @@ pub const BluetoothAdvertisingEvent = struct {
             return cached;
         }
         const value = try BluetoothAdvertisingEventImpl.get_serviceData(instance);
+        try @import("dom").same_object_cache.made(instance, value, "serviceData", .impl_keeps);
         state.own.cached_serviceData = value;
-        @import("dom").same_object_cache.made(instance, value, "serviceData");
         return value;
     }
 };

@@ -83,8 +83,8 @@ pub const ElementCSSInlineStyle = struct {
             return cached;
         }
         const value = try ElementCSSInlineStyleImpl.get_style(instance);
+        try @import("dom").same_object_cache.made(instance, value, "style", .per_miss);
         state.own.cached_style = value;
-        @import("dom").same_object_cache.made(instance, value, "style");
         return value;
     }
 
@@ -107,8 +107,8 @@ pub const ElementCSSInlineStyle = struct {
             return cached;
         }
         const value = try ElementCSSInlineStyleImpl.get_attributeStyleMap(instance);
+        try @import("dom").same_object_cache.made(instance, value, "attributeStyleMap", .per_miss);
         state.own.cached_attributeStyleMap = value;
-        @import("dom").same_object_cache.made(instance, value, "attributeStyleMap");
         return value;
     }
 };

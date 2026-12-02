@@ -289,8 +289,8 @@ pub const ServiceWorkerRegistration = struct {
             return cached;
         }
         const value = try ServiceWorkerRegistrationImpl.get_navigationPreload(instance);
+        try @import("dom").same_object_cache.made(instance, value, "navigationPreload", .per_miss);
         state.own.cached_navigationPreload = value;
-        @import("dom").same_object_cache.made(instance, value, "navigationPreload");
         return value;
     }
 
@@ -330,8 +330,8 @@ pub const ServiceWorkerRegistration = struct {
             return cached;
         }
         const value = try ServiceWorkerRegistrationImpl.get_index(instance);
+        try @import("dom").same_object_cache.made(instance, value, "index", .impl_keeps);
         state.own.cached_index = value;
-        @import("dom").same_object_cache.made(instance, value, "index");
         return value;
     }
 
@@ -343,8 +343,8 @@ pub const ServiceWorkerRegistration = struct {
             return cached;
         }
         const value = try ServiceWorkerRegistrationImpl.get_cookies(instance);
+        try @import("dom").same_object_cache.made(instance, value, "cookies", .per_miss);
         state.own.cached_cookies = value;
-        @import("dom").same_object_cache.made(instance, value, "cookies");
         return value;
     }
 
@@ -361,8 +361,8 @@ pub const ServiceWorkerRegistration = struct {
             return cached;
         }
         const value = try ServiceWorkerRegistrationImpl.get_paymentManager(instance);
+        try @import("dom").same_object_cache.made(instance, value, "paymentManager", .impl_keeps);
         state.own.cached_paymentManager = value;
-        @import("dom").same_object_cache.made(instance, value, "paymentManager");
         return value;
     }
 

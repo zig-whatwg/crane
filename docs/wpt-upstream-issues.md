@@ -47,7 +47,7 @@ of what was filed under the user's account, so each can be re-checked (`gh issue
 | wpt#63811 | issue | 2026-10-17 | MutationObserver-characterData PI subtest | open |
 | wpt#63812 | issue | 2026-10-17 | CSP sandbox-empty headers file name | open |
 | wpt#64332 | PR | 2026-10-28 | fetchLater same-origin-iframe quota expectation | open, no review |
-| wpt#64475 | issue | 2026-10-31 | dynamic-import microtasks basic.any.js Date.now() specifier | open; maintainer asked for a PR -> wpt#65105 |
+| wpt#64475 | issue | 2026-10-31 | dynamic-import microtasks basic.any.js Date.now() specifier | closed by wpt#65105 (merged 2026-11-13); on Crane's pin since 2026-12-02 (cherry-pick 6ab4d4075) |
 | wpt#64636 | issue | 2026-11-03 | navigation-timing-extended strict comparisons | open |
 | wpt#64827 | issue | 2026-11-05 | COEP reporting-to-endpoint lacks Reporting-Endpoints | open |
 | wpt#64870 | issue | 2026-11-06 | COEP reporting tests post Report.toJSON() across threads | CLOSED (tests changed upstream 2026-11-07, 585d7b6f39) |
@@ -55,7 +55,7 @@ of what was filed under the user's account, so each can be re-checked (`gh issue
 | wpt#64928 | issue | 2026-11-09 | customizable-select select-picker-hover-after-picking | open, 4 comments |
 | wpt#65066 | PR | 2026-11-11 | permissions/worker.https.html undeclared promise | MERGED 2026-11-12 (65989351d1) |
 | wpt#65067 | issue | 2026-11-11 | paste_text_with_text_transform requires window.testRunner | open, 1 comment |
-| wpt#65105 | PR | 2026-11-12 | dynamic-import microtasks: unique module specifier (fixes #64475) | open |
+| wpt#65105 | PR | 2026-11-12 | dynamic-import microtasks: unique module specifier (fixes #64475) | merged 2026-11-13; cherry-picked onto the pin 2026-12-02 |
 | wpt#65399 | issue | 2026-11-18 | template-for-move-cross-document: `after.previousSibling` is the script, not "A" | open |
 | wpt#65400 | issue | 2026-11-18 | fullscreen document-fullscreen-enabled-*-allowfullscreen*.sub.html (3 files): frame is same-origin | open |
 | wpt#65401 | issue | 2026-11-18 | event-handler-attributes-no-bc: `assert_false(window.ran)` on a never-set property | open |

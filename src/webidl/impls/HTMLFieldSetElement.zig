@@ -81,7 +81,9 @@ pub fn deinit(instance: *runtime.Instance) void {
         if (internal.validation.validity_traced) @import("engine").forgetTracedChild(instance, .{ .name = "validity" });
         internal.validation.deinit(instance.ctx.allocator);
         if (internal.elements_traced) @import("engine").forgetTracedChild(instance, .{ .name = "elements" });
-        if (!internal.elements_traced) if (liveChild(internal.elements, internal.elements_generation)) |collection| runtime.Instance.deinit(collection);
+        // Its destructor now; its storage now when no wrapper reaches it, else
+        // at its wrapper's end - a native read's collection has a weak one.
+        if (!internal.elements_traced) if (liveChild(internal.elements, internal.elements_generation)) |collection| runtime.gc.releaseOwned(collection);
         state.own._internal = null;
         States.destroy(instance);
     }
@@ -109,14 +111,19 @@ pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
 /// Getter for elements
 pub fn get_elements(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const internal = instance.getState(State).own._internal orelse return error.InvalidStateError;
-    if (liveChild(internal.elements, internal.elements_generation)) |collection| return collection;
+    // Kept as WebKit keeps a collection (dom.same_object_cache.keepCollection;
+    // lane keptchild1, GitHub #83): an edge once script has the owner, its
+    // own weak wrapper before - an edge from an owner no script wrapped held
+    // the collection strongly, and the collection's hold on its owner kept
+    // the owner's teardown, which ends that hold, from ever coming.
+    if (liveChild(internal.elements, internal.elements_generation)) |collection| {
+        if (!internal.elements_traced) internal.elements_traced = try @import("dom").same_object_cache.keepCollection(instance, collection, .{ .name = "elements" });
+        return collection;
+    }
     const collection = try interfaces.HTMLCollection.init(instance.ctx.allocator, instance.ctx);
     errdefer runtime.Instance.deinit(collection);
     try @import("dom").live_collections.formControls(collection, instance, true);
-    if (instance.ctx.hasEngine()) {
-        try @import("engine").traceChildChecked(instance, collection, .{ .name = "elements" });
-        internal.elements_traced = true;
-    }
+    internal.elements_traced = try @import("dom").same_object_cache.keepCollection(instance, collection, .{ .name = "elements" });
     internal.elements = collection;
     internal.elements_generation = runtime.SlabAllocator.generationOf(collection);
     return collection;

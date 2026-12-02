@@ -203,8 +203,8 @@ pub const RTCDtlsTransport = struct {
             return cached;
         }
         const value = try RTCDtlsTransportImpl.get_iceTransport(instance);
+        try @import("dom").same_object_cache.made(instance, value, "iceTransport", .impl_keeps);
         state.own.cached_iceTransport = value;
-        @import("dom").same_object_cache.made(instance, value, "iceTransport");
         return value;
     }
 

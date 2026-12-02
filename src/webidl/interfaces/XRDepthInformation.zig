@@ -209,8 +209,8 @@ pub const XRDepthInformation = struct {
             return cached;
         }
         const value = try XRDepthInformationImpl.get_normDepthBufferFromNormView(instance);
+        try @import("dom").same_object_cache.made(instance, value, "normDepthBufferFromNormView", .impl_keeps);
         state.own.cached_normDepthBufferFromNormView = value;
-        @import("dom").same_object_cache.made(instance, value, "normDepthBufferFromNormView");
         return value;
     }
 
@@ -229,8 +229,8 @@ pub const XRDepthInformation = struct {
             return cached;
         }
         const value = try mixins.XRViewGeometry.get_transform(instance);
+        try @import("dom").same_object_cache.made(instance, value, "transform", .impl_keeps);
         state.own.cached_transform = value;
-        @import("dom").same_object_cache.made(instance, value, "transform");
         return value;
     }
 };

@@ -181,8 +181,8 @@ pub const CSSFontFaceRule = struct {
             return cached;
         }
         const value = try CSSFontFaceRuleImpl.get_style(instance);
+        try @import("dom").same_object_cache.made(instance, value, "style", .per_miss);
         state.own.cached_style = value;
-        @import("dom").same_object_cache.made(instance, value, "style");
         return value;
     }
 

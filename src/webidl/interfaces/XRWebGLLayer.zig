@@ -263,8 +263,8 @@ pub const XRWebGLLayer = struct {
             return cached;
         }
         const value = try XRWebGLLayerImpl.get_framebuffer(instance);
+        if (value) |child| try @import("dom").same_object_cache.made(instance, child, "framebuffer", .impl_keeps);
         state.own.cached_framebuffer = value;
-        if (value) |child| @import("dom").same_object_cache.made(instance, child, "framebuffer");
         return value;
     }
 

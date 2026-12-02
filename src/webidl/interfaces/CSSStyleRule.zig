@@ -204,8 +204,8 @@ pub const CSSStyleRule = struct {
             return cached;
         }
         const value = try CSSStyleRuleImpl.get_style(instance);
+        try @import("dom").same_object_cache.made(instance, value, "style", .per_miss);
         state.own.cached_style = value;
-        @import("dom").same_object_cache.made(instance, value, "style");
         return value;
     }
 
@@ -228,8 +228,8 @@ pub const CSSStyleRule = struct {
             return cached;
         }
         const value = try CSSStyleRuleImpl.get_styleMap(instance);
+        try @import("dom").same_object_cache.made(instance, value, "styleMap", .per_miss);
         state.own.cached_styleMap = value;
-        @import("dom").same_object_cache.made(instance, value, "styleMap");
         return value;
     }
 };

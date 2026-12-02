@@ -423,8 +423,8 @@ pub const SVGTextContentElement = struct {
             return cached;
         }
         const value = try SVGTextContentElementImpl.get_textLength(instance);
+        try @import("dom").same_object_cache.made(instance, value, "textLength", .impl_keeps);
         state.own.cached_textLength = value;
-        @import("dom").same_object_cache.made(instance, value, "textLength");
         return value;
     }
 
@@ -436,8 +436,8 @@ pub const SVGTextContentElement = struct {
             return cached;
         }
         const value = try SVGTextContentElementImpl.get_lengthAdjust(instance);
+        try @import("dom").same_object_cache.made(instance, value, "lengthAdjust", .impl_keeps);
         state.own.cached_lengthAdjust = value;
-        @import("dom").same_object_cache.made(instance, value, "lengthAdjust");
         return value;
     }
 

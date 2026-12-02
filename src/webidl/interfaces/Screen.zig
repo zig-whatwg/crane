@@ -226,8 +226,8 @@ pub const Screen = struct {
             return cached;
         }
         const value = try ScreenImpl.get_orientation(instance);
+        try @import("dom").same_object_cache.made(instance, value, "orientation", .per_miss);
         state.own.cached_orientation = value;
-        @import("dom").same_object_cache.made(instance, value, "orientation");
         return value;
     }
 

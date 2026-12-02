@@ -371,8 +371,8 @@ pub const SVGPolygonElement = struct {
             return cached;
         }
         const value = try mixins.SVGAnimatedPoints.get_points(instance);
+        try @import("dom").same_object_cache.made(instance, value, "points", .impl_keeps);
         state.own.cached_points = value;
-        @import("dom").same_object_cache.made(instance, value, "points");
         return value;
     }
 
@@ -384,8 +384,8 @@ pub const SVGPolygonElement = struct {
             return cached;
         }
         const value = try mixins.SVGAnimatedPoints.get_animatedPoints(instance);
+        try @import("dom").same_object_cache.made(instance, value, "animatedPoints", .impl_keeps);
         state.own.cached_animatedPoints = value;
-        @import("dom").same_object_cache.made(instance, value, "animatedPoints");
         return value;
     }
 };
