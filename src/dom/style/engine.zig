@@ -2614,6 +2614,14 @@ fn findKeyframesEntry(res: *Resolution, node: *NodeBase, declaring_scope: u64, n
             if (res.active.scopeOf(root)) |scope| {
                 if (keyframesEntryIn(res, scope.sheets.items, name)) |entry| return entry;
             }
+            // SVG 2 5.5.3: a use-element shadow tree cloned from another
+            // document has that document's sheets (collectMatched). They
+            // were made active when its instance matched them; a failure to
+            // make them so now finds no @keyframes there.
+            if (svg_use_shadow.ruleSourceOf(root)) |source| if (source == .document) {
+                const sheets = otherDocumentSheets(res, source.document) catch &.{};
+                if (keyframesEntryIn(res, sheets, name)) |entry| return entry;
+            };
             break;
         }
         if (isShadowRoot(root)) {
@@ -3055,16 +3063,22 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
         // SVG 2 5.5.3: an element instance of a use-element shadow tree,
         // which has no sheets of its own (no style element is instanced),
         // matches the sheets of the tree its use element's reference
-        // resolved in (dom.svg_use_shadow.ruleTreeOf, which cites the
-        // browsers) - matched in its own shadow tree (`matcher`: the use
-        // element is the featureless host, so a selector whose ancestors
-        // were not cloned does not match), in its own tree context as its
-        // style attribute is (Blink MatchElementScopeRules:
-        // BeginAddingAuthorRulesForTreeScope(element.GetTreeScope())), the
-        // values keeping the sheets' tree scope for the names they reference
-        // (Blink ScopedRuleTreeScope(element_scope_resolver->GetTreeScope())).
-        if (svg_use_shadow.ruleTreeOf(root)) |tree| {
-            if (tree.node_type == NodeBase.DOCUMENT_NODE) {
+        // resolved in, or of the other document it was cloned from
+        // (dom.svg_use_shadow.ruleSourceOf, which cites the browsers) -
+        // matched in its own shadow tree (`matcher`: the use element is the
+        // featureless host, so a selector whose ancestors were not cloned
+        // does not match), in its own tree context as its style attribute is
+        // (Blink MatchElementScopeRules: BeginAddingAuthorRulesForTreeScope(
+        // element.GetTreeScope())), the values keeping the sheets' tree scope
+        // for the names they reference (Blink ScopedRuleTreeScope(
+        // element_scope_resolver->GetTreeScope())); another document's sheets
+        // name the shadow tree's scope, where `findKeyframesEntry` finds
+        // their @keyframes. Their conditions are evaluated with this
+        // document's media ("CSS media queries within a shadow tree's scope
+        // are evaluated using the same device features and dimensions as the
+        // corresponding light document").
+        if (svg_use_shadow.ruleSourceOf(root)) |source| switch (source) {
+            .tree => |tree| if (tree.node_type == NodeBase.DOCUMENT_NODE) {
                 for (res.active.sheets.items) |*s| {
                     try matchContents(res, &matcher, element, keys, s.contents, pseudo, is_html, quirks, .{ .origin = .author, .order = s.order_base, .tree_depth = own_depth }, s, null);
                 }
@@ -3072,8 +3086,12 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
                 for (scope.sheets.items) |*s| {
                     try matchContents(res, &matcher, element, keys, s.contents, pseudo, is_html, quirks, .{ .origin = .author, .order = s.order_base, .tree_depth = own_depth, .tree_scope = .{ .serial = scopeSerial(scope.root) } }, s, null);
                 }
-            }
-        }
+            },
+            .document => |other| for (try otherDocumentSheets(res, other)) |*s| {
+                try matchContents(res, &matcher, element, keys, s.contents, pseudo, is_html, quirks, .{ .origin = .author, .order = s.order_base, .tree_depth = own_depth, .tree_scope = .{ .serial = own_scope } }, s, null);
+            },
+            .none => {},
+        };
     }
     // A shadow host: its shadow tree's :host rules, the host featureless
     // there (3.1.1), in the shadow tree's - inner - context.
@@ -3169,6 +3187,18 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
 /// Reuse the existing document-local shadow identity, never a new counter.
 fn scopeSerial(root: *NodeBase) u64 {
     return tree_scope.serialOf(instanceOf(root) orelse return 0);
+}
+
+/// The active sheets of `other`, a document a use-element shadow tree was
+/// cloned from (SVG 2 5.5.3: "the stylesheet objects generated when
+/// processing that document apply to the shadow tree"); none for this
+/// resolution's own document. They live as long as that document, which the
+/// SVG resource cache keeps for this one's life (style/svg_resources.zig).
+fn otherDocumentSheets(res: *Resolution, other: *runtime.Instance) Error![]const ActiveSheet {
+    const engine = hooks.engineOf(other) orelse return &.{};
+    if (engine == res.engine) return &.{};
+    const active = try engine.ensureActive(other);
+    return active.sheets.items;
 }
 
 const SpecificityOverride = enum { zero };
