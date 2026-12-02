@@ -22,6 +22,8 @@
 //!   the thread runs or it misses what the thread already did; the journal
 //!   leaves the field out, and the report prints no instruction ratio for
 //!   such rows;
+//! - cycles: not measured, for the same reason; the journal leaves the
+//!   field out, and the report prints no clock for such rows;
 //! - start: starttime of /proc/<pid>/stat, in clock ticks since boot.
 //!
 //! The parsers take text, so they are tested on every OS; the readers use
@@ -227,6 +229,8 @@ pub fn usageOf(pid: i32) ?Usage {
         .pid = pid,
         .cpu_ns = ticksToNs(stat.utime + stat.stime, per_second),
         .instructions = 0,
+        // Not measured, as instructions (above): the journal leaves it out.
+        .cycles = 0,
         .footprint = status.footprint(),
         .resident = status.vm_rss orelse 0,
         .start_abs = stat.starttime,

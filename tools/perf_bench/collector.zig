@@ -6,7 +6,10 @@
 //! The harness's marks (tests/perf/harness.js):
 //!   loaded  the page's load event; `load_ms` from its time origin
 //!   begin   a timed workload's samples start
-//!   end     ... and end: `ops` per sample, `wall_ms` per sample
+//!   end     ... and end: `ops` per sample, `wall_ms` per sample, and
+//!           `warmup`: the untimed runs before the begin mark and their
+//!           time (`runs`, `ms`), held to the run's floor (`warmup_min_runs`,
+//!           `warmup_min_ms`: a row whose page fell short fails, naming both)
 //!   step    a chain's document loaded: `step`, `load_ms`
 //!   error   a workload threw (`unsupported`: it needs what the engine lacks)
 //!   log     a line for the run's log
@@ -22,7 +25,7 @@
 //!           heap the engine told the page, when it does)
 //!   after   ... and have been made and kept: `ops` of them, `wall_ms` the
 //!           one sample of making them, `gc` and `js_heap` as for before
-//! A timed record's CPU and instructions are the process set's between its
+//! A timed record's CPU, instructions and cycles are the process set's between its
 //! begin and end readings; its memory, the footprints at both and the peak
 //! the 50 ms sampler saw between them - and, where the host keeps one, the
 //! kernel's high-water mark over the same span (`footprint_peak_hw`: the
@@ -49,6 +52,14 @@ pub const Mark = struct {
     gc: []const u8 = "",
     /// before, after: the engine's JS heap as the page read it, bytes.
     js_heap: ?f64 = null,
+    /// end: the warm-up the page ran before its begin mark (harness.js:
+    /// `runs` untimed runs, `ms` from the first's start to the last's end).
+    warmup: ?MarkWarmup = null,
+};
+
+pub const MarkWarmup = struct {
+    runs: u32 = 0,
+    ms: f64 = 0,
 };
 
 /// Whether a before or after mark's page could ask the engine for a full
@@ -123,6 +134,11 @@ pub const Collector = struct {
     /// every process's high-water interval again right after that mark's
     /// reading (proc.resetPeak).
     hw_armed: bool = false,
+    /// The warm-up floor the run asked a timed page for (the URL's `warmup`
+    /// and `warmup_ms`: runner.zig `warmupFloorFor`); 0 and 0 for any other
+    /// page. A timed row whose page did not honour it fails, naming both.
+    warmup_min_runs: u32 = 0,
+    warmup_min_ms: u32 = 0,
 
     const Before = struct { gc: []const u8, js_heap: ?f64 };
 
@@ -190,6 +206,13 @@ pub const Collector = struct {
             r.wall_ms = try self.arena.dupe(f64, mark.wall_ms);
             r.cpu_ms = delta.cpuMs();
             r.instructions = if (delta.instructions > 0) delta.instructions else null;
+            r.cycles = if (delta.cycles > 0) delta.cycles else null;
+            if (mark.warmup) |wu| r.warmup = .{
+                .min_runs = self.warmup_min_runs,
+                .min_ms = @floatFromInt(self.warmup_min_ms),
+                .runs = wu.runs,
+                .ms = wu.ms,
+            };
             const sampled = @max(p.peak, @max(footprint, p.footprint_start));
             r.memory = .{
                 .footprint_start = p.footprint_start,
@@ -202,6 +225,12 @@ pub const Collector = struct {
             if (r.wall_ms.len == 0 or r.ops == 0) {
                 r.status = .@"error";
                 r.message = "the end mark carried no samples";
+            } else if (try self.warmupShortfall(p.workload, mark.warmup)) |why_not| {
+                // Timed before the clock was up, or by a harness that knows
+                // no floor: not a sample of the method the run asked for.
+                r.status = .@"error";
+                r.message = why_not;
+                r.warmup = null;
             }
             try self.records.append(self.arena, r);
         } else if (std.mem.eql(u8, t, "before")) {
@@ -300,6 +329,20 @@ pub const Collector = struct {
     fn highWater(mark: ?u64, sampled: u64) ?u64 {
         const m = mark orelse return null;
         return @max(m, sampled);
+    }
+
+    /// Why a timed row's warm-up falls short of the floor the run asked
+    /// for, naming the row, the floor and what the page ran; null when it
+    /// does not (or the run asked for no floor in time).
+    fn warmupShortfall(self: *Collector, workload: []const u8, warmup: ?MarkWarmup) !?[]const u8 {
+        const wu = warmup orelse {
+            // A harness from before the floor in time reports none: its
+            // row stands only where the run asked for no such floor.
+            if (self.warmup_min_ms == 0) return null;
+            return try std.fmt.allocPrint(self.arena, "{s}: the page reported no warm-up; the run asked for at least {d} runs and {d} ms", .{ workload, self.warmup_min_runs, self.warmup_min_ms });
+        };
+        if (wu.runs >= self.warmup_min_runs and wu.ms >= @as(f64, @floatFromInt(self.warmup_min_ms))) return null;
+        return try std.fmt.allocPrint(self.arena, "{s}: the page warmed up for {d} runs in {d:.1} ms, under the floor the run asked for (at least {d} runs and {d} ms)", .{ workload, wu.runs, wu.ms, self.warmup_min_runs, self.warmup_min_ms });
     }
 
     fn note(self: *Collector, comptime fmt: []const u8, args: anytype) !void {
@@ -446,7 +489,7 @@ const testing = std.testing;
 
 fn fakeReading(pid: i32, cpu_ns: u64, footprint: u64) proc.Reading {
     var r: proc.Reading = .{};
-    r.usages[0] = .{ .pid = pid, .cpu_ns = cpu_ns, .instructions = cpu_ns * 3, .footprint = footprint, .resident = footprint * 2 };
+    r.usages[0] = .{ .pid = pid, .cpu_ns = cpu_ns, .instructions = cpu_ns * 3, .cycles = cpu_ns * 4, .footprint = footprint, .resident = footprint * 2 };
     r.count = 1;
     return r;
 }
@@ -481,6 +524,7 @@ test "timed: begin and end make one record, with the CPU and memory between them
     try testing.expectEqualStrings("dom.a", r.workload);
     try testing.expectEqual(@as(?f64, 10), r.cpu_ms);
     try testing.expectEqual(@as(?u64, 30_000_000), r.instructions);
+    try testing.expectEqual(@as(?u64, 40_000_000), r.cycles);
     try testing.expectEqual(@as(u64, 150), r.memory.?.footprint_start);
     try testing.expectEqual(@as(u64, 200), r.memory.?.footprint_end);
     try testing.expectEqual(@as(u64, 400), r.memory.?.footprint_peak);
@@ -488,6 +532,65 @@ test "timed: begin and end make one record, with the CPU and memory between them
     try testing.expectEqual(journal.Status.unsupported, records[2].status);
     try testing.expectEqualStrings("TypeError: x", records[2].message.?);
     try journal.validate(records[2]);
+}
+
+test "a host that counts neither instructions nor cycles (Linux): the record leaves both out" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var c: Collector = .{ .arena = a, .base = test_base, .page = .{ .page = "p.html", .kind = .timed, .workloads = &.{"dom.a"} } };
+    var begin = fakeReading(9, 2_000_000, 150);
+    begin.usages[0].instructions = 0;
+    begin.usages[0].cycles = 0;
+    var end = fakeReading(9, 12_000_000, 200);
+    end.usages[0].instructions = 0;
+    end.usages[0].cycles = 0;
+    try c.onMark(.{ .type = "loaded", .load_ms = 20 }, 300, &begin);
+    try c.onMark(.{ .type = "begin", .workload = "dom.a" }, 310, &begin);
+    try c.onMark(.{ .type = "end", .workload = "dom.a", .ops = 1000, .wall_ms = &.{5.0} }, 330, &end);
+    const r = c.records.items[0];
+    try testing.expectEqual(@as(?f64, 10), r.cpu_ms);
+    try testing.expectEqual(@as(?u64, null), r.instructions);
+    try testing.expectEqual(@as(?u64, null), r.cycles);
+}
+
+test "timed: the warm-up the page ran is recorded with the run's floor; a page that did not honour the floor fails the row, naming both" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var c: Collector = .{ .arena = a, .base = test_base, .page = .{ .page = "p.html", .kind = .timed, .workloads = &.{ "fetch.a", "fetch.b", "fetch.c" } }, .warmup_min_runs = 3, .warmup_min_ms = 200 };
+    try c.onMark(.{ .type = "loaded", .load_ms = 20 }, 300, &fakeReading(9, 1_000_000, 100));
+    // Honoured: 41 runs in 203.5 ms.
+    try c.onMark(.{ .type = "begin", .workload = "fetch.a" }, 310, &fakeReading(9, 2_000_000, 150));
+    try c.onMark(.{ .type = "end", .workload = "fetch.a", .ops = 3, .wall_ms = &.{3.2}, .warmup = .{ .runs = 41, .ms = 203.5 } }, 330, &fakeReading(9, 12_000_000, 200));
+    // Three runs, but not for 200 ms.
+    try c.onMark(.{ .type = "begin", .workload = "fetch.b" }, 340, &fakeReading(9, 12_000_000, 200));
+    try c.onMark(.{ .type = "end", .workload = "fetch.b", .ops = 3, .wall_ms = &.{4.1}, .warmup = .{ .runs = 3, .ms = 12.4 } }, 350, &fakeReading(9, 22_000_000, 200));
+    // No warm-up reported at all: a harness older than the floor.
+    try c.onMark(.{ .type = "begin", .workload = "fetch.c" }, 360, &fakeReading(9, 22_000_000, 200));
+    try c.onMark(.{ .type = "end", .workload = "fetch.c", .ops = 3, .wall_ms = &.{4.0} }, 370, &fakeReading(9, 32_000_000, 200));
+    const rs = c.records.items;
+    try testing.expectEqual(@as(usize, 3), rs.len);
+    try testing.expectEqual(journal.Status.ok, rs[0].status);
+    try testing.expectEqual(journal.Warmup{ .min_runs = 3, .min_ms = 200, .runs = 41, .ms = 203.5 }, rs[0].warmup.?);
+    try journal.validate(rs[0]);
+    try testing.expectEqual(journal.Status.@"error", rs[1].status);
+    try testing.expectEqualStrings("fetch.b: the page warmed up for 3 runs in 12.4 ms, under the floor the run asked for (at least 3 runs and 200 ms)", rs[1].message.?);
+    try journal.validate(rs[1]);
+    try testing.expectEqual(journal.Status.@"error", rs[2].status);
+    try testing.expectEqualStrings("fetch.c: the page reported no warm-up; the run asked for at least 3 runs and 200 ms", rs[2].message.?);
+    try journal.validate(rs[2]);
+
+    // A run that asked for no floor in time (`--warmup-ms=0`, perf_bench
+    // check) takes a page's row with or without a warm-up.
+    var plain: Collector = .{ .arena = a, .base = test_base, .page = .{ .page = "p.html", .kind = .timed, .workloads = &.{ "fetch.a", "fetch.b" } } };
+    try plain.onMark(.{ .type = "begin", .workload = "fetch.a" }, 310, &fakeReading(9, 2_000_000, 150));
+    try plain.onMark(.{ .type = "end", .workload = "fetch.a", .ops = 3, .wall_ms = &.{3.2} }, 330, &fakeReading(9, 12_000_000, 200));
+    try plain.onMark(.{ .type = "begin", .workload = "fetch.b" }, 340, &fakeReading(9, 12_000_000, 200));
+    try plain.onMark(.{ .type = "end", .workload = "fetch.b", .ops = 3, .wall_ms = &.{3.2}, .warmup = .{ .runs = 1, .ms = 3.3 } }, 350, &fakeReading(9, 22_000_000, 200));
+    try testing.expectEqual(journal.Status.ok, plain.records.items[0].status);
+    try testing.expectEqual(@as(?journal.Warmup, null), plain.records.items[0].warmup);
+    try testing.expectEqual(journal.Warmup{ .min_runs = 0, .min_ms = 0, .runs = 1, .ms = 3.3 }, plain.records.items[1].warmup.?);
 }
 
 fn hwReading(pid: i32, footprint: u64, interval: u64, lifetime: u64) proc.Reading {
