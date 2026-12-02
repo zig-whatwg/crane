@@ -298,7 +298,7 @@ test "from-to: interpolate from 'from' to 'to'; discrete: from for the first hal
     try expectSample(&d, 1, 1, 1, 0);
 
     // Discrete from-to with keyTimes: "to" from the second key time.
-    var k = (try make(.{ .from = "a", .to = "b", .key_times = "0; 0.25" }, discrete_type)).?;
+    var k = (try make(.{ .from = "a", .to = "b", .key_times = "0; 0.25", .calc_mode = "discrete" }, discrete_type)).?;
     defer k.deinit();
     try expectSample(&k, 0.2, 0, 0, 0);
     try expectSample(&k, 0.25, 1, 1, 0);
