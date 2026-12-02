@@ -52,7 +52,9 @@ pub fn call_read(instance: *runtime.Instance) anyerror!runtime.JSValue {
         return sw.give(try realm.promiseRejectedWithTypeError("The reader has been released"));
     // Steps 2-3: a promise, and a read request that settles it.
     const request = try srd.PromiseReadRequest.create(realm, reader.allocator);
-    const promise = try js.clone(request.deferred.promise);
+    // The request only settles it: handed out, held by nothing else while
+    // it waits (lane leak2).
+    const promise = request.takePromise();
     // Step 4: Perform ! ReadableStreamDefaultReaderRead(this, readRequest).
     srd.defaultReaderRead(realm, reader, request.asReadRequest());
     // Step 5: Return promise.

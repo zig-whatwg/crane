@@ -831,22 +831,54 @@ pub fn get_outerHTML(instance: *runtime.Instance) anyerror!runtime.DOMString {
     return @import("html").serialization.outer(instance);
 }
 
-/// Getter for scrollTop
-/// CSSOM View §3.1 - Returns scroll position from top
-/// Returns 0 for non-rendered elements (no layout engine)
+/// Getter for scrollTop: CSSOM View 6, "The scrollTop attribute, on
+/// getting" - steps 1-7 route the root element, and the body element of a
+/// quirks-mode document, to the viewport (window.scrollY); step 8, "If the
+/// element does not have any associated box ... return zero": Crane lays
+/// nothing out, so every other element answers 0 (a renderer answers the
+/// box). Style is updated first, as browsers do.
 pub fn get_scrollTop(instance: *runtime.Instance) anyerror!f64 {
     // CSSOM View: update style first, as browsers do (dom.style.engine.updateStyleForRead).
     dom.style.engine.updateStyleForRead(instance);
-    return 0.0;
+    const window = viewportWindowOf(instance) orelse return 0.0;
+    return interfaces.Window.get_scrollY(window);
 }
 
-/// Getter for scrollLeft
-/// CSSOM View §3.1 - Returns scroll position from left
-/// Returns 0 for non-rendered elements (no layout engine)
+/// CSSOM View's routing of an element to the viewport (scrollTop/scrollLeft
+/// steps 1-7; scroll() steps 3-9): the Window whose viewport the element
+/// stands for, or null.
+/// 1. "Let document be the element's node document." 2. "If document is not
+/// the active document, return" - 3. "Let window be the value of document's
+/// defaultView attribute." 4. "If window is null, return" - 5. "If the
+/// element is the root element and document is in quirks mode, return" - 6.
+/// the root element is the viewport's. 7. "If the element is the body
+/// element, document is in quirks mode, and the element is not potentially
+/// scrollable" - which needs a box, and Crane lays nothing out: never
+/// potentially scrollable - the body is the viewport's too.
+fn viewportWindowOf(instance: *runtime.Instance) ?*runtime.Instance {
+    const document = (interfaces.Node.get_ownerDocument(instance) catch null) orelse return null;
+    // An active document: one whose realm can still run (a removed iframe's
+    // document has no default view, or none that can be fully active again).
+    if (dom.document_activity.activity(document, runtime.SlabAllocator.generationOf(document)) == .gone) return null;
+    const window: *runtime.Instance = @ptrCast(@alignCast((interfaces.Document.get_defaultView(document) catch null) orelse return null));
+    var mode = interfaces.Document.get_compatMode(document) catch return null;
+    defer mode.deinit(instance.ctx.allocator);
+    const quirks = std.mem.eql(u8, mode.asSlice(), "BackCompat");
+    const root = interfaces.Document.get_documentElement(document) catch null;
+    if (root == instance) return if (quirks) null else window;
+    if (quirks) {
+        const body = interfaces.Document.get_body(document) catch null;
+        if (body == instance) return window;
+    }
+    return null;
+}
+
+/// Getter for scrollLeft: as scrollTop, the x axis (window.scrollX).
 pub fn get_scrollLeft(instance: *runtime.Instance) anyerror!f64 {
     // CSSOM View: update style first, as browsers do (dom.style.engine.updateStyleForRead).
     dom.style.engine.updateStyleForRead(instance);
-    return 0.0;
+    const window = viewportWindowOf(instance) orelse return 0.0;
+    return interfaces.Window.get_scrollX(window);
 }
 
 /// Getter for scrollWidth
@@ -1832,17 +1864,71 @@ pub fn call_computedStyleMap(instance: *runtime.Instance) anyerror!*runtime.Inst
     return dom.style.typed_om.computedMap(instance);
 }
 
-/// Operation: scroll
-/// CSSOM View §5.1 - Scrolls the element to the given coordinates
-/// Spec: https://drafts.csswg.org/cssom-view/#dom-element-scroll
-///
-/// Without a layout engine, this is a no-op (returns sentinel for undefined)
+/// Operation: scroll(options) - CSSOM View 6, "The scroll() method":
+/// 1. "If invoked with one argument: Let options be the argument. Normalize
+/// non-finite values for left and top ... if present. Let x be the value of
+/// the left dictionary member of options, if present, or the element's
+/// current scroll position on the x axis otherwise. Let y be [the same for
+/// top]." Then `scrollElement`.
 pub fn call_scroll(instance: *runtime.Instance, options: webidl.Opt(dictionaries.ScrollToOptions)) anyerror!runtime.JSValue {
-    _ = instance;
-    _ = options;
-    // No-op without layout engine - returns undefined
-    // TODO: Should return a resolved Promise<undefined>
-    return runtime.JSValue.jsUndefined;
+    const opts: dictionaries.ScrollToOptions = if (options.wasPassed()) options.getValue() else .{ .base = .{} };
+    return scrollElement(instance, normalizedOrNull(opts.left), normalizedOrNull(opts.top));
+}
+
+/// Operation: scroll(x, y) - step 2: "If invoked with two arguments: ...
+/// Let x and y be the arguments, respectively. Normalize non-finite values
+/// for x and y. Let the left dictionary member of options have the value x.
+/// Let the top dictionary member of options have the value y."
+pub fn call_scroll__1(instance: *runtime.Instance, x: f64, y: f64) anyerror!runtime.JSValue {
+    return scrollElement(instance, normalizeNonFinite(x), normalizeNonFinite(y));
+}
+
+/// CSSOM View "normalize non-finite values": NaN and the infinities become 0.
+fn normalizeNonFinite(value: f64) f64 {
+    return if (std.math.isFinite(value)) value else 0;
+}
+
+fn normalizedOrNull(value: ?f64) ?f64 {
+    return if (value) |v| normalizeNonFinite(v) else null;
+}
+
+/// The scroll() method, steps 3-12, with `left`/`top` as options has them
+/// (null: absent), already normalized. It returns the promise the scroll
+/// resolves: Promise<ScrollResult> (w3c/csswg-drafts PR #12355, #14556).
+fn scrollElement(instance: *runtime.Instance, left: ?f64, top: ?f64) !runtime.JSValue {
+    // Steps 3-7: not active, no window, or the root element of a quirks-mode
+    // document: "return a promise resolved with a non-interrupted scroll
+    // result" - settled in a DOM manipulation task, as Chrome settles every
+    // scroll promise ([ruling codegen1-5], dom.scroll_promises).
+    if (viewportWindowOf(instance)) |window| {
+        const document = (interfaces.Node.get_ownerDocument(instance) catch null).?;
+        const root = interfaces.Document.get_documentElement(document) catch null;
+        if (root == instance) {
+            // Step 8: "If the element is the root element, return the
+            // Promise returned by scroll() on window after the method is
+            // invoked with scrollX on window as first argument and y as
+            // second argument" - the spec text keeps the viewport's x, but
+            // Chrome 157/158, Firefox 161 and Safari 27.0.1 all scroll the
+            // viewport to options' left when it is present
+            // (documentElement.scrollTo(50, 30) -> scrollX 50, scrollY 30;
+            // scrollTo({left: 70}) from (20, 20) -> (70, 20):
+            // tmp/probes/codegen1/pages/p5.html), so x is left, else the
+            // viewport's: golden rule 2, [ruling codegen1-7].
+            const x = left orelse try interfaces.Window.get_scrollX(window);
+            const y = top orelse try interfaces.Window.get_scrollY(window);
+            return interfaces.Window.call_scroll__1(window, x, y);
+        }
+        // Step 9: the body element of a quirks-mode document, not
+        // potentially scrollable (`viewportWindowOf`): "return the Promise
+        // returned by scroll() on window after the method is invoked with
+        // options as the only argument".
+        return interfaces.Window.call_scroll(window, webidl.Opt(dictionaries.ScrollToOptions).passed(.{ .base = .{}, .left = left, .top = top }));
+    }
+    // Step 10: "If the element does not have any associated box, the element
+    // has no associated scrolling box, or the element has no overflow, return
+    // a promise resolved with a non-interrupted scroll result" - Crane lays
+    // nothing out, so no element has a box (a renderer answers it).
+    return dom.scroll_promises.settled(instance);
 }
 
 /// Operation: getClientRects
@@ -1859,17 +1945,26 @@ pub fn call_getClientRects(instance: *runtime.Instance) anyerror!*runtime.Instan
     return interfaces.DOMRectList.init(runtime.allocatorOf(instance), instance.ctx) catch return error.OutOfMemory;
 }
 
-/// Operation: scrollBy
-/// CSSOM View §5.1 - Scrolls the element by the given amounts
-/// Spec: https://drafts.csswg.org/cssom-view/#dom-element-scrollby
-///
-/// Without a layout engine, this is a no-op (returns sentinel for undefined)
+/// Operation: scrollBy(options) - CSSOM View 6, "The scrollBy() method":
+/// 1-2. options, normalized; "3. Add the value of scrollLeft to the left
+/// dictionary member. 4. Add the value of scrollTop to the top dictionary
+/// member. 5. Return the Promise returned by scroll() after the method is
+/// invoked with options as the only argument." An absent member is 0 by
+/// then, as Window's scrollBy reads it.
 pub fn call_scrollBy(instance: *runtime.Instance, options: webidl.Opt(dictionaries.ScrollToOptions)) anyerror!runtime.JSValue {
-    _ = instance;
-    _ = options;
-    // No-op without layout engine - returns undefined
-    // TODO: Should return a resolved Promise<undefined>
-    return runtime.JSValue.jsUndefined;
+    const opts: dictionaries.ScrollToOptions = if (options.wasPassed()) options.getValue() else .{ .base = .{} };
+    return scrollElementBy(instance, normalizeNonFinite(opts.left orelse 0), normalizeNonFinite(opts.top orelse 0));
+}
+
+/// Operation: scrollBy(x, y) - as scrollBy(options) with left x and top y.
+pub fn call_scrollBy__1(instance: *runtime.Instance, x: f64, y: f64) anyerror!runtime.JSValue {
+    return scrollElementBy(instance, normalizeNonFinite(x), normalizeNonFinite(y));
+}
+
+fn scrollElementBy(instance: *runtime.Instance, dx: f64, dy: f64) !runtime.JSValue {
+    const left = dx + try interfaces.Element.get_scrollLeft(instance);
+    const top = dy + try interfaces.Element.get_scrollTop(instance);
+    return scrollElement(instance, left, top);
 }
 
 /// Operation: setAttributeNodeNS
@@ -2091,17 +2186,16 @@ fn replaceAttributeAt(instance: *runtime.Instance, internal: *InternalState, ind
     handleAttributeChanges(instance, record.namespace_uri, record.prefix, record.local_name, tables.value(old_value), tables.value(new_value));
 }
 
-/// Operation: scrollTo
-/// CSSOM View §5.1 - Scrolls the element to the given coordinates (alias for scroll)
-/// Spec: https://drafts.csswg.org/cssom-view/#dom-element-scrollto
-///
-/// Without a layout engine, this is a no-op (returns sentinel for undefined)
+/// Operation: scrollTo(options) - "When the scrollTo() method is invoked,
+/// the user agent must act as if the scroll() method was invoked with the
+/// same arguments."
 pub fn call_scrollTo(instance: *runtime.Instance, options: webidl.Opt(dictionaries.ScrollToOptions)) anyerror!runtime.JSValue {
-    _ = instance;
-    _ = options;
-    // No-op without layout engine - returns undefined
-    // TODO: Should return a resolved Promise<undefined>
-    return runtime.JSValue.jsUndefined;
+    return call_scroll(instance, options);
+}
+
+/// Operation: scrollTo(x, y) - as scroll(x, y).
+pub fn call_scrollTo__1(instance: *runtime.Instance, x: f64, y: f64) anyerror!runtime.JSValue {
+    return call_scroll__1(instance, x, y);
 }
 
 /// Operation: getElementsByTagNameNS
@@ -2425,12 +2519,15 @@ pub fn call_streamPrependHTMLUnsafe(instance: *runtime.Instance, options: webidl
 /// Element::scrollIntoView updates layout ignoring pending stylesheets).
 /// Crane lays nothing out: the style half, as its other CSSOM View
 /// geometry reads do (dom.style.engine.updateStyleForRead), then nothing
-/// to scroll - a renderer answers the box.
+/// to scroll - a renderer answers the box - and the promise
+/// (Promise<ScrollResult>, w3c/csswg-drafts PR #12355, #14556).
 pub fn call_scrollIntoView(instance: *runtime.Instance, arg: webidl.Opt(typedefs.BooleanOrScrollIntoViewOptions)) anyerror!runtime.JSValue {
     _ = arg;
     dom.style.engine.updateStyleForRead(instance);
-    // TODO: Should return a resolved Promise<undefined>
-    return runtime.JSValue.jsUndefined;
+    // "If the element does not have any associated box ... return a promise
+    // resolved with a non-interrupted scroll result" - settled in a DOM
+    // manipulation task ([ruling codegen1-5], dom.scroll_promises).
+    return dom.scroll_promises.settled(instance);
 }
 
 /// Operation: hasAttributes

@@ -624,6 +624,345 @@ pub fn formatContextAnalysis(
 // Tests
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// structuredContent (--experimentalStructuredContent; lane mcp4 batch E2,
+// [ruling mcp4-14]): the objects McpResponse.format puts in its heapSnapshot*
+// members, as the heap snapshot worker serializes them - devtools-frontend
+// front_end/models/heap_snapshot/HeapSnapshotModel.ts (Node, Edge; Copyright
+// The Chromium Authors, BSD-3-Clause) and
+// front_end/entrypoints/heap_snapshot_worker/HeapSnapshot.ts (getObjectInfo,
+// getRetainingPaths, getDominatorsOf, getDuplicateStrings, analyzeContexts,
+// calculateNativeContextSizes, getRetainedByContextSummary, the statistics;
+// BSD-3-Clause), bundled in chrome-devtools-mcp v1.13.0 as
+// third_party/devtools-heap-snapshot-worker.js - and chrome-devtools-mcp
+// v1.13.0's src/processors/HeapSnapshotManager.ts (getAggregates' items,
+// toClassDiff, getClassDiffs' totals, getDetailedClassDiff's objects;
+// Copyright 2026 Google LLC, Apache-2.0). Each object's members are the
+// upstream object literal's or class's, in its order; a member upstream
+// leaves undefined is left out, as JSON.stringify leaves it. Names are the
+// raw names (formatName shortens only the text). See THIRD_PARTY_NOTICES.md.
+// ---------------------------------------------------------------------------
+
+fn jsonInt(value: anytype) std.json.Value {
+    return .{ .integer = @intCast(value) };
+}
+
+/// JSHeapSnapshot's statistics object.
+pub fn statisticsJson(arena: Allocator, stats: heap.Statistics) Allocator.Error!std.json.Value {
+    var native: std.json.ObjectMap = .empty;
+    try native.put(arena, "total", jsonInt(stats.native.total));
+    try native.put(arena, "typedArrays", jsonInt(stats.native.typed_arrays));
+    var v8heap: std.json.ObjectMap = .empty;
+    try v8heap.put(arena, "total", jsonInt(stats.v8heap.total));
+    try v8heap.put(arena, "code", jsonInt(stats.v8heap.code));
+    try v8heap.put(arena, "jsArrays", jsonInt(stats.v8heap.js_arrays));
+    try v8heap.put(arena, "strings", jsonInt(stats.v8heap.strings));
+    try v8heap.put(arena, "system", jsonInt(stats.v8heap.system));
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "total", jsonInt(stats.total));
+    try o.put(arena, "native", .{ .object = native });
+    try o.put(arena, "v8heap", .{ .object = v8heap });
+    return .{ .object = o };
+}
+
+/// HeapSnapshotModel.StaticData.
+pub fn staticDataJson(arena: Allocator, data: heap.StaticData) Allocator.Error!std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "nodeCount", jsonInt(data.node_count));
+    try o.put(arena, "rootNodeIndex", jsonInt(data.root_node_index));
+    try o.put(arena, "totalSize", jsonInt(data.total_size));
+    try o.put(arena, "maxJSObjectId", jsonInt(data.max_js_object_id));
+    return .{ .object = o };
+}
+
+/// calculateNativeContextSizes' object: the native contexts in snapshot
+/// order (the text sorts its copy).
+pub fn nativeContextSizesJson(arena: Allocator, sizes: heap.NativeContextSizes) Allocator.Error!std.json.Value {
+    var contexts: std.json.Array = .init(arena);
+    for (sizes.native_contexts) |nc| {
+        var c: std.json.ObjectMap = .empty;
+        try c.put(arena, "nodeId", jsonInt(nc.node_id));
+        try c.put(arena, "nodeIndex", jsonInt(nc.node_index));
+        try c.put(arena, "nodeName", .{ .string = nc.node_name });
+        try c.put(arena, "attributedSize", jsonInt(nc.attributed_size));
+        try c.put(arena, "retainedSize", jsonInt(nc.retained_size));
+        try c.put(arena, "selfSize", jsonInt(nc.self_size));
+        try contexts.append(.{ .object = c });
+    }
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "nativeContexts", .{ .array = contexts });
+    try o.put(arena, "sharedSize", jsonInt(sizes.shared_size));
+    try o.put(arena, "noAttributionSize", jsonInt(sizes.no_attribution_size));
+    return .{ .object = o };
+}
+
+/// getRetainedByContextSummary's object.
+pub fn retainedByContextSummaryJson(arena: Allocator, s: heap.RetainedByContextSummary) Allocator.Error!std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "contextCount", jsonInt(s.context_count));
+    try o.put(arena, "retainedByContextSize", jsonInt(s.retained_by_context_size));
+    try o.put(arena, "retainedByContextCount", jsonInt(s.retained_by_context_count));
+    try o.put(arena, "notRetainedByContextSize", jsonInt(s.not_retained_by_context_size));
+    try o.put(arena, "notRetainedByContextCount", jsonInt(s.not_retained_by_context_count));
+    try o.put(arena, "totalSize", jsonInt(s.total_size));
+    return .{ .object = o };
+}
+
+/// HeapSnapshotManager.getAggregates' items.
+pub fn aggregatesJson(arena: Allocator, aggregates: []const heap.AggregateInfo) Allocator.Error!std.json.Value {
+    var out: std.json.Array = .init(arena);
+    for (aggregates) |agg| {
+        var o: std.json.ObjectMap = .empty;
+        try o.put(arena, "id", jsonInt(agg.id));
+        try o.put(arena, "className", .{ .string = agg.class_name });
+        try o.put(arena, "count", jsonInt(agg.count));
+        try o.put(arena, "selfSize", jsonInt(agg.self_size));
+        try o.put(arena, "retainedSize", jsonInt(agg.retained_size));
+        try out.append(.{ .object = o });
+    }
+    return .{ .array = out };
+}
+
+/// HeapSnapshotModel.Node as JSHeapSnapshotNode.serialize fills it.
+pub fn nodeJson(arena: Allocator, node: heap.NodeItem) Allocator.Error!std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "id", jsonInt(node.id));
+    try o.put(arena, "name", .{ .string = node.name });
+    try o.put(arena, "distance", jsonInt(node.distance));
+    try o.put(arena, "nodeIndex", jsonInt(node.node_index));
+    try o.put(arena, "retainedSize", jsonInt(node.retained_size));
+    try o.put(arena, "selfSize", jsonInt(node.self_size));
+    try o.put(arena, "type", .{ .string = node.type_name });
+    try o.put(arena, "canBeQueried", .{ .bool = node.can_be_queried });
+    try o.put(arena, "detachedDOMTreeNode", .{ .bool = node.detached_dom_tree_node });
+    try o.put(arena, "isAddedNotRemoved", .null);
+    try o.put(arena, "ignored", .{ .bool = false });
+    return .{ .object = o };
+}
+
+/// HeapSnapshotModel.Edge (HeapSnapshotEdge / HeapSnapshotRetainerEdge
+/// .serialize).
+pub fn edgeJson(arena: Allocator, edge: heap.EdgeItem) Allocator.Error!std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "name", .{ .string = edge.name });
+    try o.put(arena, "node", try nodeJson(arena, edge.node));
+    try o.put(arena, "type", .{ .string = edge.type_name });
+    try o.put(arena, "edgeIndex", jsonInt(edge.edge_index));
+    try o.put(arena, "isAddedNotRemoved", .null);
+    return .{ .object = o };
+}
+
+pub fn nodesJson(arena: Allocator, nodes: []const heap.NodeItem) Allocator.Error!std.json.Value {
+    var out: std.json.Array = .init(arena);
+    for (nodes) |n| try out.append(try nodeJson(arena, n));
+    return .{ .array = out };
+}
+
+pub fn edgesJson(arena: Allocator, edges: []const heap.EdgeItem) Allocator.Error!std.json.Value {
+    var out: std.json.Array = .init(arena);
+    for (edges) |e| try out.append(try edgeJson(arena, e));
+    return .{ .array = out };
+}
+
+/// getObjectInfo's object.
+pub fn objectInfoJson(arena: Allocator, info: heap.ObjectInfo) Allocator.Error!std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "id", jsonInt(info.id));
+    try o.put(arena, "name", .{ .string = info.name });
+    try o.put(arena, "type", .{ .string = info.type_name });
+    try o.put(arena, "nodeIndex", jsonInt(info.node_index));
+    try o.put(arena, "detachedness", jsonInt(@backingInt(info.detachedness)));
+    try o.put(arena, "selfSize", jsonInt(info.self_size));
+    try o.put(arena, "retainedSize", jsonInt(info.retained_size));
+    try o.put(arena, "distance", jsonInt(info.distance));
+    try o.put(arena, "edgeCount", jsonInt(info.edge_count));
+    try o.put(arena, "retainerCount", jsonInt(info.retainer_count));
+    return .{ .object = o };
+}
+
+/// getDominatorsOf's chain.
+pub fn dominatorsJson(arena: Allocator, chain: []const heap.DominatorItem) Allocator.Error!std.json.Value {
+    var out: std.json.Array = .init(arena);
+    for (chain) |d| {
+        var o: std.json.ObjectMap = .empty;
+        try o.put(arena, "nodeId", jsonInt(d.node_id));
+        try o.put(arena, "nodeIndex", jsonInt(d.node_index));
+        try o.put(arena, "nodeName", .{ .string = d.node_name });
+        try o.put(arena, "retainedSize", jsonInt(d.retained_size));
+        try o.put(arena, "selfSize", jsonInt(d.self_size));
+        try out.append(.{ .object = o });
+    }
+    return .{ .array = out };
+}
+
+fn retainingPathNodesJson(arena: Allocator, nodes: []const heap.RetainingPathNode) Allocator.Error!std.json.Value {
+    var out: std.json.Array = .init(arena);
+    for (nodes) |n| {
+        var o: std.json.ObjectMap = .empty;
+        try o.put(arena, "edgeIndex", jsonInt(n.edge_index));
+        try o.put(arena, "edgeName", .{ .string = n.edge_name });
+        try o.put(arena, "edgeType", .{ .string = n.edge_type });
+        try o.put(arena, "nodeId", jsonInt(n.node_id));
+        try o.put(arena, "nodeIndex", jsonInt(n.node_index));
+        try o.put(arena, "nodeName", .{ .string = n.node_name });
+        try o.put(arena, "distance", jsonInt(n.distance));
+        try o.put(arena, "children", try retainingPathNodesJson(arena, n.children));
+        try out.append(.{ .object = o });
+    }
+    return .{ .array = out };
+}
+
+/// getRetainingPaths' `{paths, limitsReached}`: limitsReached holds each
+/// limit hit as `true`, in the order they were first hit.
+pub fn retainingPathsJson(arena: Allocator, result: heap.RetainingPathsResult) Allocator.Error!std.json.Value {
+    var limits: std.json.ObjectMap = .empty;
+    for (result.limits_reached) |lim| try limits.put(arena, lim.name(), .{ .bool = true });
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "paths", try retainingPathNodesJson(arena, result.paths));
+    try o.put(arena, "limitsReached", .{ .object = limits });
+    return .{ .object = o };
+}
+
+/// getDuplicateStrings' groups.
+pub fn duplicateStringsJson(arena: Allocator, groups: []const heap.DuplicateStringGroup) Allocator.Error!std.json.Value {
+    var out: std.json.Array = .init(arena);
+    for (groups) |g| {
+        var nodes: std.json.Array = .init(arena);
+        for (g.nodes) |n| {
+            var no: std.json.ObjectMap = .empty;
+            try no.put(arena, "id", jsonInt(n.id));
+            try no.put(arena, "selfSize", jsonInt(n.self_size));
+            try no.put(arena, "retainedSize", jsonInt(n.retained_size));
+            try no.put(arena, "distance", jsonInt(n.distance));
+            try nodes.append(.{ .object = no });
+        }
+        var o: std.json.ObjectMap = .empty;
+        try o.put(arena, "value", .{ .string = g.value });
+        try o.put(arena, "count", jsonInt(g.count));
+        try o.put(arena, "totalSelfSize", jsonInt(g.total_self_size));
+        try o.put(arena, "totalRetainedSize", jsonInt(g.total_retained_size));
+        try o.put(arena, "nodes", .{ .array = nodes });
+        try o.put(arena, "truncated", .{ .bool = g.truncated });
+        if (g.truncated) {
+            if (g.length) |l| try o.put(arena, "length", jsonInt(l));
+            if (g.hash) |h| try o.put(arena, "hash", jsonInt(h));
+        }
+        try out.append(.{ .object = o });
+    }
+    return .{ .array = out };
+}
+
+/// toClassDiff (HeapSnapshotManager.ts).
+pub fn classDiffJson(arena: Allocator, d: heap.ClassDiff) Allocator.Error!std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "index", jsonInt(d.index));
+    try o.put(arena, "className", .{ .string = d.class_name });
+    try o.put(arena, "addedCount", jsonInt(d.added_count));
+    try o.put(arena, "removedCount", jsonInt(d.removed_count));
+    try o.put(arena, "countDelta", jsonInt(d.count_delta));
+    try o.put(arena, "addedSize", jsonInt(d.added_size));
+    try o.put(arena, "removedSize", jsonInt(d.removed_size));
+    try o.put(arena, "sizeDelta", jsonInt(d.size_delta));
+    return .{ .object = o };
+}
+
+pub fn classDiffsJson(arena: Allocator, diffs: []const heap.ClassDiff) Allocator.Error!std.json.Value {
+    var out: std.json.Array = .init(arena);
+    for (diffs) |d| try out.append(try classDiffJson(arena, d));
+    return .{ .array = out };
+}
+
+/// getClassDiffs' totals.
+pub fn diffTotalsJson(arena: Allocator, t: heap.DiffTotals) Allocator.Error!std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "addedCount", jsonInt(t.added_count));
+    try o.put(arena, "removedCount", jsonInt(t.removed_count));
+    try o.put(arena, "countDelta", jsonInt(t.count_delta));
+    try o.put(arena, "addedSize", jsonInt(t.added_size));
+    try o.put(arena, "removedSize", jsonInt(t.removed_size));
+    try o.put(arena, "sizeDelta", jsonInt(t.size_delta));
+    return .{ .object = o };
+}
+
+/// getDetailedClassDiff's objects.
+pub fn diffObjectsJson(arena: Allocator, objects: []const heap.DiffObject) Allocator.Error!std.json.Value {
+    var out: std.json.Array = .init(arena);
+    for (objects) |obj| {
+        var o: std.json.ObjectMap = .empty;
+        try o.put(arena, "id", jsonInt(obj.id));
+        try o.put(arena, "selfSize", jsonInt(obj.self_size));
+        try o.put(arena, "change", .{ .string = @tagName(obj.change) });
+        try out.append(.{ .object = o });
+    }
+    return .{ .array = out };
+}
+
+fn analyzedContextJson(arena: Allocator, c: heap.AnalyzedContext) Allocator.Error!std.json.Value {
+    var fields: std.json.Array = .init(arena);
+    for (c.dead_fields) |f| {
+        var fo: std.json.ObjectMap = .empty;
+        try fo.put(arena, "name", .{ .string = f.name });
+        try fo.put(arena, "valueNodeIndex", jsonInt(f.value_node_index));
+        try fo.put(arena, "valueNodeId", jsonInt(f.value_node_id));
+        try fo.put(arena, "valueName", .{ .string = f.value_name });
+        try fo.put(arena, "valueType", .{ .string = f.value_type });
+        try fo.put(arena, "selfSize", jsonInt(f.self_size));
+        try fo.put(arena, "retainedSize", jsonInt(f.retained_size));
+        try fields.append(.{ .object = fo });
+    }
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "contextNodeIndex", jsonInt(c.context_node_index));
+    try o.put(arena, "contextNodeId", jsonInt(c.context_node_id));
+    try o.put(arena, "retainedSize", jsonInt(c.retained_size));
+    try o.put(arena, "deadFieldsRetainedSizeSum", jsonInt(c.dead_fields_retained_size_sum));
+    try o.put(arena, "deadFields", .{ .array = fields });
+    return .{ .object = o };
+}
+
+/// classifyFields' scope analysis (the scope's every context).
+fn analyzedScopeJson(arena: Allocator, s: heap.AnalyzedScope) Allocator.Error!std.json.Value {
+    var contexts: std.json.Array = .init(arena);
+    for (s.contexts) |c| try contexts.append(try analyzedContextJson(arena, c));
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "scopeInfoNodeIndex", jsonInt(s.scope_info_node_index));
+    try o.put(arena, "scopeInfoNodeId", jsonInt(s.scope_info_node_id));
+    try o.put(arena, "scriptNodeIndex", jsonInt(s.script_node_index));
+    try o.put(arena, "scriptNodeId", jsonInt(s.script_node_id));
+    try o.put(arena, "scriptName", .{ .string = s.script_name });
+    if (s.scope_name) |name| try o.put(arena, "scopeName", .{ .string = name });
+    try o.put(arena, "scopeStart", jsonInt(s.scope_start));
+    try o.put(arena, "scopeEnd", jsonInt(s.scope_end));
+    try o.put(arena, "contextFieldCount", jsonInt(s.context_field_count));
+    try o.put(arena, "contexts", .{ .array = contexts });
+    return .{ .object = o };
+}
+
+/// McpResponse.format's context analysis report: `{contexts,
+/// scriptsWithoutScopes}`, each context collectRankedContexts' `{scope,
+/// context}`.
+pub fn contextAnalysisJson(arena: Allocator, ranked: []const RankedContext, scripts: []const heap.ScriptWithoutScopes) Allocator.Error!std.json.Value {
+    var contexts: std.json.Array = .init(arena);
+    for (ranked) |r| {
+        var o: std.json.ObjectMap = .empty;
+        try o.put(arena, "scope", try analyzedScopeJson(arena, r.scope));
+        try o.put(arena, "context", try analyzedContextJson(arena, r.context));
+        try contexts.append(.{ .object = o });
+    }
+    var without: std.json.Array = .init(arena);
+    for (scripts) |s| {
+        var o: std.json.ObjectMap = .empty;
+        try o.put(arena, "scriptNodeIndex", jsonInt(s.script_node_index));
+        try o.put(arena, "scriptNodeId", jsonInt(s.script_node_id));
+        try o.put(arena, "scriptName", .{ .string = s.script_name });
+        try o.put(arena, "contextCount", jsonInt(s.context_count));
+        try without.append(.{ .object = o });
+    }
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "contexts", .{ .array = contexts });
+    try o.put(arena, "scriptsWithoutScopes", .{ .array = without });
+    return .{ .object = o };
+}
+
 const testing = std.testing;
 
 test "formatBytesToKb matches DevTools ByteUtilities (NBSP, base-1000, rounding, grouping)" {

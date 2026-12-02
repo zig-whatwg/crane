@@ -737,10 +737,26 @@ INCLUDE = [
     ('permissions/',               'Permissions API'),
     # Lane geo1 (2026-11-26): W3C Geolocation API (CR 26 March 2026) + §12
     # emulation + CDP Emulation.setGeolocationOverride. All 24 testharness files
-    # pass with 0 blockers (130/134 subtests passing on server1 vs Chrome 120/134,
-    # Firefox 96/134, Safari 90/134 on wpt.fyi; only 2 accuracyMode approximate
-    # subtests and 2 upstream-bug assert_false(undefined) subtests in
-    # non-fully-active.https.html fail).
+    # pass with 0 blockers: Crane 130/134 subtests (generation 240,
+    # sweep-8701bfc69) against Chrome 157 127/134, Firefox 160 107/134 and
+    # Safari 27.2 94/133 on wpt.fyi's aligned stable runs at 2358bd4835
+    # (2026-11-13; runs 4786307730243584, 4877168468033536, 6479119966273536;
+    # legacy_status over these 24 files, re-read by lane smalls3 2026-12-01).
+    # Crane fails 4: the two accuracyMode "approximate" subtests (getCurrent-
+    # and watchPosition-accuracyMode) - accuracyMode is in no merged spec
+    # (w3c/geolocation PR #195 closed unmerged, PR #233 open; absent from the
+    # 2026-11-18 Editor's Draft) and no browser passes them on wpt.fyi, whose
+    # runs are desktop builds - and two subtests of non-fully-active.https.html
+    # whose error path ends in assert_false(result.success) with `success`
+    # undefined. The three accuracyMode files stay (ruling smalls3-9): Chrome
+    # ships accuracyMode on Android since 153 (chromestatus 5143609755828224,
+    # desktop planned for 165; Chromium 85c0fa332560
+    # components/content_settings/core/common/features.cc
+    # kApproximateGeolocationPermission enabled by default on Android, and
+    # runtime_enabled_features.json5 ApproximateGeolocationWebVisibleAPI
+    # "stable" there), while Gecko and WebKit have no accuracyMode in
+    # PositionOptions (Firefox's standards position: negative; WebKit's:
+    # support). Same results at fe0710b861 (2026-11-30).
     ('geolocation/',               'W3C Geolocation API (CR 2026-03-26) and §12 emulation'),
     # Lane rc9 Part C survey (2026-11-26): the 6 non-geometry IntersectionObserver
     # API testharness files (35/35 PASS, 0 blockers on server1; the other 144 files

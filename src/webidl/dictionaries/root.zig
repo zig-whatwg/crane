@@ -763,6 +763,7 @@ pub const SchedulerPostTaskOptions = @import("SchedulerPostTaskOptions.zig").Sch
 pub const ScriptingPolicyReportBody = @import("ScriptingPolicyReportBody.zig").ScriptingPolicyReportBody;
 pub const ScrollIntoViewOptions = @import("ScrollIntoViewOptions.zig").ScrollIntoViewOptions;
 pub const ScrollOptions = @import("ScrollOptions.zig").ScrollOptions;
+pub const ScrollResult = @import("ScrollResult.zig").ScrollResult;
 pub const ScrollTimelineOptions = @import("ScrollTimelineOptions.zig").ScrollTimelineOptions;
 pub const ScrollToOptions = @import("ScrollToOptions.zig").ScrollToOptions;
 pub const SecurePaymentConfirmationRequest = @import("SecurePaymentConfirmationRequest.zig").SecurePaymentConfirmationRequest;

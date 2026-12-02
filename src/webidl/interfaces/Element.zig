@@ -43,14 +43,15 @@ const Event = @import("interfaces").Event;
 const TrustedTypeOrDOMString = @import("typedefs").TrustedTypeOrDOMString;
 const DOMString = @import("typedefs").DOMString;
 const DOMRectList = @import("interfaces").DOMRectList;
-const Document = @import("interfaces").Document;
+const ScrollResult = @import("dictionaries").ScrollResult;
 const GetHTMLOptions = @import("dictionaries").GetHTMLOptions;
-const ObservableEventListenerOptions = @import("dictionaries").ObservableEventListenerOptions;
+const Document = @import("interfaces").Document;
 const ScrollToOptions = @import("dictionaries").ScrollToOptions;
 const DOMRectReadOnly = @import("interfaces").DOMRectReadOnly;
 const DOMQuad = @import("interfaces").DOMQuad;
 const HTMLSlotElement = @import("interfaces").HTMLSlotElement;
 const SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions = @import("typedefs").SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions;
+const ObservableEventListenerOptions = @import("dictionaries").ObservableEventListenerOptions;
 const StylePropertyMapReadOnly = @import("interfaces").StylePropertyMapReadOnly;
 const DOMTokenList = @import("interfaces").DOMTokenList;
 const DOMRect = @import("interfaces").DOMRect;
@@ -267,13 +268,13 @@ pub const Element = struct {
             .{ "streamHTML", "call_streamHTML", 0 },
             .{ "streamAppendHTML", "call_streamAppendHTML", 0 },
             .{ "streamPrependHTML", "call_streamPrependHTML", 0 },
-            .{ "setHTMLUnsafe", "call_setHTMLUnsafe", 1 },
             .{ "appendHTMLUnsafe", "call_appendHTMLUnsafe", 1 },
             .{ "prependHTMLUnsafe", "call_prependHTMLUnsafe", 1 },
             .{ "streamHTMLUnsafe", "call_streamHTMLUnsafe", 0 },
             .{ "streamAppendHTMLUnsafe", "call_streamAppendHTMLUnsafe", 0 },
             .{ "streamPrependHTMLUnsafe", "call_streamPrependHTMLUnsafe", 0 },
             .{ "setHTML", "call_setHTML", 1 },
+            .{ "setHTMLUnsafe", "call_setHTMLUnsafe", 1 },
             .{ "getHTML", "call_getHTML", 0 },
             .{ "insertAdjacentHTML", "call_insertAdjacentHTML", 2 },
             .{ "setPointerCapture", "call_setPointerCapture", 1 },
@@ -358,13 +359,13 @@ pub const Element = struct {
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "setHTMLUnsafe",
             "appendHTMLUnsafe",
             "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "setHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",

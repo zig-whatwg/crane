@@ -86,6 +86,11 @@ pub const NodeItem = struct {
     self_size: u64,
     retained_size: u64,
     node_index: u32,
+    /// JSHeapSnapshotNode.serialize's flags (devtools-frontend
+    /// HeapSnapshot.ts): `canBeQueried` and `detachedDOMTreeNode`, set true
+    /// from the node's flags.
+    can_be_queried: bool = false,
+    detached_dom_tree_node: bool = false,
 };
 
 pub const EdgeItem = struct {
@@ -173,6 +178,10 @@ pub const DuplicateStringGroup = struct {
     total_retained_size: u64,
     truncated: bool,
     nodes: []const DuplicateStringNode,
+    /// A truncated group's string length and hash (getDuplicateStrings'
+    /// `length` and `hash`: undefined when the node has none).
+    length: ?i64 = null,
+    hash: ?i64 = null,
 };
 
 pub const ObjectQuerySortBy = enum {
@@ -344,6 +353,8 @@ const no_native_context: i32 = -1;
 const shared_native_context: i32 = -2;
 const no_distance: i32 = -5;
 const base_system_distance: i32 = 100_000_000;
+/// HeapSnapshotModel.baseUnreachableDistance.
+const base_unreachable_distance: i32 = base_system_distance * 2;
 
 const flag_can_be_queried: u8 = 1;
 const flag_detached_dom_tree_node: u8 = 2;
@@ -2645,14 +2656,29 @@ pub const HeapSnapshot = struct {
             // JSHeapSnapshot.retainingEdgesFilter: !isInvisible && !edge.node().isRoot() && !isWeak
             if (et == self.edge_invisible_type or et == self.edge_weak_type) continue;
             if (retaining_node_index == self.root_node_index) continue;
+            // HeapSnapshotRetainerEdge.serialize: the node's distance is the
+            // retainers view's (getDistanceForRetainersView), and `ignored`
+            // is isNodeIgnoredInRetainersView - false, as nothing here
+            // ignores a node.
+            var node = try self.serializeNode(arena, retaining_node_index);
+            node.distance = self.distanceForRetainersView(retaining_node_index);
             try items.append(arena, .{
                 .name = try self.edgeNameAlloc(arena, global_edge_index),
                 .type_name = self.edgeTypeName(global_edge_index),
-                .node = try self.serializeNode(arena, retaining_node_index),
+                .node = node,
                 .edge_index = global_edge_index,
             });
         }
         return items.items;
+    }
+
+    /// getDistanceForRetainersView (devtools-frontend HeapSnapshot.ts): with
+    /// no node ignored, the node's distance, an unreached node's past
+    /// baseUnreachableDistance.
+    fn distanceForRetainersView(self: *const HeapSnapshot, node_index: u32) i32 {
+        const distance = self.nodeDistance(node_index);
+        if (distance == no_distance) return @max(0, distance) + base_unreachable_distance;
+        return distance;
     }
 
     pub fn getDominatorsOf(self: *const HeapSnapshot, arena: Allocator, node_id: u64) Error![]DominatorItem {
@@ -2676,7 +2702,10 @@ pub const HeapSnapshot = struct {
     }
 
     fn serializeNode(self: *const HeapSnapshot, arena: Allocator, node_index: u32) Allocator.Error!NodeItem {
+        const node_flags: u8 = if (self.flags.len > 0) self.flags[self.nodeOrdinal(node_index)] else 0;
         return .{
+            .can_be_queried = (node_flags & flag_can_be_queried) != 0,
+            .detached_dom_tree_node = (node_flags & flag_detached_dom_tree_node) != 0,
             .id = self.nodeId(node_index),
             .name = try self.nodeNameAlloc(arena, node_index),
             .type_name = self.nodeTypeName(node_index),
@@ -3030,6 +3059,8 @@ pub const HeapSnapshot = struct {
                     .total_retained_size = g.total_retained_size,
                     .truncated = true,
                     .nodes = g.nodes.items,
+                    .length = g.length,
+                    .hash = g.hash,
                 });
             }
         }

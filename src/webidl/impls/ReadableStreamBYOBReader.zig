@@ -73,7 +73,9 @@ pub fn call_read(instance: *runtime.Instance, view: typedefs.ArrayBufferView, op
     if (reader.stream == null) return rejectWith(realm, realm.typeError("The reader has been released"));
     // Steps 8-9
     const request = try srd.PromiseReadRequest.create(realm, reader.allocator);
-    const promise = try js.clone(request.deferred.promise);
+    // The request only settles it: handed out, held by nothing else while
+    // it waits (lane leak2).
+    const promise = request.takePromise();
     // Step 10: Perform ! ReadableStreamBYOBReaderRead(this, view, options["min"], readIntoRequest).
     srd.byobReaderRead(realm, reader, view_js, min, request.asReadIntoRequest());
     // Step 11

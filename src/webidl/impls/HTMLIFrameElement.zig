@@ -4890,76 +4890,105 @@ fn frameAncestorsBlock(integration: *IFrameIntegration, record: *Navigation, res
     return csp.directives.frame_ancestors.checkNavigationResponse(&container.csp_list, is_local, ancestors.items, response_url, .{ .context = &report_context, .report = NavigationResponseReporter.report });
 }
 
-/// HTML §7.7 "check a navigation response's adherence to `X-Frame-Options`":
-/// returns true when the response does NOT adhere (must be blocked as a
-/// network error). Fails closed on allocation failure so an OOM never lets a
-/// frame bypass `X-Frame-Options`.
+/// HTML §7.7 "check a navigation response's adherence to `X-Frame-Options`"
+/// for this navigable's response: true when the response does NOT adhere
+/// (must be blocked as a network error). The algorithm is
+/// html_core.navigation.security_policies.checkAdherence, the one
+/// implementation (lane smalls3 item 2, ruling smalls3-4); this gathers its
+/// inputs. Fails closed on allocation failure so an OOM never lets a frame
+/// bypass `X-Frame-Options`.
 fn xFrameOptionsBlocks(integration: *IFrameIntegration, record: *const Navigation, response: *const navigation_fetch.NavigationFetchResult) bool {
-    // Step 1: If navigable is not a child navigable, return true (does not block).
+    // Step 1's "child navigable": a navigable with a container (iframe,
+    // frame, embed or object) - a top-level one has none, and adheres.
     if (integration.iframe_element == null or response.is_network_error) return false;
     const headers = response.headers orelse return false;
-    // Fast path: no X-Frame-Options header -> step 3 returns null -> adheres.
-    // Step 2 has no observable side effects, so skipping CSP parsing here is
-    // observationally identical and avoids allocation on the common path.
+    // No header: step 3 finds none and the algorithm returns true whatever
+    // step 2 found, which has no side effects - so the CSP list is not
+    // parsed for the common response.
     const raw_xfo = headers.get("x-frame-options") orelse return false;
     const allocator = integration.allocator;
     const response_url = if (response.final_url.len > 0) response.final_url else record.url;
 
-    // Step 2: An enforcing CSP `frame-ancestors` directive overrides XFO;
-    // `Content-Security-Policy-Report-Only` does not.
+    // Step 2's CSP list: the response's (`Content-Security-Policy-Report-Only`
+    // makes report-only policies, which step 2.1 skips).
+    var container: ?fetch_mod.internal.PolicyContainer = null;
+    defer if (container) |*c| c.deinit();
     if (headers.get("content-security-policy")) |csp_value| {
-        var container = fetch_mod.internal.PolicyContainer.fromResponseHeaders(allocator, .{
+        container = fetch_mod.internal.PolicyContainer.fromResponseHeaders(allocator, .{
             .url = response_url,
             .csp = csp_value,
         }) catch return true;
-        defer container.deinit();
-        if (html_core.navigation.security_policies.cspHasEnforcingFrameAncestors(&container.csp_list)) {
-            return false;
-        }
     }
 
-    // Steps 3–8 & 10: Parse `X-Frame-Options` via Fetch "get, decode, and split".
-    const parsed = html_core.navigation.security_policies.parseXFrameOptions(allocator, raw_xfo) catch return true;
-    switch (parsed) {
-        .none => return false,
-        .deny, .conflict => return true,
-        .sameorigin => {},
-    }
-
-    // Step 9: SAMEORIGIN — compare every ancestor container document's origin
-    // against the response URL's tuple origin (Golden Rule 2: Chromium
-    // ancestor_throttle.cc, WebKit FrameLoader.cpp, and Gecko
-    // FramingChecker.cpp all compare against the response URL's origin rather
-    // than a sandboxed target's opaque origin, while still blocking when any
-    // ancestor has an opaque origin).
-    var url_record = basic_parser.parse(allocator, response_url, null) catch return true;
-    defer url_record.deinit();
-    const dest_origin_val = url_origin.getOrigin(allocator, &url_record) catch return true;
-    defer dest_origin_val.deinit(allocator);
-    const dest_origin = dest_origin_val.serialize(allocator) catch return true;
-    defer allocator.free(dest_origin);
-
-    var ancestors: std.ArrayListUnmanaged(?[]const u8) = .empty;
-    defer {
-        for (ancestors.items) |maybe_origin| {
-            if (maybe_origin) |owned| allocator.free(owned);
-        }
-        ancestors.deinit(allocator);
-    }
-    var document = containerDocumentOf(integration);
-    while (document) |doc| {
-        const origin = documentOriginOf(doc, allocator);
-        ancestors.append(allocator, origin) catch {
-            if (origin) |owned| allocator.free(owned);
-            return true;
-        };
-        const window = (interfaces.Document.get_defaultView(doc) catch null) orelse break;
-        const parent_container = dom_module.navigable_container.of(window) orelse break;
-        document = interfaces.Node.get_ownerDocument(parent_container) catch null;
-    }
-
-    return !html_core.navigation.security_policies.sameOriginAncestorsAdhere(dest_origin, ancestors.items);
+    var origins: XFrameOptionsOrigins = .{ .integration = integration, .allocator = allocator, .response_url = response_url };
+    defer origins.deinit();
+    const adheres = html_core.navigation.security_policies.checkAdherence(
+        allocator,
+        true,
+        if (container) |*c| &c.csp_list else null,
+        raw_xfo,
+        &origins,
+    ) catch return true;
+    return !adheres;
 }
+
+/// Step 9's origins for `xFrameOptionsBlocks`, gathered only if the
+/// algorithm reaches step 9. Golden Rule 2: All three shipping browsers
+/// compare each ancestor's origin against the response URL's tuple origin
+/// (NOT a sandboxed target iframe's opaque origin, which the spec's
+/// destinationOrigin - navigation params' origin - would be), while still
+/// blocking when any ancestor has an opaque origin: Chromium
+/// ancestor_throttle.cc, WebKit FrameLoader.cpp and Gecko
+/// FramingChecker.cpp (security_policies.sameOriginAncestorsAdhere). A URL
+/// that does not parse, or an origin that cannot be had, is null and fails
+/// closed.
+const XFrameOptionsOrigins = struct {
+    integration: *IFrameIntegration,
+    allocator: std.mem.Allocator,
+    response_url: []const u8,
+    destination: ?[]u8 = null,
+    ancestors: std.ArrayListUnmanaged(?[]const u8) = .empty,
+
+    pub fn get(self: *XFrameOptionsOrigins) error{OutOfMemory}!html_core.navigation.security_policies.Origins {
+        self.destination = destination: {
+            var url_record = basic_parser.parse(self.allocator, self.response_url, null) catch |err| {
+                if (@as(anyerror, err) == error.OutOfMemory) return error.OutOfMemory;
+                break :destination null;
+            };
+            defer url_record.deinit();
+            const origin = url_origin.getOrigin(self.allocator, &url_record) catch |err| {
+                if (@as(anyerror, err) == error.OutOfMemory) return error.OutOfMemory;
+                break :destination null;
+            };
+            defer origin.deinit(self.allocator);
+            break :destination origin.serialize(self.allocator) catch |err| {
+                if (@as(anyerror, err) == error.OutOfMemory) return error.OutOfMemory;
+                break :destination null;
+            };
+        };
+        // Step 9.1-9.2: every container document up the chain.
+        var document = containerDocumentOf(self.integration);
+        while (document) |doc| {
+            const origin = documentOriginOf(doc, self.allocator);
+            self.ancestors.append(self.allocator, origin) catch {
+                if (origin) |owned| self.allocator.free(owned);
+                return error.OutOfMemory;
+            };
+            const window = (interfaces.Document.get_defaultView(doc) catch null) orelse break;
+            const parent_container = dom_module.navigable_container.of(window) orelse break;
+            document = interfaces.Node.get_ownerDocument(parent_container) catch null;
+        }
+        return .{ .destination = self.destination, .ancestors = self.ancestors.items };
+    }
+
+    fn deinit(self: *XFrameOptionsOrigins) void {
+        if (self.destination) |owned| self.allocator.free(owned);
+        for (self.ancestors.items) |maybe_origin| {
+            if (maybe_origin) |owned| self.allocator.free(owned);
+        }
+        self.ancestors.deinit(self.allocator);
+    }
+};
 
 /// Borrowed only during the synchronous CSP check; the public reporting
 /// helper snapshots all native values before queuing delivery.

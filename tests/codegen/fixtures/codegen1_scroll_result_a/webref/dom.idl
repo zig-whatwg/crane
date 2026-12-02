@@ -1,0 +1,13 @@
+// The definitions the scroll methods are added to (lane codegen1, item 2).
+[Exposed=Window]
+interface Element {
+  readonly attribute DOMString tagName;
+};
+[Exposed=Window]
+interface Window {
+  readonly attribute double scrollX;
+};
+enum ScrollBehavior { "auto", "instant", "smooth" };
+dictionary ScrollOptions { ScrollBehavior behavior = "auto"; };
+dictionary ScrollToOptions : ScrollOptions { unrestricted double left; unrestricted double top; };
+dictionary ScrollIntoViewOptions : ScrollOptions {};

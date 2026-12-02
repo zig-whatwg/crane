@@ -113,7 +113,7 @@ pub fn call_lock(instance: *runtime.Instance, keyCodes: webidl.Opt(runtime.JSVal
 
     // Step 1: "Let p be a new Promise."
     var capability = try engine.createPromise(realm);
-    const p = engine.retainValue(realm, capability.promise) catch |err| {
+    const p = engine.retainValue(realm, capability.promiseValue().?) catch |err| {
         engine.releasePromiseCapability(&capability);
         return err;
     };

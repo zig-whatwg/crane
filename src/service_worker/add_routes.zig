@@ -114,7 +114,7 @@ const Lifetime = struct {
     fn create(realm: runtime.Context) !*Lifetime {
         var capability = try engine.createPromise(realm);
         errdefer engine.releasePromiseCapability(&capability);
-        const promise = try engine.retainValue(realm, capability.promise);
+        const promise = try engine.retainValue(realm, capability.promiseValue().?);
         errdefer promise.release();
         const self = try realm.allocator.create(Lifetime);
         self.* = .{ .realm = realm, .capability = capability, .promise = promise };
