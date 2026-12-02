@@ -6138,6 +6138,36 @@ pub fn build(b: *std.Build) void {
         sub_build.has_side_effects = true;
         configure_cache_step.dependOn(&sub_build.step);
     }
+    // And a configure that found the engine's configure-time files missing
+    // is made again once they appear, in the same cache, then cached (GitHub
+    // #79: a fresh pool host kept the configuration that said its archive
+    // was missing until the cache was wiped). The engine names the option
+    // that points `resolve` elsewhere and the files it reads there; the tool
+    // configures with them missing - a missing directory, and a symbolic
+    // link whose target is missing - writes them, and configures twice more
+    // (tools/configure_absence_check.zig).
+    const configure_absence_check_module = b.createModule(.{
+        .root_source_file = b.path("tools/configure_absence_check.zig"),
+        // Build-time tool: runs on the host, as codegen does.
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    if (engine.facts.configure_reads) |reads| {
+        const absence = b.addRunArtifact(b.addExecutable(.{ .name = "configure_absence_check", .root_module = configure_absence_check_module }));
+        absence.setName("configure again when the engine's configure-time files appear, then from the cache");
+        absence.addArg(b.fmt("--zig={s}", .{b.graph.zig_exe}));
+        // The parent's local cache, where the tool's scratch directory goes.
+        absence.addDirectoryArg2(std.Build.LazyPath.cache_root, .{ .prefix = "--cache-dir=", .make_absolute = true });
+        absence.addArg(b.fmt("--option={s}", .{reads.directory_option}));
+        for (reads.files) |f| absence.addArg(b.fmt("--file={s}", .{f}));
+        absence.addArg("--needle=" ++ suite_engine_line);
+        absence.addArgs(&.{ "--", engine_flag, "-j2" });
+        absence.setCwd(b.path("."));
+        // The configures decide; this step always asks them.
+        absence.has_side_effects = true;
+        configure_cache_step.dependOn(&absence.step);
+    }
+    test_step.dependOn(&addSuiteRun(b, launch, b.addTest(.{ .root_module = configure_absence_check_module }), "tools-configure_absence_check", null).step);
     // Part of the whole test run.
     if ((spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) and test_selection.file == null) {
         test_step.dependOn(configure_cache_step);

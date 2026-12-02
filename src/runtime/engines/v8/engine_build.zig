@@ -852,6 +852,15 @@ pub const facts: engine_build.Facts = .{
     .startup = .{ .test_import = "test_snapshot" },
     // src/runtime/engines/v8/debug.zig: -Ddebug=true -Ddebug-scope=v8.
     .debug_scope = "v8",
+    // What `resolve` reads at configure time under -Dv8-dir=<dir>: the
+    // static layout's three files at the archive's root
+    // (build/archives.zig `selectResolved`, `.static`; `engineBuildId`'s
+    // SHA256SUMS beside them is optional). check-configure-cache configures
+    // with them missing, then there (GitHub #79).
+    .configure_reads = .{
+        .directory_option = "v8-dir",
+        .files = &.{ "libcxx/flags.txt", "system-libs.txt", "icu/flags.txt" },
+    },
     // The adapter's Zig module. Its root re-exports protocol.zig, so in a V8
     // build the facade's `engine_impl` IS this module: the protocol functions
     // live beside the adapter files they call, and a file of another module
