@@ -5363,6 +5363,14 @@ pub fn checkSameObjectChildren(definer: []const u8, own_attributes: []const type
 /// per miss when codegen's same_object_children.zig declares it, or when a
 /// reflected token list's impl has no getter of its own (dom.reflection
 /// makes one per call); the impl's to keep otherwise - the safe default.
+///
+/// THE DEFAULT IS A PROMISE THE IMPL MUST KEEP: an impl whose getter keeps a
+/// copy of the child must also free it - its owner's teardown frees an
+/// unwrapped one, or it draws its own edge before naming the child and frees
+/// what it made when that fails. An impl that makes the child per call and
+/// keeps no copy is declared in same_object_children.zig; a copy only its
+/// getter reads is a second cache to drop (same_object_children.zig, "THE
+/// RULE FOR A NEW [SameObject] MEMBER"; lane keptchild1).
 fn writeSameObjectHow(writer: anytype, entry: ?same_object_children.Entry, reflect_getter: bool, member_impl: []const u8, sanitized_name: []const u8) !void {
     if (entry != null) return writer.writeAll(".per_miss");
     if (reflect_getter) return writer.print("@as(@import(\"dom\").same_object_cache.Made, if (comptime @hasDecl({s}, \"get_{s}\")) .impl_keeps else .per_miss)", .{ member_impl, sanitized_name });

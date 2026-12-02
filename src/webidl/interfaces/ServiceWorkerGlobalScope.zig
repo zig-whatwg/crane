@@ -335,7 +335,7 @@ pub const ServiceWorkerGlobalScope = struct {
             return cached;
         }
         const value = try ServiceWorkerGlobalScopeImpl.get_clients(instance);
-        try @import("dom").same_object_cache.made(instance, value, "clients", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "clients", .per_miss);
         state.own.cached_clients = value;
         return value;
     }
@@ -486,7 +486,7 @@ pub const ServiceWorkerGlobalScope = struct {
             return cached;
         }
         const value = try ServiceWorkerGlobalScopeImpl.get_cookieStore(instance);
-        try @import("dom").same_object_cache.made(instance, value, "cookieStore", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "cookieStore", .per_miss);
         state.own.cached_cookieStore = value;
         return value;
     }

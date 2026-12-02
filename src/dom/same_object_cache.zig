@@ -81,7 +81,11 @@ pub const Made = enum {
     /// The impl keeps it itself (DOMQuad's points, Element's NamedNodeMap):
     /// a failed keep leaves it to the impl, uncached, and the next read draws
     /// the edge again. The safe default: freeing it would free it under the
-    /// impl.
+    /// impl - so an impl that keeps a copy must free it itself: its owner's
+    /// teardown frees an unwrapped one (gc.releaseOwned,
+    /// KeptChild.releaseOwned), or it draws its own edge before naming it.
+    /// A copy only its getter reads is a second cache: drop it and declare
+    /// the child made per miss (codegen same_object_children.zig).
     impl_keeps,
 };
 

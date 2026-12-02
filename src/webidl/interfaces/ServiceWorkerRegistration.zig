@@ -289,7 +289,7 @@ pub const ServiceWorkerRegistration = struct {
             return cached;
         }
         const value = try ServiceWorkerRegistrationImpl.get_navigationPreload(instance);
-        try @import("dom").same_object_cache.made(instance, value, "navigationPreload", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "navigationPreload", .per_miss);
         state.own.cached_navigationPreload = value;
         return value;
     }
@@ -343,7 +343,7 @@ pub const ServiceWorkerRegistration = struct {
             return cached;
         }
         const value = try ServiceWorkerRegistrationImpl.get_cookies(instance);
-        try @import("dom").same_object_cache.made(instance, value, "cookies", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "cookies", .per_miss);
         state.own.cached_cookies = value;
         return value;
     }

@@ -386,7 +386,7 @@ pub const WorkerNavigator = struct {
             return cached;
         }
         const value = try WorkerNavigatorImpl.get_permissions(instance);
-        try @import("dom").same_object_cache.made(instance, value, "permissions", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "permissions", .per_miss);
         state.own.cached_permissions = value;
         return value;
     }
@@ -412,7 +412,7 @@ pub const WorkerNavigator = struct {
             return cached;
         }
         const value = try WorkerNavigatorImpl.get_serviceWorker(instance);
-        try @import("dom").same_object_cache.made(instance, value, "serviceWorker", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "serviceWorker", .per_miss);
         state.own.cached_serviceWorker = value;
         return value;
     }
@@ -527,7 +527,7 @@ pub const WorkerNavigator = struct {
             return cached;
         }
         const value = try mixins.NavigatorStorage.get_storage(instance);
-        try @import("dom").same_object_cache.made(instance, value, "storage", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "storage", .per_miss);
         state.own.cached_storage = value;
         return value;
     }

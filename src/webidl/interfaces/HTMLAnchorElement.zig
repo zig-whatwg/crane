@@ -548,7 +548,7 @@ pub const HTMLAnchorElement = struct {
             return cached;
         }
         const value = if (comptime @hasDecl(HTMLAnchorElementImpl, "get_relList")) try HTMLAnchorElementImpl.get_relList(instance) else try reflection.get(*runtime.Instance, instance, .{ .name = "rel" });
-        try @import("dom").same_object_cache.made(instance, value, "relList", @as(@import("dom").same_object_cache.Made, if (comptime @hasDecl(HTMLAnchorElementImpl, "get_relList")) .impl_keeps else .per_miss));
+        try @import("dom").same_object_cache.made(instance, value, "relList", .per_miss);
         state.own.cached_relList = value;
         return value;
     }

@@ -18,6 +18,21 @@
 //!   free it under its impl, so the default is the safe answer (AGENTS.md,
 //!   "a safe-to-dispose gate is an allowlist"; [ruling leak2-5]'s rule).
 //!
+//! THE RULE FOR A NEW [SameObject] MEMBER (lane keptchild1; [ruling
+//! keptchild1-9]): an impl getter behind a generated cache either
+//! - makes the child per call and keeps NO copy - then declare it here, with
+//!   which impl makes it; or
+//! - keeps a copy, and then it must also FREE that copy: its owner's teardown
+//!   frees an unwrapped one (runtime.gc.releaseOwned, KeptChild.releaseOwned,
+//!   rare_data.keptRelease), or it draws its own edge before it names the
+//!   child (engine.traceChildChecked, same_object_cache.keepCollection) and
+//!   frees what it made when that fails.
+//! A copy only its getter reads is a second cache: drop it and declare the
+//! child here. Six such copies (a/area relList, iframe sandbox,
+//! Window.cookieStore and screen, ServiceWorkerGlobalScope.cookieStore) kept
+//! a child whose first wrap failed until the Browser ended; the audit of
+//! every generated cache that found them is lane keptchild1's.
+//!
 //! A reflected token list with no impl getter of its own (dom.reflection's
 //! getTokenList makes one per call) is made per miss by construction:
 //! codegen declares it so itself, no entry needed.
@@ -71,6 +86,56 @@ pub const entries = [_]Entry{
     .{ .definer = "Document", .attribute = "scripts", .collection = true, .made_by = "impls/Document.zig get_scripts: documentCollection, a new HTMLCollection live over the document" },
     .{ .definer = "HTMLMapElement", .attribute = "areas", .collection = true, .made_by = "impls/HTMLMapElement.zig get_areas: dom.live_collections.newCollection, a new HTMLCollection live over the map" },
     .{ .definer = "HTMLDataListElement", .attribute = "options", .collection = true, .made_by = "impls/HTMLDataListElement.zig get_options: dom.live_collections.newCollection, a new HTMLCollection live over the datalist" },
+    // Second caches dropped (lane keptchild1): each impl kept a copy only its
+    // getter read, and freed it never.
+    .{ .definer = "HTMLAnchorElement", .attribute = "relList", .made_by = "impls/HTMLAnchorElement.zig get_relList: a new DOMTokenList associated with rel (dom.token_lists.associate)" },
+    .{ .definer = "HTMLAreaElement", .attribute = "relList", .made_by = "impls/HTMLAreaElement.zig get_relList: a new DOMTokenList associated with rel" },
+    .{ .definer = "HTMLIFrameElement", .attribute = "sandbox", .made_by = "impls/HTMLIFrameElement.zig get_sandbox: a new DOMTokenList associated with sandbox" },
+    .{ .definer = "Window", .attribute = "cookieStore", .made_by = "impls/Window.zig get_cookieStore: a new CookieStore (its destructor unlistens its own jar listener)" },
+    .{ .definer = "Window", .attribute = "screen", .made_by = "impls/Window.zig get_screen: a new Screen (no state of its own)" },
+    .{ .definer = "ServiceWorkerGlobalScope", .attribute = "cookieStore", .made_by = "impls/ServiceWorkerGlobalScope.zig get_cookieStore: a new CookieStore" },
+    // Made per call, never declared before (lane keptchild1's audit): a failed
+    // keep left each to nobody. Each destructor frees only its own state.
+    .{ .definer = "BaseAudioContext", .attribute = "audioWorklet", .made_by = "impls/BaseAudioContext.zig get_audioWorklet: a new AudioWorklet; Worklet's deinit destroys its own record" },
+    .{ .definer = "CSSFontFaceRule", .attribute = "style", .made_by = "impls/CSSFontFaceRule.zig get_style: a new descriptors declaration; CSSStyleDeclaration's deinit unrefs only the rule it ref'd" },
+    .{ .definer = "CSSKeyframeRule", .attribute = "style", .made_by = "impls/CSSKeyframeRule.zig get_style: a new declaration (dom.style.objects.keepFrom wraps it)" },
+    .{ .definer = "CSSMarginRule", .attribute = "style", .made_by = "impls/CSSMarginRule.zig get_style: a new declaration (keepFrom wraps it)" },
+    .{ .definer = "CSSNestedDeclarations", .attribute = "style", .made_by = "impls/CSSNestedDeclarations.zig get_style: a new CSSStyleProperties" },
+    .{ .definer = "CSSPageRule", .attribute = "style", .made_by = "impls/CSSPageRule.zig get_style: a new declaration (keepFrom wraps it)" },
+    .{ .definer = "CSSPositionTryRule", .attribute = "style", .made_by = "impls/CSSPositionTryRule.zig get_style: a new declaration (keepFrom wraps it)" },
+    .{ .definer = "CSSStyleRule", .attribute = "style", .made_by = "impls/CSSStyleRule.zig get_style: a new CSSStyleProperties" },
+    .{ .definer = "CSSStyleRule", .attribute = "styleMap", .made_by = "dom/style/typed_om.zig ruleMap: a new StylePropertyMap; its deinit drops its own edge and ref" },
+    .{ .definer = "CSSImportRule", .attribute = "media", .made_by = "impls/CSSImportRule.zig get_media: a new MediaList; MediaList's deinit unrefs only its own hold" },
+    .{ .definer = "CSSMediaRule", .attribute = "media", .made_by = "impls/CSSMediaRule.zig get_media: a new MediaList" },
+    .{ .definer = "StyleSheet", .attribute = "media", .made_by = "impls/StyleSheet.zig get_media: a new MediaList (an import's returns the rule cache's object, already wrapped: releaseFreshResult leaves it)" },
+    .{ .definer = "CSSGroupingRule", .attribute = "cssRules", .made_by = "dom/style/objects.zig ruleListObject: a new CSSRuleList; its deinit unrefs only its own ref" },
+    .{ .definer = "CSSStyleSheet", .attribute = "cssRules", .made_by = "impls/CSSStyleSheet.zig get_cssRules: a new CSSRuleList (or rules' cached one, already wrapped)" },
+    .{ .definer = "CSSStyleSheet", .attribute = "rules", .made_by = "impls/CSSStyleSheet.zig get_rules: a new CSSRuleList (or cssRules' cached one, already wrapped)" },
+    .{ .definer = "MutationRecord", .attribute = "addedNodes", .made_by = "impls/MutationRecord.zig makeList: a new static NodeList with its own counted holds" },
+    .{ .definer = "MutationRecord", .attribute = "removedNodes", .made_by = "impls/MutationRecord.zig makeList: a new static NodeList with its own counted holds" },
+    .{ .definer = "Navigator", .attribute = "credentials", .made_by = "impls/Navigator.zig get_credentials: a new CredentialsContainer (no state)" },
+    .{ .definer = "Navigator", .attribute = "geolocation", .made_by = "impls/Navigator.zig get_geolocation: a new Geolocation; its deinit removes only entries keyed by itself" },
+    .{ .definer = "Navigator", .attribute = "keyboard", .made_by = "impls/Navigator.zig get_keyboard: a new Keyboard; its deinit frees its own lock state" },
+    .{ .definer = "Navigator", .attribute = "permissions", .made_by = "impls/Navigator.zig get_permissions: a new Permissions (no state)" },
+    .{ .definer = "Navigator", .attribute = "serviceWorker", .made_by = "impls/Navigator.zig get_serviceWorker: a new ServiceWorkerContainer (a generation-checked registry entry only)" },
+    .{ .definer = "Navigator", .attribute = "userActivation", .made_by = "impls/Navigator.zig get_userActivation: a new UserActivation (no-op deinit)" },
+    .{ .definer = "NavigatorPlugins", .attribute = "mimeTypes", .made_by = "impls/NavigatorPlugins.zig get_mimeTypes: a new MimeTypeArray; its deinit forgets only its own item edges" },
+    .{ .definer = "NavigatorPlugins", .attribute = "plugins", .made_by = "impls/NavigatorPlugins.zig get_plugins: a new PluginArray; its deinit forgets only its own plugin edges" },
+    .{ .definer = "NavigatorStorage", .attribute = "storage", .made_by = "impls/NavigatorStorage.zig get_storage: a new StorageManager; its deinit frees its own origin copy" },
+    .{ .definer = "WorkerNavigator", .attribute = "permissions", .made_by = "impls/WorkerNavigator.zig get_permissions: a new Permissions (no state)" },
+    .{ .definer = "WorkerNavigator", .attribute = "serviceWorker", .made_by = "impls/WorkerNavigator.zig get_serviceWorker: a new ServiceWorkerContainer (a generation-checked registry entry only)" },
+    .{ .definer = "Performance", .attribute = "navigation", .made_by = "impls/Performance.zig get_navigation: a new PerformanceNavigation (no-op deinit)" },
+    .{ .definer = "Performance", .attribute = "timing", .made_by = "impls/Performance.zig get_timing: a new PerformanceTiming (no-op deinit)" },
+    .{ .definer = "PublicKeyCredential", .attribute = "response", .made_by = "impls/PublicKeyCredential.zig get_response: a new authenticator response; every slice duplicated and freed by its own deinit" },
+    .{ .definer = "Request", .attribute = "headers", .made_by = "impls/Request.zig get_headers: a new Headers over the request's list by reference; Headers' deinit never frees the list, releases its own edge to the Request, and clears the request's cache only when it names itself" },
+    .{ .definer = "Response", .attribute = "headers", .made_by = "impls/Response.zig get_headers: a new Headers over the response's list by reference (as Request.headers)" },
+    .{ .definer = "SVGURIReference", .attribute = "href", .made_by = "impls/SVGURIReference.zig get_href: a new SVGAnimatedString; its deinit releases its own element hold and strings" },
+    .{ .definer = "Screen", .attribute = "orientation", .made_by = "impls/Screen.zig get_orientation: a new ScreenOrientation (a generation-checked, pruned registry entry; no-op deinit)" },
+    .{ .definer = "ServiceWorkerGlobalScope", .attribute = "clients", .made_by = "impls/ServiceWorkerGlobalScope.zig get_clients: a new Clients (no state)" },
+    .{ .definer = "ServiceWorkerRegistration", .attribute = "cookies", .made_by = "impls/ServiceWorkerRegistration.zig get_cookies: a new CookieStoreManager; its deinit frees its own scope copy" },
+    .{ .definer = "ServiceWorkerRegistration", .attribute = "navigationPreload", .made_by = "impls/ServiceWorkerRegistration.zig get_navigationPreload: a new NavigationPreloadManager; its deinit frees its own block" },
+    .{ .definer = "ViewTransition", .attribute = "types", .made_by = "impls/ViewTransition.zig get_types: a new ViewTransitionTypeSet; its deinit frees its own set" },
+    .{ .definer = "Window", .attribute = "external", .made_by = "impls/Window.zig get_external: a new External (no-op deinit)" },
 };
 
 /// The entry for `definer`'s `attribute`, or null (the default: the impl

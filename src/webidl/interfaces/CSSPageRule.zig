@@ -198,7 +198,7 @@ pub const CSSPageRule = struct {
             return cached;
         }
         const value = try CSSPageRuleImpl.get_style(instance);
-        try @import("dom").same_object_cache.made(instance, value, "style", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "style", .per_miss);
         state.own.cached_style = value;
         return value;
     }

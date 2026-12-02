@@ -52,8 +52,19 @@ pub fn get_media(instance: *runtime.Instance) anyerror!*runtime.Instance {
 pub fn get_styleSheet(instance: *runtime.Instance) anyerror!?*runtime.Instance {
     const import = importOf(instance) orelse return null;
     const child = import.child orelse return null;
+    const made_now = child.object.get() == null;
     const sheet = try dom.style.objects.sheetObject(child, instance.ctx);
-    try engine.traceChildChecked(instance, sheet, dom.style.objects.slots.style_sheet);
+    engine.traceChildChecked(instance, sheet, dom.style.objects.slots.style_sheet) catch |err| {
+        // The rule's edge to the sheet's object could not be drawn (its wrap
+        // ran out of memory; engine.traceChildChecked leaves it unwrapped). A
+        // sheet object made in this call goes whole: its record names it only
+        // weakly (dom.style.objects' ObjectLink) and an imported sheet has no
+        // owner node to keep it, so nothing else would free it (lane
+        // keptchild1, queue 116). gc.releaseFreshResult leaves one a wrapper
+        // reaches.
+        if (made_now) runtime.gc.releaseFreshResult(sheet);
+        return err;
+    };
     return sheet;
 }
 

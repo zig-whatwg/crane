@@ -303,7 +303,7 @@ pub const Request = struct {
             return cached;
         }
         const value = try RequestImpl.get_headers(instance);
-        try @import("dom").same_object_cache.made(instance, value, "headers", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "headers", .per_miss);
         state.own.cached_headers = value;
         return value;
     }

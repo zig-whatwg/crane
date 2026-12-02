@@ -68,9 +68,6 @@ pub const InternalState = struct {
     /// Allocator for this instance
     allocator: std.mem.Allocator,
 
-    /// DOMTokenList for the sandbox attribute (lazily created)
-    sandbox_token_list: ?*runtime.Instance = null,
-
     /// Cached attribute values for reflection. `src` and `srcdoc` are not
     /// cached: they reflect their content attributes, which "process the
     /// iframe attributes" reads.
@@ -139,13 +136,6 @@ pub const InternalState = struct {
     /// release (`deinit`, before this): an orphaned iframe's was destroyed by
     /// its removing steps, and its integration is a block of the arena.
     pub fn deinit(self: *InternalState) void {
-        // NOTE: Do NOT call DOMTokenList.deinit() on sandbox_token_list here.
-        // The [SameObject] DOMTokenList instances are managed by the V8 wrapper cache.
-        // During context cleanup, the wrapper cache iterates all instances and calls
-        // their deinit. If we also call deinit here, we get a double-free crash.
-        // Just clear the pointer to avoid dangling references.
-        self.sandbox_token_list = null;
-
         // Free cached strings
         inline for (@typeInfo(InternalState).@"struct".field_names, @typeInfo(InternalState).@"struct".field_types) |field_name, field_type| {
             if (field_type == ?[]const u8) {
@@ -9773,14 +9763,12 @@ pub fn set_name(instance: *runtime.Instance, value: runtime.DOMString) anyerror!
 pub fn get_sandbox(instance: *runtime.Instance) anyerror!*runtime.Instance {
     const internal = getInternal(instance) orelse return error.InvalidState;
 
-    // Return cached token list if already created
-    if (internal.sandbox_token_list) |token_list| {
-        return token_list;
-    }
-
-    // Create a new DOMTokenList for the sandbox attribute
+    // A new DOMTokenList each call: the generated [SameObject] cache is the
+    // one copy, made per miss (codegen same_object_children.zig). A second
+    // copy here, never freed, kept a list whose first wrap failed for the
+    // element's life (lane keptchild1, queue 116).
     const token_list = DOMTokenList.init(internal.allocator, instance.ctx) catch return error.OutOfMemory;
-    errdefer DOMTokenList.deinit(token_list);
+    errdefer runtime.gc.releaseOwned(token_list);
 
     // Associate it with this element and its sandbox attribute, as every
     // reflected DOMTokenList is (dom.token_lists); the association gives it
@@ -9794,9 +9782,6 @@ pub fn get_sandbox(instance: *runtime.Instance) anyerror!*runtime.Instance {
     // WebKit HTMLIFrameElement::sandbox and Gecko HTMLIFrameElement::Sandbox
     // each make a list over the attribute and never set it).
     try dom_module.token_lists.associate(token_list, instance, "sandbox");
-
-    // Cache for future calls (SameObject semantic)
-    internal.sandbox_token_list = token_list;
 
     return token_list;
 }

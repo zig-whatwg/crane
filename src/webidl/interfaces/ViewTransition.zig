@@ -201,7 +201,7 @@ pub const ViewTransition = struct {
             return cached;
         }
         const value = try ViewTransitionImpl.get_types(instance);
-        try @import("dom").same_object_cache.made(instance, value, "types", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "types", .per_miss);
         state.own.cached_types = value;
         return value;
     }

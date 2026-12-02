@@ -40,11 +40,7 @@ pub const InternalState = struct {
     /// State's `_embedded`; lane perf2 batch 5, Z7): a node is one block.
     pub const embedded_in_state = true;
 
-    /// Cached relList DOMTokenList instance
-    rel_list: ?*runtime.Instance = null,
-
     pub fn deinit(self: *InternalState) void {
-        // Note: rel_list is owned by V8/GC, not us
         _ = self;
     }
 };
@@ -114,17 +110,16 @@ pub fn get_rel(instance: *runtime.Instance) anyerror!runtime.DOMString {
 /// Spec: https://html.spec.whatwg.org/multipage/text-level-semantics.html#dom-a-rellist
 /// Returns a DOMTokenList reflecting the rel attribute.
 pub fn get_relList(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    const internal = Registry.get(instance) orelse return error.InvalidState;
+    _ = Registry.get(instance) orelse return error.InvalidState;
     const data = element_data.of(instance) orelse return error.InvalidState;
 
-    // Return cached DOMTokenList if it exists
-    if (internal.rel_list) |existing| {
-        return existing;
-    }
-
+    // A new DOMTokenList each call: the generated [SameObject] cache is the
+    // one copy, made per miss (codegen same_object_children.zig). A second
+    // copy here, never freed, kept a list whose first wrap failed for the
+    // element's life (lane keptchild1, queue 116).
     // Create a new DOMTokenList
     const token_list = interfaces.DOMTokenList.init(instance.ctx.allocator, instance.ctx) catch return error.OutOfMemory;
-    errdefer interfaces.DOMTokenList.deinit(token_list);
+    errdefer runtime.gc.releaseOwned(token_list);
 
     // Initialize with current rel attribute value
     if (element_data.getAttributeByNamespaceAndLocalName(data, null, "rel")) |entry| {
@@ -134,9 +129,6 @@ pub fn get_relList(instance: *runtime.Instance) anyerror!*runtime.Instance {
     // Associate with this element and the "rel" attribute (DOMTokenList's
     // step, through dom.token_lists)
     try dom.token_lists.associate(token_list, instance, "rel");
-
-    // Cache for future access
-    internal.rel_list = token_list;
 
     return token_list;
 }

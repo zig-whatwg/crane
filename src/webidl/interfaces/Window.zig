@@ -1500,7 +1500,7 @@ pub const Window = struct {
             return cached;
         }
         const value = try WindowImpl.get_cookieStore(instance);
-        try @import("dom").same_object_cache.made(instance, value, "cookieStore", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "cookieStore", .per_miss);
         state.own.cached_cookieStore = value;
         return value;
     }
@@ -1538,7 +1538,7 @@ pub const Window = struct {
             return cached;
         }
         const value = try WindowImpl.get_screen(instance);
-        try @import("dom").same_object_cache.made(instance, value, "screen", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "screen", .per_miss);
         state.own.cached_screen = value;
         return value;
     }
@@ -1779,7 +1779,7 @@ pub const Window = struct {
             return cached;
         }
         const value = try WindowImpl.get_external(instance);
-        try @import("dom").same_object_cache.made(instance, value, "external", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "external", .per_miss);
         state.own.cached_external = value;
         return value;
     }

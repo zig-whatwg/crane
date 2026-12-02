@@ -475,7 +475,7 @@ pub const SVGTextPathElement = struct {
             return cached;
         }
         const value = try mixins.SVGURIReference.get_href(instance);
-        try @import("dom").same_object_cache.made(instance, value, "href", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "href", .per_miss);
         state.own.cached_href = value;
         return value;
     }

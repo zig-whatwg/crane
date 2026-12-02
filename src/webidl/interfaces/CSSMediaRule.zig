@@ -189,7 +189,7 @@ pub const CSSMediaRule = struct {
             return cached;
         }
         const value = try CSSMediaRuleImpl.get_media(instance);
-        try @import("dom").same_object_cache.made(instance, value, "media", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "media", .per_miss);
         state.own.cached_media = value;
         return value;
     }

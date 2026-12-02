@@ -75,7 +75,7 @@ pub const NavigatorStorage = struct {
             return cached;
         }
         const value = try NavigatorStorageImpl.get_storage(instance);
-        try @import("dom").same_object_cache.made(instance, value, "storage", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "storage", .per_miss);
         state.own.cached_storage = value;
         return value;
     }

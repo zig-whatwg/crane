@@ -214,7 +214,7 @@ pub const MutationRecord = struct {
             return cached;
         }
         const value = try MutationRecordImpl.get_addedNodes(instance);
-        try @import("dom").same_object_cache.made(instance, value, "addedNodes", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "addedNodes", .per_miss);
         state.own.cached_addedNodes = value;
         return value;
     }
@@ -227,7 +227,7 @@ pub const MutationRecord = struct {
             return cached;
         }
         const value = try MutationRecordImpl.get_removedNodes(instance);
-        try @import("dom").same_object_cache.made(instance, value, "removedNodes", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "removedNodes", .per_miss);
         state.own.cached_removedNodes = value;
         return value;
     }

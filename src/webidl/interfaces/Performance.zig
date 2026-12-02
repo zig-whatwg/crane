@@ -294,7 +294,7 @@ pub const Performance = struct {
             return cached;
         }
         const value = try PerformanceImpl.get_timing(instance);
-        try @import("dom").same_object_cache.made(instance, value, "timing", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "timing", .per_miss);
         state.own.cached_timing = value;
         return value;
     }
@@ -307,7 +307,7 @@ pub const Performance = struct {
             return cached;
         }
         const value = try PerformanceImpl.get_navigation(instance);
-        try @import("dom").same_object_cache.made(instance, value, "navigation", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "navigation", .per_miss);
         state.own.cached_navigation = value;
         return value;
     }

@@ -182,7 +182,7 @@ pub const CSSGroupingRule = struct {
             return cached;
         }
         const value = try CSSGroupingRuleImpl.get_cssRules(instance);
-        try @import("dom").same_object_cache.made(instance, value, "cssRules", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "cssRules", .per_miss);
         state.own.cached_cssRules = value;
         return value;
     }
