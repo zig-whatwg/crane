@@ -469,6 +469,16 @@ pub const Range = struct {
         .{ "call_compareBoundaryPoints", 1, "Range" },
     };
 
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_getBoundingClientRect",
+        "call_cloneContents",
+        "call_createContextualFragment",
+        "call_extractContents",
+        "call_cloneRange",
+    };
+
     /// HTML [CEReactions]: the functions that run a custom element reactions
     /// bracket - the binding dispatches each in a catch scope, where
     /// engine.withPendingExceptionSetAside sets aside what the member leaves

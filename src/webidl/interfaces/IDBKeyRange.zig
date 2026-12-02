@@ -227,4 +227,13 @@ pub const IDBKeyRange = struct {
     pub fn call_includes(instance: *runtime.Instance, key: runtime.JSValue) anyerror!bool {
         return try IDBKeyRangeImpl.call_includes(instance, key);
     }
+
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_static_only",
+        "call_static_lowerBound",
+        "call_static_upperBound",
+        "call_static_bound",
+    };
 };

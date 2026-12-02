@@ -548,6 +548,17 @@ pub const ShadowRoot = struct {
         .{ "call_elementsFromPoint", 0b11 },
     };
 
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_streamAppendHTMLUnsafe",
+        "call_streamPrependHTMLUnsafe",
+        "call_streamAppendHTML",
+        "call_streamHTMLUnsafe",
+        "call_streamHTML",
+        "call_streamPrependHTML",
+    };
+
     /// HTML [CEReactions]: the functions that run a custom element reactions
     /// bracket - the binding dispatches each in a catch scope, where
     /// engine.withPendingExceptionSetAside sets aside what the member leaves

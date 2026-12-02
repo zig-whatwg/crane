@@ -221,6 +221,17 @@ pub const NonDocumentTypeChildNode = struct {
         return result;
     }
 
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_streamBeforeHTML",
+        "call_streamReplaceWithHTML",
+        "call_streamAfterHTML",
+        "call_streamAfterHTMLUnsafe",
+        "call_streamBeforeHTMLUnsafe",
+        "call_streamReplaceWithHTMLUnsafe",
+    };
+
     /// HTML [CEReactions]: the functions that run a custom element reactions
     /// bracket - the binding dispatches each in a catch scope, where
     /// engine.withPendingExceptionSetAside sets aside what the member leaves

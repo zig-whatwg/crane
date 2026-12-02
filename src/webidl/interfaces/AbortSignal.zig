@@ -257,4 +257,12 @@ pub const AbortSignal = struct {
     pub const enforce_range = .{
         .{ "call_static_timeout", 0b1 },
     };
+
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_static_abort",
+        "call_static_timeout",
+        "call_static_any",
+    };
 };
