@@ -983,6 +983,11 @@ EXCLUDE = [
     # DOMRectList.html: getClientRects() of a <div> must answer one DOMRect, a layout box (needs-renderer;
     # the other css/geometry/ files compute on numbers) - lane smalls4, queue 117.
     ('css/geometry/DOMRectList.html', 'asserts getClientRects() answers one laid-out box: geometry, needs a renderer'),
+    # DOMMatrix2DInit-validate-fixup.html: every subtest drives CanvasRenderingContext2D (setTransform and
+    # addPath with a DOMMatrix2DInit) and canvas is 0.2 (the user's 2026-11-21 ruling, canvas pixels and
+    # layout in 0.2; main's ruling smalls4-2). The DOMMatrix2DInit validate-and-fixup itself is pinned
+    # through DOMMatrix by DOMMatrixInit-validate-fixup.html, which stays in.
+    ('css/geometry/DOMMatrix2DInit-validate-fixup.html', 'every subtest calls CanvasRenderingContext2D setTransform/addPath: canvas is 0.2'),
     # Group a remains deferred. Exact-path INCLUDE entries above record the
     # user's approved exceptions; they bypass only these tentative patterns.
     ('/tentative/', 'tentative features await individual scope approval'),
