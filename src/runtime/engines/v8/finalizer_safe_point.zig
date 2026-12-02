@@ -124,7 +124,7 @@ const DeferredTeardown = runtime.gc.DeferredTeardown;
 pub fn install(isolate: *ffi.Isolate, queue: ?*DeferredTeardown) void {
     const q = queue orelse return;
     q.finalizer_steps = .{ .run = step, .run_fresh = freshStep, .data = isolate };
-    ffi.v8_Isolate_SetFinalizersOwed(isolate, q.owedWord(), DeferredTeardown.Owed.finalizers_mask, DeferredTeardown.Owed.fresh_mask);
+    ffi.v8_Isolate_SetFinalizersOwed(isolate, q.owedWord(), DeferredTeardown.Owed.finalizers_mask, DeferredTeardown.Owed.fresh_mask, DeferredTeardown.Owed.batch_mask);
 }
 
 /// The agent's end, its isolate entered, before `queue` can go (a host's is
@@ -132,18 +132,23 @@ pub fn install(isolate: *ffi.Isolate, queue: ?*DeferredTeardown) void {
 /// collections): no collection stores into it from here on, and it owes no
 /// finalizers - the agent's last forced collections run what is left.
 pub fn uninstall(isolate: *ffi.Isolate, queue: ?*DeferredTeardown) void {
-    ffi.v8_Isolate_SetFinalizersOwed(isolate, null, 0, 0);
+    ffi.v8_Isolate_SetFinalizersOwed(isolate, null, 0, 0, 0);
     const q = queue orelse return;
     q.finalizer_steps = null;
     q.owed.finalizers = false;
     q.owed.fresh = false;
+    q.owed.batch = false;
+    q.finalizer_skip = 0;
 }
 
 /// The queue's finalizer steps: a binding returned into script at depth zero
-/// and finalizers are owed.
-fn step(data: ?*anyopaque) bool {
-    const isolate: *ffi.Isolate = @ptrCast(@alignCast(data orelse return true));
-    return ffi.v8_Isolate_RunQueuedFinalizers(isolate);
+/// and finalizers are owed. A slice (v8_wrapper.cpp "The finalizers'
+/// slices").
+fn step(data: ?*anyopaque) DeferredTeardown.FinalizerSteps.Ran {
+    const isolate: *ffi.Isolate = @ptrCast(@alignCast(data orelse return .{ .done = true }));
+    var skip: u32 = 0;
+    const done = ffi.v8_Isolate_RunQueuedFinalizerSlice(isolate, &skip);
+    return .{ .done = done, .skip = skip };
 }
 
 /// The queue's fresh steps: a binding returned into the script of the
@@ -156,11 +161,12 @@ fn step(data: ?*anyopaque) bool {
 fn freshStep(data: ?*anyopaque, queue: *const DeferredTeardown, innermost: u32, outermost: u32) DeferredTeardown.FinalizerSteps.Fresh {
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(data orelse return .{ .done = true, .waiting = 0 }));
     var waiting: u32 = 0;
-    const done = ffi.v8_Isolate_RunFreshFinalizers(isolate, innermost, outermost, freshStampOf, &waiting);
-    if (!done) return .{ .done = false, .waiting = waiting };
-    const registry = node_wrappers.registryOf(isolate) orelse return .{ .done = true, .waiting = waiting };
+    var skip: u32 = 0;
+    const done = ffi.v8_Isolate_RunFreshFinalizers(isolate, innermost, outermost, freshStampOf, &waiting, &skip);
+    if (!done) return .{ .done = false, .waiting = waiting, .skip = skip };
+    const registry = node_wrappers.registryOf(isolate) orelse return .{ .done = true, .waiting = waiting, .skip = skip };
     const nodes = registry.releaseFresh(queue, innermost, outermost);
-    return .{ .done = nodes.done, .waiting = @max(waiting, nodes.waiting) };
+    return .{ .done = nodes.done, .waiting = @max(waiting, nodes.waiting), .skip = skip };
 }
 
 /// What `v8_Isolate_RunFreshFinalizers` asks of each finalizer it looks at:
