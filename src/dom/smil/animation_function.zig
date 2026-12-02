@@ -231,7 +231,14 @@ pub const Function = struct {
         const times = self.key_times.items;
         // "there must be exactly as many values in the keyTimes list as in
         // the values list"; "For from/to/by animations, the keyTimes
-        // attribute if specified must have two values."
+        // attribute if specified must have two values." The second is SVG
+        // Animations 2 2.10's, newer than SMIL 3.2.3, and Firefox ships it
+        // (SMILAnimationFunction::CheckKeyTimes: "For to-animation the number
+        // of values is considered to be 2"); Chrome and Safari do not count a
+        // from/to/by list (Blink CheckAnimationParameters, WebKit
+        // startedActiveInterval). Golden rule 2's newer-spec case (ruling
+        // smil2-5; probes 2026-12-02, from=a to=b keyTimes="0;0.5;1"
+        // discrete: Chrome and Safari a then b, Firefox no effect).
         if (times.len != self.keyframeCount()) return false;
         for (times, 0..) |time, i| {
             // "Each time value ... between 0 and 1 (inclusive)"; "Each

@@ -1137,13 +1137,30 @@ fn animateCssValue(allocator: Allocator, view: anytype, timed_element: *const Ti
             else => return null,
         }
     }
-    // SMIL Animation 3.2.2: an illegal value - one that does not parse as
-    // the property's (SVG Animations 2 2.10: "parsed using the rules for
-    // parsing the attribute") - and the animation has no effect.
-    for (function.values.items) |value| {
-        if (!cssValueParses(allocator, target, target_name, property, value)) return null;
+    // A value that does not parse as the property's (SVG Animations 2 2.10:
+    // "parsed using the rules for parsing the attribute") is illegal.
+    if (additive_type) {
+        // A color, number or length: one illegal value and the animation has
+        // no effect (SMIL Animation 3.2.2), as in all three browsers
+        // (svg/animations/svgcolor-animation-invalid-value-1.html passes in
+        // Chrome, Firefox and Safari).
+        for (function.values.items) |value| {
+            if (!cssValueParses(allocator, target, target_name, property, value)) return null;
+        }
+        return discreteValue(&function, timed_element, time);
     }
-    return discreteValue(&function, timed_element, time);
+    // A keyword property: each value on its own. SMIL Animation 3.2.2 has one
+    // illegal value make the whole animation have no effect; the browsers
+    // split three ways (probes 2026-12-02, stroke-linecap="butt" with
+    // values="round;nonsense" dur=4s, at 1 s / 3 s: Chrome 157 round/round,
+    // Safari 27.0 round/butt, Firefox butt/butt). Golden rule 2's
+    // no-majority case, mechanism by mechanism (ruling smil2-6): (a) the
+    // legal values still apply - Chrome and Safari; (b) an illegal value's
+    // own period contributes nothing, the underlying value showing - Safari
+    // and Firefox. Together that is Safari's behaviour.
+    const value = discreteValue(&function, timed_element, time) orelse return null;
+    if (!cssValueParses(allocator, target, target_name, property, value)) return null;
+    return value;
 }
 
 /// Whether `value` parses as the presentation attribute `property` of
