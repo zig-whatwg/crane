@@ -540,7 +540,13 @@ INCLUDE = [
     ('css/css-writing-modes/writing-mode-parsing-sideways-rl-001.html', 'writing modes syntax and value parsing outside the parsing directory'),
     ('css/css-writing-modes/writing-mode-parsing-svg1-001.html', 'writing modes syntax and value parsing outside the parsing directory'),
     ('css/fill-stroke/webkit-text-stroke-computed.html', 'fill stroke computed style and inheritance; no rendered box assertions'),
-    ('css/geometry/structured-serialization.html', 'structured clone of geometry value objects; no measured coordinates are asserted'),
+    # Geometry Interfaces Module Level 1 (lane smalls4, queue 117, main's ruling smalls4-1, 2026-12-01):
+    # DOMPoint, DOMRect, DOMQuad and DOMMatrix value objects, their arithmetic, parsing and
+    # serialization. A ratified-track CSS WG spec all three browsers ship (DOMMatrix, DOMPoint,
+    # DOMQuad, DOMRect, WebKitCSSMatrix), not tentative, no layout: the files compute on numbers.
+    # DOMRectList.html alone is out (it reads getClientRects() of a laid-out element and expects
+    # one box; an exclusion below).
+    ('css/geometry/', 'Geometry Interfaces 1: DOMPoint, DOMRect, DOMQuad and DOMMatrix value objects, their arithmetic, parsing and serialization; no layout'),
     ('css/mediaqueries/aspect-ratio-serialization.html', 'mediaqueries value or rule serialization; no rendered boxes'),
     ('css/mediaqueries/at-custom-media-parsing.html', 'mediaqueries syntax and value parsing outside the parsing directory'),
     ('css/mediaqueries/match-media-parsing.html', 'mediaqueries syntax and value parsing outside the parsing directory'),
@@ -974,6 +980,9 @@ INCLUDE = [
 # Substring or prefix -> why it is out. Only the two tentative rules below
 # allow an exact-path INCLUDE exception; every other exclusion wins.
 EXCLUDE = [
+    # DOMRectList.html: getClientRects() of a <div> must answer one DOMRect, a layout box (needs-renderer;
+    # the other css/geometry/ files compute on numbers) - lane smalls4, queue 117.
+    ('css/geometry/DOMRectList.html', 'asserts getClientRects() answers one laid-out box: geometry, needs a renderer'),
     # Group a remains deferred. Exact-path INCLUDE entries above record the
     # user's approved exceptions; they bypass only these tentative patterns.
     ('/tentative/', 'tentative features await individual scope approval'),
