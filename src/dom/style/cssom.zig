@@ -272,7 +272,7 @@ pub fn replaceRules(object: *runtime.Instance, record: *SheetRecord, text: []con
 pub fn replace(object: *runtime.Instance, record: *SheetRecord, text: []const u8) !runtime.JSValue {
     const realm = object.ctx;
     var capability = try engine.createPromise(realm);
-    const promise = engine.retainValue(realm, capability.promise) catch |err| {
+    const promise = engine.retainValue(realm, capability.promiseValue().?) catch |err| {
         engine.releasePromiseCapability(&capability);
         return err;
     };

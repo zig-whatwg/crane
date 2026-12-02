@@ -426,6 +426,30 @@ pub const slot = struct {
     /// A ReadableStreamBYOBRequest's [[view]] (Blink:
     /// ReadableStreamBYOBRequest::Trace visits view_).
     pub const view: engine.TracedSlot = .{ .name = "streams:view" };
+    /// A WritableStream's [[pendingAbortRequest]]'s [[reason]] (Blink:
+    /// WritableStream::PendingAbortRequest::Trace visits reason_,
+    /// writable_stream.cc). Lane leak2: a strong handle on it kept an
+    /// aborting stream, and its realm once detached, while a write stayed in
+    /// flight.
+    pub const pending_abort_reason: engine.TracedSlot = .{ .name = "streams:pendingAbortReason" };
+    /// A tee's cancelPromise and its two cancel reasons, kept by the teed
+    /// stream - a tee locks its stream for good, so one tee per stream
+    /// (Blink: TeeEngine::Trace and ByteStreamTeeEngine::Trace visit
+    /// cancel_promise_ and reason_[0..1], tee_engine.h,
+    /// byte_stream_tee_engine.h).
+    pub const tee_cancel_promise: engine.TracedSlot = .{ .name = "streams:tee:cancelPromise" };
+    pub const tee_reason1: engine.TracedSlot = .{ .name = "streams:tee:reason1" };
+    pub const tee_reason2: engine.TracedSlot = .{ .name = "streams:tee:reason2" };
+    /// A TransformStreamDefaultController's [[finishPromise]], and the
+    /// reason its abort or cancel steps carry to the reaction that settles
+    /// it (Blink keeps the reason in that reaction's callable, a traced
+    /// member).
+    pub const finish_promise: engine.TracedSlot = .{ .name = "streams:finishPromise" };
+    pub const finish_reason: engine.TracedSlot = .{ .name = "streams:finishReason" };
+    /// ReadableStreamPipeTo's shutdown error, kept by the pipe's reader - a
+    /// reader the pipe acquired for itself (Blink: PipeToEngine::Trace
+    /// visits shutdown_error_, pipe_to_engine.h).
+    pub const pipe_error: engine.TracedSlot = .{ .name = "streams:pipe:error" };
     /// The algorithms' JavaScript values: the underlying source's, sink's or
     /// transformer's `this` and callbacks, and the strategy's size function.
     pub const this: engine.TracedSlot = .{ .name = "streams:algorithms:this" };
@@ -513,21 +537,65 @@ pub const Hold = struct {
         return runtime.SlabAllocator.generationOf(self.instance) == self.generation;
     }
 
+    /// A keep has no end left to give once the collector took its realm: the
+    /// realm was detached, nothing reached it, and its wrappers went with it
+    /// - work a destroyed document never finished, whose reaction is dropped
+    /// only at that realm's end (lane leak2: once a stalled read, write,
+    /// pipe, tee or transform no longer rooted its realm, every such hold
+    /// came back here after the collection). Releasing then would end
+    /// another owner's keep, or none - same_object.Pin's rule (lane
+    /// hleakoac1).
+    ///
+    /// Why the realm's end is the only way this hold's wrapper can be gone
+    /// (so `engineGone` answers what engine.hasWrapper did, for a held
+    /// object): THE EDGE IS THIS HOLD'S OWN KEEP. `take` counted a keep on
+    /// the object's wrapper record (engine.keepPlatformObjectAliveChecked),
+    /// and until this `give` ends it that keep holds the wrapper: while the
+    /// realm is attached the wrapper cache holds a kept wrapper strongly (a
+    /// root), and once the realm is detached WrapperCache.detach / syncEntry
+    /// keep every kept wrapper from the realm's global object - an edge the
+    /// global dies with, and the global dies only when the collector takes
+    /// the realm, which protocol_realms.realmCollected records in that
+    /// collection's first pass (`engine_gone`), before any reaction is
+    /// dropped (their second pass, or the realm's end task). A realm that
+    /// ends instead (its document destroyed in place) drains its reactions
+    /// before its cache lets its wrappers go (context_manager
+    /// removeContextByKey), so a give there finds its keep. Two loads, where
+    /// a wrapper lookup on every reaction's end was a cost of its own (lane
+    /// leak2's cost pair: streams.enqueue-read instructions).
+    /// tests/html/leak2_streams_value_cycles_test.zig "a pull reaction
+    /// whose stream script dropped ends ..." pins the attached half;
+    /// leak2_detached_streams_realm_test.zig the collected one.
     pub fn give(self: Hold) void {
-        if (self.alive()) engine.releasePlatformObject(self.instance);
+        if (!self.alive()) return;
+        if (self.instance.ctx.engineGone()) return;
+        engine.releasePlatformObject(self.instance);
     }
 };
 
 /// Keep `value` - a JavaScript value a streams object runs or hands to
 /// script, such as an underlying source's pull() - as a value traced from
-/// `owner` (engine.traceValue), in slot `at`: it lives as long as `owner` does,
-/// and a value that reaches back to `owner` (a source whose closure keeps its
-/// controller) goes with it. `value` stays its holder's. A strong handle
-/// instead kept the closure, and through it the whole stream, for the
-/// realm's life.
-pub fn keepTraced(owner: *runtime.Instance, at: engine.TracedSlot, value: Value) void {
-    // traced-edges: leak-shape: what it keeps are JavaScript values (a source's or sink's algorithms, a stored error, a view, a size) that no native pointer names, so a lost edge reads as no value, never freed memory
-    engine.traceValue(owner, value.value, at);
+/// `owner` (engine.traceValueChecked), in slot `at`: it lives as long as
+/// `owner` does, and a value that reaches back to `owner` (a source whose
+/// closure keeps its controller) goes with it. `value` stays its holder's. A
+/// strong handle instead kept the closure, and through it the whole stream,
+/// for the realm's life.
+///
+/// error.OutOfMemory when the value could not be kept (a platform object
+/// whose wrapper could not be recorded, or a value that could not wait for
+/// `owner`'s wrapper): the slot keeps what it kept before, so the caller
+/// either fails its step or ends the slot (`forgetTraced`) - a reader must
+/// never find an older value there as if it were this one (lane traceerr1's
+/// rule for a traced edge that can fail; lane leak2).
+pub fn keepTracedChecked(owner: *runtime.Instance, at: engine.TracedSlot, value: Value) error{OutOfMemory}!void {
+    engine.traceValueChecked(owner, value.value, at) catch return error.OutOfMemory;
+}
+
+/// `keepTracedChecked`, or, when the value could not be kept, the slot
+/// ended: a reader then finds no value (undefined, or null where the slot's
+/// reader says so) - never an older one.
+pub fn keepTracedOrForget(owner: *runtime.Instance, at: engine.TracedSlot, value: Value) void {
+    keepTracedChecked(owner, at, value) catch forgetTraced(owner, at);
 }
 
 /// The value `keepTraced` keeps in `owner`'s slot `at`, as a Value of `realm`.
@@ -541,6 +609,65 @@ pub fn readTraced(realm: Realm, owner: *runtime.Instance, at: engine.TracedSlot)
 pub fn forgetTraced(owner: *runtime.Instance, at: engine.TracedSlot) void {
     engine.forgetTracedChild(owner, at);
 }
+
+/// A value a streams object keeps in one of its lists - a chunk in a
+/// controller's [[queue]] - traced from that object, never held strongly:
+/// the object's InternalState declares `traceHeldNodes`
+/// (runtime.lifetime.heldNodesOf), which calls `trace` for each, from its
+/// wrapper's anchor. Blink: QueueWithSizes::ValueSizePair holds a
+/// TraceWrapperV8Reference<v8::Value> its Trace visits, and both
+/// controllers' Trace visit their queue_ (chromium
+/// third_party/blink/renderer/core/streams/queue_with_sizes.cc,
+/// readable_stream_default_controller.cc, writable_stream_default_
+/// controller.cc; main 466b3eef72dad0c76853558ba4b7cb56109f21bf).
+///
+/// A strong handle per chunk was a root: a chunk that reaches its stream (an
+/// object script tagged with it, a closure) kept the stream for its realm's
+/// life, and once the realm was detached - its document destroyed with the
+/// chunk still queued - any queued chunk kept the realm, because a handle to
+/// any object of a realm reaches its native context (lane leak2, queue 34).
+///
+/// OWNED: `release` or `take` exactly once. A value out of its list is no
+/// longer traced: the steps that go on using it after they dequeue it
+/// (`take`) hold it strongly until they are done, or a collection on the way
+/// could empty the hold.
+pub const ListValue = struct {
+    hold: engine.TracedValueHold,
+    realm: runtime.Context,
+
+    /// `value` (BORROWED) kept for `owner`'s list (engine.keepValueTraced).
+    /// `owner` - a controller - has its wrapper already: its setup's edges
+    /// (traceBoth with its stream) make it before any chunk can be enqueued,
+    /// so no unwrapped-owner registration is asked for - keepValueTracedFor's
+    /// wrapper cache lookup per chunk was a cost of its own (lane leak2's cost
+    /// pair, streams.enqueue-read). Out of memory, nothing is kept.
+    pub fn keep(owner: *runtime.Instance, value: Value) Error!ListValue {
+        _ = owner;
+        const hold = engine.keepValueTraced(value.realm, value.value) catch |err| return fromEngineError(err);
+        return .{ .hold = hold, .realm = value.realm };
+    }
+
+    /// The value, BORROWED while this is in its owner's list.
+    pub fn get(self: ListValue) Value {
+        return .{ .value = self.hold.value(), .realm = self.realm };
+    }
+
+    /// A strong hold of the value, OWNED, for steps that use it once it is
+    /// out of the list; this hold is left as it is (the caller ends it once
+    /// the value is out of the list).
+    pub fn holdStrongly(self: ListValue) Error!Value {
+        return clone(self.get());
+    }
+
+    pub fn release(self: ListValue) void {
+        self.hold.release();
+    }
+
+    /// From the owner's `traceHeldNodes`, in the collection's atomic pause.
+    pub fn trace(self: ListValue, tracer: *engine.Tracer) void {
+        self.hold.trace(tracer);
+    }
+};
 
 /// Result objects, arrays and microtasks.
 pub const ResultOrder = enum {
@@ -795,9 +922,10 @@ pub const Deferred = struct {
     /// Owned: the Deferred's own hold on the promise, which outlives the
     /// capability (`deinitResolverOnly` keeps it for the caller).
     promise: Value,
-    /// Whether resolve or reject has run - and so released the capability.
-    /// Allocated with `allocator`.
-    settled: *bool,
+    /// Whether resolve or reject has run, and whether the capability has
+    /// been released (at the end of that settle). Allocated with
+    /// `allocator`; shared by every copy.
+    settled: *Cell,
     allocator: std.mem.Allocator,
     /// The streams object that keeps the promise, and where (`traceFrom`):
     /// `promise` holds no handle then - only its realm - and every read of
@@ -809,14 +937,29 @@ pub const Deferred = struct {
         slot: engine.TracedSlot,
     };
 
+    /// The state every copy of a Deferred reads. Two bytes, in the
+    /// allocator's smallest class, as the one-byte flag it replaces.
+    pub const Cell = struct {
+        /// resolve or reject has run (or is running: set first, as the
+        /// resolving functions set alreadyResolved).
+        settled: bool = false,
+        /// The capability has been released - by the settle's end, or by
+        /// deinit. A capability kept traced (`keepCapabilityTraced`) is
+        /// traced until then, the settle's own run included: resolving can
+        /// allocate (reaction jobs, a thenable's `then`), and a collection
+        /// there must not empty the hold before the settle has read it back
+        /// for its object's slot (lane leak2).
+        released: bool = false,
+    };
+
     pub fn init(realm: Realm) Error!Deferred {
         var capability = engine.createPromise(realm.ctx) catch |err| return fromEngineError(err);
         errdefer engine.releasePromiseCapability(&capability);
-        const promise = engine.retainValue(realm.ctx, capability.promise) catch |err| return fromEngineError(err);
+        const promise = engine.retainValue(realm.ctx, capability.promiseValue().?) catch |err| return fromEngineError(err);
         errdefer promise.release();
         const allocator = realm.ctx.allocator;
-        const settled = try allocator.create(bool);
-        settled.* = false;
+        const settled = try allocator.create(Cell);
+        settled.* = .{};
         return .{
             .capability = capability,
             .promise = adopt(realm.ctx, promise),
@@ -863,27 +1006,32 @@ pub const Deferred = struct {
     /// thenable, nor a second release of the capability. An engine failure
     /// (a terminating agent) leaves the promise pending and settleable.
     fn settle(self: Deferred, how: enum { resolve, reject }, value: Value) void {
-        if (self.settled.*) return;
-        self.settled.* = true;
+        if (self.settled.settled) return;
+        self.settled.settled = true;
         var capability = self.capability;
         const done = switch (how) {
             .resolve => engine.resolvePromise(&capability, value.value),
             .reject => engine.rejectPromise(&capability, value.value),
         };
         done catch {
-            self.settled.* = false;
+            self.settled.settled = false;
             return;
         };
         // A traced promise goes into its object's slot now, while the
         // capability still holds it (`traceFrom`): from here on only the
-        // slot does.
-        if (self.traced) |t| keepTraced(t.owner, t.slot, .{ .value = capability.promise, .realm = self.promise.realm });
+        // slot does. One that could not be kept leaves the slot empty, never
+        // holding the promise it replaces: a reader then finds none
+        // (`promiseOf` answers null) rather than an older one.
+        if (self.traced) |t| {
+            if (capability.promiseValue()) |promise| keepTracedOrForget(t.owner, t.slot, .{ .value = promise, .realm = self.promise.realm }) else forgetTraced(t.owner, t.slot);
+        }
         engine.releasePromiseCapability(&capability);
+        self.settled.released = true;
     }
 
     /// [[PromiseState]] is "pending".
     pub fn isPending(self: Deferred) bool {
-        return !self.settled.*;
+        return !self.settled.settled;
     }
 
     /// From now on `owner` keeps the promise, and the Deferred lets go of its
@@ -907,7 +1055,7 @@ pub const Deferred = struct {
     /// from its capability costs nothing extra.
     pub fn traceFrom(self: *Deferred, owner: *runtime.Instance, at: engine.TracedSlot) void {
         if (self.traced != null) return;
-        if (self.settled.*) keepTraced(owner, at, self.promise);
+        if (self.settled.settled) keepTracedOrForget(owner, at, self.promise);
         dispose(self.promise);
         self.promise = .{ .value = .undefined, .realm = self.promise.realm };
         self.traced = .{ .owner = owner, .slot = at };
@@ -918,38 +1066,117 @@ pub const Deferred = struct {
     /// its own hold. While the promise is pending its capability holds it
     /// (realm-tagged: protocol_realms weakens it at the realm's detach), and
     /// once it is settled nothing here does - whoever it was handed to
-    /// keeps it. Never read a handed-over Deferred's promise (`promiseOf`,
-    /// `markHandled`, `returnOwned`); `deinit` stays as it was.
+    /// keeps it. A handed-over Deferred's promise is read only while it is
+    /// pending (`pendingPromise`; `promiseOf` and `markHandled` read it so
+    /// too); `deinit` stays as it was.
     ///
     /// A Deferred's own hold is a strong engine handle, and a read a
     /// destroyed document never finishes keeps its Deferred: a body read's
     /// promise (fetch_body.FullRead) and its stream's pull promise
     /// (fetch_body.PipeStream) rooted the realm of a closed popup for the
-    /// Browser's life (lane hleakoac1). `traceFrom` would also do, at the
-    /// price of a private property set per settled promise, for a slot
-    /// nothing reads.
+    /// Browser's life (lane hleakoac1), and so did every streams promise a
+    /// stalled read, write, pipe, tee or transform kept (lane leak2).
+    /// `traceFrom` would also do, at the price of a private property set per
+    /// settled promise, for a slot nothing reads.
     pub fn handOver(self: *Deferred) void {
+        dispose(self.takePromise());
+    }
+
+    /// The promise as a result to hand out - a method's return value, a
+    /// reaction's result - OWNED by the caller: the Deferred's own hold,
+    /// moved, so no second handle is made, and the Deferred handed over
+    /// (`handOver`) from here on. The spec's "a new promise" that an
+    /// algorithm returns and only settles afterwards is this.
+    pub fn takePromise(self: *Deferred) Value {
         std.debug.assert(self.traced == null);
-        dispose(self.promise);
-        self.promise = .{ .value = .undefined, .realm = self.promise.realm };
+        const promise = self.promise;
+        self.promise = .{ .value = .undefined, .realm = promise.realm };
+        return promise;
+    }
+
+    /// Whether the promise was handed over (`takePromise`, `handOver`): the
+    /// Deferred holds it no more.
+    fn handedOver(self: Deferred) bool {
+        return self.traced == null and self.promise.value == .undefined;
+    }
+
+    /// The promise while it is pending, OWNED (dispose it): a hold of its
+    /// capability's promise - the capability holds it until it settles.
+    /// Null once it has settled (a handed-over Deferred keeps nothing then),
+    /// or out of memory. For a promise handed out and read again only while
+    /// pending: a WritableStream's [[pendingAbortRequest]]'s (WritableStream-
+    /// Abort step 5: it leaves the slot before it settles), a
+    /// TransformStream's [[backpressureChangePromise]] (resolved and
+    /// replaced in one step, TransformStreamSetBackpressure).
+    pub fn pendingPromise(self: Deferred) ?Value {
+        if (self.settled.settled) return null;
+        const promise = self.capability.promiseValue() orelse return null;
+        return clone(.{ .value = promise, .realm = self.promise.realm }) catch null;
+    }
+
+    /// From now on `owner` keeps the pending promise's capability as its
+    /// member, traced from it (engine.keepPromiseCapabilityTraced), and no
+    /// longer as a root: `owner`'s InternalState traces it in its
+    /// `traceHeldNodes` (`traceCapability`) for as long as it keeps this
+    /// Deferred, settles it there, or makes it strong
+    /// (`holdCapabilityStrongly`) before it lets it go unsettled - a read
+    /// request taken out of [[readRequests]], an abort request handed to its
+    /// reaction. Blink: ScriptPromiseResolverBase::Trace visits resolver_,
+    /// and the resolver is a Member of the reader, the writer, the stream
+    /// (lane leak2, ruling leak2-2). Out of memory, or an engine without it,
+    /// the capability stays strong - a root while its realm is attached, as
+    /// before. Every copy of the Deferred shares the capability's state.
+    pub fn keepCapabilityTraced(self: *Deferred, owner: *runtime.Instance) void {
+        if (self.settled.settled) return;
+        engine.keepPromiseCapabilityTraced(owner, &self.capability) catch {};
+    }
+
+    /// The owner's `traceHeldNodes` step for this Deferred, in the
+    /// collection's atomic pause: a pending capability kept traced is
+    /// marked - until the capability is released (`Cell.released`), so
+    /// through the settle that ends it too.
+    pub fn traceCapability(self: *const Deferred, tracer: *engine.Tracer) void {
+        if (self.settled.released) return;
+        engine.tracePromiseCapability(tracer, &self.capability);
+    }
+
+    /// The Deferred leaves its owner's traced set before it settles: its
+    /// capability holds its promise strongly again
+    /// (engine.keepPromiseCapabilityStrong), before anything that could
+    /// collect runs - a traced hold no trace reached is emptied by the next
+    /// full collection, even while script holds the promise, and its settle
+    /// would then do nothing. Out of memory, it stays traced: if a
+    /// collection then comes before its settle, the promise never settles -
+    /// an OUT-OF-MEMORY-ONLY outcome (ruling traceerr1-2's policy).
+    pub fn holdCapabilityStrongly(self: *Deferred) void {
+        if (self.settled.settled) return;
+        engine.keepPromiseCapabilityStrong(&self.capability) catch {};
     }
 
     /// The promise, OWNED (dispose it): a second hold for an untraced
     /// Deferred; for a traced one, a hold of its capability's promise while
-    /// pending and a read of its object's slot once settled; null when there
-    /// is none to give (out of memory, or the owner's realm went).
+    /// pending and a read of its object's slot once settled; for a
+    /// handed-over one, `pendingPromise`. Null when there is none to give
+    /// (out of memory, the owner's realm went, or a handed-over promise
+    /// settled).
     pub fn promiseOf(self: Deferred) ?Value {
         if (self.traced) |t| {
-            if (!self.settled.*) return clone(.{ .value = self.capability.promise, .realm = self.promise.realm }) catch null;
+            if (!self.settled.settled) return self.pendingPromise();
             return readTraced(.{ .ctx = self.promise.realm }, t.owner, t.slot);
         }
+        if (self.handedOver()) return self.pendingPromise();
         return clone(self.promise) catch null;
     }
 
-    /// Set [[PromiseIsHandled]] to true.
+    /// Set [[PromiseIsHandled]] to true. A handed-over promise that has
+    /// settled is out of reach: whoever it was handed to marks it.
     pub fn markHandled(self: Deferred) void {
-        if (self.traced != null) {
-            if (!self.settled.*) return engine.markPromiseAsHandled(self.promise.realm, self.capability.promise);
+        if (self.traced != null or self.handedOver()) {
+            if (!self.settled.settled) {
+                const promise = self.capability.promiseValue() orelse return;
+                return engine.markPromiseAsHandled(self.promise.realm, promise);
+            }
+            if (self.traced == null) return;
             const promise = self.promiseOf() orelse return;
             defer dispose(promise);
             engine.markPromiseAsHandled(promise.realm, promise.value);
@@ -963,7 +1190,7 @@ pub const Deferred = struct {
     /// promise is handed over: the caller still releases the rest
     /// (`deinitResolverOnly`).
     pub fn returnOwned(self: Deferred) runtime.JSValue {
-        std.debug.assert(self.traced == null);
+        std.debug.assert(self.traced == null and !self.handedOver());
         return toReturnOwned(self.promise);
     }
 
@@ -978,9 +1205,10 @@ pub const Deferred = struct {
     /// Release the capability, if the promise is still pending, and the
     /// cell, keeping `promise` for the caller.
     pub fn deinitResolverOnly(self: Deferred) void {
-        if (!self.settled.*) {
+        if (!self.settled.settled) {
             var capability = self.capability;
             engine.releasePromiseCapability(&capability);
+            self.settled.released = true;
         }
         self.allocator.destroy(self.settled);
     }

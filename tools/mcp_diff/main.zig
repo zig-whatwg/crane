@@ -91,6 +91,9 @@ pub const Case = struct {
     experimental_vision: bool = false,
     /// Pass --slim to both servers.
     slim: bool = false,
+    /// Pass --experimentalStructuredContent to both servers: each answer's
+    /// structuredContent is compared after its text (client.answerOf).
+    structured_content: bool = false,
     /// Fixture files (under --fixtures) copied into each server's `{files}` dir.
     copy_fixtures: []const []const u8 = &.{},
     /// More flags given to both servers, as chrome-devtools-mcp spells them
@@ -557,7 +560,13 @@ fn localhostOrigin(arena: Allocator, origin: []const u8) ![]const u8 {
 /// Each "credentialId=<base64url>" with its random id as its length:
 /// both browsers' virtual authenticators make random credential ids.
 fn normalizeCredentialIds(arena: Allocator, text: []const u8) ![]const u8 {
-    const key = "credentialId=";
+    // The text's "credentialId=<id>" and structuredContent's
+    // "credentialId": "<id>".
+    const text_form = try normalizeCredentialIdsAfter(arena, text, "credentialId=");
+    return normalizeCredentialIdsAfter(arena, text_form, "\"credentialId\": \"");
+}
+
+fn normalizeCredentialIdsAfter(arena: Allocator, text: []const u8, key: []const u8) ![]const u8 {
     if (std.mem.indexOf(u8, text, key) == null) return text;
     var out: std.ArrayList(u8) = .empty;
     var rest = text;
@@ -851,8 +860,23 @@ fn setApart(gpa: Allocator, arena: Allocator, io: Io, chrome_page: *ChromePage, 
         return;
     };
     if (!std.mem.eql(u8, text, answer.text)) answer.raw = answer.text;
-    answer.text = text;
+    answer.text = structuredApart(arena, text, &replay.fates) catch text;
     if (dropped + nodeless > 0) answer.note = std.fmt.allocPrint(arena, "Chrome's user-agent shadow nodes set apart: {d} dropped, {d} made nodeless, uids renumbered", .{ dropped, nodeless }) catch "";
+}
+
+/// The answer's structuredContent (after its text, client.answerOf) with
+/// its `snapshot` set apart as the text was (user_agent.setApartJson).
+fn structuredApart(arena: Allocator, text: []const u8, fates: *const std.StringHashMapUnmanaged(user_agent.Fate)) ![]const u8 {
+    const marker = "## structuredContent\n";
+    const at = std.mem.indexOf(u8, text, marker) orelse return text;
+    var value = try std.json.parseFromSliceLeaky(std.json.Value, arena, text[at + marker.len ..], .{});
+    if (value != .object) return text;
+    const snapshot = value.object.get("snapshot") orelse return text;
+    try value.object.put(arena, "snapshot", try user_agent.setApartJson(arena, snapshot, fates));
+    var out: Io.Writer.Allocating = .init(arena);
+    try out.writer.writeAll(text[0 .. at + marker.len]);
+    try client.writeCanonical(arena, &out.writer, value, 0);
+    return out.written();
 }
 
 const Options = struct {
@@ -961,6 +985,10 @@ pub fn main(init: std.process.Init) !void {
         if (case.slim) {
             try chrome_argv.append(arena, "--slim");
             try crane_argv.append(arena, "--slim");
+        }
+        if (case.structured_content) {
+            try chrome_argv.append(arena, "--experimentalStructuredContent");
+            try crane_argv.append(arena, "--experimentalStructuredContent");
         }
         for (case.flags) |flag| {
             try chrome_argv.append(arena, flag);
@@ -1281,8 +1309,8 @@ test "normalised: a WebAuthn credential id keeps only its length; the localhost 
     const arena = arena_state.allocator();
     const places: Places = .{ .origin = "http://127.0.0.1:9" };
     try std.testing.expectEqualStrings(
-        "- credentialId={credentialId:4}, rpId=localhost\nnavigated to {fixture_localhost}/w.html and {fixture}/x.html",
-        try normalize(arena, "- credentialId=a-_9, rpId=localhost\nnavigated to http://localhost:9/w.html and http://127.0.0.1:9/x.html", places),
+        "- credentialId={credentialId:4}, rpId=localhost\nnavigated to {fixture_localhost}/w.html and {fixture}/x.html\n\"credentialId\": \"{credentialId:3}\",",
+        try normalize(arena, "- credentialId=a-_9, rpId=localhost\nnavigated to http://localhost:9/w.html and http://127.0.0.1:9/x.html\n\"credentialId\": \"x_y\",", places),
     );
     const cases = try parseCases(arena,
         \\{"cases":[{"name":"w","calls":[{"tool":"navigate_page","args":{"url":"{fixture_localhost}/w.html"}}]}]}

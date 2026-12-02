@@ -64,7 +64,7 @@ pub const header_name = "Service-Worker-Navigation-Preload";
 pub fn start(realm: runtime.Context, global_scope: *runtime.Instance, request: *const InternalRequest, header_value: []const u8) !engine.Owned {
     var capability = try engine.createPromise(realm);
     errdefer engine.releasePromiseCapability(&capability);
-    const promise = try engine.retainValue(realm, capability.promise);
+    const promise = try engine.retainValue(realm, capability.promiseValue().?);
     errdefer promise.release();
     const call = try realm.allocator.create(PreloadCall);
     call.* = .{ .allocator = realm.allocator, .realm = realm, .capability = capability };

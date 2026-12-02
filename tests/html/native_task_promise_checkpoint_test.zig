@@ -54,7 +54,7 @@ fn openProbe(browser: *browser_mod.Browser) !Probe {
     errdefer global.release();
     var capability = try engine.createPromise(realm);
     errdefer engine.releasePromiseCapability(&capability);
-    try engine.setProperty(realm, global.value, "p", capability.promise);
+    try engine.setProperty(realm, global.value, "p", capability.promiseValue().?);
     try page.runScript("p.then(() => { globalThis.reactionRan = true; });");
     return .{ .realm = realm, .global = global, .capability = capability };
 }

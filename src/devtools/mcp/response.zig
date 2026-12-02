@@ -58,6 +58,34 @@ pub const Response = struct {
     /// (configure_webauthn), after the lists.
     webauthn: ?[]const u8 = null,
 
+    /// get_css_styles' section (McpResponse.format's #cssStylesData): its
+    /// pagination lines and the formatter's text, after webauthn.
+    css: ?[]const []const u8 = null,
+
+    // structuredContent's members for the sections above, set where their
+    // text is (--experimentalStructuredContent; lane mcp4 batch E1):
+    // McpResponse.format's `structuredContent.<member> = ...` and the
+    // formatters' toJSON / toJSONDetailed.
+    /// snapshot: SnapshotFormatter.toJSON's tree.
+    snapshot_json: ?std.json.Value = null,
+    /// networkRequest: NetworkFormatter.toJSONDetailed.
+    network_detail_json: ?std.json.Value = null,
+    /// consoleMessage: ConsoleFormatter.toJSONDetailed.
+    console_detail_json: ?std.json.Value = null,
+    /// thirdPartyDeveloperTools: the discovered groups.
+    third_party_json: ?std.json.Value = null,
+    /// networkRequests (each NetworkFormatter.toJSON) and its pagination.
+    network_list_json: ?std.json.Value = null,
+    network_pagination_json: ?std.json.Value = null,
+    /// consoleMessages (each ConsoleFormatter.toJSON) and its pagination.
+    console_list_json: ?std.json.Value = null,
+    console_pagination_json: ?std.json.Value = null,
+    /// webauthnAuthenticator: WebAuthnFormatter.toJSON.
+    webauthn_json: ?std.json.Value = null,
+    /// matchedStyles: CssFormatter.toJSON, and its pagination when paged.
+    css_json: ?std.json.Value = null,
+    css_pagination_json: ?std.json.Value = null,
+
     pub const WaitResult = struct {
         /// The URL after the action, when the page navigated.
         navigated_to_url: ?[]const u8 = null,
@@ -121,12 +149,103 @@ pub const Response = struct {
         if (self.network_list) |section| try out.appendSlice(self.arena, section);
         if (self.console_list) |section| try out.appendSlice(self.arena, section);
         if (self.webauthn) |text| try out.append(self.arena, text);
+        if (self.css) |section| try out.appendSlice(self.arena, section);
         if (self.error_message) |message| try out.append(self.arena, try std.fmt.allocPrint(self.arena, "Error: {s}", .{message}));
         const text = try std.mem.join(self.arena, "\n", out.items);
         var content: std.ArrayList(protocol.Content) = .empty;
         try content.append(self.arena, .{ .text = text });
         try content.appendSlice(self.arena, self.images.items);
-        return .{ .content = content.items, .is_error = self.is_error or self.error_message != null };
+        var result: protocol.ToolResult = .{ .content = content.items, .is_error = self.is_error or self.error_message != null };
+        if (session.experimental_structured_content) {
+            // SlimMcpResponse: its text content item (`structuredContent:
+            // text`, the `{type: 'text', text}` object); McpResponse: its
+            // object.
+            result.structured = if (session.slim) blk: {
+                var item: std.json.ObjectMap = .empty;
+                try item.put(self.arena, "type", .{ .string = "text" });
+                try item.put(self.arena, "text", .{ .string = text });
+                break :blk .{ .object = item };
+            } else try self.structuredContent(session);
+        }
+        return result;
+    }
+
+    /// McpResponse.format's structuredContent (src/McpResponse.ts at
+    /// chrome-devtools-mcp-v1.13.0, Copyright 2025 Google LLC, Apache-2.0;
+    /// THIRD_PARTY_NOTICES.md), its members in format's order - the
+    /// sections `finish` wrote the text of.
+    fn structuredContent(self: *Response, session: *Session) !std.json.Value {
+        const a = self.arena;
+        var o: std.json.ObjectMap = .empty;
+        if (self.lines.items.len > 0) try o.put(a, "message", .{ .string = try std.mem.join(a, "\n", self.lines.items) });
+        if (self.wait_result) |result| {
+            if (result.navigated_to_url) |url| try o.put(a, "navigatedToUrl", .{ .string = url });
+            var opened: std.json.Array = .init(a);
+            for (result.opened_pages) |p| if (!p.closed) try opened.append(try structuredPage(a, session, p));
+            if (opened.items.len > 0) try o.put(a, "openedPages", .{ .array = opened });
+        }
+        if (self.page) |page| {
+            const e = &page.emulation;
+            if (e.network_conditions) |nc| {
+                try o.put(a, "networkConditions", .{ .string = nc });
+                try o.put(a, "navigationTimeout", jsNumber(@floatFromInt(session_mod.Emulation.defaultNavigationTimeoutMs(nc, e.cpu_throttling_rate))));
+            }
+            if (e.geolocation) |geo| {
+                var g: std.json.ObjectMap = .empty;
+                try g.put(a, "latitude", jsNumber(geo.latitude));
+                try g.put(a, "longitude", jsNumber(geo.longitude));
+                try o.put(a, "geolocation", .{ .object = g });
+            }
+            if (e.viewport) |v| {
+                var vp: std.json.ObjectMap = .empty;
+                if (v.scale) |scale| try vp.put(a, "deviceScaleFactor", jsNumber(scale));
+                try vp.put(a, "isMobile", .{ .bool = v.mobile });
+                try vp.put(a, "hasTouch", .{ .bool = v.touch });
+                try vp.put(a, "isLandscape", .{ .bool = v.landscape });
+                try vp.put(a, "width", .{ .integer = v.width });
+                try vp.put(a, "height", .{ .integer = v.height });
+                try o.put(a, "viewport", .{ .object = vp });
+            }
+            if (e.user_agent) |ua| try o.put(a, "userAgent", .{ .string = ua });
+            if (e.cpu_throttling_rate > 1) try o.put(a, "cpuThrottlingRate", jsNumber(e.cpu_throttling_rate));
+            if (e.color_scheme) |value| try o.put(a, "colorScheme", .{ .string = value });
+            if (e.forced_colors) |value| try o.put(a, "forcedColors", .{ .string = value });
+            if (e.prefers_contrast) |value| try o.put(a, "prefersContrast", .{ .string = value });
+            if (e.prefers_reduced_motion) |value| try o.put(a, "prefersReducedMotion", .{ .string = value });
+            if (!page.closed) if (page.dialog) |dialog| {
+                var d: std.json.ObjectMap = .empty;
+                try d.put(a, "type", .{ .string = dialog.type });
+                try d.put(a, "message", .{ .string = dialog.message });
+                try d.put(a, "defaultValue", .{ .string = dialog.default_prompt });
+                try o.put(a, "dialog", .{ .object = d });
+            };
+        }
+        if (self.include_pages) {
+            var pages: std.json.Array = .init(a);
+            for (try session.livePages(a)) |p| try pages.append(try structuredPage(a, session, p));
+            if (pages.items.len > 0) try o.put(a, "pages", .{ .array = pages });
+        }
+        if (self.snapshot_file) |file| {
+            try o.put(a, "snapshotFilePath", .{ .string = file });
+        } else if (self.snapshot_json) |tree| try o.put(a, "snapshot", tree);
+        if (self.network_detail_json) |v| try o.put(a, "networkRequest", v);
+        if (self.console_detail_json) |v| try o.put(a, "consoleMessage", v);
+        if (self.third_party_json) |v| try o.put(a, "thirdPartyDeveloperTools", v);
+        if (self.network_list_json) |v| {
+            if (self.network_pagination_json) |p| try o.put(a, "pagination", p);
+            try o.put(a, "networkRequests", v);
+        }
+        if (self.console_list_json) |v| {
+            if (self.console_pagination_json) |p| try o.put(a, "pagination", p);
+            try o.put(a, "consoleMessages", v);
+        }
+        if (self.webauthn_json) |v| try o.put(a, "webauthnAuthenticator", v);
+        if (self.css_json) |v| {
+            if (self.css_pagination_json) |p| try o.put(a, "pagination", p);
+            try o.put(a, "matchedStyles", v);
+        }
+        if (self.error_message) |message| try o.put(a, "errorMessage", .{ .string = message });
+        return .{ .object = o };
     }
 
     fn pagesSection(self: *Response, session: *Session, out: *std.ArrayList([]const u8)) !void {
@@ -173,6 +292,36 @@ fn emulationLines(arena: Allocator, emulation: *const session_mod.Emulation, out
     if (emulation.forced_colors) |value| try out.append(arena, try std.fmt.allocPrint(arena, "Emulating forced-colors: {s}", .{value}));
     if (emulation.prefers_contrast) |value| try out.append(arena, try std.fmt.allocPrint(arena, "Emulating prefers-contrast: {s}", .{value}));
     if (emulation.prefers_reduced_motion) |value| try out.append(arena, try std.fmt.allocPrint(arena, "Emulating prefers-reduced-motion: {s}", .{value}));
+}
+
+/// createStructuredPage: `{id, url, title, selected, isolatedContext?,
+/// webauthn?}`, the title truncated as the text's is ("" for a
+/// placeholder title, McpPage.getTitle).
+fn structuredPage(arena: Allocator, session: *Session, page: *Page) !std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "id", .{ .integer = page.id });
+    try o.put(arena, "url", .{ .string = page.url });
+    const title = if (isPlaceholderTitle(page.title, page.url)) "" else page.title;
+    try o.put(arena, "title", .{ .string = try text_util.truncateText(arena, title, 50, .{ .include_ellipsis_in_length = true }) });
+    try o.put(arena, "selected", .{ .bool = session.selected == page });
+    if (page.isolated_context) |name| try o.put(arena, "isolatedContext", .{ .string = name });
+    if (page.webauthn.label()) |l| try o.put(arena, "webauthn", .{ .string = try std.fmt.allocPrint(arena, "{s}/{s}", .{ l[0], l[1] }) });
+    return .{ .object = o };
+}
+
+/// `value` copied into `arena` (stringified and parsed again): for a
+/// structuredContent member built over a CDP answer freed before the
+/// response is written.
+pub fn ownJson(arena: Allocator, value: std.json.Value) !std.json.Value {
+    const text = try std.json.Stringify.valueAlloc(arena, value, .{});
+    return std.json.parseFromSliceLeaky(std.json.Value, arena, text, .{});
+}
+
+/// A JavaScript number as a JSON value: an integer when it is one (as
+/// JSON.stringify writes it), else the shortest decimal.
+pub fn jsNumber(value: f64) std.json.Value {
+    if (value == @floor(value) and @abs(value) < 9007199254740992) return .{ .integer = @intFromFloat(value) };
+    return .{ .float = value };
 }
 
 pub fn pageLabel(arena: Allocator, page: *const Page) ![]const u8 {

@@ -308,7 +308,7 @@ fn request(instance: *runtime.Instance, name: []const u8, options: dictionaries.
     var promise = try engine.createPromise(realm);
     var promise_owned = true;
     defer if (promise_owned) engine.releasePromiseCapability(&promise);
-    const result = try engine.retainValue(realm, promise.promise);
+    const result = try engine.retainValue(realm, promise.promiseValue().?);
     errdefer result.release();
 
     // "11. Request a lock with promise, the current agent, environment's id,
@@ -685,7 +685,7 @@ fn granted(manager: *runtime.Instance, internal: *InternalState, id: u64) void {
     // rejects), enqueue the following steps on the lock task queue". The
     // reaction owns the record from here.
     record.phase = .holding;
-    engine.reactToPromise(realm, waiting.promise, &holding_steps, record) catch {
+    engine.reactToPromise(realm, waiting.promiseValue().?, &holding_steps, record) catch {
         registry.release(id);
         record.destroy();
     };
@@ -744,7 +744,7 @@ const holding_steps: engine.PromiseReactionSteps = .{
 fn waitingSettled(data: ?*anyopaque, _: runtime.JSValue) void {
     const record: *Record = @ptrCast(@alignCast(data orelse return));
     record.registry.release(record.id);
-    if (record.waiting) |waiting| engine.resolvePromise(&record.promise, waiting.promise) catch {};
+    if (record.waiting) |waiting| engine.resolvePromise(&record.promise, waiting.promiseValue().?) catch {};
     record.destroy();
 }
 
@@ -800,7 +800,7 @@ pub fn call_query(instance: *runtime.Instance) anyerror!runtime.JSValue {
     var promise = try engine.createPromise(realm);
     var promise_owned = true;
     defer if (promise_owned) engine.releasePromiseCapability(&promise);
-    const result = try engine.retainValue(realm, promise.promise);
+    const result = try engine.retainValue(realm, promise.promiseValue().?);
     errdefer result.release();
     const query = try internal.allocator.create(Query);
     errdefer internal.allocator.destroy(query);

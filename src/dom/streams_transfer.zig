@@ -228,7 +228,12 @@ const Endpoint = struct {
     controller: ?*runtime.Instance = null,
     controller_generation: u64 = 0,
     /// SetUpCrossRealmTransformWritable's backpressurePromise; null is
-    /// undefined. A writable's only.
+    /// undefined. A writable's only. Handed over as soon as it is made
+    /// (Deferred.handOver): it is read again only while pending, through its
+    /// capability (`sinkWrite`), and it is only ever resolved with
+    /// undefined. A Deferred's own hold on it was a root that a write
+    /// waiting for a pull that never comes kept, with its realm (lane
+    /// leak2).
     backpressure: ?Deferred = null,
 
     const Side = enum { readable, writable };
@@ -379,6 +384,7 @@ fn setUpCrossRealmTransformWritable(realm: Realm, end: *End) !*runtime.Instance 
         endpoint.release();
         return err;
     };
+    endpoint.backpressure.?.handOver();
     // 4-6. The port's handlers, and its port message queue enabled.
     const port = message_ports.hidden(realm.ctx, @ptrCast(end), endpoint.retain().receiver()) catch |err| {
         endpoint.refs -= 1;
@@ -580,32 +586,34 @@ fn resolveBackpressure(self: *Endpoint, realm: Realm) void {
 }
 
 /// 8. writeAlgorithm, given chunk.
-fn sinkWrite(ctx: ?*anyopaque, realm: Realm, _: *runtime.Instance, chunk: Value) js.Error!Value {
+fn sinkWrite(ctx: ?*anyopaque, realm: Realm, _: *runtime.Instance, _: Value) js.Error!Value {
     const self: *Endpoint = @ptrCast(@alignCast(ctx.?));
     // 8.1 If backpressurePromise is undefined, set it to a promise resolved
     // with undefined.
-    if (self.backpressure == null) self.backpressure = try Deferred.initResolved(realm);
+    if (self.backpressure == null) {
+        var resolved = try Deferred.initResolved(realm);
+        resolved.handOver();
+        self.backpressure = resolved;
+    }
     // 8.2 Return the result of reacting to backpressurePromise with the
     // fulfillment steps below: the reaction's own promise, settled by them.
-    // The chunk is held until they run (WebKit's sink keeps it strongly over
-    // the wait, CrossRealmWritableStreamSink::write; Blink's DoWriteOnResolve
-    // traces it).
-    const held_chunk = try js.clone(chunk);
-    const result = Deferred.init(realm) catch |err| {
-        js.dispose(held_chunk);
-        return err;
-    };
+    // A pending backpressurePromise is read from its capability; a settled
+    // one was resolved with undefined (4.6.1, 4.7.2 and 8.1 are its only
+    // settles), so a promise resolved with undefined stands for it.
+    const backpressure = if (self.backpressure.?.isPending())
+        self.backpressure.?.pendingPromise() orelse return error.OutOfMemory
+    else
+        try realm.promiseResolvedWithUndefined();
+    defer js.dispose(backpressure);
+    var result = try Deferred.init(realm);
     const task = self.allocator.create(WriteTask) catch |err| {
         result.deinit();
-        js.dispose(held_chunk);
         return err;
     };
-    task.* = .{ .endpoint = self.retain(), .chunk = held_chunk, .result = result };
-    const promise = js.clone(result.promise) catch |err| {
-        task.finish();
-        return err;
-    };
-    realm.react(self.backpressure.?.promise, WriteTask, task, WriteTask.fulfilled, WriteTask.rejected, WriteTask.finish) catch |err| {
+    // The fulfillment steps only settle it: handed out.
+    const promise = result.takePromise();
+    task.* = .{ .endpoint = self.retain(), .result = result };
+    realm.react(backpressure, WriteTask, task, WriteTask.fulfilled, WriteTask.rejected, WriteTask.finish) catch |err| {
         js.dispose(promise);
         task.finish();
         return err;
@@ -613,12 +621,16 @@ fn sinkWrite(ctx: ?*anyopaque, realm: Realm, _: *runtime.Instance, chunk: Value)
     return promise;
 }
 
-/// A write waiting for backpressurePromise (8.2): the chunk, and the promise
-/// the write algorithm returned.
+/// A write waiting for backpressurePromise (8.2), and the promise the write
+/// algorithm returned. It keeps no chunk: the chunk is the stream's write in
+/// flight, at the head of its controller's [[queue]] until the write
+/// settles, where the fulfillment steps read it (sw.inFlightChunk) - Blink's
+/// DoWriteOnResolve traces its chunk; WebKit's
+/// CrossRealmWritableStreamSink::write keeps it strongly. A strong hold of
+/// it here was a root that a write waiting for a pull that never comes kept,
+/// with its realm (lane leak2).
 const WriteTask = struct {
     endpoint: *Endpoint,
-    /// Owned.
-    chunk: Value,
     result: Deferred,
 
     /// 8.2.1-8.2.4, the fulfillment steps.
@@ -626,12 +638,16 @@ const WriteTask = struct {
         defer task.finish();
         const self = task.endpoint;
         const realm = Realm.ofContext(settled.realm) catch return;
-        // 8.2.1 Set backpressurePromise to a new promise.
+        // 8.2.1 Set backpressurePromise to a new promise - handed over.
         if (self.backpressure) |old| old.deinit();
         self.backpressure = Deferred.init(realm) catch null;
+        if (self.backpressure) |*fresh| fresh.handOver();
         // 8.2.2 Let result be PackAndPostMessageHandlingError(port, "chunk",
-        // chunk).
-        const result = self.packAndPostMessageHandlingError(realm, "chunk", task.chunk.value) catch return;
+        // chunk) - the chunk of the write in flight (the queue's head).
+        const controller = self.liveController() orelse return;
+        const chunk = sw.inFlightChunk(controller) orelse return task.result.resolveUndefined(realm);
+        defer js.dispose(chunk);
+        const result = self.packAndPostMessageHandlingError(realm, "chunk", chunk.value) catch return;
         // 8.2.3 An abrupt completion: disentangle port; a promise rejected
         // with its value.
         if (result) |e| {
@@ -656,7 +672,6 @@ const WriteTask = struct {
     /// promise was collected unsettled).
     fn finish(task: *WriteTask) void {
         const self = task.endpoint;
-        js.dispose(task.chunk);
         task.result.deinit();
         self.allocator.destroy(task);
         self.release();

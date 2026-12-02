@@ -201,6 +201,24 @@ fn enter(realm: Context) Error!realm_entry.Entered {
     return realm_entry.enter(realm) catch |err| protocolError(err);
 }
 
+/// `isolate` made the current one, until `leave`, for an adapter function
+/// whose V8 calls open their own HandleScope and need no context: no
+/// Context::Enter, no HandleScope of its own.
+const IsolateEntered = struct {
+    isolate: *ffi.Isolate,
+    entered: bool,
+
+    fn leave(self: IsolateEntered) void {
+        if (self.entered) ffi.v8_Isolate_Exit(self.isolate);
+    }
+};
+
+fn enterIsolate(isolate: *ffi.Isolate) IsolateEntered {
+    const entered = ffi.v8_Isolate_GetCurrent() != isolate;
+    if (entered) ffi.v8_Isolate_Enter(isolate);
+    return .{ .isolate = isolate, .entered = entered };
+}
+
 /// An operation that cannot fail, reached before it is built: fail loudly.
 fn notImplemented(comptime operation: []const u8, comptime section: []const u8) noreturn {
     @panic("engine." ++ operation ++ " is not implemented on V8 yet (TODO(protocol): design " ++ section ++ ")");
@@ -872,6 +890,8 @@ pub const iteratorNext = protocol_conversions.iteratorNext;
 pub const iteratorReturn = protocol_conversions.iteratorReturn;
 pub const iteratorResult = protocol_conversions.iteratorResult;
 pub const releaseIteratorRecord = protocol_conversions.releaseIteratorRecord;
+pub const keepIteratorRecordTraced = protocol_conversions.keepIteratorRecordTraced;
+pub const traceIteratorRecord = protocol_conversions.traceIteratorRecord;
 
 // ============================================================================
 // 4.7 WebIDL: IDL to ECMAScript
@@ -981,11 +1001,9 @@ pub fn createPromise(realm: Context) Error!engine.PromiseCapability {
     const entered = try enter(realm);
     defer entered.leave();
     const state = v8_engine.v8CreatePromise(@ptrCast(entered.context()), protocol_agents.allocatorOf(entered.isolate)) catch |err| return protocolError(err);
-    return .{
-        // The capability owns the promise's Global; this is its view.
-        .promise = .{ .handle = .{ .ptr = v8_engine.v8GetPromiseObject(state) } },
-        .state = state,
-    };
+    // The capability owns the promise's Global; capabilityPromise reads it
+    // from the state, which every copy of the capability shares.
+    return .{ .state = state };
 }
 
 pub fn resolvePromise(capability: *engine.PromiseCapability, value: JSValue) Error!void {
@@ -1048,10 +1066,81 @@ fn recordPromiseResolver(capability: *engine.PromiseCapability, kind: engine.Pro
 }
 
 pub fn releasePromiseCapability(capability: *engine.PromiseCapability) void {
-    // v8_Global_Dispose drops the realm tag createPromise put on it.
-    if (handleOf(capability.promise)) |promise| ffi.v8_Global_Dispose(promise);
     const handle: *v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
+    // v8_Global_Dispose drops the realm tag createPromise put on it. A traced
+    // capability has no promise Global: its one hold cell is the resolver's
+    // too, ended by v8DestroyPromiseHandle.
+    if (!handle.traced and !handle.one_global) ffi.v8_Global_Dispose(@ptrCast(handle.promise));
     v8_engine.v8DestroyPromiseHandle(capability.state, handle.allocator);
+}
+
+/// engine.capabilityPromise on V8: the state's promise handle - a Global, or
+/// the traced hold cell read as one - null once the collector took it.
+pub fn capabilityPromise(capability: *const engine.PromiseCapability) ?JSValue {
+    const handle: *const v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
+    if (v8_engine.promiseCollected(handle)) return null;
+    return .{ .handle = .{ .ptr = @ptrCast(handle.promise) } };
+}
+
+/// engine.keepPromiseCapabilityTraced on V8: one hold cell of the agent's
+/// hold slab for the JSPromise (resolver and promise are one object), the
+/// two realm-tagged Globals ended (v8_Global_Dispose untags them). An owner
+/// with no wrapper yet is registered first (noteUnwrappedTracedOwner), as
+/// engine.keepValueTracedFor does: its trace hook runs for it until it is
+/// wrapped. Nothing changes on any failure.
+pub fn keepPromiseCapabilityTraced(owner: *Instance, capability: *engine.PromiseCapability) Error!void {
+    const handle: *v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
+    if (handle.traced or v8_engine.promiseCollected(handle)) return;
+    // The promise's agent only: v8_TracedHold_New opens its own HandleScope
+    // and needs no context - entering the realm (a Context::Enter and a
+    // heap-allocated HandleScope) was a fifth of this step's cost on every
+    // read that waits (lane leak2's profile of streams.enqueue-read, [ruling
+    // leak2-c3]).
+    const entered = enterIsolate(handle.isolate);
+    defer entered.leave();
+    const cell = ffi.v8_TracedHold_New(@ptrCast(handle.promise)) orelse return error.OutOfMemory;
+    @import("wrapper_cache.zig").noteUnwrappedTracedOwner(owner) catch |err| {
+        ffi.v8_TracedHold_Dispose(cell);
+        return err;
+    };
+    ffi.v8_Global_Dispose(@ptrCast(handle.resolver));
+    if (!handle.one_global) ffi.v8_Global_Dispose(@ptrCast(handle.promise));
+    handle.resolver = @ptrCast(cell);
+    handle.promise = @ptrCast(cell);
+    handle.traced = true;
+    handle.one_global = false;
+}
+
+/// engine.tracePromiseCapability on V8: the hold cell traced and stamped, as
+/// engine.traceHeld does.
+pub fn tracePromiseCapability(tracer: *Tracer, capability: *const engine.PromiseCapability) void {
+    const handle: *const v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
+    if (!handle.traced) return;
+    ffi.v8_Tracer_TraceHeld(tracer.visitor, @ptrCast(handle.resolver));
+}
+
+/// engine.keepPromiseCapabilityStrong on V8: one realm-tagged Global again
+/// - the resolver is the promise, so one serves as both (`one_global`) -
+/// made from the cell (a Global is made in the isolate's global handle
+/// blocks: no JavaScript heap allocation, so no collection), then the cell
+/// ended. A cell the collector already emptied is left as it is - its
+/// settle does nothing, as for any collected capability.
+pub fn keepPromiseCapabilityStrong(capability: *engine.PromiseCapability) Error!void {
+    const handle: *v8_engine.V8PromiseHandle = @ptrCast(@alignCast(capability.state));
+    if (!handle.traced or v8_engine.promiseCollected(handle)) return;
+    // The agent only, as keepPromiseCapabilityTraced: v8_Global_Clone opens
+    // its own HandleScope. The tag is the one the capability was made with
+    // (V8PromiseHandle.realm_key) - kept: a pending abort's promise stays
+    // strong across tasks, where its realm's detach must find it.
+    const entered = enterIsolate(handle.isolate);
+    defer entered.leave();
+    const global = ffi.v8_Global_Clone(@ptrCast(handle.resolver)) orelse return error.OutOfMemory;
+    if (handle.realm_key != 0) ffi.v8_Global_TagRealm(global, handle.realm_key);
+    ffi.v8_TracedHold_Dispose(@ptrCast(handle.resolver));
+    handle.resolver = @ptrCast(global);
+    handle.promise = @ptrCast(global);
+    handle.traced = false;
+    handle.one_global = true;
 }
 
 pub fn createResolvedPromise(realm: Context, value: JSValue) Error!Owned {

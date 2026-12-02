@@ -383,6 +383,31 @@ pub fn concise(arena: Allocator, id: u32, method: []const u8, url: []const u8, s
     return std.fmt.allocPrint(arena, "reqid={d} {s} {s} [{s}]", .{ id, method, try text_util.truncateUrl(arena, url), status });
 }
 
+/// NetworkFormatter.toJSON (src/formatters/NetworkFormatter.ts at
+/// chrome-devtools-mcp-v1.13.0, Copyright 2025 Google LLC, Apache-2.0;
+/// THIRD_PARTY_NOTICES.md): `{requestId, method, url, status}` -
+/// selectedInDevToolsUI is undefined (no DevTools window), which
+/// JSON.stringify leaves out; a hop with no id leaves requestId out too.
+pub fn conciseJson(arena: Allocator, id: ?u32, method: []const u8, url: []const u8, status: []const u8) !std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    if (id) |n| try o.put(arena, "requestId", .{ .integer = n });
+    try o.put(arena, "method", .{ .string = method });
+    try o.put(arena, "url", .{ .string = url });
+    try o.put(arena, "status", .{ .string = status });
+    return .{ .object = o };
+}
+
+/// The headers as the formatter's object (`request.headers()`), redacted
+/// as `headerLinesRedacted` redacts them.
+pub fn headersJson(arena: Allocator, headers: *const Headers, redact: bool) !std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    for (headers.list.items) |h| {
+        const value = if (redact and !allowHeader(h.name)) "<redacted>" else h.value;
+        try o.put(arena, h.name, .{ .string = value });
+    }
+    return .{ .object = o };
+}
+
 /// getSizeLimitedString.
 pub fn sizeLimited(arena: Allocator, text: []const u8) ![]const u8 {
     return text_util.truncateText(arena, text, body_size_limit, .{ .ellipsis = "... <truncated>" });

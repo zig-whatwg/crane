@@ -1688,6 +1688,11 @@ pub fn main(init: std.process.Init) !void {
     // The main thread's alternate signal stack, for the life of the process
     // (platform 6.4): std_options sets std's own off.
     _ = @import("platform").attachSignalStack();
+    // The platform's part of the process start before any thread: what a
+    // thread takes when it first runs - glibc's one shared malloc arena -
+    // before the engine's step below starts the engine's workers
+    // (docs/platform-protocol.md 6.1).
+    @import("platform").initializeBeforeThreadCreation();
     // First, before any thread exists - the server's, the supervisor's, a
     // Browser's: the engine's per-process state that only threads created
     // after it inherit (V8's thread isolation key on x86-64 Linux;

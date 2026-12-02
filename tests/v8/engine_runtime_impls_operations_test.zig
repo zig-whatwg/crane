@@ -578,23 +578,23 @@ test "protocol: a new promise is resolved with a primitive, a value or a platfor
     const ctx = try realm();
     var numeric = try protocol.createPromise(ctx);
     defer protocol.releasePromiseCapability(&numeric);
-    try expose("numeric", numeric.promise);
+    try expose("numeric", numeric.promiseValue().?);
     try protocol.resolvePromise(&numeric, runtime.JSValue.fromNumber(7));
-    try std.testing.expectEqual(@as(c_int, 1), ffi.v8_Promise_State(@ptrCast(@alignCast(numeric.promise.handle.ptr))));
+    try std.testing.expectEqual(@as(c_int, 1), ffi.v8_Promise_State(@ptrCast(@alignCast(numeric.promiseValue().?.handle.ptr))));
 
     var texty = try protocol.createPromise(ctx);
     defer protocol.releasePromiseCapability(&texty);
-    try expose("texty", texty.promise);
+    try expose("texty", texty.promiseValue().?);
     try protocol.resolvePromise(&texty, runtime.JSValue.fromStringRef("seven"));
 
     var rejected = try protocol.createPromise(ctx);
     defer protocol.releasePromiseCapability(&rejected);
     const reason = try protocol.createSimpleException(ctx, .RangeError, "no");
     defer reason.release();
-    try expose("rejected", rejected.promise);
+    try expose("rejected", rejected.promiseValue().?);
     try protocol.rejectPromise(&rejected, reason.value);
-    protocol.markPromiseAsHandled(ctx, rejected.promise);
-    try std.testing.expectEqual(@as(?bool, true), handledOrUnknown(ctx, rejected.promise));
+    protocol.markPromiseAsHandled(ctx, rejected.promiseValue().?);
+    try std.testing.expectEqual(@as(?bool, true), handledOrUnknown(ctx, rejected.promiseValue().?));
 
     try std.testing.expectEqual(@as(i32, 1), try eval(
         \\globalThis.settled = 0;

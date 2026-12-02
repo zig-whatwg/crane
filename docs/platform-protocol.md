@@ -342,6 +342,7 @@ today; a lane that implements the capability flips the constant.
 
 | Operation | Signature | Thread | Notes |
 |---|---|---|---|
+| `initializeBeforeThreadCreation` | `() void` | first in a host's `main`, before any thread | Beside `attachSignalStack` and before engine.initializeBeforeThreadCreation, whose platform starts the engine's workers; the test runner's process start too. What a thread takes when it first runs: kit/posix on glibc gives the C library's allocator two arenas every thread shares, behind each thread's own tcache (`mallopt(M_ARENA_MAX, 2)`), as the browsers' threads share PartitionAlloc's root or mozjemalloc's default arena (two, not one: glibc's tcache is too small to keep a worker's isolate start from waiting on the main thread; ruling retain1-6); set later it left the arenas V8's workers made as they started (lane retain1, queue 104). Chromium's place for the same: ContentMainRunnerImpl::Initialize calls PartitionAllocSupport::ReconfigureEarlyish. Nothing elsewhere. |
 | `initializePlatform` | `(options: *const PlatformOptions) Error!void` | once, before any Browser | crane.Process calls it. Holds what is truly per process: curl_global_init, the process Io and its SIGIO/SIGPIPE dispositions (src/platform/host.zig:32-39). |
 | `deinitializePlatform` | `() void` | at process end | |
 | `identity` | `pub const identity: Identity` | - | comptime: `navigator_platform`, `ua_os_token`, `oscpu`, `native_line_ending` (File API), `path_separator`, `storage_engine`. HTML 8.10.1.1 Client identification. |

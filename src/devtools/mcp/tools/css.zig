@@ -176,13 +176,17 @@ fn getCssStyles(ctx: *Context, args: std.json.ObjectMap, page_opt: ?*Page, respo
     };
     const all_rules = try css_styles.collectRules(&collect_ctx, matched_val.object);
 
-    var header_lines: std.ArrayList([]const u8) = .empty;
-    const shown = try console_tools.paginate(arena, all_rules.len, page_size, page_idx, &header_lines);
-    for (header_lines.items) |hl| {
-        try response.line("{s}", .{hl});
-    }
-    const body = try css_styles.formatToString(arena, target_info, all_rules[shown.start..shown.end]);
-    try response.line("{s}", .{body});
+    // McpResponse.format's #cssStylesData section, after the attached
+    // sections (not the tool's own lines): the pagination info, then the
+    // formatter's text. pageSize has a default, so hasPagination holds.
+    var css_lines: std.ArrayList([]const u8) = .empty;
+    const shown = try console_tools.paginate(arena, all_rules.len, page_size, page_idx, &css_lines);
+    try css_lines.append(arena, try css_styles.formatToString(arena, target_info, all_rules[shown.start..shown.end]));
+    response.css = css_lines.items;
+    // structuredContent: pagination and matchedStyles (CssFormatter.toJSON
+    // over the shown rules), copied out of the CDP answer freed on return.
+    response.css_pagination_json = try shown.json(arena);
+    response.css_json = try @import("../response.zig").ownJson(arena, try css_styles.toJson(arena, target_info, all_rules[shown.start..shown.end]));
 }
 
 fn indexDomTree(
