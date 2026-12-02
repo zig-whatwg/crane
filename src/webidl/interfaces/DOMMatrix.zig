@@ -625,4 +625,12 @@ pub const DOMMatrix = struct {
     pub fn call_scaleSelf(instance: *runtime.Instance, scaleX: webidl.Opt(f64), scaleY: webidl.Opt(f64), scaleZ: webidl.Opt(f64), originX: webidl.Opt(f64), originY: webidl.Opt(f64), originZ: webidl.Opt(f64)) anyerror!*runtime.Instance {
         return try DOMMatrixImpl.call_scaleSelf(instance, scaleX, scaleY, scaleZ, originX, originY, originZ);
     }
+
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_static_fromMatrix",
+        "call_static_fromFloat32Array",
+        "call_static_fromFloat64Array",
+    };
 };

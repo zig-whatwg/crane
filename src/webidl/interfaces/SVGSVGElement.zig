@@ -695,4 +695,17 @@ pub const SVGSVGElement = struct {
         .{ "call_checkIntersection", 0, "SVGElement" },
         .{ "call_checkIntersection", 1, "DOMRect" },
     };
+
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_createSVGAngle",
+        "call_createSVGMatrix",
+        "call_createSVGTransformFromMatrix",
+        "call_createSVGTransform",
+        "call_createSVGLength",
+        "call_createSVGNumber",
+        "call_createSVGRect",
+        "call_createSVGPoint",
+    };
 };

@@ -1,0 +1,15 @@
+# Architecture: A result the binding could not wrap is its to free only when declared new
+
+**Date**: 2026-12-02
+**Lesson**: When a member's platform-object result cannot be wrapped (its wrapper could not be recorded), the binding may free it only if the member is declared to return a new object - WebIDL [NewObject] for an operation, an explicit list for an attribute - and nothing else may own it: no engine object reaches it (provablyUnwrapped), no pending-activity keep holds it, and it is not a node.
+
+**Why**: "Unwrapped" is not "unowned". A [SameObject] child its owner keeps, read for the first time, is exactly as unwrapped as a fresh result; so is an IndexedDB request that took a pending-activity keep before its wrap. And [NewObject] is not "owned by nobody" either: IDBDatabase.createObjectStore returns the transaction's kept store handle. What makes the free safe is the equivalence with the ordinary path: a result whose wrap succeeded and that script dropped at once is freed by its wrapper's finalizer at the next collection, so no implementation may rely on it living longer - unless it took a keep (pending activity), drew a traced edge (which wraps it, so it is not provably unwrapped), or is a node (whose creator's reference only Node's teardown ends).
+
+**What Happened**: traceerr1 made a wrap the realm cache could not record the member's OutOfMemory instead of undefined (ruling traceerr1-4). What the member had made for that result was then owned by nothing - one leaked instance per failed call (tests/v8/leak2_fresh_result_wrap_failure_test.zig: 48 failed [NewObject] calls, platform objects 55 -> 103). Inferring freshness from the wrap state would have freed kept children under their owners. The same test's sweep of 1,491 accessors found no fresh attribute at all, but 42 kept children whose first failed wrap left them owned by nobody - a different class, owner-side (queue 116), pinned as a known list that only goes down (keptchild1-r1 took it to 40).
+
+**Fix**:
+1. Codegen declares freshness: `new_object_operations` (every non-promise [NewObject] operation, keyed by its delegate's name) and `Meta.fresh_result_attributes` (src/webidl/codegen/fresh_results.zig, an allowlist whose default is not fresh, each entry with its spec sentence; codegen refuses a [SameObject], static or non-platform-object entry).
+2. The binding passes a comptime `fresh` into finishGetter / finishOperation; only their instance arms, on a failed wrap, call binding_plumbing.releaseFailedFreshResult.
+3. That frees nothing with a pending-activity keep (WrapperCache.pendingActivityCount) or with no cache to ask, and hands the rest to gc.releaseFreshResult: nodes and anything an engine object reaches are left; the rest goes whole through releaseOwned.
+
+**Takeaway**: **Never free an object because it looks unwrapped: free it only where the member declares it new and the free is no earlier than the wrapper finalizer of a result script dropped at once would be - no keep, no edge, not a node.**

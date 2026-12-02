@@ -2577,6 +2577,27 @@ pub const Document = struct {
         "call_hasUnpartitionedCookieAccess",
     };
 
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_createTreeWalker",
+        "call_createElementNS",
+        "call_createEvent",
+        "call_createElement",
+        "call_createAttribute",
+        "call_createComment",
+        "call_createTextNode",
+        "call_querySelectorAll",
+        "call_createRange",
+        "call_createAttributeNS",
+        "call_createNodeIterator",
+        "call_createCDATASection",
+        "call_importNode",
+        "call_createDocumentFragment",
+        "call_createProcessingInstruction",
+        "call_createExpression",
+    };
+
     /// HTML [CEReactions]: the functions that run a custom element reactions
     /// bracket - the binding dispatches each in a catch scope, where
     /// engine.withPendingExceptionSetAside sets aside what the member leaves

@@ -174,4 +174,10 @@ pub const CaretPosition = struct {
         // [NewObject] - Caller owns the returned object
         return try CaretPositionImpl.call_getClientRect(instance);
     }
+
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_getClientRect",
+    };
 };

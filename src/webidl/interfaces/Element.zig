@@ -1876,6 +1876,25 @@ pub const Element = struct {
         "call_scrollIntoView",
     };
 
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_streamPrependHTML",
+        "call_streamBeforeHTMLUnsafe",
+        "call_streamAfterHTMLUnsafe",
+        "call_getBoundingClientRect",
+        "call_streamReplaceWithHTML",
+        "call_streamHTMLUnsafe",
+        "call_streamBeforeHTML",
+        "call_querySelectorAll",
+        "call_streamReplaceWithHTMLUnsafe",
+        "call_streamAppendHTML",
+        "call_streamHTML",
+        "call_streamAppendHTMLUnsafe",
+        "call_streamPrependHTMLUnsafe",
+        "call_streamAfterHTML",
+    };
+
     /// HTML [CEReactions]: the functions that run a custom element reactions
     /// bracket - the binding dispatches each in a catch scope, where
     /// engine.withPendingExceptionSetAside sets aside what the member leaves

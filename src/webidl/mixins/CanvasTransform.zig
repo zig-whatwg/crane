@@ -72,3 +72,9 @@ pub const overloads = .{
         .{ .function = "call_setTransform__1", .implemented = @hasDecl(CanvasTransformImpl, "call_setTransform__1"), .args = &.{.{ .kinds = &.{.dictionary}, .optionality = .optional }} },
     } },
 };
+
+/// WebIDL [NewObject] operations: a new platform object per call, which
+/// the binding frees itself when it cannot wrap it.
+pub const new_object_operations = .{
+    "call_getTransform",
+};

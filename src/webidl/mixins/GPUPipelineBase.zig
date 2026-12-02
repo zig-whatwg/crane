@@ -29,3 +29,9 @@ pub fn call_getBindGroupLayout(instance: *runtime.Instance, index: u32) anyerror
 
     return try GPUPipelineBaseImpl.call_getBindGroupLayout(instance, index);
 }
+
+/// WebIDL [NewObject] operations: a new platform object per call, which
+/// the binding frees itself when it cannot wrap it.
+pub const new_object_operations = .{
+    "call_getBindGroupLayout",
+};

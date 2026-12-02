@@ -341,4 +341,12 @@ pub const DOMQuad = struct {
 
         return try DOMQuadImpl.call_static_fromQuad(instance, other);
     }
+
+    /// WebIDL [NewObject] operations: a new platform object per call, which
+    /// the binding frees itself when it cannot wrap it.
+    pub const new_object_operations = .{
+        "call_getBounds",
+        "call_static_fromRect",
+        "call_static_fromQuad",
+    };
 };

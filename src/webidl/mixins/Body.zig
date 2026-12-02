@@ -86,3 +86,9 @@ pub const promise_returning = .{
     "call_bytes",
     "call_formData",
 };
+
+/// WebIDL [NewObject] operations: a new platform object per call, which
+/// the binding frees itself when it cannot wrap it.
+pub const new_object_operations = .{
+    "call_textStream",
+};
