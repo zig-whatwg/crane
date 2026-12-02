@@ -29,7 +29,9 @@
 //! included).
 //!
 //! `nightly` (server1, from the systemd timer in tools/release/systemd/):
-//! fetches main into ~/crane-nightly/repo, builds each target where it is
+//! fetches main into the release root's checkout (/opt/crane/src:
+//! targets.Root - a root that names no machine, so the binaries' debug
+//! information does not either), builds each target where it is
 //! built (tools/release/targets.zig: the Linux ones here, the macOS ones on
 //! the macOS host over ssh, with this tool built there from the same
 //! commit), checks and runs each binary there (`build-target`), gathers the
@@ -40,12 +42,15 @@
 //! is deleted whole; the macOS host's dist/ is emptied after each copy).
 //!
 //! `build-target`: one target, in the checkout `--repo` (default: the
-//! current directory), with the warm per-target Zig cache
-//! ~/crane-release-assets/caches/<target> and the V8 archives
-//! ~/crane-release-assets/v8/<version>/<target>-static: `zig build
-//! crane-release` and `crane-lib-release`, the linkage check and floors
-//! (tools/release/linkage.zig), the smoke (tools/release/smoke.zig) where
-//! the binary can run, then the asset and its record in `--out`.
+//! current directory; the nightly's is the root's src/), with the root's
+//! warm per-target Zig cache <root>/cache/<target>, its global cache and
+//! its links to the toolchain's lib directory and to the V8 archives
+//! (~/crane-release-assets/v8/<version>/<target>-static, reached as
+//! <root>/v8/...): `zig build crane-release` and `crane-lib-release`, the
+//! linkage check and floors (tools/release/linkage.zig), the smoke
+//! (tools/release/smoke.zig) where the binary can run, then the asset and
+//! its record in `--out`, and the scan of every file of the asset for this
+//! machine's paths. The root is CRANE_RELEASE_ROOT, default /opt/crane.
 //!
 //! `package-check`: crane-lib as a downstream project gets it - fetched by
 //! URL and hash, not by path. The source tarball (what `git archive` of the
@@ -98,6 +103,11 @@ const engine_version = "15.7.112.43";
 const Paths = struct {
     home: []const u8,
     assets: []const u8,
+    /// The neutral root the release is built under (targets.Root): its
+    /// checkout is `repo`, its V8 link `engine_root`'s parent, its caches
+    /// `caches`.
+    root: targets.Root,
+    root_dir: []const u8,
     repo: []const u8,
     engine_root: []const u8,
     caches: []const u8,
@@ -106,14 +116,17 @@ const Paths = struct {
     dist: []const u8,
     tool_prefix: []const u8,
 
-    fn init(a: Allocator, home: []const u8) !Paths {
+    fn init(a: Allocator, home: []const u8, root_dir: []const u8) !Paths {
         const assets = try std.fs.path.join(a, &.{ home, "crane-release-assets" });
+        const root: targets.Root = try .init(a, root_dir, engine_version);
         return .{
             .home = home,
             .assets = assets,
-            .repo = try std.fs.path.join(a, &.{ home, "crane-nightly", "repo" }),
-            .engine_root = try std.fs.path.join(a, &.{ assets, "v8", engine_version }),
-            .caches = try std.fs.path.join(a, &.{ assets, "caches" }),
+            .root = root,
+            .root_dir = root_dir,
+            .repo = root.src,
+            .engine_root = root.engine_root,
+            .caches = root.caches,
             .builds = try std.fs.path.join(a, &.{ assets, "builds" }),
             .logs = try std.fs.path.join(a, &.{ assets, "logs" }),
             .dist = try std.fs.path.join(a, &.{ assets, "dist" }),
@@ -230,7 +243,7 @@ pub fn main(init: std.process.Init) !u8 {
         .io = io,
         .env = init.environ_map,
         .paths = paths: {
-            var paths: Paths = try .init(arena, home);
+            var paths: Paths = try .init(arena, home, init.environ_map.get("CRANE_RELEASE_ROOT") orelse targets.default_root);
             // A run outside the nightly (a lane's checkout, CI) keeps its own
             // Zig caches: a cache's manifests record some inputs by absolute
             // path, so two checkouts must not share one.
@@ -361,7 +374,8 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
     defer if (c.log.file) |f| f.close(io);
     c.log.line("=== Crane nightly {s} ({s}) ===", .{ tag, if (c.dry_run) "dry run: nothing is published or pruned on GitHub" else "publishing" });
 
-    // main, fetched.
+    // main, fetched into the neutral root's checkout.
+    try prepareRoot(c);
     if (Io.Dir.cwd().access(io, try std.fs.path.join(c.arena, &.{ c.paths.repo, ".git" }), .{})) |_| {} else |_| {
         try c.exec(null, &.{ "git", "clone", "--depth", "1", repo_url, c.paths.repo });
     }
@@ -477,7 +491,9 @@ fn buildOnMac(c: *Context, t: targets.Target, tag: []const u8, full_sha: []const
     const zig = "$HOME/crane-toolchains/zig-0.17.1-dev+77c319a0f0/bin/zig";
     const remote = try std.fmt.allocPrint(c.arena,
         \\set -e
-        \\R="$HOME/crane-nightly/repo"
+        \\export CRANE_RELEASE_ROOT={s}
+        \\R="$CRANE_RELEASE_ROOT/src"
+        \\test -d "$CRANE_RELEASE_ROOT" || {{ echo "no $CRANE_RELEASE_ROOT: create it once with sudo install -d -o $(id -un) $CRANE_RELEASE_ROOT" >&2; exit 1; }}
         \\[ -d "$R/.git" ] || git clone --depth 1 {s} "$R"
         \\git -C "$R" fetch --depth 1 origin {s}
         \\git -C "$R" reset --hard FETCH_HEAD
@@ -486,13 +502,13 @@ fn buildOnMac(c: *Context, t: targets.Target, tag: []const u8, full_sha: []const
         \\rm -f "$HOME/crane-release-assets/dist/"crane-*
         \\cd "$R"
         \\T="$HOME/crane-release-assets/tool/bin/crane_release"
-        \\S="$HOME/crane-nightly/crane_release-slot"
+        \\S="$HOME/crane-release-assets/crane_release-slot"
         \\trap 'rm -f "$S"' EXIT
         \\C="$HOME/crane-release-assets/caches/release-tool"; P="$HOME/crane-release-assets/tool"
         \\if [ -x "$T" ]; then cp "$T" "$S"; "$S" slot-exec --name=release-tool -- {s} build release-tool -j2 --cache-dir "$C" --prefix "$P"
         \\else {s} build release-tool -j2 --cache-dir "$C" --prefix "$P"; fi
         \\CRANE_RELEASE_ZIG={s} "$T" build-target {s} --tag={s} --sha={s} --out="$HOME/crane-release-assets/dist"
-    , .{ repo_url, full_sha, full_sha, zig, zig, zig, t.name, tag, short_sha });
+    , .{ c.paths.root_dir, repo_url, full_sha, full_sha, zig, zig, zig, t.name, tag, short_sha });
     c.log.line("--- {s}: on {s} ---", .{ t.name, c.mac_host });
     // Under bash, whatever the macOS host's login shell is: zsh's NOMATCH
     // stopped this script on an empty dist (tools/release/remote.zig).
@@ -652,6 +668,7 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     const io = c.io;
     const a = c.arena;
     c.log.line("--- {s}: building in {s} ---", .{ t.name, repo });
+    try prepareRoot(c);
     const held = try c.slot(try std.fmt.allocPrint(a, "release-{s}", .{t.name}));
     defer c.releaseSlot(held);
     const cache = try std.fs.path.join(a, &.{ c.paths.caches, t.name });
@@ -674,7 +691,10 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
         // program itself, and the build runner's own `qemu -L` (-fqemu
         // --libc-runtimes) is never used ("qemu-aarch64: Could not open
         // '/lib/ld-linux-aarch64.so.1'", server1 2026-11-27).
-        if (t.run == .qemu) try argv.appendSlice(a, &.{ "env", try std.fmt.allocPrint(a, "QEMU_LD_PREFIX={s}", .{try t.qemuLdPrefix(a)}) });
+        // Every zig it runs uses the root's lib directory and global cache
+        // (targets.Root), through the pool's zig shim (-j budget, QoS).
+        try argv.appendSlice(a, try c.paths.root.zigEnv(a));
+        if (t.run == .qemu) try argv.append(a, try std.fmt.allocPrint(a, "QEMU_LD_PREFIX={s}", .{try t.qemuLdPrefix(a)}));
         try argv.appendSlice(a, &.{ c.zig, "build", step, "-j2", "--cache-dir", cache });
         try argv.appendSlice(a, zig_args);
         try c.exec(repo, argv.items);
@@ -1056,4 +1076,39 @@ fn scanCommand(c: *Context, args: []const []const u8) !u8 {
         return 1;
     };
     return if (found == 0) 0 else 1;
+}
+
+/// The neutral root (targets.Root), ready for a build: it exists - root
+/// made it once, owned by this user - and holds the release's caches and
+/// its two links, `zig-lib` to the lib directory of the zig this run uses
+/// (`zig env`) and `v8` to the V8 archives (~/crane-release-assets/v8, or
+/// CRANE_RELEASE_V8). A link already right is kept.
+fn prepareRoot(c: *Context) !void {
+    const io = c.io;
+    const r = c.paths.root;
+    Io.Dir.cwd().access(io, c.paths.root_dir, .{}) catch {
+        c.log.line("crane_release: the release root {s} does not exist; root makes it once: sudo install -d -o $USER {s}", .{ c.paths.root_dir, c.paths.root_dir });
+        return error.NoReleaseRoot;
+    };
+    // The toolchain's own lib directory, not one ZIG_LIB_DIR already names.
+    const zig_env = try c.capture(null, &.{ "env", "-u", "ZIG_LIB_DIR", c.zig, "env" });
+    const lib_dir = targets.libDirFromZigEnv(zig_env) orelse {
+        c.log.line("crane_release: `{s} env` names no lib_dir", .{c.zig});
+        return error.NoZigLibDir;
+    };
+    // CRANE_RELEASE_V8: another directory of <version>/<target>-static
+    // archives (a proof build on a host that is not a release host).
+    const engine_dir = c.env.get("CRANE_RELEASE_V8") orelse try std.fs.path.join(c.arena, &.{ c.paths.assets, "v8" });
+    for ([_][2][]const u8{ .{ r.zig_lib, lib_dir }, .{ r.engine_link, engine_dir } }) |link| {
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
+        if (Io.Dir.cwd().readLink(io, link[0], &buffer)) |n| {
+            if (std.mem.eql(u8, buffer[0..n], link[1])) continue;
+        } else |_| {}
+        c.log.line("release root: {s} -> {s}", .{ link[0], link[1] });
+        if (c.dry_run) continue;
+        try Io.Dir.cwd().symLinkAtomic(io, link[1], link[0], .{ .is_directory = true });
+    }
+    if (c.dry_run) return;
+    try Io.Dir.cwd().createDirPath(io, r.caches);
+    try Io.Dir.cwd().createDirPath(io, r.global_cache);
 }
