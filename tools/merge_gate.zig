@@ -3576,6 +3576,87 @@ test "the check: a test file main merged after the gates is main's change, not t
     try testing.expectEqual(@as(u32, 0), r.problems);
 }
 
+test "the check: a file of the lane's that main's merge changed after the evidence stands only by an `evidence-stands` ruling naming that file and that tree" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    // The merge of main that made the tip also changed src/dom/a.zig, a file
+    // the lane changes, after the evidence was taken at sha_a.
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "src/dom/a.zig\x00src/css/m.zig\x00docs/lessons/l.md\x00");
+    const stands_line = "lane1-2\tevidence-stands\tsrc/dom/a.zig\t" ++ sha_a[0..10] ++ "\tmain's hunk renames a comment only\n";
+    const held2 = held_text ++ "- 11:00 AM ET main: [ruling lane1-2] evidence-stands: src/dom/a.zig at aaaaaaaaaa (main's hunk renames a comment only)\n";
+
+    // 1. No ruling: every gate's evidence is refused.
+    const none = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
+    const r1 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, none, held2, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r1, "MISSING zig build test on macos", "src/dom/a.zig (a file the lane changes"));
+    try testing.expect(reportHas(&r1, "MISSING A/B", "a file the lane changes"));
+    try testing.expect(reportHas(&r1, "MISSING release console smoke on macos", "a file the lane changes"));
+
+    // 2. main's ruling for that file at the evidence's tree: it stands, and
+    // the report names the ruling beside the file.
+    const stands = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text ++ stands_line }});
+    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, stands, held2, "src/dom/**\twhy\n");
+    for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK zig build test on macos", "src/dom/a.zig stands by [ruling lane1-2]: main's hunk renames a comment only"));
+    try testing.expect(reportHas(&r2, "OK A/B", "src/dom/a.zig stands by [ruling lane1-2]"));
+    try testing.expect(reportHas(&r2, "OK release console smoke on macos", "src/dom/a.zig stands by [ruling lane1-2]"));
+    try testing.expect(reportHas(&r2, "OK cost pair", "src/dom/a.zig stands by [ruling lane1-2]"));
+
+    // 3. The ruling names another tree: refused again, and the report says
+    // which tree the ruling is for.
+    const other_line = "lane1-2\tevidence-stands\tsrc/dom/a.zig\t" ++ sha_m[0..10] ++ "\tmain's hunk renames a comment only\n";
+    const other = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text ++ other_line }});
+    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, other, held2, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r3, "MISSING zig build test on macos", "[ruling lane1-2] lets src/dom/a.zig stand for evidence at 1111111111 only"));
+    try testing.expect(reportHas(&r3, "MISSING A/B", "[ruling lane1-2] lets src/dom/a.zig stand for evidence at 1111111111 only"));
+
+    // 4. The lane's own line with no ruling of main's behind it counts for
+    // nothing.
+    const r4 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, stands, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r4, "MISSING zig build test on macos", "no `[ruling lane1-2]` line from main or the user"));
+}
+
+test "the check: an `evidence-stands` ruling never covers a test file or a gate data file" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    // The lane changed its test file after the gates.
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "tests/dom/a_test.zig\x00");
+    const lines = rulings_text ++
+        "lane1-2\tevidence-stands\ttests/dom/a_test.zig\t" ++ sha_a[0..10] ++ "\ta comment\n" ++
+        "lane1-3\tevidence-stands\ttools/wpt_build_differences.txt\t" ++ sha_a[0..10] ++ "\tone line\n";
+    const held2 = held_text ++
+        "- 11:00 AM ET main: [ruling lane1-2] evidence-stands tests/dom/a_test.zig\n" ++
+        "- 11:01 AM ET main: [ruling lane1-3] evidence-stands tools/wpt_build_differences.txt\n";
+    const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = lines }});
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held2, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r, "REFUSED ruling lane1-2", "never covers a test file or a gate data file: tests/dom/a_test.zig"));
+    try testing.expect(reportHas(&r, "REFUSED ruling lane1-3", "never covers a test file or a gate data file: tools/wpt_build_differences.txt"));
+    // The suites' evidence still needs its own run.
+    try testing.expect(reportHas(&r, "MISSING zig build test on macos", "a test file: it needs its own run"));
+}
+
+test "rulings: an `evidence-stands` line names the file, the evidence's tree and the reason" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var bad: std.ArrayList([]const u8) = .empty;
+    const r = try parseRulings(ar, "x-1\tevidence-stands\tbuild.zig\tabc1234\tmain's hunk is another step's\n" ++
+        "x-2\tevidence-stands\tbuild.zig\tabc1234\n" ++
+        "x-3\tevidence-stands\tbuild.zig\n", &bad);
+    try testing.expectEqual(@as(usize, 1), r.len);
+    try testing.expectEqualStrings("x-1", r[0].id);
+    try testing.expectEqual(@as(usize, 2), bad.items.len);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:2: evidence-stands wants") != null);
+    try testing.expect(mem.indexOf(u8, bad.items[1], "rulings.txt:3: evidence-stands wants") != null);
+}
+
 const dispositions_text =
     \\# header
     \\[service-workers/service-worker/navigation-timing-extended.https.html]
