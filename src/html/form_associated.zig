@@ -977,25 +977,65 @@ pub fn labelsNodeList(element: *Instance) !*Instance {
 pub const LabelsCache = struct {
     list: ?*Instance = null,
     generation: u64 = 0,
+    /// The element's wrapper keeps the list (an edge, `keep`).
     traced: bool = false,
 
+    const slot: engine.TracedSlot = .{ .name = "labels" };
+
     pub fn get(self: *LabelsCache, element: *Instance) !*Instance {
-        if (@import("forms/root.zig").liveChild(self.list, self.generation)) |list| return list;
-        const list = try labelsNodeList(element);
-        if (element.ctx.hasEngine()) {
-            try engine.traceChildChecked(element, list, .{ .name = "labels" });
-            self.traced = true;
+        if (@import("forms/root.zig").liveChild(self.list, self.generation)) |list| {
+            // A list a native read made while no script had the element is
+            // kept by its own wrapper alone; once script has the element,
+            // the element keeps it - the same NodeList on every read.
+            if (!self.traced) try self.keep(element, list);
+            return list;
         }
+        const list = try labelsNodeList(element);
+        // The keep is part of making the list: taken before the cache names
+        // it, and when it cannot be (a wrap that ran out of memory leaves the
+        // list unwrapped) the list made for this read goes whole. Left, it
+        // held `element` - a live list holds its root by a counted reference
+        // only its own destructor releases - so the element, its node
+        // document and that document's tree stayed for good (lane
+        // keptchild1, queue 116).
+        self.keep(element, list) catch |err| {
+            runtime.gc.releaseOwned(list);
+            return err;
+        };
         self.list = list;
         self.generation = runtime.SlabAllocator.generationOf(list);
         return list;
     }
 
+    /// Keep `list` as WebKit keeps a collection (dom.same_object_cache
+    /// `keepCollection`; lane keptchild1, GitHub #83, [ruling keptchild1-2]):
+    /// an element script has keeps it by an edge from its wrapper; for one
+    /// no script wrapped - a native read, dom/accessibility.zig naming a
+    /// control - the list's own wrapper, weak, owns it, and the next full
+    /// collection frees it (this cache's generation check then reads it as
+    /// gone). An edge from an unwrapped element waited in the wrapper cache
+    /// holding the list STRONGLY until the element's teardown, which the
+    /// list's hold on the element kept from ever coming: the element's whole
+    /// document stayed until its realm ended. On failure nothing changed.
+    fn keep(self: *LabelsCache, element: *Instance, list: *Instance) !void {
+        if (!element.ctx.hasEngine()) return;
+        if (engine.hasWrapper(element)) {
+            try engine.traceChildChecked(element, list, slot);
+            self.traced = true;
+            return;
+        }
+        if (engine.hasWrapper(list)) return;
+        const wrapper = try engine.retainValue(list.ctx, .{ .instance = list });
+        wrapper.release();
+    }
+
     pub fn deinit(self: *LabelsCache, element: *Instance) void {
         if (self.traced) {
-            engine.forgetTracedChild(element, .{ .name = "labels" });
+            engine.forgetTracedChild(element, slot);
         } else if (@import("forms/root.zig").liveChild(self.list, self.generation)) |list| {
-            runtime.Instance.deinit(list);
+            // Its destructor now; its storage now when no wrapper reaches it,
+            // else at its wrapper's end (runtime.gc.releaseOwned).
+            runtime.gc.releaseOwned(list);
         }
         self.* = .{};
     }
