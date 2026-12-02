@@ -1552,7 +1552,7 @@ test "protocol: a platform object converts to its wrapper in its relevant realm,
     defer protocol.releasePromiseCapability(&capability);
     try protocol.resolvePromise(&capability, platform_object);
     ffi.v8_Isolate_PerformMicrotaskCheckpoint(test_isolate.?);
-    const promise: *ffi.Promise = @ptrCast(@alignCast(capability.promise.handle.ptr));
+    const promise: *ffi.Promise = @ptrCast(@alignCast(capability.promiseValue().?.handle.ptr));
     try std.testing.expectEqual(@as(c_int, 1), ffi.v8_Promise_State(promise));
     const result = ffi.v8_Promise_Result(promise) orelse return error.NoResult;
     defer ffi.v8_Value_Dispose(result);

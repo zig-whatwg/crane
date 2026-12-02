@@ -37,8 +37,8 @@ const Animation = @import("interfaces").Animation;
 const Event = @import("interfaces").Event;
 const FocusOptions = @import("dictionaries").FocusOptions;
 const TrustedTypeOrDOMString = @import("typedefs").TrustedTypeOrDOMString;
-const DOMString = @import("typedefs").DOMString;
 const DOMRectList = @import("interfaces").DOMRectList;
+const DOMString = @import("typedefs").DOMString;
 const Document = @import("interfaces").Document;
 const ObservableEventListenerOptions = @import("dictionaries").ObservableEventListenerOptions;
 const GetHTMLOptions = @import("dictionaries").GetHTMLOptions;
@@ -48,6 +48,7 @@ const DOMRectReadOnly = @import("interfaces").DOMRectReadOnly;
 const DOMQuad = @import("interfaces").DOMQuad;
 const HTMLSlotElement = @import("interfaces").HTMLSlotElement;
 const SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions = @import("typedefs").SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions;
+const ScrollResult = @import("dictionaries").ScrollResult;
 const SVGAnimatedEnumeration = @import("interfaces").SVGAnimatedEnumeration;
 const StylePropertyMapReadOnly = @import("interfaces").StylePropertyMapReadOnly;
 const DOMTokenList = @import("interfaces").DOMTokenList;
@@ -178,13 +179,13 @@ pub const SVGMaskElement = struct {
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "setHTMLUnsafe",
             "appendHTMLUnsafe",
             "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "setHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",

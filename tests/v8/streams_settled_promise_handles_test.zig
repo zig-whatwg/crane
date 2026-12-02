@@ -1,8 +1,9 @@
 //! A streams promise (streams_js.Deferred) that a reader or writer keeps is
 //! traced from it (lane rc10): settled, it keeps no global handle; pending,
-//! the capability's resolver and promise, which settling it needs. (Before
-//! rc10 the Deferred's own hold on the promise was a third, kept for as long
-//! as its object lived.)
+//! its capability, which settling it needs - since lane leak2 one traced
+//! hold of its owner's, never a root (before, the capability's resolver and
+//! promise, two realm-tagged Globals). (Before rc10 the Deferred's own hold
+//! on the promise was a third, kept for as long as its object lived.)
 //!
 //! Settling ends the capability's use: a settled Deferred never settles
 //! again (resolve and reject return at once), so its resolver and its
@@ -22,7 +23,7 @@ const rounds_lib = @import("handle_rounds.zig");
 
 const rounds = 100;
 
-test "a settled streams promise keeps no handle, a pending one its capability's two" {
+test "a settled streams promise keeps no handle, a pending one a traced hold of its owner's" {
     var page: rounds_lib.Page = undefined;
     try page.start("https://settled-promises.test");
     defer page.end();
@@ -54,10 +55,14 @@ test "a settled streams promise keeps no handle, a pending one its capability's 
     // ready_promise) - the Deferred's own Global went, so a settled one keeps
     // no handle at all.
     const reader_expected = global;
-    // The wrapper, nothing for the settled [[readyPromise]], 2 for the
-    // pending [[closedPromise]]: its capability's resolver and promise,
-    // which settling it needs (realm-tagged; their own Global went too).
-    const writer_expected = global + 2 * global;
+    // The wrapper, nothing for the settled [[readyPromise]], and one traced
+    // hold for the pending [[closedPromise]]'s capability, which settling it
+    // needs: the writer keeps it as its member since lane leak2 (queue 34,
+    // engine.keepPromiseCapabilityTraced - V8's resolver and promise are one
+    // JSPromise, so one TracedReference of 16 bytes replaces the two
+    // realm-tagged Globals, 64, the capability held before).
+    const traced_hold: usize = 16;
+    const writer_expected = global + traced_hold;
     if (reader_kept != reader_expected or writer_kept != writer_expected) {
         std.debug.print("handle bytes kept a call: {d} by a reader of a closed stream (expected {d}), {d} by a writer (expected {d})\n", .{ reader_kept, reader_expected, writer_kept, writer_expected });
         return error.SettledPromisesKept;

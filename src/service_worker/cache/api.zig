@@ -862,7 +862,7 @@ const PutOp = struct {
         errdefer allocator.free(slots);
         var capability = try engine.createPromise(realm);
         errdefer engine.releasePromiseCapability(&capability);
-        const held = try engine.retainValue(realm, capability.promise);
+        const held = try engine.retainValue(realm, capability.promiseValue().?);
         errdefer held.release();
         try handle.storage.retain(handle.cache);
         for (requests, slots, 0..) |request, *slot, i| slot.* = .{ .request = request, .response = if (responses) |r| r[i] else null };
@@ -1488,7 +1488,7 @@ const Call = struct {
         var capability = try engine.createPromise(realm);
         var capability_owned = true;
         errdefer if (capability_owned) engine.releasePromiseCapability(&capability);
-        const promise = try engine.retainValue(realm, capability.promise);
+        const promise = try engine.retainValue(realm, capability.promiseValue().?);
         errdefer promise.release();
         const record = try realm.allocator.create(PendingCall);
         record.* = .{ .allocator = realm.allocator, .realm = realm, .storage = scope.storage, .answer = answer, .target = .{ .promise = capability } };

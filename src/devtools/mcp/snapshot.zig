@@ -389,6 +389,42 @@ fn attributesOf(arena: Allocator, node: *const Node) ![]const []const u8 {
     return out.items;
 }
 
+/// SnapshotFormatter.toJSON (src/formatters/SnapshotFormatter.ts at
+/// chrome-devtools-mcp-v1.13.0, Copyright 2025 Google LLC, Apache-2.0;
+/// THIRD_PARTY_NOTICES.md): #nodeToJSON - #getAttributesMap's `id`,
+/// `role`, `name`, then #extractedAttributes over the sorted keys (a
+/// boolean sets its mapped name and, when true, itself; a data: url
+/// truncated; strings and numbers as they are), and every child, the
+/// redundant text ones the text leaves out included.
+pub fn toJson(arena: Allocator, node: *const Node) !std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    if (node.id.len != 0) try o.put(arena, "id", .{ .string = node.id });
+    if (node.role.len != 0) try o.put(arena, "role", .{ .string = node.role });
+    if (node.name) |name| if (name.len != 0) try o.put(arena, "name", .{ .string = name });
+    const keys = try arena.dupe([]const u8, node.attrs.keys());
+    std.mem.sort([]const u8, keys, {}, struct {
+        fn less(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.lessThan(u8, a, b);
+        }
+    }.less);
+    for (keys) |key| {
+        switch (node.attrs.get(key).?) {
+            .boolean => |b| {
+                if (mappedName(key)) |mapped| try o.put(arena, mapped, .{ .bool = true });
+                if (b) try o.put(arena, key, .{ .bool = true });
+            },
+            .string => |text| try o.put(arena, key, .{ .string = if (eql(key, "url") and std.mem.startsWith(u8, text, "data:")) try text_util.truncateUrl(arena, text) else text }),
+            .number => |n| try o.put(arena, key, if (n == @floor(n) and @abs(n) < 9007199254740992) .{ .integer = @intFromFloat(n) } else .{ .float = n }),
+        }
+    }
+    if (node.children.items.len > 0) {
+        var children: std.json.Array = .init(arena);
+        for (node.children.items) |child| try children.append(try toJson(arena, child));
+        try o.put(arena, "children", .{ .array = children });
+    }
+    return .{ .object = o };
+}
+
 // ----------------------------------------------------------------------
 // Tests
 // ----------------------------------------------------------------------

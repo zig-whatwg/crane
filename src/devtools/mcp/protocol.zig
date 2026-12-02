@@ -55,6 +55,10 @@ pub const Content = union(enum) {
 pub const ToolResult = struct {
     content: []const Content,
     is_error: bool = false,
+    /// McpResponse.format's structuredContent, under
+    /// `--experimentalStructuredContent` (src/ToolHandler.ts: only then is
+    /// it on the result); null: none.
+    structured: ?json.Value = null,
 };
 
 /// What runs the tools.
@@ -363,7 +367,45 @@ pub fn writeToolResult(w: *std.Io.Writer, result: ToolResult, modern: bool) std.
     }
     try w.writeAll("]");
     if (result.is_error) try w.writeAll(",\"isError\":true");
+    if (result.structured) |value| {
+        try w.writeAll(",\"structuredContent\":");
+        try writeValue(w, value);
+    }
     try w.writeAll("}");
+}
+
+/// A JSON value with its strings and keys written by writeString
+/// (sanitised as every answer is).
+fn writeValue(w: *std.Io.Writer, value: json.Value) std.Io.Writer.Error!void {
+    switch (value) {
+        .null => try w.writeAll("null"),
+        .bool => |b| try w.writeAll(if (b) "true" else "false"),
+        .integer => |i| try w.print("{d}", .{i}),
+        .float => |f| try w.print("{d}", .{f}),
+        .number_string => |n| try w.writeAll(n),
+        .string => |t| try writeString(w, t),
+        .array => |a| {
+            try w.writeAll("[");
+            for (a.items, 0..) |item, i| {
+                if (i != 0) try w.writeAll(",");
+                try writeValue(w, item);
+            }
+            try w.writeAll("]");
+        },
+        .object => |o| {
+            try w.writeAll("{");
+            var it = o.iterator();
+            var first = true;
+            while (it.next()) |entry| {
+                if (!first) try w.writeAll(",");
+                first = false;
+                try writeString(w, entry.key_ptr.*);
+                try w.writeAll(":");
+                try writeValue(w, entry.value_ptr.*);
+            }
+            try w.writeAll("}");
+        },
+    }
 }
 
 /// How many bytes one U+FFFD replaces at the start of `s`, which starts

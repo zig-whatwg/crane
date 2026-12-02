@@ -1,8 +1,8 @@
 name: Test Suite
 
-# Runs on Crane's self-hosted runner on server1 (labels self-hosted, Linux,
+# Runs on Crane's self-hosted runner (labels self-hosted, Linux,
 # X64, crane-server1), which polls GitHub from inside the home network - the
-# user's CI decision, 2026-11-27: builds and tests run on server1, not on
+# user's CI decision, 2026-11-27: builds and tests run on the self-hosted runner, not on
 # GitHub-hosted runners. The repository is public, so a job here starts ONLY
 # from a push to main or by hand: never from pull_request or
 # pull_request_target, whose code a fork writes (`zig build lint-workflows`,
@@ -17,18 +17,18 @@ on:
 permissions:
   contents: read
 
-# One run at a time on server1; a newer push waits rather than cancelling one
+# One run at a time on the runner; a newer push waits rather than cancelling one
 # that is half way through.
 concurrency:
-  group: crane-server1-ci
+  group: crane-self-hosted-ci
   cancel-in-progress: false
 
 jobs:
   test:
-    name: Test on server1 (Linux x86_64)
+    name: Test (self-hosted Linux x86_64)
     runs-on: [self-hosted, Linux, X64, crane-server1]
     # The build itself takes about an hour cold. The rest is the wait for a
-    # pool build slot while a timed window holds server1.
+    # pool build slot while a timed window holds the runner host.
     timeout-minutes: 720
     steps:
       # FIRST, before the checkout's disk and network I/O: the job holds a
@@ -37,7 +37,7 @@ jobs:
       # ~/crane-slotq, none while ~/crane-pool-closed says a timed window -
       # a WPT A/B, a cost pair - holds the host), so a window's drain waits
       # for the job like any build and the job waits out a window (main's
-      # ruling, 2026-11-28: "a full zig build test on server1 during a lane's
+      # ruling, 2026-11-28: "a full zig build test on the runner host during a lane's
       # A/B or timing window would perturb it"). The runner's job hook takes
       # it for every job, whatever its definition (a re-run of an old one
       # included); this step runs the same `ci-hook started`, which finds the
@@ -48,7 +48,7 @@ jobs:
       # check) takes none either. install-runner writes the hook's copy of
       # the tool; `zig build lint-workflows` requires this step first and the
       # always() release below.
-      - name: Hold a server1 build slot (waits out timed windows)
+      - name: Hold a build slot (waits out timed windows)
         id: pool-slot
         shell: bash
         run: '"$HOME/actions-runner/hooks/crane_release" ci-hook started'
@@ -59,7 +59,7 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: The pinned Zig, V8 and cache on server1
+      - name: The pinned Zig, V8 and cache on the runner
         shell: bash
         run: |
           set -euo pipefail
@@ -111,7 +111,7 @@ jobs:
 
       # However the job ended (a failed step, a cancel): the slot back. The
       # job hook's own release then finds it given back already.
-      - name: Give the server1 build slot back
+      - name: Give the build slot back
         if: always()
         shell: bash
         run: '"$HOME/actions-runner/hooks/crane_release" ci-hook completed'

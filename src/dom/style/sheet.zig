@@ -686,10 +686,12 @@ pub const Contents = struct {
     pub fn collectCandidates(self: *const Contents, element: ElementKeys, pseudo: bool, quirks: bool, out: *std.ArrayList(u32), allocator: Allocator) Allocator.Error!void {
         if (pseudo) return out.appendSlice(allocator, self.buckets.pseudo.items);
         try out.appendSlice(allocator, self.buckets.universal.items);
-        // Dedicated pseudo-class buckets (Blink RuleSet::AddRule):
-        // :autofill never matches until autofill state exists; :focus/:focus-visible
-        // match only when focused; :root only on the document element; :link/:visited
-        // only on link-capable elements with href.
+        // Dedicated pseudo-class buckets (Blink RuleSet::AddRule): :autofill
+        // only on an element the autofill predicate matches (HTML 4.16.3,
+        // the one selector matching reads); :focus/:focus-visible only when
+        // focused; :root only on the document element; :link/:visited only
+        // on link-capable elements with href.
+        if (element.is_autofilled and self.buckets.autofill.items.len != 0) try out.appendSlice(allocator, self.buckets.autofill.items);
         if (element.is_focused and self.buckets.focus.items.len != 0) try out.appendSlice(allocator, self.buckets.focus.items);
         if (element.is_root and self.buckets.root.items.len != 0) try out.appendSlice(allocator, self.buckets.root.items);
         if (element.is_link and self.buckets.link.items.len != 0) try out.appendSlice(allocator, self.buckets.link.items);
@@ -722,6 +724,10 @@ pub const ElementKeys = struct {
     is_focused: bool = false,
     is_root: bool = false,
     is_link: bool = false,
+    /// The element matches :autofill (HTML 4.16.3: an input the user agent
+    /// autofilled), read through the same predicate selector matching uses
+    /// (dom.html_pseudo_classes `.autofill`).
+    is_autofilled: bool = false,
 };
 
 const Compiler = struct {
@@ -1059,6 +1065,11 @@ test "dedicated pseudo-class buckets keep :autofill, :focus/:focus-visible, :roo
     try testing.expectEqual(@as(usize, 2), out.items.len);
     out.clearRetainingCapacity();
     try contents.collectCandidates(.{ .id = "", .class_name = "", .local_name_lower = "a", .attribute_names = &.{"href"}, .is_link = true }, false, false, &out, testing.allocator);
+    try testing.expectEqual(@as(usize, 3), out.items.len);
+    // An autofilled input gets the 2 autofill bucket rules (lane smalls3
+    // item 1c: the bucket was filled and never read).
+    out.clearRetainingCapacity();
+    try contents.collectCandidates(.{ .id = "", .class_name = "field", .local_name_lower = "input", .attribute_names = &.{}, .is_autofilled = true }, false, false, &out, testing.allocator);
     try testing.expectEqual(@as(usize, 3), out.items.len);
 }
 

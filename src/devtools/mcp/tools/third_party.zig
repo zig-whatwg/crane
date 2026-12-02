@@ -40,6 +40,8 @@ const DiscoveredGroup = struct {
     name: []const u8,
     description: ?[]const u8,
     tools: []const DiscoveredTool,
+    /// The group object as the page returned it (structuredContent).
+    raw: std.json.Value = .null,
 };
 
 fn listThirdPartyDeveloperTools(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Response) anyerror!void {
@@ -52,8 +54,20 @@ fn listThirdPartyDeveloperTools(ctx: *Context, args: std.json.ObjectMap, page: ?
 
 /// McpResponse.format's "## Third-party developer tools" section for
 /// `page` (#handleThirdPartyDeveloperTools: McpPage.discoverThirdPartyDeveloperTools).
-pub fn section(ctx: *Context, page: *Page) ![]const []const u8 {
+pub fn section(ctx: *Context, page: *Page) !struct { lines: []const []const u8, json: std.json.Value } {
     const groups = try discover(ctx, page);
+    return .{ .lines = try sectionLines(ctx, groups), .json = try groupsJson(ctx.arena, groups) };
+}
+
+/// structuredContent.thirdPartyDeveloperTools: the discovered groups as
+/// McpPage.discoverThirdPartyDeveloperTools returns them, by value.
+fn groupsJson(arena: Allocator, groups: []const DiscoveredGroup) !std.json.Value {
+    var groups_json: std.json.Array = .init(arena);
+    for (groups) |group| try groups_json.append(group.raw);
+    return .{ .array = groups_json };
+}
+
+fn sectionLines(ctx: *Context, groups: []const DiscoveredGroup) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     try out.append(ctx.arena, "## Third-party developer tools");
     if (groups.len == 0) {
@@ -269,10 +283,12 @@ fn discover(ctx: *Context, page: *Page) ![]const DiscoveredGroup {
         return ctx.fail("{s}", .{try script_tools.evaluationErrorMessage(ctx.arena, details.object)});
     };
     const dremote = (dres.object.get("result") orelse return &.{}).object;
-    const json_str = str(dremote.get("value"));
-    if (json_str.len == 0) return &.{};
-
-    const parsed = std.json.parseFromSliceLeaky(std.json.Value, ctx.arena, json_str, .{}) catch return &.{};
+    // The groups as page.evaluate returns them by value (McpPage
+    // discoverThirdPartyDeveloperTools resolves the respondWith objects
+    // themselves): every member kept, a function as returnByValue writes it.
+    // Copied out of `dr`'s answer, freed on return.
+    const value = dremote.get("value") orelse return &.{};
+    const parsed = try @import("../response.zig").ownJson(ctx.arena, value);
     if (parsed != .array) return &.{};
 
     var groups: std.ArrayList(DiscoveredGroup) = .empty;
@@ -284,8 +300,10 @@ fn discover(ctx: *Context, page: *Page) ![]const DiscoveredGroup {
         if (g_val.object.get("tools")) |tv| if (tv == .array) {
             for (tv.array.items) |t_val| {
                 if (t_val != .object) continue;
-                var schema = t_val.object.get("inputSchema") orelse std.json.Value{ .object = .empty };
-                try replaceHtmlElementsWithUids(ctx.arena, &schema);
+                // replaceHtmlElementsWithUids rewrites the tool's own
+                // inputSchema, which the raw group then carries too.
+                if (t_val.object.getPtr("inputSchema")) |slot| try replaceHtmlElementsWithUids(ctx.arena, slot);
+                const schema = t_val.object.get("inputSchema") orelse std.json.Value{ .object = .empty };
                 try tools_list.append(ctx.arena, .{
                     .name = str(t_val.object.get("name")),
                     .description = str(t_val.object.get("description")),
@@ -297,6 +315,7 @@ fn discover(ctx: *Context, page: *Page) ![]const DiscoveredGroup {
             .name = g_name,
             .description = g_desc,
             .tools = tools_list.items,
+            .raw = g_val,
         });
     }
     return groups.items;
@@ -465,21 +484,13 @@ const discover_js =
     \\          throw new Error(`Tool ${toolName} not found`);
     \\        };
     \\      }
-    \\      groups.push({
-    \\        name: toolGroup.name,
-    \\        description: toolGroup.description,
-    \\        tools: toolGroup.tools.map(t => ({
-    \\          name: t.name,
-    \\          description: t.description,
-    \\          inputSchema: t.inputSchema,
-    \\        })),
-    \\      });
+    \\      groups.push(toolGroup);
     \\    };
     \\    window.dispatchEvent(event);
     \\    if (groups.length > 0) {
-    \\      resolve(JSON.stringify(groups));
+    \\      resolve(groups);
     \\    } else {
-    \\      setTimeout(() => resolve(JSON.stringify(groups)), 0);
+    \\      setTimeout(() => resolve(groups), 0);
     \\    }
     \\  });
     \\})()

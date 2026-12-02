@@ -1233,7 +1233,17 @@ const Command = struct {
         // click's handlers transitions from the style this read saw, as it
         // does from the one a browser's driver reads
         // (fullscreen/rendering/fullscreen-css-transition.html).
-        _ = interfaces.Element.call_scrollIntoView(element, .notPassed()) catch {};
+        // WebDriver's "scroll into view" discards what scrollIntoView
+        // returns: since CSSOM View's Promise<ScrollResult>, a promise of the
+        // ELEMENT's realm, handed over OWNED as every impl result is to the
+        // binding (engine.Owned.take) - so released here. Dropped
+        // unreleased, its handle kept that realm, and every popup it
+        // reaches, for the life of the process (lane codegen1: 10 handle
+        // leaks in the bug-finding run, fetch/metadata/window-open.https.sub
+        // .html and nine others).
+        if (interfaces.Element.call_scrollIntoView(element, .notPassed())) |result| {
+            (engine.Owned{ .value = result }).release();
+        } else |_| {}
         // Steps 6-7: in view and not obscured - without layout, a connected
         // element is both.
         // Step 8, an option element: its container is what is clicked.
@@ -2032,7 +2042,7 @@ fn startCommand(driver: *TestDriver, realm: runtime.Context, native: Native, arg
         .window = if (caller) |w| Weak.of(w) else null,
         .timer = realm.getOptionalTimer(),
     };
-    const promise = engine.retainValue(realm, command.capability.promise) catch {
+    const promise = engine.retainValue(realm, command.capability.promiseValue().?) catch {
         command.free();
         return error.OperationFailed;
     };

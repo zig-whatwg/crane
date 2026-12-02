@@ -140,7 +140,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
     else blk: {
         var capability = try engine.createPromise(ctx);
         defer engine.releasePromiseCapability(&capability);
-        break :blk try engine.keepValueTracedFor(instance, ctx, capability.promise);
+        break :blk try engine.keepValueTracedFor(instance, ctx, capability.promiseValue().?);
     };
     if (eventInitDict.clientId) |id| internal.client_id = try allocator.dupe(u8, id.asSlice());
     if (eventInitDict.resultingClientId) |id| internal.resulting_client_id = try allocator.dupe(u8, id.asSlice());

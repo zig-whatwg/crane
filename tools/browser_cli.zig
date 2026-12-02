@@ -139,6 +139,8 @@ pub const Options = struct {
     screenshot_quality: ?u32 = null,
     screenshot_max_width: ?u32 = null,
     screenshot_max_height: ?u32 = null,
+    /// chrome-devtools-mcp's `--experimentalStructuredContent`.
+    experimental_structured_content: bool = false,
 
     // The CLI's own (Mode.crane).
     /// `--version`, `-v`.
@@ -189,6 +191,7 @@ pub const Options = struct {
             .screenshot_quality = self.screenshot_quality,
             .screenshot_max_width = self.screenshot_max_width,
             .screenshot_max_height = self.screenshot_max_height,
+            .experimental_structured_content = self.experimental_structured_content,
         };
     }
 };
@@ -225,6 +228,7 @@ const McpOptions = if (devtools.enabled) devtools.mcp.server.Options else struct
     screenshot_quality: ?u32 = null,
     screenshot_max_width: ?u32 = null,
     screenshot_max_height: ?u32 = null,
+    experimental_structured_content: bool = false,
 };
 
 pub const OptionsError = error{
@@ -333,6 +337,8 @@ const bool_flags = [_]BoolFlag{
     .{ .names = &.{ "acceptInsecureCerts", "accept-insecure-certs" }, .field = "accept_insecure_certs" },
     // configure_webauthn's category (category-options.ts, offByDefault).
     .{ .names = &.{ "categoryWebauthn", "category-webauthn" }, .field = "category_webauthn" },
+    // structuredContent on tool results (mcp-options.ts; default false).
+    .{ .names = &.{ "experimentalStructuredContent", "experimental-structured-content" }, .field = "experimental_structured_content" },
 };
 
 /// The default-on tool categories (category-options.ts: each ToolCategory
@@ -399,7 +405,6 @@ const refusals = [_]Refusal{
     // patterns wait for queue 112, CDP's URLPattern network rules, [ruling
     // mcp4-2]).
     .{ .names = &.{ "categoryExperimentalWebmcp", "category-experimental-webmcp" }, .reason = "Crane's MCP server does not implement WebMCP yet" },
-    .{ .names = &.{ "experimentalStructuredContent", "experimental-structured-content" }, .reason = not_implemented },
     .{ .names = &.{ "experimentalToonFormat", "experimental-toon-format" }, .reason = not_implemented },
     .{ .names = &.{ "experimentalDataFormat", "experimental-data-format" }, .reason = not_implemented },
     .{ .names = &.{ "experimentalInteropTools", "experimental-interop-tools" }, .reason = not_implemented },

@@ -66,6 +66,7 @@ pub const Runtime = struct {
 /// engine, initializes networking, and installs DOM hooks.
 pub fn initRuntime(options: RuntimeOptions) browser.process.Error!Runtime {
     _ = platform.attachSignalStack();
+    platform.initializeBeforeThreadCreation();
     engine.initializeBeforeThreadCreation();
     return .{
         .process = try browser.Process.init(options),

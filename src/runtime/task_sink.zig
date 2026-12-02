@@ -123,8 +123,10 @@ pub const TaskSink = struct {
         return true;
     }
 
-    /// Wake the loop's wait (`waitForWork`).
-    fn notify(self: *TaskSink) void {
+    /// Wake the loop's wait (`waitForWork`), with no task: something the loop
+    /// asks for each turn has come (the Browser's network thread's news for
+    /// this agent, fetch.network.NetworkThread). Any thread.
+    pub fn notify(self: *TaskSink) void {
         _ = self.wake.fetchAdd(1, .release);
         futexIo().futexWake(u32, &self.wake.raw, 1);
     }

@@ -45,8 +45,8 @@ const CanPlayTypeResult = @import("enums").CanPlayTypeResult;
 const TextTrackList = @import("interfaces").TextTrackList;
 const TogglePopoverOptionsOrBoolean = @import("typedefs").TogglePopoverOptionsOrBoolean;
 const TrustedTypeOrDOMString = @import("typedefs").TrustedTypeOrDOMString;
-const DOMString = @import("typedefs").DOMString;
 const DOMRectList = @import("interfaces").DOMRectList;
+const DOMString = @import("typedefs").DOMString;
 const Document = @import("interfaces").Document;
 const ObservableEventListenerOptions = @import("dictionaries").ObservableEventListenerOptions;
 const GetHTMLOptions = @import("dictionaries").GetHTMLOptions;
@@ -56,6 +56,7 @@ const DOMRectReadOnly = @import("interfaces").DOMRectReadOnly;
 const DOMQuad = @import("interfaces").DOMQuad;
 const HTMLSlotElement = @import("interfaces").HTMLSlotElement;
 const SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions = @import("typedefs").SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions;
+const ScrollResult = @import("dictionaries").ScrollResult;
 const StylePropertyMapReadOnly = @import("interfaces").StylePropertyMapReadOnly;
 const DOMTokenList = @import("interfaces").DOMTokenList;
 const EditContext = @import("interfaces").EditContext;
@@ -185,13 +186,13 @@ pub const HTMLAudioElement = struct {
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "setHTMLUnsafe",
             "appendHTMLUnsafe",
             "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "setHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",

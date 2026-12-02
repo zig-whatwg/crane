@@ -52,6 +52,7 @@ const proxy_rules = @import("proxy_rules.zig");
 const platform = @import("platform");
 const user_agent = @import("../internal/user_agent.zig");
 const Share = @import("kit_curl_share").Share;
+const NetworkThread = @import("scheduler.zig").NetworkThread;
 const TrustStore = @import("kit_curl_share").trust.Store;
 
 pub const CertVerifyOptions = backend.CertVerifyOptions;
@@ -101,6 +102,14 @@ pub const NetworkContext = struct {
     /// realm exists, fixed after - so read on any thread without a lock.
     /// Null: nothing is cleared (a context a test makes).
     site_data: ?SiteDataClearer = null,
+    /// The Browser's network thread (scheduler.zig, NetworkThread): every transfer of
+    /// the Browser runs on it, its multi handle the one curl drives the
+    /// Browser's connections from. Made by the first transfer
+    /// (`networkThread`), under `mutex`; ended first in `deinit`.
+    network_thread: ?*NetworkThread = null,
+    /// Whether making it failed: then every transfer fails as a network
+    /// error, and it is not tried again.
+    network_thread_failed: bool = false,
     /// The Browser's fetch observer (observer.zig): told of each fetch's
     /// progress and able to hold a request before the network; set and
     /// cleared on the Browser's window thread, read by its fetches. Null:
@@ -171,6 +180,12 @@ pub const NetworkContext = struct {
     /// connection closed only by the process exiting ends with a bare FIN,
     /// and WPT's h2 server (:9000) spins a thread forever on each of those.
     pub fn deinit(self: *NetworkContext) void {
+        // The network thread first: it drops what it still drives (nothing,
+        // once every agent ended its transfers) and its multi handle, before
+        // the share and the trust store its connections use go.
+        if (self.network_thread) |thread| thread.destroy();
+        self.network_thread = null;
+        self.network_thread_failed = false;
         // The stored responses go now; a body writer still collecting keeps
         // the cache's core until it ends, and stores nothing.
         if (self.http_cache) |cache| cache.close();
@@ -359,6 +374,21 @@ pub const NetworkContext = struct {
         return self.share;
     }
 
+    /// The Browser's network thread, made on first use (curl's global state
+    /// initialized first: the caller's); null when it could not be made.
+    pub fn networkThread(self: *NetworkContext) ?*NetworkThread {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        if (self.network_thread) |thread| return thread;
+        if (self.network_thread_failed) return null;
+        self.network_thread = NetworkThread.create(self.allocator) catch |err| {
+            log.warn("no network thread ({s}): the Browser's transfers fail", .{@errorName(err)});
+            self.network_thread_failed = true;
+            return null;
+        };
+        return self.network_thread;
+    }
+
     /// Take `key` (a host and port) for `holder`'s handshake, or report that
     /// another connection's handshake to it is in flight.
     pub fn tryAcquireConnecting(self: *NetworkContext, key: []const u8, holder: *const anyopaque) Allocator.Error!bool {
@@ -389,6 +419,15 @@ pub const NetworkContext = struct {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
         self.slots.release(self.allocator, holder);
+    }
+
+    /// Whether `holder` holds one of its destination's slots: taken, or
+    /// handed to it by a release (before the transfer that waited has
+    /// started on it).
+    pub fn holdsConnectionSlot(self: *NetworkContext, holder: *const anyopaque) bool {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        return self.slots.holds(holder);
     }
 
     /// `destination` answered over HTTP/2: its requests share one
@@ -438,17 +477,14 @@ pub const NetworkContext = struct {
 /// the server was slow enough to keep six of those in flight, and all twelve
 /// subtests timed out waiting for popups that never ran (lane flk1).
 ///
-/// One thing is still not a browser's. There the request a socket is bound
-/// to runs in the network stack at once, whatever its renderer is doing;
-/// here a transfer moves only when its own agent's scheduler pumps (each
-/// agent drives its own curl multi handle, on its own thread), so a waiter
-/// that was handed a slot starts at its agent's next turn, and an agent
-/// that stops turning - a long task, a synchronous XMLHttpRequest,
-/// Atomics.wait - keeps what it holds meanwhile. That was already so for
-/// its transfers in flight; it is now so for the slots its waiters were
-/// handed, and it ends for both when networking has a thread of its own
-/// (async_fetch.zig, `AgentFetches.catchUp`: "networking that progresses
-/// while script runs").
+/// Since lane netthread1 the transfers run on the Browser's network thread
+/// (scheduler.zig, NetworkThread), as a browser's run in its network stack: a waiter
+/// handed a slot starts at once, whatever its agent is doing - a long task, a
+/// synchronous XMLHttpRequest, Atomics.wait - and the transfer that gave the
+/// slot back was read to its end there too. Before, each agent drove its own
+/// curl multi handle from its event loop, so an agent that stopped turning
+/// kept every slot its transfers held and every one its waiters were handed
+/// (queue item 64; tests/wpt/crane/net-progress-during-long-task.html).
 ///
 /// Two kinds of connection do not count, as in Chromium:
 /// - a WebSocket's: Chromium keeps them in a pool of their own

@@ -98,13 +98,13 @@ pub const ShadowRoot = struct {
             .{ "streamHTML", "call_streamHTML", 0 },
             .{ "streamAppendHTML", "call_streamAppendHTML", 0 },
             .{ "streamPrependHTML", "call_streamPrependHTML", 0 },
-            .{ "setHTMLUnsafe", "call_setHTMLUnsafe", 1 },
             .{ "appendHTMLUnsafe", "call_appendHTMLUnsafe", 1 },
             .{ "prependHTMLUnsafe", "call_prependHTMLUnsafe", 1 },
             .{ "streamHTMLUnsafe", "call_streamHTMLUnsafe", 0 },
             .{ "streamAppendHTMLUnsafe", "call_streamAppendHTMLUnsafe", 0 },
             .{ "streamPrependHTMLUnsafe", "call_streamPrependHTMLUnsafe", 0 },
             .{ "setHTML", "call_setHTML", 1 },
+            .{ "setHTMLUnsafe", "call_setHTMLUnsafe", 1 },
             .{ "getHTML", "call_getHTML", 0 },
             .{ "getAnimations", "call_getAnimations", 0 },
         };
@@ -118,13 +118,13 @@ pub const ShadowRoot = struct {
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "setHTMLUnsafe",
             "appendHTMLUnsafe",
             "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "setHTMLUnsafe",
             "getHTML",
             "getAnimations",
         };
@@ -421,6 +421,33 @@ pub const ShadowRoot = struct {
         return try ShadowRootImpl.call_setHTML(instance, html, options);
     }
 
+    pub fn call_elementsFromPoint(instance: *runtime.Instance, x: f64, y: f64) anyerror!runtime.JSValue {
+        return try ShadowRootImpl.call_elementsFromPoint(instance, x, y);
+    }
+
+    /// Extended attributes: [CEReactions]
+    pub fn call_prependHTMLUnsafe(instance: *runtime.Instance, html: TrustedHTMLOrDOMString, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!void {
+        // [CEReactions] - Trigger Custom Element lifecycle callbacks
+        const ce_scope = runtime.CEReactions.begin(instance);
+        defer runtime.CEReactions.end(ce_scope);
+
+        return try ShadowRootImpl.call_prependHTMLUnsafe(instance, html, options);
+    }
+
+    /// Extended attributes: [NewObject]
+    pub fn call_streamPrependHTMLUnsafe(instance: *runtime.Instance, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!*runtime.Instance {
+        // [NewObject] - Caller owns the returned object
+
+        return try ShadowRootImpl.call_streamPrependHTMLUnsafe(instance, options);
+    }
+
+    /// Extended attributes: [NewObject]
+    pub fn call_streamAppendHTML(instance: *runtime.Instance, options: webidl.Opt(SetHTMLOptions)) anyerror!*runtime.Instance {
+        // [NewObject] - Caller owns the returned object
+
+        return try ShadowRootImpl.call_streamAppendHTML(instance, options);
+    }
+
     /// Extended attributes: [CEReactions], [NewObject]
     pub fn call_streamHTMLUnsafe(instance: *runtime.Instance, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!*runtime.Instance {
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
@@ -438,26 +465,6 @@ pub const ShadowRoot = struct {
         return result;
     }
 
-    pub fn call_elementsFromPoint(instance: *runtime.Instance, x: f64, y: f64) anyerror!runtime.JSValue {
-        return try ShadowRootImpl.call_elementsFromPoint(instance, x, y);
-    }
-
-    /// Extended attributes: [CEReactions]
-    pub fn call_prependHTMLUnsafe(instance: *runtime.Instance, html: TrustedHTMLOrDOMString, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!void {
-        // [CEReactions] - Trigger Custom Element lifecycle callbacks
-        const ce_scope = runtime.CEReactions.begin(instance);
-        defer runtime.CEReactions.end(ce_scope);
-
-        return try ShadowRootImpl.call_prependHTMLUnsafe(instance, html, options);
-    }
-
-    /// Extended attributes: [NewObject]
-    pub fn call_streamAppendHTML(instance: *runtime.Instance, options: webidl.Opt(SetHTMLOptions)) anyerror!*runtime.Instance {
-        // [NewObject] - Caller owns the returned object
-
-        return try ShadowRootImpl.call_streamAppendHTML(instance, options);
-    }
-
     /// Extended attributes: [CEReactions]
     pub fn call_setHTMLUnsafe(instance: *runtime.Instance, html: TrustedHTMLOrDOMString, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!void {
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
@@ -465,13 +472,6 @@ pub const ShadowRoot = struct {
         defer runtime.CEReactions.end(ce_scope);
 
         return try ShadowRootImpl.call_setHTMLUnsafe(instance, html, options);
-    }
-
-    /// Extended attributes: [NewObject]
-    pub fn call_streamPrependHTMLUnsafe(instance: *runtime.Instance, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!*runtime.Instance {
-        // [NewObject] - Caller owns the returned object
-
-        return try ShadowRootImpl.call_streamPrependHTMLUnsafe(instance, options);
     }
 
     /// Extended attributes: [CEReactions], [NewObject]
@@ -555,8 +555,8 @@ pub const ShadowRoot = struct {
     pub const ce_reactions = .{
         "set_innerHTML",
         "call_setHTML",
-        "call_streamHTMLUnsafe",
         "call_prependHTMLUnsafe",
+        "call_streamHTMLUnsafe",
         "call_setHTMLUnsafe",
         "call_streamHTML",
         "call_appendHTMLUnsafe",

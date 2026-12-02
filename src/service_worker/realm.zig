@@ -234,7 +234,7 @@ pub const RealmEnvironment = struct {
     pub fn newPromise(self: *RealmEnvironment) !struct { id: u64, promise: engine.Owned } {
         var capability = try engine.createPromise(self.realm);
         errdefer engine.releasePromiseCapability(&capability);
-        const promise = try engine.retainValue(self.realm, capability.promise);
+        const promise = try engine.retainValue(self.realm, capability.promiseValue().?);
         errdefer promise.release();
         const id = self.next_promise;
         self.next_promise += 1;
@@ -1563,13 +1563,13 @@ pub fn ready(container: *runtime.Instance) !runtime.JSValue {
     const environment = environmentOf(realm, true) orelse {
         var capability = try engine.createPromise(realm);
         defer engine.releasePromiseCapability(&capability);
-        return (try engine.retainValue(realm, capability.promise)).take();
+        return (try engine.retainValue(realm, capability.promiseValue().?)).take();
     };
     // 1. A new promise the first time.
     if (environment.ready == null) {
         var capability = try engine.createPromise(realm);
         errdefer engine.releasePromiseCapability(&capability);
-        const promise = try engine.retainValue(realm, capability.promise);
+        const promise = try engine.retainValue(realm, capability.promiseValue().?);
         environment.ready = .{ .capability = capability, .promise = promise };
     }
     const kept = &environment.ready.?;

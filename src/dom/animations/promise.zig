@@ -40,7 +40,7 @@ pub const Slot = struct {
             }
             self.made = true;
         }
-        if (self.capability) |capability| return engine.retainValue(owner.ctx, capability.promise);
+        if (self.capability) |capability| return engine.retainValue(owner.ctx, capability.promiseValue().?);
         return engine.tracedValue(owner, self.slot) orelse error.InvalidStateError;
     }
 
@@ -64,7 +64,7 @@ pub const Slot = struct {
             defer exception.release();
             engine.rejectPromise(capability, exception.borrow()) catch {};
         } else |_| {}
-        engine.markPromiseAsHandled(owner.ctx, capability.promise);
+        engine.markPromiseAsHandled(owner.ctx, capability.promiseValue().?);
         self.keepSettled(owner);
     }
 
@@ -94,7 +94,7 @@ pub const Slot = struct {
         const capability = if (self.capability) |*pending| pending else return;
         // A promise the owner could not keep from its wrapper stays held by
         // its capability (lane traceerr1): kept until the owner's end.
-        engine.traceValueChecked(owner, capability.promise, self.slot) catch return;
+        engine.traceValueChecked(owner, capability.promiseValue().?, self.slot) catch return;
         engine.releasePromiseCapability(capability);
         self.capability = null;
     }

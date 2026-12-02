@@ -47,20 +47,21 @@ const SVGBoundingBoxOptions = @import("dictionaries").SVGBoundingBoxOptions;
 const SVGTransform = @import("interfaces").SVGTransform;
 const TrustedTypeOrDOMString = @import("typedefs").TrustedTypeOrDOMString;
 const SVGAnimatedTransformList = @import("interfaces").SVGAnimatedTransformList;
-const DOMString = @import("typedefs").DOMString;
 const DOMRectList = @import("interfaces").DOMRectList;
+const DOMString = @import("typedefs").DOMString;
 const Document = @import("interfaces").Document;
 const ObservableEventListenerOptions = @import("dictionaries").ObservableEventListenerOptions;
 const GetHTMLOptions = @import("dictionaries").GetHTMLOptions;
 const DOMMatrix2DInit = @import("dictionaries").DOMMatrix2DInit;
 const SVGPoint = @import("typedefs").SVGPoint;
 const SVGMatrix = @import("typedefs").SVGMatrix;
-const OnErrorEventHandler = @import("typedefs").OnErrorEventHandler;
 const ScrollToOptions = @import("dictionaries").ScrollToOptions;
+const ScrollResult = @import("dictionaries").ScrollResult;
 const DOMRectReadOnly = @import("interfaces").DOMRectReadOnly;
 const DOMQuad = @import("interfaces").DOMQuad;
 const HTMLSlotElement = @import("interfaces").HTMLSlotElement;
 const SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions = @import("typedefs").SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions;
+const OnErrorEventHandler = @import("typedefs").OnErrorEventHandler;
 const StylePropertyMapReadOnly = @import("interfaces").StylePropertyMapReadOnly;
 const DOMTokenList = @import("interfaces").DOMTokenList;
 const DOMRect = @import("interfaces").DOMRect;
@@ -255,13 +256,13 @@ pub const SVGSVGElement = struct {
             "streamHTML",
             "streamAppendHTML",
             "streamPrependHTML",
-            "setHTMLUnsafe",
             "appendHTMLUnsafe",
             "prependHTMLUnsafe",
             "streamHTMLUnsafe",
             "streamAppendHTMLUnsafe",
             "streamPrependHTMLUnsafe",
             "setHTML",
+            "setHTMLUnsafe",
             "getHTML",
             "insertAdjacentHTML",
             "setPointerCapture",

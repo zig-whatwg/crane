@@ -2,6 +2,7 @@
 //! of HTML's intentionally weak ARIA associations. Exercise the real timers.
 const std = @import("std");
 const browser_mod = @import("browser");
+const engine = @import("engine");
 const driver_mod = @import("test_driver.zig");
 const testing = std.testing;
 const Finish = enum { resolve, reject, cancel, destroy };
@@ -233,4 +234,125 @@ test "a testdriver command starts after the tasks its page queued before it" {
     const thread = try std.Thread.spawn(.{}, Run.run, .{&run});
     thread.join();
     if (run.failure) |err| return err;
+}
+
+// ----------------------------------------------------------------------------
+// Lane codegen1: Element Click releases what scrollIntoView returns
+// ----------------------------------------------------------------------------
+
+/// WebDriver 12.5.1 Element Click step 5, "scroll into view" the element,
+/// calls its scrollIntoView and discards the result. Since CSSOM View made
+/// that a Promise<ScrollResult> (lane codegen1, item 2), the result is a
+/// promise of the ELEMENT's realm, handed to the caller OWNED, as every impl
+/// result is handed to the binding (engine.Owned.take). If the remote end
+/// drops it unreleased, a strong handle keeps the promise, and with it the
+/// realm the promise was made in, for the life of the process. In the
+/// bug-finding run that kept the realms holding popups in 10 WPT files
+/// (fetch/metadata/window-open.https.sub.html and nine others).
+///
+/// Each round makes a frame and clicks a button in it from the top realm,
+/// with the frame's window as the command's context (testdriver's
+/// bless(..., win)). It waits for the command, then removes the frame. The
+/// frame's realm must be collected: the agent's native contexts read the same
+/// after three rounds as before them, as they do for the control's rounds,
+/// which click nothing.
+const ClickRound = enum {
+    /// A frame made and removed: the control.
+    none,
+    /// A frame whose button the command clicks before the frame is removed.
+    click_in_frame,
+};
+
+fn clickRounds(browser: *browser_mod.Browser, comptime round: ClickRound, rounds: usize) !void {
+    const page = browser.current_context orelse return error.NoPage;
+    for (0..rounds) |_| {
+        try page.runScript(
+            \\globalThis.frame = document.createElement('iframe');
+            \\document.body.append(frame);
+            \\globalThis.clicked = false;
+            \\{
+            \\  const button = frame.contentDocument.createElement('button');
+            \\  button.id = 'codegen1-b';
+            \\  button.onclick = () => { clicked = true; };
+            \\  frame.contentDocument.body.append(button);
+            \\}
+            \\globalThis.result = 'pending';
+        );
+        switch (round) {
+            .none => try page.runScript("result = 'done';"),
+            .click_in_frame => {
+                try page.runScript(
+                    \\__crane_test_driver_click(['#codegen1-b'], frame.contentWindow).then(
+                    \\  () => { result = clicked ? 'done' : 'resolved with no click'; },
+                    \\  error => { result = 'rejected:' + error; });
+                );
+                try runUntilSettled(browser);
+            },
+        }
+        try page.runScript(
+            \\if (result !== 'done') throw new Error('click: ' + result);
+            \\frame.remove(); globalThis.frame = null;
+        );
+        _ = try browser.runEventLoopBlocking(20);
+    }
+}
+
+/// Collect, and let what a collection queues run (a detached realm's end) a
+/// few times over (tests/html/rejprom1_outstanding_set_test.zig's `collect`).
+fn collectAll(browser: *browser_mod.Browser) !void {
+    const page = browser.current_context orelse return error.NoPage;
+    for (0..6) |_| {
+        try page.runScript("TestUtils.gc(); TestUtils.gc();");
+        _ = try browser.runEventLoopBlocking(20);
+    }
+}
+
+fn nativeContexts(browser: *browser_mod.Browser) !usize {
+    const agent = browser.getAgent() orelse return error.NoAgent;
+    return engine.heapStatistics(agent).realm_count;
+}
+
+fn clickedFrameRealmCollected(comptime round: ClickRound) !void {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try browser.navigate("about:blank", .window);
+    const page = browser.current_context orelse return error.NoPage;
+    try page.loadHTML("<!doctype html><body></body>", .{ .base_url = "http://example.test/codegen1-click" });
+    const driver = try driver_mod.TestDriver.create(testing.allocator);
+    defer driver.destroy();
+    driver.defineNatives(browser.getRealm() orelse return error.NoRealm);
+    // A first round, so what one frame and one command make once is made
+    // before the reading.
+    try clickRounds(browser, round, 1);
+    try collectAll(browser);
+    const before = try nativeContexts(browser);
+    try clickRounds(browser, round, 3);
+    try collectAll(browser);
+    const after = try nativeContexts(browser);
+    if (before != after) std.debug.print("3 frames ({s}): native contexts {d} -> {d}\n", .{ @tagName(round), before, after });
+    try testing.expectEqual(before, after);
+    driver.endTest();
+}
+
+fn onOwnThread(comptime round: ClickRound) !void {
+    const Run = struct {
+        failure: ?anyerror = null,
+        fn run(self: *@This()) void {
+            clickedFrameRealmCollected(round) catch |err| {
+                self.failure = err;
+            };
+        }
+    };
+    var run: Run = .{};
+    const thread = try std.Thread.spawn(.{}, Run.run, .{&run});
+    thread.join();
+    if (run.failure) |err| return err;
+}
+
+test "removed frames leave no native context (the control: no click)" {
+    try onOwnThread(.none);
+}
+
+test "Element Click on a frame's button leaves no native context once the frame is removed: scrollIntoView's promise is released" {
+    try onOwnThread(.click_in_frame);
 }

@@ -363,7 +363,6 @@ pub const Document = struct {
             .{ "elementFromPoint", "call_elementFromPoint", 2 },
             .{ "elementsFromPoint", "call_elementsFromPoint", 2 },
             .{ "caretPositionFromPoint", "call_caretPositionFromPoint", 2 },
-            .{ "execCommand", "call_execCommand", 1 },
             .{ "measureElement", "call_measureElement", 1 },
             .{ "measureText", "call_measureText", 2 },
             .{ "exitFullscreen", "call_exitFullscreen", 0 },
@@ -373,6 +372,7 @@ pub const Document = struct {
             .{ "write", "call_write", 0 },
             .{ "writeln", "call_writeln", 0 },
             .{ "hasFocus", "call_hasFocus", 0 },
+            .{ "execCommand", "call_execCommand", 1 },
             .{ "queryCommandEnabled", "call_queryCommandEnabled", 1 },
             .{ "queryCommandIndeterm", "call_queryCommandIndeterm", 1 },
             .{ "queryCommandState", "call_queryCommandState", 1 },
@@ -437,7 +437,6 @@ pub const Document = struct {
             "elementFromPoint",
             "elementsFromPoint",
             "caretPositionFromPoint",
-            "execCommand",
             "measureElement",
             "measureText",
             "exitFullscreen",
@@ -449,6 +448,7 @@ pub const Document = struct {
             "write",
             "writeln",
             "hasFocus",
+            "execCommand",
             "queryCommandEnabled",
             "queryCommandIndeterm",
             "queryCommandState",
@@ -2385,6 +2385,10 @@ pub const Document = struct {
         return try DocumentImpl.call_hasStorageAccess(instance);
     }
 
+    pub fn call_caretPositionFromPoint(instance: *runtime.Instance, x: f64, y: f64, options: webidl.Opt(CaretPositionFromPointOptions)) anyerror!?*runtime.Instance {
+        return try DocumentImpl.call_caretPositionFromPoint(instance, x, y, options);
+    }
+
     /// Extended attributes: [CEReactions]
     pub fn call_execCommand(instance: *runtime.Instance, commandId: runtime.DOMString, showUI: webidl.Opt(bool), value: webidl.Opt(TrustedHTMLOrDOMString)) anyerror!bool {
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
@@ -2392,10 +2396,6 @@ pub const Document = struct {
         defer runtime.CEReactions.end(ce_scope);
 
         return try DocumentImpl.call_execCommand(instance, commandId, showUI, value);
-    }
-
-    pub fn call_caretPositionFromPoint(instance: *runtime.Instance, x: f64, y: f64, options: webidl.Opt(CaretPositionFromPointOptions)) anyerror!?*runtime.Instance {
-        return try DocumentImpl.call_caretPositionFromPoint(instance, x, y, options);
     }
 
     /// Extended attributes: [NewObject]
@@ -2417,12 +2417,12 @@ pub const Document = struct {
         return try DocumentImpl.call_requestStorageAccess(instance);
     }
 
-    pub fn call_getElementsByTagNameNS(instance: *runtime.Instance, namespace: ?runtime.DOMString, localName: runtime.DOMString) anyerror!*runtime.Instance {
-        return try DocumentImpl.call_getElementsByTagNameNS(instance, namespace, localName);
-    }
-
     pub fn call_exitFullscreen(instance: *runtime.Instance) anyerror!runtime.JSValue {
         return try DocumentImpl.call_exitFullscreen(instance);
+    }
+
+    pub fn call_getElementsByTagNameNS(instance: *runtime.Instance, namespace: ?runtime.DOMString, localName: runtime.DOMString) anyerror!*runtime.Instance {
+        return try DocumentImpl.call_getElementsByTagNameNS(instance, namespace, localName);
     }
 
     pub fn call_getElementsByName(instance: *runtime.Instance, elementName: runtime.DOMString) anyerror!*runtime.Instance {

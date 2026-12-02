@@ -581,11 +581,12 @@ const StreamParser = struct {
         // 1-2. "Let closePromise be a new promise created in realm. Set
         // parser's fragment parser close promise to closePromise." The
         // promise holds this parser until it settles.
-        const deferred = try js.Deferred.init(realm);
-        const promise = js.clone(deferred.promise) catch |err| {
-            deferred.deinit();
-            return err;
-        };
+        // The parser only settles it (step 4 hands it out): its capability
+        // holds it while it is pending, and no hold of the parser's - one a
+        // parse a destroyed document never finishes kept, with its realm
+        // (Deferred.takePromise; lane leak2).
+        var deferred = try js.Deferred.init(realm);
+        const promise = deferred.takePromise();
         self.close_promise = deferred;
         self.retain();
         // 3. "Append an explicit EOF character to the end of parser's input

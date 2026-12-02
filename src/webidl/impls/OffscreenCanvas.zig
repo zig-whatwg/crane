@@ -312,7 +312,7 @@ pub fn call_convertToBlob(instance: *runtime.Instance, options: webidl.Opt(dicti
     // 5. "Let result be a new promise object."
     var promise = try engine.createPromise(instance.ctx);
     errdefer engine.releasePromiseCapability(&promise);
-    const result = try engine.retainValue(instance.ctx, promise.promise);
+    const result = try engine.retainValue(instance.ctx, promise.promiseValue().?);
     errdefer result.release();
     // 7.2. "Queue a global task on the canvas blob serialization task source
     //      given global" to settle it.

@@ -1,6 +1,6 @@
 name: WPT Tests
 
-# Manual-only: WPT runs on local build server (server1), not GitHub-hosted runners.
+# Manual-only: WPT runs on a local build server, not GitHub-hosted runners.
 on:
   workflow_dispatch:
     inputs:
