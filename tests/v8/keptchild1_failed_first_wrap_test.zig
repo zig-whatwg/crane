@@ -362,3 +362,37 @@ test "a native read of children on an element no script wrapped is freed with it
 test "a native read of labels on an input no script wrapped (dom/accessibility.zig's) is freed with its tree" {
     try expectNativeReadFreed(.labels, "labels");
 }
+
+// ============================================================================
+// Kept children of impls' own caches whose first wrap fails
+// ============================================================================
+
+/// `make` (which sets `fx`) made, its `attribute` read once with every wrap
+/// failing, then dropped and collected: nothing of it stays.
+fn expectFailedFirstReadFreed(comptime make: []const u8, comptime attribute: []const u8) !void {
+    var leaked_heap_blocks: usize = 0;
+    {
+        const page = try Page.open(&leaked_heap_blocks);
+        defer page.close();
+        try page.expect(make, "made");
+        try page.expect("void fx." ++ attribute ++ "; globalThis.fx = null; 'dropped'", "dropped");
+        try page.collect();
+        const before = page.live();
+        try page.expect(make, "made");
+        try page.expectUnderFailure(failedRead(attribute), "threw");
+        try page.expect("globalThis.fx = null; 'dropped'", "dropped");
+        try page.collect();
+        const after = page.live();
+        if (after != before) std.debug.print("{s}: platform objects {d} -> {d} after a failed first read, its owner dropped and collected\n", .{ attribute, before, after });
+        try testing.expectEqual(before, after);
+    }
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}
+
+test "an input's labels whose first wrap failed is freed, not left holding its input (form_associated.LabelsCache)" {
+    try expectFailedFirstReadFreed(make_owner, "labels");
+}
+
+test "a document's implementation whose first wrap failed is freed with its document (one copy: the generated cache)" {
+    try expectFailedFirstReadFreed("globalThis.fx = new Document(); 'made'", "implementation");
+}
