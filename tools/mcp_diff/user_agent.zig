@@ -270,6 +270,69 @@ pub fn setApart(arena: Allocator, text: []const u8, fates: *const std.StringHash
     return std.mem.join(arena, "\n", out.items);
 }
 
+/// The same fates applied to structuredContent's `snapshot` tree
+/// (SnapshotFormatter.toJSON reads the tree the text prints, so the
+/// user-agent nodes are in it too): a dropped node goes and its kept
+/// descendants move up to its place, a node with no uid under a dropped one
+/// goes with it, the pop-up keeps its node without its id, every other id
+/// is renumbered as Crane numbers it (lane mcp4, [ruling mcp4-12]).
+pub fn setApartJson(arena: Allocator, root: std.json.Value, fates: *const std.StringHashMapUnmanaged(Fate)) !std.json.Value {
+    var out = std.json.Array.init(arena);
+    try keptNodes(arena, root, false, fates, &out);
+    return if (out.items.len == 1) out.items[0] else root;
+}
+
+fn keptNodes(arena: Allocator, node: std.json.Value, parent_dropped: bool, fates: *const std.StringHashMapUnmanaged(Fate), out: *std.json.Array) !void {
+    if (node != .object) return out.append(node);
+    const id: []const u8 = if (node.object.get("id")) |v| (if (v == .string) v.string else "") else "";
+    const fate: Fate = if (id.len != 0) (fates.get(id) orelse Fate{ .uid = id }) else (if (parent_dropped) .drop else Fate{ .uid = "" });
+    const children: []const std.json.Value = if (node.object.get("children")) |c| (if (c == .array) c.array.items else &.{}) else &.{};
+    if (fate == .drop) {
+        for (children) |child| try keptNodes(arena, child, true, fates, out);
+        return;
+    }
+    var copy: std.json.ObjectMap = .empty;
+    var it = node.object.iterator();
+    while (it.next()) |e| {
+        if (std.mem.eql(u8, e.key_ptr.*, "id") or std.mem.eql(u8, e.key_ptr.*, "children")) continue;
+        try copy.put(arena, e.key_ptr.*, e.value_ptr.*);
+    }
+    switch (fate) {
+        .uid => |uid| if (uid.len != 0) try copy.put(arena, "id", .{ .string = uid }),
+        .nodeless, .drop => {},
+    }
+    var kept = std.json.Array.init(arena);
+    for (children) |child| try keptNodes(arena, child, false, fates, &kept);
+    if (kept.items.len > 0) try copy.put(arena, "children", .{ .array = kept });
+    try out.append(.{ .object = copy });
+}
+
+test "setApartJson: a dropped node's kept descendants move up, its nodeless ones go, the pop-up loses its id, ids renumbered" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var fates: std.StringHashMapUnmanaged(Fate) = .empty;
+    try fates.put(arena, "1_1", .{ .uid = "1_1" });
+    try fates.put(arena, "3_11", .drop);
+    try fates.put(arena, "3_12", .drop);
+    try fates.put(arena, "3_13", .{ .uid = "3_11" });
+    try fates.put(arena, "3_15", .nodeless);
+    try fates.put(arena, "3_16", .drop);
+    const tree = try std.json.parseFromSliceLeaky(std.json.Value, arena,
+        \\{"id":"1_1","role":"form","children":[
+        \\ {"id":"1_16","role":"textbox","children":[{"id":"3_11","role":"generic","children":[{"id":"3_12","role":"StaticText","name":"Ada"}]}]},
+        \\ {"id":"3_13","role":"none"},
+        \\ {"id":"1_18","role":"combobox","children":[{"id":"3_15","role":"MenuListPopup","children":[{"id":"1_19","role":"option"}]}]},
+        \\ {"id":"1_21","role":"textbox","children":[{"id":"3_16","role":"generic","children":[{"role":"StaticText","name":"x"}]}]}]}
+    , .{});
+    const out = try setApartJson(arena, tree, &fates);
+    var w: Io.Writer.Allocating = .init(arena);
+    try std.json.Stringify.value(out, .{}, &w.writer);
+    try std.testing.expectEqualStrings(
+        \\{"role":"form","id":"1_1","children":[{"role":"textbox","id":"1_16"},{"role":"none","id":"3_11"},{"role":"combobox","id":"1_18","children":[{"role":"MenuListPopup","children":[{"role":"option","id":"1_19"}]}]},{"role":"textbox","id":"1_21"}]}
+    , w.written());
+}
+
 fn indented(arena: Allocator, depth: usize, uid: []const u8, rest: []const u8) ![]const u8 {
     var w: Io.Writer.Allocating = .init(arena);
     try w.writer.splatByteAll(' ', depth * 2);

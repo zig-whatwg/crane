@@ -540,6 +540,30 @@ pub const MemoryReading = extern struct {
     resident_bytes: u64,
 };
 
+/// The platform's part of a process start that must come before the process
+/// makes any thread: per-process state that a thread takes when it first
+/// runs, so one made earlier never has it. A host calls it first in its
+/// `main`, on the main thread, beside `attachSignalStack` and before the
+/// engine's own (engine.initializeBeforeThreadCreation, whose platform starts
+/// the engine's worker threads) - before it, or anything it starts, a test
+/// runner included, creates a thread. Later calls change nothing.
+///
+/// kit/posix on glibc: the C library's allocator gets two arenas that every
+/// thread shares - the main one and one more - behind each thread's own small
+/// cache (mallopt(M_ARENA_MAX, 2); kit/posix `shareMallocArenas` says why two).
+/// glibc gives a thread its arena at its first malloc, and V8's workers
+/// allocate as they start: a cap set later, in `initializePlatform`, left the
+/// 2 to 5 arenas they had already made, and every later thread spread over
+/// them (lane retain1, server1, 2026-12-01). Chromium configures its allocator
+/// in the same place, early in its content main before it starts a thread
+/// (content/app/content_main_runner_impl.cc ContentMainRunnerImpl::Initialize
+/// calls base/allocator/partition_alloc_support.cc
+/// PartitionAllocSupport::ReconfigureEarlyish; Chromium c7cf1363e2f5).
+/// Nothing on another C library or OS.
+pub inline fn initializeBeforeThreadCreation() void {
+    impl.initializeBeforeThreadCreation();
+}
+
 /// Once, before any Browser: what is truly per process (curl_global_init,
 /// the process Io and its signal dispositions). crane.Process calls it.
 pub inline fn initializePlatform(options: *const PlatformOptions) Error!void {

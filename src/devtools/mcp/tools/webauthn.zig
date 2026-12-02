@@ -102,7 +102,8 @@ fn configureWebAuthn(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, resp
         else => return err,
     };
     // McpResponse.attachWebAuthnAuthenticator: WebAuthnFormatter's text.
-    response.webauthn = formatted;
+    response.webauthn = formatted.text;
+    response.webauthn_json = formatted.json;
 }
 
 /// #resolveWebAuthnOptions: the call's values over the current
@@ -150,7 +151,11 @@ fn send(ctx: *Context, universe: []const u8, method: []const u8, params: []const
 
 /// #applyWebAuthnConfig, then WebAuthnFormatter.toString: the response's
 /// section.
-fn applyConfig(ctx: *Context, page: *Page, universe: []const u8, options_opt: ?Options, message: *[]const u8) ![]const u8 {
+/// The section's text and its structuredContent (WebAuthnFormatter's
+/// toString and toJSON).
+const Formatted = struct { text: []const u8, json: std.json.Value };
+
+fn applyConfig(ctx: *Context, page: *Page, universe: []const u8, options_opt: ?Options, message: *[]const u8) !Formatted {
     const allocator = ctx.session.allocator;
     const state = &page.webauthn;
     const options = options_opt orelse {
@@ -158,7 +163,8 @@ fn applyConfig(ctx: *Context, page: *Page, universe: []const u8, options_opt: ?O
         state.enabled = false;
         var r = try send(ctx, universe, "WebAuthn.disable", "{}", message);
         r.deinit();
-        return "No virtual authenticator on this page.";
+        // toJSON: null with no authenticator.
+        return .{ .text = "No virtual authenticator on this page.", .json = .null };
     };
     if (!state.enabled) {
         var r = try send(ctx, universe, "WebAuthn.enable", "{\"enableUI\":false}", message);
@@ -198,7 +204,8 @@ fn applyConfig(ctx: *Context, page: *Page, universe: []const u8, options_opt: ?O
         .array => |a| a.items,
         else => &.{},
     } else &.{};
-    return format(ctx.arena, authenticator.options, credentials);
+    // Copied out of the getCredentials answer, freed on return.
+    return .{ .text = try format(ctx.arena, authenticator.options, credentials), .json = try @import("../response.zig").ownJson(ctx.arena, try toJson(ctx.arena, authenticator.options, credentials)) };
 }
 
 /// WebAuthnFormatter.toString (formatAuthenticator), its toJSON's
@@ -227,6 +234,33 @@ fn format(arena: Allocator, options: Options, credentials: []const std.json.Valu
         if (user_name.len != 0) try w.print(", userName={s}", .{user_name});
     }
     return out.written();
+}
+
+/// WebAuthnFormatter.toJSON over #applyWebAuthnConfig's object:
+/// `{...options, credentials: [{credentialId (base64url), rpId,
+/// isResidentCredential, userName, signCount}]}`, undefined members left
+/// out as JSON.stringify leaves them.
+fn toJson(arena: Allocator, options: Options, credentials: []const std.json.Value) !std.json.Value {
+    var o: std.json.ObjectMap = .empty;
+    try o.put(arena, "protocol", .{ .string = @tagName(options.protocol) });
+    try o.put(arena, "transport", .{ .string = @tagName(options.transport) });
+    try o.put(arena, "hasResidentKey", .{ .bool = options.has_resident_key });
+    try o.put(arena, "hasUserVerification", .{ .bool = options.has_user_verification });
+    try o.put(arena, "isUserVerified", .{ .bool = options.is_user_verified });
+    var credentials_json: std.json.Array = .init(arena);
+    for (credentials) |credential| {
+        if (credential != .object) continue;
+        const c = credential.object;
+        var entry: std.json.ObjectMap = .empty;
+        try entry.put(arena, "credentialId", .{ .string = try base64url(arena, str(c.get("credentialId"))) });
+        if (c.get("rpId")) |rp| if (rp == .string) try entry.put(arena, "rpId", rp);
+        if (c.get("isResidentCredential")) |v| try entry.put(arena, "isResidentCredential", v);
+        if (c.get("userName")) |v| if (v == .string) try entry.put(arena, "userName", v);
+        if (c.get("signCount")) |v| try entry.put(arena, "signCount", v);
+        try credentials_json.append(.{ .object = entry });
+    }
+    try o.put(arena, "credentials", .{ .array = credentials_json });
+    return .{ .object = o };
 }
 
 /// A JSON number as JavaScript's template literal prints it.
