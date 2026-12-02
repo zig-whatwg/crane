@@ -263,18 +263,28 @@ pub fn related(allocator: Allocator, node: *Instance, comptime relation: Relatio
     return result.items;
 }
 
-/// A labelable element's `labels` NodeList (HTML 4.10.2: button, input,
-/// meter, output, progress, select, textarea, and a form-associated custom
-/// element's through its ElementInternals); null for any other element.
-pub fn labelsOf(node: *Instance) !?*Instance {
+/// A labelable element's labels (HTML 4.10.2: button, input, meter, output,
+/// progress, select, textarea, and a form-associated custom element's
+/// through its ElementInternals) - the label elements whose labeled control
+/// it is, in tree order - or null for any other element. OWNED by
+/// `allocator` (the computation's arena).
+///
+/// Read from the tree (html.form_associated.labelsOf: the walk the `labels`
+/// NodeList's own filter runs), not through that NodeList: acquired natively
+/// on an element no script wrapped, it kept the element's whole document
+/// alive until its realm ended (lane keptchild1, GitHub #83; [ruling
+/// keptchild1-3]). Blink's AX code reads `control->labels()`
+/// (AXNodeObject, modules/accessibility/ax_node_object.cc, chromium
+/// 0c007debb761) - Oilpan keeps nothing past its owner for it; Crane reads
+/// the members that list would hold.
+pub fn labelsOf(allocator: Allocator, node: *Instance) !?[]*Instance {
     if (!isHtml(node)) return null;
-    const tag = localName(node);
-    if (eq(tag, "input")) return interfaces.HTMLInputElement.get_labels(node);
-    inline for (.{ .{ "button", interfaces.HTMLButtonElement }, .{ "select", interfaces.HTMLSelectElement }, .{ "textarea", interfaces.HTMLTextAreaElement }, .{ "output", interfaces.HTMLOutputElement }, .{ "meter", interfaces.HTMLMeterElement }, .{ "progress", interfaces.HTMLProgressElement } }) |item| if (eq(tag, item[0])) {
-        return item[1].get_labels(node);
-    };
-    if (custom.attachedInternals(node)) |internals| return interfaces.ElementInternals.get_labels(internals) catch null;
-    return null;
+    const form_associated = @import("html").form_associated;
+    if (form_associated.isFormAssociatedCustom(node)) {
+        // ElementInternals' labels: only once internals are attached.
+        if (custom.attachedInternals(node) == null) return null;
+    } else if (!form_associated.isLabelable(node)) return null;
+    return try form_associated.labelsOf(allocator, node);
 }
 
 pub fn firstChildNamed(node: *Instance, name: []const u8) ?*Instance {
@@ -667,10 +677,9 @@ const Name = struct {
     fn native(self: *Name, node: *Instance, walk: Walk) anyerror!?[]const u8 {
         const tag = localName(node);
         if (isHtml(node)) {
-            if (try labelsOf(node)) |list| {
+            if (try labelsOf(self.allocator, node)) |labels| {
                 var out: std.ArrayList(u8) = .empty;
-                const count = try interfaces.NodeList.get_length(list);
-                for (0..count) |i| if (try interfaces.NodeList.call_item(list, @intCast(i))) |label| {
+                for (labels) |label| {
                     // HTML-AAM 3.5.83 (the label note, w3c/html-aam#533): a
                     // label hidden from the accessibility tree provides no
                     // name to its labelable element - Chrome 157 and Firefox
@@ -680,7 +689,7 @@ const Name = struct {
                     if (try self.hidden(label)) continue;
                     const label_text = try self.text(label, .{ .native_label = true, .relation = walk.relation });
                     try self.append(&out, label_text, true);
-                };
+                }
                 if (std.mem.trim(u8, out.items, spaces).len > 0) return out.items;
             }
             if (oneOf(tag, .{ "img", "area" })) if (attribute(node, "alt")) |value| return value;
@@ -813,9 +822,7 @@ const Name = struct {
             }
             var out: std.ArrayList(u8) = .empty;
             if (node.stateAs(interfaces.HTMLSelectElement.State) != null) {
-                const selected = try interfaces.HTMLSelectElement.get_selectedOptions(node);
-                const count = try interfaces.HTMLCollection.get_length(selected);
-                for (0..count) |i| if (try interfaces.HTMLCollection.call_item(selected, @intCast(i))) |option| try self.append(&out, try self.text(option, .{ .recursive = true, .relation = walk.relation, .include_hidden = walk.include_hidden }), true);
+                try self.selectOptionsSelected(node, &out, walk);
             } else {
                 try self.selectedOptions(node, &out, walk);
                 if (out.items.len == 0 and eq(role_name, "combobox")) return try self.contents(node, walk);
@@ -823,6 +830,48 @@ const Name = struct {
             return out.items;
         }
         return null;
+    }
+
+    /// A select's selected options' text (AccName 2C's embedded combobox or
+    /// listbox: its value) - the options in its list of options whose
+    /// selectedness is true (HTML 4.10.7 selectedOptions), each read as the
+    /// `selectedOptions` HTMLCollection's filter reads it (HTMLCollection
+    /// refillSelectOptions: a multiple select asks each option, a single one
+    /// its selectedIndex once). Read from the tree, not through that
+    /// collection: acquired natively on a select no script wrapped, it kept
+    /// the select's whole document alive until its realm ended (lane
+    /// keptchild1, GitHub #83; [ruling keptchild1-3]). Blink's
+    /// AXNodeObject::SelectedOptions iterates `select->selectedOptions()`
+    /// (modules/accessibility/ax_node_object.cc, chromium 0c007debb761),
+    /// which Oilpan keeps no longer than its select.
+    fn selectOptionsSelected(self: *Name, select: *Instance, out: *std.ArrayList(u8), walk: Walk) anyerror!void {
+        const multiple = try interfaces.HTMLSelectElement.get_multiple(select);
+        const Visitor = struct {
+            name: *Name,
+            out: *std.ArrayList(u8),
+            walk: Walk,
+            multiple: bool,
+            selected_index: i32,
+            index: usize = 0,
+
+            fn visit(visitor: *@This(), option: *Instance) anyerror!void {
+                const index = visitor.index;
+                visitor.index += 1;
+                if (visitor.multiple) {
+                    if (!(try interfaces.HTMLOptionElement.get_selected(option))) return;
+                } else if (visitor.selected_index < 0 or index != @as(usize, @intCast(visitor.selected_index))) return;
+                const value = try visitor.name.text(option, .{ .recursive = true, .relation = visitor.walk.relation, .include_hidden = visitor.walk.include_hidden });
+                try visitor.name.append(visitor.out, value, true);
+            }
+        };
+        var visitor: Visitor = .{
+            .name = self,
+            .out = out,
+            .walk = walk,
+            .multiple = multiple,
+            .selected_index = if (multiple) -1 else try interfaces.HTMLSelectElement.get_selectedIndex(select),
+        };
+        try @import("html").forms.options.forEach(select, &visitor, Visitor.visit);
     }
 
     fn selectedOptions(self: *Name, node: *Instance, out: *std.ArrayList(u8), walk: Walk) anyerror!void {
@@ -997,15 +1046,14 @@ pub const Names = struct {
     /// unflattened; a label hidden from the accessibility tree gives ""
     /// (as `native` skips it). Null when `node` is not labelable.
     pub fn labelTexts(self: *Names, node: *Instance) !?[]RelatedText {
-        const list = try labelsOf(node) orelse return null;
-        self.begin(node);
         const arena = self.computation.allocator;
+        const labels = try labelsOf(arena, node) orelse return null;
+        self.begin(node);
         var out: std.ArrayListUnmanaged(RelatedText) = .empty;
-        const count = try interfaces.NodeList.get_length(list);
-        for (0..count) |i| if (try interfaces.NodeList.call_item(list, @intCast(i))) |label| {
+        for (labels) |label| {
             const value = if (try self.computation.hidden(label)) "" else try self.computation.text(label, .{ .native_label = true });
             try out.append(arena, .{ .node = label, .text = value });
-        };
+        }
         return out.items;
     }
 
