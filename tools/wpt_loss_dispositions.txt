@@ -2513,3 +2513,10 @@ kind = user-ruling
 why = Lane rsel1 (merged before generation 242) made media resource selection follow the Chrome+Safari majority - after a candidate fails, no error is fired while a later src-less <source> child may still follow (Blink MediaLoadingFailed + HavePotentialSourceChild; WebKit mediaLoadingFailed + havePotentialSourceChild); this file's one subtest asserted Firefox's behaviour (the pointer moves past the trailing sources and errors). Golden rule 2: no newer spec, browsers split, Chrome+Safari majority.
 date = 2026-11-28
 decision = the user answered "a" (follow Chrome+Safari, accept the -5 resource-selection-pointer subtests) at 4:11 AM ET 2026-11-28, ruling rsel1 (memory rsel1-media-source-ruling)
+
+[html-aam/accname-computation-by-element/section-and-grouping-elements.html]
+generation = 242
+kind = user-ruling
+why = The 4 lost subtests are the audio ones ("audio expecting name from 2/1 aria-labelledby refs, aria-label, title": expected the name, got ""). a52ef813d (lane blk9, merged before generation 242) gives audio:not([controls]) display:none !important (HTML 15.4.1; the Blink, Gecko and WebKit UA sheets), and AccName 1.2 step 2A ("hidden, not referenced") gives a hidden root queried directly the empty string - as Crane's closed <dialog> already did. Chrome 160 and Firefox 163 fail the same subtests with the same message (wpt.fyi experimental runs 5166914964553728 and 6227290850328576); Crane equals Firefox 163 on all 100 subtests and Chrome 160 on 99; Safari errors (no AX object). Measured by lane accname1: 11-26 main sweep 96/100 (only the dialog 4 failing), generation 242 92/100. Not a regression: spec + the Chrome/Firefox majority.
+date = 2026-12-03
+decision = the user's standing rule of 2026-12-02 ("feel free to go with your recommendation when you feel compelled to ask me to make a decision"), applied by the integrator at 1:55 PM ET 2026-12-03 on lane accname1's evidence (ruling accname1-1)
