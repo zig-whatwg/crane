@@ -395,7 +395,7 @@ pub const SVGImageElement = struct {
             return cached;
         }
         const value = try SVGImageElementImpl.get_x(instance);
-        try @import("dom").same_object_cache.made(instance, value, "x", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "x", .per_miss);
         state.own.cached_x = value;
         return value;
     }
@@ -408,7 +408,7 @@ pub const SVGImageElement = struct {
             return cached;
         }
         const value = try SVGImageElementImpl.get_y(instance);
-        try @import("dom").same_object_cache.made(instance, value, "y", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "y", .per_miss);
         state.own.cached_y = value;
         return value;
     }
@@ -421,7 +421,7 @@ pub const SVGImageElement = struct {
             return cached;
         }
         const value = try SVGImageElementImpl.get_width(instance);
-        try @import("dom").same_object_cache.made(instance, value, "width", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "width", .per_miss);
         state.own.cached_width = value;
         return value;
     }
@@ -434,7 +434,7 @@ pub const SVGImageElement = struct {
             return cached;
         }
         const value = try SVGImageElementImpl.get_height(instance);
-        try @import("dom").same_object_cache.made(instance, value, "height", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "height", .per_miss);
         state.own.cached_height = value;
         return value;
     }

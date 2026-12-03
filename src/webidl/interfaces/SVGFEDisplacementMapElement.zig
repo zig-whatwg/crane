@@ -121,6 +121,10 @@ pub const SVGFEDisplacementMapElement = struct {
             "scale",
             "xChannelSelector",
             "yChannelSelector",
+            "x",
+            "y",
+            "width",
+            "height",
             "result",
         };
 
@@ -283,6 +287,10 @@ pub const SVGFEDisplacementMapElement = struct {
             cached_scale: ?*runtime.Instance = null,
             cached_xChannelSelector: ?*runtime.Instance = null,
             cached_yChannelSelector: ?*runtime.Instance = null,
+            cached_x: ?*runtime.Instance = null,
+            cached_y: ?*runtime.Instance = null,
+            cached_width: ?*runtime.Instance = null,
+            cached_height: ?*runtime.Instance = null,
             cached_result: ?*runtime.Instance = null,
             _internal: ?*SVGFEDisplacementMapElementImpl.InternalState = null,
         },
@@ -490,13 +498,57 @@ pub const SVGFEDisplacementMapElement = struct {
         return value;
     }
 
-    pub const get_x = mixins.SVGFilterPrimitiveStandardAttributes.get_x;
+    /// Extended attributes: [SameObject]
+    pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_x) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_x(instance);
+        try @import("dom").same_object_cache.made(instance, value, "x", .per_miss);
+        state.own.cached_x = value;
+        return value;
+    }
 
-    pub const get_y = mixins.SVGFilterPrimitiveStandardAttributes.get_y;
+    /// Extended attributes: [SameObject]
+    pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_y) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_y(instance);
+        try @import("dom").same_object_cache.made(instance, value, "y", .per_miss);
+        state.own.cached_y = value;
+        return value;
+    }
 
-    pub const get_width = mixins.SVGFilterPrimitiveStandardAttributes.get_width;
+    /// Extended attributes: [SameObject]
+    pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_width) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_width(instance);
+        try @import("dom").same_object_cache.made(instance, value, "width", .per_miss);
+        state.own.cached_width = value;
+        return value;
+    }
 
-    pub const get_height = mixins.SVGFilterPrimitiveStandardAttributes.get_height;
+    /// Extended attributes: [SameObject]
+    pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_height) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_height(instance);
+        try @import("dom").same_object_cache.made(instance, value, "height", .per_miss);
+        state.own.cached_height = value;
+        return value;
+    }
 
     /// Extended attributes: [SameObject]
     pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {

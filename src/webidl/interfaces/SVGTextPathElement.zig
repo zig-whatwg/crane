@@ -462,7 +462,7 @@ pub const SVGTextPathElement = struct {
             return cached;
         }
         const value = try SVGTextPathElementImpl.get_startOffset(instance);
-        try @import("dom").same_object_cache.made(instance, value, "startOffset", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "startOffset", .per_miss);
         state.own.cached_startOffset = value;
         return value;
     }
