@@ -198,22 +198,23 @@ const drop_in_world = "x = null; y = null; w = null; 'dropped'";
 /// in the page's scope after each of three rounds of collections, and the
 /// edges the read left waiting.
 const Measured = struct {
+    /// Before the fixture alone.
+    start: usize,
+    /// After the fixture alone: the world made its tree and the owner's
+    /// wrapper, and dropped them.
     before: usize,
     waiting_added: usize,
     rounds: [3]usize,
 
-    fn freed(self: Measured) bool {
-        return self.rounds[self.rounds.len - 1] == self.before;
-    }
-
-    fn longer(self: Measured) bool {
-        return self.rounds[0] != self.before;
+    fn differs(self: Measured) bool {
+        return self.before != self.start or self.rounds[0] != self.before;
     }
 };
 
 /// Runs `case`: a warm-up with the owner wrapped in the main world too
 /// (every template and interface object the read needs made first), the
-/// fixture alone (the baseline), then the read and the same drop.
+/// fixture alone (the world wraps the owner and drops it: it must leave
+/// nothing), then the read and the same drop.
 fn measure(comptime case: Case) !Measured {
     var leaked_heap_blocks: usize = 0;
     var measured: Measured = undefined;
@@ -229,7 +230,9 @@ fn measure(comptime case: Case) !Measured {
         try page.collect();
         try page.collect();
         // The fixture alone.
+        measured.start = page.live();
         try page.expectWorld(make, "made");
+        _ = try Page.instanceIn(page.world, "y");
         try page.expectWorld(drop_in_world, "dropped");
         try page.collect();
         try page.collect();
@@ -247,7 +250,7 @@ fn measure(comptime case: Case) !Measured {
             try page.collect();
             round.* = page.live();
         }
-        if (measured.longer()) std.debug.print("worlds2 {s}: edges left waiting {d}; platform objects {d} -> {d}, {d}, {d} after one, two and three rounds of collections once the world dropped its tree\n", .{ case.name, measured.waiting_added, measured.before, measured.rounds[0], measured.rounds[1], measured.rounds[2] });
+        if (measured.differs()) std.debug.print("worlds2 {s}: platform objects {d} -> {d} after the fixture alone; the read left {d} edge(s) waiting; {d} -> {d}, {d}, {d} after one, two and three rounds of collections once the world dropped its tree\n", .{ case.name, measured.start, measured.before, measured.waiting_added, measured.before, measured.rounds[0], measured.rounds[1], measured.rounds[2] });
     }
     try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
     return measured;
@@ -255,6 +258,7 @@ fn measure(comptime case: Case) !Measured {
 
 fn expectFreed(comptime case: Case) !void {
     const measured = try measure(case);
+    try testing.expectEqual(measured.start, measured.before);
     try testing.expectEqual(measured.before, measured.rounds[measured.rounds.len - 1]);
 }
 
