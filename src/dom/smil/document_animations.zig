@@ -1192,7 +1192,10 @@ fn animateAttributeValue(allocator: Allocator, view: anytype, timed_element: *co
     // An enumeration's are its keywords, matched literally (SVG 2 types.html
     // #InvalidValues; dom.svg_enumerations), as Blink's SVGEnumeration::
     // SetValueAsString and Gecko's SVGAnimatedEnumeration::SMILEnum::
-    // ValueFromString refuse any other: no effect then.
+    // ValueFromString refuse any other: no effect then. Golden rule 2's
+    // majority (probes 2026-12-02, patternUnits="userSpaceOnUse" with
+    // values="objectBoundingBox;bogus" at 1 s of 4: Chrome 157 and Firefox 1,
+    // the base value; Safari 27.0 2, the first value applied).
     if (value_type == .boolean) {
         for (function.values.items) |value| {
             if (!std.mem.eql(u8, value, "true") and !std.mem.eql(u8, value, "false")) return null;
