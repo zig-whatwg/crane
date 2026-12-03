@@ -106,6 +106,52 @@ pub fn settle(root: *NodeBase, foreign_holds: ?u32) void {
     if (runtime.instance_lifecycle.isCleanupStarted(instance)) return;
     const queue = queueOf(instance) orelse return;
     root.rc_flags.garbage = true;
+    if (!queueGarbage(root, instance, queue)) {
+        // The agent is ending (its queue closed): the old model frees it.
+        root.rc_flags.garbage = false;
+    }
+}
+
+/// `document`, a garbage Document whose teardown slice waited for detached
+/// trees of it (refcount.documentWaitsForTrees: their teardown reads it),
+/// has seen the last of them freed: it is queued again, as garbage as it
+/// was - unless it was held again meanwhile (`resurrect` took its flag).
+/// WebKit deletes a Document only once no node references it
+/// (Source/WebCore/dom/Document.h, Document::decrementReferencingNodeCount;
+/// lane docfree1).
+///
+/// Its agent's queue answers, open, for as long as a tree can be freed: a
+/// slice frees it, and the agent's last drain runs before the agent is
+/// forgotten and before the queue closes (Browser.deinit drains before it
+/// ends its agent, and protocol_agents.endAgent before forgetAgent for a
+/// host that did not: ruling docfree1-2), so the requeue lands in the drain
+/// that freed the tree, which frees the document too. A requeue that finds
+/// no queue, or a refused push, is a teardown order this rule does not
+/// know: an error, which fails a unit test and is counted in a WPT run's
+/// output, never a silent leak. The document is left, unflagged, as a
+/// refused push leaves a tree (`settle`) - never freed here: this runs
+/// inside the last tree root's own release (Node's releaseNodeBase ->
+/// refcount.nodeFreed), and the document's teardown there would run in the
+/// middle of another node's.
+pub fn queueWaitingDocument(document: *NodeBase) void {
+    if (!document.rc_flags.garbage) return;
+    const instance = instanceOf(document) orelse return;
+    if (runtime.instance_lifecycle.isCleanupStarted(instance)) return;
+    const queue = queueOf(instance) orelse return notQueuedAgain(document, "its agent's queue is not answered any more");
+    if (queueGarbage(document, instance, queue)) return;
+    notQueuedAgain(document, "its agent's queue refused it: closed, or out of memory");
+}
+
+/// The requeue of a waiting Document failed (`queueWaitingDocument`): its
+/// flag goes, and the error says why.
+fn notQueuedAgain(document: *NodeBase, comptime why: []const u8) void {
+    document.rc_flags.garbage = false;
+    log.err("refcount: a garbage document waiting for its detached trees was not queued again ({s}): it is not freed", .{why});
+}
+
+/// Push the garbage tree rooted at `root` (`instance`) on `queue`; false
+/// when the queue refused it (closed: its agent ending).
+fn queueGarbage(root: *NodeBase, instance: *runtime.Instance, queue: *DeferredTeardown) bool {
     // The memory bound counts nodes, so the tree weighs its nodes - up to
     // the bound itself, past which one tree alone has the next safe point
     // free it. The walk is the one its slices then make to free them: one
@@ -133,13 +179,20 @@ pub fn settle(root: *NodeBase, foreign_holds: ?u32) void {
         .dying = .{ .memory = &runtime.BrowserScope.ofInstance(instance).dom_memory, .bytes = measure.bytes },
         // The fresh rule's evidence (DeferredTeardown.isFresh; 0 = OLD).
         .min_generation = measure.min_generation,
-    })) {
-        // The agent is ending (its queue closed): the old model frees it.
-        root.rc_flags.garbage = false;
-        return;
-    }
+    })) return false;
     queue.books.queued += 1;
     queue.books.queued_bytes += measure.bytes;
+    return true;
+}
+
+/// Whether `node` is being torn down by the counts: inside a slice of its
+/// agent's deferred teardown queue (`runGarbageTree`'s), and not inside a
+/// realm's coordinated teardown, which frees what its realm holds whatever
+/// the counts say. There a tree's whole host-including subtree is garbage.
+pub fn inCountsTeardown(node: *NodeBase) bool {
+    const instance = instanceOf(node) orelse return false;
+    const queue = queueOf(instance) orelse return false;
+    return queue.slicing and !runtime.cleanup_coordinator.isContextTearingDown();
 }
 
 /// The owner a realm's garbage is queued under: its ContextData, whose end
@@ -199,6 +252,17 @@ fn runGarbageTree(item: *DeferredTeardown.Item, budget: usize) DeferredTeardown.
     // realm holds a count on a garbage tree, so it is unwrapped, and
     // Node.deinitNodeByType's retired-realm rule returns its storage.
     const books: ?*Books = if (queueOf(instance)) |queue| &queue.books else null;
+    // A Document goes after every detached tree that names it: one still to
+    // be freed - garbage itself, queued (a held one would have kept the
+    // document from being garbage: decision D6) - keeps this slice waiting,
+    // with the garbage flag kept,
+    // and the last of them queues the document again
+    // (refcount.documentWaitsForTrees, queueWaitingDocument). A detached
+    // tree's teardown reads its node document (an HTMLScriptElement's or
+    // HTMLLinkElement's: dom.document_rendering.unblock), and the queue's
+    // order alone does not keep that (it runs fresh trees newest first);
+    // freed first, the document was read freed (lane docfree1).
+    if (root.node_type == NodeBase.DOCUMENT_NODE and refcount.documentWaitsForTrees(root)) return nothing;
     // A Document, or inside a realm's coordinated teardown (a realm ended
     // within another's runs its drain there): the root's own teardown, in
     // one go - it frees the whole tree.

@@ -344,6 +344,59 @@ test "a Document root goes in one slice, whatever the budget" {
     try testing.expect(!html.alive());
 }
 
+test "a Document whose slice waited for a detached tree of it is freed by its agent's end, when its host did not drain first" {
+    // A Document goes after every detached tree that names it (dom.refcount:
+    // its slice waits, and the last tree's free queues it again). The agent's
+    // end ends what its host did not - its node wrappers, and the last drain
+    // of its queue - and a host's queue is not answered once the agent is
+    // forgotten (engine.deferredTeardownOf): drained after that, the
+    // requeue found no queue and the Document was never freed (lane
+    // docfree1, ruling docfree1-2).
+    var queue = DeferredTeardown.init(testing.allocator);
+    defer queue.deinit();
+    var page = try Page.open(&queue);
+
+    // A Document and a detached <script> of it - whose teardown reads its
+    // node document (dom.document_rendering.unblock) - each held natively
+    // once script has let them go.
+    const document = try page.instance("globalThis.d = new Document(); d");
+    const element = try page.instance("globalThis.s = d.createElementNS('http://www.w3.org/1999/xhtml', 'script'); s");
+    const document_node = dom.instance_bridge.getNodeBase(@ptrCast(document)).?;
+    const element_node = dom.instance_bridge.getNodeBase(@ptrCast(element)).?;
+    dom.refcount.holderRef(document_node);
+    dom.refcount.holderRef(element_node);
+    try page.run("globalThis.d = null; globalThis.s = null;");
+    page.collect();
+    queue.drainAll();
+    const document_watched = Watched.of(document);
+    const element_watched = Watched.of(element);
+
+    // The realm ends first, as a test page's does, and the holds go after
+    // it: the agent's end is the drain that meets their garbage.
+    page.endRealm();
+    // The document's hold first: its held detached element keeps it
+    // (decision D6). Then the element's: both are garbage at once, the
+    // document queued first (a tree's last hold re-checks its document
+    // before the tree settles).
+    dom.refcount.holderDeref(document_node);
+    try testing.expect(!document_node.rc_flags.garbage);
+    dom.refcount.holderDeref(element_node);
+    try testing.expectEqual(@as(usize, 2), queue.len());
+    try testing.expect(queue.head.?.instance == document);
+    // The document's slice: the element, a detached tree of it, is still to
+    // be freed, so the document waits for it, out of the queue.
+    _ = queue.runSlice(1);
+    try testing.expectEqual(@as(usize, 1), queue.len());
+    try testing.expect(document_watched.alive());
+
+    // The agent ends with its host's queue not drained: its own last drain
+    // frees the element, whose free queues the document again, in time for
+    // the same drain to free it.
+    page.close();
+    try testing.expect(!element_watched.alive());
+    try testing.expect(!document_watched.alive());
+}
+
 test "an object that is not a node is torn down by the second pass, as before" {
     var queue = DeferredTeardown.init(testing.allocator);
     defer queue.deinit();
