@@ -261,9 +261,15 @@ fn parse(allocator: Allocator, shape: Shape, text: []const u8) !?Value {
             }
             return .{ .nums = nums };
         },
+        // Four numbers: an animation value may be a negative delta (by="0 0
+        // -100 -100"), which viewBox's own grammar refuses as a size (WPT
+        // svg/animations/additive-type-by-animation.html passes in all
+        // three browsers).
         .rect => {
-            const rect = values.parseViewBox(text) orelse return null;
-            return try numbers(allocator, &.{ rect.x, rect.y, rect.width, rect.height });
+            const items = (try values.parseList(f32, allocator, text, values.numberAt)) orelse return null;
+            defer allocator.free(items);
+            if (items.len != 4) return null;
+            return try numbers(allocator, items);
         },
         // "<number> <number>?": one number stands for both (SVG 2
         // types.html, number-optional-number).
@@ -396,8 +402,13 @@ pub fn animateValue(allocator: Allocator, value_type: attribute_types.Type, func
     const ops: Ops = .{ .allocator = allocator, .shape = shape, .context = context };
     const parsed = (try parseAll(allocator, shape, function)) orelse return null;
     defer freeAll(allocator, parsed, parsed.len);
-    const base: ?Value = if (underlying) |text| try parse(allocator, shape, text) else null;
-    defer if (base) |b| ops.release(b);
+    // The underlying value; an absent or invalid attribute is its initial
+    // value, taken as the type's zero (Blink resets the animated value to
+    // the base value, which is then the initial one: orient's 0, a
+    // length's 0) - a list's is the empty list.
+    const base: Value = (if (underlying) |text| try parse(allocator, shape, text) else null) orelse
+        (if (shape.isList()) Value{ .nums = &.{}, .owned = false } else try ops.zero(parsed[0]));
+    defer ops.release(base);
     var times: [65]f64 = undefined;
     const sample = sampleOf(ops, function, parsed, percent, &times);
     const result = (try af.effectValue(Value, ops, function, parsed, sample, repeat, base)) orelse return null;
@@ -435,8 +446,11 @@ fn discreteValue(allocator: Allocator, value_type: attribute_types.Type, functio
 
 /// A value chosen, never computed: the strings are the animation element's.
 const StringOps = struct {
+    /// Two values with no arithmetic between them (an orient angle and a
+    /// keyword) switch at the middle: Blink SVGAngle::CalculateAnimatedValue
+    /// "percentage < 0.5 ? from : to" for a keyword at either end.
     pub fn interpolate(_: StringOps, a: []const u8, b: []const u8, t: f64) ![]const u8 {
-        return if (t < 1) a else b;
+        return if (t < 0.5) a else b;
     }
     pub fn add(_: StringOps, underlying: []const u8, value: []const u8) ![]const u8 {
         _ = underlying;
