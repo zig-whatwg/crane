@@ -3,6 +3,7 @@
 const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
@@ -21,32 +22,52 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for x
+/// SVG 2 text.html 11.13.2: x reflects the x attribute, an SVGAnimatedLengthList (SVG 2 types.html
+/// 4.6; dom.svg_lists.text_x), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLengthList.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_lists.text_x,
+    });
 }
 
-/// Getter for y
+/// SVG 2 text.html 11.13.2: y reflects the y attribute, an SVGAnimatedLengthList (SVG 2 types.html
+/// 4.6; dom.svg_lists.text_y), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLengthList.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_lists.text_y,
+    });
 }
 
-/// Getter for dx
+/// SVG 2 text.html 11.13.2: dx reflects the dx attribute, an SVGAnimatedLengthList (SVG 2 types.html
+/// 4.6; dom.svg_lists.text_dx), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_dx(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLengthList.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_lists.text_dx,
+    });
 }
 
-/// Getter for dy
+/// SVG 2 text.html 11.13.2: dy reflects the dy attribute, an SVGAnimatedLengthList (SVG 2 types.html
+/// 4.6; dom.svg_lists.text_dy), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_dy(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLengthList.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_lists.text_dy,
+    });
 }
 
-/// Getter for rotate
+/// SVG 2 text.html 11.13.2: rotate reflects the rotate attribute, an SVGAnimatedNumberList (SVG 2 types.html
+/// 4.6; dom.svg_lists.text_rotate), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_rotate(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumberList.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_lists.text_rotate,
+    });
 }

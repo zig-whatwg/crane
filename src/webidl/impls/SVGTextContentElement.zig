@@ -23,10 +23,14 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for textLength
+/// SVG 2 text.html 11.13.1: textLength reflects the textLength attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.text_length), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_textLength(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.text_length,
+    });
 }
 
 /// SVG 2 text.html (SVGTextContentElement): lengthAdjust reflects lengthAdjust;

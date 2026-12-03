@@ -162,3 +162,41 @@ partial interface mixin SVGFilterPrimitiveStandardAttributes {
 partial interface SVGPathElement {
   [SameObject] readonly attribute SVGAnimatedNumber pathLength;
 };
+
+// Batch B: the lengths and number lists of Filter Effects 1 and CSS Masking 1
+// (Blink: svg_filter_element.h Member<SVGAnimatedLength> x_ ..., Gecko's
+// SVGAnimatedLength::ToDOMAnimatedLength tear-off table, WebKit
+// SVGFilterElement.h const Ref<SVGAnimatedLength> m_x ...).
+
+partial interface SVGFilterElement {
+  [SameObject] readonly attribute SVGAnimatedLength x;
+  [SameObject] readonly attribute SVGAnimatedLength y;
+  [SameObject] readonly attribute SVGAnimatedLength width;
+  [SameObject] readonly attribute SVGAnimatedLength height;
+};
+
+partial interface mixin SVGFilterPrimitiveStandardAttributes {
+  [SameObject] readonly attribute SVGAnimatedLength x;
+  [SameObject] readonly attribute SVGAnimatedLength y;
+  [SameObject] readonly attribute SVGAnimatedLength width;
+  [SameObject] readonly attribute SVGAnimatedLength height;
+};
+
+partial interface SVGMaskElement {
+  [SameObject] readonly attribute SVGAnimatedLength x;
+  [SameObject] readonly attribute SVGAnimatedLength y;
+  [SameObject] readonly attribute SVGAnimatedLength width;
+  [SameObject] readonly attribute SVGAnimatedLength height;
+};
+
+partial interface SVGFEColorMatrixElement {
+  [SameObject] readonly attribute SVGAnimatedNumberList values;
+};
+
+partial interface SVGComponentTransferFunctionElement {
+  [SameObject] readonly attribute SVGAnimatedNumberList tableValues;
+};
+
+partial interface SVGFEConvolveMatrixElement {
+  [SameObject] readonly attribute SVGAnimatedNumberList kernelMatrix;
+};

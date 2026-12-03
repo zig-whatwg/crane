@@ -45,28 +45,44 @@ pub fn deinit(instance: *runtime.Instance) void {
     // TODO: Clean up your instance's owned resources here (strings, arrays, etc.)
 }
 
-/// Getter for x
+/// Filter Effects 1 7.1: x reflects the x attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.primitive_x), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.primitive_x,
+    });
 }
 
-/// Getter for y
+/// Filter Effects 1 7.1: y reflects the y attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.primitive_y), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.primitive_y,
+    });
 }
 
-/// Getter for width
+/// Filter Effects 1 7.1: width reflects the width attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.primitive_width), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.primitive_width,
+    });
 }
 
-/// Getter for height
+/// Filter Effects 1 7.1: height reflects the height attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.primitive_height), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.primitive_height,
+    });
 }
 
 /// Filter Effects 1: result reflects the result attribute, an SVGAnimatedString

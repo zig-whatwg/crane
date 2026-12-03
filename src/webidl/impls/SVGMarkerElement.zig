@@ -22,16 +22,24 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for refX
+/// SVG 2 painting.html 13.12.1: refX reflects the refX attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.ref_x), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_refX(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.ref_x,
+    });
 }
 
-/// Getter for refY
+/// SVG 2 painting.html 13.12.1: refY reflects the refY attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.ref_y), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_refY(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.ref_y,
+    });
 }
 
 /// SVG 2 painting.html (SVGMarkerElement): markerUnits reflects markerUnits;
@@ -45,16 +53,24 @@ pub fn get_markerUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
     });
 }
 
-/// Getter for markerWidth
+/// SVG 2 painting.html 13.12.1: markerWidth reflects the markerWidth attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.marker_width), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_markerWidth(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.marker_width,
+    });
 }
 
-/// Getter for markerHeight
+/// SVG 2 painting.html 13.12.1: markerHeight reflects the markerHeight attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.marker_height), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_markerHeight(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.marker_height,
+    });
 }
 
 /// SVG 2 painting.html (SVGMarkerElement): orientType reflects the type of orient's value;
