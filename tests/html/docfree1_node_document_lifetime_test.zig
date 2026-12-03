@@ -214,3 +214,52 @@ fn aHeldTemplateContentNodeKeepsItsDocument() !void {
 test "a held node of a template's contents keeps the template contents owner document" {
     try h.onFreshThread(aHeldTemplateContentNodeKeepsItsDocument);
 }
+
+/// A document whose own state holds a detached tree of it - its editing undo
+/// history keeps what a delete removed (dom.editor_states) - is still freed
+/// once its browsing context is gone: the destroyed document lets its own
+/// references go (refcount_teardown.documentDereffed -> releaseOwnReferences),
+/// the tree is freed, and then the document. A document that waits for its
+/// detached trees (`DocumentCounts.foreign_roots`) must be re-checked when
+/// the last of them goes, or it would wait for good: the cycle check of the
+/// integrator's ruling docfree1-1.
+fn aDocumentWhoseUndoHistoryHoldsItsRemovedTreeIsFreed() !void {
+    const page = try h.Page.open();
+    defer page.close();
+    try page.run(
+        \\globalThis.f = document.createElement('iframe');
+        \\document.body.append(f);
+        \\globalThis.d = f.contentDocument;
+        \\d.designMode = 'on';
+        \\d.body.innerHTML = 'a<b>removed</b>c';
+        \\globalThis.removed = d.body.childNodes[1];
+        \\const range = d.createRange();
+        \\range.selectNode(removed);
+        \\d.getSelection().removeAllRanges();
+        \\d.getSelection().addRange(range);
+        \\if (!d.execCommand('delete')) throw new Error('delete did nothing');
+        \\if (removed.parentNode !== null) throw new Error('the element is still in the document: ' + d.body.innerHTML);
+    );
+    const document = try Seen.of(try page.node("d"));
+    const removed_base = try page.node("removed");
+    const removed = try Seen.of(removed_base);
+    try page.run("removed = null;");
+    try page.collect();
+    try turnUntilEmpty(page);
+    // The undo history holds the removed tree: a held detached tree of the
+    // document (a foreign hold, decision D6).
+    try testing.expect(removed.alive());
+    try testing.expect(dom.refcount.isHeld(removed_base));
+
+    try page.run("f.remove(); f = null; d = null;");
+    for (0..3) |_| {
+        try page.collect();
+        try turnUntilEmpty(page);
+    }
+    try testing.expect(!removed.alive());
+    try testing.expect(!document.alive());
+}
+
+test "a document whose undo history holds a detached tree of it is still freed" {
+    try h.onFreshThread(aDocumentWhoseUndoHistoryHoldsItsRemovedTreeIsFreed);
+}
