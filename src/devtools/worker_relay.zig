@@ -273,8 +273,10 @@ pub const WorkerRelay = struct {
     /// the link is its Browser's memory, which a target that outlives the
     /// worker must not hold past the Browser's end.
     link: ?*html.WorkerLink,
-    /// Target.closeTarget ended the worker: its sessions hear
-    /// Inspector.targetCrashed at its end, as Chrome's do.
+    /// Target.closeTarget ended the worker: the devtools thread tells its
+    /// sessions Inspector.targetCrashed when it hears of the end
+    /// (Server.handleWorkerEvent's `destroyed`), as Chrome's browser side
+    /// does.
     closed_by_devtools: std.atomic.Value(bool) = .init(false),
     /// The worker's inspector channel. A reference (the relay made it).
     channel: *runtime.TaskSink,
@@ -295,7 +297,8 @@ pub const WorkerRelay = struct {
     /// Its main script has been evaluated (`loaded`): a session attached
     /// from now on hears Inspector.workerScriptLoaded at once.
     script_loaded: bool = false,
-    /// Its end was reported (`ending`).
+    /// Its end was reported (`ending`): what its channel held has run, and
+    /// the channel is closed.
     ended: bool = false,
 
     fn create(door: *WorkerDoor, opening: inspection.Opening) Allocator.Error!*WorkerRelay {
@@ -364,7 +367,8 @@ pub const WorkerRelay = struct {
     /// Devtools thread (Target.closeTarget on a shared or service worker):
     /// end the worker, as Chrome's SharedWorkerDevToolsAgentHost::Close and
     /// ServiceWorkerDevToolsAgentHost::Close do; its sessions hear
-    /// Inspector.targetCrashed at its end (result-chrome-1.txt).
+    /// Inspector.targetCrashed when the devtools thread hears of its end
+    /// (result-chrome-1.txt; Server.handleWorkerEvent).
     pub fn closeWorker(self: *WorkerRelay) void {
         self.closed_by_devtools.store(true, .release);
         std.Io.Threaded.mutexLockUncancelable(&self.link_lock);
@@ -478,16 +482,20 @@ pub const WorkerRelay = struct {
     fn relayEnding(ptr: *anyopaque) void {
         const self = of(ptr);
         if (self.ended) return;
-        self.ended = true;
         self.held = false;
-        // What its sessions sent before its end is answered, its realm still
-        // alive: Chrome 157 answers a worker's queued commands before the
-        // detach (result-chrome-1.txt; ruling cdpworker1-15). Anything
-        // posted from now on is dropped by the closed channel.
+        // What its sessions sent before its end runs, in order, its realm
+        // still alive: an attach the worker had no turn for yet attaches,
+        // and its commands are answered. Chrome 157 answers a worker's queued
+        // commands before the detach (result-chrome-1.txt; ruling
+        // cdpworker1-15). Marking the relay ended before this dropped such
+        // an attach, and that session was never told targetCrashed (F3a
+        // 16b). Anything posted after this take is dropped by the closed
+        // channel.
         self.runPending();
-        if (self.closed_by_devtools.load(.acquire)) {
-            for (self.sessions.items) |session| session.targetCrashed();
-        }
+        self.ended = true;
+        // Inspector.targetCrashed after Target.closeTarget is the devtools
+        // thread's, to every session it reported attached, once it hears
+        // `destroyed` below: the answers written here come first.
         self.channel.close();
         @import("worker_session.zig").detachAllOn(self);
         _ = self.postEvent(.{ .destroyed = self.retain() });

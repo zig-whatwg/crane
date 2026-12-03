@@ -1339,9 +1339,26 @@ pub const Server = struct {
             },
             .destroyed => |relay| {
                 defer relay.release();
+                const target = self.workerTargetOf(relay) orelse return;
+                // Target.closeTarget ended it: every session this thread
+                // reported attached hears Inspector.targetCrashed - one
+                // whose attach the worker never ran too (F3a 16b). Chrome's
+                // browser side tells each session of the agent host as the
+                // worker goes (content/browser/devtools/
+                // shared_worker_devtools_agent_host.cc,
+                // SharedWorkerDevToolsAgentHost::WorkerDestroyed ->
+                // InspectorHandler::TargetCrashed; Chromium 157.0.8103.78,
+                // BSD-3: the design, not the code; result-chrome-1.txt).
+                // The worker wrote its answers before it posted this event,
+                // so they come first.
+                if (relay.closed_by_devtools.load(.acquire)) {
+                    for (self.sessions.items) |s| {
+                        if (s.target == target) s.emit(protocol.Inspector.targetCrashed, .{});
+                    }
+                }
                 // Chrome's order: its sessions' detachedFromTarget, then its
                 // targetDestroyed (TargetHandler::DevToolsAgentHostDestroyed).
-                if (self.workerTargetOf(relay)) |target| self.removeTarget(target, false);
+                self.removeTarget(target, false);
             },
         }
     }

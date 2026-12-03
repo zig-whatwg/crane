@@ -107,12 +107,6 @@ pub const WorkerSession = struct {
         self.emit(protocol.Inspector.workerScriptLoaded, .{});
     }
 
-    /// Target.closeTarget ended the worker: Chrome's sessions hear
-    /// Inspector.targetCrashed before their detach (result-chrome-1.txt).
-    pub fn targetCrashed(self: *WorkerSession) void {
-        self.emit(protocol.Inspector.targetCrashed, .{});
-    }
-
     /// The worker's thread: detach - what the session set goes with it
     /// (Chrome clears a detaching session's own state) - and let go of the
     /// worker thread's reference.
