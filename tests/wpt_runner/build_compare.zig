@@ -1503,6 +1503,28 @@ test "the node-document net's warning is a bug-finding gate failure, counted onc
     try testing.expect(std.mem.indexOf(u8, text, ", freed node documents 2,") != null);
 }
 
+test "a refcount violation the counts print through std.log is counted, once per violation (ruling docnet1-2)" {
+    // A WPT run's counts report a violation as an error log of scope
+    // .refcount (src/dom/refcount.zig: `violate` with no ledger, and the
+    // ledger's `.log` mode with no report function - the runner sets none),
+    // so the line carries std.log's prefix before "refcount: ". The ledger's
+    // continuation lines (a leaked reference and its stack) and the counts'
+    // diagnostics are not violations.
+    var f: LogFindings = .{};
+    f.scan(
+        \\error(refcount): refcount: 2 counted reference(s) outstanding at the end of the agent
+        \\error(refcount): leaked reference: node 0x10f0 (holder)
+        \\error(refcount):   acquired at (resolve with atos):
+        \\error(refcount): refcount: InvalidCount at node 0x10f0 (DIV) after a mutation
+        \\warning(refcount): tree checks on: every mutation checks the reference counts (CRANE_REFCOUNT_CHECK)
+        \\warning(refcount): document freed: 3 referencing nodes, 0 holds in its tree, 0 foreign holds, 0 creator references in its tree (0 alone)
+        \\warning(refcount): dying trees: 2 tree(s) predicted dead at a collection's end of marking (64 B), 0 of them alive at their release; 0 B put back into the figure
+        \\warning(refcount): 3 node(s) alive at the agent's end: held past every realm's end, freed only by the final sweep
+    );
+    try testing.expectEqual(@as(usize, 2), f.refcount);
+    try testing.expectEqual(@as(usize, 2), f.total());
+}
+
 test "the report passes only with the gate clean and the differences all known" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
