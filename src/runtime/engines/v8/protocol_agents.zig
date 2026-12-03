@@ -972,12 +972,28 @@ pub fn endAgent(agent: *Agent) void {
     // Its node wrappers end, every one's reference let go (engine.
     // releaseNodeWrappers, idempotent: a host that called it before its last
     // drain left nothing here) - before the agent is forgotten, while the
-    // counts still find its queue, which the drain below empties (the
-    // wrapper redesign's P2, design 4.9 step 2).
+    // counts still find its queue (the wrapper redesign's P2, design 4.9
+    // step 2).
+    //
+    // Then the queue's last drain, still before the agent is forgotten:
+    // Browser.deinit's order (releaseNodeWrappers, the last drain, then
+    // destroyAgent), kept here for a host that ended its agent without it
+    // (docs/lessons/testing-close-a-test-agent-in-the-browsers-end-order.md).
+    // A teardown in that drain can leave more garbage - a shadow tree whose
+    // host it freed, a Document whose slice waited for a detached tree of it
+    // (dom.refcount: a document goes after every tree that names it) - which
+    // the counts queue again and the same drain frees (drainAll takes what a
+    // teardown queues meanwhile). Once the agent is forgotten a host's queue
+    // is not answered (`deferredTeardownOf`), and what such a teardown
+    // queued then was lost: measured (lane docfree1, ruling docfree1-2) - a
+    // Document whose last detached tree went in that drain found no queue
+    // to go back to and was never freed. The drain after `forgetAgent`
+    // below finds the queue empty, as it asserts.
     {
         const entered_for_wrappers = EnteredIsolate.of(agent);
         defer entered_for_wrappers.leave();
         @import("node_wrappers.zig").releaseNodeWrappers(isolate);
+        if (deferred_teardown) |queue| queue.drainAll();
     }
     forgetAgent(agent);
     const entered = EnteredIsolate.of(agent);

@@ -1,8 +1,16 @@
 //! SVG's own SVGMatrix (SVG 1.1 coords.html#InterfaceSVGMatrix; SVG 2 after
 //! w3c/svgwg#1143; ruling svgtyped1-2): the affine matrix [a b c d e f],
-//! attributes floats, every operation returning a new matrix. A detached
-//! matrix (createSVGMatrix, an operation's result) holds its own values;
-//! SVGTransform's matrix object arrives with lane svgtyped1's batch C.
+//! attributes floats, every operation returning a new matrix. In one of
+//! SVG 2 coords.html 8.15.1's two modes:
+//! - detached (createSVGMatrix, an operation's result, getCTM's): it holds
+//!   its own values;
+//! - reflecting an SVGTransform (that transform's [SameObject] matrix
+//!   object): it reads the transform's value, and a write sets the
+//!   transform's value to a matrix(...) of the new matrix, reserializing
+//!   the attribute a list item reflects (8.15.1, "When assigning to any of
+//!   a writable SVGMatrix's IDL attributes"). It is read only while its
+//!   transform is (an item of animVal). It keeps its transform alive, as
+//!   Gecko's SVGMatrix keeps mTransform (MPL, read not copied).
 //!
 //! The arithmetic is Geometry Interfaces 1's (css.geometry.Matrix) on the
 //! 2D matrix [a b c d e f] = [m11 m12 m21 m22 m41 m42]; multiply's argument
@@ -15,32 +23,45 @@ const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const dictionaries = @import("dictionaries");
 const webidl = @import("webidl");
+const dom = @import("dom");
+const engine = @import("engine");
 const geometry = @import("css").geometry;
 
 const Matrix = geometry.Matrix;
 
 pub const State = interfaces.SVGMatrix.State;
 
-/// The matrix's values when made with them (an operation's result).
-pub const construction_args = .{"matrix"};
+/// The matrix's values when made with them (an operation's result), or the
+/// SVGTransform it reflects (that transform's matrix getter).
+pub const construction_args = .{ "matrix", "transform" };
 
 pub const InternalState = struct {
     allocator: std.mem.Allocator,
-    /// createSVGMatrix's is the identity matrix.
+    /// A detached matrix's values; createSVGMatrix's is the identity matrix.
     matrix: Matrix = Matrix.identity,
+    /// The SVGTransform this matrix reflects; null when detached.
+    transform: ?*runtime.Instance = null,
 };
+
+const transform_slot: engine.TracedSlot = .{ .name = "svg-matrix:transform" };
 
 /// Initialize only this interface's state; the generated chain owns storage.
 pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, comptime StateType: type, args: anytype) !void {
     const internal = try allocator.create(InternalState);
     internal.* = .{ .allocator = allocator };
+    errdefer allocator.destroy(internal);
     if (@hasField(@TypeOf(args), "matrix")) internal.matrix = args.matrix;
+    if (@hasField(@TypeOf(args), "transform")) {
+        try engine.traceChildChecked(instance, args.transform, transform_slot);
+        internal.transform = args.transform;
+    }
     instance.getState(StateType).own._internal = internal;
 }
 
 pub fn deinitOwn(instance: *runtime.Instance) void {
     const state = instance.getState(State);
     if (state.own._internal) |internal| {
+        if (internal.transform != null) engine.forgetTracedChild(instance, transform_slot);
         internal.allocator.destroy(internal);
         state.own._internal = null;
     }
@@ -51,8 +72,16 @@ fn internalOf(instance: *runtime.Instance) !*InternalState {
     return state.own._internal orelse error.InvalidStateError;
 }
 
+/// The value state of the SVGTransform `internal` reflects.
+fn reflected(internal: *InternalState) !?*dom.svg_lists.ItemState(.transform) {
+    const transform = internal.transform orelse return null;
+    return dom.svg_lists.transformItemOf(transform) orelse error.InvalidStateError;
+}
+
 fn matrixOf(instance: *runtime.Instance) !Matrix {
-    return (try internalOf(instance)).matrix;
+    const internal = try internalOf(instance);
+    if (try reflected(internal)) |item| return (try item.get()).matrix;
+    return internal.matrix;
 }
 
 /// A new, detached SVGMatrix with `matrix`'s values.
@@ -71,8 +100,22 @@ fn component(instance: *runtime.Instance, comptime i: usize) !f32 {
     return @floatCast((try matrixOf(instance)).m[i]);
 }
 
+/// Assigning to a, b, c, d, e or f: a read-only matrix throws a
+/// NoModificationAllowedError; a writable one takes the value, and one that
+/// reflects an SVGTransform then sets that transform's value to a
+/// matrix(...) of it (8.15.1 steps 1.1-1.3: SVGMatrix only has 2D
+/// components, so is2D stays true) - the transform's list reserializes its
+/// attribute.
 fn setComponent(instance: *runtime.Instance, comptime i: usize, value: f32) !void {
-    (try internalOf(instance)).matrix.m[i] = value;
+    const internal = try internalOf(instance);
+    const item = try reflected(internal) orelse {
+        internal.matrix.m[i] = value;
+        return;
+    };
+    if (item.readOnly()) return error.NoModificationAllowedError;
+    var matrix = (try item.get()).matrix;
+    matrix.m[i] = value;
+    try item.set(dom.svg_values.Transform.fromMatrix(matrix));
 }
 
 pub fn get_a(instance: *runtime.Instance) anyerror!f32 {
