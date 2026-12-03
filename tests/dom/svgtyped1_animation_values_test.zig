@@ -5,8 +5,9 @@
 //! - numbers linearly; integers rounded half away from zero (Blink
 //!   SVGInteger::CalculateAnimatedValue, Gecko SVGIntegerSMILType, WebKit
 //!   SVGAnimationIntegerFunction);
-//! - lengths in the "to" value's unit, the "from" value converted to it
-//!   (Blink SVGLength::CalculateAnimatedValue);
+//! - lengths in user units, written in the "from" value's unit before the
+//!   middle and the "to" value's from it on (Blink
+//!   SVGLength::CalculateAnimatedValue);
 //! - lists item by item when their lengths match, else discretely at the
 //!   half (Blink AdjustFromToListValues);
 //! - the pairs, rects and points component by component;
@@ -76,12 +77,16 @@ test "an illegal value makes the animation have no effect" {
     try expectAnimate(.integer, .{ .from = "0", .to = "1.5" }, 0.5, 0, null, null);
 }
 
-test "lengths interpolate in the to value's unit, the from value converted to it" {
+test "lengths interpolate in user units, written in the from unit before the middle and the to unit after" {
     try expectAnimate(.length, .{ .from = "0in", .to = "1in" }, 0.5, 0, null, "0.5in");
     try expectAnimate(.length, .{ .from = "0px", .to = "2cm" }, 0.5, 0, null, "1cm");
     // No target element: em is the initial font size, 16px.
     try expectAnimate(.length, .{ .from = "16px", .to = "2em" }, 0.5, 0, null, "1.5em");
     try expectAnimate(.length, .{ .from = "10", .to = "20" }, 0.5, 0, null, "15");
+    try expectAnimate(.length, .{ .from = "0in", .to = "96px" }, 0.25, 0, null, "0.25in");
+    try expectAnimate(.length, .{ .from = "0in", .to = "96px" }, 0.75, 0, null, "72px");
+    // An additive length: the sum in user units, in the animation's unit.
+    try expectAnimate(.length, .{ .from = "0px", .to = "10px", .additive = "sum" }, 0.5, 0, "1in", "101px");
 }
 
 test "lists animate item by item when their lengths match, else discretely at the half" {
