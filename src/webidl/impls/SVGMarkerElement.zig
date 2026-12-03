@@ -93,17 +93,23 @@ pub fn get_orientAngle(instance: *runtime.Instance) anyerror!*runtime.Instance {
     });
 }
 
-/// Getter for orient
+/// SVG 2 painting.html 13.12.1: orient "reflect[s] the orient content
+/// attribute" - a DOMString reflection (HTML's rules, types.html 4.3.4): the
+/// attribute as written, "" when absent; setting it sets the attribute,
+/// which orientType and orientAngle then read. Golden rule 2 (ruling
+/// svgtyped1-10): SVG 2 added the member and WebKit ships it
+/// (Source/WebCore/svg/SVGMarkerElement.idl: `attribute [AtomString]
+/// DOMString orient;`); Blink's svg_marker_element.idl has the line commented
+/// out and Gecko's dom/webidl/SVGMarkerElement.webidl has no orient, neither
+/// with a stated objection.
 pub fn get_orient(instance: *runtime.Instance) anyerror!runtime.DOMString {
-    _ = instance;
-    return error.NotImplemented;
+    const value = dom.svg_reflection.baseText(instance, dom.svg_reflection.orient_attribute) orelse return runtime.DOMString.initEmpty();
+    return runtime.DOMString.initDupe(instance.ctx.allocator, value);
 }
 
-/// Setter for orient
+/// Setter: set the orient content attribute to the value.
 pub fn set_orient(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
-    _ = instance;
-    _ = value;
-    return error.NotImplemented;
+    try dom.svg_reflection.write(instance, dom.svg_reflection.orient_attribute, value.asSlice());
 }
 
 /// painting.html 13.12.1 setOrientToAngle(angle): "the orient attribute is
