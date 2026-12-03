@@ -91,8 +91,8 @@ fn e(elements: []const []const u8, t: Type) Entry {
 }
 
 /// An enumeration and its keyword table.
-fn k(elements: []const []const u8, table: *const enums.Table) Entry {
-    return .{ .elements = elements, .type = .enumeration, .keywords = table };
+fn k(elements: []const []const u8, keywords: *const enums.Table) Entry {
+    return .{ .elements = elements, .type = .enumeration, .keywords = keywords };
 }
 
 /// Attribute local name -> the elements that have it and its type. A name
