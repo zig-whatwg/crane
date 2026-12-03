@@ -350,7 +350,7 @@ test "filter primitives' in, in2 and result reflect as SVGAnimatedString" {
     defer interfaces.SVGAnimatedString.deinit(in1);
     const in2 = try interfaces.SVGFECompositeElement.get_in2(composite);
     defer interfaces.SVGAnimatedString.deinit(in2);
-    const result = try interfaces.SVGFilterPrimitiveStandardAttributes.get_result(composite);
+    const result = try interfaces.SVGFECompositeElement.get_result(composite);
     defer interfaces.SVGAnimatedString.deinit(result);
 
     try setAttr(composite, "in", "SourceGraphic");
