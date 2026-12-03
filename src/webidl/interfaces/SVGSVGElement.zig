@@ -26,7 +26,7 @@ const BoxQuadOptions = @import("dictionaries").BoxQuadOptions;
 const SVGLength = @import("interfaces").SVGLength;
 const FocusableAreasOption = @import("dictionaries").FocusableAreasOption;
 const EventListenerOptionsOrBoolean = @import("typedefs").EventListenerOptionsOrBoolean;
-const SVGRect = @import("typedefs").SVGRect;
+const SVGRect = @import("interfaces").SVGRect;
 const TrustedHTMLOrDOMString = @import("typedefs").TrustedHTMLOrDOMString;
 const EventListener = @import("interfaces").EventListener;
 const CSSStyleProperties = @import("interfaces").CSSStyleProperties;
@@ -53,8 +53,8 @@ const Document = @import("interfaces").Document;
 const ObservableEventListenerOptions = @import("dictionaries").ObservableEventListenerOptions;
 const GetHTMLOptions = @import("dictionaries").GetHTMLOptions;
 const DOMMatrix2DInit = @import("dictionaries").DOMMatrix2DInit;
-const SVGPoint = @import("typedefs").SVGPoint;
-const SVGMatrix = @import("typedefs").SVGMatrix;
+const SVGPoint = @import("interfaces").SVGPoint;
+const SVGMatrix = @import("interfaces").SVGMatrix;
 const ScrollToOptions = @import("dictionaries").ScrollToOptions;
 const ScrollResult = @import("dictionaries").ScrollResult;
 const DOMRectReadOnly = @import("interfaces").DOMRectReadOnly;
@@ -332,7 +332,7 @@ pub const SVGSVGElement = struct {
             cached_y: ?*runtime.Instance = null,
             cached_width: ?*runtime.Instance = null,
             cached_height: ?*runtime.Instance = null,
-            cached_currentTranslate: ?SVGPoint = null,
+            cached_currentTranslate: ?*runtime.Instance = null,
             cached_viewBox: ?*runtime.Instance = null,
             cached_preserveAspectRatio: ?*runtime.Instance = null,
             _internal: ?*SVGSVGElementImpl.InternalState = null,
@@ -527,13 +527,14 @@ pub const SVGSVGElement = struct {
     }
 
     /// Extended attributes: [SameObject]
-    pub fn get_currentTranslate(instance: *runtime.Instance) anyerror!SVGPoint {
+    pub fn get_currentTranslate(instance: *runtime.Instance) anyerror!*runtime.Instance {
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_currentTranslate) |cached| {
             return cached;
         }
         const value = try SVGSVGElementImpl.get_currentTranslate(instance);
+        try @import("dom").same_object_cache.made(instance, value, "currentTranslate", .impl_keeps);
         state.own.cached_currentTranslate = value;
         return value;
     }
@@ -546,7 +547,7 @@ pub const SVGSVGElement = struct {
             return cached;
         }
         const value = try mixins.SVGFitToViewBox.get_viewBox(instance);
-        try @import("dom").same_object_cache.made(instance, value, "viewBox", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "viewBox", .per_miss);
         state.own.cached_viewBox = value;
         return value;
     }
@@ -559,12 +560,12 @@ pub const SVGSVGElement = struct {
             return cached;
         }
         const value = try mixins.SVGFitToViewBox.get_preserveAspectRatio(instance);
-        try @import("dom").same_object_cache.made(instance, value, "preserveAspectRatio", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "preserveAspectRatio", .per_miss);
         state.own.cached_preserveAspectRatio = value;
         return value;
     }
 
-    pub fn call_getEnclosureList(instance: *runtime.Instance, rect: SVGRect, referenceElement: ?*runtime.Instance) anyerror!*runtime.Instance {
+    pub fn call_getEnclosureList(instance: *runtime.Instance, rect: *runtime.Instance, referenceElement: ?*runtime.Instance) anyerror!*runtime.Instance {
         return try SVGSVGElementImpl.call_getEnclosureList(instance, rect, referenceElement);
     }
 
@@ -580,7 +581,7 @@ pub const SVGSVGElement = struct {
         return try SVGSVGElementImpl.call_suspendRedraw(instance, maxWaitMilliseconds);
     }
 
-    pub fn call_checkEnclosure(instance: *runtime.Instance, element: *runtime.Instance, rect: SVGRect) anyerror!bool {
+    pub fn call_checkEnclosure(instance: *runtime.Instance, element: *runtime.Instance, rect: *runtime.Instance) anyerror!bool {
         return try SVGSVGElementImpl.call_checkEnclosure(instance, element, rect);
     }
 
@@ -591,7 +592,7 @@ pub const SVGSVGElement = struct {
     }
 
     /// Extended attributes: [NewObject]
-    pub fn call_createSVGMatrix(instance: *runtime.Instance) anyerror!SVGMatrix {
+    pub fn call_createSVGMatrix(instance: *runtime.Instance) anyerror!*runtime.Instance {
         // [NewObject] - Caller owns the returned object
         return try SVGSVGElementImpl.call_createSVGMatrix(instance);
     }
@@ -631,7 +632,7 @@ pub const SVGSVGElement = struct {
         return try SVGSVGElementImpl.call_createSVGLength(instance);
     }
 
-    pub fn call_getIntersectionList(instance: *runtime.Instance, rect: SVGRect, referenceElement: ?*runtime.Instance) anyerror!*runtime.Instance {
+    pub fn call_getIntersectionList(instance: *runtime.Instance, rect: *runtime.Instance, referenceElement: ?*runtime.Instance) anyerror!*runtime.Instance {
         return try SVGSVGElementImpl.call_getIntersectionList(instance, rect, referenceElement);
     }
 
@@ -658,18 +659,18 @@ pub const SVGSVGElement = struct {
     }
 
     /// Extended attributes: [NewObject]
-    pub fn call_createSVGRect(instance: *runtime.Instance) anyerror!SVGRect {
+    pub fn call_createSVGRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
         // [NewObject] - Caller owns the returned object
         return try SVGSVGElementImpl.call_createSVGRect(instance);
     }
 
     /// Extended attributes: [NewObject]
-    pub fn call_createSVGPoint(instance: *runtime.Instance) anyerror!SVGPoint {
+    pub fn call_createSVGPoint(instance: *runtime.Instance) anyerror!*runtime.Instance {
         // [NewObject] - Caller owns the returned object
         return try SVGSVGElementImpl.call_createSVGPoint(instance);
     }
 
-    pub fn call_checkIntersection(instance: *runtime.Instance, element: *runtime.Instance, rect: SVGRect) anyerror!bool {
+    pub fn call_checkIntersection(instance: *runtime.Instance, element: *runtime.Instance, rect: *runtime.Instance) anyerror!bool {
         return try SVGSVGElementImpl.call_checkIntersection(instance, element, rect);
     }
 
@@ -686,14 +687,14 @@ pub const SVGSVGElement = struct {
     /// it (function, argument index - an attribute setter's value is 0 -,
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
-        .{ "call_getEnclosureList", 0, "DOMRect" },
+        .{ "call_getEnclosureList", 0, "SVGRect" },
         .{ "call_getEnclosureList", 1, "SVGElement" },
         .{ "call_checkEnclosure", 0, "SVGElement" },
-        .{ "call_checkEnclosure", 1, "DOMRect" },
-        .{ "call_getIntersectionList", 0, "DOMRect" },
+        .{ "call_checkEnclosure", 1, "SVGRect" },
+        .{ "call_getIntersectionList", 0, "SVGRect" },
         .{ "call_getIntersectionList", 1, "SVGElement" },
         .{ "call_checkIntersection", 0, "SVGElement" },
-        .{ "call_checkIntersection", 1, "DOMRect" },
+        .{ "call_checkIntersection", 1, "SVGRect" },
     };
 
     /// WebIDL [NewObject] operations: a new platform object per call, which

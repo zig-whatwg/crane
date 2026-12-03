@@ -26,7 +26,7 @@ const BoxQuadOptions = @import("dictionaries").BoxQuadOptions;
 const FocusableAreasOption = @import("dictionaries").FocusableAreasOption;
 const EventListenerOptionsOrBoolean = @import("typedefs").EventListenerOptionsOrBoolean;
 const TrustedHTMLOrDOMString = @import("typedefs").TrustedHTMLOrDOMString;
-const SVGRect = @import("typedefs").SVGRect;
+const SVGRect = @import("interfaces").SVGRect;
 const EventListener = @import("interfaces").EventListener;
 const CSSStyleProperties = @import("interfaces").CSSStyleProperties;
 const WritableStream = @import("interfaces").WritableStream;
@@ -48,7 +48,7 @@ const Document = @import("interfaces").Document;
 const ObservableEventListenerOptions = @import("dictionaries").ObservableEventListenerOptions;
 const GetHTMLOptions = @import("dictionaries").GetHTMLOptions;
 const OnErrorEventHandler = @import("typedefs").OnErrorEventHandler;
-const SVGMatrix = @import("typedefs").SVGMatrix;
+const SVGMatrix = @import("interfaces").SVGMatrix;
 const ScrollToOptions = @import("dictionaries").ScrollToOptions;
 const DOMRectReadOnly = @import("interfaces").DOMRectReadOnly;
 const DOMQuad = @import("interfaces").DOMQuad;
@@ -408,15 +408,15 @@ pub const SVGGraphicsElement = struct {
         return value;
     }
 
-    pub fn call_getCTM(instance: *runtime.Instance) anyerror!?SVGMatrix {
+    pub fn call_getCTM(instance: *runtime.Instance) anyerror!?*runtime.Instance {
         return try SVGGraphicsElementImpl.call_getCTM(instance);
     }
 
-    pub fn call_getScreenCTM(instance: *runtime.Instance) anyerror!?SVGMatrix {
+    pub fn call_getScreenCTM(instance: *runtime.Instance) anyerror!?*runtime.Instance {
         return try SVGGraphicsElementImpl.call_getScreenCTM(instance);
     }
 
-    pub fn call_getBBox(instance: *runtime.Instance, options: webidl.Opt(SVGBoundingBoxOptions)) anyerror!SVGRect {
+    pub fn call_getBBox(instance: *runtime.Instance, options: webidl.Opt(SVGBoundingBoxOptions)) anyerror!*runtime.Instance {
         return try SVGGraphicsElementImpl.call_getBBox(instance, options);
     }
 };

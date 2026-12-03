@@ -106,6 +106,12 @@ pub const SVGFEMergeElement = struct {
             .{ "result", "get_result", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "result",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -246,6 +252,7 @@ pub const SVGFEMergeElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_result: ?*runtime.Instance = null,
             _internal: ?*SVGFEMergeElementImpl.InternalState = null,
         },
     );
@@ -333,6 +340,7 @@ pub const SVGFEMergeElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFEMergeElementImpl, "deinit") and @hasDecl(SVGFEMergeElementImpl, "deinitOwn")) @compileError("SVGFEMergeElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFEMergeElementImpl, "deinit")) return SVGFEMergeElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFEMergeElementImpl, "deinitOwn")) SVGFEMergeElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -355,5 +363,16 @@ pub const SVGFEMergeElement = struct {
 
     pub const get_height = mixins.SVGFilterPrimitiveStandardAttributes.get_height;
 
-    pub const get_result = mixins.SVGFilterPrimitiveStandardAttributes.get_result;
+    /// Extended attributes: [SameObject]
+    pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_result) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_result(instance);
+        try @import("dom").same_object_cache.made(instance, value, "result", .per_miss);
+        state.own.cached_result = value;
+        return value;
+    }
 };

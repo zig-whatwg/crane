@@ -25,7 +25,6 @@ pub const DOMRect = struct {
         pub const extended_attributes = .{
             .{ .name = "Exposed", .value = .{ .identifier_list = &.{ "Window", "Worker" } } },
             .{ .name = "Serializable" },
-            .{ .name = "LegacyWindowAlias", .value = .{ .identifier = "SVGRect" } },
         };
 
         /// Global contexts where this interface is exposed

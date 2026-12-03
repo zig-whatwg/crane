@@ -28,7 +28,7 @@ const FocusableAreasOption = @import("dictionaries").FocusableAreasOption;
 const EventListenerOptionsOrBoolean = @import("typedefs").EventListenerOptionsOrBoolean;
 const TrustedHTMLOrDOMString = @import("typedefs").TrustedHTMLOrDOMString;
 const EventListener = @import("interfaces").EventListener;
-const SVGRect = @import("typedefs").SVGRect;
+const SVGRect = @import("interfaces").SVGRect;
 const CSSStyleProperties = @import("interfaces").CSSStyleProperties;
 const WritableStream = @import("interfaces").WritableStream;
 const CSSPseudoElement = @import("interfaces").CSSPseudoElement;
@@ -57,9 +57,9 @@ const SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions = @import("typedefs").SetHT
 const OnErrorEventHandler = @import("typedefs").OnErrorEventHandler;
 const StylePropertyMapReadOnly = @import("interfaces").StylePropertyMapReadOnly;
 const DOMTokenList = @import("interfaces").DOMTokenList;
-const SVGMatrix = @import("typedefs").SVGMatrix;
+const SVGMatrix = @import("interfaces").SVGMatrix;
 const ScrollResult = @import("dictionaries").ScrollResult;
-const SVGPoint = @import("typedefs").SVGPoint;
+const SVGPoint = @import("interfaces").SVGPoint;
 const DOMRect = @import("interfaces").DOMRect;
 const ViewTransition = @import("interfaces").ViewTransition;
 const SVGPathDataSettings = @import("dictionaries").SVGPathDataSettings;
@@ -109,6 +109,12 @@ pub const SVGPathElement = struct {
         /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
         pub const properties = .{
             .{ "pathLength", "get_pathLength", null },
+        };
+
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "pathLength",
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
@@ -264,6 +270,7 @@ pub const SVGPathElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_pathLength: ?*runtime.Instance = null,
             _internal: ?*SVGPathElementImpl.InternalState = null,
         },
     );
@@ -353,6 +360,7 @@ pub const SVGPathElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGPathElementImpl, "deinit") and @hasDecl(SVGPathElementImpl, "deinitOwn")) @compileError("SVGPathElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGPathElementImpl, "deinit")) return SVGPathElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGPathElementImpl, "deinitOwn")) SVGPathElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -367,8 +375,17 @@ pub const SVGPathElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_pathLength(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGPathElementImpl.get_pathLength(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_pathLength) |cached| {
+            return cached;
+        }
+        const value = try SVGPathElementImpl.get_pathLength(instance);
+        try @import("dom").same_object_cache.made(instance, value, "pathLength", .per_miss);
+        state.own.cached_pathLength = value;
+        return value;
     }
 
     pub fn call_getTotalLength(instance: *runtime.Instance) anyerror!f32 {

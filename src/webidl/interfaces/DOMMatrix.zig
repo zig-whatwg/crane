@@ -29,7 +29,7 @@ pub const DOMMatrix = struct {
         pub const extended_attributes = .{
             .{ .name = "Exposed", .value = .{ .identifier_list = &.{ "Window", "Worker" } } },
             .{ .name = "Serializable" },
-            .{ .name = "LegacyWindowAlias", .value = .{ .identifier_list = &.{ "SVGMatrix", "WebKitCSSMatrix" } } },
+            .{ .name = "LegacyWindowAlias", .value = .{ .identifier = "WebKitCSSMatrix" } },
         };
 
         /// Global contexts where this interface is exposed

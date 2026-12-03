@@ -504,8 +504,11 @@ pub const constructs = blk: {
     };
     n += 1;
     // [LegacyWindowAlias=Name] (WebIDL 3.4.11): a property of a Window global
-    // whose value is the interface object. The identifier-list forms
-    // (DOMMatrix's) wait for the geometry/SVG ruling, as before.
+    // whose value is the interface object. Only the single-identifier form
+    // is installed. Geometry's one list, DOMMatrix's (SVGMatrix,
+    // WebKitCSSMatrix), no longer reaches here: codegen's alias_removals.zig
+    // drops the SVG names (ruling svgtyped1-2) and writes WebKitCSSMatrix as
+    // a single identifier. A list form elsewhere is GitHub #80's codegen gap.
     for (decl_names) |name| {
         if (!hasInterfaceObject(name)) continue;
         const T = @field(interfaces, name);
@@ -1652,8 +1655,9 @@ pub fn materializeInterfaceObjectByName(
 
 /// Resolve an installed alias through the per-context interface object, not
 /// a read of the target's global property: script may have deleted or replaced
-/// that property before its first read of the alias. Keep the identifier-list
-/// aliases out of this existing surface pending the geometry/SVG spec ruling.
+/// that property before its first read of the alias. The single-identifier
+/// form only: no generated interface has a list form since alias_removals.zig
+/// (ruling svgtyped1-2); a list elsewhere is GitHub #80's codegen gap.
 fn legacyWindowAliasMatches(comptime Interface: type, name: []const u8) bool {
     if (comptime !@hasDecl(Interface.Meta, "extended_attributes")) return false;
     inline for (Interface.Meta.extended_attributes) |attr| {

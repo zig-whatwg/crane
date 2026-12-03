@@ -22,10 +22,13 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for in1
+/// Filter Effects 1: in1 reflects the in attribute, an SVGAnimatedString
+/// (SVG 2 types.html 4.6.7), one object per element.
 pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedString.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "in",
+    });
 }
 
 /// Filter Effects 1 (SVGFEMorphologyElement): operator reflects feMorphology's operator;
@@ -39,14 +42,22 @@ pub fn get_operator(instance: *runtime.Instance) anyerror!*runtime.Instance {
     });
 }
 
-/// Getter for radiusX
+/// Filter Effects 1: radiusX, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_morphology.radius_x): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_radiusX(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_morphology.radius_x,
+    });
 }
 
-/// Getter for radiusY
+/// Filter Effects 1: radiusY, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_morphology.radius_y): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_radiusY(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_morphology.radius_y,
+    });
 }

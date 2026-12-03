@@ -115,7 +115,11 @@ pub const SVGFEGaussianBlurElement = struct {
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
         pub const same_object_attributes = .{
+            "in1",
+            "stdDeviationX",
+            "stdDeviationY",
             "edgeMode",
+            "result",
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
@@ -274,7 +278,11 @@ pub const SVGFEGaussianBlurElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_in1: ?*runtime.Instance = null,
+            cached_stdDeviationX: ?*runtime.Instance = null,
+            cached_stdDeviationY: ?*runtime.Instance = null,
             cached_edgeMode: ?*runtime.Instance = null,
+            cached_result: ?*runtime.Instance = null,
             _internal: ?*SVGFEGaussianBlurElementImpl.InternalState = null,
         },
     );
@@ -411,16 +419,43 @@ pub const SVGFEGaussianBlurElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEGaussianBlurElementImpl.get_in1(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_in1) |cached| {
+            return cached;
+        }
+        const value = try SVGFEGaussianBlurElementImpl.get_in1(instance);
+        try @import("dom").same_object_cache.made(instance, value, "in1", .per_miss);
+        state.own.cached_in1 = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_stdDeviationX(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEGaussianBlurElementImpl.get_stdDeviationX(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_stdDeviationX) |cached| {
+            return cached;
+        }
+        const value = try SVGFEGaussianBlurElementImpl.get_stdDeviationX(instance);
+        try @import("dom").same_object_cache.made(instance, value, "stdDeviationX", .per_miss);
+        state.own.cached_stdDeviationX = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_stdDeviationY(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEGaussianBlurElementImpl.get_stdDeviationY(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_stdDeviationY) |cached| {
+            return cached;
+        }
+        const value = try SVGFEGaussianBlurElementImpl.get_stdDeviationY(instance);
+        try @import("dom").same_object_cache.made(instance, value, "stdDeviationY", .per_miss);
+        state.own.cached_stdDeviationY = value;
+        return value;
     }
 
     /// Extended attributes: [SameObject]
@@ -444,7 +479,18 @@ pub const SVGFEGaussianBlurElement = struct {
 
     pub const get_height = mixins.SVGFilterPrimitiveStandardAttributes.get_height;
 
-    pub const get_result = mixins.SVGFilterPrimitiveStandardAttributes.get_result;
+    /// Extended attributes: [SameObject]
+    pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_result) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_result(instance);
+        try @import("dom").same_object_cache.made(instance, value, "result", .per_miss);
+        state.own.cached_result = value;
+        return value;
+    }
 
     pub fn call_setStdDeviation(instance: *runtime.Instance, stdDeviationX: f32, stdDeviationY: f32) anyerror!void {
         return try SVGFEGaussianBlurElementImpl.call_setStdDeviation(instance, stdDeviationX, stdDeviationY);
