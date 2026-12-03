@@ -1213,6 +1213,15 @@ const Resolution = struct {
     /// collectMatched matched a block of the element's own (its style
     /// attribute's, a presentational hint ElementStyle keeps).
     own_blocks: bool = false,
+    /// The index in `matched` of the element's SMIL override block (the
+    /// specified values its SVG animations set), and whether it has SMIL
+    /// animations whose values are computed on it (resolveSmil). Set by
+    /// collectMatched for every element.
+    smil_entry: ?usize = null,
+    smil_computed: bool = false,
+    /// The source the SMIL override blocks take (element-attached, after the
+    /// style attribute: collectMatched).
+    smil_source: css.cascade.Source = .{ .origin = .author },
     candidates: std.ArrayList(u32) = .empty,
     /// collectMatched matches the rules inside @starting-style too: the
     /// starting style's cascade (CSS Transitions 2 3.3).
@@ -1870,7 +1879,21 @@ fn resolveOne(res: *Resolution, element: *runtime.Instance, node: *NodeBase, sta
         .highlight = res.highlight,
         .highlight_parent = res.highlight_parent,
     };
-    const base = try cascadeOrHit(res, ctx, pseudo);
+    // The SMIL override block of computed values (resolveSmil): `matched`
+    // points at it until this resolution ends.
+    var smil_block: ?*css.declarations.DeclarationBlock = null;
+    defer if (smil_block) |block| {
+        block.deinit();
+        res.allocator.destroy(block);
+    };
+    const base = blk: {
+        const cascaded = try cascadeOrHit(res, ctx, pseudo);
+        if (pseudo != null or !res.smil_computed) break :blk cascaded;
+        errdefer cascaded.destroy();
+        const animated = (try resolveSmil(res, element, ctx, &smil_block)) orelse break :blk cascaded;
+        cascaded.destroy();
+        break :blk animated;
+    };
     errdefer base.destroy();
     const rendered = change.parent_rendered and base.display().box != .none;
     var transitions_changed = false;
@@ -2181,6 +2204,44 @@ fn resolveAnimated(res: *Resolution, element: *runtime.Instance, pseudo: ?[]cons
     defer res.matched.shrinkRetainingCapacity(restore);
     if (animation_block) |*b| try res.matched.append(res.allocator, .{ .block = b, .source = .{ .origin = .animation } });
     if (transition_block) |*b| try res.matched.append(res.allocator, .{ .block = b, .source = .{ .origin = .transition } });
+    return try css.cascade.cascade(ctx, res.matched.items);
+}
+
+/// SVG Animations 2 2.6: the override style of `element`'s CSS property
+/// animations whose values are COMPUTED on it (dom.smil.css_values: an
+/// interpolated, additive or cumulative color, number or length), as
+/// Gecko does it - the underlying value is the element's style without SMIL
+/// (SMILCSSProperty::GetBaseValue), each from/to/by/values string a value
+/// computed in the element's context (SMILCSSValueType::ValueFromString),
+/// here through AboveCascade as a keyframe's is; the arithmetic is Chrome's
+/// and Safari's (Blink SVGColorProperty's straight sRGB channels; ruling
+/// smil2-2). The block goes into `matched` right after the specified SMIL
+/// block, with the same source, so the animated cascade (resolveAnimated)
+/// keeps it; `out` owns it until the resolution ends. Null when no
+/// animation applies after all.
+fn resolveSmil(res: *Resolution, element: *runtime.Instance, ctx: css.cascade.Context, out: *?*css.declarations.DeclarationBlock) Error!?*ComputedStyle {
+    // The cascade without the SMIL override block: the underlying values.
+    const without = try res.allocator.alloc(Matched, res.matched.items.len);
+    defer res.allocator.free(without);
+    var count: usize = 0;
+    for (res.matched.items, 0..) |entry, i| {
+        if (res.smil_entry == i) continue;
+        without[count] = entry;
+        count += 1;
+    }
+    const underlying = try css.cascade.cascade(ctx, without[0..count]);
+    defer underlying.destroy();
+    var above: AboveCascade = .{ .ctx = ctx, .matched = without[0..count] };
+    const cascader: animations.effect_stack.Cascader = .{ .context = &above, .cascadeAbove = AboveCascade.run };
+    var computed = (try smil_animations.computedOverrideBlock(ctx.allocator, res.document, element, underlying, cascader)) orelse return null;
+    const block = res.allocator.create(css.declarations.DeclarationBlock) catch |err| {
+        computed.deinit();
+        return err;
+    };
+    block.* = computed;
+    out.* = block;
+    try res.matched.append(res.allocator, .{ .block = block, .source = res.smil_source });
+    res.own_blocks = true;
     return try css.cascade.cascade(ctx, res.matched.items);
 }
 
@@ -3178,8 +3239,14 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
     // attribute, normal (Blink StyleResolver::MatchAllRules adds an SVG
     // element's AnimatedSMILStyleProperties after its inline style; Gecko's
     // cascade level SMILOverride follows StyleAttrNormal).
+    // Its computed values (an interpolated color, number or length) come in
+    // resolveSmil, after the cascade without them.
+    res.smil_entry = null;
+    res.smil_computed = svg_eligible and smil_animations.hasComputedEffects(res.document, element);
+    res.smil_source = .{ .origin = .author, .element_attached = true, .per_element = true, .tree_depth = own_depth, .tree_scope = .{ .serial = own_scope } };
     if (svg_eligible) if (smil_animations.animatedStyleBlock(res.document, element)) |block| {
-        try res.matched.append(res.allocator, .{ .block = block, .source = .{ .origin = .author, .element_attached = true, .per_element = true, .tree_depth = own_depth, .tree_scope = .{ .serial = own_scope } } });
+        res.smil_entry = res.matched.items.len;
+        try res.matched.append(res.allocator, .{ .block = block, .source = res.smil_source });
         res.own_blocks = true;
     };
 }
