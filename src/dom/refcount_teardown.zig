@@ -5,13 +5,11 @@
 //! A tree is alive while any node in it is held (decision D1). Where the
 //! counts lower a tree's total to zero - a wrapper's, a holder's, a creator's
 //! or a remover's reference ending, a removal leaving two roots, a host's end,
-//! a document's last foreign hold or last detached tree - refcount.zig calls
-//! `settle` with the tree's root. When the root is garbage (parentless,
-//! unhosted, no hold anywhere in its tree; a Document also no detached tree
-//! of it left, held - decision D6 - or not yet freed - a node's document
-//! outlives the node, lane docfree1) it is flagged `garbage` and queued on
-//! its agent's deferred teardown queue (runtime.gc.DeferredTeardown, the
-//! AgentHost's). Nothing is
+//! a document's last foreign hold - refcount.zig calls `settle` with the
+//! tree's root. When the root is garbage (parentless, unhosted, no hold
+//! anywhere in its tree; a Document also no held detached node of it,
+//! decision D6) it is flagged `garbage` and queued on its agent's deferred
+//! teardown queue (runtime.gc.DeferredTeardown, the AgentHost's). Nothing is
 //! freed there, and nothing runs script (decision D8: "deref to zero frees
 //! later").
 //!
@@ -85,33 +83,57 @@ pub fn queueOf(instance: *runtime.Instance) ?*DeferredTeardown {
 }
 
 /// Whether `root` is the root of a garbage tree: parentless, unhosted, no
-/// hold anywhere in it - and, a Document, no detached tree of it left: none
-/// held (decision D6) and none not yet freed (`DocumentCounts.foreign_roots`:
-/// a node's document outlives it, as WebKit's referencing-node count keeps
-/// one). `detached_trees` is the document's
-/// (`refcount.documentDetachedTrees`), null when unknown: not garbage.
-pub fn isGarbageRoot(root: *const NodeBase, detached_trees: ?u32) bool {
+/// hold anywhere in it - and, a Document, no held detached node of it
+/// (`foreign_holds`, null when unknown: not garbage).
+pub fn isGarbageRoot(root: *const NodeBase, foreign_holds: ?u32) bool {
     if (root.parent_node != null or root.rc_flags.hosted or root.subtree_holds != 0) return false;
     if (root.node_type == NodeBase.DOCUMENT_NODE) {
-        const detached = detached_trees orelse return false;
-        if (detached != 0) return false;
+        const foreign = foreign_holds orelse return false;
+        if (foreign != 0) return false;
     }
     return true;
 }
 
 /// The counts lowered the total of the tree rooted at `root`: when that left
-/// it garbage, flag it and queue its teardown. `detached_trees` is what the
-/// root's tree waits for when `root` is a Document (`isGarbageRoot`). Frees
-/// nothing.
-pub fn settle(root: *NodeBase, detached_trees: ?u32) void {
+/// it garbage, flag it and queue its teardown. `foreign_holds` is the root's
+/// document's foreign holds when `root` is a Document. Frees nothing.
+pub fn settle(root: *NodeBase, foreign_holds: ?u32) void {
     if (root.rc_flags.garbage) return;
-    if (!isGarbageRoot(root, detached_trees)) return;
+    if (!isGarbageRoot(root, foreign_holds)) return;
     const instance = instanceOf(root) orelse return;
     // A node being torn down already is that teardown's (a realm's, a
     // tree's): a release inside it is not a garbage moment.
     if (runtime.instance_lifecycle.isCleanupStarted(instance)) return;
     const queue = queueOf(instance) orelse return;
     root.rc_flags.garbage = true;
+    if (!queueGarbage(root, instance, queue)) {
+        // The agent is ending (its queue closed): the old model frees it.
+        root.rc_flags.garbage = false;
+    }
+}
+
+/// `document`, a garbage Document whose teardown slice waited for detached
+/// trees of it (refcount.documentWaitsForTrees: their teardown reads it),
+/// has seen the last of them freed: it is queued again, as garbage as it
+/// was - unless it was held again meanwhile (`resurrect` took its flag).
+/// WebKit deletes a Document only once no node references it
+/// (Source/WebCore/dom/Document.h, Document::decrementReferencingNodeCount;
+/// lane docfree1).
+pub fn queueWaitingDocument(document: *NodeBase) void {
+    if (!document.rc_flags.garbage) return;
+    const instance = instanceOf(document) orelse return;
+    if (runtime.instance_lifecycle.isCleanupStarted(instance)) return;
+    const queue = queueOf(instance) orelse {
+        document.rc_flags.garbage = false;
+        return;
+    };
+    // The agent is ending (its queue closed): the old model frees it.
+    if (!queueGarbage(document, instance, queue)) document.rc_flags.garbage = false;
+}
+
+/// Push the garbage tree rooted at `root` (`instance`) on `queue`; false
+/// when the queue refused it (closed: its agent ending).
+fn queueGarbage(root: *NodeBase, instance: *runtime.Instance, queue: *DeferredTeardown) bool {
     // The memory bound counts nodes, so the tree weighs its nodes - up to
     // the bound itself, past which one tree alone has the next safe point
     // free it. The walk is the one its slices then make to free them: one
@@ -139,13 +161,20 @@ pub fn settle(root: *NodeBase, detached_trees: ?u32) void {
         .dying = .{ .memory = &runtime.BrowserScope.ofInstance(instance).dom_memory, .bytes = measure.bytes },
         // The fresh rule's evidence (DeferredTeardown.isFresh; 0 = OLD).
         .min_generation = measure.min_generation,
-    })) {
-        // The agent is ending (its queue closed): the old model frees it.
-        root.rc_flags.garbage = false;
-        return;
-    }
+    })) return false;
     queue.books.queued += 1;
     queue.books.queued_bytes += measure.bytes;
+    return true;
+}
+
+/// Whether `node` is being torn down by the counts: inside a slice of its
+/// agent's deferred teardown queue (`runGarbageTree`'s), and not inside a
+/// realm's coordinated teardown, which frees what its realm holds whatever
+/// the counts say. There a tree's whole host-including subtree is garbage.
+pub fn inCountsTeardown(node: *NodeBase) bool {
+    const instance = instanceOf(node) orelse return false;
+    const queue = queueOf(instance) orelse return false;
+    return queue.slicing and !runtime.cleanup_coordinator.isContextTearingDown();
 }
 
 /// The owner a realm's garbage is queued under: its ContextData, whose end
@@ -195,8 +224,8 @@ fn runGarbageTree(item: *DeferredTeardown.Item, budget: usize) DeferredTeardown.
     // Resurrected (the flag went where it was held again).
     if (!root.rc_flags.garbage) return nothing;
     const refcount = @import("refcount.zig");
-    const detached = if (root.node_type == NodeBase.DOCUMENT_NODE) refcount.documentDetachedTrees(root) else null;
-    if (!isGarbageRoot(root, detached)) {
+    const foreign = if (root.node_type == NodeBase.DOCUMENT_NODE) refcount.documentForeignHolds(root) else null;
+    if (!isGarbageRoot(root, foreign)) {
         resurrect(root);
         return nothing;
     }
@@ -205,6 +234,17 @@ fn runGarbageTree(item: *DeferredTeardown.Item, budget: usize) DeferredTeardown.
     // realm holds a count on a garbage tree, so it is unwrapped, and
     // Node.deinitNodeByType's retired-realm rule returns its storage.
     const books: ?*Books = if (queueOf(instance)) |queue| &queue.books else null;
+    // A Document goes after every detached tree that names it: one still to
+    // be freed - garbage itself, queued (a held one would have kept the
+    // document from being garbage: decision D6) - keeps this slice waiting,
+    // with the garbage flag kept,
+    // and the last of them queues the document again
+    // (refcount.documentWaitsForTrees, queueWaitingDocument). A detached
+    // tree's teardown reads its node document (an HTMLScriptElement's or
+    // HTMLLinkElement's: dom.document_rendering.unblock), and the queue's
+    // order alone does not keep that (it runs fresh trees newest first);
+    // freed first, the document was read freed (lane docfree1).
+    if (root.node_type == NodeBase.DOCUMENT_NODE and refcount.documentWaitsForTrees(root)) return nothing;
     // A Document, or inside a realm's coordinated teardown (a realm ended
     // within another's runs its drain there): the root's own teardown, in
     // one go - it frees the whole tree.
