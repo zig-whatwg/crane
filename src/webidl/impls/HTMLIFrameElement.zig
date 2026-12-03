@@ -6938,8 +6938,11 @@ fn runIframeLoadEventSteps(element: *runtime.Instance) void {
     const child_document = activeDocumentOf(internal.integration);
     // Step 3: "If childDocument has its mute iframe load flag set, then
     // return." The document was opened during an earlier load event at this
-    // element (the document open steps, step 14). Its load still no longer
-    // delays the container document's, below.
+    // element (the document open steps, step 14), and not opened again
+    // since: each open assigns the flag (step 14's stated deviation; the
+    // load of a parser opened inside the document's load event never reaches
+    // these steps at all - Document's completeLoading). Its load still no
+    // longer delays the container document's, below.
     const muted = if (child_document) |child| document_lifecycle.isIframeLoadMuted(child) else false;
     if (!muted) {
         // Step 4: the pending resource-timing start time is still set - the

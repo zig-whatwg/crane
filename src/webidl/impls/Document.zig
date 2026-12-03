@@ -2924,7 +2924,42 @@ pub fn call_open(instance: *runtime.Instance, unused1: webidl.Opt(runtime.DOMStr
     // Step 14: "If document's iframe load in progress flag is set, then set
     // document's mute iframe load flag." A load handler that writes to its
     // frame's document does not make the frame fire load again.
-    if (internal.iframe_load_in_progress) internal.mute_iframe_load = true;
+    //
+    // Stated deviation, golden rule 2 [ruling docclose1-1]: no newer spec
+    // (whatwg/html#4292, open since 2019: the flag "doesn't seem to
+    // accurately capture what UAs do"), and Chrome, Firefox and Safari agree
+    // on two things the flag does not say (lane docclose1's probe, 2026-12-03:
+    // Chrome 157/158, Firefox 161, Safari 27.0.1; tmp/probes/docclose1/).
+    // (A) A document opened while its own load event is being dispatched -
+    //   in its window's load listeners, in its container's (the iframe's load
+    //   is dispatched inside the window's), in its first pageshow listeners,
+    //   in a microtask any of them queues, or in the load listeners of an
+    //   initial about:blank's iframe as it is inserted - fires no load at its
+    //   window and none at its container when the parser made here ends:
+    //   `load_aborted` below, which completeLoading reads. HTML's "the end"
+    //   step 11.5 fires load whatever the moment. The span is Blink's and
+    //   WebKit's, which include pageshow (Chrome and Safari fire no load for
+    //   an open in a pageshow listener; Firefox, whose span ends before
+    //   pageshow, does).
+    // (B) The mute lasts until the next open: opened again in a later task,
+    //   the document fires load at its window and then at its iframe in all
+    //   three browsers, so this step ASSIGNS the flag rather than only setting
+    //   it.
+    // The engines: Blink document.cc (f91a7dfac24e) Document::ImplicitOpen
+    // resets load_event_progress_ to kLoadEventNotRun unless it is
+    // kLoadEventInProgress, which Document::DispatchLoadEventAndFinalize holds
+    // around LocalDOMWindow::DispatchLoadAndPageshowEvents (the window's load,
+    // the owner's load from DispatchLoadEvent, pageshow), and ShouldComplete is
+    // false while it does. Gecko Document::Open (04739ed73236) sets
+    // mSkipLoadEventAfterClose to mLoadEventFiring, which
+    // nsDocumentViewer::LoadComplete holds around the window's load, and
+    // nsDocLoader::DocLoaderIsEmpty fires a document.open load only when it
+    // is clear. WebKit Document::implicitClose (7c6264d687e6) fires no load
+    // while m_processingLoadEvent, which spans dispatchWindowLoadEvent and
+    // dispatchPageshowEvent, and FrameLoader::didExplicitOpen clears
+    // m_didCallImplicitClose so that a later open loads again.
+    internal.mute_iframe_load = internal.iframe_load_in_progress;
+    internal.load_aborted = internal.in_load_event or internal.iframe_load_in_progress;
 
     // Step 15: "Set document to no-quirks mode."
     internal.mode = .no_quirks;
@@ -5616,7 +5651,10 @@ fn completeLoading(document: *runtime.Instance) void {
     // ends without load, pageshow or its container's load - as Gecko's
     // nsDocumentViewer::LoadComplete for an NS_BINDING_ABORTED load. Its
     // readiness still becomes "complete" (as "abort a parser" step 5 leaves
-    // a document whose parser a navigation aborted).
+    // a document whose parser a navigation aborted). So does the load of a
+    // parser document.open() made while the document's load event was being
+    // dispatched (the document open steps, step 14's stated deviation): the
+    // load under way fires the events, once, and this one fires none.
     if (getInternal(document)) |internal| if (internal.load_aborted) {
         updateReadiness(document, ._complete_);
         return;
@@ -5629,10 +5667,18 @@ fn completeLoading(document: *runtime.Instance) void {
     @import("dom").performance_timeline.recordLoadTiming(document.ctx, .load_event_start);
     // Step 9.5: "Fire an event named load at window, with legacy target
     // override flag set" - the event's target is this document (DOM
-    // dispatch step 5). The load event is under way until page showing
-    // (step 9.10): a load listener that unloads this document (it removes
-    // the document's frame) gets pagehide and visibilitychange
-    // (`unloadSteps` step 10).
+    // dispatch step 5). The load event is under way from here until
+    // pageshow has fired (step 9.11), with the container's load event steps
+    // between: Blink's kLoadEventInProgress (Document::
+    // DispatchLoadEventAndFinalize around DispatchLoadAndPageshowEvents) and
+    // WebKit's m_processingLoadEvent (Document::implicitClose). A load
+    // listener that unloads this document (it removes the document's frame)
+    // gets pagehide and visibilitychange (`unloadSteps` step 10), and a
+    // document.open() in any of these listeners mutes the load of the parser
+    // it makes (the document open steps, step 14's stated deviation).
+    const load_event_realm = document.ctx;
+    const load_event_had_engine = load_event_realm.hasEngine();
+    const load_event_generation = runtime.SlabAllocator.generationOf(document);
     if (getInternal(document)) |loading| loading.in_load_event = true;
     fireAtWindow(document, window, "load");
     // Step 9.8: the load event end time.
@@ -5645,7 +5691,7 @@ fn completeLoading(document: *runtime.Instance) void {
     const internal = getInternal(document) orelse return;
     // The window's load listeners ran script: a document they took out of
     // its navigable (they removed its frame) finishes nothing more.
-    if (!isShownByItsWindow(document)) return;
+    if (!isShownByItsWindow(document)) return endLoadEvent(document, load_event_realm, load_event_had_engine, load_event_generation);
     // "Completely finish loading" steps 3-5, moved before steps 9.9-9.11
     // (above): the container's load event steps, now, in its realm (the
     // iframe load event steps, or a load at an object or embed element).
@@ -5668,15 +5714,17 @@ fn completeLoading(document: *runtime.Instance) void {
     const container = @import("dom").navigable_container.of(window);
     const was_showing = internal.page_showing;
     internal.page_showing = true;
-    internal.in_load_event = false;
     if (container) |element| runContainerLoadEventSteps(element);
     // Step 9.11: pageshow, persisted false - unless the document was showing
     // already, or the container's listeners left it not fully active (they
     // removed the frame: its document is destroyed, and had its pagehide).
     // A navigation they started has not committed: the document is still
     // active, and gets its pageshow.
-    if (!isShownByItsWindow(document)) return;
+    if (!isShownByItsWindow(document)) return endLoadEvent(document, load_event_realm, load_event_had_engine, load_event_generation);
     if (!was_showing) firePageShow(document, window);
+    // The load event is over (Blink's kLoadEventCompleted): a document.open()
+    // from here on - the parent's load listeners, below - loads again.
+    endLoadEvent(document, load_event_realm, load_event_had_engine, load_event_generation);
     // The document is shown: its first rendering opportunity reveals it
     // (HTML "update the rendering" step 6), whether or not script asked for
     // an animation frame.
@@ -5709,6 +5757,17 @@ fn completeLoading(document: *runtime.Instance) void {
     // loaded time. Its wait starts in a task queued behind the container's
     // load event, so a refresh of no time never overtakes that event.
     if (internal.declarative_refresh != null) queueLifecycleTask(document, .declarative_refresh);
+}
+
+/// completeLoading's load event is over for `document`: `in_load_event`,
+/// set as step 9.5 fired load at its window, is cleared - unless its
+/// listeners ended the realm or took the document away (`generation` is the
+/// document's when the load event began). Unloading clears it too
+/// (`unloadSteps`).
+fn endLoadEvent(document: *runtime.Instance, realm: runtime.Context, had_engine: bool, generation: u64) void {
+    if (had_engine and !realm.hasEngine()) return;
+    if (runtime.SlabAllocator.generationOf(document) != generation) return;
+    if (getInternal(document)) |internal| internal.in_load_event = false;
 }
 
 /// html_core.navigation.observer: a lifecycle milestone of `document`, its
