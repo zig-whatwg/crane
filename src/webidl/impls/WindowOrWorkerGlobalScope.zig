@@ -356,10 +356,6 @@ fn settleInTask(global: *runtime.Instance, bitmap: ?*dom.image_bitmaps.Bitmap) !
     // "Queue a global task on the bitmap task source given this": a
     // Window's runs only while its Document is fully active. No loop (a
     // bare realm's): the steps run now.
-    const global = runtime.global_tasks.realmGlobal(realm) orelse {
-        BitmapTask.run(task);
-        return result.take();
-    };
     runtime.global_tasks.queueGlobalTask(global, .bitmap, BitmapTask.run, task, BitmapTask.drop) catch BitmapTask.run(task);
     // 7.
     return result.take();
