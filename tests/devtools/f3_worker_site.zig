@@ -71,6 +71,8 @@ pub const Request = struct {
     target: []u8,
     /// Its User-Agent, if it had one. OWNED.
     user_agent: ?[]u8,
+    /// Its X-Worker header (the tests' extra header), if it had one. OWNED.
+    x_worker: ?[]u8 = null,
 };
 
 pub const Site = struct {
@@ -99,6 +101,7 @@ pub const Site = struct {
         for (self.requests.items) |r| {
             self.allocator.free(r.target);
             if (r.user_agent) |ua| self.allocator.free(ua);
+            if (r.x_worker) |x| self.allocator.free(x);
         }
         self.requests.deinit(self.allocator);
         self.allocator.destroy(self);
@@ -112,6 +115,16 @@ pub const Site = struct {
     /// The User-Agent of the last request for `target`, copied into
     /// `buffer`; null when none came (or it had none).
     pub fn userAgentOf(self: *Site, target: []const u8, buffer: []u8) ?[]const u8 {
+        return self.headerOf(target, .user_agent, buffer);
+    }
+
+    /// The X-Worker header of the last request for `target`, as
+    /// `userAgentOf`.
+    pub fn xWorkerOf(self: *Site, target: []const u8, buffer: []u8) ?[]const u8 {
+        return self.headerOf(target, .x_worker, buffer);
+    }
+
+    fn headerOf(self: *Site, target: []const u8, comptime field: enum { user_agent, x_worker }, buffer: []u8) ?[]const u8 {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
         var i = self.requests.items.len;
@@ -119,9 +132,9 @@ pub const Site = struct {
             i -= 1;
             const r = self.requests.items[i];
             if (!std.mem.eql(u8, r.target, target)) continue;
-            const ua = r.user_agent orelse return null;
-            const n = @min(ua.len, buffer.len);
-            @memcpy(buffer[0..n], ua[0..n]);
+            const value = @field(r, @tagName(field)) orelse return null;
+            const n = @min(value.len, buffer.len);
+            @memcpy(buffer[0..n], value[0..n]);
             return buffer[0..n];
         }
         return null;
@@ -166,14 +179,16 @@ pub const Site = struct {
         return null;
     }
 
-    fn record(self: *Site, target: []const u8, user_agent: ?[]const u8) void {
+    fn record(self: *Site, target: []const u8, user_agent: ?[]const u8, x_worker: ?[]const u8) void {
         const owned_target = self.allocator.dupe(u8, target) catch return;
         const owned_ua: ?[]u8 = if (user_agent) |ua| self.allocator.dupe(u8, ua) catch null else null;
+        const owned_x: ?[]u8 = if (x_worker) |x| self.allocator.dupe(u8, x) catch null else null;
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
-        self.requests.append(self.allocator, .{ .target = owned_target, .user_agent = owned_ua }) catch {
+        self.requests.append(self.allocator, .{ .target = owned_target, .user_agent = owned_ua, .x_worker = owned_x }) catch {
             self.allocator.free(owned_target);
             if (owned_ua) |ua| self.allocator.free(ua);
+            if (owned_x) |x| self.allocator.free(x);
         };
     }
 
@@ -188,7 +203,7 @@ pub const Site = struct {
         var parts = std.mem.tokenizeScalar(u8, head[0..line_end], ' ');
         _ = parts.next() orelse return;
         const target = parts.next() orelse return;
-        self.record(target, headerValue(head, "user-agent"));
+        self.record(target, headerValue(head, "user-agent"), headerValue(head, "x-worker"));
         const path = if (std.mem.indexOfScalar(u8, target, '?')) |q| target[0..q] else target;
         const Page = struct { status: u16 = 200, reason: []const u8 = "OK", content_type: []const u8 = "text/javascript", body: []const u8 };
         const page: Page = if (std.mem.eql(u8, path, "/page.html") or std.mem.eql(u8, path, "/other/page.html"))
