@@ -282,6 +282,21 @@ pub const ServiceWorkerStep = struct {
 pub fn handleFetchStart(params: *FetchParams) HttpFetchError!?ServiceWorkerStep {
     const request = params.request;
     if (request.service_workers_mode != .all) return null;
+    // Stated, golden rule 2 (ruling swtiming1-2): the fetch timing info's
+    // service worker items are this hop's. The spec sets them at 3.5.2-3.5.3
+    // (and 3.6) and never clears them, so a navigation's redirect - every hop
+    // of which reaches this step, its redirect mode "manual" - would report
+    // an earlier hop's worker for a final request no worker saw. Chrome
+    // starts each redirect's load timing afresh (NavigationURLLoaderImpl::
+    // FollowRedirect resets head_update_params_) and WebKit too
+    // (NetworkResourceLoader::continueWillSendRequest resets its
+    // ServiceWorkerTimingInfo and workerStart for a navigation's redirect);
+    // w3c/resource-timing#119: workerStart is "about the worker that handled
+    // the final request after redirects". A hop that does not come here - a
+    // subresource's after the network's redirect, "none" since step 4.2 -
+    // keeps the worker that fell back on its first hop, as both browsers do.
+    params.timing_info.final_service_worker_start_time = 0;
+    params.timing_info.service_worker_timing_info = null;
     const route = request.service_worker orelse return null;
     // 3.3. serviceWorkerStartTime: the coarsened shared current time (the
     // fetch timing info's clock; Resource Timing coarsens on conversion).
@@ -295,6 +310,23 @@ pub fn handleFetchStart(params: *FetchParams) HttpFetchError!?ServiceWorkerStep 
     };
 }
 
+/// HTTP fetch step 3.6: Handle Fetch returned a service worker timing info,
+/// `timing` - here the fetch event's, its worker having fallen back to the
+/// network (service_worker_fetch.Call.Answer.timing_info) - and step 4, the
+/// network, is next. `start_time` is step 3.3's serviceWorkerStartTime.
+pub fn serviceWorkerFallback(params: *FetchParams, timing: @import("../internal/fetch_timing.zig").ServiceWorkerTimingInfo, start_time: f64) void {
+    // 3.6. The fetch timing info's service worker timing info: Navigation
+    // Timing's workerStart and fetchStart read it.
+    params.timing_info.service_worker_timing_info = timing;
+    // Stated (ruling swtiming1-1): 3.5.2's final service worker start time
+    // too, which the spec sets only for a response - Resource Timing's
+    // workerStart reads it, and Chrome (ServiceWorkerSubresourceLoader's
+    // RewriteResponseHead: service_worker_start_time) and WebKit
+    // (NetworkResourceLoader keeps workerStart through
+    // serviceWorkerDidNotHandle) keep it for a subresource the worker let go.
+    params.timing_info.final_service_worker_start_time = start_time;
+}
+
 /// HTTP fetch step 3.5, for the response (taken) a service worker answered
 /// with, then step 6 (its redirect status, by the request's redirect mode:
 /// a redirect followed runs main fetch again - and, the service-workers
@@ -303,11 +335,46 @@ pub fn handleFetchStart(params: *FetchParams) HttpFetchError!?ServiceWorkerStep 
 /// responses either (HTTP fetch has none yet).
 pub fn serviceWorkerResponse(allocator: Allocator, params: *FetchParams, response: *InternalResponse, start_time: f64) HttpFetchError!HttpFetchNext {
     const request = params.request;
+    // The moment this step received fetchResponse.
+    const received = getCurrentTimeMs();
     // 3.5.2. The fetch timing info's final service worker start time.
     params.timing_info.final_service_worker_start_time = start_time;
     // 3.5.3. The fetch timing info's service worker timing info: the
     // response's (Create Fetch Event and Dispatch step 18 set it).
     params.timing_info.service_worker_timing_info = response.service_worker_timing_info;
+    // Stated, golden rule 2 (ruling swtiming1-3): the final network-request
+    // and network-response start times, which only HTTP-network fetch sets,
+    // so the spec leaves requestStart and responseStart 0 - below fetchStart
+    // - for a worker's response. The browsers split three ways:
+    // - Chrome: requestStart is the fetch event's dispatch time
+    //   (ServiceWorkerMainResourceLoader / ServiceWorkerSubresourceLoader:
+    //   send_start = dispatch_event_time, "Exposed as
+    //   PerformanceResourceTiming#requestStart"), responseStart the moment
+    //   the worker's response reached the loader (receive_headers_start in
+    //   StartResponse).
+    // - Firefox: requestStart is the fetch event's handling
+    //   (PerformanceTimingData::RequestStartHighRes falls back to
+    //   mWorkerRequestStart, HandleFetchEventStart), and responseStart falls
+    //   back to requestStart (ResponseStartHighRes).
+    // - Safari: the Response object's own network load metrics
+    //   (ServiceWorkerFetch: didFinish(response->networkLoadMetrics())) -
+    //   the inner fetch's for respondWith(fetch()), none for a constructed
+    //   Response, whose responseStart is then 0 (wpt.fyi 8becd6459e,
+    //   resource-timing.sub.https.html "Generated response ... got 0").
+    // requestStart = the dispatch time has a majority (Chrome and Firefox),
+    // and so has a non-zero responseStart (Chrome and Firefox; Safari too
+    // for respondWith(fetch())). Chrome's arrival moment for responseStart
+    // completes one shipping browser's behaviour and is the meaning
+    // w3c/resource-timing#119 states ("responseStart means when the
+    // respondWith() promise resolves"), the one service-workers/
+    // service-worker/resource-timing-fetch-variants.https.html's delay
+    // subtests check (Chrome PASS; Firefox, Safari FAIL), and the same rule
+    // Crane follows for an HTTP cache hit (the moment the cache answered,
+    // httpNetworkOrCacheFetch below). A response with no dispatch time (a
+    // raced network response, Handle Fetch 13.3.4) has its arrival for both.
+    const dispatched = if (response.service_worker_timing_info) |sw| sw.fetch_event_dispatch_time else 0;
+    params.timing_info.final_network_request_start_time = if (dispatched != 0) dispatched else received;
+    params.timing_info.final_network_response_start_time = received;
     // Stated: the client made no connection, so its final connection
     // timing info is a reused connection's at its fetch start, with no TLS
     // time - Chrome, Firefox and Safari all report connectStart ==

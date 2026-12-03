@@ -139,3 +139,40 @@ test "swtiming1 HTTP fetch step 3: a request whose service-workers mode is none 
     try testing.expectEqual(@as(f64, 5), job.timing_info.final_service_worker_start_time);
     try testing.expectEqual(@as(f64, 6), job.timing_info.service_worker_timing_info.?.fetch_event_dispatch_time);
 }
+
+test "swtiming1 HTTP fetch step 3.6: a fallback after the fetch event keeps the worker's timing info and start time for the network's response" {
+    var workers: Workers = .{};
+    const req = try request(&workers);
+    defer req.deinit();
+    const job = try FetchJob.create(testing.allocator, req, false, .{});
+    defer job.destroy();
+    const step = try job.start();
+    try testing.expect(step == .service_worker);
+    // Step 3.3's serviceWorkerStartTime, taken as the worker was asked.
+    const start_time = job.service_worker_start_time;
+    try testing.expect(start_time > 0);
+    const timing: ServiceWorkerTimingInfo = .{ .start_time = start_time + 1, .fetch_event_dispatch_time = start_time + 2 };
+    workers.answer(.{ .timing_info = timing });
+    const answer = step.service_worker.take().?;
+    try testing.expect(answer == .timing_info);
+    // Step 4: the network answers it.
+    try testing.expect(try job.resumeServiceWorker(.{ .timing_info = answer.timing_info }) == .network);
+    try testing.expectEqual(start_time, job.timing_info.final_service_worker_start_time);
+    const kept = job.timing_info.service_worker_timing_info.?;
+    try testing.expectEqual(timing.start_time, kept.start_time);
+    try testing.expectEqual(timing.fetch_event_dispatch_time, kept.fetch_event_dispatch_time);
+}
+
+test "swtiming1 HTTP fetch step 3: a fallback with no fetch event (Handle Fetch returned null) records no worker timing" {
+    var workers: Workers = .{};
+    const req = try request(&workers);
+    defer req.deinit();
+    const job = try FetchJob.create(testing.allocator, req, false, .{});
+    defer job.destroy();
+    const step = try job.start();
+    workers.answer(.fallback);
+    _ = step.service_worker.take().?;
+    try testing.expect(try job.resumeServiceWorker(.fallback) == .network);
+    try testing.expectEqual(@as(f64, 0), job.timing_info.final_service_worker_start_time);
+    try testing.expect(job.timing_info.service_worker_timing_info == null);
+}
