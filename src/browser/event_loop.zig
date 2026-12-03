@@ -1119,9 +1119,13 @@ pub const EventLoop = struct {
         return true;
     }
 
+    /// Collected trees wait for their teardown, or finalizers the engine's
+    /// collector queued wait for their slices (lane finpace1: a slice a turn,
+    /// engine.runEngineTasks): the loop turns again instead of waiting - an
+    /// idle agent finalizes in back-to-back slices, its timers between them.
     fn deferredPending(self: *const Self) bool {
         const queue = self.deferred_teardown orelse return false;
-        return !queue.isEmpty();
+        return !queue.isEmpty() or queue.finalizersWaiting();
     }
 
     /// HTML "perform a microtask checkpoint", the agent's.

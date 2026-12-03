@@ -294,6 +294,12 @@ pub const DeferredTeardown = struct {
     /// What the queue owes the next safe point (see `algorithm_depth`). One
     /// byte, which the agent's adapter also writes (`owedWord`).
     owed: Owed = .{},
+    /// THE FINALIZERS' PACING (lane finpace1): binding exits that let the
+    /// finalizers owed pass without asking the adapter - a slice ran out of
+    /// time and its pacing gap runs (FinalizerSteps.Ran.skip). A collection
+    /// that queues more (`Owed.batch`) ends the wait at once. A decrement
+    /// per exit, so a paced backlog costs a binding exit one compare more.
+    finalizer_skip: u32 = 0,
     /// What the agent's adapter runs at a safe point when the agent's DOM
     /// memory moved past its report step (`Owed.report`; runtime.gc.
     /// ExternalMemory): it tells its engine. Set by the adapter while the
@@ -442,12 +448,18 @@ pub const DeferredTeardown = struct {
         /// that callback's script (`runFresh`). Set by the adapter's
         /// collector callback with `finalizers`, and by `leaveCallback`.
         fresh: bool = false,
-        _: u3 = 0,
+        /// A collection queued finalizers or recorded node releases since
+        /// the queue last asked the adapter: the next binding exit asks
+        /// whatever its pacing (`finalizer_skip`; lane finpace1). Set by the
+        /// adapter's collector callback with `finalizers`.
+        batch: bool = false,
+        _: u2 = 0,
 
-        /// `finalizers` and `fresh`, as the bits of the queue's owed word an
-        /// adapter's collector callback sets.
+        /// `finalizers`, `fresh` and `batch`, as the bits of the queue's
+        /// owed word an adapter's collector callback sets.
         pub const finalizers_mask: u8 = @bitCast(Owed{ .finalizers = true });
         pub const fresh_mask: u8 = @bitCast(Owed{ .fresh = true });
+        pub const batch_mask: u8 = @bitCast(Owed{ .batch = true });
 
         pub inline fn any(self: Owed) bool {
             return @as(u8, @bitCast(self)) != 0;
@@ -467,13 +479,18 @@ pub const DeferredTeardown = struct {
         data: ?*anyopaque,
     };
 
-    /// The adapter's steps for `Owed.finalizers`, and their data: run every
-    /// finalizer that waits. False when they could not run here - the
-    /// returning binding left an exception pending, which engine work would
-    /// clear, or a finalizer is already on the stack - and still wait: the
-    /// queue owes them to the next exit.
+    /// The adapter's steps for `Owed.finalizers`, and their data: run a
+    /// SLICE of the finalizers that wait (lane finpace1: at most 500 us at a
+    /// binding's return, then none for the pacing gap - Blink's mutator
+    /// finalizes at most 500 us at an allocation, V8 15.7.112.43
+    /// src/heap/cppgc-internal/object-allocator.cc:265). `Ran.done` false
+    /// when some still wait - the slice ran out of time, the pacing gap
+    /// runs, the returning binding left an exception pending, which engine
+    /// work would clear, or a finalizer is already on the stack: the queue
+    /// owes them to the next exit, and lets `Ran.skip` exits pass before it
+    /// asks again (`finalizer_skip`).
     pub const FinalizerSteps = struct {
-        run: *const fn (data: ?*anyopaque) bool,
+        run: *const fn (data: ?*anyopaque) Ran,
         /// Run the FRESH ones only (`runFresh`): those whose object was made
         /// at or after `innermost` on the callback clock (a script-called
         /// constructor's stamp, or what `freshSerialOf` answers for its
@@ -489,6 +506,14 @@ pub const DeferredTeardown = struct {
         pub const Fresh = struct {
             done: bool,
             waiting: u32,
+            /// As `Ran.skip`: the exits the queue lets pass before it asks
+            /// again (a slice ran out of time, or its pacing gap runs).
+            skip: u32 = 0,
+        };
+
+        pub const Ran = struct {
+            done: bool,
+            skip: u32 = 0,
         };
     };
 
@@ -892,8 +917,9 @@ pub const DeferredTeardown = struct {
         // free and what the report tells the engine about.
         if (self.owed.finalizers) self.runFinalizers();
         const owed = self.owed;
-        // Finalizers that still wait stay owed.
-        self.owed = .{ .finalizers = owed.finalizers, .fresh = owed.fresh };
+        // Finalizers that still wait stay owed, and so does a batch a
+        // collection queued while they ran.
+        self.owed = .{ .finalizers = owed.finalizers, .fresh = owed.fresh, .batch = owed.batch };
         if (owed.drain) {
             self.drainAll();
         } else if (owed.relief) {
@@ -927,11 +953,29 @@ pub const DeferredTeardown = struct {
     ///
     /// Only here: at depth zero, from the outermost binding exit - no DOM
     /// algorithm is below a finalizer it runs.
+    ///
+    /// A slice at a time (lane finpace1): while its pacing gap runs, the
+    /// exit lets them pass (`finalizer_skip`) unless a collection queued
+    /// more since (`Owed.batch`).
     fn runFinalizers(self: *DeferredTeardown) void {
         std.debug.assert(self.algorithm_depth == 0);
+        if (self.finalizer_skip != 0 and !self.owed.batch) {
+            self.finalizer_skip -= 1;
+            return;
+        }
         self.owed.finalizers = false;
+        self.owed.batch = false;
         const steps = self.finalizer_steps orelse return;
-        if (!steps.run(steps.data)) self.owed.finalizers = true;
+        const ran = steps.run(steps.data);
+        self.finalizer_skip = ran.skip;
+        if (!ran.done) self.owed.finalizers = true;
+    }
+
+    /// Whether the agent's adapter holds finalizers its collector queued
+    /// that no safe point has run yet (`Owed.finalizers`): the event loop
+    /// keeps turning - it runs a slice a turn - instead of waiting.
+    pub fn finalizersWaiting(self: *const DeferredTeardown) bool {
+        return self.owed.finalizers;
     }
 
     /// The safe point INSIDE A CALLBACK: a binding returned into the script
@@ -942,9 +986,16 @@ pub const DeferredTeardown = struct {
     /// finalizer, the trees, the relief, the report - waits for depth zero.
     fn runFresh(self: *DeferredTeardown) void {
         std.debug.assert(self.algorithm_depth != 0 and self.algorithm_depth == self.callback.depth);
+        // The pacing of `runFinalizers` holds here too.
+        if (self.finalizer_skip != 0 and !self.owed.batch) {
+            self.finalizer_skip -= 1;
+            return;
+        }
         self.owed.fresh = false;
+        self.owed.batch = false;
         const steps = self.finalizer_steps orelse return;
         const result = steps.run_fresh(steps.data, self, self.callback.active, self.callback.outermost);
+        self.finalizer_skip = result.skip;
         // Not here (as `runFinalizers`): nothing was looked at, and the next
         // exit of this callback looks again.
         if (result.done) self.callback.waiting = result.waiting else self.owed.fresh = true;

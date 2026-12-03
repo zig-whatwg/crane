@@ -295,7 +295,9 @@ pub const WorkerEventLoop = struct {
     fn waitBound(self: *WorkerEventLoop) ?u64 {
         if (self.sink.hasPosted()) return 0;
         // A tree still waiting for its teardown: the next turn frees more.
-        if (self.deferred_teardown) |queue| if (!queue.isEmpty()) return 0;
+        // So do finalizers waiting for their slices (lane finpace1: one a
+        // turn, engine.runEngineTasks).
+        if (self.deferred_teardown) |queue| if (!queue.isEmpty() or queue.finalizersWaiting()) return 0;
         var bound: ?u64 = null;
         // To the nanosecond: whole milliseconds, rounded down, read a timer
         // due in under one as "do not wait", and the loop then turned
