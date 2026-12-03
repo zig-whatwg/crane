@@ -62,16 +62,12 @@ pub fn call_constructor(instance: *runtime.Instance, markName: runtime.DOMString
 
     // 7-8. detail: null, or StructuredDeserialize(StructuredSerialize(detail))
     // in the current realm - before the entry is initialized, so that a
-    // DataCloneError leaves none. (StructuredSerializeForStorage: the same
-    // but for SharedArrayBuffer, which a non-isolated realm has not got.)
+    // DataCloneError leaves none (performance_timeline.cloneDetail: a
+    // file-backed Blob kept as a handle; its storage form is queue 145).
     var detail: ?engine.Owned = null;
     defer if (detail) |d| d.release();
     if (options.detail) |value| {
-        if (value != .null) {
-            const record = try engine.structuredSerializeForStorage(ctx, value, ctx.allocator);
-            defer ctx.allocator.free(record);
-            detail = try engine.structuredDeserialize(ctx, record);
-        }
+        if (value != .null) detail = try performance_timeline.cloneDetail(ctx, value);
     }
 
     // 3-4, 6. name, entryType "mark", duration 0 (no end time).
