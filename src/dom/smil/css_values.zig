@@ -89,23 +89,34 @@ pub fn distance(a: Value, b: Value) ?f64 {
     }
 }
 
+pub const Error = Allocator.Error || error{
+    /// Two values that do not combine - path data of different commands,
+    /// a path and an empty one: the layer has no effect, as in Chrome
+    /// (Blink SVGPath: "blending and addition both fail", svg/animations/
+    /// animate-path-*-mismatch.tentative.html and -empty-base).
+    NotCombinable,
+};
+
 /// The value operations animation_function.effectValue combines with.
 pub const Ops = struct {
     allocator: Allocator,
     longhand: Longhand,
 
-    pub fn interpolate(self: Ops, a: Value, b: Value, t: f64) !Value {
+    pub fn interpolate(self: Ops, a: Value, b: Value, t: f64) Error!Value {
         return self.mix(a, 1 - t, b, t, t);
     }
 
-    pub fn add(self: Ops, underlying: Value, value: Value) !Value {
+    pub fn add(self: Ops, underlying: Value, value: Value) Error!Value {
         if (underlying == .color and value == .color) return colorMix(underlying.color, 1, value.color, 1);
-        if (underlying == .css and value == .css) return .{ .css = try interpolation.add(self.allocator, self.longhand, underlying.css, value.css) };
-        return self.retain(value);
+        if (underlying == .css and value == .css) {
+            try self.requireCombinable(underlying.css, value.css);
+            return .{ .css = try interpolation.add(self.allocator, self.longhand, underlying.css, value.css) };
+        }
+        return error.NotCombinable;
     }
 
     /// SMIL Animation 3.3.1: value + last * count.
-    pub fn accumulate(self: Ops, value: Value, last: Value, count: u32) !Value {
+    pub fn accumulate(self: Ops, value: Value, last: Value, count: u32) Error!Value {
         const k: f64 = @floatFromInt(count);
         if (value == .color and last == .color) return colorMix(value.color, 1, last.color, k);
         const scaled = try self.scale(last, k);
@@ -114,7 +125,7 @@ pub const Ops = struct {
     }
 
     /// A delta of 0 of `like`'s type (by-animation starts from it).
-    pub fn zero(self: Ops, like: Value) !Value {
+    pub fn zero(self: Ops, like: Value) Error!Value {
         return self.scale(like, 0);
     }
 
@@ -128,22 +139,40 @@ pub const Ops = struct {
     }
 
     /// `a` * `ka` + `b` * `kb`, with `t` the interpolation's p for CSS values.
-    fn mix(self: Ops, a: Value, ka: f64, b: Value, kb: f64, t: f64) !Value {
+    fn mix(self: Ops, a: Value, ka: f64, b: Value, kb: f64, t: f64) Error!Value {
         if (a == .color and b == .color) return colorMix(a.color, ka, b.color, kb);
-        if (a == .css and b == .css) return .{ .css = try interpolation.interpolate(self.allocator, self.longhand, a.css, b.css, t) };
-        // Values of two kinds do not combine: discrete.
-        return self.retain(if (t < 0.5) a else b);
+        if (a == .css and b == .css) {
+            try self.requireCombinable(a.css, b.css);
+            return .{ .css = try interpolation.interpolate(self.allocator, self.longhand, a.css, b.css, t) };
+        }
+        return error.NotCombinable;
+    }
+
+    /// Numbers and lengths always combine; any other pair (path data, a
+    /// dash array) only when CSS gives it a smooth interpolation - never by
+    /// the discrete fallback css.interpolation would take.
+    fn requireCombinable(self: Ops, a: CssValue, b: CssValue) Error!void {
+        if (simple(a) and simple(b)) return;
+        if (!try interpolation.transitionable(self.allocator, self.longhand, a, b)) return error.NotCombinable;
     }
 
     /// `v` * `k`: the interpolation from v to v + v at k - 1, which is linear
     /// in its parameter for every type here (numbers, lengths, path data).
-    fn scale(self: Ops, v: Value, k: f64) !Value {
+    fn scale(self: Ops, v: Value, k: f64) Error!Value {
         if (v == .color) return colorMix(v.color, k, v.color, 0);
         const doubled = try interpolation.add(self.allocator, self.longhand, v.css, v.css);
         defer doubled.release();
         return .{ .css = try interpolation.interpolate(self.allocator, self.longhand, v.css, doubled, k - 1) };
     }
 };
+
+fn simple(v: CssValue) bool {
+    return switch (v) {
+        .number, .length => true,
+        .calculation => |c| c.computed,
+        else => false,
+    };
+}
 
 fn colorMix(a: [4]f64, ka: f64, b: [4]f64, kb: f64) Value {
     var out: [4]f64 = undefined;

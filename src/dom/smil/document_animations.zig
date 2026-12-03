@@ -1451,7 +1451,11 @@ fn animateLayer(allocator: Allocator, layer: ComputedLayer, computer: ValueCompu
         if (all) paced = animation_function.pacedKeyTimes(distances[0 .. n - 1], &paced_buffer);
     }
     const sample = function.sample(layer.fraction, paced);
-    return try animation_function.effectValue(css_values.Value, ops, &function, parsed.items, sample, layer.repeat, below);
+    return animation_function.effectValue(css_values.Value, ops, &function, parsed.items, sample, layer.repeat, below) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        // Values that do not combine: the layer has no effect.
+        error.NotCombinable => return null,
+    };
 }
 
 /// Computes value strings of one property on one element.
