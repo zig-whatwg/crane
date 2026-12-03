@@ -2,7 +2,9 @@
 //! once more on a new connection for GET, HEAD and OPTIONS (user ruling
 //! 2026-11-28, the browsers' majority per mechanism; FetchJob
 //! retryEmptyResponse has the evidence), and resent by libcurl whatever its
-//! method when the connection was a reused one.
+//! method when the connection was a reused one - which is the one resend:
+//! libcurl's resend that closes empty again is not sent a third time (lane
+//! smalls5, ruling smalls5-2; RFC 9110 9.2.2).
 
 const std = @import("std");
 const testing = std.testing;
@@ -11,6 +13,7 @@ const fetch = @import("fetch");
 const InternalRequest = fetch.internal.InternalRequest;
 const NetworkContext = fetch.network.NetworkContext;
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
+const clock = @import("clock");
 
 /// Loopback TCP server that:
 /// - On `/close-once`: closes the first connection with 0 bytes (causing
@@ -436,5 +439,160 @@ test "netnav2: a fresh connection that closes with no response is resent only fo
         }
         // Every attempt went on a connection of its own.
         for (hits[hits.len - sent ..]) |hit| try testing.expectEqual(@as(u32, 1), hit.index);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lane smalls5 (GH #23 b, ruling smalls5-2): libcurl's own resend counts
+// toward the one retry.
+//
+// libcurl resends a request whose REUSED connection closed with no response
+// byte (curl 8.18.0 lib/transfer.c Curl_retry_request: `conn->bits.reuse`
+// and nothing received), on a new connection. When that resend also closes
+// empty, the failure reaching FetchJob is one on a fresh connection - and
+// FetchJob's fresh-connection resend (GET, HEAD, OPTIONS) sent it a third
+// time. Chromium resends only on a proven (reused) connection
+// (net/http/http_network_transaction.cc HandleIOError -> ShouldResendRequest,
+// `stream_->IsConnectionReused() && !HasReceivedResponse()`, at
+// 263d3deaf7ce), so its resend on a new connection is not resent: 2 attempts.
+// RFC 9110 9.2.2: "A client SHOULD NOT automatically retry a failed automatic
+// retry."
+
+/// The hits of one request on `/always-empty` after a primed connection:
+/// the first on that connection (its second request), the second - curl's
+/// resend - on a new one, and no third.
+fn expectReusedThenFresh(method: []const u8, hits: []const KeepAliveServer.Hit) !void {
+    if (hits.len != 2) {
+        std.debug.print("{s}: {d} attempts, expected 2 (the reused connection's, then libcurl's resend)\n", .{ method, hits.len });
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqual(@as(u32, 2), hits[0].index);
+    try testing.expectEqual(@as(u32, 1), hits[1].index);
+    try testing.expect(hits[0].connection != hits[1].connection);
+}
+
+test "smalls5: a reused connection's request that libcurl resent and that closed empty again is not sent a third time (blocking fetch)" {
+    const allocator = testing.allocator;
+    const server = try KeepAliveServer.start(allocator);
+    defer server.stop();
+
+    var prime_buf: [96]u8 = undefined;
+    var target_buf: [96]u8 = undefined;
+    const prime_url = try server.url(&prime_buf, "/prime");
+    const empty_url = try server.url(&target_buf, "/always-empty");
+
+    var seen: usize = 0;
+    for ([_][]const u8{ "GET", "HEAD", "OPTIONS" }) |method| {
+        var ctx = NetworkContext.init(allocator);
+        defer ctx.deinit();
+        const primed = try doRequest(allocator, &ctx, "GET", prime_url, null);
+        defer allocator.free(primed.body);
+        try testing.expectEqualStrings("primed", primed.body);
+
+        const r = try doRequest(allocator, &ctx, method, empty_url, null);
+        defer allocator.free(r.body);
+        try testing.expect(r.is_error);
+        try testing.expectEqual(fetch.internal.response.NetError.empty_response, r.net_error);
+        var hits_buf: [32]KeepAliveServer.Hit = undefined;
+        const hits = server.hitsOn("/always-empty", &hits_buf);
+        try expectReusedThenFresh(method, hits[seen..]);
+        seen = hits.len;
+    }
+}
+
+/// What an AsyncFetch's client heard.
+const AsyncRecorder = struct {
+    done_calls: usize = 0,
+    failed: bool = false,
+    is_error: bool = false,
+    net_error: fetch.internal.response.NetError = .failed,
+    body: [16]u8 = undefined,
+    body_len: usize = 0,
+
+    fn client(self: *AsyncRecorder) fetch.algorithms.AsyncFetch.Client {
+        return .{ .context = self, .done = done, .alive = alive, .gone = gone };
+    }
+
+    fn done(context: *anyopaque, result: fetch.algorithms.FetchError!fetch.algorithms.FetchResult) void {
+        const self: *AsyncRecorder = @ptrCast(@alignCast(context));
+        self.done_calls += 1;
+        var r = result catch {
+            self.failed = true;
+            return;
+        };
+        defer r.deinit();
+        self.is_error = r.response.response_type == .@"error";
+        self.net_error = r.response.net_error;
+        if (r.response.body) |b| {
+            const bytes = b.getBytes();
+            self.body_len = @min(bytes.len, self.body.len);
+            @memcpy(self.body[0..self.body_len], bytes[0..self.body_len]);
+        }
+    }
+
+    fn alive(_: *anyopaque) bool {
+        return true;
+    }
+
+    fn gone(context: *anyopaque) void {
+        const self: *AsyncRecorder = @ptrCast(@alignCast(context));
+        self.failed = true;
+    }
+};
+
+/// Fetch `url` with `method` on the event loop's network step (AsyncFetch,
+/// the scheduler and `ctx`'s network thread), pumping until it is done.
+fn doAsyncRequest(allocator: Allocator, fetches: *fetch.algorithms.AgentFetches, ctx: *NetworkContext, method: []const u8, url: []const u8) !AsyncRecorder {
+    const req = try InternalRequest.init(allocator, url);
+    req.setMethod(method) catch |err| {
+        req.deinit();
+        return err;
+    };
+    req.network = ctx;
+    req.cache_mode = .no_store;
+    var recorder: AsyncRecorder = .{};
+    _ = try fetch.algorithms.AsyncFetch.start(allocator, req, .{}, fetches, recorder.client());
+    const deadline = clock.monotonicMillis() + 10_000;
+    while (recorder.done_calls == 0 and clock.monotonicMillis() < deadline) {
+        _ = fetches.pump();
+        clock.sleep(std.time.ns_per_ms);
+    }
+    try testing.expectEqual(@as(usize, 1), recorder.done_calls);
+    try testing.expect(!recorder.failed);
+    return recorder;
+}
+
+test "smalls5: a reused connection's request that libcurl resent and that closed empty again is not sent a third time (event-loop fetch)" {
+    try fetch.network.globalInit();
+    defer fetch.network.globalCleanup();
+    const allocator = testing.allocator;
+    const server = try KeepAliveServer.start(allocator);
+    defer server.stop();
+
+    var prime_buf: [96]u8 = undefined;
+    var target_buf: [96]u8 = undefined;
+    const prime_url = try server.url(&prime_buf, "/prime");
+    const empty_url = try server.url(&target_buf, "/always-empty");
+
+    var seen: usize = 0;
+    for ([_][]const u8{ "GET", "HEAD", "OPTIONS" }) |method| {
+        // The context outlives the fetches: its network thread runs their
+        // transfers.
+        var ctx = NetworkContext.init(allocator);
+        defer ctx.deinit();
+        var fetches = fetch.algorithms.AgentFetches.init(allocator);
+        defer fetches.deinit();
+
+        const primed = try doAsyncRequest(allocator, &fetches, &ctx, "GET", prime_url);
+        try testing.expect(!primed.is_error);
+        try testing.expectEqualStrings("primed", primed.body[0..primed.body_len]);
+
+        const r = try doAsyncRequest(allocator, &fetches, &ctx, method, empty_url);
+        try testing.expect(r.is_error);
+        try testing.expectEqual(fetch.internal.response.NetError.empty_response, r.net_error);
+        var hits_buf: [32]KeepAliveServer.Hit = undefined;
+        const hits = server.hitsOn("/always-empty", &hits_buf);
+        try expectReusedThenFresh(method, hits[seen..]);
+        seen = hits.len;
     }
 }

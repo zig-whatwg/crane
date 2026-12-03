@@ -46,11 +46,10 @@ fn read(client: *anyopaque) http_fetch.UserAgentOverride {
     // 157.0.8103.51 headless, the tab at NestedUA/1.0 + fr-FR + an extra
     // header): the dedicated worker's and the nested worker's fetch() both
     // sent `User-Agent: NestedUA/1.0`, `Accept-Language: en-US,en;q=0.9` (the
-    // default) and no extra header. The copy keeps its languages for the
-    // worker's navigator.languages (impls/NavigatorLanguage.zig), which this
-    // lane does not hold - though Chrome's worker navigator.languages is the
-    // default too ([en-US, en] under acceptLanguage fr-FR,de;
-    // tmp/netnav2/probe/cdp_lang.mjs), a follow-up for that file's owner.
+    // default) and no extra header. The copy carries no Accept-Language: the
+    // worker's navigator.languages is the platform's list too, as Chrome's is
+    // ([en-US, en] under acceptLanguage fr-FR,de; ruling smalls5-1,
+    // impls/NavigatorLanguage.zig).
     const snapshot = worker_host.userAgentOverrideOfRealm(global.ctx) orelse return .{};
     return .{ .user_agent = snapshot.user_agent };
 }

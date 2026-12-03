@@ -1192,6 +1192,33 @@ pub fn hasWrapperInOtherWorld(instance: *engine.Instance) bool {
     return found.found;
 }
 
+/// engine.traceChildFromWrappers, the other worlds' half (lane isoedge1,
+/// [ruling isoedge1-1]): `value` - the child's wrapper - set as the private
+/// property `key` on every wrapper `owner` has in a realm of its group but
+/// its own (`eachOtherWrapper`; none for a realm's own Window). Each wrapper
+/// is held by a Global of its own for its set: the cache's handle is only
+/// borrowed, and a set can allocate on V8's heap. How many got the edge.
+/// On the agent's thread, its realm entered, outside the collector.
+pub fn setPrivateOnOtherWorldWrappers(owner: *engine.Instance, key: []const u8, value: *ffi.Value) usize {
+    const Draw = struct {
+        key: []const u8,
+        value: *ffi.Value,
+        drawn: usize = 0,
+
+        fn visit(self: *@This(), borrowed: *ffi.Object) bool {
+            const wrapper = ffi.v8_Global_Clone(@ptrCast(borrowed)) orelse return true;
+            defer ffi.v8_Global_Dispose(wrapper);
+            if (!ffi.v8_Value_IsObject(wrapper)) return true;
+            ffi.v8_Object_SetPrivateRef(@ptrCast(wrapper), self.key.ptr, @intCast(self.key.len), self.value);
+            self.drawn += 1;
+            return true;
+        }
+    };
+    var draw: Draw = .{ .key = key, .value = value };
+    eachOtherWrapper(owner, cacheOf(owner.ctx), &draw, Draw.visit);
+    return draw.drawn;
+}
+
 /// Apply `op` to every live WrapperCache in `instance`'s realm group other
 /// than `except` (the instance's own realm's cache). Used by
 /// `holdForPendingActivity` / `releasePendingActivity` so pending activity

@@ -411,7 +411,7 @@ test "a dedicated worker made after Emulation.setUserAgentOverride reports the o
     try testing.expectEqualStrings("{\"type\":\"boolean\",\"value\":false}", earlier.json);
 }
 
-test "navigator.languages is the whole list - the platform's en-US, en with no override, the override's own list with one - in the page and in a worker" {
+test "navigator.languages is the whole list - the platform's en-US, en with no override; under the page session's override, its own list in the page and still the platform's in a worker" {
     var h: Harness = undefined;
     try h.init(testing.allocator);
     defer h.deinit();
@@ -435,17 +435,29 @@ test "navigator.languages is the whole list - the platform's en-US, en with no o
 
     // Playwright's locale call: an empty userAgent overrides the languages
     // alone. Blink's ParseAndSanitize of the override as given: split at
-    // ',', trimmed, xx_ made xx-, q-values kept. The worker copies its tab's
-    // override as it is made (Chrome's NavigatorLanguage::
-    // EnsureUpdatedLanguage reads the override "to allow for workers to
-    // respect the override").
+    // ',', trimmed, xx_ made xx-, q-values kept.
     _ = try h.call("Emulation.setUserAgentOverride", "{\"userAgent\":\"\",\"acceptLanguage\":\"de_DE, de;q=0.9\"}");
     const page_override = try h.host.evaluate(h.allocator, h.tab, "inPage()", .{}, 5_000);
     defer page_override.deinit(h.allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"de-DE|de-DE,de;q=0.9\"}", page_override.json);
+    // A worker made under the page session's override keeps the platform's
+    // list (ruling smalls5-1). Probe, lane smalls5 2026-12-02 (Chrome
+    // 157.0.8103.51 headless, a page session alone): under acceptLanguage
+    // fr-FR,de the page reports [fr-FR, de] while a dedicated worker and a
+    // nested one both report [en-US, en] (their userAgent is the override).
+    // Blink at 263d3deaf7ce: WorkerNavigator::GetAcceptLanguages reads the
+    // global scope's creation params (core/workers/worker_navigator.cc), and
+    // NavigatorLanguage::EnsureUpdatedLanguage applies only the override of
+    // the context's OWN DevTools session (probe::ApplyAcceptLanguageOverride)
+    // - a client that sends setUserAgentOverride to the worker target's
+    // session reaches the worker, which Crane cannot offer until CDP worker
+    // targets land (GH #87). WebDriver BiDi's emulation.setLocaleOverride is
+    // another mechanism: HTML's navigator.language step 1 ("WebDriver BiDi
+    // emulated language", through the worker's related navigables) reaches
+    // workers, as Firefox 161 does, once src/webdriver gains emulation.
     const worker_override = try h.host.evaluate(h.allocator, h.tab, "askWorker(makeWorker())", .{ .await_promise = true }, 5_000);
     defer worker_override.deinit(h.allocator);
-    try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"de-DE|de-DE,de;q=0.9\"}", worker_override.json);
+    try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"en-US|en-US,en\"}", worker_override.json);
     // The page's array changed with the list ("until the user agent needs
     // to return different values"), and stays the same object after.
     const same = try h.host.evaluate(h.allocator, h.tab, "Object.isFrozen(navigator.languages) && navigator.languages === navigator.languages", .{}, 5_000);

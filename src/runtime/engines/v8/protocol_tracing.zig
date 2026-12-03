@@ -150,6 +150,57 @@ pub fn traceChildChecked(owner: *Instance, child: *Instance, slot: TracedSlot) e
     }
 }
 
+/// engine.traceChildFromWrappers (lane isoedge1, queue 124, GitHub #91;
+/// [ruling isoedge1-1]): the private property `traceChildChecked` sets, on
+/// EVERY wrapper `owner` has - its realm's (`holderOf`: a Window's retained
+/// store) and each other realm's of its group
+/// (protocol_worlds.setPrivateOnOtherWorldWrappers) - and never a wait: an
+/// owner its realm has not wrapped holds nothing in its realm's cache
+/// (`holderOf`'s `.unwrapped` is no holder here). The wait was what kept a
+/// live collection of an owner only an isolated world wrapped: it held the
+/// collection strongly, the collection held its owner, and the owner's
+/// teardown that ends the wait never came. Blink keeps an object from any
+/// world's wrapper (platform/bindings/dom_data_store.h: the main world's
+/// inline, the others' in an ephemeron map), and its collections from the
+/// object (core/dom/node_lists_node_data.h's Members).
+///
+/// The child's wrapper is made once, before any edge, and only for an
+/// owner some wrapper of which can hold it: its failure changes nothing.
+pub fn traceChildFromWrappers(owner: *Instance, child: *Instance, slot: TracedSlot) engine.Error!engine.TracedFrom {
+    var buffer: [128]u8 = undefined;
+    // A slot name too long for a key is a caller's bug, never memory.
+    const key = keyOf(&buffer, slot) orelse return error.OperationFailed;
+    if (owner.ctx.engine_ctx == null) return .none;
+    const entered = support.enter(owner.ctx) catch |err| {
+        try onlyMemory(err);
+        return .none;
+    };
+    defer entered.leave();
+    // The owner's realm's wrapper, held for the length of the call.
+    const holder = holderOf(owner);
+    defer switch (holder) {
+        .object => |object| ffi.v8_Global_Dispose(object),
+        .unwrapped, .none => {},
+    };
+    const own = holder == .object;
+    // Another realm's: one load while the Browser has made no world.
+    const others = protocol_worlds.realmMayHaveWorlds(owner.ctx) and protocol_worlds.hasWrapperInOtherWorld(owner);
+    if (!own and !others) return .none;
+    // The child's wrapper, held for the length of the call.
+    const child_wrapper = support.relevantWrapper(entered.isolate, child) catch |err| {
+        try onlyMemory(err);
+        return .none;
+    };
+    defer ffi.v8_Global_Dispose(child_wrapper);
+    if (!ffi.v8_Value_IsObject(child_wrapper)) return .none;
+    if (own) ffi.v8_Object_SetPrivateRef(@ptrCast(holder.object), key.ptr, @intCast(key.len), child_wrapper);
+    // Each other realm's wrapper read now: making the child's wrapper may
+    // have collected one.
+    const drawn = if (others) protocol_worlds.setPrivateOnOtherWorldWrappers(owner, key, child_wrapper) else 0;
+    if (own) return .relevant_realm;
+    return if (drawn > 0) .other_worlds else .none;
+}
+
 /// The checked operations' failure: out of memory only. Anything else a
 /// step here meets - a realm being torn down, another agent's object - is
 /// what the void forms answered with no edge and no failure, and still is.
