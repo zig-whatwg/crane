@@ -3531,7 +3531,18 @@ fn setUpScriptRequest(request: *fetch.internal.InternalRequest, element: *runtim
     if (nonce.len > 0) try request.setCryptographicNonceMetadata(nonce);
     try request.setIntegrityMetadata(getAttribute(element, "integrity") orelse "");
     const state = script_element_state.of(element);
-    request.parser_metadata = if (state != null and state.?.parser_document != null) .parser_inserted else .not_parser_inserted;
+    // Step 32: "Let parser metadata be "parser-inserted" if el is
+    // parser-inserted, and "not-parser-inserted" otherwise" - for an SVG
+    // script too, which is HTML's (SVG 2 15.2) and keeps its own flag
+    // (prepareSvgScriptElement step 14). CSP 3 6.7.1.1 step 1.3.1: under
+    // 'strict-dynamic' "If the request's parser metadata is
+    // "parser-inserted", return "Blocked"" - read from the HTML state alone,
+    // a parsed or document.write()n SVG <script href> was fetched as
+    // not-parser-inserted and ran (svg/struct/scripted/use-script-not-
+    // executed.html, crane/useclone1-svg-script-strict-dynamic.html; Chrome,
+    // Firefox and Safari block it). Ruling useclone1-6.
+    const parser_inserted = if (state) |s| s.parser_document != null else if (svgScriptState(element)) |flags| flags.parser_inserted else false;
+    request.parser_metadata = if (parser_inserted) .parser_inserted else .not_parser_inserted;
     request.render_blocking = if (state) |s| s.fetch_render_blocking else false;
     request.referrer_policy = fetch.internal.policy_container.referrerPolicyFromAttribute(getAttribute(element, "referrerpolicy"));
 }
