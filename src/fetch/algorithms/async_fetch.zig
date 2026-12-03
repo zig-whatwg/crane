@@ -1134,15 +1134,16 @@ pub const AsyncFetch = struct {
     /// The worker's answer while the network races it.
     fn raceWorkerAnswered(self: *AsyncFetch, answer: service_worker_fetch.Call.Answer) bool {
         switch (answer) {
-            .fallback => {
+            .fallback, .timing_info => {
                 // Case 3: the race's response, as soon as it has one.
                 if (self.race.kept) |kept| {
                     self.race.kept = null;
                     self.raceTakeNetwork(kept);
                 } else if (self.race.network == null) {
-                    // No network side: HTTP fetch step 4, the network.
+                    // No network side: HTTP fetch step 4, the network (3.6
+                    // first, with the worker's timing).
                     self.service_worker_call = null;
-                    self.advance(self.job.resumeServiceWorker(.fallback));
+                    self.advance(self.job.resumeServiceWorker(self.attachRelay(answer)));
                 } else {
                     self.race.fallback = true;
                 }
@@ -1231,6 +1232,7 @@ pub const AsyncFetch = struct {
     fn attachRelay(self: *AsyncFetch, answer: service_worker_fetch.Call.Answer) FetchJob.ServiceWorkerAnswer {
         return switch (answer) {
             .fallback => .fallback,
+            .timing_info => |timing| .{ .timing_info = timing },
             .network_error => .network_error,
             .response => |r| blk: {
                 const relay = r.body orelse break :blk .{ .response = r.response };
