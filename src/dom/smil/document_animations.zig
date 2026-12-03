@@ -1189,11 +1189,23 @@ fn animateAttributeValue(allocator: Allocator, view: anytype, timed_element: *co
     // SMIL Animation 3.2.2: "If any values ... are not legal, the animation
     // will have no effect." A boolean is "true" or "false" (SVG 2
     // types.html, <boolean>).
-    // TODO(svgenum1): an enumeration's values are checked against its
-    // keyword table once dom.svg_enumerations is on this branch.
+    // An enumeration's are its keywords, matched literally (SVG 2 types.html
+    // #InvalidValues; dom.svg_enumerations), as Blink's SVGEnumeration::
+    // SetValueAsString and Gecko's SVGAnimatedEnumeration::SMILEnum::
+    // ValueFromString refuse any other: no effect then.
     if (value_type == .boolean) {
         for (function.values.items) |value| {
             if (!std.mem.eql(u8, value, "true") and !std.mem.eql(u8, value, "false")) return null;
+        }
+    }
+    if (value_type == .enumeration and namespace == null) {
+        if (attribute_types.enumerationOf(target_name, local_name)) |keywords| {
+            for (function.values.items) |value| {
+                const known = for (keywords.keywords) |keyword| {
+                    if (std.mem.eql(u8, keyword.name, value)) break true;
+                } else false;
+                if (!known) return null;
+            }
         }
     }
     return discreteValue(&function, timed_element, time);
