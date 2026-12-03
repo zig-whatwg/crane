@@ -143,7 +143,7 @@ const Ops = struct {
         // Lists of different lengths: discretely, by halves.
         if (!self.compatible(a, b)) return if (t < 0.5) a.borrowed() else b.borrowed();
         // A length is interpolated in the "to" value's unit.
-        var out = try self.make(b.nums.len, b);
+        const out = try self.make(b.nums.len, b);
         for (out.nums, 0..) |*n, i| {
             const from = self.componentIn(a, i, self.unitAt(b, i));
             n.* = from + (b.nums[i] - from) * t;
@@ -154,7 +154,7 @@ const Ops = struct {
     /// underlying + value, in the underlying value's units.
     pub fn add(self: Ops, underlying: Value, value: Value) !Value {
         if (!self.compatible(underlying, value)) return value.borrowed();
-        var out = try self.make(underlying.nums.len, underlying);
+        const out = try self.make(underlying.nums.len, underlying);
         for (out.nums, 0..) |*n, i| n.* = underlying.nums[i] + self.componentIn(value, i, self.unitAt(underlying, i));
         return out;
     }
@@ -162,7 +162,7 @@ const Ops = struct {
     /// value + last * count, in `value`'s units.
     pub fn accumulate(self: Ops, value: Value, last: Value, count: u32) !Value {
         if (!self.compatible(value, last)) return value.borrowed();
-        var out = try self.make(value.nums.len, value);
+        const out = try self.make(value.nums.len, value);
         const times: f64 = @floatFromInt(count);
         for (out.nums, 0..) |*n, i| n.* = value.nums[i] + self.componentIn(last, i, self.unitAt(value, i)) * times;
         return out;
