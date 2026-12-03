@@ -48,21 +48,34 @@ test "with no override the languages are the platform's list: en-US then en (Chr
     try std.testing.expectEqualStrings("en-US|en", joined(&list, &buffer));
 }
 
-test "a worker's snapshot gives the languages of its Accept-Language copy, as the tab's override does; none without one" {
+test "a worker's snapshot copies its tab's user agent and platform but no Accept-Language; the tab's override still gives the page its languages" {
+    // Ruling smalls5-1 (GH #23 a): a worker made under the page session's
+    // acceptLanguage override reports the platform's languages, as Chrome's
+    // workers do (impls/NavigatorLanguage.zig has the probe and Blink's
+    // code), and sends the default Accept-Language (user_agent_override.read)
+    // - so the copy it is made with carries none. When CDP worker targets
+    // land (GH #87), an override sent to a worker's own session reaches it
+    // through that session, as Blink's EnsureUpdatedLanguage applies the
+    // context's own session's override - not through this copy.
     const allocator = std.testing.allocator;
     var overrides: host_overrides.HostOverrides = .{};
     defer overrides.deinit(allocator);
-    try overrides.setUserAgent(allocator, 1, "", null, "de-DE,de");
+    try overrides.setUserAgent(allocator, 1, "CraneUA/1", "CraneOS", "de-DE,de");
     var snapshot = try host_overrides.UserAgentSnapshot.of(allocator, &overrides);
     defer snapshot.deinit(allocator);
-    var from_snapshot = (try snapshot.languages(allocator)).?;
-    defer from_snapshot.deinit(allocator);
+    try std.testing.expectEqualStrings("CraneUA/1", snapshot.user_agent.?);
+    try std.testing.expectEqualStrings("CraneOS", snapshot.platform.?);
+    try std.testing.expect(!@hasField(host_overrides.UserAgentSnapshot, "accept_language"));
+    // A nested worker's copy of its owner worker's is the same.
+    var nested = try snapshot.clone(allocator);
+    defer nested.deinit(allocator);
+    try std.testing.expectEqualStrings("CraneUA/1", nested.user_agent.?);
+    try std.testing.expectEqualStrings("CraneOS", nested.platform.?);
     var from_tab = (try overrides.languages(allocator)).?;
     defer from_tab.deinit(allocator);
     var buffer: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("de-DE|de", joined(&from_snapshot, &buffer));
-    try std.testing.expectEqualStrings("de-DE", from_tab.first());
+    try std.testing.expectEqualStrings("de-DE|de", joined(&from_tab, &buffer));
     var none = try host_overrides.UserAgentSnapshot.of(allocator, &host_overrides.HostOverrides{});
     defer none.deinit(allocator);
-    try std.testing.expect((try none.languages(allocator)) == null);
+    try std.testing.expect(none.user_agent == null and none.platform == null);
 }
