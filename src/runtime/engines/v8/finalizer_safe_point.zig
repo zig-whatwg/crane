@@ -26,7 +26,7 @@
 //!   steps external_memory.zig installs) run the queued finalizers at the
 //!   exit that finds the bit, before the frees and the report it also owes -
 //!   a SLICE of them (lane finpace1, v8_wrapper.cpp "The finalizers'
-//!   slices"): at most 500 us, then none until 0.5 ms has passed, the queue
+//!   slices"): at most 500 us, then none until 0.25 ms has passed, the queue
 //!   letting exits pass meanwhile (DeferredTeardown.finalizer_skip) unless a
 //!   collection queued more (the bit `Owed.batch`, which the first pass also
 //!   sets); the first safe point after a collection runs every record an

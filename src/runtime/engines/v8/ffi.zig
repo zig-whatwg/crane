@@ -3128,7 +3128,7 @@ pub extern fn v8_Debug_QueuedFinalizers(isolate: *Isolate) usize;
 /// many records whatever the time.
 pub const FinalizerSlicing = extern struct {
     in_script_ns: i64 = 500 * std.time.ns_per_us,
-    gap_ns: i64 = 500 * std.time.ns_per_us,
+    gap_ns: i64 = 250 * std.time.ns_per_us,
     task_ns: i64 = 5 * std.time.ns_per_ms,
     max_records: u32 = 0,
     skip_exits: u32 = 32,
