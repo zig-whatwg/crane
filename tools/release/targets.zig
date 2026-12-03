@@ -178,3 +178,15 @@ pub fn libDirFromZigEnv(text: []const u8) ?[]const u8 {
     const end = std.mem.findScalarPos(u8, text, start, '"') orelse return null;
     return text[start..end];
 }
+
+/// `lib_dir` as an absolute path: `zig env` prints a lib directory under its
+/// working directory relative to it (lib/std/zig.zig, `resolvePath`: "in
+/// cwd; extract sub path"; "" for the working directory itself), so it is
+/// joined to `cwd`, the absolute working directory `zig env` ran in. The
+/// 2026-12-03 nightly ran from the home, which holds the toolchain, and
+/// linked /opt/crane/zig-lib to "crane-toolchains/...": a dangling link.
+pub fn absoluteLibDir(allocator: std.mem.Allocator, cwd: []const u8, lib_dir: []const u8) std.mem.Allocator.Error![]const u8 {
+    if (std.fs.path.isAbsolute(lib_dir)) return lib_dir;
+    if (lib_dir.len == 0) return cwd;
+    return std.fs.path.join(allocator, &.{ cwd, lib_dir });
+}
