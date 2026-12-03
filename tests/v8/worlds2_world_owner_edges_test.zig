@@ -138,6 +138,15 @@ const Page = struct {
         try protocol.setProperty(self.realm, global.value, name, .{ .instance = instance });
     }
 
+    /// `instance` given to the world's script as `globalThis.<name>`:
+    /// wrapped there.
+    fn giveToWorld(self: Page, comptime name: []const u8, instance: *runtime.Instance) !void {
+        var reports: Reports = .{};
+        const global = try protocol.evaluateClassicScript(self.world, .{ .utf8 = "globalThis" }, "", null, reports.reporter());
+        defer global.release();
+        try protocol.setProperty(self.world, global.value, name, .{ .instance = instance });
+    }
+
     /// A full collection, twice: every wrapper script dropped is finalized,
     /// and with it what only its object held.
     fn collect(self: Page) !void {
@@ -330,4 +339,37 @@ test "an event the world's script keeps on its own target (an expando) is freed 
 
 test "an event the world's script keeps in a listener on its own target is freed with the tree once the world drops it" {
     try expectFreed(.{ .name = "Event in a listener", .markup = "<div id=o></div>", .read = "(function () { const e = new Event('t'); y.addEventListener('u', () => e); y.dispatchEvent(e); return e.target === y ? 'read' : 'no'; })()" });
+}
+
+test "a ToggleEvent the world's script made with its source and keeps on that source (an expando) is freed with the tree once the world drops it" {
+    try expectFreed(.{ .name = "ToggleEvent on its source", .markup = "<div id=o></div>", .read = "y.ev = new ToggleEvent('t', {source: y}); y.ev.source === y ? 'read' : 'no'" });
+}
+
+test "a CustomEvent whose detail is the node the world's script keeps it on is freed with the tree once the world drops it" {
+    try expectFreed(.{ .name = "CustomEvent detail on its node", .markup = "<div id=o></div>", .read = "y.ev = new CustomEvent('t', {detail: y}); y.ev.detail === y ? 'read' : 'no'" });
+}
+
+// ============================================================================
+// The main world first, a world later: an owner the main world wrapped and
+// traced a child from, kept by a world's wrapper once the main world drops
+// it - the edge hangs on the main world's wrapper alone
+// ============================================================================
+
+test "an event the main world dispatched still has its clipboardData for an isolated world's listener that kept it once the main world drops it" {
+    var leaked_heap_blocks: usize = 0;
+    {
+        const page = try Page.open(&leaked_heap_blocks);
+        defer page.close();
+        try page.expectMain("globalThis.t = new Document().createElement('div'); 'made'", "made");
+        try page.giveToWorld("t", try Page.instanceIn(page.realm, "t"));
+        try page.expectWorld("t.addEventListener('probe', (e) => { globalThis.saved = e; }); 'listening'", "listening");
+        try page.expectMain("t.dispatchEvent(new ClipboardEvent('probe', {clipboardData: new DataTransfer()})); 'dispatched'", "dispatched");
+        try page.expectWorld("saved.type", "probe");
+        try page.collect();
+        try page.collect();
+        try page.expectWorld("saved.clipboardData !== null && saved.clipboardData === saved.clipboardData ? 'kept' : 'lost'", "kept");
+        try page.expectWorld("saved = null; t = null; 'dropped'", "dropped");
+        try page.expectMain("t = null; 'dropped'", "dropped");
+    }
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
 }

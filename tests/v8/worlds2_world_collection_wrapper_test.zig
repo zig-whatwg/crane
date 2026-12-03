@@ -187,3 +187,9 @@ test "a form's elements read by an isolated world's script keeps a property that
 test "a table's rows read by an isolated world's script keeps a property that script set on it across full collections" {
     try expectPropertyKept(.world, "<table id=o><tr><td></td></tr></table>", "rows");
 }
+
+// The same class outside keepCollection: an object its owner keeps by
+// engine.traceChildChecked and hands out with no [SameObject].
+test "an input's files read by an isolated world's script keeps a property that script set on it across full collections" {
+    try expectPropertyKept(.world, "<input id=o type=file>", "files");
+}
