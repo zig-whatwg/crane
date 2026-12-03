@@ -398,6 +398,9 @@ const Conn = struct {
     /// Its first request authenticated: it holds an authenticated slot, not
     /// a pending one. Under the state lock.
     authenticated: bool = false,
+    /// It is writing its final response, and gave its authenticated slot
+    /// back first (`leave`). Under the state lock.
+    leaving: bool = false,
     /// Shut down (a deadline, an eviction, `stop()`). Under the state lock.
     shut: bool = false,
 };
@@ -646,7 +649,8 @@ pub const HttpServer = struct {
     /// closed). Pending connections full: the oldest one not shut yet is shut
     /// down for it. At the connection cap it waits: the live connections are
     /// at most the authenticated slots and the pending ones, so every listed
-    /// connection over them is one already shut and on its way out - the new
+    /// connection over them is on its way out - shut, or writing its final
+    /// response after giving its slot back (`leave`) - the new
     /// one is never refused for a flood's leavings (a refusal there let a
     /// burst of idle sockets close the agent's own connection on a loaded
     /// host: mcp_http_test "slots", alone 4/5 on chat.local).
@@ -695,6 +699,30 @@ pub const HttpServer = struct {
         return true;
     }
 
+    /// The connection is about to write its final response: it gives its
+    /// authenticated slot back first. A client reads a Content-Length
+    /// response to its end and may send its next request on a new connection
+    /// at once, while this worker has still to return and `retire` - on a
+    /// loaded host, long enough for that request's `promote` to find every
+    /// slot taken by connections whose responses were already read (503 "Too
+    /// many connections" to a strictly sequential client: mcp_http_test
+    /// "sessions", GitHub #94, reproduced on 2 CPUs beside 6 busy loops). A
+    /// bound must not count what is already leaving - the same cause as
+    /// `admit`'s wait at the connection cap. The connection stays listed until
+    /// `retire`, so `connectionCap` and `admit` still bound the threads.
+    /// Not covered: a GET event stream that its session's end closes keeps its
+    /// slot until `retire` - it writes no final response. A client that reads
+    /// the stream to its EOF is safe (`retire` gives the slot back before it
+    /// closes the socket); one that drops the stream when it sends DELETE and
+    /// opens new connections at once can still meet it at the cap.
+    fn leave(self: *HttpServer, conn: *Conn) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.state_mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.state_mutex);
+        if (!conn.authenticated or conn.leaving) return;
+        conn.leaving = true;
+        self.authed_count -= 1;
+    }
+
     /// Unlist, then close and free, a connection whose worker is done.
     fn retire(self: *HttpServer, conn: *Conn) void {
         std.Io.Threaded.mutexLockUncancelable(&self.state_mutex);
@@ -704,7 +732,11 @@ pub const HttpServer = struct {
                 break;
             }
         }
-        if (conn.authenticated) self.authed_count -= 1 else self.pending_count -= 1;
+        if (!conn.authenticated) {
+            self.pending_count -= 1;
+        } else if (!conn.leaving) {
+            self.authed_count -= 1;
+        }
         std.Io.Threaded.mutexUnlock(&self.state_mutex);
         platform.devtoolsClose(conn.raw);
         self.allocator.destroy(conn);
@@ -1294,6 +1326,9 @@ pub const HttpServer = struct {
             }
             if (on_stream) {
                 // "The final JSON-RPC response SHOULD terminate the stream."
+                // Its slot goes back first, as a final response's does
+                // (`leave`): a client may stop reading at this event.
+                self.leave(io.conn);
                 self.writeSseEvent(io, arena, session, answer orelse "{}") catch {};
                 return .close;
             }
@@ -1557,6 +1592,7 @@ pub const HttpServer = struct {
             extra,
             try connectionHeaders(io, arena, close_conn),
         });
+        if (close_conn) io.server.leave(io.conn);
         try io.writeAll(raw);
     }
 
@@ -1579,6 +1615,8 @@ pub const HttpServer = struct {
             try connectionHeaders(io, arena, close_conn),
             body,
         });
+        // The connection's final response: its slot goes back first (`leave`).
+        if (close_conn) io.server.leave(io.conn);
         try io.writeAll(raw);
     }
 

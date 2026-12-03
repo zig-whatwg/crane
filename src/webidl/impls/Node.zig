@@ -1917,6 +1917,9 @@ pub fn setOwnerDocument(instance: *runtime.Instance, doc: ?*runtime.Instance) !v
     const base = &internal.base;
     const previous = base.documentInstance();
     const previous_counts = liveDocumentCounts(internal);
+    // The old document's own NodeBase while it lives: its detached trees'
+    // count falls when this node leaves them, and it is re-checked then.
+    const previous_base = base.documentBase();
 
     // One word for every reader (lane nm1): the Document's Instance, which
     // the ownerDocument getter and everything outside src/dom read, and from
@@ -1930,7 +1933,7 @@ pub fn setOwnerDocument(instance: *runtime.Instance, doc: ?*runtime.Instance) !v
     if (doc != previous) {
         // The node's reference - and, a detached root, its holds - move
         // to the new document's counts (refcount design 1.5, D6).
-        dom_module.refcount.nodeDocumentChanged(base, previous_counts, if (doc) |document| dom_module.refcount.documentCounts(document) else null);
+        dom_module.refcount.nodeDocumentChanged(base, previous_counts, if (doc) |document| dom_module.refcount.documentCounts(document) else null, previous_base);
     }
 }
 

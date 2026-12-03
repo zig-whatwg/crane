@@ -1,8 +1,9 @@
-//! lint-impls: hook for SVGLength, SVGNumber
+//! lint-impls: hook for SVGLength, SVGNumber, SVGPoint, SVGTransform
 //!
 //! SVG 2's list interfaces (types.html 4.5.4): the native list behind an
-//! SVGLengthList or SVGNumberList - what its IDL members do - and the state
-//! an item object keeps while it is in one.
+//! SVGLengthList, SVGNumberList, SVGPointList or SVGTransformList - what its
+//! IDL members do - and the state an item object keeps while it is in one;
+//! and the list behind an SVGStringList, whose items are strings.
 //!
 //! The model is Gecko's (dom/svg/DOMSVGLengthList.h and DOMSVGLength.h,
 //! MPL: read, never copied): the LIST owns the values, read from the
@@ -34,7 +35,7 @@
 //! each item takes itself out of the list when it goes (`ItemState.leave`),
 //! and the list detaches every item still in it when it goes (`deinit`).
 //!
-//! Lane svgtyped1, batch B, #96.
+//! Lane svgtyped1, batches B and C, #96.
 const std = @import("std");
 const runtime = @import("runtime");
 const values = @import("svg_values.zig");
@@ -46,12 +47,14 @@ const Hook = @import("hook.zig").Hook;
 const Allocator = std.mem.Allocator;
 
 /// The value types the lists hold, each with its grammar and serialization.
-pub const Kind = enum { length, number };
+pub const Kind = enum { length, number, point, transform };
 
 pub fn ValueOf(comptime kind: Kind) type {
     return switch (kind) {
         .length => values.Length,
         .number => f32,
+        .point => values.Point,
+        .transform => values.Transform,
     };
 }
 
@@ -59,6 +62,8 @@ fn parseValues(comptime kind: Kind, allocator: Allocator, text: []const u8) Allo
     return switch (kind) {
         .length => values.parseList(values.Length, allocator, text, values.lengthAt),
         .number => values.parseList(f32, allocator, text, values.numberAt),
+        .point => values.parsePoints(allocator, text),
+        .transform => values.parseTransformList(allocator, text),
     };
 }
 
@@ -66,6 +71,8 @@ fn appendValues(comptime kind: Kind, out: *std.ArrayList(u8), allocator: Allocat
     switch (kind) {
         .length => try values.appendList(values.Length, out, allocator, items, values.appendLength),
         .number => try values.appendList(f32, out, allocator, items, values.appendNumber),
+        .point => try values.appendList(values.Point, out, allocator, items, values.appendPoint),
+        .transform => try values.appendList(values.Transform, out, allocator, items, values.appendTransform),
     }
 }
 
@@ -90,6 +97,15 @@ pub const text_rotate: Descriptor = .{ .attribute = "rotate", .kind = .number };
 pub const color_matrix_values: Descriptor = .{ .attribute = "values", .kind = .number };
 pub const table_values: Descriptor = .{ .attribute = "tableValues", .kind = .number };
 pub const kernel_matrix: Descriptor = .{ .attribute = "kernelMatrix", .kind = .number };
+/// SVG 2 shapes.html 10.6/10.7: polyline's and polygon's points.
+pub const points: Descriptor = .{ .attribute = "points", .kind = .point };
+/// CSS Transforms 1 6.1: the transform presentation attribute (SVG 2
+/// coords.html 8.15.3; CSS Masking 1's clipPath transform) and
+/// pservers.html's gradientTransform and patternTransform. Every initial
+/// value is the empty list.
+pub const transform: Descriptor = .{ .attribute = "transform", .kind = .transform };
+pub const gradient_transform: Descriptor = .{ .attribute = "gradientTransform", .kind = .transform };
+pub const pattern_transform: Descriptor = .{ .attribute = "patternTransform", .kind = .transform };
 
 /// What an item object of `kind` keeps (embedded in its impl's state): the
 /// list and index it is at, or its own value when detached.
@@ -193,6 +209,10 @@ pub fn ItemSteps(comptime kind: Kind) type {
 var length_steps: Hook(?ItemSteps(.length)) = .init(null);
 /// Process-wide, written once at start-up (hook.zig).
 var number_steps: Hook(?ItemSteps(.number)) = .init(null);
+/// Process-wide, written once at start-up (hook.zig).
+var point_steps: Hook(?ItemSteps(.point)) = .init(null);
+/// Process-wide, written once at start-up (hook.zig).
+var transform_steps: Hook(?ItemSteps(.transform)) = .init(null);
 
 /// Called by SVGLength's installHooks, once, at process start.
 pub fn installLengthItems(steps: ItemSteps(.length)) void {
@@ -204,11 +224,31 @@ pub fn installNumberItems(steps: ItemSteps(.number)) void {
     number_steps.install(steps);
 }
 
+/// Called by SVGPoint's installHooks, once, at process start.
+pub fn installPointItems(steps: ItemSteps(.point)) void {
+    point_steps.install(steps);
+}
+
+/// Called by SVGTransform's installHooks, once, at process start.
+pub fn installTransformItems(steps: ItemSteps(.transform)) void {
+    transform_steps.install(steps);
+}
+
 fn stepsOf(comptime kind: Kind) !ItemSteps(kind) {
     return switch (kind) {
         .length => length_steps.get(),
         .number => number_steps.get(),
+        .point => point_steps.get(),
+        .transform => transform_steps.get(),
     } orelse error.InvalidStateError;
+}
+
+/// The value state of `transform`, an SVGTransform - detached or in a
+/// list - for the SVGMatrix that reflects it (coords.html 8.15.1 "matrix
+/// object"); null for any other object.
+pub fn transformItemOf(transform_object: *runtime.Instance) ?*ItemState(.transform) {
+    const steps = transform_steps.get() orelse return null;
+    return steps.state_of(transform_object);
 }
 
 /// The native list behind one SVGLengthList or SVGNumberList object.
@@ -449,5 +489,190 @@ pub fn List(comptime kind: Kind) type {
             try self.reserialize();
             return result;
         }
+
+        /// SVGTransformList's consolidate() (coords.html 8.15.2) steps
+        /// 1-12: the items detached and removed, one transform of their
+        /// product made, attached and appended; null for an empty list.
+        pub fn consolidate(self: *Self) !?*runtime.Instance {
+            comptime std.debug.assert(kind == .transform);
+            // Step 1.
+            try self.writable();
+            try self.synchronize();
+            // Step 2.
+            if (self.values.items.len == 0) return null;
+            // Steps 4-8: the matrices post-multiplied in order; a 2D
+            // product is a matrix(...).
+            const product = values.consolidated(self.values.items);
+            // Step 3.
+            self.detachFrom(0);
+            self.values.clearRetainingCapacity();
+            // Steps 9-10.
+            try self.values.append(self.allocator, product);
+            try self.items.append(self.allocator, null);
+            const steps = try stepsOf(kind);
+            const transform_object = try steps.make(self, 0);
+            // Step 11.
+            try self.reserialize();
+            // Step 12.
+            return transform_object;
+        }
     };
 }
+
+/// A reflected string list attribute: its local name and separator.
+pub const StringDescriptor = struct {
+    attribute: []const u8,
+    separator: values.StringSeparator,
+};
+
+/// SVG 2 struct.html 5.6.4 and 5.6.5 (types.html 4.7.2 SVGTests).
+pub const required_extensions: StringDescriptor = .{ .attribute = "requiredExtensions", .separator = .space };
+pub const system_language: StringDescriptor = .{ .attribute = "systemLanguage", .separator = .comma };
+
+/// The native list behind one SVGStringList object (types.html 4.5.7): the
+/// 4.5.4 list steps with DOMString items - no item objects, so nothing to
+/// attach or detach - synchronized lazily with the attribute as `List` is.
+/// An SVGStringList is never read only: no animVal has one.
+pub const StringList = struct {
+    allocator: Allocator,
+    /// The element whose attribute this list reflects; taken and traced by
+    /// the list impl.
+    element: node_holds.MemberHold = .{},
+    descriptor: *const StringDescriptor,
+    /// The items, each owned.
+    values: std.ArrayListUnmanaged([]u8) = .empty,
+    synced_text: ?[]u8 = null,
+    synced: bool = false,
+
+    pub fn init(allocator: Allocator, descriptor: *const StringDescriptor) StringList {
+        return .{ .allocator = allocator, .descriptor = descriptor };
+    }
+
+    pub fn deinit(self: *StringList) void {
+        self.clearValues();
+        self.values.deinit(self.allocator);
+        if (self.synced_text) |t| self.allocator.free(t);
+        self.* = undefined;
+    }
+
+    fn clearValues(self: *StringList) void {
+        for (self.values.items) |item| self.allocator.free(item);
+        self.values.clearRetainingCapacity();
+    }
+
+    fn currentText(self: *StringList) ?[]const u8 {
+        const element = self.element.get() orelse return null;
+        return reflection.text(element, self.descriptor.attribute, .base);
+    }
+
+    fn rememberText(self: *StringList, text: ?[]const u8) Allocator.Error!void {
+        const copy: ?[]u8 = if (text) |t| try self.allocator.dupe(u8, t) else null;
+        if (self.synced_text) |old| self.allocator.free(old);
+        self.synced_text = copy;
+        self.synced = true;
+    }
+
+    /// 4.5.4 "synchronize", when the attribute's text changed since the
+    /// items were last read or written: absent, the empty list.
+    pub fn synchronize(self: *StringList) Allocator.Error!void {
+        const text = self.currentText();
+        const same = if (text == null or self.synced_text == null) text == null and self.synced_text == null else std.mem.eql(u8, text.?, self.synced_text.?);
+        if (self.synced and same) return;
+        self.clearValues();
+        if (text) |t| {
+            const parsed = try values.parseStringList(self.allocator, t, self.descriptor.separator);
+            defer self.allocator.free(parsed);
+            try self.values.ensureUnusedCapacity(self.allocator, parsed.len);
+            for (parsed) |item| self.values.appendAssumeCapacity(try self.allocator.dupe(u8, item));
+        }
+        try self.rememberText(text);
+    }
+
+    /// 4.3.5 "reserialize".
+    fn reserialize(self: *StringList) !void {
+        const element = self.element.get() orelse return error.InvalidStateError;
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(self.allocator);
+        const items: []const []const u8 = @ptrCast(self.values.items);
+        try values.appendStringList(&out, self.allocator, items, self.descriptor.separator);
+        try reflection.write(element, self.descriptor.attribute, out.items);
+        try self.rememberText(out.items);
+    }
+
+    /// The length and numberOfItems getters.
+    pub fn length(self: *StringList) !u32 {
+        try self.synchronize();
+        return @intCast(self.values.items.len);
+    }
+
+    /// getItem(index) steps 1-2: the string at `index`, borrowed until the
+    /// list next changes.
+    pub fn getItem(self: *StringList, index: u32) ![]const u8 {
+        try self.synchronize();
+        if (index >= self.values.items.len) return error.IndexSizeError;
+        return self.values.items[index];
+    }
+
+    /// clear() steps 2-3.
+    pub fn clear(self: *StringList) !void {
+        try self.synchronize();
+        self.clearValues();
+        try self.reserialize();
+    }
+
+    /// initialize(newItem) steps 2-7.
+    pub fn initialize(self: *StringList, new_item: []const u8) !void {
+        try self.synchronize();
+        const copy = try self.allocator.dupe(u8, new_item);
+        self.values.ensureUnusedCapacity(self.allocator, 1) catch |err| {
+            self.allocator.free(copy);
+            return err;
+        };
+        self.clearValues();
+        self.values.appendAssumeCapacity(copy);
+        try self.reserialize();
+    }
+
+    /// insertItemBefore(newItem, index) steps 2-7: past the end, appended.
+    pub fn insertItemBefore(self: *StringList, new_item: []const u8, index: u32) !void {
+        try self.synchronize();
+        const copy = try self.allocator.dupe(u8, new_item);
+        self.values.insert(self.allocator, @min(@as(usize, index), self.values.items.len), copy) catch |err| {
+            self.allocator.free(copy);
+            return err;
+        };
+        try self.reserialize();
+    }
+
+    /// replaceItem(newItem, index) steps 2-8; also the indexed setter.
+    pub fn replaceItem(self: *StringList, new_item: []const u8, index: u32) !void {
+        try self.synchronize();
+        if (index >= self.values.items.len) return error.IndexSizeError;
+        const copy = try self.allocator.dupe(u8, new_item);
+        self.allocator.free(self.values.items[index]);
+        self.values.items[index] = copy;
+        try self.reserialize();
+    }
+
+    /// removeItem(index) steps 2-6, reserialized as the browsers do: the
+    /// removed string, owned by the caller.
+    pub fn removeItem(self: *StringList, index: u32) ![]u8 {
+        try self.synchronize();
+        if (index >= self.values.items.len) return error.IndexSizeError;
+        const removed = self.values.orderedRemove(index);
+        errdefer self.allocator.free(removed);
+        try self.reserialize();
+        return removed;
+    }
+
+    /// appendItem(newItem) steps 2-7.
+    pub fn appendItem(self: *StringList, new_item: []const u8) !void {
+        try self.synchronize();
+        const copy = try self.allocator.dupe(u8, new_item);
+        self.values.append(self.allocator, copy) catch |err| {
+            self.allocator.free(copy);
+            return err;
+        };
+        try self.reserialize();
+    }
+};
