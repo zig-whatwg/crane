@@ -88,7 +88,7 @@ pub const Range = struct {
     since: []const u8,
     head: []const u8,
     commits: u32,
-    /// The branches merged among them, oldest first ("lane/serializable").
+    /// The lanes merged among them, each once, oldest first ("lane/serializable").
     landed: []const []const u8,
 };
 
@@ -145,6 +145,22 @@ pub fn mergeName(arena: Allocator, subject: []const u8) Allocator.Error!?[]const
     return if (end == 0) null else rest[0..end];
 }
 
+/// The lane a merge subject names, as `lane/<name>`, for the "This version" merging list: only
+/// the integrator's own forms count, "Merge lane/<name> <sha>: ..." and the older "Merge lane
+/// <name> batch <n> (<sha>; ...): ...". Everything else is not a lane: "Merge branch", "Merge
+/// branches", "Merge main", "Merge commit", "Merge Codex ...", a bare sha.
+pub fn laneMergeName(arena: Allocator, subject: []const u8) Allocator.Error!?[]const u8 {
+    const rest = if (std.mem.startsWith(u8, subject, "Merge lane/"))
+        subject["Merge lane/".len..]
+    else if (std.mem.startsWith(u8, subject, "Merge lane "))
+        subject["Merge lane ".len..]
+    else
+        return null;
+    const end = std.mem.indexOfAny(u8, rest, " (:,;") orelse rest.len;
+    if (end == 0) return null;
+    return try std.fmt.allocPrint(arena, "lane/{s}", .{rest[0..end]});
+}
+
 /// A Range from `git log --first-parent --format=%H%x09%P%x09%s since..head`
 /// (newest first): every line a commit, a line with two parents a merge.
 pub fn parseRange(arena: Allocator, since: []const u8, head: []const u8, log: []const u8) !Range {
@@ -159,7 +175,16 @@ pub fn parseRange(arena: Allocator, since: []const u8, head: []const u8, log: []
         const parents = fields.next() orelse continue;
         const subject = fields.rest();
         if (std.mem.indexOfScalar(u8, std.mem.trim(u8, parents, " "), ' ') == null) continue;
-        try landed.append(arena, (try mergeName(arena, subject)) orelse hash[0..@min(hash.len, 10)]);
+        const name = (try laneMergeName(arena, subject)) orelse continue;
+        // Oldest first below, so a lane that merged several times is listed at its first landing:
+        // the newest-first log meets its first landing last, and the earlier slot is dropped here.
+        for (landed.items, 0..) |seen, i| {
+            if (std.mem.eql(u8, seen, name)) {
+                _ = landed.orderedRemove(i);
+                break;
+            }
+        }
+        try landed.append(arena, name);
     }
     std.mem.reverse([]const u8, landed.items);
     return .{ .since = since, .head = head, .commits = commits, .landed = landed.items };
