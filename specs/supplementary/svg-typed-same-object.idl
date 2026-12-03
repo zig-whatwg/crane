@@ -1,0 +1,164 @@
+// The SVGAnimatedNumber, SVGAnimatedInteger, SVGAnimatedBoolean,
+// SVGAnimatedString and SVGAnimatedPreserveAspectRatio attributes of Filter
+// Effects 1 (https://drafts.fxtf.org/filter-effects-1/) and SVG Paths
+// (https://svgwg.org/specs/paths/), restated with [SameObject] (lane
+// svgtyped1, batch A; ruling svgenum1-2's pattern).
+//
+// SVG 2's own reflecting attributes are [SameObject] in its IDL
+// (SVGGeometryElement.pathLength, SVGStopElement.offset, SVGFitToViewBox,
+// SVGImageElement.preserveAspectRatio, ...); these two specs' IDL omits it.
+// All three browsers keep ONE reflecting object per element per attribute:
+// - Blink makes each once, in the element's constructor, and returns that
+//   member (svg_fe_composite_element.h: Member<SVGAnimatedNumber> k1_ ...
+//   k4_, Member<SVGAnimatedString> in1_, in2_; k1() returns k1_.Get());
+// - Gecko hands out the attribute's tear-off from a table
+//   (SVGAnimatedNumber::ToDOMAnimatedNumber, sSVGAnimatedNumberTearoffTable,
+//   and its kin for integers, booleans, strings and preserveAspectRatio);
+// - WebKit keeps a const Ref<> member (SVGFECompositeElement.h:
+//   const Ref<SVGAnimatedNumber> m_k1 { SVGAnimatedNumber::create(this) },
+//   const Ref<SVGAnimatedString> m_in1 ...).
+// The spec IDL is silent, not contrary, and SVG 2 4.3.4 speaks of "the
+// reflected object". src/webidl/codegen/member_overrides.zig names this
+// file as the declaration that replaces each member's.
+
+
+partial interface SVGComponentTransferFunctionElement {
+  [SameObject] readonly attribute SVGAnimatedNumber slope;
+  [SameObject] readonly attribute SVGAnimatedNumber intercept;
+  [SameObject] readonly attribute SVGAnimatedNumber amplitude;
+  [SameObject] readonly attribute SVGAnimatedNumber exponent;
+  [SameObject] readonly attribute SVGAnimatedNumber offset;
+};
+
+partial interface SVGFEBlendElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+  [SameObject] readonly attribute SVGAnimatedString in2;
+};
+
+partial interface SVGFEColorMatrixElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+};
+
+partial interface SVGFEComponentTransferElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+};
+
+partial interface SVGFECompositeElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+  [SameObject] readonly attribute SVGAnimatedString in2;
+  [SameObject] readonly attribute SVGAnimatedNumber k1;
+  [SameObject] readonly attribute SVGAnimatedNumber k2;
+  [SameObject] readonly attribute SVGAnimatedNumber k3;
+  [SameObject] readonly attribute SVGAnimatedNumber k4;
+};
+
+partial interface SVGFEConvolveMatrixElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+  [SameObject] readonly attribute SVGAnimatedInteger orderX;
+  [SameObject] readonly attribute SVGAnimatedInteger orderY;
+  [SameObject] readonly attribute SVGAnimatedNumber divisor;
+  [SameObject] readonly attribute SVGAnimatedNumber bias;
+  [SameObject] readonly attribute SVGAnimatedInteger targetX;
+  [SameObject] readonly attribute SVGAnimatedInteger targetY;
+  [SameObject] readonly attribute SVGAnimatedNumber kernelUnitLengthX;
+  [SameObject] readonly attribute SVGAnimatedNumber kernelUnitLengthY;
+  [SameObject] readonly attribute SVGAnimatedBoolean preserveAlpha;
+};
+
+partial interface SVGFEDiffuseLightingElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+  [SameObject] readonly attribute SVGAnimatedNumber surfaceScale;
+  [SameObject] readonly attribute SVGAnimatedNumber diffuseConstant;
+  [SameObject] readonly attribute SVGAnimatedNumber kernelUnitLengthX;
+  [SameObject] readonly attribute SVGAnimatedNumber kernelUnitLengthY;
+};
+
+partial interface SVGFEDistantLightElement {
+  [SameObject] readonly attribute SVGAnimatedNumber azimuth;
+  [SameObject] readonly attribute SVGAnimatedNumber elevation;
+};
+
+partial interface SVGFEPointLightElement {
+  [SameObject] readonly attribute SVGAnimatedNumber x;
+  [SameObject] readonly attribute SVGAnimatedNumber y;
+  [SameObject] readonly attribute SVGAnimatedNumber z;
+};
+
+partial interface SVGFESpotLightElement {
+  [SameObject] readonly attribute SVGAnimatedNumber x;
+  [SameObject] readonly attribute SVGAnimatedNumber y;
+  [SameObject] readonly attribute SVGAnimatedNumber z;
+  [SameObject] readonly attribute SVGAnimatedNumber pointsAtX;
+  [SameObject] readonly attribute SVGAnimatedNumber pointsAtY;
+  [SameObject] readonly attribute SVGAnimatedNumber pointsAtZ;
+  [SameObject] readonly attribute SVGAnimatedNumber specularExponent;
+  [SameObject] readonly attribute SVGAnimatedNumber limitingConeAngle;
+};
+
+partial interface SVGFEDisplacementMapElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+  [SameObject] readonly attribute SVGAnimatedString in2;
+  [SameObject] readonly attribute SVGAnimatedNumber scale;
+};
+
+partial interface SVGFEDropShadowElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+  [SameObject] readonly attribute SVGAnimatedNumber dx;
+  [SameObject] readonly attribute SVGAnimatedNumber dy;
+  [SameObject] readonly attribute SVGAnimatedNumber stdDeviationX;
+  [SameObject] readonly attribute SVGAnimatedNumber stdDeviationY;
+};
+
+partial interface SVGFEGaussianBlurElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+  [SameObject] readonly attribute SVGAnimatedNumber stdDeviationX;
+  [SameObject] readonly attribute SVGAnimatedNumber stdDeviationY;
+};
+
+partial interface SVGFEImageElement {
+  [SameObject] readonly attribute SVGAnimatedPreserveAspectRatio preserveAspectRatio;
+};
+
+partial interface SVGFEMergeNodeElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+};
+
+partial interface SVGFEMorphologyElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+  [SameObject] readonly attribute SVGAnimatedNumber radiusX;
+  [SameObject] readonly attribute SVGAnimatedNumber radiusY;
+};
+
+partial interface SVGFEOffsetElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+  [SameObject] readonly attribute SVGAnimatedNumber dx;
+  [SameObject] readonly attribute SVGAnimatedNumber dy;
+};
+
+partial interface SVGFESpecularLightingElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+  [SameObject] readonly attribute SVGAnimatedNumber surfaceScale;
+  [SameObject] readonly attribute SVGAnimatedNumber specularConstant;
+  [SameObject] readonly attribute SVGAnimatedNumber specularExponent;
+  [SameObject] readonly attribute SVGAnimatedNumber kernelUnitLengthX;
+  [SameObject] readonly attribute SVGAnimatedNumber kernelUnitLengthY;
+};
+
+partial interface SVGFETileElement {
+  [SameObject] readonly attribute SVGAnimatedString in1;
+};
+
+partial interface SVGFETurbulenceElement {
+  [SameObject] readonly attribute SVGAnimatedNumber baseFrequencyX;
+  [SameObject] readonly attribute SVGAnimatedNumber baseFrequencyY;
+  [SameObject] readonly attribute SVGAnimatedInteger numOctaves;
+  [SameObject] readonly attribute SVGAnimatedNumber seed;
+};
+
+partial interface mixin SVGFilterPrimitiveStandardAttributes {
+  [SameObject] readonly attribute SVGAnimatedString result;
+};
+
+partial interface SVGPathElement {
+  [SameObject] readonly attribute SVGAnimatedNumber pathLength;
+};

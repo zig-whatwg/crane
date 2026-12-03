@@ -11,7 +11,7 @@ const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
 const DOMMatrix2DInit = @import("dictionaries").DOMMatrix2DInit;
-const SVGMatrix = @import("typedefs").SVGMatrix;
+const SVGMatrix = @import("interfaces").SVGMatrix;
 
 pub const SVGTransform = struct {
     pub const Meta = struct {
@@ -92,7 +92,7 @@ pub const SVGTransform = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
-            cached_matrix: ?SVGMatrix = null,
+            cached_matrix: ?*runtime.Instance = null,
             _internal: ?*SVGTransformImpl.InternalState = null,
         },
     );
@@ -249,13 +249,14 @@ pub const SVGTransform = struct {
     }
 
     /// Extended attributes: [SameObject]
-    pub fn get_matrix(instance: *runtime.Instance) anyerror!SVGMatrix {
+    pub fn get_matrix(instance: *runtime.Instance) anyerror!*runtime.Instance {
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_matrix) |cached| {
             return cached;
         }
         const value = try SVGTransformImpl.get_matrix(instance);
+        try @import("dom").same_object_cache.made(instance, value, "matrix", .impl_keeps);
         state.own.cached_matrix = value;
         return value;
     }

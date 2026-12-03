@@ -22,28 +22,44 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for baseFrequencyX
+/// Filter Effects 1: baseFrequencyX, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_turbulence.base_frequency_x): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_baseFrequencyX(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_turbulence.base_frequency_x,
+    });
 }
 
-/// Getter for baseFrequencyY
+/// Filter Effects 1: baseFrequencyY, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_turbulence.base_frequency_y): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_baseFrequencyY(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_turbulence.base_frequency_y,
+    });
 }
 
-/// Getter for numOctaves
+/// Filter Effects 1: numOctaves, reflected as an SVGAnimatedInteger (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_turbulence.num_octaves): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_numOctaves(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedInteger.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_turbulence.num_octaves,
+    });
 }
 
-/// Getter for seed
+/// Filter Effects 1: seed, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_turbulence.seed): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_seed(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_turbulence.seed,
+    });
 }
 
 /// Filter Effects 1 (SVGFETurbulenceElement): stitchTiles reflects stitchTiles;

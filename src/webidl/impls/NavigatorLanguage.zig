@@ -24,14 +24,29 @@ fn hostOverridesOf(instance: *runtime.Instance) ?*const host_overrides.HostOverr
     return &bc.getTop().host_overrides;
 }
 
-/// The languages the navigator reports now (OWNED): the tab's Accept-Language
-/// override or a dedicated worker's snapshot of it, else the platform's list.
+/// The languages the navigator reports now (OWNED): a Window's tab's
+/// Accept-Language override (CDP Emulation and Network setUserAgentOverride),
+/// else the platform's list.
+///
+/// A worker reports the platform's list whatever its tab's override (ruling
+/// smalls5-1): the override is the page session's, and Chrome - whose
+/// DevTools command it is - applies it to the page alone. Probe, lane
+/// smalls5 2026-12-02 (Chrome 157.0.8103.51 headless, a page session alone,
+/// acceptLanguage fr-FR,de): the page [fr-FR, de], a dedicated worker and a
+/// nested one [en-US, en] (their userAgent the override's). Blink at
+/// 263d3deaf7ce: Navigator::GetAcceptLanguages reads the page's settings,
+/// which the override sets; WorkerNavigator::GetAcceptLanguages the worker
+/// global scope's creation params (core/workers/worker_navigator.cc); and
+/// NavigatorLanguage::EnsureUpdatedLanguage applies only an override sent to
+/// the context's own DevTools session (probe::ApplyAcceptLanguageOverride) -
+/// a worker target's, which Crane does not have yet (GH #87). WebDriver
+/// BiDi's emulated language (HTML navigator.language step 1, reaching a
+/// worker through its related navigables; Firefox 161 applies
+/// emulation.setLocaleOverride to workers) is another mechanism, for when
+/// src/webdriver gains emulation.
 fn currentLanguages(instance: *runtime.Instance) !host_overrides.Languages {
     if (hostOverridesOf(instance)) |overrides| {
         if (try overrides.languages(instance.ctx.allocator)) |list| return list;
-    }
-    if (html.worker_host.userAgentOverrideOfRealm(instance.ctx)) |snapshot| {
-        if (try snapshot.languages(instance.ctx.allocator)) |list| return list;
     }
     return host_overrides.platformLanguages(instance.ctx.allocator);
 }

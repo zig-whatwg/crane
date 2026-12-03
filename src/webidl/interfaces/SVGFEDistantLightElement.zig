@@ -100,6 +100,13 @@ pub const SVGFEDistantLightElement = struct {
             .{ "elevation", "get_elevation", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "azimuth",
+            "elevation",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -237,6 +244,8 @@ pub const SVGFEDistantLightElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_azimuth: ?*runtime.Instance = null,
+            cached_elevation: ?*runtime.Instance = null,
             _internal: ?*SVGFEDistantLightElementImpl.InternalState = null,
         },
     );
@@ -321,6 +330,7 @@ pub const SVGFEDistantLightElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFEDistantLightElementImpl, "deinit") and @hasDecl(SVGFEDistantLightElementImpl, "deinitOwn")) @compileError("SVGFEDistantLightElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFEDistantLightElementImpl, "deinit")) return SVGFEDistantLightElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFEDistantLightElementImpl, "deinitOwn")) SVGFEDistantLightElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -335,11 +345,29 @@ pub const SVGFEDistantLightElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_azimuth(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEDistantLightElementImpl.get_azimuth(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_azimuth) |cached| {
+            return cached;
+        }
+        const value = try SVGFEDistantLightElementImpl.get_azimuth(instance);
+        try @import("dom").same_object_cache.made(instance, value, "azimuth", .per_miss);
+        state.own.cached_azimuth = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_elevation(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEDistantLightElementImpl.get_elevation(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_elevation) |cached| {
+            return cached;
+        }
+        const value = try SVGFEDistantLightElementImpl.get_elevation(instance);
+        try @import("dom").same_object_cache.made(instance, value, "elevation", .per_miss);
+        state.own.cached_elevation = value;
+        return value;
     }
 };

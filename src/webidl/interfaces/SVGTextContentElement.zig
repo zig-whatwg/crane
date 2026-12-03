@@ -25,7 +25,7 @@ const BoxQuadOptions = @import("dictionaries").BoxQuadOptions;
 const FocusableAreasOption = @import("dictionaries").FocusableAreasOption;
 const EventListenerOptionsOrBoolean = @import("typedefs").EventListenerOptionsOrBoolean;
 const TrustedHTMLOrDOMString = @import("typedefs").TrustedHTMLOrDOMString;
-const SVGRect = @import("typedefs").SVGRect;
+const SVGRect = @import("interfaces").SVGRect;
 const EventListener = @import("interfaces").EventListener;
 const CSSStyleProperties = @import("interfaces").CSSStyleProperties;
 const WritableStream = @import("interfaces").WritableStream;
@@ -47,7 +47,7 @@ const Document = @import("interfaces").Document;
 const ObservableEventListenerOptions = @import("dictionaries").ObservableEventListenerOptions;
 const GetHTMLOptions = @import("dictionaries").GetHTMLOptions;
 const OnErrorEventHandler = @import("typedefs").OnErrorEventHandler;
-const SVGPoint = @import("typedefs").SVGPoint;
+const SVGPoint = @import("interfaces").SVGPoint;
 const ScrollToOptions = @import("dictionaries").ScrollToOptions;
 const DOMRectReadOnly = @import("interfaces").DOMRectReadOnly;
 const DOMQuad = @import("interfaces").DOMQuad;
@@ -56,7 +56,7 @@ const SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions = @import("typedefs").SetHT
 const SVGAnimatedEnumeration = @import("interfaces").SVGAnimatedEnumeration;
 const StylePropertyMapReadOnly = @import("interfaces").StylePropertyMapReadOnly;
 const DOMTokenList = @import("interfaces").DOMTokenList;
-const SVGMatrix = @import("typedefs").SVGMatrix;
+const SVGMatrix = @import("interfaces").SVGMatrix;
 const ScrollResult = @import("dictionaries").ScrollResult;
 const DOMRect = @import("interfaces").DOMRect;
 const ViewTransition = @import("interfaces").ViewTransition;
@@ -449,11 +449,11 @@ pub const SVGTextContentElement = struct {
         return try SVGTextContentElementImpl.call_getCharNumAtPosition(instance, point);
     }
 
-    pub fn call_getEndPositionOfChar(instance: *runtime.Instance, charnum: u32) anyerror!SVGPoint {
+    pub fn call_getEndPositionOfChar(instance: *runtime.Instance, charnum: u32) anyerror!*runtime.Instance {
         return try SVGTextContentElementImpl.call_getEndPositionOfChar(instance, charnum);
     }
 
-    pub fn call_getExtentOfChar(instance: *runtime.Instance, charnum: u32) anyerror!SVGRect {
+    pub fn call_getExtentOfChar(instance: *runtime.Instance, charnum: u32) anyerror!*runtime.Instance {
         return try SVGTextContentElementImpl.call_getExtentOfChar(instance, charnum);
     }
 
@@ -469,7 +469,7 @@ pub const SVGTextContentElement = struct {
         return try SVGTextContentElementImpl.call_getRotationOfChar(instance, charnum);
     }
 
-    pub fn call_getStartPositionOfChar(instance: *runtime.Instance, charnum: u32) anyerror!SVGPoint {
+    pub fn call_getStartPositionOfChar(instance: *runtime.Instance, charnum: u32) anyerror!*runtime.Instance {
         return try SVGTextContentElementImpl.call_getStartPositionOfChar(instance, charnum);
     }
 

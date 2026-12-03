@@ -60,6 +60,7 @@ pub const SVGFilterPrimitiveStandardAttributes = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_result: ?*runtime.Instance = null,
             _internal: ?*SVGFilterPrimitiveStandardAttributesImpl.InternalState = null,
         },
     );
@@ -89,7 +90,16 @@ pub const SVGFilterPrimitiveStandardAttributes = struct {
         return try SVGFilterPrimitiveStandardAttributesImpl.get_height(instance);
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFilterPrimitiveStandardAttributesImpl.get_result(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_result) |cached| {
+            return cached;
+        }
+        const value = try SVGFilterPrimitiveStandardAttributesImpl.get_result(instance);
+        try @import("dom").same_object_cache.made(instance, value, "result", .per_miss);
+        state.own.cached_result = value;
+        return value;
     }
 };

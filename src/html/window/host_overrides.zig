@@ -439,46 +439,37 @@ pub fn platformLanguages(allocator: Allocator) Allocator.Error!Languages {
 /// copy. An override set later reaches only workers made later. Thread-safe
 /// by construction: copied on the owner's thread before the worker's thread
 /// starts, read only on the worker's. OWNED; null fields: none.
+///
+/// No Accept-Language: the worker's requests send the default
+/// (user_agent_override.read) and its navigator.languages is the platform's
+/// list (impls/NavigatorLanguage.zig, ruling smalls5-1), as Chrome's are
+/// under the page session's override.
 pub const UserAgentSnapshot = struct {
     user_agent: ?[]u8 = null,
     platform: ?[]u8 = null,
-    accept_language: ?[]u8 = null,
 
     /// The override as `overrides` holds it now.
     pub fn of(allocator: Allocator, overrides: *const HostOverrides) Allocator.Error!UserAgentSnapshot {
-        return copyOf(allocator, overrides.user_agent, overrides.platform, overrides.accept_language);
-    }
-
-    /// The worker navigator's languages from the copied Accept-Language
-    /// override (`parseLanguages`), or null when there is none. OWNED.
-    /// Chrome's workers answer the override too - NavigatorLanguage::
-    /// EnsureUpdatedLanguage reads probe::ApplyAcceptLanguageOverride first,
-    /// "required to allow for workers to respect the override"
-    /// (third_party/blink/renderer/core/frame/navigator_language.cc).
-    pub fn languages(self: *const UserAgentSnapshot, allocator: Allocator) Allocator.Error!?Languages {
-        const list = self.accept_language orelse return null;
-        return try parseLanguages(allocator, list);
+        return copyOf(allocator, overrides.user_agent, overrides.platform);
     }
 
     /// Another snapshot's copy (a nested dedicated worker takes its owner
     /// worker's).
     pub fn clone(self: *const UserAgentSnapshot, allocator: Allocator) Allocator.Error!UserAgentSnapshot {
-        return copyOf(allocator, self.user_agent, self.platform, self.accept_language);
+        return copyOf(allocator, self.user_agent, self.platform);
     }
 
-    fn copyOf(allocator: Allocator, user_agent: ?[]const u8, platform: ?[]const u8, accept_language: ?[]const u8) Allocator.Error!UserAgentSnapshot {
+    fn copyOf(allocator: Allocator, user_agent: ?[]const u8, platform: ?[]const u8) Allocator.Error!UserAgentSnapshot {
         var copy: UserAgentSnapshot = .{};
         errdefer copy.deinit(allocator);
         if (user_agent) |text| copy.user_agent = try allocator.dupe(u8, text);
         if (platform) |text| copy.platform = try allocator.dupe(u8, text);
-        if (accept_language) |text| copy.accept_language = try allocator.dupe(u8, text);
         return copy;
     }
 
     pub fn deinit(self: *UserAgentSnapshot, allocator: Allocator) void {
         if (self.user_agent) |text| allocator.free(text);
         if (self.platform) |text| allocator.free(text);
-        if (self.accept_language) |text| allocator.free(text);
         self.* = .{};
     }
 };

@@ -98,6 +98,12 @@ pub const SVGFEMergeNodeElement = struct {
             .{ "in1", "get_in1", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "in1",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -234,6 +240,7 @@ pub const SVGFEMergeNodeElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_in1: ?*runtime.Instance = null,
             _internal: ?*SVGFEMergeNodeElementImpl.InternalState = null,
         },
     );
@@ -317,6 +324,7 @@ pub const SVGFEMergeNodeElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFEMergeNodeElementImpl, "deinit") and @hasDecl(SVGFEMergeNodeElementImpl, "deinitOwn")) @compileError("SVGFEMergeNodeElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFEMergeNodeElementImpl, "deinit")) return SVGFEMergeNodeElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFEMergeNodeElementImpl, "deinitOwn")) SVGFEMergeNodeElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -331,7 +339,16 @@ pub const SVGFEMergeNodeElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEMergeNodeElementImpl.get_in1(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_in1) |cached| {
+            return cached;
+        }
+        const value = try SVGFEMergeNodeElementImpl.get_in1(instance);
+        try @import("dom").same_object_cache.made(instance, value, "in1", .per_miss);
+        state.own.cached_in1 = value;
+        return value;
     }
 };

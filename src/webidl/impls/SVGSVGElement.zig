@@ -104,10 +104,10 @@ pub fn set_currentScale(instance: *runtime.Instance, value: f32) anyerror!void {
     return error.NotImplemented;
 }
 
-/// Operation: createSVGPoint
+/// struct.html 5.13.2 createSVGPoint(): a new, detached SVGPoint at (0, 0)
+/// (ruling svgtyped1-2: SVG's own SVGPoint, w3c/svgwg#1143).
 pub fn call_createSVGPoint(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGPoint.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// Operation: suspendRedraw
@@ -171,10 +171,10 @@ pub fn call_pauseAnimations(instance: *runtime.Instance) anyerror!void {
     smil.pauseAnimations(instance);
 }
 
-/// Operation: createSVGAngle
+/// struct.html 5.13.2 createSVGAngle(): "a new, detached SVGAngle object
+/// whose value is 0 in unspecified units".
 pub fn call_createSVGAngle(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAngle.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// Operation: createSVGTransformFromMatrix
@@ -196,10 +196,11 @@ pub fn call_unsuspendRedrawAll(instance: *runtime.Instance) anyerror!void {
     return error.NotImplemented;
 }
 
-/// Operation: createSVGMatrix
+/// struct.html 5.13.2 createSVGMatrix(): a new, detached SVGMatrix, the
+/// identity matrix (ruling svgtyped1-2: SVG's own SVGMatrix,
+/// w3c/svgwg#1143).
 pub fn call_createSVGMatrix(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGMatrix.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// getCurrentTime() (5.8): 0 before the timeline began, else its time in
@@ -232,8 +233,10 @@ pub fn call_unpauseAnimations(instance: *runtime.Instance) anyerror!void {
 
 /// Operation: createSVGRect
 pub fn call_createSVGRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    // SVG 2 §5.13.2: a new DOMRect whose x, y, width and height are all zero.
-    return interfaces.DOMRect.call_constructor(instance.ctx, webidl.Opt(f64).passed(0), webidl.Opt(f64).passed(0), webidl.Opt(f64).passed(0), webidl.Opt(f64).passed(0));
+    // struct.html 5.13.2: a new, detached SVGRect whose x, y, width and
+    // height are all 0 (ruling svgtyped1-2: SVG's own SVGRect,
+    // w3c/svgwg#1143).
+    return interfaces.SVGRect.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// Operation: createSVGTransform
@@ -242,10 +245,10 @@ pub fn call_createSVGTransform(instance: *runtime.Instance) anyerror!*runtime.In
     return error.NotImplemented;
 }
 
-/// Operation: createSVGNumber
+/// struct.html 5.13.2 createSVGNumber(): "a new, detached SVGNumber object
+/// whose value is 0".
 pub fn call_createSVGNumber(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGNumber.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// Operation: deselectAll
