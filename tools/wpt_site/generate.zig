@@ -2170,15 +2170,44 @@ test "range: a first-parent log gives the commits and the merges among them" {
     try testing.expectEqualStrings("70f48f5704", r.since);
     try testing.expectEqualStrings("2794798eb5", r.head);
     try testing.expectEqual(@as(u32, 5), r.commits);
-    // Oldest first, as they landed; a merge whose subject names no branch is its commit.
-    try testing.expectEqual(@as(usize, 3), r.landed.len);
-    try testing.expectEqualStrings("e0e0e0e0e0", r.landed[0]);
-    try testing.expectEqualStrings("lane/serializable", r.landed[1]);
-    try testing.expectEqualStrings("lane/codex-indexeddb", r.landed[2]);
+    // Oldest first, as they landed; a merge whose subject names no lane is not listed.
+    try testing.expectEqual(@as(usize, 2), r.landed.len);
+    try testing.expectEqualStrings("lane/serializable", r.landed[0]);
+    try testing.expectEqualStrings("lane/codex-indexeddb", r.landed[1]);
     // No commits: an empty log.
     const none = try parseRange(arena_state.allocator(), "a", "b", "");
     try testing.expectEqual(@as(u32, 0), none.commits);
     try testing.expectEqual(@as(usize, 0), none.landed.len);
+}
+
+test "range: the merging list names each lane once and nothing else" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    // `git log --first-parent --format=%H%x09%P%x09%s` of main, newest first: the real subjects
+    // (cut after their first words) of the 2026-12-03 history that listed "branches", "main", a
+    // bare sha and repeated lanes.
+    const log =
+        "a1\tp1 p2\tMerge lane/docnet1 0c8045920: the bug-finding gate now fails\n" ++
+        "a2\tp1\tchore: not a merge\n" ++
+        "a3\tp1 p2\tMerge lane/mcp4 059827b4d (F1 follow-up): Network.emulateNetworkConditionsByRule\n" ++
+        "a4\tp1 p2\tMerge main 87d1f5ec9 (generation 242) into lane/integrate\n" ++
+        "a5\tp1 p2\tMerge lane/mcp4 5ee329d3a (F2): the MCP server takes --blockedUrlPattern\n" ++
+        "a6\tp1 p2\tMerge branches lane/a and lane/b\n" ++
+        "a7\tp1 p2\tMerge lane perf3 batch 5 (E1, 1fc9dbe49af; A/B tip 23fbd4a2df4): the custom element registry\n" ++
+        "a8\tp1 p2\tMerge lane/netthread1 0b5f62120: a closed worker's keepalive fetch\n" ++
+        "a9\tp1 p2\tMerge 8d393b24b into main\n" ++
+        "b1\tp1 p2\tMerge branch 'lane/x' into main\n" ++
+        "b2\tp1 p2\tMerge commit 'abc' into main\n" ++
+        "b3\tp1 p2\tMerge Codex row 12\n" ++
+        "b4\tp1 p2\tMerge lane perf3 batch 3 = D1 (562964dd0c5): an element's attributes\n" ++
+        "b5\tp1 p2\tMerge lane/netthread1 a6a381539: a refused connection fails the fetch\n" ++
+        "b6\tp1 p2\tMerge lane/mcp4 37c9dd0c5: heapSnapshot structuredContent\n" ++
+        "b7\tp1 p2\tMerge lane\n";
+    const r = try parseRange(arena_state.allocator(), "s", "h", log);
+    // Oldest first by first landing: mcp4 (b6 is oldest of its kind), netthread1, perf3, mcp4's later ones dropped.
+    const want = [_][]const u8{ "lane/mcp4", "lane/netthread1", "lane/perf3", "lane/docnet1" };
+    try testing.expectEqual(want.len, r.landed.len);
+    for (want, r.landed) |w, g| try testing.expectEqualStrings(w, g);
 }
 
 const fixture_history_flaky =
