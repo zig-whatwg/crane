@@ -821,6 +821,11 @@ pub const WorkerHost = struct {
     /// as its thread starts (`openInspection`), ended as it ends
     /// (`endInspection`), let go at the host's end. The host's reference.
     inspection: ?worker_inspection.Relay = null,
+    /// What the worker's own DevTools sessions set for its requests - extra
+    /// headers, request rules, a user agent - each group owned by the
+    /// session that set it (worker_inspection.Overrides; batch F3b). Its
+    /// requests read it (`requestOverridesOfRealm`), on this thread only.
+    devtools_overrides: html_core.window.host_overrides.HostOverrides = .{},
     /// A dedicated worker's tab - its owner Window's top-level traversable's
     /// id, or its owner worker's tab - which its DevTools sessions are of,
     /// and which a nested worker it starts takes. 0 for shared and service
@@ -1450,6 +1455,7 @@ pub const WorkerHost = struct {
         // After the loop's end: nothing runs its inspector channel any more.
         if (self.inspection) |relay| relay.release();
         self.inspection = null;
+        self.devtools_overrides.deinit(self.allocator);
         self.allocator.free(self.script_url);
         self.allocator.free(self.name);
         self.allocator.destroy(self);
@@ -1475,7 +1481,9 @@ pub const WorkerHost = struct {
     /// target made - and the loop runs the relay's inspector channel from
     /// now on.
     fn openInspection(self: *Self, thread: *WorkerThread, opening: worker_inspection.Opening) void {
-        const relay = worker_inspection.Slot.open(self.browser_scope, opening) orelse return;
+        var with_record = opening;
+        with_record.overrides = .{ .record = &self.devtools_overrides, .allocator = self.allocator };
+        const relay = worker_inspection.Slot.open(self.browser_scope, with_record) orelse return;
         self.inspection = relay;
         thread.loop.inspector = relay.channel();
     }
@@ -3215,6 +3223,19 @@ fn ownerDevtools(realm: runtime.Context) OwnerDevtools {
 pub fn userAgentOverrideOfRealm(ctx: runtime.Context) ?*const UserAgentSnapshot {
     const host = forScope(ctx) orelse return null;
     return &host.user_agent_override;
+}
+
+/// What a worker global scope's realm `ctx`'s requests carry: its creation
+/// copy of its tab's user agent, and what its own DevTools sessions set
+/// (`devtools_overrides`). On the worker's thread; BORROWED for the step.
+pub const RequestOverrides = struct {
+    creation: *const UserAgentSnapshot,
+    devtools: *const html_core.window.host_overrides.HostOverrides,
+};
+
+pub fn requestOverridesOfRealm(ctx: runtime.Context) ?RequestOverrides {
+    const host = forScope(ctx) orelse return null;
+    return .{ .creation = &host.user_agent_override, .devtools = &host.devtools_overrides };
 }
 
 fn ownerTopLevelSite(allocator: Allocator, realm: runtime.Context) error{OutOfMemory}!?[]u8 {

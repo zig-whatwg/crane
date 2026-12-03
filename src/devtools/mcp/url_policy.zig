@@ -11,9 +11,9 @@
 //! no regexp group, as validateUrlPatterns allows none anyway), so the
 //! command line, the session and any thread can use one.
 //!
-//! Requests from workers are not covered yet: Puppeteer also sends the rules
-//! to dedicated, shared and service worker targets, and Crane's CDP has none
-//! ([ruling mcp4-21]; worker targets are lane mcp4's next batch, F3).
+//! Requests from workers are covered as Puppeteer covers them: the rules go to
+//! every dedicated, shared and service worker target's session too
+//! (session.zig; CDP worker targets, GH #87, lane cdpworker1 batch F3b).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

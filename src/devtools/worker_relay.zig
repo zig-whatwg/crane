@@ -279,6 +279,10 @@ pub const WorkerRelay = struct {
     /// The worker's inspector channel. A reference (the relay made it).
     channel: *runtime.TaskSink,
     attached_changed: ?inspection.AttachedChanged,
+    /// The worker's DevTools override record: its sessions' Network and
+    /// Emulation commands write it (domains/worker_network.zig). The
+    /// worker's thread only.
+    overrides: ?inspection.Overrides,
 
     // The worker's thread only.
 
@@ -312,6 +316,7 @@ pub const WorkerRelay = struct {
             .link = opening.link.retain(),
             .channel = channel,
             .attached_changed = opening.attached_changed,
+            .overrides = opening.overrides,
         };
         return self;
     }

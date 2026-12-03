@@ -34,6 +34,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const WorkerLink = @import("worker_link.zig").WorkerLink;
+const HostOverrides = @import("html_core").window.host_overrides.HostOverrides;
 
 /// The kinds of worker DevTools shows as targets.
 pub const Kind = enum { dedicated, shared, service };
@@ -43,6 +44,15 @@ pub const Kind = enum { dedicated, shared, service };
 pub const AttachedChanged = struct {
     context: *anyopaque,
     call: *const fn (context: *anyopaque, attached: bool) void,
+};
+
+/// What a worker's DevTools sessions set for its own requests (CDP Network
+/// and Emulation on a worker session, batch F3b): its host's record, read by
+/// its requests (html user_agent_override.zig). On the worker's thread only.
+pub const Overrides = struct {
+    record: *HostOverrides,
+    /// The record's allocator.
+    allocator: Allocator,
 };
 
 /// What a worker tells DevTools as its thread starts.
@@ -69,6 +79,9 @@ pub const Opening = struct {
     link: *WorkerLink,
     /// A service worker's sessions-attached callback (above); null otherwise.
     attached_changed: ?AttachedChanged = null,
+    /// The worker's DevTools override record (set by the worker host as it
+    /// opens the relay).
+    overrides: ?Overrides = null,
 };
 
 /// DevTools' side of one Browser's workers.

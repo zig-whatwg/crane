@@ -28,6 +28,7 @@ const ids = @import("ids.zig");
 const outbound = @import("outbound.zig");
 const protocol = @import("protocol/root.zig");
 const WorkerRelay = @import("worker_relay.zig").WorkerRelay;
+const worker_network = @import("domains/worker_network.zig");
 
 const log = std.log.scoped(.devtools);
 
@@ -47,6 +48,9 @@ pub const WorkerSession = struct {
     /// The worker's thread only: attached there (its attach task ran, its
     /// detach has not).
     attached: bool = false,
+    /// The worker's thread only: the Network domain's state (and the
+    /// session's Fetch patterns): domains/worker_network.zig.
+    network: worker_network.State = .{},
 
     /// Devtools thread: a session for the worker `relay` names, not yet
     /// attached; the caller's reference. `link` and `relay` are retained.
@@ -168,6 +172,9 @@ pub fn detachAllOn(relay: *WorkerRelay) void {
 /// method is Chrome's "'<method>' wasn't found" (dispatch.zig).
 pub const Handlers = struct {
     pub const Runtime = RuntimeDomain;
+    pub const Network = worker_network;
+    pub const Emulation = worker_network.Emulation;
+    pub const Fetch = worker_network.Fetch;
 };
 
 /// Runtime on a worker session. Runtime.enable's execution context and
