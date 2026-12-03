@@ -233,10 +233,12 @@ fn aDocumentWhoseUndoHistoryHoldsItsRemovedTreeIsFreed() !void {
         \\d.designMode = 'on';
         \\d.body.innerHTML = 'a<b>removed</b>c';
         \\globalThis.removed = d.body.childNodes[1];
-        \\const range = d.createRange();
-        \\range.selectNode(removed);
-        \\d.getSelection().removeAllRanges();
-        \\d.getSelection().addRange(range);
+        \\{
+        \\  const range = d.createRange();
+        \\  range.selectNode(removed);
+        \\  d.getSelection().removeAllRanges();
+        \\  d.getSelection().addRange(range);
+        \\}
         \\if (!d.execCommand('delete')) throw new Error('delete did nothing');
         \\if (removed.parentNode !== null) throw new Error('the element is still in the document: ' + d.body.innerHTML);
     );
@@ -263,7 +265,7 @@ fn aDocumentWhoseUndoHistoryHoldsItsRemovedTreeIsFreed() !void {
         try turnUntilEmpty(page);
     }
     if (removed.alive()) {
-        std.debug.print("cycle check: RemovedTreeNeverFreed\n", .{});
+        std.debug.print("cycle check: RemovedTreeNeverFreed (its document {s})\n", .{if (document.alive()) "alive" else "freed"});
         return error.RemovedTreeNeverFreed;
     }
     if (document.alive()) {
