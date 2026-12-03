@@ -4353,6 +4353,53 @@ struct IsolateData {
     /// "the newest batch". Every record of an earlier collection runs at the
     /// first safe point after it (the bound).
     uint32_t latest_queue_epoch = 0;
+    /// CLEARED RECORDS (lane finpile1, GitHub #98, ruling finpile1-1): the
+    /// collection serial when the agent last passed a depth-zero safe point
+    /// - a binding's return into script with no DOM algorithm on the stack,
+    /// not beneath a running finalizer (v8_Isolate_RunQueuedFinalizerSlice).
+    /// A record a collection at or before it queued is CLEARED: it may run
+    /// wherever a fresh one may - at a binding's return into the innermost
+    /// callback's own script (`v8_Isolate_RunFreshFinalizers`) - in the
+    /// same slices. 0: no such point yet, nothing cleared.
+    ///
+    /// The fresh rule (finalizer_safe_point.zig, "Inside a callback"; lanes
+    /// v8up b6c and mem1, sliced by lane finpace1) lets a record run inside
+    /// a callback when its object was made after the innermost callback
+    /// began: every frame below was suspended before the object existed.
+    /// Everything older waited for depth zero, because a native frame below
+    /// the callback might hold its object raw. That left whole collections
+    /// of an earlier task's garbage judged and re-judged inside callbacks:
+    /// streams.enqueue-read spent half of its in-script budget judging
+    /// 570,000 records "old" inside its pull() callback, ran the rest at
+    /// depth zero, and a later collection's bound finished 316,000-368,000
+    /// at once (74-87 ms; lane finpile1's census, wpt-results/lanes/
+    /// finpile1/c1/). The proof that a cleared record is safe there, for
+    /// the object P of a record collection E queued:
+    ///   1. E found P's wrapper dead: nothing E traced reaches P, and no
+    ///      new wrapper names it (a wrap after E makes a new one, which
+    ///      `finalizeEntry` finds and leaves the instance to).
+    ///   2. Every frame that was on the stack at E and could hold P across
+    ///      a call into script is a DOM algorithm frame - a binding or a
+    ///      callback invocation, both counted on the agent's depth
+    ///      (dom_algorithm.zig) - or a frame below script at depth zero.
+    ///   3. At the depth-zero safe point X after E, no DOM algorithm frame
+    ///      is on the stack: every one that was there at E has returned.
+    ///   4. The frames that are there at X hold nothing the queue may not
+    ///      finalize: X may run ANY record - the contract every depth-zero
+    ///      exit already keeps (docs/engine-protocol.md "Deferred teardown").
+    ///   5. Every frame pushed after X began after E, when P was already
+    ///      unreachable from anything traced: it can reach P only through
+    ///      an untraced raw pointer in a longer-lived structure, which is
+    ///      the defect it already is at depth zero.
+    ///   6. So from X on, running P's finalizer at any safe point is as safe
+    ///      as running it at X. The exception-pending and running-finalizer
+    ///      rules still hold where it runs, as for every record.
+    /// The default is the safe answer: no depth-zero safe point since E -
+    /// E ran inside the current callback, or since the last such point -
+    /// leaves the record OLD, as before. A pump between tasks or a forced
+    /// drain does not clear: an event-loop spin can pump inside a DOM
+    /// algorithm, and a requested collection's drain can be asked from one.
+    uint32_t cleared_epoch = 0;
     /// The last in-script slice ended at this time (finalizerClockNs) having
     /// run out of time, and the next in-script slice waits for the pacing
     /// gap after it; 0: no gap runs.
@@ -5032,6 +5079,19 @@ static bool runQueuedFinalizersInTask(Isolate* isolate, uint32_t* skip) {
     return !finalizersWait(record);
 }
 
+/// Whether the oldest record of `list` is CLEARED: a collection at or before
+/// the agent's last depth-zero safe point queued it (`IsolateData::
+/// cleared_epoch`). The list is in queueing order, so its front is its
+/// oldest.
+static inline bool clearedAtFront(const IsolateData* record, const FinalizerList& list) {
+    return record->cleared_epoch != 0 && !list.empty() && list.front().epoch <= record->cleared_epoch;
+}
+
+/// Whether a cleared record waits on either list.
+static inline bool clearedWait(const IsolateData* record) {
+    return clearedAtFront(record, record->queued_finalizers) || clearedAtFront(record, record->unjudged_finalizers);
+}
+
 /// THE SAFE POINT INSIDE A CALLBACK: a binding returned into the script of
 /// the innermost native-to-script callback invocation on the agent's stack,
 /// with no other DOM algorithm between the two (DeferredTeardown.runFresh).
@@ -5042,7 +5102,10 @@ static bool runQueuedFinalizersInTask(Isolate* isolate, uint32_t* skip) {
 /// "Inside a callback"). `stamp_of` answers when a record's object was made
 /// on the agent's callback clock (0: never fresh - the default); `innermost`
 /// and `outermost` are when the innermost and the outermost invocation on
-/// the stack began.
+/// the stack began. And every CLEARED record runs here too, whatever made
+/// its object (`IsolateData::cleared_epoch`, lane finpile1): first the ones
+/// an earlier look set aside for depth zero, then the unlooked ones, in
+/// queueing order, without asking `stamp_of`.
 ///
 /// Every record no callback's exit has looked at yet, and every one that
 /// waited for an outer callback, is looked at once, oldest first, for one
@@ -5070,8 +5133,8 @@ extern "C" bool v8_Isolate_RunFreshFinalizers(Isolate* isolate, uint32_t innermo
     // The node wrappers' fresh releases run after this answers done
     // (finalizer_safe_point.zig freshStep, lane mem1): with an exception
     // pending they wait too, as at depth zero (`runQueuedFinalizersInTask`).
-    if (isolate->HasPendingException()) return record->unjudged_finalizers.empty() && !record->node_wrappers_collected;
-    if (record->unjudged_finalizers.empty()) {
+    if (isolate->HasPendingException()) return record->unjudged_finalizers.empty() && !clearedWait(record) && !record->node_wrappers_collected;
+    if (record->unjudged_finalizers.empty() && !clearedWait(record)) {
         if (record->finalizers_owed) *record->finalizers_owed &= static_cast<uint8_t>(~record->fresh_owed_mask);
         return true;
     }
@@ -5102,6 +5165,26 @@ extern "C" bool v8_Isolate_RunFreshFinalizers(Isolate* isolate, uint32_t innermo
     uint32_t ran = 0;
     bool out_of_time = false;
     uint32_t forced = 0;
+    uint32_t cleared_ran = 0;
+    // The cleared records an earlier look set aside for depth zero first:
+    // they are the oldest. Under the same budget, and the same bound - a
+    // cleared record of an earlier collection runs whatever the budget, as
+    // at the depth-zero exit this place now is for it.
+    FinalizerList& set_aside = record->queued_finalizers;
+    while (clearedAtFront(record, set_aside)) {
+        if (!out_of_time && looked != 0) {
+            if (slicing.max_records != 0 && ran >= slicing.max_records) out_of_time = true;
+            else if (looked % kSliceClockEvery == 0 && finalizerClockNs() >= deadline) out_of_time = true;
+        }
+        if (out_of_time) {
+            if (set_aside.front().epoch >= newest) break;
+            forced += 1;
+        }
+        const FinalizerList::Entry entry = set_aside.pop_front();
+        looked += 1;
+        ran += 1;
+        if (runFinalizerRecord(entry.data)) cleared_ran += 1;
+    }
     while (to_look != 0 && !unjudged.empty()) {
         if (!out_of_time && looked != 0) {
             if (slicing.max_records != 0 && ran >= slicing.max_records) out_of_time = true;
@@ -5116,10 +5199,18 @@ extern "C" bool v8_Isolate_RunFreshFinalizers(Isolate* isolate, uint32_t innermo
             if (unjudged.front().epoch >= newest) break;
             forced += 1;
         }
+        const bool cleared = clearedAtFront(record, unjudged);
         const FinalizerList::Entry entry = unjudged.pop_front();
         to_look -= 1;
         looked += 1;
         WeakCallbackData* data = entry.data;
+        // Cleared: it runs, whatever made its object (a cancelled record
+        // goes uncalled).
+        if (cleared) {
+            ran += 1;
+            if (runFinalizerRecord(data)) cleared_ran += 1;
+            continue;
+        }
         // Cancelled while it waited: the record goes, uncalled.
         const uint32_t stamp = data->finalize ? stamp_of(data->finalize, data->user_data) : UINT32_MAX;
         if (stamp != 0 && stamp >= innermost) {
@@ -5136,6 +5227,7 @@ extern "C" bool v8_Isolate_RunFreshFinalizers(Isolate* isolate, uint32_t innermo
     const bool arrived = unjudged.size() > to_look;
     for (auto it = kept.rbegin(); it != kept.rend(); ++it) unjudged.push_front(*it);
     record->finalizers_running = false;
+    record->finalizer_stats.cleared_in_callback += cleared_ran;
     reopenSettleIfDone(record);
     if (forced != 0) noteForcedFinish(record, forced);
     noteFinalizerSlice(record, true, finalizerClockNs() - started, 0);
@@ -5161,7 +5253,18 @@ extern "C" bool v8_Isolate_RunFreshFinalizers(Isolate* isolate, uint32_t innermo
 extern "C" bool v8_Isolate_RunQueuedFinalizerSlice(Isolate* isolate, uint32_t* skip) {
     *skip = 0;
     if (!isolate) return true;
-    return runQueuedFinalizersInTask(isolate, skip);
+    IsolateData* record = isolateData(isolate);
+    // The agent's depth-zero safe point (the queue's finalizer steps run only
+    // at depth zero: DeferredTeardown.runFinalizers): what every collection
+    // so far queued is CLEARED - unless a finalizer is running beneath this
+    // exit, whose frames are a teardown under way (`IsolateData::
+    // cleared_epoch`).
+    if (record && !record->finalizers_running) record->cleared_epoch = record->collection_serial;
+    const bool done = runQueuedFinalizersInTask(isolate, skip);
+    // What this slice left of them may run at a callback's binding exits
+    // from here on: owe those a look.
+    if (record && clearedWait(record)) oweFinalizers(record, record->fresh_owed_mask);
+    return done;
 }
 
 /// Tests: a binding's return at depth zero that runs EVERY queued finalizer

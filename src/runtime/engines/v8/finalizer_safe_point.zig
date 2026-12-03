@@ -86,7 +86,8 @@
 //! (WrapperCache.setConstructed), every other entry earns the innermost
 //! invocation's tick from its generation (or the outermost's, to wait for
 //! it), and `runFresh` compares stamps with the innermost invocation's
-//! tick. The default is the safe answer - not fresh, wait for depth zero: a
+//! tick. The default is the safe answer - not fresh (nor CLEARED, below),
+//! wait for depth zero: a
 //! node (its wrapper's end only lets its reference go; its tree is the
 //! queue's), an object made before the innermost callback began or outside
 //! any, one whose generation is unknown or another slab's, the other kinds
@@ -95,6 +96,21 @@
 //! script a conversion ran - an init dictionary's getter, a toString - has
 //! that binding on the stack below it, which may have begun after the
 //! object was made.
+//!
+//!   CLEARED = a collection at or before the agent's last depth-zero safe
+//!   point queued the record (lane finpile1, GitHub #98; v8_wrapper.cpp
+//!   `IsolateData::cleared_epoch`, where the proof is). Every frame that
+//!   was on the stack when the collection found the wrapper dead and could
+//!   hold its object has returned by that safe point, the frames still
+//!   there hold nothing a depth-zero exit may not finalize, and every frame
+//!   pushed since began after the object was unreachable. So a cleared
+//!   record runs at a callback's binding exit like a fresh one, whatever
+//!   made its object and whatever its kind. A safe point beneath a running
+//!   finalizer clears nothing. Without this, streams.enqueue-read judged
+//!   570,000 dead streams "old" inside its pull() callback - half of the
+//!   in-script budget - and a later collection's bound ran the 316,000-
+//!   368,000 still waiting in one 74-87 ms pause (wpt-results/lanes/
+//!   finpile1/c1/).
 //!
 //! A constructor that itself runs script: its arguments are converted, and
 //! any callback it invokes returns, before the stamp is read - when the
@@ -162,7 +178,8 @@ fn step(data: ?*anyopaque) DeferredTeardown.FinalizerSteps.Ran {
 /// The queue's fresh steps: a binding returned into the script of the
 /// innermost callback invocation, which began at `innermost` on the agent's
 /// callback clock; the outermost on the stack began at `outermost`. The
-/// fresh finalizers first, then - where the engine's rules let them run
+/// fresh and the cleared finalizers first (v8_wrapper.cpp
+/// `IsolateData::cleared_epoch`), then - where the engine's rules let them run
 /// (no finalizer on the stack, no exception pending: the finalizers' run
 /// answered done) - the fresh releases a collection recorded for node
 /// wrappers it found dead (node_wrappers.Registry.releaseFresh, lane mem1).
