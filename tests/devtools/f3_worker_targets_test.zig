@@ -428,6 +428,11 @@ test "F3a 7: a worker that ends with a command waiting for it answers it before 
 
     try startBusy(&fx, 3_000);
     const waiting = try fx.sendOnly("Runtime.enable", "{}", worker_session);
+    // The devtools thread took the command to the worker's channel before
+    // this round trip's answer (one connection, in order): it waits there,
+    // behind the busy task, when the worker is terminated.
+    const round = try fx.call("Browser.getVersion", "{}", "");
+    round.deinit();
     gpa.allocator().free(try fx.evaluate("w.terminate(); 0"));
     const detached = try fx.awaitEvent("Target.detachedFromTarget", fx.page_session, null);
     defer detached.deinit();
