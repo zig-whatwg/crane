@@ -428,7 +428,7 @@ pub const SVGPatternElement = struct {
             return cached;
         }
         const value = try SVGPatternElementImpl.get_patternTransform(instance);
-        try @import("dom").same_object_cache.made(instance, value, "patternTransform", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "patternTransform", .per_miss);
         state.own.cached_patternTransform = value;
         return value;
     }

@@ -105,6 +105,7 @@ pub const SVGClipPathElement = struct {
         /// data or its impl): the binding ties the child's wrapper to the owner's.
         pub const same_object_attributes = .{
             "clipPathUnits",
+            "transform",
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
@@ -245,6 +246,7 @@ pub const SVGClipPathElement = struct {
         Meta.MixinTypes,
         struct {
             cached_clipPathUnits: ?*runtime.Instance = null,
+            cached_transform: ?*runtime.Instance = null,
             _internal: ?*SVGClipPathElementImpl.InternalState = null,
         },
     );
@@ -357,7 +359,16 @@ pub const SVGClipPathElement = struct {
         return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_transform(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGClipPathElementImpl.get_transform(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_transform) |cached| {
+            return cached;
+        }
+        const value = try SVGClipPathElementImpl.get_transform(instance);
+        try @import("dom").same_object_cache.made(instance, value, "transform", .per_miss);
+        state.own.cached_transform = value;
+        return value;
     }
 };

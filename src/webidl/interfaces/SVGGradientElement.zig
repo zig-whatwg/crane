@@ -416,7 +416,7 @@ pub const SVGGradientElement = struct {
             return cached;
         }
         const value = try SVGGradientElementImpl.get_gradientTransform(instance);
-        try @import("dom").same_object_cache.made(instance, value, "gradientTransform", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "gradientTransform", .per_miss);
         state.own.cached_gradientTransform = value;
         return value;
     }

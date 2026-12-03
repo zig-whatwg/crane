@@ -256,7 +256,7 @@ pub const SVGTransform = struct {
             return cached;
         }
         const value = try SVGTransformImpl.get_matrix(instance);
-        try @import("dom").same_object_cache.made(instance, value, "matrix", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "matrix", .per_miss);
         state.own.cached_matrix = value;
         return value;
     }
