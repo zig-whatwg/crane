@@ -51,10 +51,14 @@ pub fn get_orderY(instance: *runtime.Instance) anyerror!*runtime.Instance {
     });
 }
 
-/// Getter for kernelMatrix
+/// Filter Effects 1 9.9: kernelMatrix reflects the kernelMatrix attribute, an SVGAnimatedNumberList (SVG 2 types.html
+/// 4.6; dom.svg_lists.kernel_matrix), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_kernelMatrix(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumberList.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_lists.kernel_matrix,
+    });
 }
 
 /// Filter Effects 1 9.9: divisor, reflected as an SVGAnimatedNumber (SVG 2 types.html

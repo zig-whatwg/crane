@@ -378,7 +378,7 @@ pub const SVGEllipseElement = struct {
             return cached;
         }
         const value = try SVGEllipseElementImpl.get_cx(instance);
-        try @import("dom").same_object_cache.made(instance, value, "cx", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "cx", .per_miss);
         state.own.cached_cx = value;
         return value;
     }
@@ -391,7 +391,7 @@ pub const SVGEllipseElement = struct {
             return cached;
         }
         const value = try SVGEllipseElementImpl.get_cy(instance);
-        try @import("dom").same_object_cache.made(instance, value, "cy", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "cy", .per_miss);
         state.own.cached_cy = value;
         return value;
     }
@@ -404,7 +404,7 @@ pub const SVGEllipseElement = struct {
             return cached;
         }
         const value = try SVGEllipseElementImpl.get_rx(instance);
-        try @import("dom").same_object_cache.made(instance, value, "rx", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "rx", .per_miss);
         state.own.cached_rx = value;
         return value;
     }
@@ -417,7 +417,7 @@ pub const SVGEllipseElement = struct {
             return cached;
         }
         const value = try SVGEllipseElementImpl.get_ry(instance);
-        try @import("dom").same_object_cache.made(instance, value, "ry", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "ry", .per_miss);
         state.own.cached_ry = value;
         return value;
     }

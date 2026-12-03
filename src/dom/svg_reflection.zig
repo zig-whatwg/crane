@@ -33,6 +33,7 @@ const element_data = @import("element_data.zig");
 const element_attributes = @import("element_attributes.zig");
 const document_animations = @import("smil/document_animations.zig");
 const values = @import("svg_values.zig");
+const lengths = @import("svg_lengths.zig");
 
 pub const Angle = values.Angle;
 pub const Rect = values.Rect;
@@ -273,6 +274,34 @@ pub fn setPreserveAspectRatio(element: *runtime.Instance, value: PreserveAspectR
 }
 
 // ============================================================================
+// Lengths (types.html 4.6.5)
+// ============================================================================
+
+/// A reflected attribute that takes a length (SVGAnimatedLength): its
+/// initial value and the directionality its percentages resolve with.
+pub const LengthAttribute = struct {
+    attribute: []const u8,
+    initial: values.Length = .{},
+    direction: lengths.Direction,
+};
+
+/// The attribute's length, the initial value when absent or invalid.
+pub fn length(element: *runtime.Instance, descriptor: *const LengthAttribute, which: Which) values.Length {
+    const t = text(element, descriptor.attribute, which) orelse return descriptor.initial;
+    return values.parseLength(t) orelse descriptor.initial;
+}
+
+/// Reserialize the attribute with `value` (4.3.5: an SVGLength's
+/// valueAsString).
+pub fn setLength(element: *runtime.Instance, descriptor: *const LengthAttribute, value: values.Length) element_attributes.Error!void {
+    const allocator = element.ctx.allocator;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
+    try values.appendLength(&out, allocator, value);
+    try write(element, descriptor.attribute, out.items);
+}
+
+// ============================================================================
 // The descriptor tables: each attribute's grammar and initial value
 // ============================================================================
 
@@ -388,4 +417,70 @@ pub const fe_turbulence = struct {
     pub const base_frequency_y: Number = .{ .attribute = "baseFrequency", .initial = 0, .part = .second };
     pub const num_octaves: Integer = .{ .attribute = "numOctaves", .initial = 1 };
     pub const seed: Number = .{ .attribute = "seed", .initial = 0 };
+};
+
+fn len(attribute: []const u8, direction: lengths.Direction, initial: values.Length) LengthAttribute {
+    return .{ .attribute = attribute, .direction = direction, .initial = initial };
+}
+const zero: values.Length = .{};
+fn percent(value: f32) values.Length {
+    return .{ .value = value, .unit = .percentage };
+}
+
+/// The length attributes' initial values, from their elements' attribute
+/// tables (SVG 2 struct.html, shapes.html, embedded.html, pservers.html,
+/// painting.html, text.html; Filter Effects 1; CSS Masking 1), as WPT's
+/// svg/types/scripted/SVGAnimatedLength-initial-values.html checks them.
+/// The geometry properties' initial values are their properties' (0; auto
+/// reads as 0, and an svg element's width and height as 100%).
+/// Directionality (types.html 4.5.2): x-like lengths horizontal, y-like
+/// vertical, r and fr other; textLength and startOffset horizontal, as Blink
+/// gives them SVGLengthMode::kWidth (svg_text_content_element.cc
+/// SVGAnimatedTextLength, svg_text_path_element.cc start_offset_).
+pub const lengths_of = struct {
+    pub const x = len("x", .horizontal, zero);
+    pub const y = len("y", .vertical, zero);
+    pub const width = len("width", .horizontal, zero);
+    pub const height = len("height", .vertical, zero);
+    pub const svg_width = len("width", .horizontal, percent(100));
+    pub const svg_height = len("height", .vertical, percent(100));
+    pub const rx = len("rx", .horizontal, zero);
+    pub const ry = len("ry", .vertical, zero);
+    pub const cx = len("cx", .horizontal, zero);
+    pub const cy = len("cy", .vertical, zero);
+    pub const r = len("r", .other, zero);
+    pub const x1 = len("x1", .horizontal, zero);
+    pub const y1 = len("y1", .vertical, zero);
+    pub const x2 = len("x2", .horizontal, zero);
+    pub const y2 = len("y2", .vertical, zero);
+    /// linearGradient: x1, y1, y2 0%, x2 100% (pservers.html 14.2.2).
+    pub const gradient_x1 = len("x1", .horizontal, percent(0));
+    pub const gradient_y1 = len("y1", .vertical, percent(0));
+    pub const gradient_x2 = len("x2", .horizontal, percent(100));
+    pub const gradient_y2 = len("y2", .vertical, percent(0));
+    /// radialGradient: cx, cy, r, fx, fy 50%, fr 0% (pservers.html 14.2.3).
+    pub const radial_cx = len("cx", .horizontal, percent(50));
+    pub const radial_cy = len("cy", .vertical, percent(50));
+    pub const radial_r = len("r", .other, percent(50));
+    pub const radial_fx = len("fx", .horizontal, percent(50));
+    pub const radial_fy = len("fy", .vertical, percent(50));
+    pub const radial_fr = len("fr", .other, percent(0));
+    /// marker: refX, refY 0, markerWidth, markerHeight 3 (painting.html 13.7.2).
+    pub const ref_x = len("refX", .horizontal, zero);
+    pub const ref_y = len("refY", .vertical, zero);
+    pub const marker_width = len("markerWidth", .horizontal, .{ .value = 3 });
+    pub const marker_height = len("markerHeight", .vertical, .{ .value = 3 });
+    pub const text_length = len("textLength", .horizontal, zero);
+    pub const start_offset = len("startOffset", .horizontal, zero);
+    /// filter and mask: x, y -10%, width, height 120% (Filter Effects 1 6,
+    /// CSS Masking 1 7.1).
+    pub const region_x = len("x", .horizontal, percent(-10));
+    pub const region_y = len("y", .vertical, percent(-10));
+    pub const region_width = len("width", .horizontal, percent(120));
+    pub const region_height = len("height", .vertical, percent(120));
+    /// Filter primitives: x, y 0%, width, height 100% (Filter Effects 1 7.1).
+    pub const primitive_x = len("x", .horizontal, percent(0));
+    pub const primitive_y = len("y", .vertical, percent(0));
+    pub const primitive_width = len("width", .horizontal, percent(100));
+    pub const primitive_height = len("height", .vertical, percent(100));
 };
