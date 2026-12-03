@@ -462,6 +462,7 @@ fn exposureOf(comptime T: type) std.EnumSet(helpers.GlobalScope) {
 fn interfaceObjectExposure(comptime T: type) std.EnumSet(helpers.GlobalScope) {
     comptime {
         var set = exposureOf(T);
+        // hasdecl: T is a generated interface; codegen writes its Meta.no_interface_object_in as `pub const` (writer.zig).
         if (!@hasDecl(T.Meta, "no_interface_object_in")) return set;
         for (T.Meta.no_interface_object_in) |global| {
             for (std.enums.values(helpers.GlobalScope)) |scope| {
@@ -478,6 +479,7 @@ fn interfaceObjectExposure(comptime T: type) std.EnumSet(helpers.GlobalScope) {
 fn noInterfaceObjectAnywhere(comptime T: type) bool {
     comptime {
         if (hasExtendedAttribute(T, "LegacyNoInterfaceObject")) return true;
+        // hasdecl: T is a generated interface; codegen writes its Meta.no_interface_object_in as `pub const` (writer.zig).
         if (!@hasDecl(T.Meta, "no_interface_object_in")) return false;
         for (T.Meta.no_interface_object_in) |global| {
             if (std.mem.eql(u8, global, "*")) return true;
