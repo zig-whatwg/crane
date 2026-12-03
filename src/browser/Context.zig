@@ -465,6 +465,10 @@ const clampTimeout = runtime.timer.clampTimeout;
 /// spec boundary: a setTimeout called synchronously from the callback nests one
 /// deeper, while one scheduled from a microtask does not inherit the level at all.
 /// The checkpoint runs between tasks, so the level there is 0 by definition.
+///
+/// Kept against all three browsers, which clamp there (AGENTS.md golden rule 2, "Crane already
+/// follows the spec and the browsers just haven't implemented it"; queue 135): WebKit landed this
+/// behaviour and reverted it with bug 301008 still open - "not yet", not rejection.
 fn resetNestingMicrotask(data: ?*anyopaque) void {
     const level: *u32 = @ptrCast(@alignCast(data orelse return));
     level.* = 0;
