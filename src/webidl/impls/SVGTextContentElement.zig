@@ -3,6 +3,7 @@
 const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
@@ -28,10 +29,15 @@ pub fn get_textLength(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return error.NotImplemented;
 }
 
-/// Getter for lengthAdjust
+/// SVG 2 text.html (SVGTextContentElement): lengthAdjust reflects lengthAdjust;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.length_adjust).
 pub fn get_lengthAdjust(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "lengthAdjust",
+        .keywords = &dom.svg_enumerations.length_adjust,
+    });
 }
 
 /// Operation: selectSubString

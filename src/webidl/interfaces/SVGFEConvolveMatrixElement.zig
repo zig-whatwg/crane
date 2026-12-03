@@ -123,6 +123,12 @@ pub const SVGFEConvolveMatrixElement = struct {
             .{ "result", "get_result", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "edgeMode",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -283,6 +289,7 @@ pub const SVGFEConvolveMatrixElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_edgeMode: ?*runtime.Instance = null,
             _internal: ?*SVGFEConvolveMatrixElementImpl.InternalState = null,
         },
     );
@@ -410,6 +417,7 @@ pub const SVGFEConvolveMatrixElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFEConvolveMatrixElementImpl, "deinit") and @hasDecl(SVGFEConvolveMatrixElementImpl, "deinitOwn")) @compileError("SVGFEConvolveMatrixElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFEConvolveMatrixElementImpl, "deinit")) return SVGFEConvolveMatrixElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFEConvolveMatrixElementImpl, "deinitOwn")) SVGFEConvolveMatrixElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -456,8 +464,17 @@ pub const SVGFEConvolveMatrixElement = struct {
         return try SVGFEConvolveMatrixElementImpl.get_targetY(instance);
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_edgeMode(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEConvolveMatrixElementImpl.get_edgeMode(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_edgeMode) |cached| {
+            return cached;
+        }
+        const value = try SVGFEConvolveMatrixElementImpl.get_edgeMode(instance);
+        try @import("dom").same_object_cache.made(instance, value, "edgeMode", .per_miss);
+        state.own.cached_edgeMode = value;
+        return value;
     }
 
     pub fn get_kernelUnitLengthX(instance: *runtime.Instance) anyerror!*runtime.Instance {

@@ -112,6 +112,12 @@ pub const SVGFEMorphologyElement = struct {
             .{ "result", "get_result", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "operator",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -263,6 +269,7 @@ pub const SVGFEMorphologyElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_operator: ?*runtime.Instance = null,
             _internal: ?*SVGFEMorphologyElementImpl.InternalState = null,
         },
     );
@@ -376,6 +383,7 @@ pub const SVGFEMorphologyElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFEMorphologyElementImpl, "deinit") and @hasDecl(SVGFEMorphologyElementImpl, "deinitOwn")) @compileError("SVGFEMorphologyElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFEMorphologyElementImpl, "deinit")) return SVGFEMorphologyElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFEMorphologyElementImpl, "deinitOwn")) SVGFEMorphologyElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -394,8 +402,17 @@ pub const SVGFEMorphologyElement = struct {
         return try SVGFEMorphologyElementImpl.get_in1(instance);
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_operator(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEMorphologyElementImpl.get_operator(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_operator) |cached| {
+            return cached;
+        }
+        const value = try SVGFEMorphologyElementImpl.get_operator(instance);
+        try @import("dom").same_object_cache.made(instance, value, "operator", .per_miss);
+        state.own.cached_operator = value;
+        return value;
     }
 
     pub fn get_radiusX(instance: *runtime.Instance) anyerror!*runtime.Instance {

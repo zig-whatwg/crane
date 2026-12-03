@@ -111,6 +111,12 @@ pub const SVGFEColorMatrixElement = struct {
             .{ "result", "get_result", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "type",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -263,6 +269,7 @@ pub const SVGFEColorMatrixElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_type: ?*runtime.Instance = null,
             _internal: ?*SVGFEColorMatrixElementImpl.InternalState = null,
         },
     );
@@ -387,6 +394,7 @@ pub const SVGFEColorMatrixElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFEColorMatrixElementImpl, "deinit") and @hasDecl(SVGFEColorMatrixElementImpl, "deinitOwn")) @compileError("SVGFEColorMatrixElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFEColorMatrixElementImpl, "deinit")) return SVGFEColorMatrixElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFEColorMatrixElementImpl, "deinitOwn")) SVGFEColorMatrixElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -405,8 +413,17 @@ pub const SVGFEColorMatrixElement = struct {
         return try SVGFEColorMatrixElementImpl.get_in1(instance);
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_type(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEColorMatrixElementImpl.get_type(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_type) |cached| {
+            return cached;
+        }
+        const value = try SVGFEColorMatrixElementImpl.get_type(instance);
+        try @import("dom").same_object_cache.made(instance, value, "type", .per_miss);
+        state.own.cached_type = value;
+        return value;
     }
 
     pub fn get_values(instance: *runtime.Instance) anyerror!*runtime.Instance {

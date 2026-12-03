@@ -475,7 +475,7 @@ pub const SVGTextPathElement = struct {
             return cached;
         }
         const value = try SVGTextPathElementImpl.get_method(instance);
-        try @import("dom").same_object_cache.made(instance, value, "method", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "method", .per_miss);
         state.own.cached_method = value;
         return value;
     }
@@ -488,7 +488,7 @@ pub const SVGTextPathElement = struct {
             return cached;
         }
         const value = try SVGTextPathElementImpl.get_spacing(instance);
-        try @import("dom").same_object_cache.made(instance, value, "spacing", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "spacing", .per_miss);
         state.own.cached_spacing = value;
         return value;
     }
@@ -501,7 +501,7 @@ pub const SVGTextPathElement = struct {
             return cached;
         }
         const value = try SVGTextPathElementImpl.get_side(instance);
-        try @import("dom").same_object_cache.made(instance, value, "side", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "side", .per_miss);
         state.own.cached_side = value;
         return value;
     }
