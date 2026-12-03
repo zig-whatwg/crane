@@ -1517,6 +1517,7 @@ const style =
     \\  .perf .listing.gap tbody th { display: block; margin-bottom: 0.3rem; padding: 0; }
     \\  .perf .listing.gap tbody td { display: flex; align-items: baseline; gap: 0.45rem; padding: 0.12rem 0; }
     \\  .perf .listing.gap tbody td::before { content: attr(data-label); margin-right: auto; color: var(--ink-2); }
+    \\  .perf .versus-wrap { max-height: none; }
     \\  .perf .listing.versus tbody tr { display: block; padding: 0.5rem 0.6rem; }
     \\  .perf .listing.versus tbody th { display: block; margin-bottom: 0.3rem; padding: 0; }
     \\  .perf .listing.versus tbody td { display: flex; align-items: baseline; gap: 0.45rem; padding: 0.12rem 0; text-align: right; }
@@ -1602,7 +1603,7 @@ fn ratioClass(r: f64) []const u8 {
 fn writeHeadline(w: W, arena: Allocator, m: *const Model, vs: []const Versus, round: u32) !void {
     const common = try commonWorkloads(arena, m, round);
     try w.print("<section id=\"headline\"><h2>Crane against each browser</h2>\n<p>Crane&rsquo;s time and memory as a percentage of the browser&rsquo;s: the geometric mean of Crane&rsquo;s figure divided by the browser&rsquo;s, over the {d} workloads every browser ran, the same set for every row (a browser that ran fewer workloads sets the set; the counts below are those that also have the figure). Below 100% Crane uses less. Crane is the release build, ReleaseSafe, the production build; any other build of Crane has a section of its own and is never in these figures. Start-up and the harness&rsquo;s own floor are rows of their own below, not in these figures.</p>\n", .{common.len});
-    try w.writeAll("<div class=\"table-wrap\"><table class=\"listing versus\"><thead><tr><th scope=\"col\">Browser</th><th scope=\"col\">Version</th><th scope=\"col\" class=\"n\">Time</th><th scope=\"col\" class=\"n\">Workloads</th><th scope=\"col\" class=\"n\">Memory</th><th scope=\"col\" class=\"n\">Workloads</th></tr></thead><tbody>\n");
+    try w.writeAll("<div class=\"table-wrap versus-wrap\"><table class=\"listing versus\"><thead><tr><th scope=\"col\">Browser</th><th scope=\"col\">Version</th><th scope=\"col\" class=\"n\">Time</th><th scope=\"col\" class=\"n\">Workloads</th><th scope=\"col\" class=\"n\">Memory</th><th scope=\"col\" class=\"n\">Workloads</th></tr></thead><tbody>\n");
     for (vs) |v| {
         // Each cell names its figure (data-label): at phone width the table's head is hidden and
         // each figure is a line of its own with its label (the page's style, `.listing.versus`).
@@ -3709,7 +3710,7 @@ test "Ladybird joins the headline, round tables, history, memory per element and
     const out = try render(a, &m, .{});
     try testing.expect(std.mem.indexOf(u8, out.index_html, "Chrome, Firefox, Safari, Lightpanda and Ladybird") != null);
     try testing.expect(std.mem.indexOf(u8, out.index_html, "Chrome's, Firefox's, Safari's, Lightpanda's and Ladybird's.") != null);
-    try testing.expect(std.mem.indexOf(u8, out.index_html, "<th scope=\"row\">Ladybird</th><td>2026.47.8</td>") != null);
+    try testing.expect(std.mem.indexOf(u8, out.index_html, "<th scope=\"row\">Ladybird</th><td data-label=\"Version\">2026.47.8</td>") != null);
     try testing.expect(std.mem.indexOf(u8, out.index_html, "<th scope=\"col\" class=\"n\">Ladybird</th><th scope=\"col\" class=\"n\">Crane / Ladybird</th>") != null);
     try testing.expect(std.mem.indexOf(u8, out.index_html, "Ladybird let no page ask for a collection") != null);
     try testing.expect(std.mem.indexOf(u8, out.index_html, "In the engines that render - Ladybird - a node in the document also gets a layout object") != null);
