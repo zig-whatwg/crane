@@ -233,6 +233,10 @@ pub const svg_enumerations = @import("svg_enumerations.zig");
 pub const svg_reflection = @import("svg_reflection.zig");
 /// SVG 2 4.2: typed attribute values parsed and serialized.
 pub const svg_values = @import("svg_values.zig");
+/// SVG 2 4.5.2: a length in user units, resolved without layout.
+pub const svg_lengths = @import("svg_lengths.zig");
+/// SVG 2 4.5.4: the native list behind the SVG list interfaces.
+pub const svg_lists = @import("svg_lists.zig");
 /// An element's attribute list, ID, classes and qualified name, read in
 /// place by the tree's own algorithms (WebKit's ElementData).
 pub const element_data = @import("element_data.zig");

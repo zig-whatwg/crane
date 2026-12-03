@@ -378,7 +378,7 @@ pub const SVGLineElement = struct {
             return cached;
         }
         const value = try SVGLineElementImpl.get_x1(instance);
-        try @import("dom").same_object_cache.made(instance, value, "x1", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "x1", .per_miss);
         state.own.cached_x1 = value;
         return value;
     }
@@ -391,7 +391,7 @@ pub const SVGLineElement = struct {
             return cached;
         }
         const value = try SVGLineElementImpl.get_y1(instance);
-        try @import("dom").same_object_cache.made(instance, value, "y1", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "y1", .per_miss);
         state.own.cached_y1 = value;
         return value;
     }
@@ -404,7 +404,7 @@ pub const SVGLineElement = struct {
             return cached;
         }
         const value = try SVGLineElementImpl.get_x2(instance);
-        try @import("dom").same_object_cache.made(instance, value, "x2", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "x2", .per_miss);
         state.own.cached_x2 = value;
         return value;
     }
@@ -417,7 +417,7 @@ pub const SVGLineElement = struct {
             return cached;
         }
         const value = try SVGLineElementImpl.get_y2(instance);
-        try @import("dom").same_object_cache.made(instance, value, "y2", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "y2", .per_miss);
         state.own.cached_y2 = value;
         return value;
     }

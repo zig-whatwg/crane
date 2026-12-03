@@ -390,7 +390,7 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_x(instance);
-        try @import("dom").same_object_cache.made(instance, value, "x", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "x", .per_miss);
         state.own.cached_x = value;
         return value;
     }
@@ -403,7 +403,7 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_y(instance);
-        try @import("dom").same_object_cache.made(instance, value, "y", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "y", .per_miss);
         state.own.cached_y = value;
         return value;
     }
@@ -416,7 +416,7 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_dx(instance);
-        try @import("dom").same_object_cache.made(instance, value, "dx", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "dx", .per_miss);
         state.own.cached_dx = value;
         return value;
     }
@@ -429,7 +429,7 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_dy(instance);
-        try @import("dom").same_object_cache.made(instance, value, "dy", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "dy", .per_miss);
         state.own.cached_dy = value;
         return value;
     }
@@ -442,7 +442,7 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_rotate(instance);
-        try @import("dom").same_object_cache.made(instance, value, "rotate", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "rotate", .per_miss);
         state.own.cached_rotate = value;
         return value;
     }
