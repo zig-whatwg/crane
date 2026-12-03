@@ -171,7 +171,7 @@ pub fn parseRange(arena: Allocator, since: []const u8, head: []const u8, log: []
         if (line.len == 0) continue;
         commits += 1;
         var fields = std.mem.splitScalar(u8, line, '\t');
-        const hash = fields.next() orelse continue;
+        _ = fields.next() orelse continue;
         const parents = fields.next() orelse continue;
         const subject = fields.rest();
         if (std.mem.indexOfScalar(u8, std.mem.trim(u8, parents, " "), ' ') == null) continue;
