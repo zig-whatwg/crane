@@ -169,3 +169,44 @@ test "CDP emulateNetworkConditionsByRule: URLPattern rules, Chrome's parse error
     defer nav.deinit();
     try testing.expectEqualStrings("net::ERR_INTERNET_DISCONNECTED", cdp.stringAt(nav.value, "result.errorText") orelse "(none)");
 }
+
+// Lane mcp4 F1-follow-up ([ruling mcp4-F1b]): rules a page session sets
+// take effect only while its Network domain is enabled, and
+// Network.disable clears them - Chrome 157 (raw-CDP probe
+// tmp/probes/mcp4-workers/result-3.txt, "side" steps, 9:40 AM ET
+// 2026-12-03): rules before enable, fetch 200; after Network.enable, without
+// sending them again, ERR; after disable then enable, 200.
+test "CDP emulateNetworkConditionsByRule: the rules apply only while Network is enabled, and Network.disable clears them" {
+    var gpa = LeakChecked.init;
+    defer testing.expectEqual(.ok, gpa.deinit()) catch {};
+    const allocator = gpa.allocator();
+
+    const site = try Site.start(allocator);
+    defer site.stop();
+    var url_buf: [128]u8 = undefined;
+    const root_url = try site.url(&url_buf, "/");
+
+    var page = try CdpPage.open(allocator, root_url);
+    defer page.close();
+    var r = try page.client.call("Runtime.enable", "{}", page.session);
+    r.deinit();
+
+    const rule = "{\"matchedNetworkConditions\":[{\"urlPattern\":\"*://*:*/data.json\",\"offline\":true,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}]}";
+    try expectOk(&page, rule);
+    try expectStatuses(&page, &.{"/data.json"}, "200");
+
+    r = try page.client.call("Network.enable", "{}", page.session);
+    r.deinit();
+    try expectStatuses(&page, &.{ "/data.json", "/app.js" }, "ERR,200");
+
+    r = try page.client.call("Network.disable", "{}", page.session);
+    r.deinit();
+    try expectStatuses(&page, &.{"/data.json"}, "200");
+    r = try page.client.call("Network.enable", "{}", page.session);
+    r.deinit();
+    try expectStatuses(&page, &.{"/data.json"}, "200");
+
+    // Set while enabled: at once.
+    try expectOk(&page, rule);
+    try expectStatuses(&page, &.{"/data.json"}, "ERR");
+}
