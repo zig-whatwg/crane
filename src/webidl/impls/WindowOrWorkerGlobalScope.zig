@@ -708,9 +708,7 @@ const FetchCall = struct {
     /// a bare realm with no event loop).
     fn queueSettle(self: *Self) void {
         self.task_holds = true;
-        if (runtime.global_tasks.realmGlobal(self.ctx)) |global| {
-            if (runtime.global_tasks.queueGlobalTask(global, .networking, settle, self, drop)) |_| return else |_| {}
-        }
+        if (runtime.global_tasks.queueRealmGlobalTask(self.ctx, .networking, settle, self, drop)) |_| return else |_| {}
         settle(self);
     }
 

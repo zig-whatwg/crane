@@ -408,11 +408,10 @@ const EventTask = struct {
         // Web Animations 4.5.12 / 4.5.14 / 5.5.2 "queue a task ... on the DOM
         // manipulation task source": a global task given the animation's
         // relevant global (runtime.global_tasks; lane queuetask1).
-        const global = runtime.global_tasks.realmGlobal(realm) orelse return error.NoEventLoop;
         const task = try realm.allocator.create(EventTask);
         task.* = .{ .allocator = realm.allocator, .queued = queued };
         animation.queued_events += 1;
-        runtime.global_tasks.queueGlobalTask(global, .dom_manipulation, run, task, drop) catch drop(task);
+        runtime.global_tasks.queueRealmGlobalTask(realm, .dom_manipulation, run, task, drop) catch drop(task);
     }
 
     fn run(context: ?*anyopaque) void {

@@ -605,10 +605,6 @@ const FaceLoad = struct {
         // CSS Font Loading 2.2 load() step 5 "queue a task" - a global task
         // given the font face's relevant global (lane queuetask1): a Window's
         // names the Window, a worker's none.
-        const global = runtime.global_tasks.realmGlobal(self.realm) orelse {
-            self.cancel();
-            return;
-        };
         if (self.realm.getOptionalEventLoop() == null) {
             self.cancel();
             return;
@@ -619,7 +615,7 @@ const FaceLoad = struct {
         self.retain();
         // Font Loading's font-loading task source uses the live FIFO queue
         // until the separately recorded source-aware scheduler lands (Q15).
-        runtime.global_tasks.queueGlobalTask(global, .font_loading, run, self, drop) catch drop(self);
+        runtime.global_tasks.queueRealmGlobalTask(self.realm, .font_loading, run, self, drop) catch drop(self);
     }
     fn run(context: ?*anyopaque) void {
         const self: *FaceLoad = @ptrCast(@alignCast(context orelse return));
@@ -2747,7 +2743,6 @@ pub const Set = struct {
         // CSS Font Loading 3.1 "switch the FontFaceSet to loading" step 4 and
         // "to loaded" step 5, "queue a task": a global task given the set's
         // relevant global (lane queuetask1).
-        const global = runtime.global_tasks.realmGlobal(self.realm) orelse return;
         if (self.realm.getOptionalEventLoop() == null) return;
         const task = self.allocator.create(EventTask) catch return;
         task.* = .{ .allocator = self.allocator, .target = InstanceLink.to(self.owner), .kind = kind };
@@ -2758,7 +2753,7 @@ pub const Set = struct {
             self.allocator.destroy(task);
             return;
         };
-        runtime.global_tasks.queueGlobalTask(global, .font_loading, EventTask.run, task, EventTask.drop) catch EventTask.drop(task);
+        runtime.global_tasks.queueRealmGlobalTask(self.realm, .font_loading, EventTask.run, task, EventTask.drop) catch EventTask.drop(task);
     }
     const EventTask = struct {
         allocator: Allocator,

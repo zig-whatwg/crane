@@ -324,13 +324,11 @@ pub const Observer = struct {
         // cover delivery; these functions establish the empty-queue timing.
         const task = try self.allocator.create(ObserverTask);
         task.* = .{ .allocator = self.allocator, .observer = self, .link = Link.of(self.instance) };
-        if (runtime.global_tasks.relevantGlobal(self.instance)) |global| {
-            // Reporting "add report to observer" queues a task to invoke the observers but names no
-            // task source; HTML 8.1.7.5: "pick one of the generic task sources that sounds most
-            // applicable". A global task given the observer's relevant global (lane queuetask1).
-            // A queue handoff may already have dropped task.
-            if (runtime.global_tasks.queueGlobalTask(global, .dom_manipulation, ObserverTask.run, task, ObserverTask.drop)) |_| return else |_| {}
-        }
+        // Reporting "add report to observer" queues a task to invoke the observers but names no
+        // task source; HTML 8.1.7.5: "pick one of the generic task sources that sounds most
+        // applicable". A global task given the observer's relevant global (lane queuetask1).
+        // A queue handoff may already have dropped task.
+        if (runtime.global_tasks.queueRealmGlobalTask(self.instance.ctx, .dom_manipulation, ObserverTask.run, task, ObserverTask.drop)) |_| return else |_| {}
         // With no event loop there is nowhere to schedule a notification.
         // Never turn this asynchronous API into a synchronous callback.
         ObserverTask.drop(task);

@@ -45,8 +45,6 @@ pub const Error = error{
     /// The global's realm has no event loop (a context built for tests): the
     /// task was not queued and the caller still owns `context`.
     NoEventLoop,
-    /// The object's realm has no global object: not queued, as above.
-    NoGlobal,
 };
 
 /// The global object of `realm`; null for a realm with none (a context
@@ -85,11 +83,22 @@ pub fn queueGlobalTask(global: *Instance, source: Source, callback: Callback, co
     });
 }
 
+/// "Queue a global task on `source` given `realm`'s global object" - the
+/// form most specifications take ("given X's relevant global object" is X's
+/// realm's global). On success the loop owns `context`, as `queueGlobalTask`.
+/// A realm with no global object - a context built for tests, which has an
+/// event loop but no Realm record - has no Document either: its task names
+/// none, on the realm's loop.
+pub fn queueRealmGlobalTask(realm: Context, source: Source, callback: Callback, context: ?*anyopaque, drop: Drop) Error!void {
+    if (realmGlobal(realm)) |global| return queueGlobalTask(global, source, callback, context, drop);
+    const loop = realm.getOptionalEventLoop() orelse return error.NoEventLoop;
+    loop.queueTask(.{ .callback = callback, .context = context, .drop = drop, .source = source });
+}
+
 /// HTML 8.1.7.2 "queue an element task on `source`, with `element` and
 /// steps". On success the loop owns `context`, as `queueGlobalTask`.
 pub fn queueElementTask(element: *Instance, source: Source, callback: Callback, context: ?*anyopaque, drop: Drop) Error!void {
     // Step 1: "Let global be element's relevant global object."
-    const global = relevantGlobal(element) orelse return error.NoGlobal;
     // Step 2: "Queue a global task given source, global, and steps."
-    return queueGlobalTask(global, source, callback, context, drop);
+    return queueRealmGlobalTask(element.ctx, source, callback, context, drop);
 }

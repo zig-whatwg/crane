@@ -1099,10 +1099,6 @@ pub const AsyncModuleLoader = struct {
     fn startGraph(self: *AsyncModuleLoader, url: []const u8, module_type: ModuleType, inline_script: ?*ModuleScript, options: FetchOptions, referrer: []const u8, modulepreload: ?RequestShape, client: Client) !void {
         if (!supported) return error.NotSupported;
         if (self.env.realm().getOptionalEventLoop() == null) return error.NotSupported;
-        // The graph's tasks are its realm's global's (lane queuetask1): a
-        // Window's wait while its page is cached and are dropped with a
-        // removed frame; a worker's or worklet's name no document.
-        const global = runtime.global_tasks.realmGlobal(self.env.realm()) orelse return error.NotSupported;
         const graph = try self.allocator.create(Graph);
         errdefer self.allocator.destroy(graph);
         const owned_url = try self.allocator.dupe(u8, url);
@@ -1134,7 +1130,10 @@ pub const AsyncModuleLoader = struct {
             if (engine.queueRealmMicrotask(self.env.realm(), &Graph.microtask_steps, graph)) |_| return else |_| {}
         }
         // queueTask may drop and destroy the graph on allocation failure.
-        runtime.global_tasks.queueGlobalTask(global, .internal, Graph.runTask, graph, Graph.dropTask) catch Graph.dropTask(graph);
+        // The graph's tasks are its realm's global's (lane queuetask1): a
+        // Window's wait while its page is cached and are dropped with a
+        // removed frame; a worker's or worklet's name no document.
+        runtime.global_tasks.queueRealmGlobalTask(self.env.realm(), .internal, Graph.runTask, graph, Graph.dropTask) catch Graph.dropTask(graph);
     }
 
     fn forgetGraph(self: *AsyncModuleLoader, graph: *Graph) void {
@@ -1213,10 +1212,9 @@ pub const AsyncModuleLoader = struct {
         fn queue(self: *Graph) void {
             if (self.task_queued) return;
             const loader = self.loader orelse return;
-            const global = runtime.global_tasks.realmGlobal(loader.env.realm()) orelse return self.cancel();
             if (loader.env.realm().getOptionalEventLoop() == null) return self.cancel();
             self.task_queued = true;
-            runtime.global_tasks.queueGlobalTask(global, .internal, runTask, self, dropTask) catch dropTask(self);
+            runtime.global_tasks.queueRealmGlobalTask(loader.env.realm(), .internal, runTask, self, dropTask) catch dropTask(self);
         }
 
         fn dropTask(data: ?*anyopaque) void {
@@ -1547,9 +1545,8 @@ pub const AsyncModuleLoader = struct {
             if (loader.env.realm().getOptionalEventLoop() == null) return loader.discard();
             // Fetch "queue a fetch task": a global task on the networking task
             // source given the fetch client's global (lane queuetask1).
-            const global = runtime.global_tasks.realmGlobal(loader.env.realm()) orelse return loader.discard();
             self.task_queued = true;
-            runtime.global_tasks.queueGlobalTask(global, .networking, deliverTask, self, dropTask) catch dropTask(self);
+            runtime.global_tasks.queueRealmGlobalTask(loader.env.realm(), .networking, deliverTask, self, dropTask) catch dropTask(self);
         }
 
         fn dropTask(data: ?*anyopaque) void {

@@ -812,11 +812,10 @@ pub fn queueObserverTask(timeline: *Timeline) void {
     // Nowhere to queue it (a bare realm, a unit test's): no task, and the
     // flag stays unset so that a later entry tries again.
     if (ctx.getOptionalEventLoop() == null) return;
-    const global = runtime.global_tasks.realmGlobal(ctx) orelse return;
     const task = timeline.allocator.create(ObserverTask) catch return;
     task.* = .{ .allocator = timeline.allocator, .performance = Link.to(timeline.owner) };
     timeline.task_queued = true;
-    runtime.global_tasks.queueGlobalTask(global, .performance_timeline, ObserverTask.run, task, ObserverTask.drop) catch ObserverTask.drop(task);
+    runtime.global_tasks.queueRealmGlobalTask(ctx, .performance_timeline, ObserverTask.run, task, ObserverTask.drop) catch ObserverTask.drop(task);
 }
 
 /// A realm's global object, as its realm records it.

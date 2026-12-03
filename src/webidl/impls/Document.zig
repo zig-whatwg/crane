@@ -5455,14 +5455,11 @@ fn queueLifecycleTaskWith(target: *runtime.Instance, step: LifecycleStep, load_t
     // document with no browsing context has its creator's Window, fully
     // active, and its task runs. The declarative refresh's task is the same
     // document's.
-    const global = runtime.global_tasks.relevantGlobal(target);
-    if (global == null or target.ctx.getOptionalEventLoop() == null) {
+    runtime.global_tasks.queueRealmGlobalTask(target.ctx, .dom_manipulation, &runLifecycleTask, task, &dropLifecycleTask) catch {
         // No loop to queue on (a context built for tests): the events are
         // still owed, so fire them now rather than lose them.
         runLifecycleTask(task);
-        return;
-    }
-    runtime.global_tasks.queueGlobalTask(global.?, .dom_manipulation, &runLifecycleTask, task, &dropLifecycleTask) catch dropLifecycleTask(task);
+    };
 }
 
 fn dropLifecycleTask(context: ?*anyopaque) void {

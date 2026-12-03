@@ -3385,10 +3385,9 @@ const InvokeIdleCallbacks = struct {
         // the task names the window (runtime.global_tasks), whose associated
         // Document when it runs is the task's document (HTML 8.1.7.1), whose
         // frame its time is (Long Animation Frames "record task start time";
-        // lane loaf1). No loop or no window (a context built for tests): no
-        // idle periods either.
-        const window = runtime.global_tasks.realmGlobal(self.realm) orelse return self.allocator.destroy(self);
-        runtime.global_tasks.queueGlobalTask(window, .idle_task, &run, self, &drop) catch self.allocator.destroy(self);
+        // lane loaf1). No loop (a context built for tests): no idle periods
+        // either.
+        runtime.global_tasks.queueRealmGlobalTask(self.realm, .idle_task, &run, self, &drop) catch self.allocator.destroy(self);
     }
 
     fn drop(context: ?*anyopaque) void {
@@ -3517,8 +3516,7 @@ const IdleTimeout = struct {
         self.id = 0;
         if (!self.realm.hasEngine()) return self.allocator.destroy(self);
         // A global task given the window, as InvokeIdleCallbacks' task.
-        const window = runtime.global_tasks.realmGlobal(self.realm) orelse return self.allocator.destroy(self);
-        runtime.global_tasks.queueGlobalTask(window, .idle_task, &run, self, &drop) catch self.allocator.destroy(self);
+        runtime.global_tasks.queueRealmGlobalTask(self.realm, .idle_task, &run, self, &drop) catch self.allocator.destroy(self);
     }
 
     fn drop(context: ?*anyopaque) void {
