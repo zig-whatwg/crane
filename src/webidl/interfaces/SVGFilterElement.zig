@@ -110,6 +110,10 @@ pub const SVGFilterElement = struct {
         pub const same_object_attributes = .{
             "filterUnits",
             "primitiveUnits",
+            "x",
+            "y",
+            "width",
+            "height",
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
@@ -255,6 +259,10 @@ pub const SVGFilterElement = struct {
         struct {
             cached_filterUnits: ?*runtime.Instance = null,
             cached_primitiveUnits: ?*runtime.Instance = null,
+            cached_x: ?*runtime.Instance = null,
+            cached_y: ?*runtime.Instance = null,
+            cached_width: ?*runtime.Instance = null,
+            cached_height: ?*runtime.Instance = null,
             _internal: ?*SVGFilterElementImpl.InternalState = null,
         },
     );
@@ -384,19 +392,55 @@ pub const SVGFilterElement = struct {
         return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFilterElementImpl.get_x(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_x) |cached| {
+            return cached;
+        }
+        const value = try SVGFilterElementImpl.get_x(instance);
+        try @import("dom").same_object_cache.made(instance, value, "x", .per_miss);
+        state.own.cached_x = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFilterElementImpl.get_y(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_y) |cached| {
+            return cached;
+        }
+        const value = try SVGFilterElementImpl.get_y(instance);
+        try @import("dom").same_object_cache.made(instance, value, "y", .per_miss);
+        state.own.cached_y = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFilterElementImpl.get_width(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_width) |cached| {
+            return cached;
+        }
+        const value = try SVGFilterElementImpl.get_width(instance);
+        try @import("dom").same_object_cache.made(instance, value, "width", .per_miss);
+        state.own.cached_width = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFilterElementImpl.get_height(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_height) |cached| {
+            return cached;
+        }
+        const value = try SVGFilterElementImpl.get_height(instance);
+        try @import("dom").same_object_cache.made(instance, value, "height", .per_miss);
+        state.own.cached_height = value;
+        return value;
     }
 };
