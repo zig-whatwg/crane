@@ -167,12 +167,10 @@ pub const ApplyItem = struct {
     cross_document_delta: bool = false,
     /// A delta traversal: the navigable whose History asked for it.
     delta_navigable: u64 = 0,
-    /// `.reload`: the navigable whose entry's reload is pending, the entry
-    /// it reloads, and the navigation API state it is given (owned; null
-    /// keeps the entry's).
+    /// `.reload`: the navigable whose entry's reload is pending, and the
+    /// entry it reloads, which keeps its navigation API state ("reload").
     reload_navigable: u64 = 0,
     reload_entry: u64 = 0,
-    reload_api_state: ?joint_history.SerializedState = null,
     /// `.reload` made by history.go(0) (the reload rules in History).
     go_zero: bool = false,
     /// `.reload` made by location.reload() of a top-level traversable (the
@@ -277,7 +275,6 @@ pub const ApplyItem = struct {
         for (self.changes.items) |c| self.allocator.free(c.old_url);
         self.changes.deinit(self.allocator);
         self.nonchanging.deinit(self.allocator);
-        if (self.reload_api_state) |*state| state.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -606,15 +603,6 @@ pub const ApplyItem = struct {
         // Steps 5-8: beforeunload at the other crossing documents, and
         // their descendants', parents first.
         if (history_traversal.beforeUnloadCanceled(before, allocator, &unload_prompt_shown)) return true;
-        // A reload's navigation API state is the entry's once navigate and
-        // beforeunload permit it.
-        if (self.kind == .reload) {
-            if (self.reload_api_state) |state| {
-                if (self.navigables.byId(self.top_id) != top) return true;
-                history.setEntryApiState(self.reload_entry, state);
-                self.reload_api_state = null;
-            }
-        }
         return false;
     }
 
@@ -923,10 +911,13 @@ pub const ReloadCause = enum { reload, location_reload, go_zero, declarative_ref
 
 /// HTML "reload" step 4: "Append the following session history traversal
 /// steps to traversable: apply the reload history step to traversable" -
-/// for `navigable`, whose active entry `entry_id` is the one reloaded, with
-/// navigation API state `api_state` (BORROWED; null keeps the entry's),
-/// asked for by `cause`.
-pub fn reload(navigable: *BrowsingContext, allocator: Allocator, entry_id: u64, api_state: ?joint_history.SerializedState, cause: ReloadCause) void {
+/// for `navigable`, whose active entry `entry_id` is the one reloaded,
+/// asked for by `cause`. The entry keeps its navigation API state: "reload"
+/// gives navigationAPIState to the navigate event's destination only (step
+/// 1.2-1.4), and nothing after sets the entry's (lane stateser1; Chrome 157,
+/// Firefox 161 and Safari 27 keep the old state, as upstream PR wpt#64000's
+/// cross-document-reload-state-ignored.html asserts).
+pub fn reload(navigable: *BrowsingContext, allocator: Allocator, entry_id: u64, cause: ReloadCause) void {
     const top = navigable.getTop();
     // The reload rule (c) in History: a top-level traversable's
     // location.reload() replaces the one it made before that has not
@@ -939,12 +930,6 @@ pub fn reload(navigable: *BrowsingContext, allocator: Allocator, entry_id: u64, 
     self.go_zero = cause == .go_zero;
     self.location_reload = location_reload;
     self.reload_aborts_document = cause == .declarative_refresh;
-    if (api_state) |state| {
-        self.reload_api_state = state.clone(allocator) catch {
-            self.item.destroy(&self.item);
-            return;
-        };
-    }
     append(top, self);
 }
 
