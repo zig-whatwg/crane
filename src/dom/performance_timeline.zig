@@ -251,28 +251,46 @@ pub fn dataOf(entry: *Instance) ?*EntryData {
 /// DataCloneError, a getter's exception) is the caller's to rethrow, before
 /// the entry is initialized, so that it makes no entry.
 ///
-/// Uses StructuredSerializeForStorage where the spec says StructuredSerialize
-/// (queue 145: until then a SharedArrayBuffer or WebAssembly.Module detail
-/// throws). A file-backed Blob or File in the detail is kept as a handle in
-/// the serialization's sidecar, its file not read: the entry's Blob reads
-/// it when script does (lane blobsync1). Every browser keeps the handle -
-/// Blink's PerformanceMark::Create and PerformanceMeasure keep the
-/// SerializedScriptValue with its BlobDataHandles (core/timing/
-/// performance_mark.cc, performance.cc; chromium a2f044cad5e0), Gecko's
-/// PerformanceMark::Constructor clones with nsContentUtils::StructuredClone
-/// (dom/performance/PerformanceMark.cpp; firefox ee23a38e8518), WebKit's
-/// PerformanceMark::create keeps its SerializedScriptValue
-/// (page/PerformanceMark.cpp; WebKit ba8d19ff9f74).
+/// StructuredSerialize, not StructuredSerializeForStorage (lane stateser1,
+/// queue 145): forStorage false, so shared memory in a cross-origin isolated
+/// global is a SharedArrayBuffer over the same memory (HTML
+/// StructuredSerializeInternal step 14.1; still a DataCloneError without
+/// isolation, step 14.1.1) and a WebAssembly.Module clones (WebAssembly Web
+/// API 3: its serialization steps throw only for storage) - as Chrome 157,
+/// Firefox 161 and Safari 27 do (lane stateser1 probe, 2026-12-03): Blink's
+/// PerformanceMark::Create and PerformanceMeasure::Create serialize with
+/// SerializeOptions(), kNotForStorage (core/timing/performance_mark.cc,
+/// performance_measure.cc, bindings/core/v8/serialization/
+/// serialized_script_value.h; chromium 6b163243b6), Gecko's
+/// PerformanceMark::Constructor and Performance::Measure with
+/// nsContentUtils::StructuredClone, structuredClone()'s path
+/// (dom/performance/; firefox 650b3680e36f), WebKit's PerformanceMark::create
+/// and PerformanceUserTiming::measure with SerializationForStorage::No
+/// (page/; WebKit 23e9a38d9447). The pair is structuredClone()'s with no
+/// transfer list. A file-backed Blob or File in the detail is kept as a
+/// handle in the serialization's sidecar, its file not read: the entry's
+/// Blob reads it when script does (lane blobsync1), as each browser's
+/// serialized value keeps its blob handles.
 pub fn cloneDetail(realm: runtime.Context, value: runtime.JSValue) engine.Error!engine.Owned {
     // User Timing 2.2.1 (the PerformanceMark constructor) step 8.1 and 2.1.3
     // (measure()) step 9.1: "Let record be the result of calling the
-    // StructuredSerialize algorithm on" the detail.
-    var record = try engine.structuredSerializeForStorageWithAttachments(realm, value, realm.allocator);
+    // StructuredSerialize algorithm on" the detail -
+    // StructuredSerializeInternal(value, false): no transfer list.
+    var record = try engine.structuredSerializeWithTransfer(realm, value, &.{}, nothingTransferable, null, realm.allocator);
     defer record.deinit(realm.allocator);
     // Step 8.2 / 9.2: "Set entry's detail to the result of calling the
-    // StructuredDeserialize algorithm on record and the current realm."
-    const attachments = record.attachments orelse return engine.structuredDeserialize(realm, record.bytes);
-    return engine.structuredDeserializeWithOptions(realm, record.bytes, .{ .attachments = attachments });
+    // StructuredDeserialize algorithm on record and the current realm." The
+    // record's shared memory and blob handles travel beside its bytes.
+    return engine.structuredDeserializeWithOptions(realm, record.serialized, .{
+        .array_buffers = record.array_buffers,
+        .shared_memory = record.shared_memory,
+        .attachments = record.attachments,
+    });
+}
+
+/// `cloneDetail`'s transfer list is empty, so nothing is ever asked.
+fn nothingTransferable(_: ?*anyopaque, _: *Instance) runtime.TransferableState {
+    return .not_transferable;
 }
 
 /// The slot an owner keeps one entry in: one per entry, named by its address

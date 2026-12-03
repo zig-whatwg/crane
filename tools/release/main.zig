@@ -1092,14 +1092,24 @@ fn prepareRoot(c: *Context) !void {
     };
     // The toolchain's own lib directory, not one ZIG_LIB_DIR already names.
     const zig_env = try c.capture(null, &.{ "env", "-u", "ZIG_LIB_DIR", c.zig, "env" });
-    const lib_dir = targets.libDirFromZigEnv(zig_env) orelse {
+    const printed_lib_dir = targets.libDirFromZigEnv(zig_env) orelse {
         c.log.line("crane_release: `{s} env` names no lib_dir", .{c.zig});
         return error.NoZigLibDir;
     };
+    // Relative when the toolchain is under this run's working directory
+    // (targets.absoluteLibDir): `zig env` ran here, so it resolves against it.
+    const cwd = try std.process.currentPathAlloc(c.io, c.arena);
+    const lib_dir = try targets.absoluteLibDir(c.arena, cwd, printed_lib_dir);
     // CRANE_RELEASE_V8: another directory of <version>/<target>-static
     // archives (a proof build on a host that is not a release host).
     const engine_dir = c.env.get("CRANE_RELEASE_V8") orelse try std.fs.path.join(c.arena, &.{ c.paths.assets, "v8" });
     for ([_][2][]const u8{ .{ r.zig_lib, lib_dir }, .{ r.engine_link, engine_dir } }) |link| {
+        // A link names an absolute target, or it dangles: it is read from
+        // the root, not from where this run started.
+        if (!std.fs.path.isAbsolute(link[1])) {
+            c.log.line("crane_release: {s} would link to the relative path {s}: refused", .{ link[0], link[1] });
+            return error.RelativeLinkTarget;
+        }
         var buffer: [std.fs.max_path_bytes]u8 = undefined;
         if (Io.Dir.cwd().readLink(io, link[0], &buffer)) |n| {
             if (std.mem.eql(u8, buffer[0..n], link[1])) continue;
