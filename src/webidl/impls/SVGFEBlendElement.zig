@@ -22,16 +22,22 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for in1
+/// Filter Effects 1: in1 reflects the in attribute, an SVGAnimatedString
+/// (SVG 2 types.html 4.6.7), one object per element.
 pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedString.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "in",
+    });
 }
 
-/// Getter for in2
+/// Filter Effects 1: in2 reflects the in2 attribute, an SVGAnimatedString
+/// (SVG 2 types.html 4.6.7), one object per element.
 pub fn get_in2(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedString.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "in2",
+    });
 }
 
 /// Filter Effects 1 (SVGFEBlendElement): mode reflects feBlend's mode;

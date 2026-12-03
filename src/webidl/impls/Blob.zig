@@ -135,12 +135,15 @@ fn releaseBlobDataAttachment(ptr: *anyopaque) void {
 ///
 /// When `value` is backed by a file source and `serialized` carries an
 /// attachment sidecar (`structuredClone`, `postMessage`, `BroadcastChannel`,
-/// Workers, IDB synchronous clone), we retain the thread-safe `*file.BlobData`
-/// handle directly into `SerializedAttachments` (Blink's `BlobDataHandle`
-/// sidecar) with zero disk I/O at clone time. For in-memory Blobs or
-/// persistent storage (`structuredSerializeForStorage`, where no sidecar is
-/// attached), bytes are materialized inline — returning `NotFoundError` /
-/// `NotReadableError` if a file-backed Blob's disk snapshot cannot be read.
+/// Workers, IDB synchronous clone, session history and navigation API
+/// state, Notification data, User Timing's detail, a clone across worlds),
+/// we retain the thread-safe `*file.BlobData` handle directly into
+/// `SerializedAttachments` (Blink's `BlobDataHandle` sidecar) with zero disk
+/// I/O at clone time. For in-memory Blobs or a record that holds its own
+/// bytes (`structuredSerializeForStorage`, IndexedDB's record storage, where
+/// no sidecar is attached), bytes are materialized inline — returning
+/// `NotFoundError` / `NotReadableError` if a file-backed Blob's disk
+/// snapshot cannot be read.
 ///
 /// Deviation: the record also carries the Blob's type, which File API's
 /// steps leave out. Without it a clone's `type` would be "", where every

@@ -26,7 +26,7 @@ const FocusableAreasOption = @import("dictionaries").FocusableAreasOption;
 const EventListenerOptionsOrBoolean = @import("typedefs").EventListenerOptionsOrBoolean;
 const TrustedHTMLOrDOMString = @import("typedefs").TrustedHTMLOrDOMString;
 const EventListener = @import("interfaces").EventListener;
-const SVGRect = @import("typedefs").SVGRect;
+const SVGRect = @import("interfaces").SVGRect;
 const CSSStyleProperties = @import("interfaces").CSSStyleProperties;
 const WritableStream = @import("interfaces").WritableStream;
 const CSSPseudoElement = @import("interfaces").CSSPseudoElement;
@@ -52,11 +52,11 @@ const DOMRectReadOnly = @import("interfaces").DOMRectReadOnly;
 const DOMQuad = @import("interfaces").DOMQuad;
 const HTMLSlotElement = @import("interfaces").HTMLSlotElement;
 const SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions = @import("typedefs").SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions;
-const SVGMatrix = @import("typedefs").SVGMatrix;
+const SVGMatrix = @import("interfaces").SVGMatrix;
 const StylePropertyMapReadOnly = @import("interfaces").StylePropertyMapReadOnly;
 const DOMTokenList = @import("interfaces").DOMTokenList;
 const SVGAnimatedEnumeration = @import("interfaces").SVGAnimatedEnumeration;
-const SVGPoint = @import("typedefs").SVGPoint;
+const SVGPoint = @import("interfaces").SVGPoint;
 const ScrollResult = @import("dictionaries").ScrollResult;
 const DOMRect = @import("interfaces").DOMRect;
 const ViewTransition = @import("interfaces").ViewTransition;
@@ -390,7 +390,7 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_x(instance);
-        try @import("dom").same_object_cache.made(instance, value, "x", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "x", .per_miss);
         state.own.cached_x = value;
         return value;
     }
@@ -403,7 +403,7 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_y(instance);
-        try @import("dom").same_object_cache.made(instance, value, "y", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "y", .per_miss);
         state.own.cached_y = value;
         return value;
     }
@@ -416,7 +416,7 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_dx(instance);
-        try @import("dom").same_object_cache.made(instance, value, "dx", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "dx", .per_miss);
         state.own.cached_dx = value;
         return value;
     }
@@ -429,7 +429,7 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_dy(instance);
-        try @import("dom").same_object_cache.made(instance, value, "dy", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "dy", .per_miss);
         state.own.cached_dy = value;
         return value;
     }
@@ -442,7 +442,7 @@ pub const SVGTextPositioningElement = struct {
             return cached;
         }
         const value = try SVGTextPositioningElementImpl.get_rotate(instance);
-        try @import("dom").same_object_cache.made(instance, value, "rotate", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "rotate", .per_miss);
         state.own.cached_rotate = value;
         return value;
     }

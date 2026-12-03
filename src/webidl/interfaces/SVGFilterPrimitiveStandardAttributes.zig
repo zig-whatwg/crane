@@ -60,6 +60,11 @@ pub const SVGFilterPrimitiveStandardAttributes = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_x: ?*runtime.Instance = null,
+            cached_y: ?*runtime.Instance = null,
+            cached_width: ?*runtime.Instance = null,
+            cached_height: ?*runtime.Instance = null,
+            cached_result: ?*runtime.Instance = null,
             _internal: ?*SVGFilterPrimitiveStandardAttributesImpl.InternalState = null,
         },
     );
@@ -73,23 +78,68 @@ pub const SVGFilterPrimitiveStandardAttributes = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFilterPrimitiveStandardAttributesImpl.get_x(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_x) |cached| {
+            return cached;
+        }
+        const value = try SVGFilterPrimitiveStandardAttributesImpl.get_x(instance);
+        try @import("dom").same_object_cache.made(instance, value, "x", .per_miss);
+        state.own.cached_x = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFilterPrimitiveStandardAttributesImpl.get_y(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_y) |cached| {
+            return cached;
+        }
+        const value = try SVGFilterPrimitiveStandardAttributesImpl.get_y(instance);
+        try @import("dom").same_object_cache.made(instance, value, "y", .per_miss);
+        state.own.cached_y = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFilterPrimitiveStandardAttributesImpl.get_width(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_width) |cached| {
+            return cached;
+        }
+        const value = try SVGFilterPrimitiveStandardAttributesImpl.get_width(instance);
+        try @import("dom").same_object_cache.made(instance, value, "width", .per_miss);
+        state.own.cached_width = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFilterPrimitiveStandardAttributesImpl.get_height(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_height) |cached| {
+            return cached;
+        }
+        const value = try SVGFilterPrimitiveStandardAttributesImpl.get_height(instance);
+        try @import("dom").same_object_cache.made(instance, value, "height", .per_miss);
+        state.own.cached_height = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFilterPrimitiveStandardAttributesImpl.get_result(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_result) |cached| {
+            return cached;
+        }
+        const value = try SVGFilterPrimitiveStandardAttributesImpl.get_result(instance);
+        try @import("dom").same_object_cache.made(instance, value, "result", .per_miss);
+        state.own.cached_result = value;
+        return value;
     }
 };

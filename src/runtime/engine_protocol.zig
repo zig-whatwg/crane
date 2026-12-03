@@ -3644,14 +3644,24 @@ pub inline fn getViewedArrayBuffer(realm: Context, view: JSValue) Error!Owned {
 // it back needs that sidecar (StructuredDeserializeOptions.attachments).
 // The plain structuredSerializeForStorage has no sidecar, so its records are
 // inline: a file-backed Blob's bytes are read into the record, and a read
-// that fails is its serialization steps' DataCloneError. Shared memory
+// that fails is its serialization steps' DataCloneError - the form for a
+// record that must hold its own bytes (IndexedDB's record storage). Every
+// other storage serialization - session history and navigation API state,
+// Notification data, User Timing's detail, a clone across worlds - carries
+// the sidecar (lane blobsync1), as the browsers keep a file-backed Blob as
+// a handle in their serialized values. Shared memory
 // travels separately in the owning sidecar and is disallowed for storage;
 // receiving it requires cross-origin isolation and a matching agent cluster.
 
 /// StructuredSerializeForStorage of any value: an inline primitive is
 /// serialized as it is (HTML StructuredSerializeInternal step 4), and so is
 /// a bare platform object (its wrapper); a platform object that is not
-/// [Serializable] throws DataCloneError. OWNED bytes (`allocator`).
+/// [Serializable] throws DataCloneError. OWNED bytes (`allocator`). Every
+/// record is inline - a file-backed Blob's file is read now - so this is
+/// for a record that must hold its own bytes: IndexedDB's record storage
+/// (IDB 6.1 step 4), whose clone's files were read first. A value that
+/// stays in the process takes the sidecar form,
+/// `structuredSerializeForStorageWithAttachments`.
 pub inline fn structuredSerializeForStorage(realm: Context, value: JSValue, allocator: std.mem.Allocator) Error![]u8 {
     return impl.structuredSerializeForStorage(realm, value, allocator);
 }
@@ -3663,8 +3673,11 @@ pub inline fn structuredSerializeForStorage(realm: Context, value: JSValue, allo
 /// retained file.BlobData there, and its file is not read. For IndexedDB's
 /// "clone a value" (IDB 5.11 step 3), run synchronously by add(), put() and
 /// IDBCursor.update(); the record's storage (IDB 6.1 step 4) reads the
-/// handles' bytes later. Values as the binding hands them over: inline
-/// primitives, a bare platform object, handles.
+/// handles' bytes later. Also the form of every serialized value that stays
+/// in the process - session history and navigation API state, Notification
+/// data, User Timing's detail, a clone across worlds (lane blobsync1).
+/// Values as the binding hands them over: inline primitives, a bare
+/// platform object, handles.
 ///
 /// OWNED result: `bytes` in `allocator`, and `attachments` - one reference,
 /// null when nothing was attached (the sidecar is made on the first handle) -
@@ -4008,6 +4021,62 @@ pub inline fn traceChildChecked(owner: *Instance, child: *Instance, slot: Traced
 /// the checked operation takes its name.
 pub fn traceChild(owner: *Instance, child: *Instance, slot: TracedSlot) void {
     traceChildChecked(owner, child, slot) catch {};
+}
+
+/// Which wrappers of its owner `traceChildFromWrappers` drew the edge from.
+pub const TracedFrom = enum {
+    /// The owner's wrapper in its relevant realm (a Window's: its retained
+    /// store) - and each isolated world's wrapper it has.
+    relevant_realm,
+    /// Only wrappers the owner has in isolated worlds of its realm group: it
+    /// has none in its relevant realm yet.
+    other_worlds,
+    /// None: the owner has no wrapper in any world, or its realm has no
+    /// engine realm left. No edge, nothing held.
+    none,
+};
+
+/// `owner` keeps `child` as `traceChildChecked` does - an edge in `slot`
+/// to `child`'s wrapper in its relevant realm, made if script has not seen
+/// it - but from EVERY wrapper `owner` has: its relevant realm's and each
+/// isolated world's of its realm group (section 4.2a). It NEVER WAITS: an
+/// owner wrapped in no world gets no edge and nothing is held (`.none`),
+/// where `traceChildChecked` holds the child strongly until the relevant
+/// realm wraps the owner (lane isoedge1, queue 124, GitHub #91; [ruling
+/// isoedge1-1]).
+///
+/// ONLY for a child whose owner's cache of it is WEAK - a live collection
+/// (dom.same_object_cache.keepCollection), whose cache lets it go when it is
+/// freed: a child kept by no edge (`.none`), or by a world's wrapper that
+/// dies while the relevant realm's lives, is then freed and made again,
+/// never read freed. A child behind a bare pointer needs
+/// `traceChildChecked`'s wait.
+///
+/// Blink's model: every world's wrapper keeps its object - the main world's
+/// inline in the ScriptWrappable (`ScriptWrappable::Trace` visits
+/// `wrapper_`), each other world's in its DOMDataStore's ephemeron map
+/// (`HeapHashMap<WeakMember<const ScriptWrappable>,
+/// TraceWrapperV8Reference<v8::Object>> wrapper_map_`: "V8 wrapper will be
+/// kept alive as long as ScriptWrappable is";
+/// platform/bindings/dom_data_store.h, script_wrappable.cc) - and the node
+/// keeps its collections as traced Members (NodeListsNodeData's
+/// `Member<NodeList> child_node_list_`, `Member<HTMLCollection> children_`
+/// and the atomic_name_caches_ Members; core/dom/node_lists_node_data.h;
+/// chromium 0ee8b45cee63, BSD). So whichever world's wrapper reaches the
+/// owner keeps them, and none waits for a main-world wrapper. Crane hangs
+/// the edge on each wrapper instead of on the object.
+///
+/// `.relevant_realm` when the relevant realm's wrapper got the edge (it
+/// lives as long as the owner script holds there); `.other_worlds` when
+/// only isolated worlds' wrappers did - a world's wrapper can die while a
+/// relevant-realm wrapper made later lives, so a caller that remembers the
+/// keep draws it again on its next read. FALLIBLE as `traceChildChecked`:
+/// `error.OutOfMemory` when the child's wrapper could not be recorded,
+/// before any edge is drawn - then NOTHING changed. Must not run while the
+/// collector does. JavaScriptCore and QuickJS: `.none` (no edges, no
+/// worlds).
+pub inline fn traceChildFromWrappers(owner: *Instance, child: *Instance, slot: TracedSlot) Error!TracedFrom {
+    return impl.traceChildFromWrappers(owner, child, slot);
 }
 
 /// End the edge `traceChild` drew from `owner` in `slot` (the member was

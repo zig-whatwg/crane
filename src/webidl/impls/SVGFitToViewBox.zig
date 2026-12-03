@@ -39,14 +39,21 @@ pub fn deinit(instance: *runtime.Instance) void {
     _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
 }
 
-/// Getter for viewBox
+/// SVG 2 types.html 4.7.3: viewBox reflects the viewBox attribute, an
+/// SVGAnimatedRect (4.6.8) made per call and kept by the generated
+/// [SameObject] cache.
 pub fn get_viewBox(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedRect.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+    });
 }
 
-/// Getter for preserveAspectRatio
+/// SVG 2 types.html 4.7.3: preserveAspectRatio reflects the
+/// preserveAspectRatio attribute, an SVGAnimatedPreserveAspectRatio
+/// (coords.html 8.15.5) made per call and kept by the generated
+/// [SameObject] cache.
 pub fn get_preserveAspectRatio(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedPreserveAspectRatio.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+    });
 }

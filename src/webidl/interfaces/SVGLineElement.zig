@@ -26,7 +26,7 @@ const FocusableAreasOption = @import("dictionaries").FocusableAreasOption;
 const EventListenerOptionsOrBoolean = @import("typedefs").EventListenerOptionsOrBoolean;
 const TrustedHTMLOrDOMString = @import("typedefs").TrustedHTMLOrDOMString;
 const EventListener = @import("interfaces").EventListener;
-const SVGRect = @import("typedefs").SVGRect;
+const SVGRect = @import("interfaces").SVGRect;
 const CSSStyleProperties = @import("interfaces").CSSStyleProperties;
 const WritableStream = @import("interfaces").WritableStream;
 const CSSPseudoElement = @import("interfaces").CSSPseudoElement;
@@ -52,11 +52,11 @@ const DOMRectReadOnly = @import("interfaces").DOMRectReadOnly;
 const DOMQuad = @import("interfaces").DOMQuad;
 const HTMLSlotElement = @import("interfaces").HTMLSlotElement;
 const SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions = @import("typedefs").SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions;
-const SVGMatrix = @import("typedefs").SVGMatrix;
+const SVGMatrix = @import("interfaces").SVGMatrix;
 const StylePropertyMapReadOnly = @import("interfaces").StylePropertyMapReadOnly;
 const DOMTokenList = @import("interfaces").DOMTokenList;
 const SVGAnimatedNumber = @import("interfaces").SVGAnimatedNumber;
-const SVGPoint = @import("typedefs").SVGPoint;
+const SVGPoint = @import("interfaces").SVGPoint;
 const ScrollResult = @import("dictionaries").ScrollResult;
 const DOMRect = @import("interfaces").DOMRect;
 const ViewTransition = @import("interfaces").ViewTransition;
@@ -378,7 +378,7 @@ pub const SVGLineElement = struct {
             return cached;
         }
         const value = try SVGLineElementImpl.get_x1(instance);
-        try @import("dom").same_object_cache.made(instance, value, "x1", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "x1", .per_miss);
         state.own.cached_x1 = value;
         return value;
     }
@@ -391,7 +391,7 @@ pub const SVGLineElement = struct {
             return cached;
         }
         const value = try SVGLineElementImpl.get_y1(instance);
-        try @import("dom").same_object_cache.made(instance, value, "y1", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "y1", .per_miss);
         state.own.cached_y1 = value;
         return value;
     }
@@ -404,7 +404,7 @@ pub const SVGLineElement = struct {
             return cached;
         }
         const value = try SVGLineElementImpl.get_x2(instance);
-        try @import("dom").same_object_cache.made(instance, value, "x2", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "x2", .per_miss);
         state.own.cached_x2 = value;
         return value;
     }
@@ -417,7 +417,7 @@ pub const SVGLineElement = struct {
             return cached;
         }
         const value = try SVGLineElementImpl.get_y2(instance);
-        try @import("dom").same_object_cache.made(instance, value, "y2", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "y2", .per_miss);
         state.own.cached_y2 = value;
         return value;
     }

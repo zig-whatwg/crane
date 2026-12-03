@@ -22,10 +22,14 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for startOffset
+/// SVG 2 text.html 11.13.6: startOffset reflects the startOffset attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.start_offset), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_startOffset(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.start_offset,
+    });
 }
 
 /// SVG 2 text.html (SVGTextPathElement): method reflects method;

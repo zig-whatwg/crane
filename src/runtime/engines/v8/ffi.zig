@@ -2966,7 +2966,13 @@ pub extern fn v8_test_ForegroundTaskRunner(isolate: *Isolate) ?*TestTaskRunner;
 pub extern fn v8_test_TaskRunner_Release(runner: *TestTaskRunner) void;
 pub extern fn v8_test_TaskRunner_Post(runner: *TestTaskRunner, run: *const fn (?*anyopaque) callconv(.c) void, drop: *const fn (?*anyopaque) callconv(.c) void, data: ?*anyopaque, delay_seconds: f64) void;
 
+/// One platform task V8 posted for `isolate`, if one is due, then one slice
+/// of the agent's queued finalizers (at most 5 ms): whether either ran.
 pub extern fn v8_Platform_PumpMessageLoop(isolate: *Isolate) bool;
+/// One platform task alone: what a collection it finished queued waits for
+/// the slice the caller runs after its tasks
+/// (`v8_Isolate_RunFinalizerSliceBetweenTasks`). Whether a task ran.
+pub extern fn v8_Platform_RunPlatformTask(isolate: *Isolate) bool;
 /// Whether V8 has background work for `isolate` that will post a foreground
 /// task when it ends (d8's CompleteMessageLoop waits on it).
 pub extern fn v8_Isolate_HasPendingBackgroundTasks(isolate: *Isolate) bool;
@@ -3113,6 +3119,71 @@ pub extern fn v8_Debug_HeapSpaceCommittedBytes(isolate: *Isolate, name: [*:0]con
 /// its safe point has not run yet, not counting cancelled ones (tests).
 pub extern fn v8_Debug_QueuedFinalizers(isolate: *Isolate) usize;
 
+/// What a slice of an agent's queued finalizers may take (v8_wrapper.cpp
+/// "The finalizers' slices", lane finpace1). The defaults are the
+/// adapter's: a binding's return into script runs at most `in_script_ns`,
+/// then none until `gap_ns` has passed (the queue skips `skip_exits` binding
+/// exits between two looks at the clock); a pump between tasks runs at most
+/// `task_ns`. `max_records` (tests only; 0: none) ends a slice after that
+/// many records whatever the time.
+pub const FinalizerSlicing = extern struct {
+    in_script_ns: i64 = 500 * std.time.ns_per_us,
+    gap_ns: i64 = 250 * std.time.ns_per_us,
+    task_ns: i64 = 5 * std.time.ns_per_ms,
+    max_records: u32 = 0,
+    skip_exits: u32 = 32,
+};
+
+/// Set `isolate`'s slicing (tests only: a slice of a known size; the
+/// defaults again with `.{}`). On the isolate's thread.
+pub extern fn v8_test_SetFinalizerSlicing(isolate: *Isolate, slicing: *const FinalizerSlicing) void;
+
+/// How `isolate`'s queued finalizers have run, in slices (tests,
+/// diagnostics; v8_wrapper.cpp CraneFinalizerSliceStats mirrors it).
+pub const FinalizerSliceStats = extern struct {
+    /// Slices a binding's return into script ran (at depth zero, or the
+    /// fresh ones inside a callback), and the longest, in ns.
+    in_script_slices: u64,
+    longest_in_script_ns: u64,
+    /// Slices a pump between tasks ran, and the longest.
+    task_slices: u64,
+    longest_task_ns: u64,
+    /// Drains that ran every finalizer: a requested collection, a critical
+    /// memory-pressure signal.
+    full_drains: u64,
+    /// Safe points that ran every record an earlier collection had queued
+    /// (the bound), and the most records one of them ran.
+    forced_finishes: u64,
+    forced_records_max: u64,
+    /// The most records an earlier collection queued that a slice left
+    /// waiting where it could have run them: 0 while the bound holds.
+    older_left_max: u64,
+    /// Records the latest collection that queued any queued and that wait
+    /// now, and records of earlier collections that wait now.
+    latest_batch: u64,
+    older_waiting: u64,
+    /// Finalizers that ran at a binding's return into a callback's script
+    /// because the agent had passed a depth-zero safe point since their
+    /// collection (v8_wrapper.cpp `IsolateData::cleared_epoch`; lane
+    /// finpile1).
+    cleared_in_callback: u64,
+};
+
+comptime {
+    std.debug.assert(@sizeOf(FinalizerSliceStats) == 11 * @sizeOf(u64));
+}
+
+/// `isolate`'s FinalizerSliceStats now; all 0 for an isolate with no record.
+pub extern fn v8_Debug_FinalizerSlices(isolate: *Isolate, out: *FinalizerSliceStats) void;
+
+/// Whether what a full collection's end of marking predicted dead may be
+/// settled now: no finalizer that collection, or one before it, queued
+/// still waits - a dead holder's reference goes with its finalizer. False
+/// owes the settle: the drain that runs the last of them owes the node
+/// wrappers' drain again, whose end asks again (external_memory.zig
+/// `releasesDone`). On the isolate's thread.
+pub extern fn v8_Isolate_PredictionSettleOpen(isolate: *Isolate) bool;
+
 /// Where `isolate`'s collections say that finalizers wait: `word`, a byte
 /// of the agent's - what its deferred teardown queue owes
 /// (runtime.gc.DeferredTeardown.owedWord) - that stays valid until this is
@@ -3121,7 +3192,7 @@ pub extern fn v8_Debug_QueuedFinalizers(isolate: *Isolate) usize;
 /// first pass stores the bits and calls nothing; a drain that leaves none waiting
 /// clears them. Null withdraws it: the agent's end, before its queue can go.
 /// On the isolate's thread.
-pub extern fn v8_Isolate_SetFinalizersOwed(isolate: *Isolate, word: ?*u8, mask: u8, fresh_mask: u8) void;
+pub extern fn v8_Isolate_SetFinalizersOwed(isolate: *Isolate, word: ?*u8, mask: u8, fresh_mask: u8, batch_mask: u8) void;
 
 /// The stamp of the object a queued finalizer is for, asked by
 /// `v8_Isolate_RunFreshFinalizers` of each one it looks at: `finalize` and
@@ -3134,20 +3205,38 @@ pub const FreshStampFn = *const fn (finalize: WeakCallbackFn, data: ?*anyopaque)
 /// looked at yet, and those that waited for an outer callback: one stamped
 /// (`stamp_of`) at or after `innermost` runs now; one stamped at or after
 /// `outermost` waits where it is; every other joins those that wait for
-/// depth zero. `waiting` gets the newest stamp left waiting (0: none). False
-/// when nothing was looked at because this is no place to run a finalizer
-/// (as `v8_Isolate_RunQueuedFinalizers`). On the isolate's thread, the
-/// isolate entered.
-pub extern fn v8_Isolate_RunFreshFinalizers(isolate: *Isolate, innermost: u32, outermost: u32, stamp_of: FreshStampFn, waiting: *u32) bool;
+/// depth zero - for one slice, oldest first: what it had no time for stays
+/// owed a look. `waiting` gets the newest stamp left waiting (0: none), and
+/// `skip` the binding exits the queue may let pass before it asks again (a
+/// slice ran out of time, or its pacing gap runs). False when nothing was
+/// looked at because this is no place to run a finalizer (as
+/// `v8_Isolate_RunQueuedFinalizerSlice`) or the pacing gap runs. On the
+/// isolate's thread, the isolate entered.
+pub extern fn v8_Isolate_RunFreshFinalizers(isolate: *Isolate, innermost: u32, outermost: u32, stamp_of: FreshStampFn, waiting: *u32, skip: *u32) bool;
 
 /// The agent's safe point for queued finalizers INSIDE a task: a binding
 /// returned into script at DOM-algorithm depth zero and the agent's queue
-/// owes finalizers (finalizer_safe_point.zig). Runs them all, as the pump
-/// does. False when they still wait because this is no place to run them: a
-/// finalizer is already on the stack (no drain runs beneath itself), or the
-/// returning binding left an exception pending, which a finalizer's engine
-/// work would clear. On the isolate's thread, the isolate entered.
+/// owes finalizers (finalizer_safe_point.zig). Runs a SLICE of them
+/// (v8_wrapper.cpp "The finalizers' slices": at most 500 us, then none for
+/// the pacing gap, unless a collection queued more). False when some still
+/// wait: the slice ran out of time, its pacing gap runs (`skip`: the
+/// binding exits the queue may let pass before it asks again), a finalizer
+/// is already on the stack (no drain runs beneath itself), or the returning
+/// binding left an exception pending, which a finalizer's engine work would
+/// clear. On the isolate's thread, the isolate entered.
+pub extern fn v8_Isolate_RunQueuedFinalizerSlice(isolate: *Isolate, skip: *u32) bool;
+
+/// Tests: the depth-zero safe point as it was before the slices - EVERY
+/// queued finalizer runs, under the same two rules. False when they still
+/// wait.
 pub extern fn v8_Isolate_RunQueuedFinalizers(isolate: *Isolate) bool;
+
+/// A slice of the agent's queued finalizers between tasks: at most 5 ms
+/// (Chrome's IncrementalSweepTask). Whether it made progress. The event
+/// loop's pump calls it after the platform tasks of its turn
+/// (event_loop.zig pumpPlatformTasks). On the isolate's thread, the isolate
+/// entered.
+pub extern fn v8_Isolate_RunFinalizerSliceBetweenTasks(isolate: *Isolate) bool;
 
 /// One platform task WITHOUT the agent's safe point: what a collection it
 /// finished queued stays queued. For tests of the finalizer queue only; the engine

@@ -110,6 +110,19 @@ pub const SVGFEOffsetElement = struct {
             .{ "result", "get_result", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "in1",
+            "dx",
+            "dy",
+            "x",
+            "y",
+            "width",
+            "height",
+            "result",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -253,6 +266,14 @@ pub const SVGFEOffsetElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_in1: ?*runtime.Instance = null,
+            cached_dx: ?*runtime.Instance = null,
+            cached_dy: ?*runtime.Instance = null,
+            cached_x: ?*runtime.Instance = null,
+            cached_y: ?*runtime.Instance = null,
+            cached_width: ?*runtime.Instance = null,
+            cached_height: ?*runtime.Instance = null,
+            cached_result: ?*runtime.Instance = null,
             _internal: ?*SVGFEOffsetElementImpl.InternalState = null,
         },
     );
@@ -343,6 +364,7 @@ pub const SVGFEOffsetElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFEOffsetElementImpl, "deinit") and @hasDecl(SVGFEOffsetElementImpl, "deinitOwn")) @compileError("SVGFEOffsetElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFEOffsetElementImpl, "deinit")) return SVGFEOffsetElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFEOffsetElementImpl, "deinitOwn")) SVGFEOffsetElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -357,25 +379,107 @@ pub const SVGFEOffsetElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEOffsetElementImpl.get_in1(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_in1) |cached| {
+            return cached;
+        }
+        const value = try SVGFEOffsetElementImpl.get_in1(instance);
+        try @import("dom").same_object_cache.made(instance, value, "in1", .per_miss);
+        state.own.cached_in1 = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_dx(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEOffsetElementImpl.get_dx(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_dx) |cached| {
+            return cached;
+        }
+        const value = try SVGFEOffsetElementImpl.get_dx(instance);
+        try @import("dom").same_object_cache.made(instance, value, "dx", .per_miss);
+        state.own.cached_dx = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_dy(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEOffsetElementImpl.get_dy(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_dy) |cached| {
+            return cached;
+        }
+        const value = try SVGFEOffsetElementImpl.get_dy(instance);
+        try @import("dom").same_object_cache.made(instance, value, "dy", .per_miss);
+        state.own.cached_dy = value;
+        return value;
     }
 
-    pub const get_x = mixins.SVGFilterPrimitiveStandardAttributes.get_x;
+    /// Extended attributes: [SameObject]
+    pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_x) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_x(instance);
+        try @import("dom").same_object_cache.made(instance, value, "x", .per_miss);
+        state.own.cached_x = value;
+        return value;
+    }
 
-    pub const get_y = mixins.SVGFilterPrimitiveStandardAttributes.get_y;
+    /// Extended attributes: [SameObject]
+    pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_y) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_y(instance);
+        try @import("dom").same_object_cache.made(instance, value, "y", .per_miss);
+        state.own.cached_y = value;
+        return value;
+    }
 
-    pub const get_width = mixins.SVGFilterPrimitiveStandardAttributes.get_width;
+    /// Extended attributes: [SameObject]
+    pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_width) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_width(instance);
+        try @import("dom").same_object_cache.made(instance, value, "width", .per_miss);
+        state.own.cached_width = value;
+        return value;
+    }
 
-    pub const get_height = mixins.SVGFilterPrimitiveStandardAttributes.get_height;
+    /// Extended attributes: [SameObject]
+    pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_height) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_height(instance);
+        try @import("dom").same_object_cache.made(instance, value, "height", .per_miss);
+        state.own.cached_height = value;
+        return value;
+    }
 
-    pub const get_result = mixins.SVGFilterPrimitiveStandardAttributes.get_result;
+    /// Extended attributes: [SameObject]
+    pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_result) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_result(instance);
+        try @import("dom").same_object_cache.made(instance, value, "result", .per_miss);
+        state.own.cached_result = value;
+        return value;
+    }
 };

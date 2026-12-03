@@ -1,66 +1,99 @@
-//! Implementation for SVGPreserveAspectRatio interface
+//! SVG 2 coords.html 8.15.4: the value of a preserveAspectRatio attribute.
+//! Every SVGPreserveAspectRatio reflects one (an
+//! SVGAnimatedPreserveAspectRatio's baseVal, or its read-only animVal):
+//! no value is stored, each read parses the attribute
+//! (dom.svg_reflection.preserveAspectRatio) and each change writes it.
+//! https://w3c.github.io/svgwg/svg2-draft/coords.html#InterfaceSVGPreserveAspectRatio
 
 const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
-const typedefs = @import("typedefs");
-const enums = @import("enums");
-const dictionaries = @import("dictionaries");
-const callbacks = @import("callbacks");
-const SVGPreserveAspectRatio = interfaces.SVGPreserveAspectRatio;
+const dom = @import("dom");
+const engine = @import("engine");
 
-pub const State = SVGPreserveAspectRatio.State;
+const reflection = dom.svg_reflection;
+const values = dom.svg_values;
 
-pub const ImplError = error{
-    NotImplemented,
+pub const State = interfaces.SVGPreserveAspectRatio.State;
+
+/// Facts supplied by SVGAnimatedPreserveAspectRatio's getters.
+pub const construction_args = .{ "reflected_element", "read_only" };
+
+pub const InternalState = struct {
+    allocator: std.mem.Allocator,
+    element: dom.node_holds.MemberHold = .{},
+    read_only: bool = false,
+
+    /// runtime.VTable.trace_held_nodes: the reflected element.
+    pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
+        const state = instance.stateAs(State) orelse return;
+        const self = state.own._internal orelse return;
+        self.element.trace(tracer);
+    }
 };
 
-/// Internal state for implementation-specific data
-/// Implementations can replace this with a real struct containing:
-/// - Private data not exposed via WebIDL attributes
-/// - Cached computations, buffers, etc.
-pub const InternalState = struct {};
+const element_slot: engine.TracedSlot = .{ .name = "svg-preserve-aspect-ratio:element" };
 
-/// Initialize instance (creates the instance)
-pub fn init(
-    allocator: std.mem.Allocator,
-    comptime StateType: type,
-    vtable: *const runtime.VTable,
-    ctx: runtime.Context,
-) !*runtime.Instance {
-    const instance = try runtime.Instance.init(allocator, StateType, vtable, ctx);
-    // TODO: Initialize your instance state here if needed
-    return instance;
+/// Initialize only this interface's state; the generated chain owns storage.
+pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, comptime StateType: type, args: anytype) !void {
+    const internal = try allocator.create(InternalState);
+    internal.* = .{ .allocator = allocator, .read_only = args.read_only };
+    instance.getState(StateType).own._internal = internal;
+    internal.element.take(instance, args.reflected_element, element_slot);
 }
 
-/// Deinitialize instance
-pub fn deinit(instance: *runtime.Instance) void {
-    // TODO: Clean up your instance resources here
-    _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
+/// Release the association, including for an object never wrapped.
+pub fn deinitOwn(instance: *runtime.Instance) void {
+    const state = instance.getState(State);
+    if (state.own._internal) |internal| {
+        internal.element.release(instance, element_slot);
+        internal.allocator.destroy(internal);
+        state.own._internal = null;
+    }
 }
 
-/// Getter for align
+fn internalOf(instance: *runtime.Instance) !*InternalState {
+    const state = instance.stateAs(State) orelse return error.TypeError;
+    return state.own._internal orelse error.InvalidStateError;
+}
+
+fn elementOf(internal: *InternalState) !*runtime.Instance {
+    return internal.element.get() orelse error.InvalidStateError;
+}
+
+/// The attribute's value (the animated one for animVal).
+fn current(internal: *InternalState) !values.PreserveAspectRatio {
+    return reflection.preserveAspectRatio(try elementOf(internal), if (internal.read_only) .animated else .base);
+}
+
+/// align getter steps 1-2.
 pub fn get_align(instance: *runtime.Instance) anyerror!u16 {
-    _ = instance;
-    return error.NotImplemented;
+    return @backingInt((try current(try internalOf(instance))).@"align");
 }
 
-/// Getter for meetOrSlice
+/// meetOrSlice getter steps 1-3 (an absent meet-or-slice reads MEET).
 pub fn get_meetOrSlice(instance: *runtime.Instance) anyerror!u16 {
-    _ = instance;
-    return error.NotImplemented;
+    return @backingInt((try current(try internalOf(instance))).meet_or_slice);
 }
 
-/// Setter for align
+/// align setter steps 1-7.
 pub fn set_align(instance: *runtime.Instance, value: u16) anyerror!void {
-    _ = instance;
-    _ = value;
-    return error.NotImplemented;
+    const internal = try internalOf(instance);
+    if (internal.read_only) return error.NoModificationAllowedError;
+    const align_value = std.enums.fromInt(values.Align, value) orelse return error.TypeError;
+    if (align_value == .unknown) return error.TypeError;
+    var par = try current(internal);
+    par.@"align" = align_value;
+    try reflection.setPreserveAspectRatio(try elementOf(internal), par);
 }
 
-/// Setter for meetOrSlice
+/// meetOrSlice setter steps 1-7.
 pub fn set_meetOrSlice(instance: *runtime.Instance, value: u16) anyerror!void {
-    _ = instance;
-    _ = value;
-    return error.NotImplemented;
+    const internal = try internalOf(instance);
+    if (internal.read_only) return error.NoModificationAllowedError;
+    const meet = std.enums.fromInt(values.MeetOrSlice, value) orelse return error.TypeError;
+    if (meet == .unknown) return error.TypeError;
+    var par = try current(internal);
+    par.meet_or_slice = meet;
+    try reflection.setPreserveAspectRatio(try elementOf(internal), par);
 }

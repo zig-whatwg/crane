@@ -93,12 +93,22 @@ const platform_task_budget = 64;
 /// Run the foreground tasks V8 has posted to the platform for `isolate` - an
 /// asynchronous WebAssembly compile's result, FinalizationRegistry cleanup -
 /// each followed by a microtask checkpoint, since it may have settled a
-/// promise. d8's `ProcessMessages` does the same after every task. Call with
-/// `isolate` entered. Returns whether any task ran.
+/// promise. d8's `ProcessMessages` does the same after every task. Then ONE
+/// slice of the finalizers the agent's collections queued, at most 5 ms,
+/// and its checkpoint: Chrome finalizes dead wrappables between tasks in a
+/// posted task of at most that long (cppgc's IncrementalSweepTask,
+/// 15.7.112.43 src/heap/cppgc-internal/sweeper.cc:1448), and the event loop
+/// keeps turning while some wait (DeferredTeardown.finalizersWaiting; lane
+/// finpace1). Call with `isolate` entered. Returns whether any task or
+/// slice ran.
 pub fn pumpPlatformTasks(isolate: *v8_ffi.Isolate) bool {
     var ran = false;
     var budget: usize = platform_task_budget;
-    while (budget > 0 and v8_ffi.v8_Platform_PumpMessageLoop(isolate)) : (budget -= 1) {
+    while (budget > 0 and v8_ffi.v8_Platform_RunPlatformTask(isolate)) : (budget -= 1) {
+        ran = true;
+        v8_ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+    }
+    if (v8_ffi.v8_Isolate_RunFinalizerSliceBetweenTasks(isolate)) {
         ran = true;
         v8_ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
     }

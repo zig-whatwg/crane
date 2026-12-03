@@ -830,6 +830,18 @@ fn mirrorFrozenArray(isolate: *ffi.Isolate, source: *ffi.Value, source_context: 
 /// a node inside, a getter that throws - answers null with nothing left
 /// pending, as Blink's SerializedScriptValue::SerializeAndSwallowExceptions
 /// does for WorldSafeV8Reference.
+///
+/// A file-backed Blob or File inside is carried as a handle in the
+/// serialization's sidecar, its file not read (lane blobsync1): the target
+/// world's Blob shares its data and reads the file when script reads it, so
+/// a file that cannot be read no longer makes the value null. Blink's
+/// WorldSafeV8Reference::ToWorldSafeValue clones through
+/// SerializedScriptValue::SerializeAndSwallowExceptions, whose
+/// SerializedScriptValue keeps the BlobDataHandles
+/// (third_party/blink/renderer/platform/bindings/world_safe_v8_reference.cc;
+/// bindings/core/v8/serialization/serialized_script_value.cc and
+/// v8_script_value_serializer.cc AttachBlob, chromium a2f044cad5e0; BSD-3 -
+/// reproduced, not copied).
 const Clone = struct {
     source_realm: Context,
     target_realm: Context,
@@ -840,9 +852,9 @@ const Clone = struct {
         const self: *Clone = @ptrCast(@alignCast(data.?));
         const protocol = @import("protocol.zig");
         const alloc = self.source_realm.allocator;
-        const bytes = protocol.structuredSerializeForStorage(self.source_realm, .{ .handle = .{ .ptr = self.value } }, alloc) catch return;
-        defer alloc.free(bytes);
-        const cloned = protocol.structuredDeserialize(self.target_realm, bytes) catch return;
+        var serialized = protocol.structuredSerializeForStorageWithAttachments(self.source_realm, .{ .handle = .{ .ptr = self.value } }, alloc) catch return;
+        defer serialized.deinit(alloc);
+        const cloned = protocol.structuredDeserializeWithOptions(self.target_realm, serialized.bytes, .{ .attachments = serialized.attachments }) catch return;
         switch (cloned.value) {
             .handle => |h| self.result = @ptrCast(@alignCast(h.ptr)),
             else => cloned.release(),
@@ -1190,6 +1202,33 @@ pub fn hasWrapperInOtherWorld(instance: *engine.Instance) bool {
     const own: ?*const WrapperCache = cacheOf(instance.ctx);
     eachOtherWrapper(instance, own, &found, Found.visit);
     return found.found;
+}
+
+/// engine.traceChildFromWrappers, the other worlds' half (lane isoedge1,
+/// [ruling isoedge1-1]): `value` - the child's wrapper - set as the private
+/// property `key` on every wrapper `owner` has in a realm of its group but
+/// its own (`eachOtherWrapper`; none for a realm's own Window). Each wrapper
+/// is held by a Global of its own for its set: the cache's handle is only
+/// borrowed, and a set can allocate on V8's heap. How many got the edge.
+/// On the agent's thread, its realm entered, outside the collector.
+pub fn setPrivateOnOtherWorldWrappers(owner: *engine.Instance, key: []const u8, value: *ffi.Value) usize {
+    const Draw = struct {
+        key: []const u8,
+        value: *ffi.Value,
+        drawn: usize = 0,
+
+        fn visit(self: *@This(), borrowed: *ffi.Object) bool {
+            const wrapper = ffi.v8_Global_Clone(@ptrCast(borrowed)) orelse return true;
+            defer ffi.v8_Global_Dispose(wrapper);
+            if (!ffi.v8_Value_IsObject(wrapper)) return true;
+            ffi.v8_Object_SetPrivateRef(@ptrCast(wrapper), self.key.ptr, @intCast(self.key.len), self.value);
+            self.drawn += 1;
+            return true;
+        }
+    };
+    var draw: Draw = .{ .key = key, .value = value };
+    eachOtherWrapper(owner, cacheOf(owner.ctx), &draw, Draw.visit);
+    return draw.drawn;
 }
 
 /// Apply `op` to every live WrapperCache in `instance`'s realm group other

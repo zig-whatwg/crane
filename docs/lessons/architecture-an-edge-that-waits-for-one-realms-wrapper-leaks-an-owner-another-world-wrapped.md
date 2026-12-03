@@ -1,0 +1,15 @@
+# Architecture: An edge that waits for one realm's wrapper leaks an owner another world wrapped
+
+**Date**: 2026-12-02
+**Lesson**: When an edge waits for the owner's wrapper in ONE realm while "is it wrapped?" asks every world, an owner that only an isolated world wrapped gets the strong waiting hold that was meant for owners nobody wrapped. If the child counts the owner (a live collection), that hold never ends.
+
+**Why**: `engine.hasWrapper` answers for every world: the owner's own realm's cache, then each world realm of its group (the lesson architecture-a-has-script-seen-it-check-must-ask-every-world.md). `engine.traceChildChecked` hangs the edge on the owner's wrapper in its RELEVANT realm only. When that wrapper is missing, it waits there and holds the child strongly until that realm wraps the owner, or until the owner's teardown ends the wait. Lane keptchild1 made `keepCollection` draw no edge for an unwrapped owner, because a live collection holds its owner by a count, so the teardown that ends the wait never comes. But `keepCollection` asked `hasWrapper`, and an owner wrapped only in a world (a DevTools/CDP or MCP script's) passed that check. It then went to the waiting edge: the same cycle, reached through a world.
+
+**What Happened**: keptchild1 pinned the native-read case as a KNOWN GAP test. Lane isoedge1 (queue 124, GitHub #91) found that the world's own script hits it too. `y.childNodes` in the world runs the generated getter, then `madeCollection`, then `keepCollection`, with the owner wrapped only in the world. The tree stayed until the realm ended. Any isolated-world script that reads childNodes, children, options, elements, labels or rows on a tree it later drops was affected.
+
+**Fix** (rulings isoedge1-1, -2):
+1. `engine.traceChildFromWrappers`: an edge from EVERY wrapper the owner has, in any world, and never a wait. An owner wrapped nowhere gets no edge (`.none`). This is Blink's shape: every world's wrapper keeps its object (DOMDataStore: the main world's wrapper inline, the others in an ephemeron map), and the object keeps its collections as traced Members (NodeListsNodeData).
+2. It is only for children whose owner's cache is WEAK, which is true of live collections since keptchild1. A child behind a bare pointer still needs the wait. Without the wait, its edge could hang only on a world's wrapper, and if that wrapper died while a relevant-realm wrapper made later lived on, the child would be freed under the owner's pointer.
+3. `keepCollection` maps `.other_worlds` to "not kept", so an impl's next read draws the edge again on the relevant realm's wrapper once script there has the owner. A world's wrapper can die while that one lives, and an impl's own cache gets no binding edge.
+
+**Takeaway**: **Every "is it wrapped?" that asks all worlds needs an edge that can hang on any world's wrapper. If the edge waits for one realm's wrapper, an owner only another world wrapped is treated as unwrapped, and gets the strong hold meant for unwrapped owners.**

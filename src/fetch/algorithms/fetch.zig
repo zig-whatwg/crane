@@ -151,7 +151,7 @@ fn sendObserved(allocator: Allocator, job: *FetchJob, needed: FetchJob.NetworkSt
     }
     const request = job.pendingNetworkRequest() orelse return NetworkError.Unknown;
     job.observeRequestSent();
-    var answer = sendBlocking(allocator, .{ .request = request });
+    var answer = sendBlocking(allocator, job, .{ .request = request });
     if (answer) |*response| job.observeResponseHead(response) else |_| {}
     if (job.isPreflight()) return answer;
     // A challenge HTTP-network-or-cache fetch will prompt for: whoever
@@ -273,14 +273,18 @@ fn futexIo() std.Io {
 }
 
 /// Perform HTTP-network fetch's request now, blocking until it is answered.
-fn sendBlocking(allocator: Allocator, needed: FetchJob.NetworkStep) NetworkError!NetworkResponse {
+fn sendBlocking(allocator: Allocator, job: *FetchJob, needed: FetchJob.NetworkStep) NetworkError!NetworkResponse {
     const backend_impl = LibcurlBackend.init(allocator) catch {
         // A backend that cannot be made is a network error, not a lack of
         // memory the caller could act on.
         return NetworkError.Unknown;
     };
     defer backend_impl.deinit();
-    return backend_impl.getBackend().send(allocator, needed.request);
+    const answer = backend_impl.getBackend().send(allocator, needed.request);
+    // How many times it went out: libcurl's own resend is the one retry
+    // (FetchJob.retryEmptyResponse).
+    job.noteRequestsSent(backend_impl.requests_sent);
+    return answer;
 }
 
 /// Simplified fetch that just returns the response.

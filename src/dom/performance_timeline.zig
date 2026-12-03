@@ -246,6 +246,35 @@ pub fn dataOf(entry: *Instance) ?*EntryData {
     return impl.data(entry);
 }
 
+/// User Timing's clone of a mark's or measure's detail, in `realm` - the
+/// current realm: OWNED, the value the entry keeps. A throw (a
+/// DataCloneError, a getter's exception) is the caller's to rethrow, before
+/// the entry is initialized, so that it makes no entry.
+///
+/// Uses StructuredSerializeForStorage where the spec says StructuredSerialize
+/// (queue 145: until then a SharedArrayBuffer or WebAssembly.Module detail
+/// throws). A file-backed Blob or File in the detail is kept as a handle in
+/// the serialization's sidecar, its file not read: the entry's Blob reads
+/// it when script does (lane blobsync1). Every browser keeps the handle -
+/// Blink's PerformanceMark::Create and PerformanceMeasure keep the
+/// SerializedScriptValue with its BlobDataHandles (core/timing/
+/// performance_mark.cc, performance.cc; chromium a2f044cad5e0), Gecko's
+/// PerformanceMark::Constructor clones with nsContentUtils::StructuredClone
+/// (dom/performance/PerformanceMark.cpp; firefox ee23a38e8518), WebKit's
+/// PerformanceMark::create keeps its SerializedScriptValue
+/// (page/PerformanceMark.cpp; WebKit ba8d19ff9f74).
+pub fn cloneDetail(realm: runtime.Context, value: runtime.JSValue) engine.Error!engine.Owned {
+    // User Timing 2.2.1 (the PerformanceMark constructor) step 8.1 and 2.1.3
+    // (measure()) step 9.1: "Let record be the result of calling the
+    // StructuredSerialize algorithm on" the detail.
+    var record = try engine.structuredSerializeForStorageWithAttachments(realm, value, realm.allocator);
+    defer record.deinit(realm.allocator);
+    // Step 8.2 / 9.2: "Set entry's detail to the result of calling the
+    // StructuredDeserialize algorithm on record and the current realm."
+    const attachments = record.attachments orelse return engine.structuredDeserialize(realm, record.bytes);
+    return engine.structuredDeserializeWithOptions(realm, record.bytes, .{ .attachments = attachments });
+}
+
 /// The slot an owner keeps one entry in: one per entry, named by its address
 /// (as Element keeps its Attr nodes).
 fn entrySlot(buffer: []u8, entry: *Instance) engine.TracedSlot {

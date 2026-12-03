@@ -43,10 +43,13 @@ fn attributeChangeSteps(instance: *runtime.Instance, local_name: []const u8, _: 
     dom.style.engine.resource_loading.fetchFeImageReference(instance);
 }
 
-/// Getter for preserveAspectRatio
+/// Filter Effects 1 9.16: preserveAspectRatio reflects the preserveAspectRatio attribute, an
+/// SVGAnimatedPreserveAspectRatio (coords.html 8.15.5) made per call and
+/// kept by the generated [SameObject] cache.
 pub fn get_preserveAspectRatio(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedPreserveAspectRatio.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+    });
 }
 
 /// Getter for crossOrigin

@@ -111,6 +111,12 @@ pub const SVGComponentTransferFunctionElement = struct {
         /// data or its impl): the binding ties the child's wrapper to the owner's.
         pub const same_object_attributes = .{
             "type",
+            "tableValues",
+            "slope",
+            "intercept",
+            "amplitude",
+            "exponent",
+            "offset",
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
@@ -266,6 +272,12 @@ pub const SVGComponentTransferFunctionElement = struct {
         Meta.MixinTypes,
         struct {
             cached_type: ?*runtime.Instance = null,
+            cached_tableValues: ?*runtime.Instance = null,
+            cached_slope: ?*runtime.Instance = null,
+            cached_intercept: ?*runtime.Instance = null,
+            cached_amplitude: ?*runtime.Instance = null,
+            cached_exponent: ?*runtime.Instance = null,
+            cached_offset: ?*runtime.Instance = null,
             _internal: ?*SVGComponentTransferFunctionElementImpl.InternalState = null,
         },
     );
@@ -423,27 +435,81 @@ pub const SVGComponentTransferFunctionElement = struct {
         return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_tableValues(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGComponentTransferFunctionElementImpl.get_tableValues(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_tableValues) |cached| {
+            return cached;
+        }
+        const value = try SVGComponentTransferFunctionElementImpl.get_tableValues(instance);
+        try @import("dom").same_object_cache.made(instance, value, "tableValues", .per_miss);
+        state.own.cached_tableValues = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_slope(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGComponentTransferFunctionElementImpl.get_slope(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_slope) |cached| {
+            return cached;
+        }
+        const value = try SVGComponentTransferFunctionElementImpl.get_slope(instance);
+        try @import("dom").same_object_cache.made(instance, value, "slope", .per_miss);
+        state.own.cached_slope = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_intercept(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGComponentTransferFunctionElementImpl.get_intercept(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_intercept) |cached| {
+            return cached;
+        }
+        const value = try SVGComponentTransferFunctionElementImpl.get_intercept(instance);
+        try @import("dom").same_object_cache.made(instance, value, "intercept", .per_miss);
+        state.own.cached_intercept = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_amplitude(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGComponentTransferFunctionElementImpl.get_amplitude(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_amplitude) |cached| {
+            return cached;
+        }
+        const value = try SVGComponentTransferFunctionElementImpl.get_amplitude(instance);
+        try @import("dom").same_object_cache.made(instance, value, "amplitude", .per_miss);
+        state.own.cached_amplitude = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_exponent(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGComponentTransferFunctionElementImpl.get_exponent(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_exponent) |cached| {
+            return cached;
+        }
+        const value = try SVGComponentTransferFunctionElementImpl.get_exponent(instance);
+        try @import("dom").same_object_cache.made(instance, value, "exponent", .per_miss);
+        state.own.cached_exponent = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_offset(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGComponentTransferFunctionElementImpl.get_offset(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_offset) |cached| {
+            return cached;
+        }
+        const value = try SVGComponentTransferFunctionElementImpl.get_offset(instance);
+        try @import("dom").same_object_cache.made(instance, value, "offset", .per_miss);
+        state.own.cached_offset = value;
+        return value;
     }
 };
