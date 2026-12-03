@@ -731,6 +731,63 @@ test "mcp http slots: a client that reads each Connection: close response in ful
     try testing.expectEqual(@as(usize, 0), refused);
 }
 
+// Queue 146, #94's other half: a GET event stream that its session's end
+// closes writes no final response, so `leave` never ran for it - it kept its
+// authenticated slot until its worker's `retire`. A client that has read
+// DELETE's response has every connection it opened answered, the stream's
+// included; at max_connections 2 its next two connections at once need the
+// stream's slot back. Quiet hosts pass either way; the race needs the
+// stream's worker held back while the client runs (2 CPUs beside 6 busy
+// loops on Linux).
+test "mcp http slots: a session's end gives its GET stream's slot back - a client that has read DELETE's response is never refused two connections at once for the stream it ended - 500 cycles at max_connections 2" {
+    var debug_alloc: LeakChecked = .init;
+    defer testing.expect(debug_alloc.deinit() == .ok) catch {};
+    const allocator = debug_alloc.allocator();
+
+    var fx = try Fixture.start(allocator, .{ .max_connections = 2, .max_requests_per_connection = 0, .max_requests_per_token = 0 });
+    defer fx.stop();
+    const port = fx.mcp_http.boundPort();
+    const token = fx.mcp_http.bearerToken();
+    // A kept-alive request, and the same with Connection: close.
+    const ping_kept = try std.fmt.allocPrint(allocator, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: ping\r\nContent-Length: {d}\r\n\r\n{s}", .{ port, token, modern_ping.len, modern_ping });
+    defer allocator.free(ping_kept);
+    const ping_close = try std.fmt.allocPrint(allocator, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: ping\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}", .{ port, token, modern_ping.len, modern_ping });
+    defer allocator.free(ping_close);
+
+    var refused: usize = 0;
+    for (0..500) |_| {
+        const sid = try initSession(allocator, port, token, legacy_init);
+        defer allocator.free(sid);
+        var stream = try Client.open(port);
+        defer stream.close(allocator);
+        _ = try openStream(allocator, &stream, port, token, sid);
+        // The session ends: its stream's connection is answered.
+        try testing.expectEqual(@as(u16, 200), try sessionDelete(allocator, port, token, sid));
+
+        // Two connections at once: one kept alive, then one more.
+        const kept = try connectV4(port);
+        defer _ = std.c.close(kept);
+        try sendAll(kept, ping_kept);
+        var first = try readHttpResponse(allocator, kept);
+        defer first.deinit(allocator);
+        try testing.expectEqual(@as(u16, 200), first.status);
+        var second = try sendRequest(allocator, port, ping_close);
+        defer second.deinit(allocator);
+        if (second.status == 503) refused += 1 else try testing.expectEqual(@as(u16, 200), second.status);
+
+        // The kept connection ends from the server's side (Connection:
+        // close), so its slot is back before the next cycle starts; the
+        // stream ends too.
+        try sendAll(kept, ping_close);
+        var last = try readHttpResponse(allocator, kept);
+        defer last.deinit(allocator);
+        try testing.expectEqual(@as(u16, 200), last.status);
+        try testing.expect(try stream.closedWithin(allocator, 3_000));
+    }
+    if (refused != 0) std.debug.print("500 cycles at max_connections 2: {d} second connections refused 503\n", .{refused});
+    try testing.expectEqual(@as(usize, 0), refused);
+}
+
 test "mcp http timeouts: a kept-alive connection gone idle, a request head that stalls, a wrong token with a body never sent, and a session gone idle all end (audit M3)" {
     var debug_alloc: LeakChecked = .init;
     defer testing.expect(debug_alloc.deinit() == .ok) catch {};

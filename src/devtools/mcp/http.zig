@@ -329,6 +329,10 @@ const HttpSession = struct {
     /// (kit/posix devtoolsWake: "every wait on it ... returns at once"), so
     /// the stream makes one for each wait and closes it once it fired.
     stream_wake: ?platform.DevtoolsWake = null,
+    /// That stream's connection, while it is open: the session's end gives
+    /// its authenticated slot back (`unlistAt`), as the stream writes no
+    /// final response that would.
+    stream_conn: ?*Conn = null,
     /// Bumped and futex-woken when a client response was handled, a roots
     /// wait ended or the session ended: what a call waiting for the client's
     /// roots waits on.
@@ -710,14 +714,16 @@ pub const HttpServer = struct {
     /// bound must not count what is already leaving - the same cause as
     /// `admit`'s wait at the connection cap. The connection stays listed until
     /// `retire`, so `connectionCap` and `admit` still bound the threads.
-    /// Not covered: a GET event stream that its session's end closes keeps its
-    /// slot until `retire` - it writes no final response. A client that reads
-    /// the stream to its EOF is safe (`retire` gives the slot back before it
-    /// closes the socket); one that drops the stream when it sends DELETE and
-    /// opens new connections at once can still meet it at the cap.
+    /// A GET event stream writes no final response: the session's end gives
+    /// its slot back instead (`unlistAt`).
     fn leave(self: *HttpServer, conn: *Conn) void {
         std.Io.Threaded.mutexLockUncancelable(&self.state_mutex);
         defer std.Io.Threaded.mutexUnlock(&self.state_mutex);
+        self.leaveLocked(conn);
+    }
+
+    /// `leave`, under the state lock the caller holds.
+    fn leaveLocked(self: *HttpServer, conn: *Conn) void {
         if (!conn.authenticated or conn.leaving) return;
         conn.leaving = true;
         self.authed_count -= 1;
@@ -825,6 +831,11 @@ pub const HttpServer = struct {
     fn unlistAt(self: *HttpServer, i: usize) void {
         const s = self.sessions.swapRemove(i);
         s.ended = true;
+        // Its stream ends with no final response to write: the stream's
+        // connection gives its slot back here, under the lock that ends the
+        // session - before a DELETE writes its own response - not at its
+        // worker's `retire`.
+        if (s.stream_conn) |conn| self.leaveLocked(conn);
         s.wakeStream();
         s.signalRoots();
         s.refs -= 1;
@@ -1457,6 +1468,7 @@ pub const HttpServer = struct {
         std.Io.Threaded.mutexLockUncancelable(&self.state_mutex);
         const taken = session.stream_open;
         session.stream_open = true;
+        if (!taken) session.stream_conn = io.conn;
         std.Io.Threaded.mutexUnlock(&self.state_mutex);
         if (taken) {
             writeResponse(io, arena, 409, "Conflict", "application/json", "", "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Conflict: Only one SSE stream is allowed per session\"},\"id\":null}", true) catch {};
@@ -1465,6 +1477,7 @@ pub const HttpServer = struct {
         defer {
             std.Io.Threaded.mutexLockUncancelable(&self.state_mutex);
             session.stream_open = false;
+            session.stream_conn = null;
             if (session.stream_wake) |w| platform.devtoolsWakeClose(w);
             session.stream_wake = null;
             std.Io.Threaded.mutexUnlock(&self.state_mutex);

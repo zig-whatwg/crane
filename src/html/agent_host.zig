@@ -8,7 +8,6 @@ pub const AgentHost = struct {
     media_elements: @import("media/root.zig").Registry(*anyopaque, *anyopaque),
     custom_elements: dom.custom_elements.AgentState,
     embedded_contents: @import("eventsource").Registry(*anyopaque, *anyopaque),
-    hyperlink_pings: @import("eventsource").Registry(*anyopaque, *anyopaque),
     /// The agent's queue of native objects whose last owner went away - the
     /// nodes whose wrappers the collector took (engine.AgentOptions.
     /// deferred_teardown) - freed a slice at a time by the agent's event
@@ -97,7 +96,6 @@ pub const AgentHost = struct {
             .media_elements = @import("media/root.zig").Registry(*anyopaque, *anyopaque).init(allocator),
             .custom_elements = dom.custom_elements.AgentState.init(allocator),
             .embedded_contents = @import("eventsource").Registry(*anyopaque, *anyopaque).init(allocator),
-            .hyperlink_pings = @import("eventsource").Registry(*anyopaque, *anyopaque).init(allocator),
             .deferred_teardown = dom.tree_teardown.DeferredTeardown.init(allocator),
             .refcount_audit = dom.refcount_audit.Audit.init(allocator),
             .form_past_names = dom.form_past_names.Registry.init(allocator),
@@ -120,7 +118,6 @@ pub const AgentHost = struct {
         self.media_elements.deinit();
         self.custom_elements.deinit();
         self.embedded_contents.deinit();
-        self.hyperlink_pings.deinit();
         // After the agent's end: the scheduler's multi handle closes, which
         // touches no engine.
         self.fetches.deinit();
