@@ -6262,14 +6262,26 @@ pub fn V8Interface(comptime Interface: type) type {
             heap: ?[]u8 = null,
             heap_allocator: ?std.mem.Allocator = null,
 
-            /// `property`'s text, or null for a Symbol (or no memory).
-            fn read(self: *PropertyName, property: *v8.Name) ?[]const u8 {
+            /// `property`'s text, or null for a Symbol (or no memory). A key
+            /// past the stack buffer is copied into O's Browser's memory:
+            /// O is `info`'s holder - the receiver too, for a write - and
+            /// its allocator is found from its address, as NameState's is.
+            /// A holder with no instance (a wrapper whose instance has gone)
+            /// then has no text: null, so the interceptor answers kNo, which
+            /// every named step answers for such a holder anyway. The one
+            /// step that acts before it looks for O, namedDefine's CSS
+            /// attributes branch (an accessor descriptor is a TypeError),
+            /// keeps doing so for a key under 256 bytes; for a longer key on
+            /// a gone instance V8's own define runs instead (lane heap1,
+            /// GH #29).
+            fn read(self: *PropertyName, property: *v8.Name, info: anytype) ?[]const u8 {
                 if (!v8.v8_Name_IsString(property)) return null;
                 const str: *v8.String = @ptrCast(property);
                 const length: usize = @intCast(@max(v8.v8_String_Utf8Length_Raw(str), 0));
                 // Room for WriteUtf8's terminating NUL.
                 const buffer: []u8 = if (length < self.stack.len) self.stack[0 .. length + 1] else blk: {
-                    const alloc = @import("protocol_agents.zig").currentAllocator();
+                    @branchHint(.cold);
+                    const alloc = runtime.allocatorOf(receiverInstance(info) orelse return null);
                     const bytes = alloc.alloc(u8, length + 1) catch return null;
                     self.heap = bytes;
                     self.heap_allocator = alloc;
@@ -6413,21 +6425,37 @@ pub fn V8Interface(comptime Interface: type) type {
             /// 3, MEASURED). Runtime safety is off for this declaration only - the
             /// user's approval, 2026-11-06 18:04 UTC: `ofIn`, which uses the
             /// buffer, keeps every check.
-            fn of(info: *const anyopaque, key: []const u8) NameState {
+            ///
+            /// A name past the buffer is copied into the memory of
+            /// `instance` - O - found from its address
+            /// (runtime.allocatorOf: its Browser's, with no fallback), as
+            /// supportedByListIn's spill and the enumerator's names are
+            /// (lane heap1, GH #29). It was protocol_agents.currentAllocator():
+            /// the allocator of whichever isolate the THREAD had current, or
+            /// libc's with none - the thread's answer, not O's. The other
+            /// owner this callback has, its agent
+            /// (protocol_agents.allocatorOf(info's isolate), as
+            /// convertOverloadPrefix takes), was not chosen: allocatorOf
+            /// keeps a libc fallback of its own for an isolate createAgent
+            /// did not make, and in a Browser it answers exactly what the
+            /// current isolate did - an interceptor runs only inside its own
+            /// isolate's execution - so it ties nothing to O.
+            fn of(instance: *runtime.Instance, info: *const anyopaque, key: []const u8) NameState {
                 @setRuntimeSafety(false);
                 var fallback_buffer: [512]u16 = undefined;
-                return ofIn(&fallback_buffer, info, key);
+                return ofIn(&fallback_buffer, instance, info, key);
             }
 
-            fn ofIn(fallback_buffer: *[512]u16, info: *const anyopaque, key: []const u8) NameState {
+            fn ofIn(fallback_buffer: *[512]u16, instance: *runtime.Instance, info: *const anyopaque, key: []const u8) NameState {
                 // The name's code units: a lone surrogate stays itself.
                 // Stay on the stack buffer for short names without looking up
-                // the current isolate's allocator.
+                // O's allocator. The free asks O again: the same allocator,
+                // found from the same address.
                 const heap_units: ?[]u16 = if (key.len <= fallback_buffer.len) null else blk: {
                     @branchHint(.cold);
-                    break :blk @import("protocol_agents.zig").currentAllocator().alloc(u16, key.len) catch return .{ .own = false, .in_prototype_chain = false };
+                    break :blk runtime.allocatorOf(instance).alloc(u16, key.len) catch return .{ .own = false, .in_prototype_chain = false };
                 };
-                defer if (heap_units) |h| @import("protocol_agents.zig").currentAllocator().free(h);
+                defer if (heap_units) |h| runtime.allocatorOf(instance).free(h);
                 const units = heap_units orelse fallback_buffer[0..key.len];
                 const count = value_operations.wtf8ToUtf16(key, units);
                 const bits = v8.v8_LegacyPlatformObject_NamedPropertyState(info, units.ptr, @intCast(count));
@@ -6442,7 +6470,7 @@ pub fn V8Interface(comptime Interface: type) type {
         /// a [Global]'s, which have none of these handlers).
         fn isVisible(instance: *runtime.Instance, info: *const anyopaque, key: []const u8) bool {
             if (!isSupportedPropertyName(instance, key)) return false;
-            const state = NameState.of(info, key);
+            const state = NameState.of(instance, info, key);
             if (state.own) return false;
             if (named_properties_mask) return true;
             return !state.in_prototype_chain;
@@ -6680,7 +6708,7 @@ pub fn V8Interface(comptime Interface: type) type {
             if (comptime !has_named_getter) return .kNo;
             const instance = receiverInstance(info) orelse return .kNo;
             if (!isSupportedPropertyName(instance, key)) return .kNo;
-            const state = NameState.of(info, key);
+            const state = NameState.of(instance, info, key);
             if (state.own) return .kNo;
             if (named_properties_mask and state.in_prototype_chain) return .kNo;
             if (info.shouldThrowOnError()) conv.throwTypeError(info.getIsolate(), "Cannot set a named property that has no setter");
@@ -6711,7 +6739,7 @@ pub fn V8Interface(comptime Interface: type) type {
             // Step 2.1.
             const creating = !isSupportedPropertyName(instance, key);
             // Step 2.2.
-            if (!named_properties_mask and NameState.of(info, key).own) return .kNo;
+            if (!named_properties_mask and NameState.of(instance, info, key).own) return .kNo;
             if (comptime !has_named_setter) {
                 // Step 2.2.1; a new name is ordinary (step 3).
                 if (creating) return .kNo;
@@ -6787,43 +6815,43 @@ pub fn V8Interface(comptime Interface: type) type {
         fn namedPropertyGetter(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
             var key: PropertyName = .{};
             defer key.deinit();
-            return namedGet(info, key.read(property) orelse return .kNo, false);
+            return namedGet(info, key.read(property, info) orelse return .kNo, false);
         }
 
         fn namedPropertyQuery(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
             var key: PropertyName = .{};
             defer key.deinit();
-            return namedQuery(info, key.read(property) orelse return .kNo);
+            return namedQuery(info, key.read(property, info) orelse return .kNo);
         }
 
         fn namedPropertyDescriptor(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
             var key: PropertyName = .{};
             defer key.deinit();
-            return namedDescriptor(info, key.read(property) orelse return .kNo);
+            return namedDescriptor(info, key.read(property, info) orelse return .kNo);
         }
 
         fn namedPropertySetter(property: ?*v8.Name, value: ?*v8.Value, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
             var key: PropertyName = .{};
             defer key.deinit();
-            return namedSet(info, key.read(property orelse return .kNo) orelse return .kNo, value orelse return .kNo);
+            return namedSet(info, key.read(property orelse return .kNo, info) orelse return .kNo, value orelse return .kNo);
         }
 
         fn namedPropertySetterReadOnly(property: *v8.Name, _: *v8.Value, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
             var key: PropertyName = .{};
             defer key.deinit();
-            return namedSetReadOnly(info, key.read(property) orelse return .kNo);
+            return namedSetReadOnly(info, key.read(property, info) orelse return .kNo);
         }
 
         fn namedPropertyDefiner(property: *v8.Name, desc: *const v8.PropertyDescriptor, info: *const v8.PropertyCallbackInfoBoolean) callconv(.c) v8.Intercepted {
             var key: PropertyName = .{};
             defer key.deinit();
-            return namedDefine(info, key.read(property) orelse return .kNo, desc);
+            return namedDefine(info, key.read(property, info) orelse return .kNo, desc);
         }
 
         fn namedPropertyDeleter(property: *v8.Name, info: *const v8.PropertyCallbackInfo) callconv(.c) v8.Intercepted {
             var key: PropertyName = .{};
             defer key.deinit();
-            return namedDelete(info, key.read(property) orelse return .kNo);
+            return namedDelete(info, key.read(property, info) orelse return .kNo);
         }
 
         // An interface with named properties and no indexed ones: an array
@@ -6912,7 +6940,7 @@ pub fn V8Interface(comptime Interface: type) type {
             // The visible supported property names, in order.
             for (names) |prop_name| {
                 const text = prop_name.asSlice();
-                const state = NameState.of(info, text);
+                const state = NameState.of(instance, info, text);
                 if (state.own) continue;
                 if (!named_properties_mask and state.in_prototype_chain) continue;
                 const v8_str = conv.newStringFromWtf8(isolate, text) orelse continue;

@@ -502,14 +502,6 @@ fn allocatorOfSlow(isolate: *ffi.Isolate) std.mem.Allocator {
     return std.heap.c_allocator;
 }
 
-/// The current isolate's agent allocator, or libc fallback when no isolate is
-/// entered.
-pub fn currentAllocator() std.mem.Allocator {
-    if (ffi.v8_Isolate_GetCurrent()) |iso| return allocatorOf(iso);
-    // direct-allocator: fallback when no V8 isolate is entered (raw unit tests)
-    return std.heap.c_allocator;
-}
-
 /// The stack of the agent's Window realms whose end is under way
 /// (`AgentRecord.ending_window_realms`), until the agent's record goes -
 /// through its end too; null for an isolate createAgent did not make. Called
