@@ -68,10 +68,13 @@ pub fn get_orientType(instance: *runtime.Instance) anyerror!*runtime.Instance {
     });
 }
 
-/// Getter for orientAngle
+/// SVG 2 painting.html 13.12.1: orientAngle reflects orient's angle, an
+/// SVGAnimatedAngle (types.html 4.6.6) made per call and kept by the
+/// generated [SameObject] cache.
 pub fn get_orientAngle(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedAngle.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+    });
 }
 
 /// Getter for orient
@@ -87,15 +90,17 @@ pub fn set_orient(instance: *runtime.Instance, value: runtime.DOMString) anyerro
     return error.NotImplemented;
 }
 
-/// Operation: setOrientToAngle
+/// painting.html 13.12.1 setOrientToAngle(angle): "the orient attribute is
+/// reserialized using angle as the value" - angle's valueAsString
+/// (types.html 4.3.5, SVGAngle).
 pub fn call_setOrientToAngle(instance: *runtime.Instance, angle: *runtime.Instance) anyerror!void {
-    _ = instance;
-    _ = angle;
-    return error.NotImplemented;
+    var text = try interfaces.SVGAngle.get_valueAsString(angle);
+    defer text.deinit(angle.ctx.allocator);
+    try dom.svg_reflection.write(instance, dom.svg_reflection.orient_attribute, text.asSlice());
 }
 
-/// Operation: setOrientToAuto
+/// painting.html 13.12.1 setOrientToAuto(): "the orient attribute is simply
+/// set to 'auto'".
 pub fn call_setOrientToAuto(instance: *runtime.Instance) anyerror!void {
-    _ = instance;
-    return error.NotImplemented;
+    try dom.svg_reflection.write(instance, dom.svg_reflection.orient_attribute, "auto");
 }

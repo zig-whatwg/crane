@@ -115,6 +115,8 @@ pub const SVGFEImageElement = struct {
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
         pub const same_object_attributes = .{
+            "preserveAspectRatio",
+            "result",
             "href",
         };
 
@@ -261,6 +263,8 @@ pub const SVGFEImageElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_preserveAspectRatio: ?*runtime.Instance = null,
+            cached_result: ?*runtime.Instance = null,
             cached_href: ?*runtime.Instance = null,
             _internal: ?*SVGFEImageElementImpl.InternalState = null,
         },
@@ -367,8 +371,17 @@ pub const SVGFEImageElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_preserveAspectRatio(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEImageElementImpl.get_preserveAspectRatio(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_preserveAspectRatio) |cached| {
+            return cached;
+        }
+        const value = try SVGFEImageElementImpl.get_preserveAspectRatio(instance);
+        try @import("dom").same_object_cache.made(instance, value, "preserveAspectRatio", .per_miss);
+        state.own.cached_preserveAspectRatio = value;
+        return value;
     }
 
     pub fn get_crossOrigin(instance: *runtime.Instance) anyerror!*runtime.Instance {
@@ -383,7 +396,18 @@ pub const SVGFEImageElement = struct {
 
     pub const get_height = mixins.SVGFilterPrimitiveStandardAttributes.get_height;
 
-    pub const get_result = mixins.SVGFilterPrimitiveStandardAttributes.get_result;
+    /// Extended attributes: [SameObject]
+    pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_result) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_result(instance);
+        try @import("dom").same_object_cache.made(instance, value, "result", .per_miss);
+        state.own.cached_result = value;
+        return value;
+    }
 
     /// Extended attributes: [SameObject]
     pub fn get_href(instance: *runtime.Instance) anyerror!*runtime.Instance {
