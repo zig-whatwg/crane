@@ -45,6 +45,19 @@ pub const Context = struct {
     direction: Direction = .other,
 };
 
+/// The directionality of a length or length-list attribute named
+/// `name` (SVG 2 types.html 4.5.2: "the direction of the attribute";
+/// the same split as dom.svg_reflection's descriptors): horizontal for the
+/// x-like and width-like ones, vertical for the y-like and height-like
+/// ones, other (the viewport diagonal) for r, fr and any else.
+pub fn directionOf(name: []const u8) Direction {
+    const horizontal = [_][]const u8{ "x", "x1", "x2", "cx", "dx", "fx", "rx", "width", "refX", "markerWidth", "textLength", "startOffset" };
+    const vertical = [_][]const u8{ "y", "y1", "y2", "cy", "dy", "fy", "ry", "height", "refY", "markerHeight" };
+    for (horizontal) |h| if (std.mem.eql(u8, name, h)) return .horizontal;
+    for (vertical) |v| if (std.mem.eql(u8, name, v)) return .vertical;
+    return .other;
+}
+
 /// The initial value of font-size, medium, as an absolute length (CSS Fonts
 /// 4: 16px in every browser's default).
 const initial_font_size: f64 = 16;

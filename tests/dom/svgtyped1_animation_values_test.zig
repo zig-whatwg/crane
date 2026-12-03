@@ -114,3 +114,13 @@ test "animateTransform: typed arguments per type, replacing the list or appended
     try expectTransform("matrix", .{ .from = "1 0 0 1 0 0", .to = "2 0 0 2 0 0" }, 0.5, 0, null, null);
     try expectTransform("rotate", .{ .from = "0 1", .to = "90 1" }, 0.5, 0, null, null);
 }
+
+test "a length attribute's directionality, for the context its animated lengths resolve in" {
+    const lengths = dom.svg_lengths;
+    try testing.expectEqual(lengths.Direction.horizontal, lengths.directionOf("markerWidth"));
+    try testing.expectEqual(lengths.Direction.horizontal, lengths.directionOf("dx"));
+    try testing.expectEqual(lengths.Direction.vertical, lengths.directionOf("refY"));
+    try testing.expectEqual(lengths.Direction.vertical, lengths.directionOf("height"));
+    try testing.expectEqual(lengths.Direction.other, lengths.directionOf("r"));
+    try testing.expectEqual(lengths.Direction.other, lengths.directionOf("stdDeviation"));
+}
