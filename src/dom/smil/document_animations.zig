@@ -79,6 +79,8 @@ const parse = @import("parse.zig");
 const timed = @import("timed_element.zig");
 const animation_function = @import("animation_function.zig");
 const attribute_types = @import("attribute_types.zig");
+const css_values = @import("css_values.zig");
+const effect_stack = @import("../animations/effect_stack.zig");
 const TimeContainer = @import("time_container.zig").TimeContainer;
 
 const Time = time_mod.Time;
@@ -239,6 +241,11 @@ pub const DocumentState = struct {
     timelines: std.ArrayListUnmanaged(Link) = .empty,
     values: std.ArrayListUnmanaged(AnimatedValue) = .empty,
     styles: std.ArrayListUnmanaged(AnimatedStyle) = .empty,
+    /// The CSS property animations whose values must be COMPUTED on their
+    /// target (css_values.zig): every layer of each (target, property) that
+    /// has one, lowest priority first. The style engine folds them over the
+    /// target's style without SMIL (computedOverrideBlock).
+    computed: std.ArrayListUnmanaged(ComputedLayer) = .empty,
     /// A hash of what `styles` declared at the last computation: a change
     /// re-keys the document's cached styles.
     style_signature: u64 = 0,
@@ -265,7 +272,25 @@ pub const DocumentState = struct {
         self.values.deinit(allocator);
         for (self.styles.items) |*style| style.block.deinit();
         self.styles.deinit(allocator);
+        self.computed.deinit(allocator);
     }
+};
+
+/// One layer of a computed CSS property animation's sandwich (SMIL
+/// Animation 3.5). Its strings are BORROWED from the animation element's
+/// attributes: an attribute change sets `values_dirty`, and every reader
+/// computes the layers again first.
+pub const ComputedLayer = struct {
+    target: Link,
+    /// The <animate> or <set> element.
+    animation: Link,
+    property: []const u8,
+    /// A <set>'s value; null for an <animate>, whose value attributes are
+    /// read again when the style asks.
+    fixed: ?[]const u8,
+    /// The animation's simple-time fraction and iteration at the sample.
+    fraction: f32,
+    repeat: u32,
 };
 
 fn documentState(document: *runtime.Instance, create: bool) ?*DocumentState {
@@ -928,9 +953,12 @@ fn resolveAttributeName(allocator: Allocator, element: *runtime.Instance, attrib
 const CssCandidate = struct {
     target: *runtime.Instance,
     property: []const u8,
+    /// The specified value; unused for a computed layer.
     value: []const u8,
     source: *TimedElement,
     time: Time,
+    /// An <animate> whose value is computed on the target (css_values.zig).
+    computed: bool = false,
 };
 
 fn recomputeValues(document: *runtime.Instance, state: *DocumentState) void {
@@ -939,6 +967,7 @@ fn recomputeValues(document: *runtime.Instance, state: *DocumentState) void {
     state.values.clearRetainingCapacity();
     for (state.styles.items) |*style| style.block.deinit();
     state.styles.clearRetainingCapacity();
+    state.computed.clearRetainingCapacity();
     state.values_dirty = false;
     // The animation each entry of `state.values` took its value from.
     var sources: std.ArrayListUnmanaged(*TimedElement) = .empty;
@@ -968,13 +997,18 @@ fn recomputeValues(document: *runtime.Instance, state: *DocumentState) void {
             if (std.mem.indexOfScalar(u8, attribute_name, ':') == null and
                 css.svg_presentation.lookup(svg_namespace, target_name, attribute_name) != null)
             {
-                const css_value = switch (kind) {
+                var candidate: CssCandidate = .{ .target = target, .property = attribute_name, .value = "", .source = timed_element, .time = time };
+                switch (kind) {
                     // <set>: the value is its 'to' attribute (SVG Animations 2 2.14).
-                    .set => view.findValue(null, "to") orelse continue,
-                    .animate => animateCssValue(allocator, view, timed_element, time, target, target_name, attribute_name) orelse continue,
+                    .set => candidate.value = view.findValue(null, "to") orelse continue,
+                    .animate => switch (animateCssValue(allocator, view, timed_element, time, target, target_name, attribute_name)) {
+                        .none => continue,
+                        .value => |value| candidate.value = value,
+                        .computed => candidate.computed = true,
+                    },
                     else => unreachable,
-                };
-                addCssCandidate(allocator, &css_candidates, .{ .target = target, .property = attribute_name, .value = css_value, .source = timed_element, .time = time });
+                }
+                css_candidates.append(allocator, candidate) catch continue;
                 continue;
             }
             const name = resolveAttributeName(allocator, animation.element, attribute_name) orelse continue;
@@ -1016,7 +1050,56 @@ fn recomputeValues(document: *runtime.Instance, state: *DocumentState) void {
             namespace = null;
         }
     }
-    buildStyles(document, state, css_candidates.items);
+    const specified = splitComputed(allocator, state, css_candidates.items);
+    buildStyles(document, state, specified);
+}
+
+/// Every (target, property) with a computed layer moves its whole sandwich
+/// to `state.computed`, lowest priority first (SMIL Animation 3.5: "Each
+/// additive animation adds its effect to the result of all sandwich layers
+/// below"); every other keeps its highest-priority specified value, as
+/// before. Returns the specified candidates, kept in `candidates`' storage.
+fn splitComputed(allocator: Allocator, state: *DocumentState, candidates: []CssCandidate) []CssCandidate {
+    var specified: usize = 0;
+    var start: usize = 0;
+    // Group by (target, property) in place: a stable sort by target address,
+    // property, then priority, ascending.
+    std.mem.sort(CssCandidate, candidates, {}, struct {
+        fn lessThan(_: void, a: CssCandidate, b: CssCandidate) bool {
+            if (a.target != b.target) return @intFromPtr(a.target) < @intFromPtr(b.target);
+            const order = std.mem.order(u8, a.property, b.property);
+            if (order != .eq) return order == .lt;
+            return b.source.isHigherPriorityThan(a.source, a.time);
+        }
+    }.lessThan);
+    while (start < candidates.len) {
+        var end = start + 1;
+        while (end < candidates.len and candidates[end].target == candidates[start].target and std.mem.eql(u8, candidates[end].property, candidates[start].property)) end += 1;
+        const group = candidates[start..end];
+        const any_computed = for (group) |c| {
+            if (c.computed) break true;
+        } else false;
+        if (any_computed) {
+            for (group) |c| {
+                const animation = AnimationState.fromTimed(c.source);
+                const progress = c.source.calculateProgress(c.time);
+                state.computed.append(allocator, .{
+                    .target = Link.to(c.target),
+                    .animation = Link.to(animation.element),
+                    .property = c.property,
+                    .fixed = if (c.computed) null else c.value,
+                    .fraction = progress.fraction,
+                    .repeat = progress.repeat,
+                }) catch {};
+            }
+        } else {
+            // The highest priority is the group's last.
+            candidates[specified] = group[group.len - 1];
+            specified += 1;
+        }
+        start = end;
+    }
+    return candidates[0..specified];
 }
 
 // ============================================================================
@@ -1042,6 +1125,9 @@ fn animationFunction(allocator: Allocator, view: anytype, timed_element: *const 
         .simple_duration_indefinite = timed_element.simpleDuration().isIndefinite(),
     }) catch null;
 }
+
+/// The animation value and addition attributes (SVG Animations 2 2.10, 2.11).
+const value_attribute_names = [_][]const u8{ "values", "from", "to", "by", "calcMode", "keyTimes", "keySplines", "additive", "accumulate" };
 
 /// A value chosen, never computed: the strings are the animation element's.
 const DiscreteOps = struct {
@@ -1103,11 +1189,30 @@ fn animateAttributeValue(allocator: Allocator, view: anytype, timed_element: *co
     // SMIL Animation 3.2.2: "If any values ... are not legal, the animation
     // will have no effect." A boolean is "true" or "false" (SVG 2
     // types.html, <boolean>).
-    // TODO(svgenum1): an enumeration's values are checked against its
-    // keyword table once dom.svg_enumerations is on this branch.
+    // An enumeration's are its keywords, matched literally (SVG 2 types.html
+    // #InvalidValues; dom.svg_enumerations), as Blink's SVGEnumeration::
+    // SetValueAsString and Gecko's SVGAnimatedEnumeration::SMILEnum::
+    // ValueFromString refuse any other: no effect then. Golden rule 2's
+    // majority (probes 2026-12-02, patternUnits="userSpaceOnUse" with
+    // values="objectBoundingBox;bogus" at 1 s of 4: Chrome 157 and Firefox 1,
+    // the base value; Safari 27.0 2, the first value applied; ruling
+    // smil2-11). This differs from a CSS keyword property's illegal value
+    // (animateCssValue, ruling smil2-6: Safari's behaviour, decided mechanism
+    // by mechanism), because there the three probes split three ways and
+    // here two browsers agree.
     if (value_type == .boolean) {
         for (function.values.items) |value| {
             if (!std.mem.eql(u8, value, "true") and !std.mem.eql(u8, value, "false")) return null;
+        }
+    }
+    if (value_type == .enumeration and namespace == null) {
+        if (attribute_types.enumerationOf(target_name, local_name)) |keywords| {
+            for (function.values.items) |value| {
+                const known = for (keywords.keywords) |keyword| {
+                    if (std.mem.eql(u8, keyword.name, value)) break true;
+                } else false;
+                if (!known) return null;
+            }
         }
     }
     return discreteValue(&function, timed_element, time);
@@ -1117,38 +1222,27 @@ fn animateAttributeValue(allocator: Allocator, view: anytype, timed_element: *co
 /// its value at `time` for the override style, or null when it contributes
 /// none. The property's type is Chrome's and Safari's (attribute_types.
 /// ofCssProperty, ruling smil2-2): a keyword property animates discretely.
-fn animateCssValue(allocator: Allocator, view: anytype, timed_element: *const TimedElement, time: Time, target: *runtime.Instance, target_name: []const u8, property: []const u8) ?[]const u8 {
-    const value_type = attribute_types.ofCssProperty(property) orelse return null;
+const CssContribution = union(enum) {
+    none,
+    /// A specified value for the override block.
+    value: []const u8,
+    /// Computed on the target by the style engine (computedOverrideBlock).
+    computed,
+};
+
+fn animateCssValue(allocator: Allocator, view: anytype, timed_element: *const TimedElement, time: Time, target: *runtime.Instance, target_name: []const u8, property: []const u8) CssContribution {
+    const value_type = attribute_types.ofCssProperty(property) orelse return .none;
     // <animateTransform> alone animates a transform (SVG Animations 2 2.16).
-    if (value_type == .transform_list) return null;
+    if (value_type == .transform_list) return .none;
     const additive_type = value_type.supportsAddition();
-    var function = animationFunction(allocator, view, timed_element, additive_type) orelse return null;
+    var function = animationFunction(allocator, view, timed_element, additive_type) orelse return .none;
     defer function.deinit();
-    if (additive_type) {
-        // TODO(smil2 batch B, #89): an interpolated, additive or cumulative
-        // value of a color, number, length or length list needs computed
-        // values - from/to/by in the target's context (currentcolor,
-        // inherit, em) and the underlying value from the style without SMIL
-        // (Gecko SMILCSSProperty::GetBaseValue). Until then only what needs
-        // none animates: a discrete pick between specified values.
-        if (function.calc_mode != .discrete or function.additive or function.accumulate) return null;
-        switch (function.mode) {
-            .values, .from_to, .to => {},
-            else => return null,
-        }
-    }
-    // A value that does not parse as the property's (SVG Animations 2 2.10:
-    // "parsed using the rules for parsing the attribute") is illegal.
-    if (additive_type) {
-        // A color, number or length: one illegal value and the animation has
-        // no effect (SMIL Animation 3.2.2), as in all three browsers
-        // (svg/animations/svgcolor-animation-invalid-value-1.html passes in
-        // Chrome, Firefox and Safari).
-        for (function.values.items) |value| {
-            if (!cssValueParses(allocator, target, target_name, property, value)) return null;
-        }
-        return discreteValue(&function, timed_element, time);
-    }
+    // A color, number, length, length list or path: its values are computed
+    // on the target (css_values.zig), and an illegal one gives the whole
+    // animation no effect (SMIL Animation 3.2.2), as in all three browsers
+    // (svg/animations/svgcolor-animation-invalid-value-1.html passes in
+    // Chrome, Firefox and Safari) - computedOverrideBlock checks them.
+    if (additive_type) return .computed;
     // A keyword property: each value on its own. SMIL Animation 3.2.2 has one
     // illegal value make the whole animation have no effect; the browsers
     // split three ways (probes 2026-12-02, stroke-linecap="butt" with
@@ -1158,9 +1252,9 @@ fn animateCssValue(allocator: Allocator, view: anytype, timed_element: *const Ti
     // legal values still apply - Chrome and Safari; (b) an illegal value's
     // own period contributes nothing, the underlying value showing - Safari
     // and Firefox. Together that is Safari's behaviour.
-    const value = discreteValue(&function, timed_element, time) orelse return null;
-    if (!cssValueParses(allocator, target, target_name, property, value)) return null;
-    return value;
+    const value = discreteValue(&function, timed_element, time) orelse return .none;
+    if (!cssValueParses(allocator, target, target_name, property, value)) return .none;
+    return .{ .value = value };
 }
 
 /// Whether `value` parses as the presentation attribute `property` of
@@ -1174,16 +1268,6 @@ fn cssValueParses(allocator: Allocator, target: *runtime.Instance, target_name: 
         assignments.deinit(allocator);
     }
     return css.svg_presentation.parse(context.options(), svg_namespace, target_name, property, value, &assignments) catch false;
-}
-
-/// Keep the highest-priority candidate per target property.
-fn addCssCandidate(allocator: Allocator, candidates: *std.ArrayListUnmanaged(CssCandidate), candidate: CssCandidate) void {
-    for (candidates.items) |*existing| {
-        if (existing.target != candidate.target or !std.mem.eql(u8, existing.property, candidate.property)) continue;
-        if (candidate.source.isHigherPriorityThan(existing.source, candidate.time)) existing.* = candidate;
-        return;
-    }
-    candidates.append(allocator, candidate) catch {};
 }
 
 /// Each target's override style block, from its winning candidates; a
@@ -1226,6 +1310,28 @@ fn buildStyles(document: *runtime.Instance, state: *DocumentState, candidates: [
         if (!parsed) continue;
         _ = state.styles.items[index].block.setValidatedProperty(property, assignments.items) catch {};
     }
+    // The computed layers' samples: each frame of an interpolation moves
+    // its value, so it re-keys the cached styles too.
+    for (state.computed.items) |layer| {
+        hashed = true;
+        const address: usize = @intFromPtr(layer.target.instance);
+        const source: usize = @intFromPtr(layer.animation.instance);
+        hasher.update(std.mem.asBytes(&address));
+        hasher.update(std.mem.asBytes(&source));
+        hasher.update(layer.property);
+        hasher.update(&.{0});
+        if (layer.fixed) |fixed| hasher.update(fixed) else if (element_data.of(layer.animation.instance)) |view| {
+            // An <animate>'s value attributes: changing one while the sample
+            // stands still changes the value.
+            for (value_attribute_names) |name| {
+                hasher.update(view.findValue(null, name) orelse "\x01");
+                hasher.update(&.{0});
+            }
+        }
+        hasher.update(&.{0});
+        hasher.update(std.mem.asBytes(&layer.fraction));
+        hasher.update(std.mem.asBytes(&layer.repeat));
+    }
     // No override style is 0, the signature a document starts with: a
     // timeline that sets no CSS property never re-keys the cached styles.
     const signature: u64 = if (hashed) hasher.final() else 0;
@@ -1246,6 +1352,175 @@ pub fn animatedStyleBlock(document: *runtime.Instance, element: *runtime.Instanc
     }
     return null;
 }
+
+/// Whether `element` (an SVG element of `document`) has a CSS property
+/// animation whose values are computed on it: the style engine then folds
+/// computedOverrideBlock over its style without SMIL.
+pub fn hasComputedEffects(document: *runtime.Instance, element: *runtime.Instance) bool {
+    const state = documentState(document, false) orelse return false;
+    if (state.values_dirty) recomputeValues(document, state);
+    for (state.computed.items) |layer| {
+        if (layer.target.instance == element and layer.target.isLive()) return true;
+    }
+    return false;
+}
+
+/// The computed values `element`'s CSS property animations give, as a
+/// declaration block for the override style (SVG Animations 2 2.6), OWNED;
+/// null when none applies. `underlying` is the element's style without SMIL
+/// (the sandwich's bottom layer, SMIL Animation 3.5; Gecko
+/// SMILCSSProperty::GetBaseValue); `cascader` computes a value as declared on
+/// the element (Web Animations 1 5.3.2 "compute a property value", the
+/// style engine's AboveCascade) - inherit, currentcolor and em mean what they
+/// mean on the target (Gecko SMILCSSValueType::ValueFromString through the
+/// element's style).
+pub fn computedOverrideBlock(allocator: Allocator, document: *runtime.Instance, element: *runtime.Instance, underlying: *const css.computed_style.ComputedStyle, cascader: effect_stack.Cascader) Allocator.Error!?css.declarations.DeclarationBlock {
+    const state = documentState(document, false) orelse return null;
+    if (state.values_dirty) recomputeValues(document, state);
+    const target_name = svgName(element) orelse return null;
+    var block = css.declarations.DeclarationBlock.init(allocator);
+    errdefer block.deinit();
+    var any = false;
+    const layers = state.computed.items;
+    var i: usize = 0;
+    while (i < layers.len) {
+        // The layers of one property are adjacent, lowest priority first.
+        if (layers[i].target.instance != element or !layers[i].target.isLive()) {
+            i += 1;
+            continue;
+        }
+        var end = i + 1;
+        while (end < layers.len and layers[end].target.instance == element and std.mem.eql(u8, layers[end].property, layers[i].property)) end += 1;
+        if (try foldProperty(allocator, element, target_name, layers[i..end], underlying, cascader, &block)) any = true;
+        i = end;
+    }
+    if (!any) {
+        block.deinit();
+        return null;
+    }
+    return block;
+}
+
+/// One property's sandwich over `underlying`, its result set in `block`.
+/// Whether it set one.
+fn foldProperty(allocator: Allocator, element: *runtime.Instance, target_name: []const u8, layers: []const ComputedLayer, underlying: *const css.computed_style.ComputedStyle, cascader: effect_stack.Cascader, block: *css.declarations.DeclarationBlock) Allocator.Error!bool {
+    const property_name = layers[0].property;
+    const property = css.svg_presentation.lookup(svg_namespace, target_name, property_name) orelse return false;
+    if (property != .longhand) return false;
+    const longhand = property.longhand;
+    const value_type = attribute_types.ofCssProperty(property_name) orelse return false;
+    const computer: ValueComputer = .{ .allocator = allocator, .element = element, .target_name = target_name, .property_name = property_name, .longhand = longhand, .is_color = value_type == .color, .cascader = cascader };
+    const ops: css_values.Ops = .{ .allocator = allocator, .longhand = longhand };
+    // The bottom of the sandwich: the underlying value.
+    var current: ?css_values.Value = computer.fromStyle(underlying);
+    defer if (current) |v| ops.release(v);
+    var applied = false;
+    for (layers) |layer| {
+        if (!layer.animation.isLive()) continue;
+        const next: ?css_values.Value = if (layer.fixed) |text|
+            // A <set>: its value replaces the layers below.
+            try computer.compute(text)
+        else
+            try animateLayer(allocator, layer, computer, ops, current);
+        const value = next orelse continue;
+        if (current) |v| ops.release(v);
+        current = value;
+        applied = true;
+    }
+    if (!applied) return false;
+    const final = css_values.finish(longhand, ops.retain(current.?));
+    defer final.release();
+    const assignment: css.properties.Assignment = .{ .longhand = longhand, .value = .{ .value = final } };
+    _ = block.setValidatedProperty(property, &.{assignment}) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Invalid => return false,
+    };
+    return true;
+}
+
+/// An <animate> layer's value over `below` (OWNED), or null when it has no
+/// effect: an illegal value (SMIL Animation 3.2.2), or a value that needs an
+/// underlying value there is none of.
+fn animateLayer(allocator: Allocator, layer: ComputedLayer, computer: ValueComputer, ops: css_values.Ops, below: ?css_values.Value) Allocator.Error!?css_values.Value {
+    const view = element_data.of(layer.animation.instance) orelse return null;
+    const state = stateOf(layer.animation.instance) orelse return null;
+    var function = animationFunction(allocator, view, &state.timed, true) orelse return null;
+    defer function.deinit();
+    var parsed: std.ArrayListUnmanaged(css_values.Value) = .empty;
+    defer {
+        for (parsed.items) |v| ops.release(v);
+        parsed.deinit(allocator);
+    }
+    for (function.values.items) |text| {
+        const value = (try computer.compute(text)) orelse return null;
+        parsed.append(allocator, value) catch |err| {
+            ops.release(value);
+            return err;
+        };
+    }
+    // calcMode paced (SVG Animations 2 2.8): key times from the distances.
+    var paced_buffer: [64]f64 = undefined;
+    var distances: [63]f64 = undefined;
+    var paced: ?[]const f64 = null;
+    if (function.calc_mode == .paced and function.mode == .values and parsed.items.len > 1 and parsed.items.len <= paced_buffer.len) {
+        const n = parsed.items.len;
+        const all = for (0..n - 1) |k| {
+            distances[k] = css_values.distance(parsed.items[k], parsed.items[k + 1]) orelse break false;
+        } else true;
+        if (all) paced = animation_function.pacedKeyTimes(distances[0 .. n - 1], &paced_buffer);
+    }
+    const sample = function.sample(layer.fraction, paced);
+    return animation_function.effectValue(css_values.Value, ops, &function, parsed.items, sample, layer.repeat, below) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        // Values that do not combine: the layer has no effect.
+        error.NotCombinable => return null,
+    };
+}
+
+/// Computes value strings of one property on one element.
+const ValueComputer = struct {
+    allocator: Allocator,
+    element: *runtime.Instance,
+    target_name: []const u8,
+    property_name: []const u8,
+    longhand: css.properties.Longhand,
+    is_color: bool,
+    cascader: effect_stack.Cascader,
+
+    /// The property's value in `style` as SMIL combines it, OWNED; null for
+    /// a color property whose value is no color.
+    fn fromStyle(self: ValueComputer, style: *const css.computed_style.ComputedStyle) ?css_values.Value {
+        const value = style.get(self.longhand);
+        if (self.is_color) return css_values.colorOf(value, style.get(.color));
+        value.retain();
+        return .{ .css = value };
+    }
+
+    /// `text` parsed as the presentation attribute (SVG Animations 2 2.10:
+    /// "parsed using the rules for parsing the attribute") and computed on
+    /// the element, OWNED; null when it does not parse.
+    fn compute(self: ValueComputer, text: []const u8) Allocator.Error!?css_values.Value {
+        var context = resource_loading.inlineParseContext(self.element, self.allocator, false, text) catch return null;
+        defer context.deinit();
+        var assignments: std.ArrayList(css.properties.Assignment) = .empty;
+        defer {
+            for (assignments.items) |a| a.value.release();
+            assignments.deinit(self.allocator);
+        }
+        const parsed = css.svg_presentation.parse(context.options(), svg_namespace, self.target_name, self.property_name, text, &assignments) catch return null;
+        if (!parsed) return null;
+        const property = css.svg_presentation.lookup(svg_namespace, self.target_name, self.property_name) orelse return null;
+        var block = css.declarations.DeclarationBlock.init(self.allocator);
+        defer block.deinit();
+        _ = block.setValidatedProperty(property, assignments.items) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Invalid => return null,
+        };
+        const style = try self.cascader.cascadeAbove(self.cascader.context, null, &block);
+        defer style.destroy();
+        return self.fromStyle(style);
+    }
+};
 
 /// Compute the animated values now, after a change that moved no tree
 /// version (a timeline's update, a seek, a script instance time): a changed
