@@ -28,6 +28,7 @@ const fetch_params_mod = @import("../internal/fetch_params.zig");
 const FetchParams = fetch_params_mod.FetchParams;
 const FetchController = @import("../internal/fetch_controller.zig").FetchController;
 const FetchTimingInfo = @import("../internal/fetch_timing.zig").FetchTimingInfo;
+const ServiceWorkerTimingInfo = @import("../internal/fetch_timing.zig").ServiceWorkerTimingInfo;
 const network = @import("../network/root.zig");
 const NetworkRequest = network.NetworkRequest;
 const NetworkResponse = network.NetworkResponse;
@@ -351,6 +352,9 @@ pub const FetchJob = struct {
     /// the relay's bytes), so the response is all there is.
     pub const ServiceWorkerAnswer = union(enum) {
         fallback,
+        /// The worker's timing, the fetch event having fallen back to the
+        /// network (service_worker_fetch.Call.Answer.timing_info).
+        timing_info: ServiceWorkerTimingInfo,
         network_error,
         /// Taken.
         response: *InternalResponse,
@@ -1125,17 +1129,25 @@ pub const FetchJob = struct {
     }
 
     /// Carry on from a service worker's answer to the `.service_worker`
-    /// step: HTTP fetch step 3.5 - or 3.6, nothing: step 4, the network.
+    /// step: HTTP fetch step 3.5 - or 3.6, a service worker timing info, or
+    /// nothing: step 4, the network.
     pub fn resumeServiceWorker(self: *FetchJob, answer: ServiceWorkerAnswer) FetchError!Step {
         const call = self.service_worker_call orelse unreachable; // no service worker was asked
         self.service_worker_call = null;
         self.service_worker_race = false;
         call.release();
         // 3.5.4: a response (a network error is one) ends the request's
-        // body; nothing (step 4) sends it to the network.
-        if (answer != .fallback) self.cancelRequestBody();
+        // body; the network (step 4) sends it.
+        switch (answer) {
+            .fallback, .timing_info => {},
+            .network_error, .response => self.cancelRequestBody(),
+        }
         switch (answer) {
             .fallback => return self.httpFetchFromNetwork(self.service_worker_preflight),
+            .timing_info => |timing| {
+                http_fetch.serviceWorkerFallback(self.params, timing, self.service_worker_start_time);
+                return self.httpFetchFromNetwork(self.service_worker_preflight);
+            },
             .network_error => return self.mainFetchFetched(try networkError(self.allocator)),
             .response => |response| {
                 const next = http_fetch.serviceWorkerResponse(self.allocator, self.params, response, self.service_worker_start_time) catch |err| {
