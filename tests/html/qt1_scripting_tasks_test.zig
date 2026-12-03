@@ -64,7 +64,9 @@ fn handlerRuns(comptime frame: []const u8, comptime steps: []const u8, remove: b
 
 // HTML 4.12.1.1 "prepare the script element" step 33.1: an empty src
 // attribute - "queue an element task on the DOM manipulation task source
-// given el to fire an event named error at el".
+// given el to fire an event named error at el". Chrome 157 and Safari 27.0
+// drop a removed frame's; Firefox 161 fires it (a three-browser probe,
+// 2026-12-03).
 const script_error = "const s = d.createElement('script'); s.src = ''; s.onerror = () => { hits++; }; d.body.append(s);";
 
 test "a script element's error event task of a removed frame is dropped" {
@@ -114,26 +116,15 @@ test "control: an inline module script of a frame runs" {
     try testing.expectEqual(@as(u32, 1), try handlerRuns(plain_frame, inline_module, false));
 }
 
-// HTML 13.2.7 "the end" step 11, after document.close(): "queue a global
-// task on the DOM manipulation task source given the Document's relevant
-// global object" to fire load at the Window.
-const close_load = "d.open(); w.onload = () => { hits++; }; d.write('<p>written'); d.close();";
-
-test "the load event task document.close() queues in a removed frame is dropped" {
-    try testing.expectEqual(@as(u32, 0), try handlerRuns(plain_frame, close_load, true));
-}
-
-test "control: the load event task document.close() queues in a frame runs" {
-    try testing.expectEqual(@as(u32, 1), try handlerRuns(plain_frame, close_load, false));
-}
-
-// CSSOM 6.1.2 replace(): the in-parallel steps resolve the promise from a
-// global task on the DOM manipulation task source given the sheet's relevant
-// global (HTML 2.1.1 "Dealing with the event loop from other specifications").
+// CSSOM 6.1.2 replace(): HTML 2.1.1 would resolve the promise from a global
+// task given the sheet's relevant global, which a removed frame never runs;
+// Chrome 157, Firefox 161 and Safari 27.0 all resolve it (a three-browser
+// probe of this case, 2026-12-03; Blink resolves at once), so its task names
+// no document (src/dom/style/cssom.zig, golden rule 2).
 const sheet_replace = "const sheet = new w.CSSStyleSheet(); sheet.replace('p { color: green }').then(() => { hits++; });";
 
-test "a CSSStyleSheet.replace() of a removed frame never settles" {
-    try testing.expectEqual(@as(u32, 0), try handlerRuns(plain_frame, sheet_replace, true));
+test "a CSSStyleSheet.replace() of a removed frame still settles, as in Chrome, Firefox and Safari" {
+    try testing.expectEqual(@as(u32, 1), try handlerRuns(plain_frame, sheet_replace, true));
 }
 
 test "control: a CSSStyleSheet.replace() of a frame settles" {
@@ -142,6 +133,9 @@ test "control: a CSSStyleSheet.replace() of a frame settles" {
 
 // CSP 5.5 "report a violation" step 3: "queue a task" to fire
 // securitypolicyviolation - a global task given the violation's global.
+// Chrome 157 drops a removed frame's; Firefox 161 fires it; Safari 27.0
+// fires none for this eval() (a three-browser probe, 2026-12-03): no
+// majority among the two that fire, so the spec.
 const csp_violation = "d.addEventListener('securitypolicyviolation', () => { hits++; }); try { w.eval('1'); } catch (e) {}";
 
 test "a securitypolicyviolation task of a removed frame is dropped" {

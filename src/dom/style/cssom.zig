@@ -311,13 +311,17 @@ pub fn replace(object: *runtime.Instance, record: *SheetRecord, text: []const u8
     task.* = .{ .object = object, .record = record, .text = copy, .capability = capability };
     record.ref();
     // CSSOM replace() resolves its promise from steps run in parallel and queues no task, so
-    // names no task source; the task is the way back to the realm - HTML 2.1.1's "queue a global
-    // task ... given global" (here the sheet's relevant global: lane queuetask1), and HTML
-    // 8.1.7.5 picks a generic source. No loop (a bare realm's): the steps run now.
-    const global = runtime.global_tasks.relevantGlobal(object);
-    if (global == null or realm.getOptionalEventLoop() == null) {
-        ReplaceTask.run(task);
-    } else runtime.global_tasks.queueGlobalTask(global.?, .dom_manipulation, ReplaceTask.run, task, ReplaceTask.drop) catch ReplaceTask.run(task);
+    // names no task source; the task is the way back to the realm, and HTML 8.1.7.5 picks a
+    // generic source. It names NO document, so it runs whatever becomes of the sheet's
+    // document (golden rule 2, no newer spec; lane queuetask1): HTML 2.1.1 would make it a
+    // global task given the sheet's relevant global, which a removed frame never runs - but
+    // Chrome 157, Firefox 161 and Safari 27.0 all resolve a removed frame's replace() (a
+    // three-browser probe, 2026-12-03; tests/html/qt1_scripting_tasks_test.zig), Blink
+    // because it resolves at once (css_style_sheet.cc CSSStyleSheet::replace,
+    // ToResolvedPromise: "We currently parse synchronously").
+    if (realm.getOptionalEventLoop()) |loop| {
+        loop.queueTask(.{ .callback = ReplaceTask.run, .context = task, .drop = ReplaceTask.drop, .source = .dom_manipulation });
+    } else ReplaceTask.run(task);
     return promise.take();
 }
 
