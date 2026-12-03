@@ -521,20 +521,30 @@ test "inside a callback the fresh finalizers run in slices too" {
 // costing 4-5 ms with 550,000 records waiting: the look took the list whole
 // and put the unlooked rest back, a pass over everything that waits. With
 // 100,000 waiting that no callback may run (plain objects armed by the test
-// are never fresh), one exit's look stays within its slice.
+// are never fresh), one exit's look stays within its slice. They are all the
+// newest collection's: a record of an EARLIER collection is looked at
+// whatever the budget (the bound), so the page's script runs before the
+// collection, and nothing between it and the look allocates much.
 test "inside a callback, a look's cost does not grow with the records that wait" {
-    const self = try begin(100_000, 100_000, 0);
+    const self = try begin(0, 100_000, 0);
     defer end();
     const page = self.page;
     defer Builtins.page = null;
     try Builtins.define(page);
     try page.run("globalThis.look = function () { void kept.type; };");
+    try self.armMany(100_000);
+    self.collect();
+    const before = page.stats();
+    if (before.latest_batch != 100_000 or before.older_waiting != 0)
+        std.debug.print("after the collection: {d} records of the newest collection wait, {d} of earlier ones\n", .{ before.latest_batch, before.older_waiting });
+    try testing.expectEqual(@as(u64, 100_000), before.latest_batch);
+    try testing.expectEqual(@as(u64, 0), before.older_waiting);
+
     try invoke(page, "look");
     const stats = page.stats();
     if (stats.in_script_slices != 1 or stats.longest_in_script_ns >= 2 * ns_per_ms)
-        std.debug.print("100,000 records waiting: {d} look(s) inside the callback, the longest {d} us\n", .{ stats.in_script_slices, stats.longest_in_script_ns / ns_per_us });
+        std.debug.print("100,000 records waiting: {d} look(s) inside the callback, the longest {d} us, {d} forced finishes\n", .{ stats.in_script_slices, stats.longest_in_script_ns / ns_per_us, stats.forced_finishes });
     try testing.expectEqual(@as(u64, 1), stats.in_script_slices);
-    // One collection queued them all, so the bound forces nothing here.
     try testing.expectEqual(@as(u64, 0), stats.forced_finishes);
     try testing.expect(stats.longest_in_script_ns < 2 * ns_per_ms);
     // None of them was fresh: all wait, for depth zero.
