@@ -3128,7 +3128,7 @@ pub extern fn v8_Debug_QueuedFinalizers(isolate: *Isolate) usize;
 /// many records whatever the time.
 pub const FinalizerSlicing = extern struct {
     in_script_ns: i64 = 500 * std.time.ns_per_us,
-    gap_ns: i64 = 500 * std.time.ns_per_us,
+    gap_ns: i64 = 250 * std.time.ns_per_us,
     task_ns: i64 = 5 * std.time.ns_per_ms,
     max_records: u32 = 0,
     skip_exits: u32 = 32,
@@ -3162,7 +3162,16 @@ pub const FinalizerSliceStats = extern struct {
     /// now, and records of earlier collections that wait now.
     latest_batch: u64,
     older_waiting: u64,
+    /// Finalizers that ran at a binding's return into a callback's script
+    /// because the agent had passed a depth-zero safe point since their
+    /// collection (v8_wrapper.cpp `IsolateData::cleared_epoch`; lane
+    /// finpile1).
+    cleared_in_callback: u64,
 };
+
+comptime {
+    std.debug.assert(@sizeOf(FinalizerSliceStats) == 11 * @sizeOf(u64));
+}
 
 /// `isolate`'s FinalizerSliceStats now; all 0 for an isolate with no record.
 pub extern fn v8_Debug_FinalizerSlices(isolate: *Isolate, out: *FinalizerSliceStats) void;

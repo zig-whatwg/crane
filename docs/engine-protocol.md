@@ -164,7 +164,19 @@ stack can hold it. The queue keeps the agent's callback clock for that
 of the three callback operations, `freshStamp` for the constructor
 trampoline); everything else - nodes, what an operation returned, older
 objects, the trees, the relief, the drain, the report - waits for depth zero
-(src/runtime/engines/v8/finalizer_safe_point.zig).
+(src/runtime/engines/v8/finalizer_safe_point.zig). Except what is CLEARED
+(lane finpile1, GitHub #98, ruling finpile1-1): a finalizer a collection
+queued before the agent last passed a depth-zero safe point (a binding exit
+at depth zero, not beneath a running finalizer) runs where a fresh one does.
+Every frame that was on the stack when the collection found its wrapper dead
+and could hold its object has returned by that safe point, the frames still
+there hold nothing it may not finalize, and every frame pushed since began
+after the object was unreachable - so running it later is as safe as running
+it there (the proof: v8_wrapper.cpp `IsolateData::cleared_epoch`). Pumps and
+forced drains clear nothing: an event-loop spin can pump inside a DOM
+algorithm. Without it, streams.enqueue-read's pull() callback judged ~570,000
+dead streams of the previous workload "old" at its exits, and a later
+collection's bound ran what the depth-zero slices had not, at once.
 
 The finalizers run in SLICES, as Blink's mutator finalizes dead wrappables
 (lane finpace1, GitHub #90; v8_wrapper.cpp "The finalizers' slices"). Until
@@ -177,9 +189,14 @@ mutator only in slices: at most 500 us when an allocation needs memory (V8
 and it finishes what is left before the next full collection marks
 (src/heap/heap.cc:1868-1874, :2243-2245). So:
 - the outermost binding exit runs a slice of at most 500 us. After a slice
-  that ran out of time, none runs until 0.5 ms of script has passed (ruling
-  finpace1-4: lane finpace1's window measured 1 ms against 0.5 ms; at 1 ms
-  blob.slice's steady memory was 32% over main's, at 0.5 ms 5% under). The queue
+  that ran out of time, none runs until 0.25 ms of script has passed: 2/3 of
+  the time at most while records wait (ruling finpile1-2: lane finpile1's
+  window, wpt-results/lanes/finpile1/v1/ - at 0.5 ms streams.enqueue-read's
+  pile was undrained when the next collection came and the bound finished
+  160,000-242,000 records at once, 35-54 ms; at 0.25 ms with cleared records
+  it drained in time in 3 launches of 3, peaks unchanged level for level. It
+  replaced ruling finpace1-4's 0.5 ms, chosen over 1 ms because at 1 ms
+  blob.slice's steady memory was 32% over main's). The queue
   lets 32 exits pass between two looks at the adapter's clock
   (`finalizer_skip`), and a collection that queues more (`Owed.batch`) ends
   the wait at once. The fresh finalizers inside a callback are sliced the
