@@ -2945,6 +2945,11 @@ pub fn call_open(instance: *runtime.Instance, unused1: webidl.Opt(runtime.DOMStr
     //   the document fires load at its window and then at its iframe in all
     //   three browsers, so this step ASSIGNS the flag rather than only setting
     //   it.
+    // And an open() that is never closed mutes nothing of the load under way:
+    // opened (no close()) in the frame window's load listener, the iframe's
+    // load and the first pageshow still fire in all three (the probe's p166c
+    // row), so `load_aborted` - read only as a parser's "the end" completes -
+    // rather than the iframe load event steps' step 3 carries (A).
     // The engines: Blink document.cc (f91a7dfac24e) Document::ImplicitOpen
     // resets load_event_progress_ to kLoadEventNotRun unless it is
     // kLoadEventInProgress, which Document::DispatchLoadEventAndFinalize holds
