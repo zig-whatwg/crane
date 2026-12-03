@@ -81,8 +81,13 @@ const Page = struct {
     }
 
     /// `use`'s use-element shadow tree: a closed user-agent shadow root
-    /// holding a deep clone of `referenced` (the instance root).
+    /// holding a deep clone of `referenced` (the instance root). The
+    /// document records that it has a use tree first, as the rebuild does
+    /// before it clones (dom.svg_use_shadow recordEntry: the document's
+    /// sticky use_trees_seen bit).
     fn instantiate(self: *Page, use: *runtime.Instance, referenced: *runtime.Instance) !*runtime.Instance {
+        const document_node = dom.instance_bridge.getNodeBase(self.document) orelse return error.NoDocumentNode;
+        document_node.documentBits().use_trees_seen = true;
         const shadow = try dom.custom_elements.attachUserAgentShadow(use);
         self.shadows[self.shadow_count] = shadow;
         self.shadow_count += 1;
