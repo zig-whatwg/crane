@@ -1,4 +1,4 @@
-//! HTML "hyperlink auditing" (4.6.6): following a hyperlink that an `a` or
+//! HTML "hyperlink auditing" (4.6.7): following a hyperlink that an `a` or
 //! `area` element with a `ping` attribute creates sends a POST to each URL
 //! the attribute lists, independent of the navigation it accompanies.
 //!
@@ -8,6 +8,37 @@
 //! sends the pings, then navigates). The pings are fire-and-forget fetches
 //! (dom.keepalive_fetch) and their responses ignored: "User agents must
 //! ignore any entity bodies returned in the responses."
+//!
+//! A ping outlives its document. Golden rule 2, the integrator's ruling
+//! flakes8-1: HTML gives the ping's request no keepalive flag, and "abort a
+//! document" cancels "any instances of the fetch algorithm in the context of
+//! document" - the ping's client is that document's settings object - but
+//! all three browsers keep a ping out of its document's cancellation, as the
+//! section's own "independent of the result of that fetch" reads:
+//! - Blink: PingLoader::SendLinkAuditPing sets `request.SetKeepalive(true)`
+//!   (third_party/blink/renderer/core/loader/ping_loader.cc, chromium
+//!   461c62b66d), and ResourceFetcher::StopFetching stops every loader but
+//!   the keepalive ones (StopFetchingInternal(kExcludingKeepaliveLoaders),
+//!   third_party/blink/renderer/platform/loader/fetch/resource_fetcher.cc);
+//! - WebKit: PingLoader::startPingLoad sets `options.keepAlive = true`
+//!   (Source/WebCore/loader/PingLoader.cpp, main, 2026-12-03);
+//! - Gecko: SendPing gives the ping's channel a load group of its own
+//!   (`do_CreateInstance(NS_LOADGROUP_CONTRACTID)`), never the document's,
+//!   so the docshell's Stop() does not reach it; its own 10 s PING_TIMEOUT
+//!   ends it (docshell/base/nsPingListener.cpp, main, 2026-12-03).
+//! wpt.fyi stable at 8becd6459e (2026-12-02): Chrome 158 and Safari 27.2 pass
+//! html/semantics/links/hyperlink-auditing/headers.optional.html, Firefox 161
+//! fails it (pings are off by default there).
+//! So a ping's request is keepalive, as in Blink and WebKit: a navigation's
+//! "abort a document" leaves it (document_fetches has no owner for pings),
+//! and a destroyed document's realm leaves it to its agent, which keeps a
+//! keepalive fetch whose client is gone (fetch.algorithms.AsyncFetch.keep).
+//! Cancelling it with its document was a race once requests left on the
+//! Browser's network thread: the page-started navigation aborts the
+//! document inside the click that audits it, and the server saw the ping
+//! only when that thread had sent it first (lane flakes8, GitHub #103:
+//! headers.optional.html failed 8 of 100 runs under load, 0 of 100 without
+//! the cancel; tests/html/flakes8_ping_outlives_navigation_test.zig).
 //!
 //! Step 2, "Optionally, return", is not taken: every ping is sent.
 //!
@@ -20,55 +51,8 @@ const webidl = @import("webidl");
 const fetch = @import("fetch");
 const dom = @import("dom");
 const global_settings = dom.global_settings;
-const html_core = @import("html_core");
-const LivePings = @FieldType(html_core.agent_host.AgentHost, "hyperlink_pings");
 
 const log = std.log.scoped(.hyperlink_auditing);
-
-/// The shared owner for a and area requests, installed with the anchor's
-/// process hooks.
-pub fn installDocumentAbort() void {
-    dom.document_fetches.install(.{ .discard = discardRealm, .prepare_abort = prepareDocumentAbort, .abort = abortDocument });
-}
-
-fn livePings(realm: runtime.Context) ?*LivePings {
-    const host: *html_core.agent_host.AgentHost = @import("dom").agent_hosts.ofOwnAgent(realm) orelse return null;
-    return &host.hyperlink_pings;
-}
-
-fn prepareDocumentAbort(document: *runtime.Instance) bool {
-    const registry = livePings(document.ctx) orelse return false;
-    const generation = runtime.SlabAllocator.generationOf(document);
-    var canceled = false;
-    for (registry.entries.toSlice()) |entry| {
-        const ping: *Audit = @ptrCast(@alignCast(entry.instance));
-        if (ping.document != document or ping.document_generation != generation) continue;
-        ping.document_abort_pending = true;
-        canceled = true;
-    }
-    return canceled;
-}
-
-fn abortDocument(document: *runtime.Instance) void {
-    const registry = livePings(document.ctx) orelse return;
-    while (true) {
-        const ping = for (registry.entries.toSlice()) |entry| {
-            const candidate: *Audit = @ptrCast(@alignCast(entry.instance));
-            if (candidate.document == document and candidate.document_abort_pending) break candidate;
-        } else return;
-        ping.cancel();
-    }
-}
-
-fn discardRealm(realm: runtime.Context) void {
-    const registry = livePings(realm) orelse return;
-    while (true) {
-        const ping = for (registry.entries.toSlice()) |entry| {
-            if (entry.realm == @as(*anyopaque, @ptrCast(realm))) break @as(*Audit, @ptrCast(@alignCast(entry.instance)));
-        } else return;
-        ping.cancel();
-    }
-}
 
 /// Audit the following of the hyperlink `subject` (an `a` or `area`
 /// element) creates: "If a hyperlink created by an a or area element has a
@@ -110,14 +94,14 @@ pub fn audit(subject: *runtime.Instance) void {
     while (tokens.next()) |token| {
         const ping_url = parseRelative(document, token) orelse continue;
         defer allocator.free(ping_url);
-        sendPing(window, document, document_url, ping_url, target_url) catch |err| {
+        sendPing(window, document_url, ping_url, target_url) catch |err| {
             log.warn("ping to {s} not sent: {}", .{ ping_url, err });
         };
     }
 }
 
 /// Steps 1-6 for one ping URL.
-fn sendPing(window: *runtime.Instance, document: *runtime.Instance, document_url: []const u8, ping_url: []const u8, target_url: []const u8) !void {
+fn sendPing(window: *runtime.Instance, document_url: []const u8, ping_url: []const u8, target_url: []const u8) !void {
     // 1. "If ping URL's scheme is not an HTTP(S) scheme, then return."
     const scheme_end = std.mem.indexOfScalar(u8, ping_url, ':') orelse return;
     if (!fetch.algorithms.isHttpScheme(ping_url[0..scheme_end])) return;
@@ -142,6 +126,9 @@ fn sendPing(window: *runtime.Instance, document: *runtime.Instance, document_url
     request.setReferrer(.no_referrer);
     request.use_url_credentials = true;
     request.initiator_type = .ping;
+    // Not the spec's: keepalive, as Blink and WebKit send a ping, so that it
+    // outlives its document (ruling flakes8-1; see the module comment).
+    request.keepalive = true;
     var client = try global_settings.requestClient(window);
     defer client.deinit();
     try fetch.internal.populateRequestFromClient(request, client.request);
@@ -158,68 +145,13 @@ fn sendPing(window: *runtime.Instance, document: *runtime.Instance, document_url
     }
     try request.header_list.set("Ping-To", target_url);
 
-    // 6. "Fetch request." Its response is ignored. The document's abort
-    //    cancels it (installDocumentAbort): an audit is no keepalive request.
-    //    A ping load, as in WebKit and Gecko: it holds none of the fetch
-    //    group's keepalive budget (dom.keepalive_fetch.Load).
-    const record = try allocator.create(Audit);
-    record.* = .{
-        .allocator = allocator,
-        .document = document,
-        .document_generation = runtime.SlabAllocator.generationOf(document),
-    };
-    if (livePings(window.ctx)) |registry| {
-        registry.add(record, window.ctx) catch |err| {
-            allocator.destroy(record);
-            return err;
-        };
-        record.registry = registry;
-    }
+    // 6. "Fetch request." Its response is ignored, and nothing of its
+    //    document cancels it. A ping load, as in WebKit and Gecko: it holds
+    //    none of the fetch group's keepalive budget (dom.keepalive_fetch.Load).
     owned = false;
     // The dispatch takes the request on every path.
-    const dispatch = dom.keepalive_fetch.start(window, request, .{ .load = .ping, .observer = .{ .context = record, .ended = Audit.ended } }) catch |err| {
-        record.destroy();
-        return err;
-    };
-    record.dispatch = dispatch orelse {
-        // Rejected: nothing was sent, and nothing will end it.
-        record.destroy();
-        return;
-    };
+    _ = try dom.keepalive_fetch.send(window, request, .{ .load = .ping });
 }
-
-/// A ping in flight, for its document's abort: the page that sent it and
-/// the dispatch (dom.keepalive_fetch) that fetches it. Freed when the
-/// dispatch ends, or when the document's abort cancels it.
-const Audit = struct {
-    allocator: std.mem.Allocator,
-    document: *runtime.Instance,
-    document_generation: u64,
-    document_abort_pending: bool = false,
-    registry: ?*LivePings = null,
-    dispatch: ?*dom.keepalive_fetch.Dispatch = null,
-
-    fn cancel(self: *Audit) void {
-        const dispatch = self.dispatch;
-        self.dispatch = null;
-        // cancel does not call ended; this owner releases its native
-        // registry entry and record itself.
-        if (dispatch) |d| d.cancel();
-        self.destroy();
-    }
-
-    fn destroy(self: *Audit) void {
-        if (self.registry) |registry| registry.remove(self);
-        self.allocator.destroy(self);
-    }
-
-    /// The dispatch finished, or was terminated with its realm.
-    fn ended(context: *anyopaque) void {
-        const self: *Audit = @ptrCast(@alignCast(context));
-        self.dispatch = null;
-        self.destroy();
-    }
-};
 
 /// `url` parsed relative to `document`'s base URL and serialized, owned by
 /// the document's context allocator; null when it does not parse.

@@ -22,7 +22,7 @@
 //! Spec: https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document
 //! Spec: https://html.spec.whatwg.org/multipage/document-lifecycle.html#destroy-a-document
 //!
-//! lint-impls: hook for XMLHttpRequest, WindowOrWorkerGlobalScope, EventSource, HTMLScriptElement, HTMLImageElement, HTMLTrackElement, HTMLMediaElement, HTMLLinkElement, HTMLObjectElement, HTMLAnchorElement, HTMLInputElement, SVGImageElement, SVGUseElement, FontFace, FontFaceSet
+//! lint-impls: hook for XMLHttpRequest, WindowOrWorkerGlobalScope, EventSource, HTMLScriptElement, HTMLImageElement, HTMLTrackElement, HTMLMediaElement, HTMLLinkElement, HTMLObjectElement, HTMLInputElement, SVGImageElement, SVGUseElement, FontFace, FontFaceSet
 const std = @import("std");
 const Hook = @import("hook.zig").Hook;
 
