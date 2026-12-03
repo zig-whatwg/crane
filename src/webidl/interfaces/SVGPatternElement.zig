@@ -402,7 +402,7 @@ pub const SVGPatternElement = struct {
             return cached;
         }
         const value = try SVGPatternElementImpl.get_patternUnits(instance);
-        try @import("dom").same_object_cache.made(instance, value, "patternUnits", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "patternUnits", .per_miss);
         state.own.cached_patternUnits = value;
         return value;
     }
@@ -415,7 +415,7 @@ pub const SVGPatternElement = struct {
             return cached;
         }
         const value = try SVGPatternElementImpl.get_patternContentUnits(instance);
-        try @import("dom").same_object_cache.made(instance, value, "patternContentUnits", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "patternContentUnits", .per_miss);
         state.own.cached_patternContentUnits = value;
         return value;
     }

@@ -105,6 +105,13 @@ const Page = struct {
     fn owed(self: Page) u8 {
         return @bitCast(self.queue.owed);
     }
+
+    /// How the agent's finalizers have run, in slices (lane finpace1).
+    fn slices(self: Page) ffi.FinalizerSliceStats {
+        var out: ffi.FinalizerSliceStats = undefined;
+        ffi.v8_Debug_FinalizerSlices(self.isolate, &out);
+        return out;
+    }
 };
 
 /// One armed object: its index and its handle, which its finalizer disposes
@@ -247,15 +254,19 @@ test "wrappers a script drops while it keeps calling bindings are finalized insi
     const made = scope.slab.stats().total_allocated - made_before;
     const freed = scope.slab.stats().total_freed - freed_before;
     const waiting = page.queued();
-    if (freed == 0 or waiting != 0) {
-        std.debug.print("300,000 Events dropped in one script: {d} instances made, {d} freed inside it, {d} finalizers queued at its end\n", .{ made, freed, waiting });
+    const slices = page.slices();
+    if (freed == 0 or waiting > slices.latest_batch or slices.older_left_max != 0) {
+        std.debug.print("300,000 Events dropped in one script: {d} instances made, {d} freed inside it, {d} finalizers queued at its end (the latest collection's: {d}; an earlier one's left by a slice: at most {d})\n", .{ made, freed, waiting, slices.latest_batch, slices.older_left_max });
     }
     try testing.expect(made >= 300_000);
     // They ran inside the script, at its binding exits...
     try testing.expect(freed != 0);
-    // ...each collection's as the next exit found them: none waits for the
-    // pump when the script returns.
-    try testing.expectEqual(@as(usize, 0), waiting);
+    // ...a slice at a time (lane finpace1): what waits when the script
+    // returns is at most the latest collection's, and no slice left an
+    // earlier collection's records waiting (tests/v8/
+    // finpace1_paced_finalizers_test.zig, the bound).
+    try testing.expect(waiting <= slices.latest_batch);
+    try testing.expectEqual(@as(u64, 0), slices.older_left_max);
 }
 
 // The same, counted: ONE collection of V8's own - a scavenge an allocation
@@ -632,12 +643,16 @@ test "wrappers a callback's script makes and drops are finalized inside the call
     const made = scope.slab.stats().total_allocated - made_before;
     const freed = scope.slab.stats().total_freed - freed_before;
     const waiting = page.queued();
-    if (freed == 0 or waiting != 0) {
-        std.debug.print("300,000 Events dropped in one callback: {d} instances made, {d} freed inside it, {d} finalizers queued when it returned\n", .{ made, freed, waiting });
+    const slices = page.slices();
+    if (freed == 0 or slices.older_left_max != 0) {
+        std.debug.print("300,000 Events dropped in one callback: {d} instances made, {d} freed inside it, {d} finalizers queued when it returned (the latest collection's: {d}; an earlier one's left by a slice: at most {d})\n", .{ made, freed, waiting, slices.latest_batch, slices.older_left_max });
     }
     try testing.expect(made >= 300_000);
     try testing.expect(freed != 0);
-    try testing.expectEqual(@as(usize, 0), waiting);
+    // Sliced as at depth zero (lane finpace1): no slice left a fresh record
+    // of an earlier collection unlooked at. (What is not fresh waits for
+    // depth zero, as before, whichever collection queued it.)
+    try testing.expectEqual(@as(u64, 0), slices.older_left_max);
 }
 
 // The stamp is compared with the INNERMOST callback on the stack. Three

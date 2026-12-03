@@ -442,7 +442,7 @@ pub const SVGAElement = struct {
             return cached;
         }
         const value = try SVGAElementImpl.get_target(instance);
-        try @import("dom").same_object_cache.made(instance, value, "target", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "target", .per_miss);
         state.own.cached_target = value;
         return value;
     }

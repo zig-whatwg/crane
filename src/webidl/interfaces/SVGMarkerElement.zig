@@ -493,7 +493,7 @@ pub const SVGMarkerElement = struct {
             return cached;
         }
         const value = try SVGMarkerElementImpl.get_markerUnits(instance);
-        try @import("dom").same_object_cache.made(instance, value, "markerUnits", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "markerUnits", .per_miss);
         state.own.cached_markerUnits = value;
         return value;
     }
@@ -532,7 +532,7 @@ pub const SVGMarkerElement = struct {
             return cached;
         }
         const value = try SVGMarkerElementImpl.get_orientType(instance);
-        try @import("dom").same_object_cache.made(instance, value, "orientType", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "orientType", .per_miss);
         state.own.cached_orientType = value;
         return value;
     }

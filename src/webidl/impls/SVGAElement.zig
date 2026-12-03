@@ -88,10 +88,13 @@ pub fn deinit(instance: *runtime.Instance) void {
     interfaces.SVGElement.deinit(instance);
 }
 
-/// Getter for target
+/// SVG 2 linking.html (SVGAElement): target reflects the target attribute
+/// through a [SameObject] animated string, as className reflects class.
 pub fn get_target(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedString.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "target",
+    });
 }
 
 /// Getter for download

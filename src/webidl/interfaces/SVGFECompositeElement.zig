@@ -115,6 +115,12 @@ pub const SVGFECompositeElement = struct {
             .{ "result", "get_result", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "operator",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -127,6 +133,7 @@ pub const SVGFECompositeElement = struct {
             .{ "SVG_FECOMPOSITE_OPERATOR_ATOP", "get_SVG_FECOMPOSITE_OPERATOR_ATOP" },
             .{ "SVG_FECOMPOSITE_OPERATOR_XOR", "get_SVG_FECOMPOSITE_OPERATOR_XOR" },
             .{ "SVG_FECOMPOSITE_OPERATOR_ARITHMETIC", "get_SVG_FECOMPOSITE_OPERATOR_ARITHMETIC" },
+            .{ "SVG_FECOMPOSITE_OPERATOR_LIGHTER", "get_SVG_FECOMPOSITE_OPERATOR_LIGHTER" },
         };
 
         /// Methods defined/overridden by this interface
@@ -273,6 +280,7 @@ pub const SVGFECompositeElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_operator: ?*runtime.Instance = null,
             _internal: ?*SVGFECompositeElementImpl.InternalState = null,
         },
     );
@@ -316,10 +324,16 @@ pub const SVGFECompositeElement = struct {
         return 6;
     }
 
+    /// WebIDL constant: const unsigned short SVG_FECOMPOSITE_OPERATOR_LIGHTER = 7;
+    pub fn get_SVG_FECOMPOSITE_OPERATOR_LIGHTER() u16 {
+        return 7;
+    }
+
     const delegates = .{
         .get_SVG_FECOMPOSITE_OPERATOR_ARITHMETIC = &get_SVG_FECOMPOSITE_OPERATOR_ARITHMETIC,
         .get_SVG_FECOMPOSITE_OPERATOR_ATOP = &get_SVG_FECOMPOSITE_OPERATOR_ATOP,
         .get_SVG_FECOMPOSITE_OPERATOR_IN = &get_SVG_FECOMPOSITE_OPERATOR_IN,
+        .get_SVG_FECOMPOSITE_OPERATOR_LIGHTER = &get_SVG_FECOMPOSITE_OPERATOR_LIGHTER,
         .get_SVG_FECOMPOSITE_OPERATOR_OUT = &get_SVG_FECOMPOSITE_OPERATOR_OUT,
         .get_SVG_FECOMPOSITE_OPERATOR_OVER = &get_SVG_FECOMPOSITE_OPERATOR_OVER,
         .get_SVG_FECOMPOSITE_OPERATOR_UNKNOWN = &get_SVG_FECOMPOSITE_OPERATOR_UNKNOWN,
@@ -413,6 +427,7 @@ pub const SVGFECompositeElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFECompositeElementImpl, "deinit") and @hasDecl(SVGFECompositeElementImpl, "deinitOwn")) @compileError("SVGFECompositeElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFECompositeElementImpl, "deinit")) return SVGFECompositeElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFECompositeElementImpl, "deinitOwn")) SVGFECompositeElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -435,8 +450,17 @@ pub const SVGFECompositeElement = struct {
         return try SVGFECompositeElementImpl.get_in2(instance);
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_operator(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFECompositeElementImpl.get_operator(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_operator) |cached| {
+            return cached;
+        }
+        const value = try SVGFECompositeElementImpl.get_operator(instance);
+        try @import("dom").same_object_cache.made(instance, value, "operator", .per_miss);
+        state.own.cached_operator = value;
+        return value;
     }
 
     pub fn get_k1(instance: *runtime.Instance) anyerror!*runtime.Instance {

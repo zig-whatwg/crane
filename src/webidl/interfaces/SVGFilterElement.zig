@@ -105,6 +105,13 @@ pub const SVGFilterElement = struct {
             .{ "height", "get_height", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "filterUnits",
+            "primitiveUnits",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -246,6 +253,8 @@ pub const SVGFilterElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_filterUnits: ?*runtime.Instance = null,
+            cached_primitiveUnits: ?*runtime.Instance = null,
             _internal: ?*SVGFilterElementImpl.InternalState = null,
         },
     );
@@ -334,6 +343,7 @@ pub const SVGFilterElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFilterElementImpl, "deinit") and @hasDecl(SVGFilterElementImpl, "deinitOwn")) @compileError("SVGFilterElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFilterElementImpl, "deinit")) return SVGFilterElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFilterElementImpl, "deinitOwn")) SVGFilterElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -348,12 +358,30 @@ pub const SVGFilterElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_filterUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFilterElementImpl.get_filterUnits(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_filterUnits) |cached| {
+            return cached;
+        }
+        const value = try SVGFilterElementImpl.get_filterUnits(instance);
+        try @import("dom").same_object_cache.made(instance, value, "filterUnits", .per_miss);
+        state.own.cached_filterUnits = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_primitiveUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFilterElementImpl.get_primitiveUnits(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_primitiveUnits) |cached| {
+            return cached;
+        }
+        const value = try SVGFilterElementImpl.get_primitiveUnits(instance);
+        try @import("dom").same_object_cache.made(instance, value, "primitiveUnits", .per_miss);
+        state.own.cached_primitiveUnits = value;
+        return value;
     }
 
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {

@@ -110,6 +110,12 @@ pub const SVGFEBlendElement = struct {
             .{ "result", "get_result", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "mode",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -274,6 +280,7 @@ pub const SVGFEBlendElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_mode: ?*runtime.Instance = null,
             _internal: ?*SVGFEBlendElementImpl.InternalState = null,
         },
     );
@@ -470,6 +477,7 @@ pub const SVGFEBlendElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFEBlendElementImpl, "deinit") and @hasDecl(SVGFEBlendElementImpl, "deinitOwn")) @compileError("SVGFEBlendElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFEBlendElementImpl, "deinit")) return SVGFEBlendElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFEBlendElementImpl, "deinitOwn")) SVGFEBlendElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -492,8 +500,17 @@ pub const SVGFEBlendElement = struct {
         return try SVGFEBlendElementImpl.get_in2(instance);
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_mode(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEBlendElementImpl.get_mode(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_mode) |cached| {
+            return cached;
+        }
+        const value = try SVGFEBlendElementImpl.get_mode(instance);
+        try @import("dom").same_object_cache.made(instance, value, "mode", .per_miss);
+        state.own.cached_mode = value;
+        return value;
     }
 
     pub const get_x = mixins.SVGFilterPrimitiveStandardAttributes.get_x;
