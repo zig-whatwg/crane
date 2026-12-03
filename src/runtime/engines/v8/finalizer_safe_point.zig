@@ -24,7 +24,13 @@
 //!   store: the pass calls nothing of Zig's for it;
 //! - the queue's finalizer steps (`step`, installed here beside the report
 //!   steps external_memory.zig installs) run the queued finalizers at the
-//!   exit that finds the bit, before the frees and the report it also owes.
+//!   exit that finds the bit, before the frees and the report it also owes -
+//!   a SLICE of them (lane finpace1, v8_wrapper.cpp "The finalizers'
+//!   slices"): at most 500 us, then none until 0.5 ms has passed, the queue
+//!   letting exits pass meanwhile (DeferredTeardown.finalizer_skip) unless a
+//!   collection queued more (the bit `Owed.batch`, which the first pass also
+//!   sets); the first safe point after a collection runs every record an
+//!   earlier collection queued (the bound).
 //!
 //! A binding exit with nothing owed is unchanged: its one check of what the
 //! queue owes - the same compare as before - covers this bit too.
@@ -46,7 +52,9 @@
 //! InlinedFinalizationBuilder::AddFinalizer -> HeapObjectHeader::Finalize,
 //! heap-object-header.cc:27-39 -> the destructor). Crane's finalizers do
 //! engine work a cppgc destructor may not, so they run where that is
-//! allowed - the binding's return, not the allocation.
+//! allowed - the binding's return, not the allocation - and in slices of
+//! the same 500 us (lane finpace1): the drain of a whole collection's dead
+//! there was the stall lane stalls1 measured (65,400 Blobs, about 13 ms).
 //!
 //! INSIDE A CALLBACK. Script a native algorithm calls - a timer callback,
 //! an event listener, an observer - runs with that algorithm on the stack
@@ -124,7 +132,7 @@ const DeferredTeardown = runtime.gc.DeferredTeardown;
 pub fn install(isolate: *ffi.Isolate, queue: ?*DeferredTeardown) void {
     const q = queue orelse return;
     q.finalizer_steps = .{ .run = step, .run_fresh = freshStep, .data = isolate };
-    ffi.v8_Isolate_SetFinalizersOwed(isolate, q.owedWord(), DeferredTeardown.Owed.finalizers_mask, DeferredTeardown.Owed.fresh_mask);
+    ffi.v8_Isolate_SetFinalizersOwed(isolate, q.owedWord(), DeferredTeardown.Owed.finalizers_mask, DeferredTeardown.Owed.fresh_mask, DeferredTeardown.Owed.batch_mask);
 }
 
 /// The agent's end, its isolate entered, before `queue` can go (a host's is
@@ -132,18 +140,23 @@ pub fn install(isolate: *ffi.Isolate, queue: ?*DeferredTeardown) void {
 /// collections): no collection stores into it from here on, and it owes no
 /// finalizers - the agent's last forced collections run what is left.
 pub fn uninstall(isolate: *ffi.Isolate, queue: ?*DeferredTeardown) void {
-    ffi.v8_Isolate_SetFinalizersOwed(isolate, null, 0, 0);
+    ffi.v8_Isolate_SetFinalizersOwed(isolate, null, 0, 0, 0);
     const q = queue orelse return;
     q.finalizer_steps = null;
     q.owed.finalizers = false;
     q.owed.fresh = false;
+    q.owed.batch = false;
+    q.finalizer_skip = 0;
 }
 
 /// The queue's finalizer steps: a binding returned into script at depth zero
-/// and finalizers are owed.
-fn step(data: ?*anyopaque) bool {
-    const isolate: *ffi.Isolate = @ptrCast(@alignCast(data orelse return true));
-    return ffi.v8_Isolate_RunQueuedFinalizers(isolate);
+/// and finalizers are owed. A slice (v8_wrapper.cpp "The finalizers'
+/// slices").
+fn step(data: ?*anyopaque) DeferredTeardown.FinalizerSteps.Ran {
+    const isolate: *ffi.Isolate = @ptrCast(@alignCast(data orelse return .{ .done = true }));
+    var skip: u32 = 0;
+    const done = ffi.v8_Isolate_RunQueuedFinalizerSlice(isolate, &skip);
+    return .{ .done = done, .skip = skip };
 }
 
 /// The queue's fresh steps: a binding returned into the script of the
@@ -156,11 +169,12 @@ fn step(data: ?*anyopaque) bool {
 fn freshStep(data: ?*anyopaque, queue: *const DeferredTeardown, innermost: u32, outermost: u32) DeferredTeardown.FinalizerSteps.Fresh {
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(data orelse return .{ .done = true, .waiting = 0 }));
     var waiting: u32 = 0;
-    const done = ffi.v8_Isolate_RunFreshFinalizers(isolate, innermost, outermost, freshStampOf, &waiting);
-    if (!done) return .{ .done = false, .waiting = waiting };
-    const registry = node_wrappers.registryOf(isolate) orelse return .{ .done = true, .waiting = waiting };
+    var skip: u32 = 0;
+    const done = ffi.v8_Isolate_RunFreshFinalizers(isolate, innermost, outermost, freshStampOf, &waiting, &skip);
+    if (!done) return .{ .done = false, .waiting = waiting, .skip = skip };
+    const registry = node_wrappers.registryOf(isolate) orelse return .{ .done = true, .waiting = waiting, .skip = skip };
     const nodes = registry.releaseFresh(queue, innermost, outermost);
-    return .{ .done = nodes.done, .waiting = @max(waiting, nodes.waiting) };
+    return .{ .done = nodes.done, .waiting = @max(waiting, nodes.waiting), .skip = skip };
 }
 
 /// What `v8_Isolate_RunFreshFinalizers` asks of each finalizer it looks at:

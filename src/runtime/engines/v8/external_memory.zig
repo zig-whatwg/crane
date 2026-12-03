@@ -181,9 +181,17 @@ pub fn endOfMarking(isolate: *ffi.Isolate, dead: []const runtime.lifetime.DeadWr
 /// collection's end of marking predicted dead and no tree's queueing took
 /// is back in the figure (ExternalMemory.settlePredictions), and V8 hears
 /// of it at the next report.
+///
+/// Not while that collection's own finalizers still wait (lane finpace1:
+/// they run in slices now): a holder that died with the tree - a NodeList
+/// of its nodes - releases its reference in its finalizer, and a settle
+/// before it would count the tree as predicted wrongly and put its bytes
+/// back. The adapter owes the drain again once they have run
+/// (v8_Isolate_PredictionSettleOpen), and this settles then.
 pub fn releasesDone(isolate: *ffi.Isolate) void {
     const storage = isolate_templates.getTemplateStorage(isolate) orelse return;
     const memory = storage.external_memory orelse return;
+    if (!ffi.v8_Isolate_PredictionSettleOpen(isolate)) return;
     _ = memory.settlePredictions();
 }
 
