@@ -373,7 +373,7 @@ pub const SVGCircleElement = struct {
             return cached;
         }
         const value = try SVGCircleElementImpl.get_cx(instance);
-        try @import("dom").same_object_cache.made(instance, value, "cx", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "cx", .per_miss);
         state.own.cached_cx = value;
         return value;
     }
@@ -386,7 +386,7 @@ pub const SVGCircleElement = struct {
             return cached;
         }
         const value = try SVGCircleElementImpl.get_cy(instance);
-        try @import("dom").same_object_cache.made(instance, value, "cy", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "cy", .per_miss);
         state.own.cached_cy = value;
         return value;
     }
@@ -399,7 +399,7 @@ pub const SVGCircleElement = struct {
             return cached;
         }
         const value = try SVGCircleElementImpl.get_r(instance);
-        try @import("dom").same_object_cache.made(instance, value, "r", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "r", .per_miss);
         state.own.cached_r = value;
         return value;
     }

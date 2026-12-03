@@ -3,6 +3,7 @@
 const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
@@ -21,38 +22,62 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for cx
+/// SVG 2 pservers.html 14.4.3: cx reflects the cx attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.radial_cx), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_cx(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.radial_cx,
+    });
 }
 
-/// Getter for cy
+/// SVG 2 pservers.html 14.4.3: cy reflects the cy attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.radial_cy), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_cy(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.radial_cy,
+    });
 }
 
-/// Getter for r
+/// SVG 2 pservers.html 14.4.3: r reflects the r attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.radial_r), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_r(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.radial_r,
+    });
 }
 
-/// Getter for fx
+/// SVG 2 pservers.html 14.4.3: fx reflects the fx attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.radial_fx), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_fx(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.radial_fx,
+    });
 }
 
-/// Getter for fy
+/// SVG 2 pservers.html 14.4.3: fy reflects the fy attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.radial_fy), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_fy(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.radial_fy,
+    });
 }
 
-/// Getter for fr
+/// SVG 2 pservers.html 14.4.3: fr reflects the fr attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.radial_fr), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_fr(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.radial_fr,
+    });
 }

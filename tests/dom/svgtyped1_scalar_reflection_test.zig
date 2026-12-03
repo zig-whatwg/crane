@@ -362,3 +362,31 @@ test "filter primitives' in, in2 and result reflect as SVGAnimatedString" {
         try testing.expectEqualStrings(case[1], value.asSlice());
     }
 }
+
+test "SVGMarkerElement.orient reflects the orient attribute as a string; orientType and orientAngle follow it" {
+    var realm: Realm = undefined;
+    try realm.init();
+    defer realm.deinit();
+    const marker = try interfaces.SVGMarkerElement.init(allocator, &realm.ctx);
+    defer interfaces.SVGMarkerElement.deinit(marker);
+    const orient_type = try interfaces.SVGMarkerElement.get_orientType(marker);
+    defer interfaces.SVGAnimatedEnumeration.deinit(orient_type);
+    const orient_angle = try interfaces.SVGMarkerElement.get_orientAngle(marker);
+    defer interfaces.SVGAnimatedAngle.deinit(orient_angle);
+    const base = try interfaces.SVGAnimatedAngle.get_baseVal(orient_angle);
+    defer Angle.deinit(base);
+
+    var absent = try interfaces.SVGMarkerElement.get_orient(marker);
+    defer absent.deinit(allocator);
+    try testing.expectEqualStrings("", absent.asSlice()); // HTML reflection: absent is ""
+    try interfaces.SVGMarkerElement.set_orient(marker, runtime.DOMString.initInterned("auto-start-reverse"));
+    try expectAttr(marker, "orient", "auto-start-reverse");
+    try testing.expectEqual(@as(u16, 3), try interfaces.SVGAnimatedEnumeration.get_baseVal(orient_type));
+    try interfaces.SVGMarkerElement.set_orient(marker, runtime.DOMString.initInterned("30deg"));
+    try testing.expectEqual(@as(u16, 2), try interfaces.SVGAnimatedEnumeration.get_baseVal(orient_type));
+    try expectAngle(base, 30, 2, "30deg");
+    try setAttr(marker, "orient", "nonsense");
+    var invalid = try interfaces.SVGMarkerElement.get_orient(marker);
+    defer invalid.deinit(allocator);
+    try testing.expectEqualStrings("nonsense", invalid.asSlice()); // the attribute as written
+}

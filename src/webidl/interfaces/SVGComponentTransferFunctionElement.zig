@@ -111,6 +111,7 @@ pub const SVGComponentTransferFunctionElement = struct {
         /// data or its impl): the binding ties the child's wrapper to the owner's.
         pub const same_object_attributes = .{
             "type",
+            "tableValues",
             "slope",
             "intercept",
             "amplitude",
@@ -271,6 +272,7 @@ pub const SVGComponentTransferFunctionElement = struct {
         Meta.MixinTypes,
         struct {
             cached_type: ?*runtime.Instance = null,
+            cached_tableValues: ?*runtime.Instance = null,
             cached_slope: ?*runtime.Instance = null,
             cached_intercept: ?*runtime.Instance = null,
             cached_amplitude: ?*runtime.Instance = null,
@@ -433,8 +435,17 @@ pub const SVGComponentTransferFunctionElement = struct {
         return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_tableValues(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGComponentTransferFunctionElementImpl.get_tableValues(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_tableValues) |cached| {
+            return cached;
+        }
+        const value = try SVGComponentTransferFunctionElementImpl.get_tableValues(instance);
+        try @import("dom").same_object_cache.made(instance, value, "tableValues", .per_miss);
+        state.own.cached_tableValues = value;
+        return value;
     }
 
     /// Extended attributes: [SameObject]
