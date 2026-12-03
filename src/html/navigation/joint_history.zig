@@ -51,7 +51,8 @@
 //! endpoints wait.
 //!
 //! Engine-free: documents are opaque, and a state is bytes (the
-//! StructuredSerializeForStorage wire format, or a primitive).
+//! StructuredSerializeForStorage wire format, or a primitive), with the
+//! serialization's engine-free attachments sidecar when it has one.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -70,20 +71,68 @@ pub fn protectsUrl(policy: ReferrerPolicy) bool {
 
 extern "c" fn getentropy(buf: [*]u8, len: usize) c_int;
 
-/// Serialized state: a primitive, a string, or V8's serialization of an
-/// object - "StructuredSerializeForStorage" output. Owned by the entry.
+/// Serialized state: a primitive, a string, or the engine's serialization of
+/// an object - "StructuredSerializeForStorage" output. Owned by the entry.
 pub const SerializedState = union(enum) {
     undefined,
     null,
     boolean: bool,
     number: f64,
     string: []u8,
+    /// A serialization whose records are all inline.
     bytes: []u8,
+    /// A serialization with an attachments sidecar: a file-backed Blob or
+    /// File in the state is a handle there - its retained file.BlobData -
+    /// and not its bytes, so its file is read only when script reads the
+    /// deserialized File (lane blobsync1). The records name the sidecar's
+    /// handles by index: these bytes deserialize only with it.
+    attached: Attached,
+
+    /// `bytes` and one reference to the serialization's attachments sidecar,
+    /// both owned. Each copy of a state (`clone`) holds a reference of its
+    /// own, and lets it go with its `deinit`: the entry's when its state is
+    /// replaced, when it is pruned, and when the traversable's session
+    /// history ends. The sidecar is engine-free and holds no realm, so an
+    /// entry keeps it after its document is gone - "restore the history
+    /// object state" (HTML 7.4.6.2) reads the entry's state into a later
+    /// document's realm, a File on the same file ([ruling blobsync1-1]:
+    /// Gecko's nsStructuredCloneContainer keeps the BlobImpls,
+    /// StructuredCloneData::WriteIPCParams sending them with the state,
+    /// dom/ipc/StructuredCloneData.cpp, firefox ee23a38e8518; WebKit's
+    /// FrameState.sessionStateObject carries the SerializedScriptValue and
+    /// its blob handles, WebKit/WebProcess/WebCoreSupport/
+    /// SessionStateConversion.cpp, WebKit ba8d19ff9f74; Chrome's
+    /// HistoryItem::Create(PageState), core/loader/history_item.cc, keeps
+    /// wire bytes only, and V8ScriptValueDeserializer::GetBlobDataHandle
+    /// then fails - "never succeeded with blobs", V8ScriptValueSerializer::
+    /// AttachBlob, chromium a2f044cad5e0 - a limitation, not a choice; the
+    /// spec keeps the state whole). The last reference to a file's BlobData
+    /// releases its platform token, which the Browser's end does before its
+    /// platform state: the session history goes with its tab, and every tab
+    /// and context before html.platform_state.destroy (Browser.deinit).
+    pub const Attached = struct {
+        bytes: []u8,
+        /// The sidecar - a runtime.SerializedAttachments, which html_core
+        /// cannot name (it imports no runtime) - held through `sidecar`.
+        attachments: *anyopaque,
+        sidecar: *const Sidecar,
+    };
+
+    /// How a state holds its sidecar: thread-safe retain and release, which
+    /// never touch an engine (navigation_entries makes these states).
+    pub const Sidecar = struct {
+        retain: *const fn (attachments: *anyopaque) void,
+        release: *const fn (attachments: *anyopaque) void,
+    };
 
     pub fn deinit(self: *SerializedState, allocator: Allocator) void {
         switch (self.*) {
             .string => |s| allocator.free(s),
             .bytes => |b| allocator.free(b),
+            .attached => |a| {
+                allocator.free(a.bytes);
+                a.sidecar.release(a.attachments);
+            },
             else => {},
         }
         self.* = .null;
@@ -93,6 +142,11 @@ pub const SerializedState = union(enum) {
         return switch (self) {
             .string => |s| .{ .string = try allocator.dupe(u8, s) },
             .bytes => |b| .{ .bytes = try allocator.dupe(u8, b) },
+            .attached => |a| blk: {
+                const bytes = try allocator.dupe(u8, a.bytes);
+                a.sidecar.retain(a.attachments);
+                break :blk .{ .attached = .{ .bytes = bytes, .attachments = a.attachments, .sidecar = a.sidecar } };
+            },
             else => self,
         };
     }
