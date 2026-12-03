@@ -153,13 +153,21 @@ fn holdsItsOwner(comptime field: node_rare_data.Field) bool {
 
 /// Keep live collection `collection` of `owner` in `slot`, as WebKit keeps
 /// one (lane keptchild1, GitHub #83; rulings keptchild1-2, -5): true when
-/// `owner`'s wrapper keeps it by an edge, false when its own wrapper owns
-/// it. For the generated caches (`madeCollection`) and every impl that
+/// `owner`'s wrapper in its relevant realm keeps it by an edge, false when
+/// only isolated worlds' wrappers do or its own wrapper owns it. For the generated caches (`madeCollection`) and every impl that
 /// keeps a collection of its own (a select's options, a form's elements,
 /// tables.Collection, LabelsCache, ElementInternals' labels).
 ///
-/// - `owner` has a wrapper (every script read: the binding's `this`): an
-///   edge from that wrapper (engine.traceChildChecked).
+/// - `owner` has a wrapper in any world (every script read: the binding's
+///   `this`): an edge from each wrapper it has
+///   (engine.traceChildFromWrappers) - its relevant realm's, and each
+///   isolated world's (lane isoedge1, queue 124, GitHub #91; rulings
+///   isoedge1-1, -2). An owner only a world wrapped (a DevTools or MCP
+///   script's) once waited for its relevant realm's wrapper, holding the
+///   collection strongly - the cycle below, through a world (keptchild1's
+///   KNOWN GAP). Blink keeps an object from any world's wrapper
+///   (DOMDataStore) and its collections from the object
+///   (NodeListsNodeData's Members), so nothing waits there either.
 /// - `owner` has none - a NATIVE read of a node no script wrapped
 ///   (dom/accessibility.zig naming a control): no edge. An edge from an
 ///   unwrapped owner waits in its realm's wrapper cache holding the child's
@@ -201,9 +209,15 @@ fn holdsItsOwner(comptime field: node_rare_data.Field) bool {
 /// its tree for good (queue 116). A wrap refused for any other reason (a
 /// realm being torn down wraps nothing more) is no failure, as before.
 pub fn keepCollection(owner: *runtime.Instance, collection: *runtime.Instance, slot: engine.TracedSlot) engine.Error!bool {
-    if (engine.hasWrapper(owner)) {
-        try engine.traceChildChecked(owner, collection, slot);
-        return true;
+    switch (try engine.traceChildFromWrappers(owner, collection, slot)) {
+        .relevant_realm => return true,
+        // Only isolated worlds' wrappers keep it: false, so an impl's next
+        // read keeps it again - on the relevant realm's wrapper once script
+        // there has the owner. A world's wrapper can die while that one
+        // lives, and an impl's cache has no binding edge of its own
+        // ([ruling isoedge1-2]).
+        .other_worlds => return false,
+        .none => {},
     }
     // A realm with no engine wraps nothing and collects nothing.
     if (!collection.ctx.hasEngine()) return false;

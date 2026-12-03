@@ -138,6 +138,13 @@ pub const FetchJob = struct {
     /// Whether the current network request was already sent again after its
     /// connection closed with no response (`retryEmptyResponse`: once).
     empty_response_retried: bool = false,
+    /// How many times the network sent the request of the last `.network`
+    /// step - its driver's word (`noteRequestsSent`), read and cleared by
+    /// `resumeNetwork`: more than one when libcurl itself resent a reused
+    /// connection's request that received nothing, which is the one retry
+    /// (`retryEmptyResponse`). 0: not told (an observer's answer, a request
+    /// never sent).
+    network_requests_sent: u32 = 0,
     /// HTTP-network-or-cache fetch's use of the HTTP cache while the network
     /// answers `network_request` (steps 11.3-11.5 run on the answer).
     cache_transaction: ?cache_transaction.Transaction = null,
@@ -749,17 +756,26 @@ pub const FetchJob = struct {
         } else if (o.loading_finished) |finished| finished(o.context, self.request, encoded_length);
     }
 
+    /// The driver's word, before it hands the network's answer to
+    /// `resumeNetwork`, of how many times the network sent the request
+    /// (curl_backend `Transfer.requestsSent`).
+    pub fn noteRequestsSent(self: *FetchJob, count: u32) void {
+        self.network_requests_sent = count;
+    }
+
     /// Carry on from the network's answer to the request the last `.network`
     /// step asked for.
     pub fn resumeNetwork(self: *FetchJob, result: NetworkError!NetworkResponse) FetchError!Step {
         const allocator = self.allocator;
+        const requests_sent = self.network_requests_sent;
+        self.network_requests_sent = 0;
         // A proxy that could not be reached: the same request again through
         // the next proxy of its URL's list (fallBackToNextProxy). Otherwise a
         // connection that closed with no response byte: the request once
         // more, on a new connection, when the browsers' majority would
         // (retryEmptyResponse).
         if (result) |_| {} else |err| {
-            if (self.fallBackToNextProxy(err) or self.retryEmptyResponse(err)) {
+            if (self.fallBackToNextProxy(err) or self.retryEmptyResponse(err, requests_sent)) {
                 return .{ .network = .{ .request = &self.network_request.? } };
             }
         }
@@ -1082,6 +1098,13 @@ pub const FetchJob = struct {
             return self.mainFetchFetched(try networkError(self.allocator));
         }
         body.settlePipe() catch return FetchError.OutOfMemory;
+        // The network takes the bytes whole, but the body keeps the null
+        // length a ReadableStream's body has ("extract a body"): settling the
+        // pipe recorded the bytes it read as a length, which
+        // HTTP-network-or-cache fetch steps 8.5-8.9 sent as Content-Length.
+        // Chrome sends a request stream with no length (ruling smalls5-3;
+        // curl_backend tells curl not to add one either).
+        body.length = null;
         return self.httpFetchFromNetwork(self.request_body_preflight);
     }
 
@@ -1458,13 +1481,21 @@ pub const FetchJob = struct {
     ///    Restart() refuses "streaming request body already started").
     /// 3. How often: 0, 9 and 3 resends - no majority - so the spec: RFC 9110
     ///    9.2.2, "A client SHOULD NOT automatically retry a failed automatic
-    ///    retry": once.
+    ///    retry": once. libcurl's resend in (1) is that one (ruling
+    ///    smalls5-2): when the network sent the request more than once
+    ///    (`requests_sent`, curl's pre-request callback counting each), the
+    ///    failure is its resend's, on the new connection, and it is not sent
+    ///    a third time - as Chromium, whose resend goes only to a proven
+    ///    connection (HandleIOError -> ShouldResendRequest,
+    ///    `stream_->IsConnectionReused() && !HasReceivedResponse()`, at
+    ///    263d3deaf7ce), stops when the new connection closes empty too.
     /// A proxy's failure is the proxy list's (fallBackToNextProxy), and a
     /// request already on a forced new connection (step 17's 421 retry) is
     /// not sent again.
-    fn retryEmptyResponse(self: *FetchJob, err: NetworkError) bool {
+    fn retryEmptyResponse(self: *FetchJob, err: NetworkError, requests_sent: u32) bool {
         if (err != NetworkError.EmptyResponse) return false;
         if (self.empty_response_retried) return false;
+        if (requests_sent > 1) return false;
         const request = if (self.network_request) |*r| r else return false;
         if (request.proxy) |proxy| if (proxy.url.len > 0) return false;
         if (request.force_new_connection) return false;
@@ -2438,6 +2469,12 @@ test "HTTP fetch step 4 waits for a stream request body still arriving, then sen
     try std.testing.expectEqualStrings("abcd", step.network.request.body.?);
     // Still a stream's body: no source (HTTP-network fetch step 8.3).
     try std.testing.expect(request.body.?.body.source == .none);
+    try std.testing.expect(step.network.request.require_http2);
+    // And a null length, read whole or not ("extract a body": a
+    // ReadableStream's length is null), so HTTP-network-or-cache fetch steps
+    // 8.5-8.9 append no Content-Length (GH #23 c, ruling smalls5-3).
+    try std.testing.expect(request.body.?.body.length == null);
+    for (step.network.request.headers) |header| try std.testing.expect(!std.ascii.eqlIgnoreCase(header.name, "Content-Length"));
     try std.testing.expectEqual(@as(u32, 0), stream.cancels);
 }
 

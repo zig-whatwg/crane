@@ -614,7 +614,7 @@ pub const AsyncFetch = struct {
         self.transfer = self.fetches.scheduler.startStreaming(
             self.allocator,
             request,
-            .{ .context = self, .head = networkHead, .data = networkData, .end = networkEnd, .encoded = networkEncoded, .ended_at = networkEndedAt },
+            .{ .context = self, .head = networkHead, .data = networkData, .end = networkEnd, .encoded = networkEncoded, .ended = networkEnded },
         ) catch |err| {
             self.awaiting_head = false;
             return err;
@@ -942,11 +942,14 @@ pub const AsyncFetch = struct {
         self.encoded_bytes = total;
     }
 
-    /// The network thread read the transfer's end at `at_ns`: the fetch's
-    /// end time (FetchJob.network_end_ms).
-    fn networkEndedAt(context: ?*anyopaque, at_ns: u64) void {
+    /// The network thread read the transfer's end at `ended.at_ns`: the
+    /// fetch's end time (FetchJob.network_end_ms); and how many times the
+    /// network sent the request, which FetchJob's resend counts
+    /// (`noteRequestsSent`).
+    fn networkEnded(context: ?*anyopaque, ended: network.scheduler.StreamClient.Ended) void {
         const self: *AsyncFetch = @ptrCast(@alignCast(context.?));
-        self.job.network_end_ms = @as(f64, @floatFromInt(at_ns)) / std.time.ns_per_ms;
+        self.job.network_end_ms = @as(f64, @floatFromInt(ended.at_ns)) / std.time.ns_per_ms;
+        self.job.noteRequestsSent(ended.requests_sent);
     }
 
     fn networkEnd(context: ?*anyopaque, result: NetworkError!void) void {
