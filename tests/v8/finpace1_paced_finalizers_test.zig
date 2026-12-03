@@ -20,7 +20,8 @@
 //!
 //! Crane's slices follow that (v8_wrapper.cpp "The finalizers' slices"):
 //! - a binding's return into script runs at most 500 us of finalizers, then
-//!   none until the pacing gap (0.5 ms) has passed;
+//!   none until the pacing gap (0.25 ms; 0.5 ms until ruling finpile1-2) has
+//!   passed;
 //! - a pump between tasks runs at most 5 ms;
 //! - a requested collection, a critical memory-pressure signal, a realm's
 //!   end and the agent's end still run every one;
@@ -311,8 +312,8 @@ test "a binding's return into script runs the queued finalizers for one slice, a
 }
 
 // After a slice that ran out of time, the script runs for the pacing gap
-// before the next in-script slice: at most half of the task's time at the
-// defaults (500 us of finalizers per 0.5 ms of script).
+// before the next in-script slice: at most 2/3 of the task's time at the
+// defaults (500 us of finalizers per 0.25 ms of script; ruling finpile1-2).
 test "after a slice that ran out of time, the next in-script slice waits for the pacing gap" {
     const self = try begin(400, 400, 20 * ns_per_us);
     defer end();
@@ -333,7 +334,7 @@ test "after a slice that ran out of time, the next in-script slice waits for the
     const second = self.finalized;
     try testing.expect(second > first);
 
-    // The defaults: a slice once 0.5 ms of script has passed.
+    // The defaults: a slice once 0.25 ms of script has passed.
     page.slicing(.{});
     spin(3 * ns_per_ms);
     try page.exits(64);
