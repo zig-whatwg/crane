@@ -1,10 +1,12 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>URLs: an anchor's href, and blob URLs</title>
-<!-- An <a>'s href set (the URL parser, through a reflected URL attribute), its search read
-     back (HTMLHyperlinkElementUtils), and a blob URL made and revoked (the blob URL store).
-     Moved from the timing-only Crane WPT pages crane/subtest-cost.html, crane/throw-cost.html
-     and crane/partition1-storage-blob-cost.html (lane perfmove1, GitHub #27). -->
+<title>URLs: an anchor's href</title>
+<!-- An <a>'s href set (the URL parser, through a reflected URL attribute) and its search read
+     back (HTMLHyperlinkElementUtils). Moved from the timing-only Crane WPT pages
+     crane/subtest-cost.html and crane/throw-cost.html (lane perfmove1, GitHub #27). A blob URL
+     made and revoked (crane/partition1-storage-blob-cost.html) was measured here too and dropped:
+     its launches read 15.0-17.3 ms with each launch's samples within 2%, and three base-vs-base
+     pairs read 1.008, 0.954 and 1.024 - no level a 3% bar can judge. -->
 <script src="../harness.js"></script>
 <script>
 perf.add('url.anchor-href-set', {
@@ -24,13 +26,5 @@ perf.add('url.anchor-search-get', {
     }
   },
   run(n) { let k = 0; for (let i = 0; i < n; i++) k += this.anchors[i & 15].search.length; this.sink = k; },
-});
-perf.add('url.object-url', {
-  ops: 25000,
-  setup() {
-    if (typeof URL.createObjectURL !== 'function' || typeof Blob !== 'function') throw new perf.Unsupported('URL.createObjectURL');
-    this.blob = new Blob(['perf object url'], { type: 'text/plain' });
-  },
-  run(n) { for (let i = 0; i < n; i++) URL.revokeObjectURL(URL.createObjectURL(this.blob)); },
 });
 </script>

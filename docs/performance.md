@@ -188,7 +188,6 @@ has to end right before the samples.)
 | `xhr.loopback-small` | 1 KB from loopback through an asynchronous `XMLHttpRequest`, one after another: the XHR side of `fetch.loopback-small` (from crane/xw1-xhr-async-cost.html) | |
 | `url.anchor-href-set` | `a.href =` a URL: the URL parser through a reflected URL attribute (from crane/subtest-cost.html and throw-cost.html) | |
 | `url.anchor-search-get` | `a.search` over 16 anchors in turn (from crane/subtest-cost.html) | |
-| `url.object-url` | `URL.createObjectURL(blob)` then `revokeObjectURL`: the blob URL store (from crane/partition1-storage-blob-cost.html) | |
 | `storage.local-set-get` | `localStorage.setItem` then `getItem` of one key, each value new (from crane/partition1-storage-blob-cost.html) | |
 | `storage.cookie-set-get` | `document.cookie =` a pair, then read back; the service worker container reached first, so the jar tells its manager of each change (from crane/sw1b9-cookie-cost.https.html) | |
 | `storage.local-set-listened` | `localStorage.setItem` with a same-origin srcdoc frame listening: a sample ends when the frame has its last `storage` event (from crane/bc2-storage-loop-cost.html) | |
@@ -232,7 +231,10 @@ alternation and no bar. Their measurements are the `storage.*`, `frames.*`, `url
 (`timers.set-timeout-batch`, `dom.getter-loop`, `dom.setter-loop`, `dom.create-element`,
 `workers.start-stop`); the Crane pages keep their functional assertions only. What measured
 testharness.js, the WPT runner or V8 alone (harness-cost, harness-scaling, scale-1k, scale-10k,
-encoder-loop-cost, and the harness and pure-JS parts of subtest-cost and throw-cost) was dropped.
+encoder-loop-cost, and the harness and pure-JS parts of subtest-cost and throw-cost) was dropped. So was the
+blob URL made and revoked (partition1-storage-blob-cost): its launches read 15.0-17.3 ms with each
+launch's samples within 2%, and three base-vs-base pairs of one console read 1.008, 0.954 and 1.024,
+no level a 3% bar can judge.
 
 ### One timed row per page where rows steer one another
 
