@@ -116,8 +116,12 @@ pub const SVGFEDisplacementMapElement = struct {
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
         pub const same_object_attributes = .{
+            "in1",
+            "in2",
+            "scale",
             "xChannelSelector",
             "yChannelSelector",
+            "result",
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
@@ -274,8 +278,12 @@ pub const SVGFEDisplacementMapElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_in1: ?*runtime.Instance = null,
+            cached_in2: ?*runtime.Instance = null,
+            cached_scale: ?*runtime.Instance = null,
             cached_xChannelSelector: ?*runtime.Instance = null,
             cached_yChannelSelector: ?*runtime.Instance = null,
+            cached_result: ?*runtime.Instance = null,
             _internal: ?*SVGFEDisplacementMapElementImpl.InternalState = null,
         },
     );
@@ -417,16 +425,43 @@ pub const SVGFEDisplacementMapElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEDisplacementMapElementImpl.get_in1(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_in1) |cached| {
+            return cached;
+        }
+        const value = try SVGFEDisplacementMapElementImpl.get_in1(instance);
+        try @import("dom").same_object_cache.made(instance, value, "in1", .per_miss);
+        state.own.cached_in1 = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_in2(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEDisplacementMapElementImpl.get_in2(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_in2) |cached| {
+            return cached;
+        }
+        const value = try SVGFEDisplacementMapElementImpl.get_in2(instance);
+        try @import("dom").same_object_cache.made(instance, value, "in2", .per_miss);
+        state.own.cached_in2 = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_scale(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEDisplacementMapElementImpl.get_scale(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_scale) |cached| {
+            return cached;
+        }
+        const value = try SVGFEDisplacementMapElementImpl.get_scale(instance);
+        try @import("dom").same_object_cache.made(instance, value, "scale", .per_miss);
+        state.own.cached_scale = value;
+        return value;
     }
 
     /// Extended attributes: [SameObject]
@@ -463,5 +498,16 @@ pub const SVGFEDisplacementMapElement = struct {
 
     pub const get_height = mixins.SVGFilterPrimitiveStandardAttributes.get_height;
 
-    pub const get_result = mixins.SVGFilterPrimitiveStandardAttributes.get_result;
+    /// Extended attributes: [SameObject]
+    pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_result) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_result(instance);
+        try @import("dom").same_object_cache.made(instance, value, "result", .per_miss);
+        state.own.cached_result = value;
+        return value;
+    }
 };

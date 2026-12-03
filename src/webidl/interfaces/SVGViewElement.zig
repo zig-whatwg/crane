@@ -357,7 +357,7 @@ pub const SVGViewElement = struct {
             return cached;
         }
         const value = try mixins.SVGFitToViewBox.get_viewBox(instance);
-        try @import("dom").same_object_cache.made(instance, value, "viewBox", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "viewBox", .per_miss);
         state.own.cached_viewBox = value;
         return value;
     }
@@ -370,7 +370,7 @@ pub const SVGViewElement = struct {
             return cached;
         }
         const value = try mixins.SVGFitToViewBox.get_preserveAspectRatio(instance);
-        try @import("dom").same_object_cache.made(instance, value, "preserveAspectRatio", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "preserveAspectRatio", .per_miss);
         state.own.cached_preserveAspectRatio = value;
         return value;
     }

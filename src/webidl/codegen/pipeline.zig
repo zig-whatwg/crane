@@ -228,6 +228,8 @@ pub fn processFiles(
 
     // Every definition is in: resolve duplicate definitions, or fail.
     try ir.finish();
+    // The legacy window aliases golden rule 2 leaves out (alias_removals.zig).
+    try ir.removeWindowAliases(&@import("alias_removals.zig").table);
 
     std.debug.print("  ✓ Parsed {d} IDL files\n", .{parsed_files.items.len});
 

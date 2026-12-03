@@ -248,10 +248,13 @@ pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return error.NotImplemented;
 }
 
-/// Getter for preserveAspectRatio
+/// SVG 2 embedded.html: preserveAspectRatio reflects the preserveAspectRatio attribute, an
+/// SVGAnimatedPreserveAspectRatio (coords.html 8.15.5) made per call and
+/// kept by the generated [SameObject] cache.
 pub fn get_preserveAspectRatio(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedPreserveAspectRatio.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+    });
 }
 
 /// Getter for crossOrigin

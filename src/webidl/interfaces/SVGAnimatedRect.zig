@@ -10,7 +10,7 @@ const mixins = @import("mixins");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
-const SVGRect = @import("typedefs").SVGRect;
+const SVGRect = @import("interfaces").SVGRect;
 
 pub const SVGAnimatedRect = struct {
     pub const Meta = struct {
@@ -65,8 +65,8 @@ pub const SVGAnimatedRect = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
-            cached_baseVal: ?SVGRect = null,
-            cached_animVal: ?SVGRect = null,
+            cached_baseVal: ?*runtime.Instance = null,
+            cached_animVal: ?*runtime.Instance = null,
             _internal: ?*SVGAnimatedRectImpl.InternalState = null,
         },
     );
@@ -165,25 +165,27 @@ pub const SVGAnimatedRect = struct {
     }
 
     /// Extended attributes: [SameObject]
-    pub fn get_baseVal(instance: *runtime.Instance) anyerror!SVGRect {
+    pub fn get_baseVal(instance: *runtime.Instance) anyerror!*runtime.Instance {
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_baseVal) |cached| {
             return cached;
         }
         const value = try SVGAnimatedRectImpl.get_baseVal(instance);
+        try @import("dom").same_object_cache.made(instance, value, "baseVal", .per_miss);
         state.own.cached_baseVal = value;
         return value;
     }
 
     /// Extended attributes: [SameObject]
-    pub fn get_animVal(instance: *runtime.Instance) anyerror!SVGRect {
+    pub fn get_animVal(instance: *runtime.Instance) anyerror!*runtime.Instance {
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_animVal) |cached| {
             return cached;
         }
         const value = try SVGAnimatedRectImpl.get_animVal(instance);
+        try @import("dom").same_object_cache.made(instance, value, "animVal", .per_miss);
         state.own.cached_animVal = value;
         return value;
     }

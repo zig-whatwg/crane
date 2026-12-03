@@ -1,0 +1,61 @@
+// SVGRect, SVGPoint and SVGMatrix as SVG's own interfaces (lane svgtyped1,
+// ruling svgtyped1-2).
+//
+// SVG 2 uses the three names as types (getBBox(), getCTM(), SVGAnimatedRect,
+// SVGPointList, SVGTransform.matrix, the createSVG* factories) and, since
+// w3c/svgwg#1143 (merged 2026-06-29, resolving w3c/svgwg#706), means SVG's
+// own interfaces by them again, not Geometry Interfaces 1's aliases; the
+// definitions themselves are not yet restated in SVG 2 (w3c/svgwg#1156), so
+// these are SVG 1.1's (https://www.w3.org/TR/SVG11/types.html#InterfaceSVGRect,
+// coords.html#InterfaceSVGPoint, coords.html#InterfaceSVGMatrix) with
+// #1143's resolution 3: the matrix inputs are DOMMatrix2DInit dictionaries.
+//
+// All three browsers ship them so, as interfaces of their own with float
+// attributes: Gecko dom/webidl/SVGRect.webidl, SVGPoint.webidl and
+// SVGMatrix.webidl (matrixTransform and multiply take
+// optional DOMMatrix2DInit = {}); Blink core/svg/svg_rect.idl,
+// svg_point.idl and svg_matrix.idl (ImplementedAs=SVG*TearOff); WebKit
+// Source/WebCore/svg/SVGRect.idl and its siblings.
+// svg/types/scripted/SVGRect.html, SVGPoint.html and SVGMatrix.html pin
+// it: a NaN assigned to a float attribute throws TypeError in all three.
+//
+// src/webidl/codegen/alias_removals.zig leaves the three names out of
+// geometry.idl's [LegacyWindowAlias]es (w3c/fxtf-drafts#623).
+
+[Exposed=Window]
+interface SVGRect {
+  attribute float x;
+  attribute float y;
+  attribute float width;
+  attribute float height;
+};
+
+[Exposed=Window]
+interface SVGPoint {
+  attribute float x;
+  attribute float y;
+
+  [NewObject] SVGPoint matrixTransform(optional DOMMatrix2DInit matrix = {});
+};
+
+[Exposed=Window]
+interface SVGMatrix {
+  attribute float a;
+  attribute float b;
+  attribute float c;
+  attribute float d;
+  attribute float e;
+  attribute float f;
+
+  [NewObject] SVGMatrix multiply(optional DOMMatrix2DInit secondMatrix = {});
+  [NewObject] SVGMatrix inverse();
+  [NewObject] SVGMatrix translate(float x, float y);
+  [NewObject] SVGMatrix scale(float scaleFactor);
+  [NewObject] SVGMatrix scaleNonUniform(float scaleFactorX, float scaleFactorY);
+  [NewObject] SVGMatrix rotate(float angle);
+  [NewObject] SVGMatrix rotateFromVector(float x, float y);
+  [NewObject] SVGMatrix flipX();
+  [NewObject] SVGMatrix flipY();
+  [NewObject] SVGMatrix skewX(float angle);
+  [NewObject] SVGMatrix skewY(float angle);
+};

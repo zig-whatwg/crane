@@ -26,7 +26,7 @@ const FocusableAreasOption = @import("dictionaries").FocusableAreasOption;
 const EventListenerOptionsOrBoolean = @import("typedefs").EventListenerOptionsOrBoolean;
 const TrustedHTMLOrDOMString = @import("typedefs").TrustedHTMLOrDOMString;
 const EventListener = @import("interfaces").EventListener;
-const SVGRect = @import("typedefs").SVGRect;
+const SVGRect = @import("interfaces").SVGRect;
 const CSSStyleProperties = @import("interfaces").CSSStyleProperties;
 const WritableStream = @import("interfaces").WritableStream;
 const CSSPseudoElement = @import("interfaces").CSSPseudoElement;
@@ -47,7 +47,7 @@ const Document = @import("interfaces").Document;
 const ObservableEventListenerOptions = @import("dictionaries").ObservableEventListenerOptions;
 const SVGAnimatedNumber = @import("interfaces").SVGAnimatedNumber;
 const GetHTMLOptions = @import("dictionaries").GetHTMLOptions;
-const SVGPoint = @import("typedefs").SVGPoint;
+const SVGPoint = @import("interfaces").SVGPoint;
 const ScrollToOptions = @import("dictionaries").ScrollToOptions;
 const DOMRectReadOnly = @import("interfaces").DOMRectReadOnly;
 const DOMQuad = @import("interfaces").DOMQuad;
@@ -56,7 +56,7 @@ const SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions = @import("typedefs").SetHT
 const OnErrorEventHandler = @import("typedefs").OnErrorEventHandler;
 const StylePropertyMapReadOnly = @import("interfaces").StylePropertyMapReadOnly;
 const DOMTokenList = @import("interfaces").DOMTokenList;
-const SVGMatrix = @import("typedefs").SVGMatrix;
+const SVGMatrix = @import("interfaces").SVGMatrix;
 const ScrollResult = @import("dictionaries").ScrollResult;
 const DOMRect = @import("interfaces").DOMRect;
 const ViewTransition = @import("interfaces").ViewTransition;
@@ -373,12 +373,12 @@ pub const SVGGeometryElement = struct {
             return cached;
         }
         const value = try SVGGeometryElementImpl.get_pathLength(instance);
-        try @import("dom").same_object_cache.made(instance, value, "pathLength", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "pathLength", .per_miss);
         state.own.cached_pathLength = value;
         return value;
     }
 
-    pub fn call_getPointAtLength(instance: *runtime.Instance, distance: f32) anyerror!SVGPoint {
+    pub fn call_getPointAtLength(instance: *runtime.Instance, distance: f32) anyerror!*runtime.Instance {
         return try SVGGeometryElementImpl.call_getPointAtLength(instance, distance);
     }
 

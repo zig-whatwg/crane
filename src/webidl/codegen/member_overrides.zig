@@ -38,6 +38,17 @@ const svg_animated_enumeration_same_object = "Chrome, Firefox and Safari keep on
     "so specs/supplementary/svg-animated-enumeration-same-object.idl restates the member with it (ruling svgenum1-2)";
 const svg_enum_file = "svg-animated-enumeration-same-object.idl";
 
+/// The SVGAnimatedNumber, SVGAnimatedInteger, SVGAnimatedBoolean,
+/// SVGAnimatedString and SVGAnimatedPreserveAspectRatio attributes of Filter
+/// Effects 1 and SVG Paths (lane svgtyped1, batch A; ruling svgenum1-2's
+/// pattern), where the specs' IDL is silent.
+const svg_typed_same_object = "Chrome, Firefox and Safari keep one reflecting object per element per attribute " ++
+    "(Blink: a member made in the element's constructor, e.g. svg_fe_composite_element.h Member<SVGAnimatedNumber> k1_; " ++
+    "Gecko: a tear-off table, e.g. SVGAnimatedNumber::ToDOMAnimatedNumber's sSVGAnimatedNumberTearoffTable; WebKit: a " ++
+    "const Ref<> member, e.g. SVGFECompositeElement.h m_k1); the Filter Effects 1 and SVG Paths IDL omits [SameObject], " ++
+    "so specs/supplementary/svg-typed-same-object.idl restates the member with it";
+const svg_typed_file = "svg-typed-same-object.idl";
+
 pub const table = [_]Override{
     .{ .interface = "Document", .member = "execCommand", .file = "execcommand.idl", .reason = editing_exec_command },
     .{ .interface = "SVGFilterElement", .member = "filterUnits", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
@@ -56,6 +67,82 @@ pub const table = [_]Override{
     .{ .interface = "SVGClipPathElement", .member = "clipPathUnits", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
     .{ .interface = "SVGMaskElement", .member = "maskUnits", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
     .{ .interface = "SVGMaskElement", .member = "maskContentUnits", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    // Lane svgtyped1, batch A.
+    .{ .interface = "SVGComponentTransferFunctionElement", .member = "slope", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGComponentTransferFunctionElement", .member = "intercept", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGComponentTransferFunctionElement", .member = "amplitude", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGComponentTransferFunctionElement", .member = "exponent", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGComponentTransferFunctionElement", .member = "offset", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEBlendElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEBlendElement", .member = "in2", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEColorMatrixElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEComponentTransferElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFECompositeElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFECompositeElement", .member = "in2", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFECompositeElement", .member = "k1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFECompositeElement", .member = "k2", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFECompositeElement", .member = "k3", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFECompositeElement", .member = "k4", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEConvolveMatrixElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEConvolveMatrixElement", .member = "orderX", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEConvolveMatrixElement", .member = "orderY", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEConvolveMatrixElement", .member = "divisor", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEConvolveMatrixElement", .member = "bias", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEConvolveMatrixElement", .member = "targetX", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEConvolveMatrixElement", .member = "targetY", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEConvolveMatrixElement", .member = "kernelUnitLengthX", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEConvolveMatrixElement", .member = "kernelUnitLengthY", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEConvolveMatrixElement", .member = "preserveAlpha", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDiffuseLightingElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDiffuseLightingElement", .member = "surfaceScale", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDiffuseLightingElement", .member = "diffuseConstant", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDiffuseLightingElement", .member = "kernelUnitLengthX", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDiffuseLightingElement", .member = "kernelUnitLengthY", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDistantLightElement", .member = "azimuth", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDistantLightElement", .member = "elevation", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEPointLightElement", .member = "x", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEPointLightElement", .member = "y", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEPointLightElement", .member = "z", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpotLightElement", .member = "x", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpotLightElement", .member = "y", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpotLightElement", .member = "z", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpotLightElement", .member = "pointsAtX", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpotLightElement", .member = "pointsAtY", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpotLightElement", .member = "pointsAtZ", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpotLightElement", .member = "specularExponent", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpotLightElement", .member = "limitingConeAngle", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDisplacementMapElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDisplacementMapElement", .member = "in2", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDisplacementMapElement", .member = "scale", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDropShadowElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDropShadowElement", .member = "dx", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDropShadowElement", .member = "dy", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDropShadowElement", .member = "stdDeviationX", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEDropShadowElement", .member = "stdDeviationY", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEGaussianBlurElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEGaussianBlurElement", .member = "stdDeviationX", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEGaussianBlurElement", .member = "stdDeviationY", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEImageElement", .member = "preserveAspectRatio", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEMergeNodeElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEMorphologyElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEMorphologyElement", .member = "radiusX", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEMorphologyElement", .member = "radiusY", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEOffsetElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEOffsetElement", .member = "dx", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEOffsetElement", .member = "dy", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpecularLightingElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpecularLightingElement", .member = "surfaceScale", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpecularLightingElement", .member = "specularConstant", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpecularLightingElement", .member = "specularExponent", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpecularLightingElement", .member = "kernelUnitLengthX", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFESpecularLightingElement", .member = "kernelUnitLengthY", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFETileElement", .member = "in1", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFETurbulenceElement", .member = "baseFrequencyX", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFETurbulenceElement", .member = "baseFrequencyY", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFETurbulenceElement", .member = "numOctaves", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFETurbulenceElement", .member = "seed", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFilterPrimitiveStandardAttributes", .member = "result", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGPathElement", .member = "pathLength", .file = svg_typed_file, .reason = svg_typed_same_object },
 };
 
 /// The override for `interface`'s `member`, in `entries`.

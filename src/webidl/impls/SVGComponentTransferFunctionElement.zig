@@ -39,32 +39,52 @@ pub fn get_tableValues(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return error.NotImplemented;
 }
 
-/// Getter for slope
+/// Filter Effects 1 9.6.1: slope, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.transfer_function.slope): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_slope(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.transfer_function.slope,
+    });
 }
 
-/// Getter for intercept
+/// Filter Effects 1 9.6.1: intercept, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.transfer_function.intercept): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_intercept(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.transfer_function.intercept,
+    });
 }
 
-/// Getter for amplitude
+/// Filter Effects 1 9.6.1: amplitude, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.transfer_function.amplitude): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_amplitude(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.transfer_function.amplitude,
+    });
 }
 
-/// Getter for exponent
+/// Filter Effects 1 9.6.1: exponent, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.transfer_function.exponent): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_exponent(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.transfer_function.exponent,
+    });
 }
 
-/// Getter for offset
+/// Filter Effects 1 9.6.1: offset, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.transfer_function.offset): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_offset(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.transfer_function.offset,
+    });
 }

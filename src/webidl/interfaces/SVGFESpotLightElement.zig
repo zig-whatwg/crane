@@ -106,6 +106,19 @@ pub const SVGFESpotLightElement = struct {
             .{ "limitingConeAngle", "get_limitingConeAngle", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "x",
+            "y",
+            "z",
+            "pointsAtX",
+            "pointsAtY",
+            "pointsAtZ",
+            "specularExponent",
+            "limitingConeAngle",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -249,6 +262,14 @@ pub const SVGFESpotLightElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_x: ?*runtime.Instance = null,
+            cached_y: ?*runtime.Instance = null,
+            cached_z: ?*runtime.Instance = null,
+            cached_pointsAtX: ?*runtime.Instance = null,
+            cached_pointsAtY: ?*runtime.Instance = null,
+            cached_pointsAtZ: ?*runtime.Instance = null,
+            cached_specularExponent: ?*runtime.Instance = null,
+            cached_limitingConeAngle: ?*runtime.Instance = null,
             _internal: ?*SVGFESpotLightElementImpl.InternalState = null,
         },
     );
@@ -339,6 +360,7 @@ pub const SVGFESpotLightElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFESpotLightElementImpl, "deinit") and @hasDecl(SVGFESpotLightElementImpl, "deinitOwn")) @compileError("SVGFESpotLightElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFESpotLightElementImpl, "deinit")) return SVGFESpotLightElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFESpotLightElementImpl, "deinitOwn")) SVGFESpotLightElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -353,35 +375,107 @@ pub const SVGFESpotLightElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpotLightElementImpl.get_x(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_x) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpotLightElementImpl.get_x(instance);
+        try @import("dom").same_object_cache.made(instance, value, "x", .per_miss);
+        state.own.cached_x = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpotLightElementImpl.get_y(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_y) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpotLightElementImpl.get_y(instance);
+        try @import("dom").same_object_cache.made(instance, value, "y", .per_miss);
+        state.own.cached_y = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_z(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpotLightElementImpl.get_z(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_z) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpotLightElementImpl.get_z(instance);
+        try @import("dom").same_object_cache.made(instance, value, "z", .per_miss);
+        state.own.cached_z = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_pointsAtX(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpotLightElementImpl.get_pointsAtX(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_pointsAtX) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpotLightElementImpl.get_pointsAtX(instance);
+        try @import("dom").same_object_cache.made(instance, value, "pointsAtX", .per_miss);
+        state.own.cached_pointsAtX = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_pointsAtY(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpotLightElementImpl.get_pointsAtY(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_pointsAtY) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpotLightElementImpl.get_pointsAtY(instance);
+        try @import("dom").same_object_cache.made(instance, value, "pointsAtY", .per_miss);
+        state.own.cached_pointsAtY = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_pointsAtZ(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpotLightElementImpl.get_pointsAtZ(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_pointsAtZ) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpotLightElementImpl.get_pointsAtZ(instance);
+        try @import("dom").same_object_cache.made(instance, value, "pointsAtZ", .per_miss);
+        state.own.cached_pointsAtZ = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_specularExponent(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpotLightElementImpl.get_specularExponent(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_specularExponent) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpotLightElementImpl.get_specularExponent(instance);
+        try @import("dom").same_object_cache.made(instance, value, "specularExponent", .per_miss);
+        state.own.cached_specularExponent = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_limitingConeAngle(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpotLightElementImpl.get_limitingConeAngle(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_limitingConeAngle) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpotLightElementImpl.get_limitingConeAngle(instance);
+        try @import("dom").same_object_cache.made(instance, value, "limitingConeAngle", .per_miss);
+        state.own.cached_limitingConeAngle = value;
+        return value;
     }
 };

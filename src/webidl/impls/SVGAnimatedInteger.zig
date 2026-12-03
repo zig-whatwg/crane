@@ -1,59 +1,88 @@
-//! Implementation for SVGAnimatedInteger interface
+//! SVG 2 4.6.3: a live reflection of an attribute that takes an integer, or
+//! one integer of an <integer-optional-integer> attribute (feConvolveMatrix
+//! order). The owner's getter names the element and the attribute's
+//! descriptor (dom.svg_reflection) at construction; the owner's
+//! [SameObject] cache keeps the one object.
+//!
+//! No value is stored: each read parses the attribute again
+//! (dom.svg_reflection.integer), so 4.3.5's synchronize steps hold by
+//! construction. The MemberHold keeps the element alive for this object's
+//! lifetime - SVGAnimatedEnumeration's shape.
+//! https://w3c.github.io/svgwg/svg2-draft/types.html#InterfaceSVGAnimatedInteger
 
 const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
-const typedefs = @import("typedefs");
-const enums = @import("enums");
-const dictionaries = @import("dictionaries");
-const callbacks = @import("callbacks");
-const SVGAnimatedInteger = interfaces.SVGAnimatedInteger;
+const dom = @import("dom");
+const engine = @import("engine");
 
-pub const State = SVGAnimatedInteger.State;
+const reflection = dom.svg_reflection;
 
-pub const ImplError = error{
-    NotImplemented,
+pub const State = interfaces.SVGAnimatedInteger.State;
+
+/// Facts supplied by the reflecting getter through the construction chain:
+/// the element and the attribute's descriptor (static: dom.svg_reflection).
+pub const construction_args = .{ "reflected_element", "reflected" };
+
+pub const InternalState = struct {
+    allocator: std.mem.Allocator,
+    element: dom.node_holds.MemberHold = .{},
+    /// Borrowed: one of dom.svg_reflection's static descriptors.
+    descriptor: *const reflection.Integer,
+
+    /// runtime.VTable.trace_held_nodes: the reflected element.
+    pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
+        const state = instance.stateAs(State) orelse return;
+        const self = state.own._internal orelse return;
+        self.element.trace(tracer);
+    }
 };
 
-/// Internal state for implementation-specific data
-/// Implementations can replace this with a real struct containing:
-/// - Private data not exposed via WebIDL attributes
-/// - Cached computations, buffers, etc.
-pub const InternalState = struct {};
+const element_slot: engine.TracedSlot = .{ .name = "svg-animated-integer:element" };
 
-/// Initialize instance (creates the instance)
-pub fn init(
-    allocator: std.mem.Allocator,
-    comptime StateType: type,
-    vtable: *const runtime.VTable,
-    ctx: runtime.Context,
-) !*runtime.Instance {
-    const instance = try runtime.Instance.init(allocator, StateType, vtable, ctx);
-    // TODO: Initialize your instance state here if needed
-    return instance;
+/// Initialize only this interface's state; the generated chain owns storage.
+pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, comptime StateType: type, args: anytype) !void {
+    const internal = try allocator.create(InternalState);
+    internal.* = .{ .allocator = allocator, .descriptor = args.reflected };
+    instance.getState(StateType).own._internal = internal;
+    internal.element.take(instance, args.reflected_element, element_slot);
 }
 
-/// Deinitialize instance
-pub fn deinit(instance: *runtime.Instance) void {
-    // TODO: Clean up your instance resources here
-    _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
+/// Release the association, including for an object never wrapped.
+pub fn deinitOwn(instance: *runtime.Instance) void {
+    const state = instance.getState(State);
+    if (state.own._internal) |internal| {
+        internal.element.release(instance, element_slot);
+        internal.allocator.destroy(internal);
+        state.own._internal = null;
+    }
 }
 
-/// Getter for baseVal
+fn internalOf(instance: *runtime.Instance) !*InternalState {
+    const state = instance.stateAs(State) orelse return error.TypeError;
+    return state.own._internal orelse error.InvalidStateError;
+}
+
+fn elementOf(internal: *InternalState) !*runtime.Instance {
+    return internal.element.get() orelse error.InvalidStateError;
+}
+
+/// Getter steps 1-3: the attribute's integer (or its first or second
+/// integer), the initial value when it is absent or invalid.
 pub fn get_baseVal(instance: *runtime.Instance) anyerror!i32 {
-    _ = instance;
-    return error.NotImplemented;
+    const internal = try internalOf(instance);
+    return reflection.integer(try elementOf(internal), internal.descriptor, .base);
 }
 
-/// Getter for animVal
+/// The animated value (ruling svgtyped1-1: all three browsers report it),
+/// else baseVal's.
 pub fn get_animVal(instance: *runtime.Instance) anyerror!i32 {
-    _ = instance;
-    return error.NotImplemented;
+    const internal = try internalOf(instance);
+    return reflection.integer(try elementOf(internal), internal.descriptor, .animated);
 }
 
-/// Setter for baseVal
+/// Setter steps 1-5.
 pub fn set_baseVal(instance: *runtime.Instance, value: i32) anyerror!void {
-    _ = instance;
-    _ = value;
-    return error.NotImplemented;
+    const internal = try internalOf(instance);
+    try reflection.setInteger(try elementOf(internal), internal.descriptor, value);
 }
