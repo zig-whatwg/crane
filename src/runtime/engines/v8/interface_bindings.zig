@@ -318,6 +318,10 @@ pub fn registerAllInterfaces(
             };
             if (has_legacy_namespace) continue;
 
+            // No interface object anywhere: [LegacyNoInterfaceObject], or
+            // golden rule 2's every-global entry (hasInterfaceObject).
+            if (comptime noInterfaceObjectAnywhere(InterfaceType)) continue;
+
             // Register the interface as a global constructor using fast path
             const Binding = V8Interface(InterfaceType);
             Binding.registerGlobalFast(isolate, context, global, decl.name);
@@ -390,8 +394,13 @@ fn hasExtendedAttribute(comptime T: type, comptime attribute: []const u8) bool {
 
 /// Whether the generated declaration `name` is an interface with an
 /// interface object: not a mixin, not skipped, not [LegacyNamespace] (its
-/// object is its namespace's property), and - for a callback interface - one
-/// with constants (WebIDL 3.7: only a "legacy callback interface object").
+/// object is its namespace's property), not [LegacyNoInterfaceObject]
+/// (WebIDL 3.4.5: every WebGL extension interface, SVGPathSegment - Chrome,
+/// Firefox and Safari have no global for any of them), not left off every
+/// global by golden rule 2 (`Meta.no_interface_object_in` "*",
+/// src/webidl/codegen/interface_object_removals.zig), and - for a callback
+/// interface - one with constants (WebIDL 3.7: only a "legacy callback
+/// interface object").
 fn hasInterfaceObject(comptime name: []const u8) bool {
     comptime {
         if (shouldSkipInterface(name)) return false;
@@ -400,6 +409,7 @@ fn hasInterfaceObject(comptime name: []const u8) bool {
         if (@typeInfo(T) != .@"struct" or !@hasDecl(T, "Meta")) return false;
         if (@hasDecl(T.Meta, "is_mixin") and T.Meta.is_mixin) return false;
         if (hasExtendedAttribute(T, "LegacyNamespace")) return false;
+        if (noInterfaceObjectAnywhere(T)) return false;
         if (@hasDecl(T.Meta, "is_callback_interface") and T.Meta.is_callback_interface and !@hasDecl(T.Meta, "constants")) return false;
         return true;
     }
@@ -441,6 +451,41 @@ fn exposureOf(comptime T: type) std.EnumSet(helpers.GlobalScope) {
     }
 }
 
+/// The globals that get `T`'s interface object: those `T` is exposed in
+/// ([Exposed]) less those golden rule 2 leaves it off
+/// (`Meta.no_interface_object_in`, written by codegen from
+/// src/webidl/codegen/interface_object_removals.zig; "*" is every global).
+/// The interface stays exposed in the others' sense: its members still work
+/// on any instance of it a member hands out, as with
+/// [LegacyNoInterfaceObject] - Chrome hands out CSSFontFeatureValuesMap and
+/// StorageAccessHandle objects with no global for either.
+fn interfaceObjectExposure(comptime T: type) std.EnumSet(helpers.GlobalScope) {
+    comptime {
+        var set = exposureOf(T);
+        if (!@hasDecl(T.Meta, "no_interface_object_in")) return set;
+        for (T.Meta.no_interface_object_in) |global| {
+            for (std.enums.values(helpers.GlobalScope)) |scope| {
+                if (std.mem.eql(u8, global, "*") or scope.matchesExposure(global)) set.remove(scope);
+            }
+        }
+        return set;
+    }
+}
+
+/// Whether no global has `T`'s interface object: it is
+/// [LegacyNoInterfaceObject], or golden rule 2 leaves it off every global
+/// (`Meta.no_interface_object_in` is "*").
+fn noInterfaceObjectAnywhere(comptime T: type) bool {
+    comptime {
+        if (hasExtendedAttribute(T, "LegacyNoInterfaceObject")) return true;
+        if (!@hasDecl(T.Meta, "no_interface_object_in")) return false;
+        for (T.Meta.no_interface_object_in) |global| {
+            if (std.mem.eql(u8, global, "*")) return true;
+        }
+        return false;
+    }
+}
+
 fn interfaceObjectMaker(comptime T: type) *const fn (*v8.Isolate, *v8.Context) ?*v8.Function {
     return struct {
         fn make(isolate: *v8.Isolate, context: *v8.Context) ?*v8.Function {
@@ -474,7 +519,7 @@ pub const constructs = blk: {
         const T = @field(interfaces, name);
         buf[n] = .{
             .name = name,
-            .exposure = exposureOf(T),
+            .exposure = interfaceObjectExposure(T),
             .secure = isSecureContextOnly(T),
             .make = interfaceObjectMaker(T),
         };
@@ -516,7 +561,7 @@ pub const constructs = blk: {
         for (T.Meta.extended_attributes) |attr| {
             if (!std.mem.eql(u8, attr.name, "LegacyWindowAlias")) continue;
             if (!@hasField(@TypeOf(attr.value), "identifier")) continue;
-            var exposure = exposureOf(T);
+            var exposure = interfaceObjectExposure(T);
             exposure.setIntersection(std.EnumSet(helpers.GlobalScope).initOne(.Window));
             buf[n] = .{
                 .name = attr.value.identifier,
