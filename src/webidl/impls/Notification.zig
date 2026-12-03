@@ -53,6 +53,10 @@ pub const InternalState = struct {
     require_interaction: bool,
     /// The data: StructuredSerializeForStorage of the options' data.
     data: []u8,
+    /// Its attachments sidecar - one reference, owned - when the data held
+    /// a file-backed Blob or File, kept as a handle there (`createNotification`
+    /// step 3); its records deserialize only with it.
+    data_attachments: ?*runtime.SerializedAttachments = null,
     /// The constructor's in-parallel steps (3.2 step 5) still hold this
     /// object, until their task fires `error` (or is dropped).
     kept_alive: bool = false,
@@ -72,6 +76,7 @@ pub const InternalState = struct {
         if (self.icon_url) |url| allocator.free(url);
         if (self.badge_url) |url| allocator.free(url);
         allocator.free(self.data);
+        if (self.data_attachments) |attachments| attachments.release();
         allocator.destroy(self);
     }
 };
@@ -219,8 +224,26 @@ fn createNotification(
     //    ["data"]) - which throws a DataCloneError for what cannot be
     //    stored (a WebAssembly.Module, a SharedArrayBuffer). An absent data
     //    member is its default, null.
-    const data = try engine.structuredSerializeForStorage(ctx, options.data orelse .null, allocator);
-    errdefer allocator.free(data);
+    //
+    //    A file-backed Blob or File in it is kept as a handle in the
+    //    sidecar, its file not read (lane blobsync1), and the data getter
+    //    hands back a Blob that reads it when script does. [ruling
+    //    blobsync1-2], golden rule 2 by mechanism, the browsers split for
+    //    any Blob in data: Chrome stores wire bytes only
+    //    (CreateNotificationData, modules/notifications/notification_data.cc
+    //    - GetWireData()) and Notification::data deserializes no Blob, null;
+    //    Gecko's Notification::ValidateAndCreate throws (SerializeDataAsBase64:
+    //    nsStructuredCloneContainer::GetDataAsBase64 fails when
+    //    HasClonedDOMObjects, dom/notification/Notification.cpp); WebKit's
+    //    Notification::create keeps the SerializedScriptValue with its blob
+    //    handles (createSerializedScriptValue; dataForBindings deserializes
+    //    it, Modules/notifications/Notification.cpp). Two of the three do not
+    //    throw; the two values split, so the spec decides - the Blob is kept,
+    //    WebKit's shipped behaviour (chromium a2f044cad5e0, firefox
+    //    ee23a38e8518, WebKit ba8d19ff9f74).
+    var serialized = try engine.structuredSerializeForStorageWithAttachments(ctx, options.data orelse .null, allocator);
+    errdefer serialized.deinit(allocator);
+    const data = serialized.bytes;
 
     // 1. Let notification be a new notification. (Made after the steps that
     //    throw, which create nothing observable.)
@@ -258,6 +281,7 @@ fn createNotification(
         //     options["requireInteraction"].
         .require_interaction = options.requireInteraction orelse false,
         .data = data,
+        .data_attachments = serialized.attachments,
     };
     errdefer {
         if (notification.navigation_url) |url| allocator.free(url);
@@ -523,7 +547,11 @@ pub fn get_data(instance: *runtime.Instance) anyerror!runtime.JSValue {
     if (internal.has_data) {
         if (engine.tracedValue(instance, data_slot)) |value| return value.take();
     }
-    const value = engine.structuredDeserialize(instance.ctx, internal.data) catch return .null;
+    const deserialized = if (internal.data_attachments) |attachments|
+        engine.structuredDeserializeWithOptions(instance.ctx, internal.data, .{ .attachments = attachments })
+    else
+        engine.structuredDeserialize(instance.ctx, internal.data);
+    const value = deserialized catch return .null;
     return try keepSameObject(instance, data_slot, &internal.has_data, value);
 }
 
