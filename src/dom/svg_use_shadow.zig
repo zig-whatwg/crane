@@ -50,8 +50,12 @@
 //!   - a reference into another document clones from that document once its
 //!     download completes (ResourceNotifyFinished; style/svg_resources.zig).
 //!
-//! Not done here (queued, integrator 2026-11-28 7:12 AM ET): SVG 2 5.5.3's
-//! style scoping (document rules matching instances), the width/height
+//! SVG 2 5.5.3's style scoping: `ruleSourceOf` names the sheets that match a
+//! use-element shadow tree's instances - a tree of the use element's
+//! document, or the other document the tree was cloned from (the style
+//! engine, style/engine.zig collectMatched, matches them).
+//!
+//! Not done here (queued, integrator 2026-11-28 7:12 AM ET): the width/height
 //! transfer to an svg or symbol instance root (5.5.2, layout), and Blink's
 //! copying of non-markup event listeners to instances (Blink only).
 //!
@@ -87,11 +91,23 @@ const svg_namespace = "http://www.w3.org/2000/svg";
 /// the same document - an element that later takes the id builds one).
 pub const DocumentState = struct {
     entries: std.ArrayListUnmanaged(Entry) = .empty,
+    /// The use elements whose tree was cloned from another document, with
+    /// that document, whose sheets match the instances (SVG 2 5.5.3,
+    /// `ruleSourceOf`): weak links, keyed by the use element for the style
+    /// engine's lookup.
+    external: std.AutoArrayHashMapUnmanaged(*Instance, External) = .empty,
 
     pub fn deinit(self: *DocumentState, allocator: Allocator) void {
         for (self.entries.items) |entry| allocator.free(entry.target_id);
         self.entries.deinit(allocator);
+        self.external.deinit(allocator);
     }
+};
+
+const External = struct {
+    use: same_object.Link,
+    /// The document the use element's tree was cloned from.
+    document: same_object.Link,
 };
 
 const Entry = struct {
@@ -136,6 +152,7 @@ pub fn forget(use: *Instance, document: *Instance) void {
     if (RebuildTask.pending(use)) |task| task.cancel();
     const state = stateOf(document, false) orelse return;
     removeEntry(state, document.ctx.allocator, use);
+    _ = state.external.swapRemove(use);
 }
 
 const RebuildPayload = struct {
@@ -162,6 +179,7 @@ const RebuildTask = node_holds.ElementTask(RebuildPayload);
 /// DOM "children changed steps" (installed by SVGUseElement): `parent`'s
 /// children or a child's data changed.
 pub fn childrenChanged(parent: *NodeBase, change: mutation.ChildrenChange) void {
+    if (!parent.is_connected) return;
     if (!seen(parent)) return;
     const state = stateFor(parent) orelse return;
     // A text change moves no id; an insertion or removal may.
@@ -173,6 +191,7 @@ pub fn childrenChanged(parent: *NodeBase, change: mutation.ChildrenChange) void 
 /// never made here.
 pub fn attributeChanged(element: *Instance, local_name: []const u8, namespace: ?[]const u8) void {
     const node = instance_bridge.getNodeBaseUnaudited(element) orelse return;
+    if (!node.is_connected) return;
     if (!seen(node)) return;
     const state = stateFor(node) orelse return;
     mutated(state, node, namespace == null and std.mem.eql(u8, local_name, "id"));
@@ -206,6 +225,17 @@ fn stateFor(node: *NodeBase) ?*DocumentState {
     return state;
 }
 
+/// A mutation of a node that is not connected reaches neither: a referenced
+/// element is connected (its tree scope's getElementById found it), and only
+/// a connected element is in its tree's id map - Blink's Element::UpdateId
+/// returns for an element in no tree scope (!IsInTreeScope()), so no id
+/// observer (TreeScope::AddElementById / RemoveElementById ->
+/// IdTargetObserverRegistry::NotifyObservers) runs for it (chromium
+/// cdc82caac4d, core/dom/element.cc, core/dom/tree_scope.cc). The clones a
+/// rebuild assembles before it attaches them are such nodes: treated as
+/// moving ids, they queued a check of every use element, and an external
+/// one's check rebuilt it and so cloned again, without end (lane svguse1,
+/// GitHub #86). The callers return for them before this.
 fn mutated(state: *DocumentState, node: *NodeBase, ids_may_move: bool) void {
     // An instance's own change reaches no reference: a use-element shadow
     // tree's ids are not its document's, and its nodes are no referenced
@@ -271,7 +301,19 @@ fn rebuild(use: *Instance, reason: Reason) !void {
     // The entry is what later mutations are checked against: recorded
     // whether or not a tree comes of it, so an element that takes the id
     // builds one.
-    try recordEntry(state, allocator, use, if (resolved.same_document) resolved.target else null, resolved.id);
+    // An id that moves in this document never changes another document's
+    // element, so an external reference records no id to re-resolve on:
+    // Blink resolves a same-document target through an id observer on its
+    // tree scope and an external one through its resource document alone
+    // (SVGUseElement::ResolveTargetElement: ObserveTarget(target_id_observer_,
+    // OriginatingTreeScope(), ...) for !IsStructurallyExternal(), else
+    // document_content_->GetResourceTarget(); chromium cdc82caac4d,
+    // core/svg/svg_use_element.cc). Its tree is rebuilt when that document
+    // arrives (svg_resources UseLoad's delivery) or the href changes.
+    try recordEntry(state, allocator, use, if (resolved.same_document) resolved.target else null, if (resolved.same_document) resolved.id else "");
+    // SVG 2 5.5.3: the sheets the instances match are the other document's
+    // when the referenced element is there (`ruleSourceOf`).
+    try recordSource(state, allocator, use, if (resolved.same_document) null else resolved.target);
 
     const target = resolved.target orelse return;
     // "If the referenced element that results from resolving the URL is not
@@ -336,6 +378,86 @@ fn originatingScope(use: *Instance) *Instance {
         const host = useHostOfRoot(root) orelse return instance_bridge.getInstanceTyped(Instance, root) orelse element;
         element = host;
     }
+}
+
+// ============================================================================
+// Style scoping
+// ============================================================================
+
+/// Whose style sheets match the element instances of a use-element shadow
+/// tree (SVG 2 5.5.3).
+pub const RuleSource = union(enum) {
+    /// The sheets of a tree of the use element's own document: its root (the
+    /// document, or a shadow root).
+    tree: *NodeBase,
+    /// The sheets of the other document the instances were cloned from.
+    document: *Instance,
+    /// No sheets: the document the instances were cloned from is gone.
+    none,
+};
+
+/// SVG 2 5.5.3: when `root` is the root of a use-element shadow tree, whose
+/// style sheets match its element instances; null for any other root.
+///
+/// "The shadow tree maintains its own list of stylesheets, whose CSS rules
+/// are matched against elements in the shadow tree".
+///   - "When the referenced element is from the same document as the use
+///     element, the same document stylesheets will apply in both the
+///     original document and the shadow tree document fragment". The
+///     referenced element is in the tree the use element's reference
+///     resolved in (`originatingScope`): the use element's own tree, or -
+///     for an instance of a use element, in a nested use tree - the tree of
+///     the use element that generated it, recursively.
+///   - "When the referenced element is from an external document, the
+///     stylesheet objects generated when processing that document apply to
+///     the shadow tree": that document's (recorded when the tree was built).
+///
+/// Golden rule 2 (ruling svguse1-1): the browsers split, and the majorities
+/// are the spec's.
+///   - Blink (chromium cdc82caac4d, core/css/resolver/style_resolver.cc
+///     ScopedResolverFor and MatchElementScopeRules) takes the rules of the
+///     tree scope of an instance's CorrespondingElement() - the referencing
+///     document's tree for a same-document reference, the other document for
+///     an external one - and collects them with the instance's own tree root
+///     as the scope, so selectors are matched in the shadow tree
+///     (core/css/selector_checker.cc ParentElement and IsAtShadowHost: the
+///     use element is the featureless host);
+///   - Gecko (firefox 24ee853c9fe, servo/components/style/rule_collector.rs
+///     containing_shadow_ignoring_svg_use) matches an instance with the rules
+///     of the tree enclosing its use element, skipping use-element shadow
+///     trees - for an external reference too, which its comment calls Gecko's
+///     alone ("Gecko is the only engine supporting that"; w3c/svgwg#504) -
+///     in the shadow tree likewise;
+///   - WebKit (86e6d18dcd5, Source/WebCore/svg/SVGElement.cpp
+///     SVGElement::resolveCustomStyle) resolves an instance's style as the
+///     original element's, in the original's own document and tree: wpt.fyi
+///     (2358bd4835) shows Safari alone failing svg/struct/reftests/
+///     use-inheritance-001.svg and its :nth-child(of) variants.
+/// Whose sheets: the referenced element's document (Blink, WebKit). Matched
+/// how: on the instance, in its shadow tree (Blink, Gecko). Together, Blink's
+/// behaviour, which is the spec's. Not done: Blink alone also matches
+/// :target on an external use element's referenced element (selector_
+/// checker.cc MatchesExternalSVGUseTarget, which wpt.fyi's
+/// use-external-resource-target-pseudo-002.html shows only Chrome passing);
+/// no spec text says it.
+pub fn ruleSourceOf(root: *NodeBase) ?RuleSource {
+    var host = useHostOfRoot(root) orelse return null;
+    if (externalSource(host)) |document| return if (document.isLive()) .{ .document = document.instance } else .none;
+    while (true) {
+        const host_root = (instance_bridge.getNodeBase(host) orelse return .none).getRoot();
+        host = useHostOfRoot(host_root) orelse return .{ .tree = host_root };
+    }
+}
+
+/// The document `use`'s tree was cloned from, when it is another one.
+fn externalSource(use: *Instance) ?same_object.Link {
+    const node = instance_bridge.getNodeBase(use) orelse return null;
+    const document_node = node.getNodeDocument() orelse return null;
+    const document = instance_bridge.getInstanceTyped(Instance, document_node) orelse return null;
+    const state = stateOf(document, false) orelse return null;
+    const external = state.external.get(use) orelse return null;
+    if (!external.use.isLive()) return null;
+    return external.document;
 }
 
 /// The use element whose user-agent shadow root `root` is, if it is one.
@@ -485,6 +607,26 @@ fn recordEntry(state: *DocumentState, allocator: Allocator, use: *Instance, targ
         return;
     }
     try state.entries.append(allocator, .{ .use = same_object.Link.to(use), .target = link, .target_id = owned });
+}
+
+/// `use`'s tree comes from `external_target`'s document, or - null - from
+/// its own.
+fn recordSource(state: *DocumentState, allocator: Allocator, use: *Instance, external_target: ?*Instance) !void {
+    // Collected use elements go first.
+    var index = state.external.count();
+    while (index > 0) {
+        index -= 1;
+        if (!state.external.values()[index].use.isLive()) state.external.swapRemoveAt(index);
+    }
+    const target = external_target orelse {
+        _ = state.external.swapRemove(use);
+        return;
+    };
+    const source = (try interfaces.Node.get_ownerDocument(target)) orelse {
+        _ = state.external.swapRemove(use);
+        return;
+    };
+    try state.external.put(allocator, use, .{ .use = same_object.Link.to(use), .document = same_object.Link.to(source) });
 }
 
 fn removeEntry(state: *DocumentState, allocator: Allocator, use: *Instance) void {

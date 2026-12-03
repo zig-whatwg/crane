@@ -2,6 +2,7 @@ const std = @import("std");
 const runtime = @import("runtime");
 const webidl = @import("webidl");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
@@ -39,14 +40,24 @@ pub fn get_scale(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return error.NotImplemented;
 }
 
-/// Getter for xChannelSelector
+/// Filter Effects 1 (SVGFEDisplacementMapElement): xChannelSelector reflects xChannelSelector;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.fe_channel_selector).
 pub fn get_xChannelSelector(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "xChannelSelector",
+        .keywords = &dom.svg_enumerations.fe_channel_selector,
+    });
 }
 
-/// Getter for yChannelSelector
+/// Filter Effects 1 (SVGFEDisplacementMapElement): yChannelSelector reflects yChannelSelector;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.fe_channel_selector).
 pub fn get_yChannelSelector(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "yChannelSelector",
+        .keywords = &dom.svg_enumerations.fe_channel_selector,
+    });
 }

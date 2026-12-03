@@ -2,6 +2,7 @@ const std = @import("std");
 const runtime = @import("runtime");
 const webidl = @import("webidl");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
@@ -45,14 +46,24 @@ pub fn get_seed(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return error.NotImplemented;
 }
 
-/// Getter for stitchTiles
+/// Filter Effects 1 (SVGFETurbulenceElement): stitchTiles reflects stitchTiles;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.fe_turbulence_stitch_tiles).
 pub fn get_stitchTiles(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "stitchTiles",
+        .keywords = &dom.svg_enumerations.fe_turbulence_stitch_tiles,
+    });
 }
 
-/// Getter for type
+/// Filter Effects 1 (SVGFETurbulenceElement): type reflects feTurbulence's type;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.fe_turbulence_type).
 pub fn get_type(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "type",
+        .keywords = &dom.svg_enumerations.fe_turbulence_type,
+    });
 }
