@@ -471,6 +471,217 @@ pub fn parsePreserveAspectRatio(text: []const u8) ?PreserveAspectRatio {
 }
 
 // ============================================================================
+// Lengths (SVG 2 types.html 4.5.2, SVGLength)
+// ============================================================================
+
+/// A length's unit: a unitless number, a percentage, or a CSS length unit
+/// (CSS Values 4 6). SVGLength's ten constants name only the first ten;
+/// every other unit reads as SVG_LENGTHTYPE_UNKNOWN (4.5.2 unitType step 2)
+/// and is kept as written.
+pub const LengthUnit = enum {
+    number,
+    percentage,
+    em,
+    ex,
+    px,
+    cm,
+    mm,
+    in,
+    pt,
+    pc,
+    q,
+    rem,
+    rex,
+    ch,
+    rch,
+    ic,
+    ric,
+    cap,
+    rcap,
+    lh,
+    rlh,
+    vw,
+    vh,
+    vi,
+    vb,
+    vmin,
+    vmax,
+    svw,
+    svh,
+    svi,
+    svb,
+    svmin,
+    svmax,
+    lvw,
+    lvh,
+    lvi,
+    lvb,
+    lvmin,
+    lvmax,
+    dvw,
+    dvh,
+    dvi,
+    dvb,
+    dvmin,
+    dvmax,
+
+    /// The SVGLength constant for the unit (4.5.2's table), UNKNOWN (0)
+    /// for the rest.
+    pub fn constant(self: LengthUnit) u16 {
+        return switch (self) {
+            .number => 1,
+            .percentage => 2,
+            .em => 3,
+            .ex => 4,
+            .px => 5,
+            .cm => 6,
+            .mm => 7,
+            .in => 8,
+            .pt => 9,
+            .pc => 10,
+            else => 0,
+        };
+    }
+
+    /// The unit an SVGLength constant names; null for UNKNOWN and any
+    /// number that is no constant.
+    pub fn fromConstant(value: u16) ?LengthUnit {
+        return switch (value) {
+            1 => .number,
+            2 => .percentage,
+            3 => .em,
+            4 => .ex,
+            5 => .px,
+            6 => .cm,
+            7 => .mm,
+            8 => .in,
+            9 => .pt,
+            10 => .pc,
+            else => null,
+        };
+    }
+
+    /// The unit's canonical spelling (4.5.2 valueAsString step 3.4):
+    /// lowercase, "%" for a percentage, nothing for a number.
+    pub fn suffix(self: LengthUnit) []const u8 {
+        return switch (self) {
+            .number => "",
+            .percentage => "%",
+            else => @tagName(self),
+        };
+    }
+
+    /// How many user units (px) one of an absolute unit is (CSS Values 4
+    /// 6.2: 1in = 96px = 2.54cm = 25.4mm = 101.6Q = 72pt = 6pc), or null
+    /// for a relative unit.
+    pub fn absolutePixels(self: LengthUnit) ?f64 {
+        return switch (self) {
+            .number, .px => 1,
+            .cm => 96.0 / 2.54,
+            .mm => 96.0 / 25.4,
+            .q => 96.0 / 101.6,
+            .in => 96,
+            .pt => 96.0 / 72.0,
+            .pc => 16,
+            else => null,
+        };
+    }
+};
+
+pub const Length = struct {
+    value: f32 = 0,
+    unit: LengthUnit = .number,
+};
+
+fn lengthUnitNamed(name: []const u8) ?LengthUnit {
+    // CSS dimension units match ASCII case-insensitively (CSS Values 4 2.2).
+    var lower: [8]u8 = undefined;
+    if (name.len > lower.len) return null;
+    const folded = std.ascii.lowerString(&lower, name);
+    if (std.mem.eql(u8, folded, "number") or std.mem.eql(u8, folded, "percentage")) return null;
+    return std.meta.stringToEnum(LengthUnit, folded);
+}
+
+/// A [<length> | <percentage> | <number>] value (SVGLength.valueAsString's
+/// grammar; the length attributes' with their presentation-attribute
+/// <number>, types.html 4.2): a number, optionally followed directly by "%"
+/// or a CSS length unit; CSS whitespace around it.
+pub fn lengthAt(s: *Scanner) ?Length {
+    const start = s.pos;
+    const value = s.number() orelse return null;
+    var unit: LengthUnit = .number;
+    if (s.peek() == '%') {
+        s.pos += 1;
+        unit = .percentage;
+    } else {
+        const name = s.letters();
+        if (name.len > 0) {
+            unit = lengthUnitNamed(name) orelse {
+                s.pos = start;
+                return null;
+            };
+        }
+    }
+    if (s.peek()) |c| {
+        if (isNameStart(c) or c == '\\' or c == '%' or isDigit(c) or c == '.') {
+            s.pos = start;
+            return null;
+        }
+    }
+    return .{ .value = toFloat(value) orelse {
+        s.pos = start;
+        return null;
+    }, .unit = unit };
+}
+
+pub fn parseLength(text: []const u8) ?Length {
+    var s = Scanner.init(text);
+    s.skipWhitespace();
+    const length = lengthAt(&s) orelse return null;
+    if (!s.onlyWhitespaceLeft()) return null;
+    return length;
+}
+
+// ============================================================================
+// Lists (SVG 2 types.html 4.5.4; text.html x, y, dx, dy and rotate; Filter
+// Effects 1's values, tableValues and kernelMatrix)
+// ============================================================================
+
+/// A list of values separated by comma-wsp (SVG 2's list grammars:
+/// "[<length-percentage> | <number>]#" written with whitespace and/or a
+/// comma between items), each read by `item`. Empty or whitespace-only text
+/// is the empty list. One item that does not parse, a leading, trailing or
+/// doubled separator makes the whole list invalid: null (the attribute's
+/// initial value, the empty list), as Blink's SVGListPropertyHelper and
+/// Gecko's SVGLengthList::SetValueFromString refuse it whole.
+pub fn parseList(comptime T: type, allocator: std.mem.Allocator, text: []const u8, comptime item: fn (*Scanner) ?T) std.mem.Allocator.Error!?[]T {
+    var out: std.ArrayList(T) = .empty;
+    errdefer out.deinit(allocator);
+    var s = Scanner.init(text);
+    s.skipWhitespace();
+    if (s.atEnd()) return try out.toOwnedSlice(allocator);
+    while (true) {
+        const value = item(&s) orelse {
+            out.deinit(allocator);
+            return null;
+        };
+        try out.append(allocator, value);
+        const after = s.pos;
+        if (s.onlyWhitespaceLeft()) break;
+        s.pos = after;
+        if (!s.skipCommaWhitespace() or s.atEnd()) {
+            out.deinit(allocator);
+            return null;
+        }
+    }
+    return try out.toOwnedSlice(allocator);
+}
+
+pub fn numberAt(s: *Scanner) ?f32 {
+    return s.plainNumber();
+}
+
+// ============================================================================
 // Serializing (types.html 4.3.5)
 // ============================================================================
 
@@ -531,6 +742,22 @@ pub fn appendRect(out: *std.ArrayList(u8), allocator: std.mem.Allocator, rect: R
     try appendNumber(out, allocator, rect.width);
     try out.append(allocator, ' ');
     try appendNumber(out, allocator, rect.height);
+}
+
+/// A length's valueAsString (4.5.2 getter step 3): its number and its
+/// unit's canonical spelling.
+pub fn appendLength(out: *std.ArrayList(u8), allocator: std.mem.Allocator, length: Length) std.mem.Allocator.Error!void {
+    try appendNumber(out, allocator, length.value);
+    try out.appendSlice(allocator, length.unit.suffix());
+}
+
+/// A list's attribute text (4.3.5 reserialize, list types): the items'
+/// strings "joined and separated by single U+0020 SPACE characters".
+pub fn appendList(comptime T: type, out: *std.ArrayList(u8), allocator: std.mem.Allocator, items: []const T, comptime append: fn (*std.ArrayList(u8), std.mem.Allocator, T) std.mem.Allocator.Error!void) std.mem.Allocator.Error!void {
+    for (items, 0..) |value, i| {
+        if (i > 0) try out.append(allocator, ' ');
+        try append(out, allocator, value);
+    }
 }
 
 /// preserveAspectRatio text (coords.html 8.15.4 align setter steps 3-6).
@@ -601,5 +828,30 @@ test "formatNumber: the shortest text that reads back as the float" {
     try testing.expectEqualStrings("-2", formatNumber(&buffer, -2));
     for ([_]f32{ 1.0 / 3.0, std.math.floatMax(f32), -std.math.floatMax(f32), 1e-7, 123456.789 }) |value| {
         try testing.expectEqual(@as(?f32, value), parseNumber(formatNumber(&buffer, value)));
+    }
+}
+
+test "lengths: a number, a percentage or a CSS length unit, case-insensitive" {
+    try testing.expectEqual(Length{ .value = 10, .unit = .px }, parseLength(" 10px ").?);
+    try testing.expectEqual(Length{ .value = 5, .unit = .percentage }, parseLength("5%").?);
+    try testing.expectEqual(Length{ .value = 4, .unit = .q }, parseLength("4Q").?);
+    try testing.expectEqual(Length{ .value = 3, .unit = .number }, parseLength("3").?);
+    try testing.expectEqual(@as(u16, 0), LengthUnit.rem.constant());
+    for ([_][]const u8{ "10 px", "10pxx", "px", "", "10%%", "1number", "5percentage" }) |invalid| {
+        try testing.expect(parseLength(invalid) == null);
+    }
+}
+
+test "lists: comma-wsp separated, empty text the empty list, one bad item the whole list invalid" {
+    const allocator = testing.allocator;
+    const three = (try parseList(Length, allocator, "1 2px,3%", lengthAt)).?;
+    defer allocator.free(three);
+    try testing.expectEqual(@as(usize, 3), three.len);
+    try testing.expectEqual(LengthUnit.percentage, three[2].unit);
+    const empty = (try parseList(f32, allocator, "  ", numberAt)).?;
+    defer allocator.free(empty);
+    try testing.expectEqual(@as(usize, 0), empty.len);
+    for ([_][]const u8{ "1 x", "1,", ",1", "1,,2" }) |invalid| {
+        try testing.expect((try parseList(f32, allocator, invalid, numberAt)) == null);
     }
 }
