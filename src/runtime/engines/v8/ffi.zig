@@ -3162,7 +3162,16 @@ pub const FinalizerSliceStats = extern struct {
     /// now, and records of earlier collections that wait now.
     latest_batch: u64,
     older_waiting: u64,
+    /// Finalizers that ran at a binding's return into a callback's script
+    /// because the agent had passed a depth-zero safe point since their
+    /// collection (v8_wrapper.cpp `IsolateData::cleared_epoch`; lane
+    /// finpile1).
+    cleared_in_callback: u64,
 };
+
+comptime {
+    std.debug.assert(@sizeOf(FinalizerSliceStats) == 11 * @sizeOf(u64));
+}
 
 /// `isolate`'s FinalizerSliceStats now; all 0 for an isolate with no record.
 pub extern fn v8_Debug_FinalizerSlices(isolate: *Isolate, out: *FinalizerSliceStats) void;

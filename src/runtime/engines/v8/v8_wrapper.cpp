@@ -4197,7 +4197,12 @@ struct CraneFinalizerSliceStats {
     uint64_t older_left_max;
     uint64_t latest_batch;
     uint64_t older_waiting;
+    /// Finalizers that ran at a binding's return into a callback's script
+    /// because the agent had passed a depth-zero safe point since their
+    /// collection (`IsolateData::cleared_epoch`; lane finpile1).
+    uint64_t cleared_in_callback;
 };
+static_assert(sizeof(CraneFinalizerSliceStats) == 11 * sizeof(uint64_t), "ffi.zig's FinalizerSliceStats mirrors CraneFinalizerSliceStats");
 
 struct IsolateData {
     // Installed before Isolate::Initialize: V8 caches runners while setting up
