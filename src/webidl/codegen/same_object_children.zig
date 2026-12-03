@@ -338,6 +338,21 @@ pub const entries = [_]Entry{
     .{ .definer = "SVGAnimatedLengthList", .attribute = "animVal", .made_by = "impls/SVGAnimatedLengthList.zig get_animVal: a new SVGLengthList reflecting the element (interfaces.SVGLengthList.initWith); its deinit releases its own element hold and detaches its live items" },
     .{ .definer = "SVGAnimatedNumberList", .attribute = "baseVal", .made_by = "impls/SVGAnimatedNumberList.zig get_baseVal: a new SVGNumberList reflecting the element (interfaces.SVGNumberList.initWith); its deinit releases its own element hold and detaches its live items" },
     .{ .definer = "SVGAnimatedNumberList", .attribute = "animVal", .made_by = "impls/SVGAnimatedNumberList.zig get_animVal: a new SVGNumberList reflecting the element (interfaces.SVGNumberList.initWith); its deinit releases its own element hold and detaches its live items" },
+    // The transform, point and string lists, an SVGTransform's matrix object
+    // and currentTranslate (lane svgtyped1, batch C): each impl makes its
+    // object per call and keeps no copy.
+    .{ .definer = "SVGGraphicsElement", .attribute = "transform", .made_by = "impls/SVGGraphicsElement.zig get_transform: a new SVGAnimatedTransformList (interfaces.SVGAnimatedTransformList.initWith); its deinit releases its own element hold" },
+    .{ .definer = "SVGClipPathElement", .attribute = "transform", .made_by = "impls/SVGClipPathElement.zig get_transform: a new SVGAnimatedTransformList (interfaces.SVGAnimatedTransformList.initWith); its deinit releases its own element hold" },
+    .{ .definer = "SVGGradientElement", .attribute = "gradientTransform", .made_by = "impls/SVGGradientElement.zig get_gradientTransform: a new SVGAnimatedTransformList (interfaces.SVGAnimatedTransformList.initWith); its deinit releases its own element hold" },
+    .{ .definer = "SVGPatternElement", .attribute = "patternTransform", .made_by = "impls/SVGPatternElement.zig get_patternTransform: a new SVGAnimatedTransformList (interfaces.SVGAnimatedTransformList.initWith); its deinit releases its own element hold" },
+    .{ .definer = "SVGAnimatedTransformList", .attribute = "baseVal", .made_by = "impls/SVGAnimatedTransformList.zig get_baseVal: a new SVGTransformList reflecting the element (interfaces.SVGTransformList.initWith); its deinit releases its own element hold and detaches its live items" },
+    .{ .definer = "SVGAnimatedTransformList", .attribute = "animVal", .made_by = "impls/SVGAnimatedTransformList.zig get_animVal: a new SVGTransformList reflecting the element (interfaces.SVGTransformList.initWith); its deinit releases its own element hold and detaches its live items" },
+    .{ .definer = "SVGTransform", .attribute = "matrix", .made_by = "impls/SVGTransform.zig get_matrix: a new SVGMatrix reflecting the transform (interfaces.SVGMatrix.initWith); its deinit forgets its own edge to the transform" },
+    .{ .definer = "SVGAnimatedPoints", .attribute = "points", .made_by = "impls/SVGAnimatedPoints.zig get_points: a new SVGPointList reflecting the element (interfaces.SVGPointList.initWith); its deinit releases its own element hold and detaches its live items" },
+    .{ .definer = "SVGAnimatedPoints", .attribute = "animatedPoints", .made_by = "impls/SVGAnimatedPoints.zig get_animatedPoints: a new SVGPointList reflecting the element (interfaces.SVGPointList.initWith); its deinit releases its own element hold and detaches its live items" },
+    .{ .definer = "SVGTests", .attribute = "requiredExtensions", .made_by = "impls/SVGTests.zig get_requiredExtensions: a new SVGStringList reflecting the element (interfaces.SVGStringList.initWith); its deinit releases its own element hold and its strings" },
+    .{ .definer = "SVGTests", .attribute = "systemLanguage", .made_by = "impls/SVGTests.zig get_systemLanguage: a new SVGStringList reflecting the element (interfaces.SVGStringList.initWith); its deinit releases its own element hold and its strings" },
+    .{ .definer = "SVGSVGElement", .attribute = "currentTranslate", .made_by = "impls/SVGSVGElement.zig get_currentTranslate: a new SVGPoint representing the element's current translation (interfaces.SVGPoint.initWith); its deinit releases its own element hold" },
 };
 
 /// The entry for `definer`'s `attribute`, or null (the default: the impl

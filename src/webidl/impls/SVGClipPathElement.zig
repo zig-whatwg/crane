@@ -33,8 +33,13 @@ pub fn get_clipPathUnits(instance: *runtime.Instance) anyerror!*runtime.Instance
     });
 }
 
-/// Getter for transform
+/// CSS Masking 1 SVGClipPathElement: transform reflects the clipPath
+/// element's transform presentation attribute, an SVGAnimatedTransformList
+/// kept by the generated [SameObject] cache (restated [SameObject] in
+/// specs/supplementary/svg-typed-same-object.idl, as the browsers keep one).
 pub fn get_transform(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedTransformList.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_lists.transform,
+    });
 }

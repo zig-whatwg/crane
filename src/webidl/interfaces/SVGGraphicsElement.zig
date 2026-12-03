@@ -377,7 +377,7 @@ pub const SVGGraphicsElement = struct {
             return cached;
         }
         const value = try SVGGraphicsElementImpl.get_transform(instance);
-        try @import("dom").same_object_cache.made(instance, value, "transform", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "transform", .per_miss);
         state.own.cached_transform = value;
         return value;
     }
@@ -390,7 +390,7 @@ pub const SVGGraphicsElement = struct {
             return cached;
         }
         const value = try mixins.SVGTests.get_requiredExtensions(instance);
-        try @import("dom").same_object_cache.made(instance, value, "requiredExtensions", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "requiredExtensions", .per_miss);
         state.own.cached_requiredExtensions = value;
         return value;
     }
@@ -403,7 +403,7 @@ pub const SVGGraphicsElement = struct {
             return cached;
         }
         const value = try mixins.SVGTests.get_systemLanguage(instance);
-        try @import("dom").same_object_cache.made(instance, value, "systemLanguage", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "systemLanguage", .per_miss);
         state.own.cached_systemLanguage = value;
         return value;
     }

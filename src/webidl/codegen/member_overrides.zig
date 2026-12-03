@@ -159,6 +159,8 @@ pub const table = [_]Override{
     .{ .interface = "SVGFEColorMatrixElement", .member = "values", .file = svg_typed_file, .reason = svg_typed_same_object },
     .{ .interface = "SVGComponentTransferFunctionElement", .member = "tableValues", .file = svg_typed_file, .reason = svg_typed_same_object },
     .{ .interface = "SVGFEConvolveMatrixElement", .member = "kernelMatrix", .file = svg_typed_file, .reason = svg_typed_same_object },
+    // Lane svgtyped1, batch C.
+    .{ .interface = "SVGClipPathElement", .member = "transform", .file = svg_typed_file, .reason = svg_typed_same_object },
 };
 
 /// The override for `interface`'s `member`, in `entries`.

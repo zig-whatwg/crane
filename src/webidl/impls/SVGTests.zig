@@ -7,6 +7,7 @@ const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
 const callbacks = @import("callbacks");
+const dom = @import("dom");
 const SVGTests = interfaces.SVGTests;
 
 pub const State = SVGTests.State;
@@ -39,14 +40,23 @@ pub fn deinit(instance: *runtime.Instance) void {
     _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
 }
 
-/// Getter for requiredExtensions
+/// SVG 2 types.html 4.7.2: requiredExtensions reflects the
+/// requiredExtensions attribute (struct.html 5.6.4: a list of URL tokens
+/// separated by spaces), an SVGStringList made per call and kept by the
+/// generated [SameObject] cache (same_object_children.zig: made per miss).
 pub fn get_requiredExtensions(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return stringList(instance, &dom.svg_lists.required_extensions);
 }
 
-/// Getter for systemLanguage
+/// systemLanguage reflects the systemLanguage attribute (struct.html
+/// 5.6.5: "a set of comma-separated tokens").
 pub fn get_systemLanguage(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return stringList(instance, &dom.svg_lists.system_language);
+}
+
+fn stringList(element: *runtime.Instance, descriptor: *const dom.svg_lists.StringDescriptor) !*runtime.Instance {
+    return interfaces.SVGStringList.initWith(element.ctx.allocator, element.ctx, .{
+        .reflected_element = element,
+        .reflected = descriptor,
+    });
 }

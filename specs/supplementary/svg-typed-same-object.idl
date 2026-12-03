@@ -200,3 +200,13 @@ partial interface SVGComponentTransferFunctionElement {
 partial interface SVGFEConvolveMatrixElement {
   [SameObject] readonly attribute SVGAnimatedNumberList kernelMatrix;
 };
+
+// Batch C: CSS Masking 1's clipPath transform (Blink: SVGClipPathElement is
+// an SVGTransformableElement, svg_transformable_element.h
+// Member<SVGAnimatedTransformList> transform_; Gecko: an
+// SVGTransformableElement, its mTransforms' DOMSVGAnimatedTransformList
+// tear-off; WebKit: an SVGGraphicsElement, SVGTransformable's const
+// Ref<SVGAnimatedTransformList> m_transform).
+partial interface SVGClipPathElement {
+  [SameObject] readonly attribute SVGAnimatedTransformList transform;
+};
