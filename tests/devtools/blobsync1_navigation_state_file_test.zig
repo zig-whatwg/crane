@@ -11,9 +11,9 @@
 //! NavigationDestination.getState() (7.2.6.10.3) deserialize. Blink keeps
 //! the state's BlobDataHandles (NavigationApi::SerializeState,
 //! NavigationHistoryEntry::getState), Gecko its BlobImpls
-//! (nsStructuredCloneContainer, Navigation::Navigate); a cross-document
-//! navigation's state is read in the new document from the entry ([ruling
-//! blobsync1-1]).
+//! (nsStructuredCloneContainer, Navigation::Navigate); an entry keeps its
+//! state after its document is gone, and another document reads it from
+//! the entry ([ruling blobsync1-1]).
 
 const std = @import("std");
 const testing = std.testing;
@@ -46,29 +46,46 @@ test "updateCurrentEntry and a same-document navigate of a File whose file is go
     ));
 }
 
-test "a cross-document navigate and reload carry the File to the new document, which reads the file as it is then" {
+test "an entry keeps its navigation API state's File after its document is gone; a reload with it reads the file as it is then" {
     var page: FilePage = undefined;
     try page.open();
     defer page.close();
     try page.write("kept.txt", "kept-bytes");
     try page.select("kept.txt");
+    try testing.expectEqualStrings("updated", try page.evaluate(
+        \\(() => {
+        \\  navigation.updateCurrentEntry({ state: { f: document.getElementById('f').files[0] } });
+        \\  return 'updated';
+        \\})()
+    ));
+    // Another document: the entry before it, not current and not its
+    // document's any more, still has its state (navigation-api/state/
+    // cross-document-getState.html), read into this document's realm.
     const next = try page.url("/echo?next");
-    try page.navigateBy(try std.fmt.allocPrint(page.h.arena(), "(() => {{ navigation.navigate('{s}', {{ state: {{ f: document.getElementById('f').files[0] }} }}); return 'ok'; }})()", .{next}));
-    const describe_state =
+    try page.navigateBy(try std.fmt.allocPrint(page.h.arena(), "(() => {{ location.href = '{s}'; return 'ok'; }})()", .{next}));
+    const describe_first =
         \\(async () => {
-        \\  const state = navigation.currentEntry.getState();
+        \\  const state = navigation.entries()[navigation.currentEntry.index - 1].getState();
         \\  const f = state && state.f;
         \\  if (!(f instanceof File)) return 'state ' + JSON.stringify(state);
         \\  const read = await f.text().then(t => 'read ' + t, e => e.name);
         \\  return location.search + ' ' + f.name + ' ' + f.size + ' ' + read;
         \\})()
     ;
-    try testing.expectEqualStrings("?next kept.txt 10 read kept-bytes", try page.evaluate(describe_state));
-    // The new document's File is the file's: gone now, it fails.
+    try testing.expectEqualStrings("?next kept.txt 10 read kept-bytes", try page.evaluate(describe_first));
+    // Its File is the file's: gone now, it fails.
     try page.delete("kept.txt");
-    try testing.expectEqualStrings("?next kept.txt 10 NotFoundError", try page.evaluate(describe_state));
-    // reload() with that File as its state: serialized again as a handle,
-    // and read in the reloaded document.
-    try page.navigateBy("(() => { navigation.reload({ state: navigation.currentEntry.getState() }); return 'ok'; })()");
-    try testing.expectEqualStrings("?next kept.txt 10 NotFoundError", try page.evaluate(describe_state));
+    try testing.expectEqualStrings("?next kept.txt 10 NotFoundError", try page.evaluate(describe_first));
+    // reload() with that File as its state (HTML 7.4.3 "reload" steps
+    // 1.2-1.3): serialized again as a handle, and read in the reloaded
+    // document from its entry.
+    try page.navigateBy("(() => { navigation.reload({ state: navigation.entries()[navigation.currentEntry.index - 1].getState() }); return 'ok'; })()");
+    try testing.expectEqualStrings("?next kept.txt 10 NotFoundError", try page.evaluate(
+        \\(async () => {
+        \\  const state = navigation.currentEntry.getState();
+        \\  const f = state && state.f;
+        \\  if (!(f instanceof File)) return 'state ' + JSON.stringify(state);
+        \\  return location.search + ' ' + f.name + ' ' + f.size + ' ' + await f.text().then(t => 'read ' + t, e => e.name);
+        \\})()
+    ));
 }
