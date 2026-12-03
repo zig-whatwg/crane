@@ -203,6 +203,16 @@ fn prepareScriptElementFor(
         return false;
     }
 
+    // SVG 2 5.5.1: "Within a use-element shadow tree, script elements are
+    // inert (do not execute)" - an instance, or a script put there. Gecko
+    // returns here, before the algorithm changes anything
+    // (ScriptElement::MaybeProcessScript: IsInSVGUseShadowTree; firefox
+    // 8f4b9076fe39); no HTML element is instanced (dom.svg_use_shadow
+    // isLeftOut), so this one was inserted by script, which Chrome 157 runs
+    // and Firefox 161 does not (crane/useclone1-use-instances-svg-subtree.html):
+    // the spec and Firefox (ruling useclone1-1).
+    if (dom.svg_use_shadow.isInUseTree(script_element)) return false;
+
     // Step 2: Let parser document be el's parser document
     const parser_document = state.parser_document;
 
@@ -1816,6 +1826,16 @@ fn prepareSvgScriptElement(allocator: std.mem.Allocator, element: *runtime.Insta
     const state = svgScriptState(element) orelse return;
     // Step 1.
     if (state.already_started) return;
+    // SVG 2 5.5.1: "Within a use-element shadow tree, script elements are
+    // inert (do not execute)": an instanced script - or one script put in a
+    // use tree - is never prepared, its "already started" left as cloned.
+    // Gecko returns here (ScriptElement::MaybeProcessScript:
+    // IsInSVGUseShadowTree; firefox 8f4b9076fe39), which covers a clone that
+    // never started - a type made JavaScript after it became connected, a
+    // script another document's parser made - as svg/struct/scripted/
+    // use-script-not-executed.html pins (all three pass; Blink and WebKit
+    // instance no script). Ruling useclone1-1.
+    if (dom.svg_use_shadow.isInUseTree(element)) return;
     // Steps 2-3: the parser document is let go of; step 14 restores it.
     const parser_inserted = state.parser_inserted or from_parser_end_tag;
     state.parser_inserted = false;
@@ -3511,7 +3531,18 @@ fn setUpScriptRequest(request: *fetch.internal.InternalRequest, element: *runtim
     if (nonce.len > 0) try request.setCryptographicNonceMetadata(nonce);
     try request.setIntegrityMetadata(getAttribute(element, "integrity") orelse "");
     const state = script_element_state.of(element);
-    request.parser_metadata = if (state != null and state.?.parser_document != null) .parser_inserted else .not_parser_inserted;
+    // Step 32: "Let parser metadata be "parser-inserted" if el is
+    // parser-inserted, and "not-parser-inserted" otherwise" - for an SVG
+    // script too, which is HTML's (SVG 2 15.2) and keeps its own flag
+    // (prepareSvgScriptElement step 14). CSP 3 6.7.1.1 step 1.3.1: under
+    // 'strict-dynamic' "If the request's parser metadata is
+    // "parser-inserted", return "Blocked"" - read from the HTML state alone,
+    // a parsed or document.write()n SVG <script href> was fetched as
+    // not-parser-inserted and ran (svg/struct/scripted/use-script-not-
+    // executed.html, crane/useclone1-svg-script-strict-dynamic.html; Chrome,
+    // Firefox and Safari block it). Ruling useclone1-6.
+    const parser_inserted = if (state) |s| s.parser_document != null else if (svgScriptState(element)) |flags| flags.parser_inserted else false;
+    request.parser_metadata = if (parser_inserted) .parser_inserted else .not_parser_inserted;
     request.render_blocking = if (state) |s| s.fetch_render_blocking else false;
     request.referrer_policy = fetch.internal.policy_container.referrerPolicyFromAttribute(getAttribute(element, "referrerpolicy"));
 }

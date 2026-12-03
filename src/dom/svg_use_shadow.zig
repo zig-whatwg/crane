@@ -28,16 +28,17 @@
 //!     anew (Blink BuildPendingResource -> DetachShadowTree +
 //!     AttachShadowTree), skipping it when an ancestor use is about to
 //!     replace this one;
-//!   - elements outside the allow-list are not instanced
-//!     (IsDisallowedElement: a, circle, desc, ellipse, g, image, line,
-//!     metadata, path, polygon, polyline, rect, svg, switch, symbol, text,
-//!     textPath, title, tspan, use, and the animation elements - Blink ships
-//!     SvgUseInstanceAnimations stable; Gecko instances every element, so
-//!     the animation elements are two browsers' - and no element outside
-//!     SVG). <script> is not on it, so scripts stay inert. Crane clones node
-//!     by node and leaves the disallowed subtrees out, where Blink deep-clones
-//!     and removes them (PostProcessInstanceTree): nothing outside the list
-//!     is ever created;
+//!   - every SVG element of the referenced subtree is instanced but
+//!     foreignObject, and no element outside SVG is (`isLeftOut`, which
+//!     cites the browsers: SVG 2's "any valid SVG document subtree" as
+//!     Firefox ships it, less what all three leave out). Crane clones node by
+//!     node and leaves those subtrees out, where Blink and Gecko deep-clone
+//!     and remove them (PostProcessInstanceTree, RemoveForbiddenNodes):
+//!     nothing left out is ever created. What an instance must not do is the
+//!     algorithms' own: "script elements are inert" (prepare the script
+//!     element returns for one, html/script_execution.zig) and a style
+//!     element makes no sheet (html/style_block.zig), both through
+//!     `isInUseTree`;
 //!   - a reference is circular when the referenced element is the use
 //!     element or a shadow-including ancestor of it, or when an ancestor
 //!     (through shadow hosts) carries the referenced element's id in the
@@ -317,9 +318,18 @@ fn rebuild(use: *Instance, reason: Reason) !void {
 
     const target = resolved.target orelse return;
     // "If the referenced element that results from resolving the URL is not
-    // an SVG element, then the reference is invalid"; Blink also refuses an
-    // element off the allow-list.
-    if (isDisallowed(target)) return;
+    // an SVG element, then the reference is invalid"; nor is a foreignObject,
+    // which no instance tree holds (`isLeftOut`). Golden rule 2 (ruling
+    // useclone1-3): any other SVG element may be referenced, as the spec
+    // says. The browsers refuse more, each its own set, and none states
+    // intent: Gecko only an SVGGraphicsElement (SVGUseElement::
+    // UpdateShadowTree, SVGGraphicsElement::FromNodeOrNull; firefox
+    // 8f4b9076fe39 - probed in Firefox 161: defs, symbol, a, switch, g, text
+    // build, title, desc, metadata and linearGradient do not), Blink and
+    // WebKit their SVG 1.1 lists (IsDisallowedElement, isDisallowedElement:
+    // title, desc, metadata build, defs does not; Blink's lag on cloning
+    // whole subtrees is crbug 386610909, open).
+    if (isLeftOut(target)) return;
     // "If the referenced element is a (shadow-including) ancestor of the use
     // element, then this is an invalid circular reference."
     if (try hasCycle(use, target)) return;
@@ -474,22 +484,58 @@ fn isSvgNamed(element: *Instance, name: []const u8) bool {
     return std.mem.eql(u8, data.namespaceSlice() orelse "", svg_namespace) and std.mem.eql(u8, data.localName(), name);
 }
 
-/// Blink IsDisallowedElement (svg_use_element.cc), with its stable
-/// SvgUseInstanceAnimations list: anything not SVG, and any SVG element off
-/// the list.
-fn isDisallowed(element: *Instance) bool {
+/// Whether a use-element shadow tree leaves `element` and its subtree out:
+/// it is not an SVG element, or it is a foreignObject.
+///
+/// SVG 2 5.5.1: "Previous versions of SVG restricted the contents of the
+/// shadow tree to SVG graphics elements. This specification allows any valid
+/// SVG document subtree to be cloned."
+///   - Every other SVG element is instanced (golden rule 2, the spec updated
+///     and one browser shipping it; rulings svguse1-3, useclone1-2): Gecko
+///     instances every SVG element but foreignObject from the same document
+///     (SVGUseElement.cpp RemoveForbiddenNodes, pref
+///     svg.use-element.graphics-element-restrictions = 1; firefox
+///     8f4b9076fe39; probed in Firefox 161: defs, gradients, pattern, mask,
+///     clipPath, marker, filter, style, script, view, animate, set and an
+///     unknown SVG element are instanced). Blink lags - it instances SVG
+///     1.1's list (IsDisallowedElement, chromium cafa3cc4d43), and its own
+///     WPT commit 1682bdf5b4 (svg/styling/use-element-non-rendered-has-
+///     selector.html, -sibling-selector.html) says so: "we do not clone all
+///     elements into the <use> tree, contrary to what the SVG2 spec says"
+///     (crbug 386610909, open); WebKit keeps the same list
+///     (isDisallowedElement, WebKit 8f0490eaf51). Another document's subtree
+///     follows the same rule: Gecko keeps only graphics elements there, by a
+///     pref ("a compromise", its comment), while Blink lags - one declining
+///     is no alignment.
+///   - foreignObject and every element outside SVG are left out (golden rule
+///     2, the spec updated and all three intentionally not following it;
+///     ruling useclone1-1): Gecko bug 2080652 (34184ccdb968, 2026-10-21,
+///     WPT export 73a91427c4: "Forbid foreignObject in <svg:use>. Even
+///     same-origin. This introduces a lot of security edge cases like
+///     clonable shadow DOM etc. Matches other engines."); Blink's
+///     PostProcessInstanceTree names "<foreignObject>" as the element its
+///     list removes; WebKit's list has none of them; svgwg#876 (open): the
+///     WG's 2025-11-20 minutes say the spec text should follow the
+///     implementations, and none draws a foreignObject or loads a frame in a
+///     use tree. svg/struct/reftests/use-foreignObject.html fails in all three
+///     (wpt.fyi 8becd6459e, 2026-12-02). So no HTML element - no frame,
+///     media element, form control, script or custom element - is ever
+///     instanced.
+fn isLeftOut(element: *Instance) bool {
     const data = element_data.of(element) orelse return true;
     if (!std.mem.eql(u8, data.namespaceSlice() orelse "", svg_namespace)) return true;
-    const allowed = [_][]const u8{
-        "a",             "circle", "desc",   "ellipse", "g",    "image",    "line",  "metadata", "path", "polygon", "polyline",
-        "rect",          "svg",    "switch", "symbol",  "text", "textPath", "title", "tspan",    "use",  "animate", "animateTransform",
-        "animateMotion", "mpath",  "set",
-    };
-    const name = data.localName();
-    for (allowed) |candidate| {
-        if (std.mem.eql(u8, name, candidate)) return false;
-    }
-    return true;
+    return std.mem.eql(u8, data.localName(), "foreignObject");
+}
+
+/// Whether `element` is in a use-element shadow tree: an element instance,
+/// or a node script put there. The algorithms that make an instance inert
+/// ask it ("script elements are inert"; a style element makes no sheet). A
+/// document that never recorded a use tree answers with one bit (`seen`):
+/// its trees are recorded before they are cloned (`rebuild`).
+pub fn isInUseTree(element: *Instance) bool {
+    const node = instance_bridge.getNodeBase(element) orelse return false;
+    if (!seen(node)) return false;
+    return useHostOfRoot(node.getRoot()) != null;
 }
 
 /// SVG 2 5.5's invalid circular reference, as Blink's HasCycleUseReferencing
@@ -529,8 +575,8 @@ fn parentOrHost(element: *Instance) ?*Instance {
 }
 
 /// The element instances: `target` and its subtree cloned node by node into
-/// `document` (importNode, shallow, for each), the disallowed elements and
-/// what they hold left out.
+/// `document` (importNode, shallow, for each), the elements `isLeftOut`
+/// names and what they hold left out.
 fn cloneInstanceTree(allocator: Allocator, document: *Instance, target: *Instance) !*Instance {
     const root = try shallowClone(document, target);
     const Frame = struct { source: ?*Instance, clone: *Instance };
@@ -546,7 +592,7 @@ fn cloneInstanceTree(allocator: Allocator, document: *Instance, target: *Instanc
         frame.source = try interfaces.Node.get_nextSibling(source);
         const parent_clone = frame.clone;
         const node_type = try interfaces.Node.get_nodeType(source);
-        if (node_type == interfaces.Node.get_ELEMENT_NODE() and isDisallowed(source)) continue;
+        if (node_type == interfaces.Node.get_ELEMENT_NODE() and isLeftOut(source)) continue;
         const copy = try shallowClone(document, source);
         _ = try interfaces.Node.call_appendChild(parent_clone, copy);
         if (node_type == interfaces.Node.get_ELEMENT_NODE()) {
