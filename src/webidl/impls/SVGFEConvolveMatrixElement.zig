@@ -22,52 +22,83 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for in1
+/// Filter Effects 1: in1 reflects the in attribute, an SVGAnimatedString
+/// (SVG 2 types.html 4.6.7), one object per element.
 pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedString.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "in",
+    });
 }
 
-/// Getter for orderX
+/// Filter Effects 1 9.9: order's first integer, reflected as an SVGAnimatedInteger (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_convolve_matrix.order_x): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_orderX(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedInteger.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_convolve_matrix.order_x,
+    });
 }
 
-/// Getter for orderY
+/// Filter Effects 1 9.9: order's second integer, reflected as an SVGAnimatedInteger (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_convolve_matrix.order_y): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_orderY(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedInteger.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_convolve_matrix.order_y,
+    });
 }
 
-/// Getter for kernelMatrix
+/// Filter Effects 1 9.9: kernelMatrix reflects the kernelMatrix attribute, an SVGAnimatedNumberList (SVG 2 types.html
+/// 4.6; dom.svg_lists.kernel_matrix), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_kernelMatrix(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumberList.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_lists.kernel_matrix,
+    });
 }
 
-/// Getter for divisor
+/// Filter Effects 1 9.9: divisor, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_convolve_matrix.divisor): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_divisor(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_convolve_matrix.divisor,
+    });
 }
 
-/// Getter for bias
+/// Filter Effects 1 9.9: bias, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_convolve_matrix.bias): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_bias(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_convolve_matrix.bias,
+    });
 }
 
-/// Getter for targetX
+/// Filter Effects 1 9.9: targetX, reflected as an SVGAnimatedInteger (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_convolve_matrix.target_x): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_targetX(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedInteger.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_convolve_matrix.target_x,
+    });
 }
 
-/// Getter for targetY
+/// Filter Effects 1 9.9: targetY, reflected as an SVGAnimatedInteger (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_convolve_matrix.target_y): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_targetY(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedInteger.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_convolve_matrix.target_y,
+    });
 }
 
 /// Filter Effects 1 (SVGFEConvolveMatrixElement): edgeMode reflects feConvolveMatrix's edgeMode;
@@ -81,20 +112,32 @@ pub fn get_edgeMode(instance: *runtime.Instance) anyerror!*runtime.Instance {
     });
 }
 
-/// Getter for kernelUnitLengthX
+/// Filter Effects 1 9.9: kernelUnitLength's first number, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.kernel_unit_length.x): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_kernelUnitLengthX(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.kernel_unit_length.x,
+    });
 }
 
-/// Getter for kernelUnitLengthY
+/// Filter Effects 1 9.9: kernelUnitLength's second number, reflected as an SVGAnimatedNumber (SVG 2 types.html
+/// 4.6; dom.svg_reflection.kernel_unit_length.y): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_kernelUnitLengthY(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumber.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.kernel_unit_length.y,
+    });
 }
 
-/// Getter for preserveAlpha
+/// Filter Effects 1 9.9: preserveAlpha, reflected as an SVGAnimatedBoolean (SVG 2 types.html
+/// 4.6; dom.svg_reflection.fe_convolve_matrix.preserve_alpha): one object per element, kept by the
+/// generated [SameObject] cache.
 pub fn get_preserveAlpha(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedBoolean.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.fe_convolve_matrix.preserve_alpha,
+    });
 }

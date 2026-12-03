@@ -22,10 +22,13 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for in1
+/// Filter Effects 1: in1 reflects the in attribute, an SVGAnimatedString
+/// (SVG 2 types.html 4.6.7), one object per element.
 pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedString.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "in",
+    });
 }
 
 /// Filter Effects 1 (SVGFEColorMatrixElement): type reflects feColorMatrix's type;
@@ -39,8 +42,12 @@ pub fn get_type(instance: *runtime.Instance) anyerror!*runtime.Instance {
     });
 }
 
-/// Getter for values
+/// Filter Effects 1 9.7: values reflects the values attribute, an SVGAnimatedNumberList (SVG 2 types.html
+/// 4.6; dom.svg_lists.color_matrix_values), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_values(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumberList.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_lists.color_matrix_values,
+    });
 }

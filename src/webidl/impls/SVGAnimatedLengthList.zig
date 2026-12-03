@@ -1,52 +1,77 @@
-//! Implementation for SVGAnimatedLengthList interface
+//! SVG 2 4.6.10: the reflection of a list attribute. baseVal and animVal are
+//! SVGLengthList objects reflecting it (animVal read only, reading the animated
+//! value: ruling svgtyped1-1), each made on its getter's first read and kept
+//! by the generated [SameObject] cache (same_object_children.zig: made per
+//! miss).
+//!
+//! The MemberHold keeps the element alive for this object's lifetime -
+//! SVGAnimatedEnumeration's shape.
+//! https://w3c.github.io/svgwg/svg2-draft/types.html#InterfaceSVGAnimatedLengthList
 
 const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
-const typedefs = @import("typedefs");
-const enums = @import("enums");
-const dictionaries = @import("dictionaries");
-const callbacks = @import("callbacks");
-const SVGAnimatedLengthList = interfaces.SVGAnimatedLengthList;
+const dom = @import("dom");
+const engine = @import("engine");
 
-pub const State = SVGAnimatedLengthList.State;
+pub const State = interfaces.SVGAnimatedLengthList.State;
 
-pub const ImplError = error{
-    NotImplemented,
+/// Facts supplied by the reflecting getter: the element and the attribute's
+/// descriptor (static: dom.svg_lists).
+pub const construction_args = .{ "reflected_element", "reflected" };
+
+pub const InternalState = struct {
+    allocator: std.mem.Allocator,
+    element: dom.node_holds.MemberHold = .{},
+    descriptor: *const dom.svg_lists.Descriptor,
+
+    /// runtime.VTable.trace_held_nodes: the reflected element.
+    pub fn traceHeldNodes(instance: *runtime.Instance, tracer: *engine.Tracer) void {
+        const state = instance.stateAs(State) orelse return;
+        const self = state.own._internal orelse return;
+        self.element.trace(tracer);
+    }
 };
 
-/// Internal state for implementation-specific data
-/// Implementations can replace this with a real struct containing:
-/// - Private data not exposed via WebIDL attributes
-/// - Cached computations, buffers, etc.
-pub const InternalState = struct {};
+const element_slot: engine.TracedSlot = .{ .name = "svg-animated-lengthlist:element" };
 
-/// Initialize instance (creates the instance)
-pub fn init(
-    allocator: std.mem.Allocator,
-    comptime StateType: type,
-    vtable: *const runtime.VTable,
-    ctx: runtime.Context,
-) !*runtime.Instance {
-    const instance = try runtime.Instance.init(allocator, StateType, vtable, ctx);
-    // TODO: Initialize your instance state here if needed
-    return instance;
+/// Initialize only this interface's state; the generated chain owns storage.
+pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, comptime StateType: type, args: anytype) !void {
+    const internal = try allocator.create(InternalState);
+    internal.* = .{ .allocator = allocator, .descriptor = args.reflected };
+    instance.getState(StateType).own._internal = internal;
+    internal.element.take(instance, args.reflected_element, element_slot);
 }
 
-/// Deinitialize instance
-pub fn deinit(instance: *runtime.Instance) void {
-    // TODO: Clean up your instance resources here
-    _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
+/// Release the association, including for an object never wrapped.
+pub fn deinitOwn(instance: *runtime.Instance) void {
+    const state = instance.getState(State);
+    if (state.own._internal) |internal| {
+        internal.element.release(instance, element_slot);
+        internal.allocator.destroy(internal);
+        state.own._internal = null;
+    }
 }
 
-/// Getter for baseVal
+fn list(instance: *runtime.Instance, read_only: bool) !*runtime.Instance {
+    const state = instance.stateAs(State) orelse return error.TypeError;
+    const internal = state.own._internal orelse return error.InvalidStateError;
+    const element = internal.element.get() orelse return error.InvalidStateError;
+    return interfaces.SVGLengthList.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = element,
+        .reflected = internal.descriptor,
+        .read_only = read_only,
+    });
+}
+
+/// The SVGLengthList that reflects the attribute's base value.
 pub fn get_baseVal(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return list(instance, false);
 }
 
-/// Getter for animVal
+/// The SVGLengthList that reflects the attribute's animated value, read only
+/// (4.5.4: "list interface objects reflected through the animVal IDL
+/// attribute are always read only").
 pub fn get_animVal(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return list(instance, true);
 }

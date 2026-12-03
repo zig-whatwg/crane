@@ -402,7 +402,6 @@ fn convertMarkToTimestamp(instance: *runtime.Instance, mark: MarkValue) !f64 {
 
 /// Operation: measure (User Timing 2.1.3)
 pub fn call_measure(instance: *runtime.Instance, measureName: runtime.DOMString, startOrMeasureOptions: webidl.Opt(typedefs.DOMStringOrPerformanceMeasureOptions), endMark: webidl.Opt(runtime.DOMString)) anyerror!*runtime.Instance {
-    const allocator = instance.ctx.allocator;
     const realm = engine.currentRealm() orelse instance.ctx;
 
     // The union `(DOMString or PerformanceMeasureOptions)`, default {},
@@ -469,17 +468,13 @@ pub fn call_measure(instance: *runtime.Instance, measureName: runtime.DOMString,
     };
 
     // 9. detail: StructuredSerialize, then StructuredDeserialize in the
-    // current realm (done first, so that a DataCloneError makes no entry).
-    // StructuredSerializeForStorage: the same as StructuredSerialize but for
-    // a SharedArrayBuffer, which a non-isolated realm does not have.
+    // current realm (done first, so that a DataCloneError makes no entry):
+    // performance_timeline.cloneDetail, which keeps a file-backed Blob as a
+    // handle and says where it serializes for storage instead (queue 145).
     var detail: ?engine.Owned = null;
     defer if (detail) |d| d.release();
     if (options) |o| {
-        if (o.detail) |source| {
-            const record = try engine.structuredSerializeForStorage(realm, source, allocator);
-            defer allocator.free(record);
-            detail = try engine.structuredDeserialize(realm, record);
-        }
+        if (o.detail) |source| detail = try performance_timeline.cloneDetail(realm, source);
     }
 
     // 4-9. A new PerformanceMeasure in this's relevant realm.

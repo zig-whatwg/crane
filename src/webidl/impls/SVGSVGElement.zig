@@ -61,28 +61,44 @@ pub fn installHooks() void {
     smil.installSvgElement(.{ .timeline_of = &timelineOf, .is_svg = &isSvg });
 }
 
-/// Getter for x
+/// SVG 2 struct.html 5.13.2: x reflects the x attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.x), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.x,
+    });
 }
 
-/// Getter for y
+/// SVG 2 struct.html 5.13.2: y reflects the y attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.y), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.y,
+    });
 }
 
-/// Getter for width
+/// SVG 2 struct.html 5.13.2: width reflects the width attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.svg_width), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.svg_width,
+    });
 }
 
-/// Getter for height
+/// SVG 2 struct.html 5.13.2: height reflects the height attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.svg_height), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.svg_height,
+    });
 }
 
 /// Getter for currentScale
@@ -104,10 +120,10 @@ pub fn set_currentScale(instance: *runtime.Instance, value: f32) anyerror!void {
     return error.NotImplemented;
 }
 
-/// Operation: createSVGPoint
+/// struct.html 5.13.2 createSVGPoint(): a new, detached SVGPoint at (0, 0)
+/// (ruling svgtyped1-2: SVG's own SVGPoint, w3c/svgwg#1143).
 pub fn call_createSVGPoint(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGPoint.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// Operation: suspendRedraw
@@ -124,10 +140,10 @@ pub fn call_setCurrentTime(instance: *runtime.Instance, seconds: f32) anyerror!v
     smil.setCurrentTime(instance, seconds);
 }
 
-/// Operation: createSVGLength
+/// struct.html 5.13.2 createSVGLength(): "a new, detached SVGLength
+/// object whose value is the unitless <number> 0".
 pub fn call_createSVGLength(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGLength.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// animationsPaused() (5.8): whether the fragment's timeline was paused.
@@ -171,10 +187,10 @@ pub fn call_pauseAnimations(instance: *runtime.Instance) anyerror!void {
     smil.pauseAnimations(instance);
 }
 
-/// Operation: createSVGAngle
+/// struct.html 5.13.2 createSVGAngle(): "a new, detached SVGAngle object
+/// whose value is 0 in unspecified units".
 pub fn call_createSVGAngle(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAngle.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// Operation: createSVGTransformFromMatrix
@@ -196,10 +212,11 @@ pub fn call_unsuspendRedrawAll(instance: *runtime.Instance) anyerror!void {
     return error.NotImplemented;
 }
 
-/// Operation: createSVGMatrix
+/// struct.html 5.13.2 createSVGMatrix(): a new, detached SVGMatrix, the
+/// identity matrix (ruling svgtyped1-2: SVG's own SVGMatrix,
+/// w3c/svgwg#1143).
 pub fn call_createSVGMatrix(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGMatrix.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// getCurrentTime() (5.8): 0 before the timeline began, else its time in
@@ -232,8 +249,10 @@ pub fn call_unpauseAnimations(instance: *runtime.Instance) anyerror!void {
 
 /// Operation: createSVGRect
 pub fn call_createSVGRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    // SVG 2 §5.13.2: a new DOMRect whose x, y, width and height are all zero.
-    return interfaces.DOMRect.call_constructor(instance.ctx, webidl.Opt(f64).passed(0), webidl.Opt(f64).passed(0), webidl.Opt(f64).passed(0), webidl.Opt(f64).passed(0));
+    // struct.html 5.13.2: a new, detached SVGRect whose x, y, width and
+    // height are all 0 (ruling svgtyped1-2: SVG's own SVGRect,
+    // w3c/svgwg#1143).
+    return interfaces.SVGRect.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// Operation: createSVGTransform
@@ -242,10 +261,10 @@ pub fn call_createSVGTransform(instance: *runtime.Instance) anyerror!*runtime.In
     return error.NotImplemented;
 }
 
-/// Operation: createSVGNumber
+/// struct.html 5.13.2 createSVGNumber(): "a new, detached SVGNumber object
+/// whose value is 0".
 pub fn call_createSVGNumber(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGNumber.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// Operation: deselectAll

@@ -830,6 +830,18 @@ fn mirrorFrozenArray(isolate: *ffi.Isolate, source: *ffi.Value, source_context: 
 /// a node inside, a getter that throws - answers null with nothing left
 /// pending, as Blink's SerializedScriptValue::SerializeAndSwallowExceptions
 /// does for WorldSafeV8Reference.
+///
+/// A file-backed Blob or File inside is carried as a handle in the
+/// serialization's sidecar, its file not read (lane blobsync1): the target
+/// world's Blob shares its data and reads the file when script reads it, so
+/// a file that cannot be read no longer makes the value null. Blink's
+/// WorldSafeV8Reference::ToWorldSafeValue clones through
+/// SerializedScriptValue::SerializeAndSwallowExceptions, whose
+/// SerializedScriptValue keeps the BlobDataHandles
+/// (third_party/blink/renderer/platform/bindings/world_safe_v8_reference.cc;
+/// bindings/core/v8/serialization/serialized_script_value.cc and
+/// v8_script_value_serializer.cc AttachBlob, chromium a2f044cad5e0; BSD-3 -
+/// reproduced, not copied).
 const Clone = struct {
     source_realm: Context,
     target_realm: Context,
@@ -840,9 +852,9 @@ const Clone = struct {
         const self: *Clone = @ptrCast(@alignCast(data.?));
         const protocol = @import("protocol.zig");
         const alloc = self.source_realm.allocator;
-        const bytes = protocol.structuredSerializeForStorage(self.source_realm, .{ .handle = .{ .ptr = self.value } }, alloc) catch return;
-        defer alloc.free(bytes);
-        const cloned = protocol.structuredDeserialize(self.target_realm, bytes) catch return;
+        var serialized = protocol.structuredSerializeForStorageWithAttachments(self.source_realm, .{ .handle = .{ .ptr = self.value } }, alloc) catch return;
+        defer serialized.deinit(alloc);
+        const cloned = protocol.structuredDeserializeWithOptions(self.target_realm, serialized.bytes, .{ .attachments = serialized.attachments }) catch return;
         switch (cloned.value) {
             .handle => |h| self.result = @ptrCast(@alignCast(h.ptr)),
             else => cloned.release(),

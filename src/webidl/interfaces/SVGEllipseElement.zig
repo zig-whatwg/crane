@@ -26,7 +26,7 @@ const FocusableAreasOption = @import("dictionaries").FocusableAreasOption;
 const EventListenerOptionsOrBoolean = @import("typedefs").EventListenerOptionsOrBoolean;
 const TrustedHTMLOrDOMString = @import("typedefs").TrustedHTMLOrDOMString;
 const EventListener = @import("interfaces").EventListener;
-const SVGRect = @import("typedefs").SVGRect;
+const SVGRect = @import("interfaces").SVGRect;
 const CSSStyleProperties = @import("interfaces").CSSStyleProperties;
 const WritableStream = @import("interfaces").WritableStream;
 const CSSPseudoElement = @import("interfaces").CSSPseudoElement;
@@ -52,11 +52,11 @@ const DOMRectReadOnly = @import("interfaces").DOMRectReadOnly;
 const DOMQuad = @import("interfaces").DOMQuad;
 const HTMLSlotElement = @import("interfaces").HTMLSlotElement;
 const SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions = @import("typedefs").SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions;
-const SVGMatrix = @import("typedefs").SVGMatrix;
+const SVGMatrix = @import("interfaces").SVGMatrix;
 const StylePropertyMapReadOnly = @import("interfaces").StylePropertyMapReadOnly;
 const DOMTokenList = @import("interfaces").DOMTokenList;
 const SVGAnimatedNumber = @import("interfaces").SVGAnimatedNumber;
-const SVGPoint = @import("typedefs").SVGPoint;
+const SVGPoint = @import("interfaces").SVGPoint;
 const ScrollResult = @import("dictionaries").ScrollResult;
 const DOMRect = @import("interfaces").DOMRect;
 const ViewTransition = @import("interfaces").ViewTransition;
@@ -378,7 +378,7 @@ pub const SVGEllipseElement = struct {
             return cached;
         }
         const value = try SVGEllipseElementImpl.get_cx(instance);
-        try @import("dom").same_object_cache.made(instance, value, "cx", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "cx", .per_miss);
         state.own.cached_cx = value;
         return value;
     }
@@ -391,7 +391,7 @@ pub const SVGEllipseElement = struct {
             return cached;
         }
         const value = try SVGEllipseElementImpl.get_cy(instance);
-        try @import("dom").same_object_cache.made(instance, value, "cy", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "cy", .per_miss);
         state.own.cached_cy = value;
         return value;
     }
@@ -404,7 +404,7 @@ pub const SVGEllipseElement = struct {
             return cached;
         }
         const value = try SVGEllipseElementImpl.get_rx(instance);
-        try @import("dom").same_object_cache.made(instance, value, "rx", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "rx", .per_miss);
         state.own.cached_rx = value;
         return value;
     }
@@ -417,7 +417,7 @@ pub const SVGEllipseElement = struct {
             return cached;
         }
         const value = try SVGEllipseElementImpl.get_ry(instance);
-        try @import("dom").same_object_cache.made(instance, value, "ry", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "ry", .per_miss);
         state.own.cached_ry = value;
         return value;
     }

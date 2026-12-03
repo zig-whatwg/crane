@@ -24,22 +24,27 @@ pub fn installHooks() void {
     }
 }
 
+/// Extended attributes: [SameObject]
 pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return try SVGFilterPrimitiveStandardAttributesImpl.get_x(instance);
 }
 
+/// Extended attributes: [SameObject]
 pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return try SVGFilterPrimitiveStandardAttributesImpl.get_y(instance);
 }
 
+/// Extended attributes: [SameObject]
 pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return try SVGFilterPrimitiveStandardAttributesImpl.get_width(instance);
 }
 
+/// Extended attributes: [SameObject]
 pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return try SVGFilterPrimitiveStandardAttributesImpl.get_height(instance);
 }
 
+/// Extended attributes: [SameObject]
 pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return try SVGFilterPrimitiveStandardAttributesImpl.get_result(instance);
 }

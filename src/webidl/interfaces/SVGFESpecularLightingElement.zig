@@ -113,6 +113,22 @@ pub const SVGFESpecularLightingElement = struct {
             .{ "result", "get_result", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "in1",
+            "surfaceScale",
+            "specularConstant",
+            "specularExponent",
+            "kernelUnitLengthX",
+            "kernelUnitLengthY",
+            "x",
+            "y",
+            "width",
+            "height",
+            "result",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -259,6 +275,17 @@ pub const SVGFESpecularLightingElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_in1: ?*runtime.Instance = null,
+            cached_surfaceScale: ?*runtime.Instance = null,
+            cached_specularConstant: ?*runtime.Instance = null,
+            cached_specularExponent: ?*runtime.Instance = null,
+            cached_kernelUnitLengthX: ?*runtime.Instance = null,
+            cached_kernelUnitLengthY: ?*runtime.Instance = null,
+            cached_x: ?*runtime.Instance = null,
+            cached_y: ?*runtime.Instance = null,
+            cached_width: ?*runtime.Instance = null,
+            cached_height: ?*runtime.Instance = null,
+            cached_result: ?*runtime.Instance = null,
             _internal: ?*SVGFESpecularLightingElementImpl.InternalState = null,
         },
     );
@@ -352,6 +379,7 @@ pub const SVGFESpecularLightingElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFESpecularLightingElementImpl, "deinit") and @hasDecl(SVGFESpecularLightingElementImpl, "deinitOwn")) @compileError("SVGFESpecularLightingElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFESpecularLightingElementImpl, "deinit")) return SVGFESpecularLightingElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFESpecularLightingElementImpl, "deinitOwn")) SVGFESpecularLightingElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -366,37 +394,146 @@ pub const SVGFESpecularLightingElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpecularLightingElementImpl.get_in1(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_in1) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpecularLightingElementImpl.get_in1(instance);
+        try @import("dom").same_object_cache.made(instance, value, "in1", .per_miss);
+        state.own.cached_in1 = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_surfaceScale(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpecularLightingElementImpl.get_surfaceScale(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_surfaceScale) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpecularLightingElementImpl.get_surfaceScale(instance);
+        try @import("dom").same_object_cache.made(instance, value, "surfaceScale", .per_miss);
+        state.own.cached_surfaceScale = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_specularConstant(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpecularLightingElementImpl.get_specularConstant(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_specularConstant) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpecularLightingElementImpl.get_specularConstant(instance);
+        try @import("dom").same_object_cache.made(instance, value, "specularConstant", .per_miss);
+        state.own.cached_specularConstant = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_specularExponent(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpecularLightingElementImpl.get_specularExponent(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_specularExponent) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpecularLightingElementImpl.get_specularExponent(instance);
+        try @import("dom").same_object_cache.made(instance, value, "specularExponent", .per_miss);
+        state.own.cached_specularExponent = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_kernelUnitLengthX(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpecularLightingElementImpl.get_kernelUnitLengthX(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_kernelUnitLengthX) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpecularLightingElementImpl.get_kernelUnitLengthX(instance);
+        try @import("dom").same_object_cache.made(instance, value, "kernelUnitLengthX", .per_miss);
+        state.own.cached_kernelUnitLengthX = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_kernelUnitLengthY(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFESpecularLightingElementImpl.get_kernelUnitLengthY(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_kernelUnitLengthY) |cached| {
+            return cached;
+        }
+        const value = try SVGFESpecularLightingElementImpl.get_kernelUnitLengthY(instance);
+        try @import("dom").same_object_cache.made(instance, value, "kernelUnitLengthY", .per_miss);
+        state.own.cached_kernelUnitLengthY = value;
+        return value;
     }
 
-    pub const get_x = mixins.SVGFilterPrimitiveStandardAttributes.get_x;
+    /// Extended attributes: [SameObject]
+    pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_x) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_x(instance);
+        try @import("dom").same_object_cache.made(instance, value, "x", .per_miss);
+        state.own.cached_x = value;
+        return value;
+    }
 
-    pub const get_y = mixins.SVGFilterPrimitiveStandardAttributes.get_y;
+    /// Extended attributes: [SameObject]
+    pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_y) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_y(instance);
+        try @import("dom").same_object_cache.made(instance, value, "y", .per_miss);
+        state.own.cached_y = value;
+        return value;
+    }
 
-    pub const get_width = mixins.SVGFilterPrimitiveStandardAttributes.get_width;
+    /// Extended attributes: [SameObject]
+    pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_width) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_width(instance);
+        try @import("dom").same_object_cache.made(instance, value, "width", .per_miss);
+        state.own.cached_width = value;
+        return value;
+    }
 
-    pub const get_height = mixins.SVGFilterPrimitiveStandardAttributes.get_height;
+    /// Extended attributes: [SameObject]
+    pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_height) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_height(instance);
+        try @import("dom").same_object_cache.made(instance, value, "height", .per_miss);
+        state.own.cached_height = value;
+        return value;
+    }
 
-    pub const get_result = mixins.SVGFilterPrimitiveStandardAttributes.get_result;
+    /// Extended attributes: [SameObject]
+    pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_result) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_result(instance);
+        try @import("dom").same_object_cache.made(instance, value, "result", .per_miss);
+        state.own.cached_result = value;
+        return value;
+    }
 };

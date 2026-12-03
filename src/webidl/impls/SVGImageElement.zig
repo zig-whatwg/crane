@@ -224,34 +224,53 @@ fn abortDocument(document: *runtime.Instance) void {
     while (iterator.next()) |entry| if (entry.internal.loader) |loader| loader.abortMarked(document);
 }
 
-/// Getter for x
+/// SVG 2 embedded.html 12.3.6: x reflects the x attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.x), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.x,
+    });
 }
 
-/// Getter for y
+/// SVG 2 embedded.html 12.3.6: y reflects the y attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.y), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.y,
+    });
 }
 
-/// Getter for width
+/// SVG 2 embedded.html 12.3.6: width reflects the width attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.width), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.width,
+    });
 }
 
-/// Getter for height
+/// SVG 2 embedded.html 12.3.6: height reflects the height attribute, an SVGAnimatedLength (SVG 2 types.html
+/// 4.6; dom.svg_reflection.lengths_of.height), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedLength.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_reflection.lengths_of.height,
+    });
 }
 
-/// Getter for preserveAspectRatio
+/// SVG 2 embedded.html: preserveAspectRatio reflects the preserveAspectRatio attribute, an
+/// SVGAnimatedPreserveAspectRatio (coords.html 8.15.5) made per call and
+/// kept by the generated [SameObject] cache.
 pub fn get_preserveAspectRatio(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedPreserveAspectRatio.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+    });
 }
 
 /// Getter for crossOrigin
