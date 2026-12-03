@@ -56,11 +56,11 @@ fn rectangles() !void {
     try page.run(
         \\const root = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
         \\const a = root.createSVGRect(), b = root.createSVGRect();
-        \\if (!(a instanceof DOMRect) || a === b) throw new Error('createSVGRect object identity');
-        \\for (const key of ['x', 'y', 'width', 'height', 'top', 'right', 'bottom', 'left'])
+        \\if (!(a instanceof SVGRect) || a instanceof DOMRect || a === b) throw new Error('createSVGRect object identity');
+        \\for (const key of ['x', 'y', 'width', 'height'])
         \\  if (a[key] !== 0) throw new Error('createSVGRect initial ' + key);
         \\a.x = 3; a.y = 4; a.width = 5; a.height = 6;
-        \\if (a.right !== 8 || a.bottom !== 10 || b.x !== 0) throw new Error('createSVGRect mutation');
+        \\if (a.x !== 3 || a.height !== 6 || b.x !== 0) throw new Error('createSVGRect mutation');
         \\for (const method of ['checkIntersection', 'checkEnclosure']) {
         \\  let threw = false;
         \\  try { root[method](null, a); } catch (e) { if (!(e instanceof TypeError)) throw e; threw = true; }

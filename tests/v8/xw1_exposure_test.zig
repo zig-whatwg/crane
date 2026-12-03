@@ -81,21 +81,21 @@ fn verify(r: runtime.Context, scope: Scope, secure: bool) !void {
             \\(() => {
             \\  const shape = d => 'value' in d && d.writable && d.configurable &&
             \\    !d.enumerable && !('get' in d) && !('set' in d);
-            \\  const beforePoint = Object.getOwnPropertyDescriptor(globalThis, 'SVGPoint');
-            \\  const pointAliasFirst = SVGPoint;
-            \\  const pointTarget = DOMPoint;
-            \\  const rectTargetFirst = DOMRect;
-            \\  const beforeRect = Object.getOwnPropertyDescriptor(globalThis, 'SVGRect');
-            \\  const rectAlias = SVGRect;
-            \\  return [shape(beforePoint), pointAliasFirst === pointTarget,
-            \\    pointAliasFirst.prototype === pointTarget.prototype,
-            \\    shape(Object.getOwnPropertyDescriptor(globalThis, 'SVGPoint')),
-            \\    shape(beforeRect), rectTargetFirst === rectAlias,
-            \\    rectTargetFirst.prototype === rectAlias.prototype,
-            \\    shape(Object.getOwnPropertyDescriptor(globalThis, 'SVGRect'))].join();
+            \\  const beforeMatrix = Object.getOwnPropertyDescriptor(globalThis, 'WebKitCSSMatrix');
+            \\  const matrixAliasFirst = WebKitCSSMatrix;
+            \\  const matrixTarget = DOMMatrix;
+            \\  const urlTargetFirst = URL;
+            \\  const beforeUrl = Object.getOwnPropertyDescriptor(globalThis, 'webkitURL');
+            \\  const urlAlias = webkitURL;
+            \\  return [shape(beforeMatrix), matrixAliasFirst === matrixTarget,
+            \\    matrixAliasFirst.prototype === matrixTarget.prototype,
+            \\    shape(Object.getOwnPropertyDescriptor(globalThis, 'WebKitCSSMatrix')),
+            \\    shape(beforeUrl), urlTargetFirst === urlAlias,
+            \\    urlTargetFirst.prototype === urlAlias.prototype,
+            \\    shape(Object.getOwnPropertyDescriptor(globalThis, 'webkitURL'))].join();
             \\})()
         , "true,true,true,true,true,true,true,true");
-    } else try expect(r, "[typeof SVGPoint, typeof SVGRect].join()", "undefined,undefined");
+    } else try expect(r, "[typeof WebKitCSSMatrix, typeof SVGPoint, typeof SVGRect].join()", "undefined,undefined,undefined");
     try expect(r, "[typeof console, typeof WebAssembly].join()", "object,object");
     try expect(r, "typeof CSS", if (scope == .Window) "object" else "undefined");
     try expect(r, "[typeof GPUBufferUsage, typeof GPUMapMode, typeof GPUTextureUsage, typeof GPUShaderStage, typeof GPUColorWrite].join()", if (scope == .PaintWorklet or !secure) "undefined,undefined,undefined,undefined,undefined" else "object,object,object,object,object");
@@ -135,12 +135,12 @@ pub fn checkWithSnapshot(snapshot: ?[]const u8) !void {
     defer engine.destroyWindowRealm(replaced, .global_detached);
     try expect(replaced,
         \\(() => {
-        \\  const point = DOMPoint;
-        \\  const rect = DOMRect;
-        \\  delete globalThis.DOMPoint;
-        \\  globalThis.DOMRect = function replacement() {};
-        \\  return [SVGPoint === point, SVGPoint.prototype === point.prototype,
-        \\    SVGRect === rect, SVGRect.prototype === rect.prototype].join();
+        \\  const matrix = DOMMatrix;
+        \\  const url = URL;
+        \\  delete globalThis.DOMMatrix;
+        \\  globalThis.URL = function replacement() {};
+        \\  return [WebKitCSSMatrix === matrix, WebKitCSSMatrix.prototype === matrix.prototype,
+        \\    webkitURL === url, webkitURL.prototype === url.prototype].join();
         \\})()
     , "true,true,true,true");
     inline for (.{ .{ .dedicated, Scope.DedicatedWorker }, .{ .shared, Scope.SharedWorker }, .{ .service, Scope.ServiceWorker } }) |case| {
