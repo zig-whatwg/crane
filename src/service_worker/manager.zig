@@ -1849,6 +1849,15 @@ pub const Manager = struct {
         return self.running.items.len;
     }
 
+    /// DevTools has a session attached to the service worker `worker_id`
+    /// (`attached`), or no longer has: CDP worker targets (GH #87, ruling
+    /// cdpworker1-6). Chromium's ServiceWorkerVersion::SetDevToolsAttached.
+    /// TODO(cdpworker1 F3a): the flag and its timeout effects; this stub of
+    /// the red commit changes nothing.
+    pub fn setDevToolsAttached(self: *Manager, worker_id: u64, attached: bool) void {
+        _ = .{ self, worker_id, attached };
+    }
+
     /// The route a reserved client's request takes to Handle Fetch.
     pub fn routeOfReserved(self: *Manager) service_worker_fetch.Route {
         return .{ .context = self, .client = 0, .handle = handleFetchRoute };
