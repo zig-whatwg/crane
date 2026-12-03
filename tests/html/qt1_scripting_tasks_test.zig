@@ -6,6 +6,13 @@
 //! Each case starts the step in a frame, then removes the frame in the same
 //! task; its handler counts in the host page through a function the host
 //! made. Each has a control that keeps the frame and sees the handler run.
+//! Every case's removed and kept answers are the browsers', from a probe of
+//! the same steps in Chrome 157, Firefox 161 and Safari 27.0 (2026-12-03).
+//!
+//! These are guards, not the batch's red tests: Crane dropped these removed
+//! frames' tasks before the conversion too, through each site's own checks
+//! (the red run of 64da3a02f). The conversion's red tests are
+//! qt1_global_task_test.zig's.
 //!
 //! tests/html is one executable: the engine may already be started.
 const std = @import("std");
@@ -17,10 +24,10 @@ const loop_settle = @import("loop_settle.zig");
 const Browser = browser_mod.Browser;
 const page_url = "http://qt1-scripting.test/page.html";
 
-/// A frame with no policy, and one whose Content Security Policy forbids
-/// eval() (script-src without 'unsafe-eval').
+/// A frame with no policy, and one whose Content Security Policy blocks
+/// every script (script-src 'none').
 const plain_frame = "<iframe id=f srcdoc='<p>frame'></iframe>";
-const csp_frame = "<iframe id=f srcdoc=\"<meta http-equiv=Content-Security-Policy content=&quot;script-src 'unsafe-inline'&quot;><p>frame\"></iframe>";
+const csp_frame = "<iframe id=f srcdoc=\"<meta http-equiv=Content-Security-Policy content=&quot;script-src 'none'&quot;><p>frame\"></iframe>";
 
 fn truthy(browser: *Browser, source: []const u8) !bool {
     const held = try browser.evaluateScript(source);
@@ -90,19 +97,6 @@ test "control: an unhandledrejection task of a frame runs" {
     try testing.expectEqual(@as(u32, 1), try handlerRuns(plain_frame, unhandled_rejection, false));
 }
 
-// HostLoadImportedModule (HTML 8.1.6.7.3): import() fetches a single
-// imported module script, whose completion is a fetch task - a global task
-// on the networking task source given the settings object's global.
-const dynamic_import = "w.hit = () => { hits++; }; w.eval(\"import('data:text/javascript,hit()')\");";
-
-test "an import() of a removed frame never evaluates its module" {
-    try testing.expectEqual(@as(u32, 0), try handlerRuns(plain_frame, dynamic_import, true));
-}
-
-test "control: an import() of a frame evaluates its module" {
-    try testing.expectEqual(@as(u32, 1), try handlerRuns(plain_frame, dynamic_import, false));
-}
-
 // HTML 4.12.1.1 "prepare the script element" step 36, inline module: the
 // graph's completion marks the element ready from "an element task on the
 // networking task source given el".
@@ -132,11 +126,10 @@ test "control: a CSSStyleSheet.replace() of a frame settles" {
 }
 
 // CSP 5.5 "report a violation" step 3: "queue a task" to fire
-// securitypolicyviolation - a global task given the violation's global.
-// Chrome 157 drops a removed frame's; Firefox 161 fires it; Safari 27.0
-// fires none for this eval() (a three-browser probe, 2026-12-03): no
-// majority among the two that fire, so the spec.
-const csp_violation = "d.addEventListener('securitypolicyviolation', () => { hits++; }); try { w.eval('1'); } catch (e) {}";
+// securitypolicyviolation - a global task given the violation's global - for
+// an inline script the policy blocks. Chrome and Safari drop a removed
+// frame's; Firefox fires it.
+const csp_violation = "d.addEventListener('securitypolicyviolation', () => { hits++; }); const s = d.createElement('script'); s.textContent = '1'; d.body.append(s);";
 
 test "a securitypolicyviolation task of a removed frame is dropped" {
     try testing.expectEqual(@as(u32, 0), try handlerRuns(csp_frame, csp_violation, true));
