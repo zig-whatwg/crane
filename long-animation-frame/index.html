@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>long-animation-frame/ - Crane WPT Results</title>
+<meta name="description" content="Crane&#39;s web-platform-tests results for one directory of the WPT tree: its subtest numbers, every subdirectory, and every test file in it with its subtests and failure messages.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15171a" media="(prefers-color-scheme: dark)">
+<link rel="preload" href="../fonts/source-serif-4-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/public-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site.css">
+<link rel="icon" href="data:,">
+<script src="../site.js" defer></script>
+</head>
+<body>
+<div class="frame">
+<main class="doc" id="main">
+<header class="head head-page">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../">Crane WPT results</a></li><li aria-current="page"><code>long-<wbr>animation-<wbr>frame/</code></li></ol></nav>
+<h1 class="page-title"><span class="secno">34</span><code>long-<wbr>animation-<wbr>frame/</code></h1>
+<div class="figures" role="group" aria-label="long-animation-frame/">
+<p class="figures-main"><span class="fg-pass">137</span><span class="fg-of"> / 145</span> <span class="fg-label">WPT subtests passing</span></p>
+<dl class="figures-counts"><div class="fail"><dt>Failed</dt><dd>7</dd></div><div><dt>Timed out</dt><dd>1</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>40</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
+</div>
+<p class="figures-ref"><span class="ref-name">Chrome</span> <span class="quiet">none reported</span> WPT subtests passing on the same files, <span class="quiet">none blocking</span>, <span class="quiet">40 without a result</span></p>
+</header>
+<div class="boxes">
+<aside class="box conf" aria-label="Conformance of long-animation-frame/">
+<div class="box-head"><h3 class="box-title">Conformance</h3><span class="box-sub">40 files</span></div>
+<div class="conf-body">
+<div class="meter" role="img" aria-label="33 clean, 5 with failures, 0 blocking, 0 with no subtests, 0 not run, 2 exempt, of 40 files"><span class="m-clean" style="width:82.500%"></span><span class="m-partial" style="width:12.500%"></span><span class="m-exempt" style="width:5.000%"></span></div>
+<dl><div><dt><span class="key key-clean"></span>Clean</dt><dd>33</dd></div><div><dt><span class="key key-partial"></span>With failures</dt><dd>5</dd></div><div><dt><span class="key key-blocking"></span>Blocking</dt><dd>0</dd></div><div><dt><span class="key key-exempt"></span>Exempt</dt><dd>2</dd></div></dl>
+</div>
+</aside>
+<div class="box tests">
+<div class="box-head"><h2 class="box-title">Tests</h2><span class="box-sub">40 test files here</span></div>
+<div class="tf-list has-ref">
+<p class="tf-hint">Each test file opens in place to its subtests, and each subtest that did not pass to its message.</p>
+<div class="tf-head"><span>Test file</span><span>Subtests passing</span><span>Chrome</span><span>Failed</span><span>Standing</span></div>
+<details class="tf" id="loaf-basic.html" data-gate="clean" data-pass="5" data-of="5" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>basic.<wbr>html</code></span><span class="tf-n"><b>5</b> / 5<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-basic.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>basic.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>5 passing subtests</summary><ol class="pass-list"><li>A long busy wait is a long animation frame</li><li>A long busy wait in a requestAnimationFrame is a long animation frame</li><li>A long busy wait split between a task and a requestAnimationFrame is a long animation frame</li><li>ResizeObservers should create a long-frame and affect layoutStartTime</li><li>Scripts with duration &lt; 5ms are not included in entry.scripts</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-blocking-duration.html" data-gate="partial" data-pass="2" data-of="4" data-failed="2"><summary><span class="tf-name"><code>loaf-<wbr>blocking-<wbr>duration.<wbr>html</code></span><span class="tf-n"><b>2</b> / 4<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="fail">2</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-blocking-duration.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>blocking-<wbr>duration.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<ol class="subtests">
+<li class="sub s-fail" id="s-6aab77111d8a"><details><summary><span class="mark">FAIL</span><span class="sub-name">LoAF blockingDuration should be equivalent to long tasks: Non-rendering</span></summary><pre class="msg">Long Tasks API is not supported.</pre></details><a class="self" href="#s-6aab77111d8a" aria-label="Link to this subtest">&para;</a></li>
+<li class="sub s-fail" id="s-45fc142365b4"><details><summary><span class="mark">FAIL</span><span class="sub-name">LoAF blockingDuration should be equivalent to long tasks: Rendering</span></summary><pre class="msg">Long Tasks API is not supported.</pre></details><a class="self" href="#s-45fc142365b4" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+<details class="passing"><summary>2 passing subtests</summary><ol class="pass-list"><li>LoAF blockingDuration adds render duration to the longest task without relying on longtask</li><li>LoAF blockingDuration across multiple tasks in a single frame</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-bound-function-opaque-sanitization.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>bound-<wbr>function-<wbr>opaque-<wbr>sanitization.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-bound-function-opaque-sanitization.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>bound-<wbr>function-<wbr>opaque-<wbr>sanitization.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>Opaque cross-origin double-bound function name should be sanitized</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-buffered.html" data-gate="clean" data-pass="2" data-of="2" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>buffered.<wbr>html</code></span><span class="tf-n"><b>2</b> / 2<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-buffered.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>buffered.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>2 passing subtests</summary><ol class="pass-list"><li>PerformanceObserver with buffered flag can see previous long-animation-frame entries.</li><li>Performance timeline buffer for long-animation-frame is capped at 200 entries.</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-container-queries.html" data-gate="clean" data-pass="6" data-of="6" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>container-<wbr>queries.<wbr>html</code></span><span class="tf-n"><b>6</b> / 6<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-container-queries.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>container-<wbr>queries.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>6 passing subtests</summary><ol class="pass-list"><li>Container query resize triggers measurable style and layout durations</li><li>Nested container queries trigger measurable style and layout durations</li><li>Forced layout with container query captures style and layout separately</li><li>Many simultaneous container query changes produce valid style and layout durations</li><li>Repeated container query toggles accumulate forced style and layout durations</li><li>Container query resize with ResizeObserver captures style and layout durations</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-cross-origin-isolated.https.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>cross-<wbr>origin-<wbr>isolated.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-cross-origin-isolated.https.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>cross-<wbr>origin-<wbr>isolated.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>Long animation frames report timestamps and durations in a cross-origin isolated context</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-duration-clamping.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>duration-<wbr>clamping.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-duration-clamping.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>duration-<wbr>clamping.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>LoAF duration should be clamped even when there is no render</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-event-blocking-duration.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>event-<wbr>blocking-<wbr>duration.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-event-blocking-duration.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>event-<wbr>blocking-<wbr>duration.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>LoAF generated by events should generate correct blockingDuration</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-event-listener.html" data-gate="clean" data-pass="5" data-of="5" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>event-<wbr>listener.<wbr>html</code></span><span class="tf-n"><b>5</b> / 5<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-event-listener.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>event-<wbr>listener.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>5 passing subtests</summary><ol class="pass-list"><li>LoAF script: IMG#image.onload event-listener,</li><li>LoAF script: IMG[src=&quot;/images/green.png&quot;].onload event-listener,</li><li>LoAF script: XMLHttpRequest.onload event-listener,</li><li>Event listener invoker uses #id over [src] when both are present</li><li>Event firing pseudo-task records all listeners and blockingDuration</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-first-ui-event.html" data-gate="clean" data-pass="5" data-of="5" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>first-<wbr>ui-<wbr>event.<wbr>html</code></span><span class="tf-n"><b>5</b> / 5<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-first-ui-event.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>first-<wbr>ui-<wbr>event.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>5 passing subtests</summary><ol class="pass-list"><li>LoAF should expose firstUIEventTimestamp for click events</li><li>LoAF should expose firstUIEventTimestamp for pointermove events</li><li>firstUIEventTimestamp doesn&#39;t have to come from a long script</li><li>LoAF should expose firstUIEventTimestamp for keydown events</li><li>Non-UIEvent events do not set firstUIEventTimestamp</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-forced-layout-duration.html" data-gate="partial" data-pass="5" data-of="6" data-failed="1"><summary><span class="tf-name"><code>loaf-<wbr>forced-<wbr>layout-<wbr>duration.<wbr>html</code></span><span class="tf-n"><b>5</b> / 6<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="fail">1</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-forced-layout-duration.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>forced-<wbr>layout-<wbr>duration.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<ol class="subtests">
+<li class="sub s-fail" id="s-ec3a0e4e9107"><details><summary><span class="mark">FAIL</span><span class="sub-name">forcedLayoutDuration and forcedStyleAndLayoutDuration are strictly positive after heavy forced layout work</span></summary><pre class="msg">assert_greater_than: forcedLayoutDuration should be &gt; 0 after sustained forced layout work expected a number greater than 0 but got 0</pre></details><a class="self" href="#s-ec3a0e4e9107" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+<details class="passing"><summary>5 passing subtests</summary><ol class="pass-list"><li>forcedLayoutDuration attribute exists and is &lt;= forcedStyleAndLayoutDuration</li><li>forcedLayoutDuration is 0 when no forced layout occurs</li><li>forcedLayoutDuration accumulates multiple forced layout recalculations</li><li>forcedStyleDuration + forcedLayoutDuration ≈ forcedStyleAndLayoutDuration</li><li>forcedLayoutDuration is 0 when only style recalculation is forced (no layout)</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-forced-style-duration.html" data-gate="clean" data-pass="5" data-of="5" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>forced-<wbr>style-<wbr>duration.<wbr>html</code></span><span class="tf-n"><b>5</b> / 5<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-forced-style-duration.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>forced-<wbr>style-<wbr>duration.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>5 passing subtests</summary><ol class="pass-list"><li>forcedStyleDuration attribute exists and is &lt;= forcedStyleAndLayoutDuration</li><li>forcedStyleDuration is 0 when no forced style recalculation occurs</li><li>forcedStyleDuration accumulates multiple forced style recalculations</li><li>forcedStyleDuration is part of forcedStyleAndLayoutDuration when layout is also forced</li><li>forcedStyleDuration and forcedStyleAndLayoutDuration are strictly positive after heavy forced style work</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-idle.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>idle.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-idle.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>idle.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>A long busy wait split between an idle callback and a requestAnimationFrame is a long animation frame</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-iframe-crossorigin.html" data-gate="clean" data-pass="2" data-of="2" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>iframe-<wbr>crossorigin.<wbr>html</code></span><span class="tf-n"><b>2</b> / 2<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-iframe-crossorigin.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>iframe-<wbr>crossorigin.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>2 passing subtests</summary><ol class="pass-list"><li>A long busy wait in a REMOTE_ORIGIN iframe is not a long animation frame</li><li>A long busy wait in a HTTP_NOTSAMESITE_ORIGIN iframe is not a long animation frame</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-iframe-same-origin.html" data-gate="clean" data-pass="2" data-of="2" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>iframe-<wbr>same-<wbr>origin.<wbr>html</code></span><span class="tf-n"><b>2</b> / 2<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-iframe-same-origin.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>iframe-<wbr>same-<wbr>origin.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>2 passing subtests</summary><ol class="pass-list"><li>A long busy wait without render in a same-origin iframe is not a long animation frame</li><li>A long busy wait in a same-origin requestAnimationFrame is a long animation frame</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-iframe-self.html" data-gate="clean" data-pass="3" data-of="3" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>iframe-<wbr>self.<wbr>html</code></span><span class="tf-n"><b>3</b> / 3<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-iframe-self.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>iframe-<wbr>self.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>3 passing subtests</summary><ol class="pass-list"><li>frames receive own long animation frames (ORIGIN)</li><li>frames receive own long animation frames (REMOTE_ORIGIN)</li><li>frames receive own long animation frames (HTTP_NOTSAMESITE_ORIGIN)</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-layout-duration.html" data-gate="partial" data-pass="7" data-of="8" data-failed="1"><summary><span class="tf-name"><code>loaf-<wbr>layout-<wbr>duration.<wbr>html</code></span><span class="tf-n"><b>7</b> / 8<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="fail">1</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-layout-duration.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>layout-<wbr>duration.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<ol class="subtests">
+<li class="sub s-fail" id="s-f4182ff9db4e"><details><summary><span class="mark">FAIL</span><span class="sub-name">Heavy render-phase layout produces strictly positive layoutDuration</span></summary><pre class="msg">assert_greater_than: Heavy render-phase layout should produce layoutDuration &gt; 0 expected a number greater than 0 but got 0</pre></details><a class="self" href="#s-f4182ff9db4e" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+<details class="passing"><summary>7 passing subtests</summary><ol class="pass-list"><li>layoutDuration attribute exists on PerformanceLongAnimationFrameTiming</li><li>layoutDuration is 0 when no rendering phase occurs</li><li>layoutDuration captures render-phase layout</li><li>layoutDuration does not exceed frame duration</li><li>layoutDuration does not include forced layout from scripts (tracked separately)</li><li>layoutDuration is measured during the render phase</li><li>layoutDuration captures layout during ResizeObserver callbacks</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-onmessage.html" data-gate="clean" data-pass="6" data-of="6" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>onmessage.<wbr>html</code></span><span class="tf-n"><b>6</b> / 6<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-onmessage.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>onmessage.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>6 passing subtests</summary><ol class="pass-list"><li>LoAF script: Window.onmessage event-listener, onmessage from iframe - ORIGIN</li><li>LoAF script: MessagePort.onmessage event-listener, onmessage from channel - ORIGIN</li><li>LoAF script: Window.onmessage event-listener, onmessage from iframe - REMOTE_ORIGIN</li><li>LoAF script: MessagePort.onmessage event-listener, onmessage from channel - REMOTE_ORIGIN</li><li>LoAF script: Window.onmessage event-listener, onmessage from iframe - HTTP_NOTSAMESITE_ORIGIN</li><li>LoAF script: MessagePort.onmessage event-listener, onmessage from channel - HTTP_NOTSAMESITE_ORIGIN</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-paint-mixin.html" data-gate="exempt" data-pass="0" data-of="1" data-failed="1"><summary><span class="tf-name"><code>loaf-<wbr>paint-<wbr>mixin.<wbr>html</code></span><span class="tf-n"><b>0</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="fail">1</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-exempt">Exempt</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-exempt">Exempt</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-paint-mixin.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>paint-<wbr>mixin.<wbr>html</code></a></dd></div>
+</dl>
+<div class="note" role="note"><p class="note-label">Exempt from the 0.1 gate until a renderer answers geometry</p>
+<p>the test asserts the entry&#39;s paint timing (paintTime/presentationTime) equals the frame&#39;s; a frame&#39;s paint and presentation timestamps come from the renderer that paints and presents it, and Crane presents nothing, so the PaintTimingMixin reads 0 (Paint Timing: a UA with no implementation-defined presentation time) ([ruling loaf1-8]; renderer output, not a layout box - stated to the user 11-29)</p>
+<dl class="evidence"><div><dt>Failing assertion</dt><dd>FAIL: A LoAF that generates a frame should have paintTime/presentationTime - assert_equals: expected 366.375 but got 0</dd></div></dl>
+</div>
+<div class="run">
+<ol class="subtests">
+<li class="sub s-fail" id="s-f10524888b4d"><details><summary><span class="mark">FAIL</span><span class="sub-name">A LoAF that generates a frame should have paintTime/presentationTime</span></summary><pre class="msg">assert_equals: expected 370 but got 0</pre></details><a class="self" href="#s-f10524888b4d" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-pause-duration.html" data-gate="clean" data-pass="2" data-of="2" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>pause-<wbr>duration.<wbr>html</code></span><span class="tf-n"><b>2</b> / 2<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-pause-duration.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>pause-<wbr>duration.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>2 passing subtests</summary><ol class="pass-list"><li>Synchronous XHR should be counted as pauseDuration</li><li>pauseDuration is 0 when no synchronous pause occurs</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-pointer-without-render-iframe.html" data-gate="exempt" data-pass="0" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>pointer-<wbr>without-<wbr>render-<wbr>iframe.<wbr>html</code></span><span class="tf-n"><b>0</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-exempt">Exempt</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-exempt">Exempt</span> <span class="quiet">runner status <code>TIMEOUT</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-pointer-without-render-iframe.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>pointer-<wbr>without-<wbr>render-<wbr>iframe.<wbr>html</code></a></dd></div>
+</dl>
+<div class="note" role="note"><p class="note-label">Exempt from the 0.1 gate until a renderer answers geometry</p>
+<p>the test clicks into a same-origin iframe through test_driver and waits for a LoAF from the iframe&#39;s pointerdown listener on body (resources/long-pointerdown.html); with no layout the hit test answers the iframe document&#39;s root element (user ruling 2026-10-27, src/html/user_input.zig hitTest), so the listener never runs and no entry comes ([ruling loaf1-8])</p>
+<dl class="evidence"><div><dt>Failing assertion</dt><dd>TIMEOUT: Input events in iframes that don&#39;t cause a render should only create LoAF for the iframe - Test timed out</dd></div></dl>
+</div>
+<div class="run">
+<h3 class="run-head"><code>/long-animation-frame/loaf-pointer-without-render-iframe.html</code> <span class="gate g-block">TIMEOUT</span> <span class="fcount"><b>0</b> / 1</span></h3>
+<ol class="subtests">
+<li class="sub s-timeout" id="s-1daaf2c68df9"><details><summary><span class="mark">TIMEOUT</span><span class="sub-name">Input events in iframes that don&#39;t cause a render should only create LoAF for the iframe</span></summary><pre class="msg">Test timed out</pre></details><a class="self" href="#s-1daaf2c68df9" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-pointer-without-render.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>pointer-<wbr>without-<wbr>render.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-pointer-without-render.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>pointer-<wbr>without-<wbr>render.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>Input events should create a LoAF even if they don&#39;t generate a frame</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-popup.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>popup.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-popup.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>popup.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>A long busy wait in a same-origin popup is a not long animation frame</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-promise-scheduled-render.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>promise-<wbr>scheduled-<wbr>render.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-promise-scheduled-render.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>promise-<wbr>scheduled-<wbr>render.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>Long Animation Frame Timing: promise resolver during scheduled render</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-promise.html" data-gate="clean" data-pass="5" data-of="5" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>promise.<wbr>html</code></span><span class="tf-n"><b>5</b> / 5<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-promise.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>promise.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>5 passing subtests</summary><ol class="pass-list"><li>LoAF script: Window.fetch.then resolve-promise,</li><li>LoAF script: Response.text.then resolve-promise,</li><li>LoAF script: Response.arrayBuffer.then resolve-promise,</li><li>LoAF script: Response.json.then resolve-promise,</li><li>LoAF script: Window.fetch.catch reject-promise,</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-script-block.html" data-gate="clean" data-pass="10" data-of="10" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>script-<wbr>block.<wbr>html</code></span><span class="tf-n"><b>10</b> / 10<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-script-block.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>script-<wbr>block.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>10 passing subtests</summary><ol class="pass-list"><li>Parser-inserted classic script should generate a long script</li><li>Deferred classic script should generate a long script with executionStart &gt;= startTime</li><li>LoAF script: http://web-platform.test:8000/long-animation-frame/loaf-script-block.html module-script,</li><li>LoAF script: http://web-platform.test:8000/long-animation-frame/resources/busy.js classic-script,</li><li>LoAF script: http://web-platform.test:8000/long-animation-frame/resources/busy.js module-script,</li><li>LoAF script: http://web-platform.test:8000/long-animation-frame/resources/busy.js?import module-script,</li><li>LoAF script: data: classic-script,</li><li>LoAF script: blob:http://web-platform.test:8000/ classic-script,</li><li>Inline classic script has executionStart &gt;= startTime and initial source location</li><li>Module script has executionStart == startTime and initial source location</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-script-detached-window.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>script-<wbr>detached-<wbr>window.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-script-detached-window.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>script-<wbr>detached-<wbr>window.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>Script entries report a null window once their window is detached</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-script-nested-callback.html" data-gate="clean" data-pass="2" data-of="2" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>script-<wbr>nested-<wbr>callback.<wbr>html</code></span><span class="tf-n"><b>2</b> / 2<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-script-nested-callback.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>script-<wbr>nested-<wbr>callback.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>2 passing subtests</summary><ol class="pass-list"><li>a callback inside a script block should not mask LoAFs that come afterwards</li><li>a callback inside a script block should not mask LoAFs in a microtask</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-script-window-attribution.html" data-gate="clean" data-pass="7" data-of="7" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>script-<wbr>window-<wbr>attribution.<wbr>html</code></span><span class="tf-n"><b>7</b> / 7<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-script-window-attribution.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>script-<wbr>window-<wbr>attribution.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>7 passing subtests</summary><ol class="pass-list"><li>Scripts in this window should be self-attributed</li><li>Scripts in subframes should be descendant-attributed</li><li>A long busy wait in a requestAnimationFrame should not be observable by same-origin iframes</li><li>Scripts from an ancestor window should be ancestor-attributed</li><li>Scripts from a sibling iframe should be same-page-attributed</li><li>Scripts from a detached iframe should have other attribution and null window</li><li>Scripts in a same-origin grandchild nested inside a cross-origin iframe are attributed to the top-level same-origin root</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-source-location-redirect.html" data-gate="clean" data-pass="12" data-of="12" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>source-<wbr>location-<wbr>redirect.<wbr>html</code></span><span class="tf-n"><b>12</b> / 12<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-source-location-redirect.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>source-<wbr>location-<wbr>redirect.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>12 passing subtests</summary><ol class="pass-list"><li>Test script-block with classic-opaque</li><li>Test script-block with classic-cors</li><li>Test script-block with module</li><li>Test user-callback with classic-opaque</li><li>Test user-callback with classic-cors</li><li>Test user-callback with module</li><li>Test event-listener with classic-opaque</li><li>Test event-listener with classic-cors</li><li>Test event-listener with module</li><li>Test resolve-promise with classic-opaque</li><li>Test resolve-promise with classic-cors</li><li>Test resolve-promise with module</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-source-location.html" data-gate="clean" data-pass="5" data-of="5" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>source-<wbr>location.<wbr>html</code></span><span class="tf-n"><b>5</b> / 5<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-source-location.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>source-<wbr>location.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>5 passing subtests</summary><ol class="pass-list"><li>Source location should be extracted from non-bound functions</li><li>Source location should be extracted from bound functions</li><li>Source location should be extracted for setTimeout</li><li>Source location should be extracted for promises</li><li>SourceCharPosition should be 64 for promises</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-stream.html" data-gate="clean" data-pass="3" data-of="3" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>stream.<wbr>html</code></span><span class="tf-n"><b>3</b> / 3<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-stream.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>stream.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>3 passing subtests</summary><ol class="pass-list"><li>LoAF script: ReadableStreamDefaultReader.read.then resolve-promise,</li><li>LoAF script: ReadableStreamBYOBReader.read.then resolve-promise,</li><li>LoAF script: StreamPromise.resolve resolve-promise,</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-style-and-layout-duration-bounds.html" data-gate="clean" data-pass="3" data-of="3" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>style-<wbr>and-<wbr>layout-<wbr>duration-<wbr>bounds.<wbr>html</code></span><span class="tf-n"><b>3</b> / 3<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-style-and-layout-duration-bounds.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>style-<wbr>and-<wbr>layout-<wbr>duration-<wbr>bounds.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>3 passing subtests</summary><ol class="pass-list"><li>styleDuration + layoutDuration does not exceed the time between styleAndLayoutStart and paintTime</li><li>styleDuration and layoutDuration do not include ResizeObserver callbacks</li><li>Style and layout forced by a ResizeObserver callback are not included in styleDuration or layoutDuration</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-style-duration.html" data-gate="partial" data-pass="9" data-of="10" data-failed="1"><summary><span class="tf-name"><code>loaf-<wbr>style-<wbr>duration.<wbr>html</code></span><span class="tf-n"><b>9</b> / 10<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="fail">1</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-style-duration.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>style-<wbr>duration.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<ol class="subtests">
+<li class="sub s-fail" id="s-8efbe686a965"><details><summary><span class="mark">FAIL</span><span class="sub-name">Heavy render-phase style recalculation produces strictly positive styleDuration</span></summary><pre class="msg">assert_greater_than: Heavy render-phase style recalculation should produce styleDuration &gt; 0 expected a number greater than 0 but got 0</pre></details><a class="self" href="#s-8efbe686a965" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+<details class="passing"><summary>9 passing subtests</summary><ol class="pass-list"><li>styleDuration attribute exists on PerformanceLongAnimationFrameTiming</li><li>styleDuration is 0 when no rendering phase occurs</li><li>styleDuration captures render-phase style recalculation</li><li>styleDuration does not exceed frame duration</li><li>styleDuration does not include forced style from scripts (tracked separately)</li><li>styleDuration is measured during the render phase</li><li>styleDuration captures style recalculations during ResizeObserver callbacks</li><li>styleDuration captures style recalculations from container queries</li><li>styleDuration captures style recalculations from multiple ResizeObservers</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-supportedEntryTypes.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>supportedEntryTypes.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-supportedEntryTypes.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>supportedEntryTypes.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>supportedEntryTypes should include long-animation-frame</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-timeline.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>timeline.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-timeline.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>timeline.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>LoAF entries are available in the performance timeline</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-toJSON.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>toJSON.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-toJSON.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>toJSON.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>Test toJSON() in PerformanceLongAnimationFrameTiming</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-ui-event-render-start.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>ui-<wbr>event-<wbr>render-<wbr>start.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-ui-event-render-start.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>ui-<wbr>event-<wbr>render-<wbr>start.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>UI events should always be before renderStart but still affect blockingDuration</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-user-callback.html" data-gate="partial" data-pass="9" data-of="10" data-failed="1"><summary><span class="tf-name"><code>loaf-<wbr>user-<wbr>callback.<wbr>html</code></span><span class="tf-n"><b>9</b> / 10<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="fail">1</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-user-callback.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>user-<wbr>callback.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<ol class="subtests">
+<li class="sub s-fail" id="s-d4482b400f63"><details><summary><span class="mark">FAIL</span><span class="sub-name">LoAF script: SchedulerPostTaskCallback user-callback,</span></summary><pre class="msg">promise_test: Unhandled rejection with value: object &quot;TypeError: Cannot read properties of undefined (reading &#39;postTask&#39;)&quot;</pre></details><a class="self" href="#s-d4482b400f63" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+<details class="passing"><summary>9 passing subtests</summary><ol class="pass-list"><li>LoAF script: TimerHandler:setTimeout user-callback,</li><li>LoAF script: TimerHandler:setInterval user-callback,</li><li>LoAF script: FrameRequestCallback user-callback,</li><li>LoAF script: ResizeObserverCallback user-callback,</li><li>LoAF script: IntersectionObserverCallback user-callback,</li><li>LoAF script: PerformanceObserverCallback user-callback,</li><li>LoAF script: IdleRequestCallback user-callback,</li><li>LoAF script: IdleRequestCallback user-callback, requestIdleCallback with timeout</li><li>LoAF string TimerHandler:setTimeout has empty source location</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="loaf-visibility.html" data-gate="clean" data-pass="2" data-of="2" data-failed="0"><summary><span class="tf-name"><code>loaf-<wbr>visibility.<wbr>html</code></span><span class="tf-n"><b>2</b> / 2<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/long-animation-frame/loaf-visibility.html"><code>long-<wbr>animation-<wbr>frame/<wbr>loaf-<wbr>visibility.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>2 passing subtests</summary><ol class="pass-list"><li>Invisible windows do not report long animation frames</li><li>Long animation frames aborted when window becomes hidden are not reported</li></ol></details>
+</div>
+</div>
+</details>
+</div>
+</div>
+</div>
+<footer class="foot">
+<p>Written as HTML by <code>tools/wpt_site/generate.zig</code> from the runner&rsquo;s journals and result streams; <code>site.js</code> adds the interactive chart, sorting, filtering and search. Faces: Source Serif 4, Public Sans and Source Code Pro, under the SIL Open Font License. <a href="https://github.com/zig-whatwg/crane">Crane on GitHub</a>.</p>
+</footer>
+</main>
+<nav class="toc" aria-labelledby="toc-title">
+<p class="toc-title" id="toc-title">Contents</p>
+<ol class="toc-list">
+<li class="toc-front"><a href="../"><span class="secno"></span><span class="toc-name">Subtest totals</span></a></li>
+<li class="toc-front"><a href="../#status"><span class="secno"></span><span class="toc-name">Status of this document</span></a></li>
+<li class="toc-front"><a href="../chrome.html"><span class="secno"></span><span class="toc-name">Crane and Chrome</span></a></li>
+<li class="toc-suite"><a href="../FileAPI/"><span class="secno">1</span><span class="toc-name">FileAPI/</span><span class="toc-count" title="74 test files">74</span></a></li>
+<li class="toc-suite"><a href="../IndexedDB/"><span class="secno">2</span><span class="toc-name">IndexedDB/</span><span class="toc-count" title="228 test files">228</span></a></li>
+<li class="toc-suite"><a href="../WebCryptoAPI/"><span class="secno">3</span><span class="toc-name">WebCryptoAPI/</span><span class="toc-count" title="82 test files">82</span></a></li>
+<li class="toc-suite"><a href="../accessibility/"><span class="secno">4</span><span class="toc-name">accessibility/</span><span class="toc-count" title="59 test files">59</span></a></li>
+<li class="toc-suite"><a href="../accname/"><span class="secno">5</span><span class="toc-name">accname/</span><span class="toc-count" title="17 test files">17</span></a></li>
+<li class="toc-suite"><a href="../beacon/"><span class="secno">6</span><span class="toc-name">beacon/</span><span class="toc-count" title="16 test files">16</span></a></li>
+<li class="toc-suite"><a href="../compression/"><span class="secno">7</span><span class="toc-name">compression/</span><span class="toc-count" title="19 test files">19</span></a></li>
+<li class="toc-suite"><a href="../console/"><span class="secno">8</span><span class="toc-name">console/</span><span class="toc-count" title="11 test files">11</span></a></li>
+<li class="toc-suite"><a href="../content-security-policy/"><span class="secno">9</span><span class="toc-name">content-security-policy/</span><span class="toc-count" title="883 test files">883</span></a></li>
+<li class="toc-suite"><a href="../cookies/"><span class="secno">10</span><span class="toc-name">cookies/</span><span class="toc-count" title="76 test files">76</span></a></li>
+<li class="toc-suite"><a href="../cookiestore/"><span class="secno">11</span><span class="toc-name">cookiestore/</span><span class="toc-count" title="55 test files">55</span></a></li>
+<li class="toc-suite"><a href="../core-aam/"><span class="secno">12</span><span class="toc-name">core-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
+<li class="toc-suite"><a href="../cors/"><span class="secno">13</span><span class="toc-name">cors/</span><span class="toc-count" title="24 test files">24</span></a></li>
+<li class="toc-suite"><a href="../css/"><span class="secno">14</span><span class="toc-name">css/</span><span class="toc-count" title="2,414 test files">2,414</span></a></li>
+<li class="toc-suite"><a href="../custom-elements/"><span class="secno">15</span><span class="toc-name">custom-elements/</span><span class="toc-count" title="198 test files">198</span></a></li>
+<li class="toc-suite"><a href="../dom/"><span class="secno">16</span><span class="toc-name">dom/</span><span class="toc-count" title="587 test files">587</span></a></li>
+<li class="toc-suite"><a href="../domparsing/"><span class="secno">17</span><span class="toc-name">domparsing/</span><span class="toc-count" title="91 test files">91</span></a></li>
+<li class="toc-suite"><a href="../domxpath/"><span class="secno">18</span><span class="toc-name">domxpath/</span><span class="toc-count" title="31 test files">31</span></a></li>
+<li class="toc-suite"><a href="../dpub-aam/"><span class="secno">19</span><span class="toc-name">dpub-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
+<li class="toc-suite"><a href="../ecmascript/"><span class="secno">20</span><span class="toc-name">ecmascript/</span><span class="toc-count" title="2 test files">2</span></a></li>
+<li class="toc-suite"><a href="../editing/"><span class="secno">21</span><span class="toc-name">editing/</span><span class="toc-count" title="279 test files">279</span></a></li>
+<li class="toc-suite"><a href="../encoding/"><span class="secno">22</span><span class="toc-name">encoding/</span><span class="toc-count" title="155 test files">155</span></a></li>
+<li class="toc-suite"><a href="../event-timing/"><span class="secno">23</span><span class="toc-name">event-timing/</span><span class="toc-count" title="9 test files">9</span></a></li>
+<li class="toc-suite"><a href="../eventsource/"><span class="secno">24</span><span class="toc-name">eventsource/</span><span class="toc-count" title="67 test files">67</span></a></li>
+<li class="toc-suite"><a href="../fetch/"><span class="secno">25</span><span class="toc-name">fetch/</span><span class="toc-count" title="318 test files">318</span></a></li>
+<li class="toc-suite"><a href="../forced-colors-mode/"><span class="secno">26</span><span class="toc-name">forced-colors-mode/</span><span class="toc-count" title="15 test files">15</span></a></li>
+<li class="toc-suite"><a href="../fullscreen/"><span class="secno">27</span><span class="toc-name">fullscreen/</span><span class="toc-count" title="88 test files">88</span></a></li>
+<li class="toc-suite"><a href="../geolocation/"><span class="secno">28</span><span class="toc-name">geolocation/</span><span class="toc-count" title="24 test files">24</span></a></li>
+<li class="toc-suite"><a href="../graphics-aria/"><span class="secno">29</span><span class="toc-name">graphics-aria/</span><span class="toc-count" title="1 test file">1</span></a></li>
+<li class="toc-suite"><a href="../hr-time/"><span class="secno">30</span><span class="toc-name">hr-time/</span><span class="toc-count" title="13 test files">13</span></a></li>
+<li class="toc-suite"><a href="../html-aam/"><span class="secno">31</span><span class="toc-name">html-aam/</span><span class="toc-count" title="26 test files">26</span></a></li>
+<li class="toc-suite"><a href="../html/"><span class="secno">32</span><span class="toc-name">html/</span><span class="toc-count" title="3,555 test files">3,555</span></a></li>
+<li class="toc-suite"><a href="../intersection-observer/"><span class="secno">33</span><span class="toc-name">intersection-observer/</span><span class="toc-count" title="8 test files">8</span></a></li>
+<li class="toc-suite"><a href="../long-animation-frame/" aria-current="page"><span class="secno">34</span><span class="toc-name">long-animation-frame/</span><span class="toc-count" title="40 test files">40</span></a></li>
+<li class="toc-suite"><a href="../mathml/"><span class="secno">35</span><span class="toc-name">mathml/</span><span class="toc-count" title="35 test files">35</span></a></li>
+<li class="toc-suite"><a href="../mimesniff/"><span class="secno">36</span><span class="toc-name">mimesniff/</span><span class="toc-count" title="4 test files">4</span></a></li>
+<li class="toc-suite"><a href="../mixed-content/"><span class="secno">37</span><span class="toc-name">mixed-content/</span><span class="toc-count" title="384 test files">384</span></a></li>
+<li class="toc-suite"><a href="../navigation-api/"><span class="secno">38</span><span class="toc-name">navigation-api/</span><span class="toc-count" title="449 test files">449</span></a></li>
+<li class="toc-suite"><a href="../navigation-timing/"><span class="secno">39</span><span class="toc-name">navigation-timing/</span><span class="toc-count" title="59 test files">59</span></a></li>
+<li class="toc-suite"><a href="../page-visibility/"><span class="secno">40</span><span class="toc-name">page-visibility/</span><span class="toc-count" title="10 test files">10</span></a></li>
+<li class="toc-suite"><a href="../performance-timeline/"><span class="secno">41</span><span class="toc-name">performance-timeline/</span><span class="toc-count" title="44 test files">44</span></a></li>
+<li class="toc-suite"><a href="../permissions/"><span class="secno">42</span><span class="toc-name">permissions/</span><span class="toc-count" title="15 test files">15</span></a></li>
+<li class="toc-suite"><a href="../quirks/"><span class="secno">43</span><span class="toc-name">quirks/</span><span class="toc-count" title="11 test files">11</span></a></li>
+<li class="toc-suite"><a href="../referrer-policy/"><span class="secno">44</span><span class="toc-name">referrer-policy/</span><span class="toc-count" title="1,478 test files">1,478</span></a></li>
+<li class="toc-suite"><a href="../resize-observer/"><span class="secno">45</span><span class="toc-name">resize-observer/</span><span class="toc-count" title="16 test files">16</span></a></li>
+<li class="toc-suite"><a href="../resource-timing/"><span class="secno">46</span><span class="toc-name">resource-timing/</span><span class="toc-count" title="118 test files">118</span></a></li>
+<li class="toc-suite"><a href="../sanitizer-api/"><span class="secno">47</span><span class="toc-name">sanitizer-api/</span><span class="toc-count" title="47 test files">47</span></a></li>
+<li class="toc-suite"><a href="../screen-orientation/"><span class="secno">48</span><span class="toc-name">screen-orientation/</span><span class="toc-count" title="8 test files">8</span></a></li>
+<li class="toc-suite"><a href="../selection/"><span class="secno">49</span><span class="toc-name">selection/</span><span class="toc-count" title="116 test files">116</span></a></li>
+<li class="toc-suite"><a href="../service-workers/"><span class="secno">50</span><span class="toc-name">service-workers/</span><span class="toc-count" title="280 test files">280</span></a></li>
+<li class="toc-suite"><a href="../shadow-dom/"><span class="secno">51</span><span class="toc-name">shadow-dom/</span><span class="toc-count" title="230 test files">230</span></a></li>
+<li class="toc-suite"><a href="../streams/"><span class="secno">52</span><span class="toc-name">streams/</span><span class="toc-count" title="96 test files">96</span></a></li>
+<li class="toc-suite"><a href="../subresource-integrity/"><span class="secno">53</span><span class="toc-name">subresource-integrity/</span><span class="toc-count" title="7 test files">7</span></a></li>
+<li class="toc-suite"><a href="../svg-aam/"><span class="secno">54</span><span class="toc-name">svg-aam/</span><span class="toc-count" title="5 test files">5</span></a></li>
+<li class="toc-suite"><a href="../trusted-types/"><span class="secno">55</span><span class="toc-name">trusted-types/</span><span class="toc-count" title="222 test files">222</span></a></li>
+<li class="toc-suite"><a href="../upgrade-insecure-requests/"><span class="secno">56</span><span class="toc-name">upgrade-insecure-requests/</span><span class="toc-count" title="194 test files">194</span></a></li>
+<li class="toc-suite"><a href="../url/"><span class="secno">57</span><span class="toc-name">url/</span><span class="toc-count" title="32 test files">32</span></a></li>
+<li class="toc-suite"><a href="../urlpattern/"><span class="secno">58</span><span class="toc-name">urlpattern/</span><span class="toc-count" title="6 test files">6</span></a></li>
+<li class="toc-suite"><a href="../user-timing/"><span class="secno">59</span><span class="toc-name">user-timing/</span><span class="toc-count" title="38 test files">38</span></a></li>
+<li class="toc-suite"><a href="../wai-aria/"><span class="secno">60</span><span class="toc-name">wai-aria/</span><span class="toc-count" title="21 test files">21</span></a></li>
+<li class="toc-suite"><a href="../wasm/"><span class="secno">61</span><span class="toc-name">wasm/</span><span class="toc-count" title="340 test files">340</span></a></li>
+<li class="toc-suite"><a href="../web-animations/"><span class="secno">62</span><span class="toc-name">web-animations/</span><span class="toc-count" title="179 test files">179</span></a></li>
+<li class="toc-suite"><a href="../web-locks/"><span class="secno">63</span><span class="toc-name">web-locks/</span><span class="toc-count" title="28 test files">28</span></a></li>
+<li class="toc-suite"><a href="../webauthn/"><span class="secno">64</span><span class="toc-name">webauthn/</span><span class="toc-count" title="54 test files">54</span></a></li>
+<li class="toc-suite"><a href="../webidl/"><span class="secno">65</span><span class="toc-name">webidl/</span><span class="toc-count" title="45 test files">45</span></a></li>
+<li class="toc-suite"><a href="../webmessaging/"><span class="secno">66</span><span class="toc-name">webmessaging/</span><span class="toc-count" title="132 test files">132</span></a></li>
+<li class="toc-suite"><a href="../websockets/"><span class="secno">67</span><span class="toc-name">websockets/</span><span class="toc-count" title="202 test files">202</span></a></li>
+<li class="toc-suite"><a href="../webstorage/"><span class="secno">68</span><span class="toc-name">webstorage/</span><span class="toc-count" title="54 test files">54</span></a></li>
+<li class="toc-suite"><a href="../webvtt/"><span class="secno">69</span><span class="toc-name">webvtt/</span><span class="toc-count" title="75 test files">75</span></a></li>
+<li class="toc-suite"><a href="../workers/"><span class="secno">70</span><span class="toc-name">workers/</span><span class="toc-count" title="290 test files">290</span></a></li>
+<li class="toc-suite"><a href="../x-frame-options/"><span class="secno">71</span><span class="toc-name">x-frame-options/</span><span class="toc-count" title="6 test files">6</span></a></li>
+<li class="toc-suite"><a href="../xhr/"><span class="secno">72</span><span class="toc-name">xhr/</span><span class="toc-count" title="329 test files">329</span></a></li>
+<li class="toc-back"><a href="../#history"><span class="secno">73</span><span class="toc-name">Revision history</span></a></li>
+</ol>
+</nav>
+</div>
+</body>
+</html>
