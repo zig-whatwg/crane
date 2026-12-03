@@ -184,5 +184,8 @@ test "the V8 adapter has no allocator of the thread's current isolate: protocol_
     // Its three callers - the scratch above - take O's Browser's now; what
     // asks "whichever isolate is current" for an owner's memory is not an
     // owner, and with none entered it was libc's.
+    // hasdecl: v8.protocol_agents is src/runtime/engines/v8/protocol_agents.zig, whose
+    // currentAllocator was pub; the probe pins that no pub one comes back (a private one
+    // would reach no caller outside that file).
     try testing.expect(!@hasDecl(v8.protocol_agents, "currentAllocator"));
 }
