@@ -127,8 +127,14 @@ pub fn queueWaitingDocument(document: *NodeBase) void {
         document.rc_flags.garbage = false;
         return;
     };
-    // The agent is ending (its queue closed): the old model frees it.
-    if (!queueGarbage(document, instance, queue)) document.rc_flags.garbage = false;
+    if (queueGarbage(document, instance, queue)) return;
+    // The agent is ending (its queue closed: "push refuses, and its caller
+    // tears down inline", DeferredTeardown.closed). The last tree that named
+    // the document went in the agent's final collections, after its last
+    // drain: the document goes now, as its slice would have freed it - else
+    // nothing would (a test's standalone heap counted it left).
+    document.rc_flags.garbage = false;
+    runtime.gc.onObjectFreed(instance);
 }
 
 /// Push the garbage tree rooted at `root` (`instance`) on `queue`; false
