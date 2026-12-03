@@ -28,6 +28,7 @@
     {"page": "workloads/dialog.html", "kind": "timed", "timeout_s": 600, "workloads": ["dom.dialog-modal"]},
     {"page": "workloads/xhr.html", "kind": "timed", "timeout_s": 600, "workloads": ["xhr.loopback-small"]},
     {"page": "workloads/streams-pipe.html", "kind": "timed", "timeout_s": 600, "workloads": ["streams.pipe-to", "streams.body-pipe-to"]},
+    {"page": "workloads/slots.html", "kind": "timed", "timeout_s": 600, "workloads": ["dom.slot-assignment"]},
     {"page": "load/news.html", "kind": "chain", "steps": 10, "timeout_s": 300, "workloads": ["load.news"]},
     {"page": "load/docs.html", "kind": "chain", "steps": 10, "timeout_s": 300, "workloads": ["load.docs"]},
     {"page": "load/app.html", "kind": "chain", "steps": 10, "timeout_s": 300, "workloads": ["load.app"]},
