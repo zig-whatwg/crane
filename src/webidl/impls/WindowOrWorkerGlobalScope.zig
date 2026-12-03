@@ -972,7 +972,13 @@ const FetchCall = struct {
             .body => |b| if (b.lazy != null) b.source else .none,
             .bytes => .none,
         } else .none;
-        const body = fetch.internal.Body.fromSource(self.allocator, source, bytes.len) catch {
+        // Fetch "extract a body": (1) a ReadableStream object - blob.stream()'s
+        // included - gives a body whose length is null, (2) a Blob gives its
+        // size. A null length is what HTTP-network-or-cache fetch step 8.5
+        // reads: no Content-Length for a stream upload, as Chrome sends none
+        // (GH #23 c, ruling smalls5-3).
+        const length: ?u64 = if (source == .none) null else bytes.len;
+        const body = fetch.internal.Body.fromSource(self.allocator, source, length) catch {
             request.deinit();
             return self.startFailed();
         };
