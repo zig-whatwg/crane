@@ -23,6 +23,7 @@
 //! Engine-free: no instance is read here (dom.svg_reflection reads the
 //! attributes). Lane svgtyped1, #96.
 const std = @import("std");
+const geometry = @import("css").geometry;
 
 /// CSS whitespace (CSS Syntax 4.2: space, tab, newline; the preprocessed
 /// CR and FF are newlines).
@@ -682,6 +683,315 @@ pub fn numberAt(s: *Scanner) ?f32 {
 }
 
 // ============================================================================
+// Points (SVG 2 shapes.html 10.6/10.7 'points'; lane svgtyped1, batch C)
+// ============================================================================
+
+pub const Point = struct {
+    x: f32 = 0,
+    y: f32 = 0,
+};
+
+/// A 'points' attribute: numbers separated by comma-wsp, taken in pairs.
+/// An odd count keeps the complete pairs and drops the last number (shapes
+/// 10.6: "If an odd number of coordinates is provided, then the element is
+/// in error, with the same user agent behavior as occurs with an
+/// incorrectly specified 'path' element" - which renders up to the error;
+/// Blink SVGPointList::Parse emits a point per complete pair, Gecko
+/// SVGPointList::SetValueFromString "drop[s] the last odd co-ordinate and
+/// use[s] the rest"). Any other error - a token that is no number, a
+/// leading or trailing comma - makes the value invalid: null, the empty
+/// list (Blink SVGPointList::SetValueAsString clears on an error, Gecko
+/// keeps the previous list only for the rendering; WPT
+/// svg/types/scripted/SVGPointList-error-handling.html, all three
+/// browsers). Empty or whitespace-only text is the empty list.
+pub fn parsePoints(allocator: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error!?[]Point {
+    var out: std.ArrayList(Point) = .empty;
+    errdefer out.deinit(allocator);
+    var s = Scanner.init(text);
+    s.skipWhitespace();
+    var pending: ?f32 = null;
+    while (!s.atEnd()) {
+        const value = toFloat(s.number() orelse {
+            out.deinit(allocator);
+            return null;
+        }) orelse {
+            out.deinit(allocator);
+            return null;
+        };
+        if (pending) |x| {
+            try out.append(allocator, .{ .x = x, .y = value });
+            pending = null;
+        } else pending = value;
+        s.skipWhitespace();
+        if (s.peek() == ',') {
+            s.pos += 1;
+            s.skipWhitespace();
+            // A trailing comma: coordinate-pairs ends with a coordinate
+            // (SVG 1.1 list-of-points; Gecko's "trailing comma" error).
+            if (s.atEnd()) {
+                out.deinit(allocator);
+                return null;
+            }
+        }
+    }
+    return try out.toOwnedSlice(allocator);
+}
+
+// ============================================================================
+// Transform lists (CSS Transforms 1 6.2 "Syntax of the SVG transform
+// attribute"; SVG 2 coords.html 8.15.1; lane svgtyped1, batch C)
+// ============================================================================
+
+/// SVGTransform's type constants (coords.html 8.15.1).
+pub const TransformType = enum(u16) {
+    unknown = 0,
+    matrix = 1,
+    translate = 2,
+    scale = 3,
+    rotate = 4,
+    skew_x = 5,
+    skew_y = 6,
+};
+
+/// An SVGTransform's value (coords.html 8.15.1): which function it is, the
+/// angle of a rotate, skewX or skewY, and the 2D matrix it stands for,
+/// [a b c d e f] in double precision as Blink's AffineTransform and
+/// WebKit's SVGMatrix keep it. A translate's and a scale's arguments and a
+/// rotate's center are read back from the matrix, as the three browsers
+/// serialize them (Blink SVGTransform::ValueAsString, WebKit
+/// SVGTransformValue::valueAsString: DecomposeRotationCenter).
+pub const Transform = struct {
+    type: TransformType = .matrix,
+    matrix: Matrix = Matrix.identity,
+    angle: f32 = 0,
+
+    fn affine(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) Matrix {
+        return Matrix.create2d(.{ a, b, c, d, e, f });
+    }
+
+    /// matrix(a b c d e f) - and what an SVGMatrix write or setMatrix makes:
+    /// type matrix, angle 0 (8.15.1 setMatrix step 3).
+    pub fn fromMatrix(matrix: Matrix) Transform {
+        return .{ .type = .matrix, .matrix = matrix };
+    }
+
+    pub fn translate(tx: f32, ty: f32) Transform {
+        return .{ .type = .translate, .matrix = affine(1, 0, 0, 1, tx, ty) };
+    }
+
+    pub fn scale(sx: f32, sy: f32) Transform {
+        return .{ .type = .scale, .matrix = affine(sx, 0, 0, sy, 0, 0) };
+    }
+
+    /// rotate(angle cx cy): CSS Transforms 1 6.3, "an initial translation by
+    /// cx, cy, a rotation ... followed by a translation by -cx, -cy". The
+    /// rotation is [cos sin -sin cos 0 0] of the angle in radians, as
+    /// Blink's AffineTransform::RotateRadians builds it.
+    pub fn rotate(angle: f32, cx: f32, cy: f32) Transform {
+        const radians = std.math.degreesToRadians(@as(f64, angle));
+        const cos = @cos(radians);
+        const sin = @sin(radians);
+        const around = affine(1, 0, 0, 1, cx, cy)
+            .multiplySelf(affine(cos, sin, -sin, cos, 0, 0))
+            .multiplySelf(affine(1, 0, 0, 1, -@as(f64, cx), -@as(f64, cy)));
+        return .{ .type = .rotate, .matrix = around, .angle = angle };
+    }
+
+    pub fn skewX(angle: f32) Transform {
+        const t = @tan(std.math.degreesToRadians(@as(f64, angle)));
+        return .{ .type = .skew_x, .matrix = affine(1, 0, t, 1, 0, 0), .angle = angle };
+    }
+
+    pub fn skewY(angle: f32) Transform {
+        const t = @tan(std.math.degreesToRadians(@as(f64, angle)));
+        return .{ .type = .skew_y, .matrix = affine(1, t, 0, 1, 0, 0), .angle = angle };
+    }
+
+    /// The matrix's [a b c d e f].
+    pub fn components(self: Transform) [6]f64 {
+        const m = self.matrix.m;
+        return .{ m[geometry.index(1, 1)], m[geometry.index(1, 2)], m[geometry.index(2, 1)], m[geometry.index(2, 2)], m[geometry.index(4, 1)], m[geometry.index(4, 2)] };
+    }
+
+    /// A rotate's center, solved from its matrix (cx = (e (1 - cos a) - f
+    /// sin a) / (1 - cos a) / 2, cy = (e sin a / (1 - cos a) + f) / 2; the
+    /// origin when cos a is 1), as Blink's DecomposeRotationCenter and
+    /// WebKit's appendRotate both read it back.
+    pub fn rotationCenter(self: Transform) [2]f32 {
+        const radians = std.math.degreesToRadians(@as(f64, self.angle));
+        const cos = @cos(radians);
+        const sin = @sin(radians);
+        if (cos == 1) return .{ 0, 0 };
+        const c = self.components();
+        const e = c[4];
+        const f = c[5];
+        return .{
+            clampToFloat((e * (1 - cos) - f * sin) / (1 - cos) / 2),
+            clampToFloat((e * sin / (1 - cos) + f) / 2),
+        };
+    }
+};
+
+const Matrix = geometry.Matrix;
+
+/// A transform function's name (case-sensitive, CSS Transforms 1 6.2's
+/// literals) and how many numbers it takes: the required count and the
+/// count with its optional ones.
+fn transformFunction(name: []const u8) ?struct { TransformType, usize, usize } {
+    const table = [_]struct { []const u8, TransformType, usize, usize }{
+        .{ "matrix", .matrix, 6, 6 },
+        .{ "translate", .translate, 1, 2 },
+        .{ "scale", .scale, 1, 2 },
+        .{ "rotate", .rotate, 1, 3 },
+        .{ "skewX", .skew_x, 1, 1 },
+        .{ "skewY", .skew_y, 1, 1 },
+    };
+    for (table) |entry| {
+        if (std.mem.eql(u8, name, entry[0])) return .{ entry[1], entry[2], entry[3] };
+    }
+    return null;
+}
+
+/// One transform function at the cursor (CSS Transforms 1 6.2: name wsp*
+/// "(" wsp* number (comma-wsp? number)* wsp* ")"), null on any error.
+fn transformAt(s: *Scanner) ?Transform {
+    const kind, const required, const most = transformFunction(s.letters()) orelse return null;
+    s.skipWhitespace();
+    if (s.peek() != '(') return null;
+    s.pos += 1;
+    s.skipWhitespace();
+    var arguments: [6]f32 = undefined;
+    var count: usize = 0;
+    while (count < most) {
+        arguments[count] = toFloat(s.number() orelse break) orelse return null;
+        count += 1;
+        if (count == most) break;
+        // comma-wsp? between arguments; a comma must be followed by an
+        // argument (Blink's ParseTransformArgumentsForType: a "trailing
+        // delimiter" is an error).
+        s.skipWhitespace();
+        if (s.peek() == ',') {
+            s.pos += 1;
+            s.skipWhitespace();
+            const at = s.pos;
+            if (s.number() == null) return null;
+            s.pos = at;
+        }
+    }
+    if (count != required and count != most) return null;
+    s.skipWhitespace();
+    if (s.peek() != ')') return null;
+    s.pos += 1;
+    const a = arguments;
+    return switch (kind) {
+        .matrix => Transform.fromMatrix(Transform.affine(a[0], a[1], a[2], a[3], a[4], a[5])),
+        // "If <ty> is not provided, ty has zero as a value."
+        .translate => Transform.translate(a[0], if (count == 2) a[1] else 0),
+        // "If <sy> is not provided, sy is equal to sx."
+        .scale => Transform.scale(a[0], if (count == 2) a[1] else a[0]),
+        .rotate => if (count == 3) Transform.rotate(a[0], a[1], a[2]) else Transform.rotate(a[0], 0, 0),
+        .skew_x => Transform.skewX(a[0]),
+        .skew_y => Transform.skewY(a[0]),
+        .unknown => unreachable,
+    };
+}
+
+/// A transform, gradientTransform or patternTransform attribute (CSS
+/// Transforms 1 6.2: transform-list = wsp* transforms? wsp*, the
+/// functions separated by comma-wsp?). Only the six SVG functions parse:
+/// translateX(), scale3d() and the rest of the CSS property's are "not
+/// supported by the transform ... attributes". Any error makes the value
+/// invalid: null, the empty list (Blink SVGTransformList::SetValueAsString
+/// clears it; Gecko SVGTransformListParser::Parse fails whole). Empty or
+/// whitespace-only text is the empty list.
+pub fn parseTransformList(allocator: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error!?[]Transform {
+    var out: std.ArrayList(Transform) = .empty;
+    errdefer out.deinit(allocator);
+    var s = Scanner.init(text);
+    s.skipWhitespace();
+    while (!s.atEnd()) {
+        const transform = transformAt(&s) orelse {
+            out.deinit(allocator);
+            return null;
+        };
+        try out.append(allocator, transform);
+        s.skipWhitespace();
+        if (s.peek() == ',') {
+            s.pos += 1;
+            s.skipWhitespace();
+            // "transforms: transform comma-wsp? transforms": a comma is
+            // followed by a function.
+            if (s.atEnd()) {
+                out.deinit(allocator);
+                return null;
+            }
+        }
+    }
+    return try out.toOwnedSlice(allocator);
+}
+
+/// The transform a DOMMatrix2DInit stands for (coords.html 8.15.1
+/// setMatrix steps 2-3: DOMMatrixReadOnly.fromMatrix(matrix), its
+/// "validate and fixup (2D)" steps' TypeError rethrown; a 2D init always
+/// makes a 2D matrix, so the value is a matrix(...)).
+pub fn transformFromMatrixInit(init: anytype) error{TypeError}!Transform {
+    var fixed = geometry.matrixInitFrom(init);
+    try geometry.validateAndFixup2d(&fixed);
+    return Transform.fromMatrix(Transform.affine(fixed.m11.?, fixed.m12.?, fixed.m21.?, fixed.m22.?, fixed.m41.?, fixed.m42.?));
+}
+
+/// The product of `transforms`' matrices, post-multiplied in order from the
+/// identity (8.15.2 consolidate step 5).
+pub fn consolidated(transforms: []const Transform) Transform {
+    var matrix = Matrix.identity;
+    for (transforms) |t| matrix = matrix.multiplySelf(t.matrix);
+    return Transform.fromMatrix(matrix);
+}
+
+// ============================================================================
+// String lists (SVG 2 struct.html 5.6.4 requiredExtensions, 5.6.5
+// systemLanguage; types.html 4.5.7; lane svgtyped1, batch C)
+// ============================================================================
+
+/// How a string list attribute separates its items.
+pub const StringSeparator = enum { space, comma };
+
+/// HTML's ASCII whitespace (the tokens' trimming in both grammars).
+const ascii_whitespace = " \t\n\x0c\r";
+
+/// An SVGStringList's items from its attribute's text. Where the browsers
+/// differ, each case follows its majority, which is Gecko's
+/// SVGStringList::SetValue throughout:
+/// - comma-separated (systemLanguage, "a set of comma-separated tokens"):
+///   the text split at every comma, each token trimmed of whitespace - so
+///   "" is one empty token and "a,,b" keeps the empty one (Blink
+///   ParseCommaSeparated, WebKit splitAllowingEmptyEntries; WPT
+///   svg/struct/systemLanguage-parsing.html passes in all three);
+/// - space-separated (requiredExtensions): the whitespace-separated tokens,
+///   except that "" is one empty token (Gecko, WebKit; Blink: none) and
+///   whitespace alone is none (Gecko, Blink; WebKit: one empty token).
+/// The items are slices of `text`.
+pub fn parseStringList(allocator: std.mem.Allocator, text: []const u8, separator: StringSeparator) std.mem.Allocator.Error![][]const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    errdefer out.deinit(allocator);
+    if (text.len == 0) {
+        try out.append(allocator, "");
+        return out.toOwnedSlice(allocator);
+    }
+    switch (separator) {
+        .comma => {
+            var it = std.mem.splitScalar(u8, text, ',');
+            while (it.next()) |token| try out.append(allocator, std.mem.trim(u8, token, ascii_whitespace));
+        },
+        .space => {
+            var it = std.mem.tokenizeAny(u8, text, ascii_whitespace);
+            while (it.next()) |token| try out.append(allocator, token);
+        },
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+// ============================================================================
 // Serializing (types.html 4.3.5)
 // ============================================================================
 
@@ -765,6 +1075,145 @@ pub fn appendPreserveAspectRatio(out: *std.ArrayList(u8), allocator: std.mem.All
     try out.appendSlice(allocator, value.@"align".keyword());
     try out.append(allocator, ' ');
     try out.appendSlice(allocator, value.meet_or_slice.keyword());
+}
+
+/// `value` to six significant digits, trailing zeros dropped - how all
+/// three browsers write a transform's and a point's numbers (Blink
+/// StringBuilder::AppendNumber(double, precision = 6), WebKit
+/// FormattedNumber::fixedPrecision, Gecko "%g") - in ECMAScript
+/// toPrecision(6)'s notation: plain decimal for exponents -6 to 5,
+/// scientific outside them; both CSS <number> syntax. -0 is "0". The
+/// transform's value is a double, so the shortest text that reads back
+/// (formatNumber) would write rounding noise such as cos(30deg)'s
+/// 0.8660254037844387 that the browsers do not.
+pub fn formatPrecision6(buffer: *[number_buffer_size]u8, value: f64) []const u8 {
+    if (value == 0 or !std.math.isFinite(value)) return "0";
+    var scientific: [number_buffer_size]u8 = undefined;
+    const text = std.fmt.float.render(&scientific, @abs(value), .{ .mode = .scientific, .precision = 5 }) catch return "0";
+    // d.ddddde<exponent>: six digits, correctly rounded.
+    const e_at = std.mem.indexOfScalar(u8, text, 'e') orelse return "0";
+    const exponent = std.fmt.parseInt(i32, text[e_at + 1 ..], 10) catch return "0";
+    var digits: [6]u8 = undefined;
+    digits[0] = text[0];
+    @memcpy(digits[1..6], text[2..7]);
+    var count: usize = 6;
+    while (count > 1 and digits[count - 1] == '0') count -= 1;
+    var len: usize = 0;
+    const put = struct {
+        fn byte(buf: *[number_buffer_size]u8, at: *usize, c: u8) void {
+            buf[at.*] = c;
+            at.* += 1;
+        }
+    }.byte;
+    if (value < 0) put(buffer, &len, '-');
+    if (exponent < -6 or exponent >= 6) {
+        put(buffer, &len, digits[0]);
+        if (count > 1) {
+            put(buffer, &len, '.');
+            for (digits[1..count]) |d| put(buffer, &len, d);
+        }
+        const tail = std.fmt.bufPrint(buffer[len..], "e{s}{d}", .{ if (exponent < 0) "-" else "+", @abs(exponent) }) catch return "0";
+        return buffer[0 .. len + tail.len];
+    }
+    if (exponent < 0) {
+        put(buffer, &len, '0');
+        put(buffer, &len, '.');
+        const zeros: usize = @intCast(-exponent - 1);
+        for (0..zeros) |_| put(buffer, &len, '0');
+        for (digits[0..count]) |d| put(buffer, &len, d);
+        return buffer[0..len];
+    }
+    const whole: usize = @intCast(exponent + 1);
+    for (0..whole) |i| put(buffer, &len, if (i < count) digits[i] else '0');
+    if (count > whole) {
+        put(buffer, &len, '.');
+        for (digits[whole..count]) |d| put(buffer, &len, d);
+    }
+    return buffer[0..len];
+}
+
+fn appendPrecision6(out: *std.ArrayList(u8), allocator: std.mem.Allocator, value: f64) std.mem.Allocator.Error!void {
+    var buffer: [number_buffer_size]u8 = undefined;
+    try out.appendSlice(allocator, formatPrecision6(&buffer, value));
+}
+
+/// A point's text in a 'points' attribute: "x y" (Blink SVGPoint::
+/// ValueAsString and WebKit SVGPointList::valueAsString; Gecko writes
+/// "x,y"), the items joined by spaces (appendList).
+pub fn appendPoint(out: *std.ArrayList(u8), allocator: std.mem.Allocator, point: Point) std.mem.Allocator.Error!void {
+    try appendPrecision6(out, allocator, point.x);
+    try out.append(allocator, ' ');
+    try appendPrecision6(out, allocator, point.y);
+}
+
+/// A transform function's text: its name, "(", its arguments separated by
+/// single spaces, ")" - the arguments Blink's SVGTransform::ValueAsString
+/// and WebKit's SVGTransformValue::valueAsString write (Gecko separates
+/// them with ", " and shortens translate and scale): translate's e and f,
+/// scale's a and d, rotate's angle and, when not the origin, its center,
+/// skewX's and skewY's angle, matrix's six numbers.
+pub fn appendTransform(out: *std.ArrayList(u8), allocator: std.mem.Allocator, transform: Transform) std.mem.Allocator.Error!void {
+    const c = transform.components();
+    var arguments: [6]f64 = undefined;
+    var count: usize = 0;
+    const name: []const u8 = switch (transform.type) {
+        .unknown => return,
+        .matrix => blk: {
+            arguments = c;
+            count = 6;
+            break :blk "matrix";
+        },
+        .translate => blk: {
+            arguments[0] = c[4];
+            arguments[1] = c[5];
+            count = 2;
+            break :blk "translate";
+        },
+        .scale => blk: {
+            arguments[0] = c[0];
+            arguments[1] = c[3];
+            count = 2;
+            break :blk "scale";
+        },
+        .rotate => blk: {
+            arguments[0] = transform.angle;
+            count = 1;
+            const center = transform.rotationCenter();
+            if (center[0] != 0 or center[1] != 0) {
+                arguments[1] = center[0];
+                arguments[2] = center[1];
+                count = 3;
+            }
+            break :blk "rotate";
+        },
+        .skew_x => blk: {
+            arguments[0] = transform.angle;
+            count = 1;
+            break :blk "skewX";
+        },
+        .skew_y => blk: {
+            arguments[0] = transform.angle;
+            count = 1;
+            break :blk "skewY";
+        },
+    };
+    try out.appendSlice(allocator, name);
+    try out.append(allocator, '(');
+    for (arguments[0..count], 0..) |value, i| {
+        if (i > 0) try out.append(allocator, ' ');
+        try appendPrecision6(out, allocator, value);
+    }
+    try out.append(allocator, ')');
+}
+
+/// A string list's attribute text: its items joined by ", " when
+/// comma-separated (Gecko SVGStringList::GetValue, WebKit
+/// SVGStringList::valueAsString; Blink ","), by " " when space-separated.
+pub fn appendStringList(out: *std.ArrayList(u8), allocator: std.mem.Allocator, items: []const []const u8, separator: StringSeparator) std.mem.Allocator.Error!void {
+    for (items, 0..) |item, i| {
+        if (i > 0) try out.appendSlice(allocator, if (separator == .comma) ", " else " ");
+        try out.appendSlice(allocator, item);
+    }
 }
 
 const testing = std.testing;
@@ -854,4 +1303,95 @@ test "lists: comma-wsp separated, empty text the empty list, one bad item the wh
     for ([_][]const u8{ "1 x", "1,", ",1", "1,,2" }) |invalid| {
         try testing.expect((try parseList(f32, allocator, invalid, numberAt)) == null);
     }
+}
+
+test "points: pairs separated by comma-wsp; an odd count drops its last number, any other error empties" {
+    const allocator = testing.allocator;
+    const odd = (try parsePoints(allocator, "10,10 70,10 40,50 20")).?;
+    defer allocator.free(odd);
+    try testing.expectEqual(@as(usize, 3), odd.len);
+    try testing.expectEqual(Point{ .x = 40, .y = 50 }, odd[2]);
+    const joined = (try parsePoints(allocator, " 1e1-2 ")).?;
+    defer allocator.free(joined);
+    try testing.expectEqual(Point{ .x = 10, .y = -2 }, joined[0]);
+    const empty = (try parsePoints(allocator, " \n")).?;
+    defer allocator.free(empty);
+    try testing.expectEqual(@as(usize, 0), empty.len);
+    for ([_][]const u8{ "bogus 1,1", ",1,1", "1,1 2,2 x", "1,1,", "1,,1", "1px 2" }) |invalid| {
+        try testing.expect((try parsePoints(allocator, invalid)) == null);
+    }
+}
+
+test "transform lists: CSS Transforms 1 6.2's six functions, one error empties the list" {
+    const allocator = testing.allocator;
+    const list = (try parseTransformList(allocator, " translate (10) , scale(2,3)rotate(90 1 2) skewX(45) matrix(1 2 3 4 5 6) ")).?;
+    defer allocator.free(list);
+    try testing.expectEqual(@as(usize, 5), list.len);
+    try testing.expectEqual(TransformType.translate, list[0].type);
+    try testing.expectEqual([6]f64{ 1, 0, 0, 1, 10, 0 }, list[0].components());
+    try testing.expectEqual([6]f64{ 2, 0, 0, 3, 0, 0 }, list[1].components());
+    try testing.expectEqual(@as(f32, 90), list[2].angle);
+    const rotated = list[2].components();
+    try testing.expectApproxEqAbs(@as(f64, 3), rotated[4], 1e-12);
+    try testing.expectApproxEqAbs(@as(f64, 1), rotated[5], 1e-12);
+    try testing.expectApproxEqAbs(@as(f64, 1), list[3].components()[2], 1e-12);
+    try testing.expectEqual(TransformType.matrix, list[4].type);
+    const empty = (try parseTransformList(allocator, "   ")).?;
+    defer allocator.free(empty);
+    try testing.expectEqual(@as(usize, 0), empty.len);
+    for ([_][]const u8{ "translate(10,)", "translate(10) ,", "translateX(10)", "scale(1 2 3)", "rotate(1 2)", "matrix(1 2 3 4 5)", "none", "translate(10px)", "Translate(1)", "translate(1),,scale(2)", "translate()" }) |invalid| {
+        try testing.expect((try parseTransformList(allocator, invalid)) == null);
+    }
+}
+
+test "transform text: Blink's and WebKit's arguments, six significant digits" {
+    const allocator = testing.allocator;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
+    const list = [_]Transform{ .translate(5, 0), .scale(2, 2), .rotate(90, 1, 2), .rotate(30, 0, 0), .skewY(15), .rotate(30, 0, 0) };
+    for (list[0..5], 0..) |t, i| {
+        if (i > 0) try out.append(allocator, ' ');
+        try appendTransform(&out, allocator, t);
+    }
+    try testing.expectEqualStrings("translate(5 0) scale(2 2) rotate(90 1 2) rotate(30) skewY(15)", out.items);
+    out.clearRetainingCapacity();
+    var m = list[5];
+    m = Transform.fromMatrix(m.matrix);
+    try appendTransform(&out, allocator, m);
+    try testing.expectEqualStrings("matrix(0.866025 0.5 -0.5 0.866025 0 0)", out.items);
+    const sum = consolidated(&.{ .translate(10, 20), .scale(2, 2) });
+    try testing.expectEqual([6]f64{ 2, 0, 0, 2, 10, 20 }, sum.components());
+}
+
+test "formatPrecision6: toPrecision(6) with trailing zeros dropped" {
+    var buffer: [number_buffer_size]u8 = undefined;
+    const cases = [_]struct { f64, []const u8 }{
+        .{ 0, "0" },                         .{ -0.0, "0" },                  .{ 1, "1" },             .{ -2.5, "-2.5" },
+        .{ 0.8660254037844387, "0.866025" }, .{ 0.49999999999999994, "0.5" }, .{ 123456.7, "123457" }, .{ 1234567, "1.23457e+6" },
+        .{ 0.000012345, "0.000012345" },     .{ 1.5e-7, "1.5e-7" },           .{ 100, "100" },         .{ 999999.5, "1e+6" },
+    };
+    for (cases) |case| try testing.expectEqualStrings(case[1], formatPrecision6(&buffer, case[0]));
+}
+
+test "string lists: comma-separated tokens trimmed, space-separated tokens, \"\" one empty token" {
+    const allocator = testing.allocator;
+    const Case = struct { []const u8, StringSeparator, []const []const u8 };
+    const cases = [_]Case{
+        .{ "en, fr ,,de", .comma, &.{ "en", "fr", "", "de" } },
+        .{ "", .comma, &.{""} },
+        .{ ",", .comma, &.{ "", "" } },
+        .{ "  a  b ", .space, &.{ "a", "b" } },
+        .{ "", .space, &.{""} },
+        .{ "   ", .space, &.{} },
+    };
+    for (cases) |case| {
+        const items = try parseStringList(allocator, case[0], case[1]);
+        defer allocator.free(items);
+        try testing.expectEqual(case[2].len, items.len);
+        for (case[2], items) |want, got| try testing.expectEqualStrings(want, got);
+    }
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
+    try appendStringList(&out, allocator, &.{ "en", "fr" }, .comma);
+    try testing.expectEqualStrings("en, fr", out.items);
 }

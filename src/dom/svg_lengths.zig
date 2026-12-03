@@ -64,6 +64,19 @@ fn parentElement(element: *runtime.Instance) ?*runtime.Instance {
     return interfaces.Node.get_parentElement(element) catch null;
 }
 
+/// Whether `svg`, an svg element, is the outermost svg element of its SVG
+/// document fragment (struct.html 5.1.3): its parent is no SVG element - or
+/// it has none, or the parent is a foreignObject, whose content starts a
+/// fragment of its own in all three browsers (Blink
+/// SVGElement::IsOutermostSVGSVGElement, WebKit
+/// SVGElement::isOutermostSVGSVGElement, Gecko SVGSVGElement::IsInner).
+pub fn isOutermostSvg(svg: *runtime.Instance) bool {
+    const parent = parentElement(svg) orelse return true;
+    const view = element_data.of(parent) orelse return true;
+    if (view.name.namespace != .svg) return true;
+    return std.mem.eql(u8, view.name.local_name, "foreignObject");
+}
+
 /// The nearest svg element above `element`: the element that establishes
 /// its SVG viewport.
 fn viewportElement(element: *runtime.Instance) ?*runtime.Instance {
