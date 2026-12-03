@@ -1517,6 +1517,10 @@ const style =
     \\  .perf .listing.gap tbody th { display: block; margin-bottom: 0.3rem; padding: 0; }
     \\  .perf .listing.gap tbody td { display: flex; align-items: baseline; gap: 0.45rem; padding: 0.12rem 0; }
     \\  .perf .listing.gap tbody td::before { content: attr(data-label); margin-right: auto; color: var(--ink-2); }
+    \\  .perf .listing.versus tbody tr { display: block; padding: 0.5rem 0.6rem; }
+    \\  .perf .listing.versus tbody th { display: block; margin-bottom: 0.3rem; padding: 0; }
+    \\  .perf .listing.versus tbody td { display: flex; align-items: baseline; gap: 0.45rem; padding: 0.12rem 0; text-align: right; }
+    \\  .perf .listing.versus tbody td::before { content: attr(data-label); margin-right: auto; color: var(--ink-2); }
     \\}
     \\.spark { width: 96px; height: 26px; }
     \\.spark .spark-line { stroke: var(--ink-2); stroke-width: 1.5; }
@@ -1598,17 +1602,19 @@ fn ratioClass(r: f64) []const u8 {
 fn writeHeadline(w: W, arena: Allocator, m: *const Model, vs: []const Versus, round: u32) !void {
     const common = try commonWorkloads(arena, m, round);
     try w.print("<section id=\"headline\"><h2>Crane against each browser</h2>\n<p>Crane&rsquo;s time and memory as a percentage of the browser&rsquo;s: the geometric mean of Crane&rsquo;s figure divided by the browser&rsquo;s, over the {d} workloads every browser ran, the same set for every row (a browser that ran fewer workloads sets the set; the counts below are those that also have the figure). Below 100% Crane uses less. Crane is the release build, ReleaseSafe, the production build; any other build of Crane has a section of its own and is never in these figures. Start-up and the harness&rsquo;s own floor are rows of their own below, not in these figures.</p>\n", .{common.len});
-    try w.writeAll("<div class=\"table-wrap\"><table class=\"listing\"><thead><tr><th scope=\"col\">Browser</th><th scope=\"col\">Version</th><th scope=\"col\" class=\"n\">Time</th><th scope=\"col\" class=\"n\">Workloads</th><th scope=\"col\" class=\"n\">Memory</th><th scope=\"col\" class=\"n\">Workloads</th></tr></thead><tbody>\n");
+    try w.writeAll("<div class=\"table-wrap\"><table class=\"listing versus\"><thead><tr><th scope=\"col\">Browser</th><th scope=\"col\">Version</th><th scope=\"col\" class=\"n\">Time</th><th scope=\"col\" class=\"n\">Workloads</th><th scope=\"col\" class=\"n\">Memory</th><th scope=\"col\" class=\"n\">Workloads</th></tr></thead><tbody>\n");
     for (vs) |v| {
-        try w.print("<tr><th scope=\"row\">{s}</th><td>", .{v.browser.label()});
+        // Each cell names its figure (data-label): at phone width the table's head is hidden and
+        // each figure is a line of its own with its label (the page's style, `.listing.versus`).
+        try w.print("<tr><th scope=\"row\">{s}</th><td data-label=\"Version\">", .{v.browser.label()});
         if (v.version) |ver| try html.text(w, ver) else try w.writeAll("not run");
         // A browser's rows from an earlier round (a Crane-only round).
         if (v.version != null) if (v.round) |r| if (r != round) try w.print(" (round {d})", .{r});
         try w.writeAll("</td>");
-        if (v.time_ratio) |r| try w.print("<td class=\"n {s}\">{d}%</td>", .{ ratioClass(r), percent(r) }) else try w.writeAll("<td class=\"n\">&ndash;</td>");
-        try w.print("<td class=\"n\">{d}</td>", .{v.time_n});
-        if (v.memory_ratio) |r| try w.print("<td class=\"n {s}\">{d}%</td>", .{ ratioClass(r), percent(r) }) else try w.writeAll("<td class=\"n\">&ndash;</td>");
-        try w.print("<td class=\"n\">{d}</td></tr>\n", .{v.memory_n});
+        if (v.time_ratio) |r| try w.print("<td class=\"n {s}\" data-label=\"Time\">{d}%</td>", .{ ratioClass(r), percent(r) }) else try w.writeAll("<td class=\"n\" data-label=\"Time\">&ndash;</td>");
+        try w.print("<td class=\"n\" data-label=\"Time, workloads\">{d}</td>", .{v.time_n});
+        if (v.memory_ratio) |r| try w.print("<td class=\"n {s}\" data-label=\"Memory\">{d}%</td>", .{ ratioClass(r), percent(r) }) else try w.writeAll("<td class=\"n\" data-label=\"Memory\">&ndash;</td>");
+        try w.print("<td class=\"n\" data-label=\"Memory, workloads\">{d}</td></tr>\n", .{v.memory_n});
     }
     try w.writeAll("</tbody></table></div></section>\n");
 }
@@ -1854,7 +1860,15 @@ fn writeDrift(w: W, arena: Allocator, m: *const Model) !void {
     try w.print(" of round {d}&rsquo;s (geometric means over {d} and {d} workloads): ", .{ earlier, d.time_n, d.memory_n });
     try w.writeAll(if (d.within) "<strong>within noise</strong>" else "<strong class=\"fail\">not within noise</strong>");
     try w.print(" (both means within {d:.0}% of 100%; {d} workload{s} outside {s} own band of 10% or three times the runs&rsquo; spread). ", .{ drift_limit * 100, d.outside, if (d.outside == 1) "" else "s", if (d.outside == 1) "its" else "their" });
-    try w.print("Only a control within noise lets this round&rsquo;s rows stand beside the browsers&rsquo; round-{d} rows.</p>\n", .{earlier});
+    // What the control decides depends on whether the browsers' rows are carried (`standingOf`):
+    // carried, it decides whether this round's Crane rows may stand beside them; measured in this
+    // window too (round 13), nothing is carried, and it measures how far the host and the method
+    // moved Crane's figures.
+    if (try standingOf(arena, m, round) == .measured_together) {
+        try w.print("Every browser ran in this round&rsquo;s own window, so no earlier round&rsquo;s rows stand beside this round&rsquo;s: the control shows how far the host and the method moved Crane&rsquo;s figures since round {d}, not whether these rows may stand.</p>\n", .{earlier});
+    } else {
+        try w.print("Only a control within noise lets this round&rsquo;s rows stand beside the browsers&rsquo; round-{d} rows.</p>\n", .{earlier});
+    }
     const ta = try targetAlone(arena, m, round);
     if (ta) |t| {
         try w.writeAll("<p>Crane base is the same source built for <code>");
