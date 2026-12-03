@@ -32,6 +32,7 @@ const Response = @import("../response.zig").Response;
 const wait = @import("../wait.zig");
 const console = @import("../console.zig");
 const elements = @import("../elements.zig");
+const url_policy = @import("../url_policy.zig");
 
 pub const list = [_]Tool{
     // evaluate_script resolves its page itself (defineTool with
@@ -146,6 +147,17 @@ fn resolveScriptSource(ctx: *Context, function: ?[]const u8, source_path: ?[]con
         return inline_source;
     }
     const path = source_path orelse return ctx.fail("Specify exactly one of function or sourcePath.", .{});
+    // McpContext.loadResource's validateUrlNotBlocked, first: the resource
+    // URL resolveScriptSource made (the file: URL given, else
+    // pathToFileURL(sourcePath)) against --blockedUrlPattern, refused as
+    // "Blocked by blocklist: " and the URL redacted for logging - inside
+    // resolveScriptSource's "Unable to read script source from" message.
+    if (ctx.session.url_policy.blocked.len > 0) {
+        const resource_url = try ctx.session.paths.scriptSourceUrl(ctx.arena, path);
+        if (try ctx.session.url_policy.isBlocked(ctx.arena, resource_url)) {
+            return ctx.fail("Unable to read script source from {s}: Blocked by blocklist: {s}", .{ path, try url_policy.redactUrlForLogging(ctx.arena, resource_url) });
+        }
+    }
     return ctx.session.paths.loadScriptSource(ctx.arena, path) catch |err| switch (err) {
         error.Denied => ctx.fail("Unable to read script source from {s}: {s}", .{ path, ctx.session.paths.message }),
         error.OutOfMemory => error.OutOfMemory,

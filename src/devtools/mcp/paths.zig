@@ -238,11 +238,15 @@ pub const Policy = struct {
     /// starts fetching is caught by the differential case "files: script
     /// sources" (tools/mcp_diff/cases.json).
     pub fn loadScriptSource(self: *Policy, arena: Allocator, source_path: []const u8) (Denied || Allocator.Error)![]const u8 {
-        const resource_url = if (std.mem.startsWith(u8, source_path, "file:"))
-            source_path
-        else
-            try pathToFileUrl(arena, try resolve(arena, self.fs.real(arena, ".") catch "/", source_path));
-        return self.readFileUrl(arena, resource_url);
+        return self.readFileUrl(arena, try self.scriptSourceUrl(arena, source_path));
+    }
+
+    /// resolveScriptSource's resource URL: `source_path` when it starts
+    /// "file:", else pathToFileURL(source_path) - the path against the
+    /// working directory.
+    pub fn scriptSourceUrl(self: *Policy, arena: Allocator, source_path: []const u8) Allocator.Error![]const u8 {
+        if (std.mem.startsWith(u8, source_path, "file:")) return source_path;
+        return pathToFileUrl(arena, try resolve(arena, self.fs.real(arena, ".") catch "/", source_path));
     }
 
     /// loadResource for a file: URL: its path checked, then read as text

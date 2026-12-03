@@ -812,21 +812,44 @@ other's. Measured on one release console of main 3047b4ab2 against a copy of its
 - the time levels are a median's: every launch, on either level, holds two ~20 ms main-thread
   stalls in its 10 samples and the same wall total (129-136 ms); on the low level each stall falls
   inside one sample, on the high one it spans two, and four inflated samples move the median;
-- the instruction levels are work on other threads: CPU minus the samples' wall time is 3-5 ms on
-  the low level and 20-22 ms on the high one;
+- CPU minus the samples' wall time is 3-5 ms on the low level and 20-22 ms on the high one;
 - not a different V8 collection: a `--trace-gc` console (12 launches of the page, 12 of blob.slice
   alone, marks calibrated against a forced collection) shows the same collections in the samples
   on both levels - three incremental mark-compacts 60 ms apart, about 1 ms of pause each, and two
-  or three scavenges - and not V8's collector threads: a `--single-threaded-gc` console still spent
-  58 ms off the main thread. Which thread does it is not known (queued as an item of its own).
+  or three scavenges.
+
+**What the stalls and the instruction levels are** (lane stalls1, 2026-12-02, GitHub #90;
+wpt-results/lanes/stalls1/: chat.local, a release console of main 1dd1cb284 and an uncommitted
+probe of the same tree that stamps V8's collections and Crane's finalizer drains, per-thread CPU
+read through libproc every ~1.5 ms, the begin and end POSTs stamped in a scratch copy of the
+harness). Both are Crane's own work on the main thread, not V8's and not another thread's:
+- each stall is a V8 collection (a scavenge of 2.4 ms, or a mark-compact of about 1 ms) followed at
+  once by the agent's drain of the finalizers it queued for its dead wrappers (v8_wrapper.cpp
+  `runQueuedFinalizers`, at the next binding exit into script): 65,400 dead Blobs in 12.6-13.3 ms
+  after each scavenge, 14,000-31,000 in 2.7-6.1 ms after each mark-compact, about 195 ns each - 35
+  to 38 ms of the samples' 131. The main thread is running throughout, its user CPU the stall's
+  length; `--trace-gc` shows none of it because it is not a collection's pause;
+- the instruction levels are that drain too, landing between the marks but outside the samples:
+  on the high level a 12-16 ms drain runs inside the begin mark's POST, after perf_bench has read
+  the mark, so the CPU and instructions count it and no sample does. At a fixed warm-up (12, 13 or
+  15 runs, `--warmup-ms=0`, 18 launches) and in 7 launches of the default pass, the high level is
+  exactly the launches with that drain. Off the main thread there are only V8's DefaultWorker
+  threads, 5-10 ms between the marks on either level. So CPU minus wall is work outside the samples,
+  on whichever thread: tools2's reading of it as work on other threads, and of a
+  `--single-threaded-gc` console's 58 ms the same way, did not hold (lesson
+  debugging-cpu-minus-wall-is-not-off-main-cpu-when-a-mark-lands-mid-work.md).
 
 Rows that read two levels in A/A windows (the same build on both sides; lane tools2's scan of
 chat3's aa2-d186db350, chat.local's control-f598cee2b and the window above): blob.slice
 (instructions, time), blob.filereader-memory (instructions), blob.structured-clone (time),
 blob.text-memory (instructions), streams.enqueue-read (instructions),
 streams.pipe-through-decoder (time), fetch.loopback-br (instructions) and
-timers.set-timeout-batch (time). No published figure changes: the rule changes only a pair's
-verdict and table. A change large enough to widen both sides' groups past half the gap between
+timers.set-timeout-batch (time). In lane stalls1's probe the finalizer drain is the mechanism of
+blob.slice, blob.structured-clone and streams.pipe-through-decoder (a drain inside the begin POST
+in some launches) and runs inside the samples of the other blob rows; fetch.loopback-br and
+timers.set-timeout-batch run no drain at all (the first's work outside the main thread is the
+network thread's, 24 ms of a 32 ms window), so their levels have another cause. No published
+figure changes: the rule changes only a pair's verdict and table. A change large enough to widen both sides' groups past half the gap between
 the levels leaves no two levels to read, and the plain rule decides it, as before.
 
 **The two readings that clear a row, and why a median needs them** (lane tl2, 2026-11-17). The
