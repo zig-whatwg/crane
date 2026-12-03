@@ -176,3 +176,56 @@ test "swtiming1 HTTP fetch step 3: a fallback with no fetch event (Handle Fetch 
     try testing.expectEqual(@as(f64, 0), job.timing_info.final_service_worker_start_time);
     try testing.expect(job.timing_info.service_worker_timing_info == null);
 }
+
+/// Whether a navigation of `url` from a container of `origin`, answered by a
+/// worker with a response of `kind` (its own timing allow passed flag
+/// `passed`, its Timing-Allow-Origin `tao` if any), keeps the timing
+/// allowed for the container.
+fn navigationTimingAllowed(origin: []const u8, url: []const u8, kind: fetch.internal.ResponseType, passed: bool, tao: ?[]const u8) !bool {
+    var workers: Workers = .{};
+    const req = try InternalRequest.init(testing.allocator, url);
+    defer req.deinit();
+    try req.setOrigin(origin);
+    req.service_worker = workers.route();
+    req.mode = .navigate;
+    req.redirect_mode = .manual;
+    req.destination = .iframe;
+    const job = try FetchJob.create(testing.allocator, req, false, .{});
+    defer job.destroy();
+    const step = try job.start();
+    try testing.expect(step == .service_worker);
+    const response = try InternalResponse.init(testing.allocator);
+    response.status = 200;
+    response.response_type = kind;
+    response.timing_allow_passed = passed;
+    try response.addUrl(url);
+    if (tao) |value| try response.header_list.append("Timing-Allow-Origin", value);
+    workers.answer(.{ .response = .{ .response = response } });
+    const answer = step.service_worker.take().?;
+    try testing.expect(try job.resumeServiceWorker(.{ .response = answer.response.response }) == .done);
+    var result = job.takeResult();
+    defer result.deinit();
+    return !req.timing_allow_failed;
+}
+
+test "swtiming1 HTTP fetch step 3.5: a worker's response to a cross-origin navigation keeps the container's timing only with a Timing-Allow-Origin that names it" {
+    // The worker of the navigated origin fetched it itself: a basic
+    // response, its own timing allow check passed - but the container is
+    // another origin (ruling swtiming1-5; Chromium ServiceWorkerMainResource
+    // Loader::StartResponse, Gecko CheckTimingAllowedForOrigin).
+    try testing.expect(!try navigationTimingAllowed("https://a.test", "https://b.test/x", .basic, true, null));
+    try testing.expect(try navigationTimingAllowed("https://a.test", "https://b.test/x", .basic, true, "https://a.test"));
+    try testing.expect(try navigationTimingAllowed("https://a.test", "https://b.test/x", .basic, true, "*"));
+    try testing.expect(!try navigationTimingAllowed("https://a.test", "https://b.test/x", .basic, true, "https://c.test"));
+    // The worker's own fetch failed its check: no header brings it back.
+    try testing.expect(!try navigationTimingAllowed("https://a.test", "https://b.test/x", .basic, false, "*"));
+    // A constructed Response for another origin's container is no different.
+    try testing.expect(!try navigationTimingAllowed("https://a.test", "https://b.test/x", .default, false, null));
+}
+
+test "swtiming1 HTTP fetch step 3.5: a worker's response to a same-origin navigation keeps the timing allowed, a constructed Response's too" {
+    try testing.expect(try navigationTimingAllowed("https://a.test", "https://a.test/x", .basic, true, null));
+    // A constructed Response's flag starts unset in Crane; Blink's
+    // FetchResponseData starts it passed (timing_allow_passed_(true)).
+    try testing.expect(try navigationTimingAllowed("https://a.test", "https://a.test/x", .default, false, null));
+}
