@@ -432,11 +432,43 @@ pub fn serviceWorkerResponse(allocator: Allocator, params: *FetchParams, respons
 /// only when the worker's fetch of it passed the TAO check (its timing
 /// allow passed flag) AND its `Timing-Allow-Origin` passes for the client's
 /// origin - `*` or the request origin, serialized. Anything else (an
-/// opaque-redirect) does not pass.
+/// opaque-redirect) does not pass. A navigation's request has a rule of its
+/// own (`navigationServiceWorkerResponseTimingAllowed`).
 fn serviceWorkerResponseTimingAllowed(request: *const InternalRequest, response: *const InternalResponse) bool {
+    if (request.mode == .navigate) return navigationServiceWorkerResponseTimingAllowed(request, response);
     return switch (response.response_type) {
         .default, .basic => true,
         .cors, .@"opaque" => response.timing_allow_passed and timingAllowOriginNames(request, response),
+        .@"error", .opaqueredirect => false,
+    };
+}
+
+/// `serviceWorkerResponseTimingAllowed` for a navigation's request, whose
+/// origin is its initiator's - for a nested navigable's navigation, the
+/// container document's. Stated, golden rule 2 (ruling swtiming1-5): the
+/// spec runs no TAO check on a worker's response, so a cross-origin iframe
+/// answered by its own origin's worker would hand the container its full
+/// timing, workerStart among it. Chrome, Firefox and Safari all keep it from
+/// a container the response does not name
+/// (resource-timing/workerStart-tao-protected.https.html "must not expose
+/// workerStart when there is a TAO failure": PASS in all three, wpt.fyi
+/// 8becd6459e). The rule is Chromium's ServiceWorkerMainResourceLoader::
+/// StartResponse: the response passed its own check, AND either it is a
+/// basic or synthetic response to a request whose initiator is same origin
+/// with its URL, or its `Timing-Allow-Origin` names the initiator. Gecko
+/// checks every resource channel - intercepted or not - against the loading
+/// document's principal the same way (CacheablePerformanceTimingData::
+/// CheckTimingAllowedForOrigin: TimingAllowCheck(loadingPrincipal)). A
+/// constructed Response ran no check of its own: it counts as passed, as
+/// Blink's FetchResponseData starts (timing_allow_passed_(true)) where
+/// Crane's InternalResponse starts unset.
+fn navigationServiceWorkerResponseTimingAllowed(request: *const InternalRequest, response: *const InternalResponse) bool {
+    const passed = response.response_type == .default or response.timing_allow_passed;
+    if (!passed) return false;
+    return switch (response.response_type) {
+        // Out of memory comparing the origins: not allowed (the safe answer).
+        .default, .basic => (request.currentUrlIsSameOrigin() catch false) or timingAllowOriginNames(request, response),
+        .cors, .@"opaque" => timingAllowOriginNames(request, response),
         .@"error", .opaqueredirect => false,
     };
 }
