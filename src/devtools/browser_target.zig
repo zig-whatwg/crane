@@ -276,10 +276,11 @@ pub const TargetDomain = struct {
 
     /// TargetHandler::SetAutoAttach. On a browser session: the targets its
     /// filter takes are attached - the existing ones now, not waiting, and
-    /// every new one as it comes, waiting when waitForDebuggerOnStart. On a
-    /// tab session: its page child. On a page session: nothing to attach -
-    /// a tab's frames run in its agent and workers are not targets yet
-    /// (decision D10) - but the settings are kept.
+    /// every new one as it comes, waiting when waitForDebuggerOnStart -
+    /// shared and service workers among them, never a dedicated worker
+    /// (its page's). On a tab session: its page child. On a page session:
+    /// its tab's dedicated workers (a tab's frames run in its agent and are
+    /// no targets); on a worker session, its nested workers (GH #87).
     pub fn setAutoAttach(session: *Session, params: T.setAutoAttach.Params) !T.setAutoAttach.Result {
         const server = serverOf(session);
         session.auto_attach.filter.deinit(server.allocator);
@@ -289,8 +290,10 @@ pub const TargetDomain = struct {
             .filter = try targets.Filter.fromParams(server.allocator, params.filter),
         };
         // Popups start held while some browser session waits for new
-        // targets (every context's Browser hears it).
+        // targets (every context's Browser hears it); so do the workers
+        // the sessions waiting for them auto-attach (worker_relay.zig).
         server.updatePopupHolds();
+        server.updateWorkerHolds();
         if (!params.autoAttach) return .{};
         switch (session.kind) {
             .browser => {
@@ -300,6 +303,10 @@ pub const TargetDomain = struct {
                 while (i < server.target_list.items.len) : (i += 1) {
                     const t = server.target_list.items[i];
                     if (!session.auto_attach.filter.matches(t.type)) continue;
+                    // A dedicated worker is its page's; a worker whose
+                    // script has not started attaches as it starts.
+                    if (t.type == .worker) continue;
+                    if (t.relay != null and !t.started) continue;
                     if (alreadyAttachedBy(server, session, t)) continue;
                     _ = server.attach(session, t, false) catch continue;
                 }
@@ -313,7 +320,20 @@ pub const TargetDomain = struct {
                     _ = try server.attach(session, page, false);
                 }
             },
-            .page => {},
+            // The workers that run already (not waiting: they have
+            // started), as their sessions would have auto-attached them.
+            .page, .worker => {
+                var i: usize = 0;
+                while (i < server.target_list.items.len) : (i += 1) {
+                    const t = server.target_list.items[i];
+                    // Its dedicated workers; a page's, its origin's service
+                    // workers too (Server.pageHasOriginOf).
+                    if ((t.type != .worker and t.type != .service_worker) or !t.started) continue;
+                    if (!Server.autoAttachesWorker(session, t)) continue;
+                    if (alreadyAttachedBy(server, session, t)) continue;
+                    _ = server.attach(session, t, false) catch continue;
+                }
+            },
         }
         return .{};
     }
@@ -371,6 +391,16 @@ pub const TargetDomain = struct {
     pub fn closeTarget(session: *Session, params: T.closeTarget.Params) !T.closeTarget.Result {
         const server = serverOf(session);
         const target = server.findTarget(params.targetId) orelse return session.failWithCode(.invalid_params, "No target with given id found");
+        // A worker is no tab (Chrome 157, tmp/probes/cdpworker1/
+        // result-chrome-1.txt; ruling cdpworker1-13): a dedicated worker's
+        // WorkerDevToolsAgentHost cannot close; a shared or service worker's
+        // host ends the worker (SharedWorkerDevToolsAgentHost::Close,
+        // ServiceWorkerDevToolsAgentHost::Close).
+        if (target.relay) |relay| {
+            if (target.type == .worker) return session.failWithCode(.invalid_params, "Specified target doesn't support closing");
+            relay.closeWorker();
+            return .{ .success = true };
+        }
         CloseTabTask.post(target.context.side, target.tab);
         return .{ .success = true };
     }
@@ -378,6 +408,9 @@ pub const TargetDomain = struct {
     pub fn activateTarget(session: *Session, params: T.activateTarget.Params) !T.activateTarget.Result {
         const server = serverOf(session);
         const target = server.findTarget(params.targetId) orelse return session.failWithCode(.invalid_params, "No target with given id found");
+        // A worker is no tab to bring to the front: answered, nothing done
+        // (Chrome 157: result-chrome-1.txt).
+        if (target.relay != null) return .{};
         ActivateTabTask.post(target.context.side, target.tab);
         return .{};
     }

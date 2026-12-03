@@ -85,6 +85,7 @@ const WorkerLink = @import("worker_link.zig").WorkerLink;
 const WorkerThread = @import("worker_thread.zig").WorkerThread;
 const WorkerEventLoop = @import("worker_event_loop.zig").WorkerEventLoop;
 const WorkerRegistry = @import("worker_registry.zig").WorkerRegistry;
+const worker_inspection = @import("worker_inspection.zig");
 
 /// HTML's shared worker manager: a supplement of the Browser's scope.
 pub const SharedWorkerManager = @import("shared_worker_manager.zig").SharedWorkerManager;
@@ -815,6 +816,20 @@ pub const WorkerHost = struct {
     /// its requests (`userAgentOverrideOfRealm`) read it. OWNED.
     user_agent_override: UserAgentSnapshot = .{},
 
+    /// The worker's line to DevTools, while DevTools is installed on its
+    /// Browser (worker_inspection.zig; CDP worker targets, GH #87): opened
+    /// as its thread starts (`openInspection`), ended as it ends
+    /// (`endInspection`), let go at the host's end. The host's reference.
+    inspection: ?worker_inspection.Relay = null,
+    /// A dedicated worker's tab - its owner Window's top-level traversable's
+    /// id, or its owner worker's tab - which its DevTools sessions are of,
+    /// and which a nested worker it starts takes. 0 for shared and service
+    /// workers.
+    devtools_tab: u64 = 0,
+    /// A dedicated worker's frame: the navigable of the Window that made the
+    /// first worker of its chain (DevTools' parentFrameId).
+    devtools_frame: u64 = 0,
+
     /// The worker object that ran the worker - a dedicated worker's Worker,
     /// a shared worker's first SharedWorker - as its owner's tasks find it:
     /// an address and slab generation, never dereferenced on this thread. An
@@ -1432,6 +1447,9 @@ pub const WorkerHost = struct {
         if (self.top_level_origin) |origin| self.allocator.free(origin);
         if (self.storage_top_level_site) |site| self.allocator.free(site);
         self.user_agent_override.deinit(self.allocator);
+        // After the loop's end: nothing runs its inspector channel any more.
+        if (self.inspection) |relay| relay.release();
+        self.inspection = null;
         self.allocator.free(self.script_url);
         self.allocator.free(self.name);
         self.allocator.destroy(self);
@@ -1451,6 +1469,44 @@ pub const WorkerHost = struct {
     // ------------------------------------------------------------------
     // The global scope
     // ------------------------------------------------------------------
+
+    /// On the worker's thread, as it starts: its DevTools relay, when
+    /// DevTools is installed on its Browser (worker_inspection.Slot) - its
+    /// target made - and the loop runs the relay's inspector channel from
+    /// now on.
+    fn openInspection(self: *Self, thread: *WorkerThread, opening: worker_inspection.Opening) void {
+        const relay = worker_inspection.Slot.open(self.browser_scope, opening) orelse return;
+        self.inspection = relay;
+        thread.loop.inspector = relay.channel();
+    }
+
+    /// On the worker's thread, its script about to run: DevTools hears it,
+    /// and when a session asked to wait for the debugger the loop runs only
+    /// the inspector channel until it is let go (WorkerEventLoop.
+    /// waitForDebugger). Whether the worker still runs - false when it was
+    /// terminated meanwhile: its script must not run.
+    fn waitForDebuggerIfHeld(self: *Self, thread: *WorkerThread) bool {
+        const relay = self.inspection orelse return true;
+        if (!relay.starting(self.script_url)) return true;
+        return thread.loop.waitForDebugger(relay);
+    }
+
+    /// On the worker's thread: its main script has been evaluated - its
+    /// DevTools sessions hear it (Inspector.workerScriptLoaded: "when main
+    /// worker script and any imported scripts have been evaluated").
+    fn scriptEvaluated(self: *Self) void {
+        const relay = self.inspection orelse return;
+        relay.loaded();
+    }
+
+    /// On the worker's thread, its closing flag set, before its realm ends:
+    /// DevTools hears of the end - its sessions detach - and the inspector
+    /// channel closes. The relay is let go at the host's end.
+    fn endInspection(self: *Self, thread: *WorkerThread) void {
+        const relay = self.inspection orelse return;
+        thread.loop.inspector = null;
+        relay.ending();
+    }
 
     /// "Run a worker" steps 5-9: the realm - a new realm in the worker's agent
     /// whose global object is a new DedicatedWorkerGlobalScope, with its
@@ -3128,6 +3184,30 @@ fn ownerUserAgentOverride(allocator: Allocator, realm: runtime.Context) error{Ou
     return UserAgentSnapshot.of(allocator, &bc.getTop().host_overrides);
 }
 
+/// A dedicated worker's tab, and its owner worker's DevTools relay id, as
+/// its DevTools target needs them (worker_inspection.Opening).
+const OwnerDevtools = struct {
+    tab: u64 = 0,
+    frame: u64 = 0,
+    parent: u64 = 0,
+};
+
+/// On the owner's thread: a Window owner's top-level traversable - the tab
+/// whose page sessions auto-attach the worker - or a worker owner's own tab
+/// and relay (a nested worker attaches on its owner worker's sessions).
+fn ownerDevtools(realm: runtime.Context) OwnerDevtools {
+    if (forScope(realm)) |owner| return .{
+        .tab = owner.devtools_tab,
+        .frame = owner.devtools_frame,
+        .parent = if (owner.inspection) |relay| relay.id() else 0,
+    };
+    if (!realm.isWindow()) return .{};
+    const record = realm.getRealm() orelse return .{};
+    const window: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return .{}));
+    const bc = @import("dom").browser_state.browsingContextOf(window) orelse return .{};
+    return .{ .tab = bc.getTop().id, .frame = bc.id };
+}
+
 /// The user agent override of a worker global scope's realm `ctx` - a
 /// dedicated worker's copy of its tab's - or null: its navigator and its
 /// requests (the fetch user agent override reader) read it, on the worker's
@@ -4131,6 +4211,10 @@ const ThreadHost = struct {
         /// override, taken on the owner's thread (`ownerUserAgentOverride`).
         /// OWNED.
         user_agent_override: UserAgentSnapshot = .{},
+        /// A dedicated worker's tab and its owner worker's DevTools relay
+        /// id, read on the owner's thread (`ownerDevtools`): which sessions
+        /// auto-attach it (worker_inspection.Opening).
+        devtools: OwnerDevtools = .{},
     };
 
     fn create(allocator: Allocator, start: *const WorkerStart) !*ThreadHost {
@@ -4166,6 +4250,9 @@ const ThreadHost = struct {
         // no one tab.
         var user_agent_override: UserAgentSnapshot = if (start.shared == null) try ownerUserAgentOverride(allocator, start.owner_realm) else .{};
         errdefer user_agent_override.deinit(allocator);
+        // On the owner's thread: a dedicated worker's tab, and its owner
+        // worker's relay, for DevTools (a shared worker is no tab's).
+        const devtools: OwnerDevtools = if (start.shared == null) ownerDevtools(start.owner_realm) else .{};
         const self = try allocator.create(ThreadHost);
         self.* = .{
             .allocator = allocator,
@@ -4210,6 +4297,7 @@ const ThreadHost = struct {
                 .owner_embedder_policy = owner_embedder_policy,
                 .owner_upgrades_insecure_requests = owner_upgrades_insecure_requests,
                 .user_agent_override = user_agent_override,
+                .devtools = devtools,
             },
         };
         return self;
@@ -4295,6 +4383,19 @@ const ThreadHost = struct {
         worker_host.inside_end = self.start.inside_end;
         self.start.inside_end = null;
         if (!runs) return false;
+        // Its DevTools target, before its script is fetched (Chrome's
+        // targetCreated comes first: CDP worker targets, GH #87).
+        worker_host.devtools_tab = self.start.devtools.tab;
+        worker_host.devtools_frame = self.start.devtools.frame;
+        worker_host.openInspection(thread, .{
+            // The shared record moved to the host (initOnThread).
+            .kind = if (worker_host.shared != null) .shared else .dedicated,
+            .script_url = self.start.script_url,
+            .tab = self.start.devtools.tab,
+            .frame = self.start.devtools.frame,
+            .parent = self.start.devtools.parent,
+            .link = thread.link,
+        });
 
         // 12. A script fetched over the network is fetched here, on the
         // worker's own thread (a data: or blob: one came with the start).
@@ -4326,6 +4427,13 @@ const ThreadHost = struct {
         // (A shared worker's inside ports arrive with each `connect`.)
         worker_host.bindInsidePort();
 
+        // A DevTools session asked to wait for the debugger: nothing runs
+        // until it lets the worker go - its owner's messages, a shared
+        // worker's first connect wait for the script (Blink's
+        // WorkerInspectorController::WaitForDebuggerIfNeeded). Terminated
+        // meanwhile: it runs nothing.
+        if (!worker_host.waitForDebuggerIfHeld(thread)) return false;
+
         // onComplete 10: run the script.
         switch (self.start.worker_type) {
             // An exception it throws is reported to the global scope, then
@@ -4354,6 +4462,7 @@ const ThreadHost = struct {
         // The source is not needed again.
         self.allocator.free(self.start.source);
         self.start.source = &.{};
+        worker_host.scriptEvaluated();
         // The worker started: its SharedWorker's pending activity can end.
         if (worker_host.shared != null) self.reportStarted(thread.link);
 
@@ -4554,9 +4663,12 @@ const ThreadHost = struct {
     /// The realm's end, with the agent alive and the loop's tasks dropped
     /// (WorkerThread step c): "run a worker" steps 16-17 and the engine's end
     /// of the realm.
-    fn endRealm(data: ?*anyopaque, _: *WorkerThread) void {
+    fn endRealm(data: ?*anyopaque, thread: *WorkerThread) void {
         const self: *ThreadHost = @ptrCast(@alignCast(data.?));
         const worker_host = self.host orelse return;
+        // DevTools hears of the end first: its sessions detach, its target
+        // goes (the nested workers' went before: WorkerThread step b).
+        worker_host.endInspection(thread);
         worker_host.teardownRealm();
         // The loop - its timers - ends next: nothing may reach them after.
         worker_host.timer = null;
@@ -4610,6 +4722,10 @@ pub const ServiceHooks = struct {
     /// manager keeps it in the worker's script resource map while the worker
     /// is parsed or installing (Registry.addModuleScript).
     module_fetched: ?*const fn (manager: *anyopaque, worker_id: u64, url: []const u8, content_type: []const u8, body: []const u8) void = null,
+    /// DevTools has a session attached to the worker, or no longer has
+    /// (CDP worker targets, GH #87): the manager's timeouts do not end it
+    /// meanwhile (Chromium's ServiceWorkerVersion::SetDevToolsAttached).
+    devtools_attached: ?*const fn (manager: *anyopaque, worker_id: u64, attached: bool) void = null,
 };
 
 /// The service worker scope of the realm `ctx`, when it is a service
@@ -4853,9 +4969,23 @@ const ServiceThreadHost = struct {
         // 8, "obtain a service worker agent": the agent, on this thread.
         if (!try WorkerHost.initServiceOnThread(self.allocator, self, thread)) return false;
         const worker_host = self.host.?;
+        // Its DevTools target (GH #87), which tells the manager while a
+        // session is attached (Chromium's ServiceWorkerVersion::
+        // SetDevToolsAttached: no start or idle timeout ends it meanwhile).
+        worker_host.openInspection(thread, .{
+            .kind = .service,
+            .script_url = self.start.script_url,
+            .tab = 0,
+            .parent = 0,
+            .link = thread.link,
+            .attached_changed = if (self.start.service.hooks.devtools_attached != null) .{ .context = self, .call = devtoolsAttached } else null,
+        });
         // 8.1-8.7: the realm, its global a new ServiceWorkerGlobalScope, its
         // URL, type and policy container the service worker's.
         try worker_host.setupWorkerGlobalScope();
+        // Held for the debugger: its script waits, and with it the job that
+        // started it (registration settles after it ran).
+        if (!worker_host.waitForDebuggerIfHeld(thread)) return false;
         switch (self.start.worker_type) {
             // 9.4: run the classic script. An abrupt completion - a throw, a
             // parse error, an abort - fails the start (Update step 16).
@@ -4869,13 +4999,23 @@ const ServiceThreadHost = struct {
         // The source is not needed again.
         self.allocator.free(self.start.source);
         self.start.source = &.{};
+        worker_host.scriptEvaluated();
         return true;
     }
 
+    /// The number of DevTools sessions attached to the worker went from none
+    /// to one, or back: the manager hears it, on this thread.
+    fn devtoolsAttached(context: *anyopaque, attached: bool) void {
+        const self: *ServiceThreadHost = @ptrCast(@alignCast(context));
+        const service = self.start.service;
+        if (service.hooks.devtools_attached) |hook| hook(service.manager, service.worker_id, attached);
+    }
+
     /// The realm's end, with the agent alive and the loop's tasks dropped.
-    fn endRealm(data: ?*anyopaque, _: *WorkerThread) void {
+    fn endRealm(data: ?*anyopaque, thread: *WorkerThread) void {
         const self: *ServiceThreadHost = @ptrCast(@alignCast(data.?));
         const worker_host = self.host orelse return;
+        worker_host.endInspection(thread);
         worker_host.teardownRealm();
         worker_host.timer = null;
     }

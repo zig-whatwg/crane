@@ -40,6 +40,8 @@ const memory_domain = @import("domains/memory.zig");
 const protocol = @import("protocol/root.zig");
 const PageSession = @import("page_session.zig").PageSession;
 const fetch_interception = @import("fetch_interception.zig");
+const worker_relay = @import("worker_relay.zig");
+const worker_session = @import("worker_session.zig");
 const BrowserSide = browser_side.BrowserSide;
 
 /// The Fetch commands the devtools thread answers (dispatch.zig's handler
@@ -224,6 +226,11 @@ pub const Server = struct {
     /// running (it is the embedder's). Frees the server.
     pub fn stop(self: *Server) void {
         self.stopThreads();
+        // No worker posts to the inbox from here on - it is released next,
+        // and a worker of a Browser the server does not own runs on
+        // (ruling cdpworker1-3). StopTask closed them already, unless it
+        // never ran.
+        for (self.contexts.items) |c| c.door.close();
         self.inbox.close();
         self.inbox.release();
         if (self.listener) |l| platform.devtoolsCloseListener(l);
@@ -366,10 +373,17 @@ pub const Server = struct {
         const context = try self.allocator.create(targets.Context);
         errdefer self.allocator.destroy(context);
         const id = self.freshToken();
+        // Its Browser's workers' door (worker_relay.zig), which the side
+        // installs on the Browser's scope with itself.
+        const door = try worker_relay.WorkerDoor.create(self.allocator, .{ .context = self, .post = postWorkerEvent });
+        errdefer door.release();
         const side = try BrowserSide.create(self.allocator, host, self.freshToken().low() ^ self.token_high, id.text, .{ .context = self, .post = postTargetEvent });
         errdefer side.destroy();
-        context.* = .{ .id = id, .host = host, .side = side, .owned = owned };
+        side.worker_door = door.retain();
+        context.* = .{ .id = id, .host = host, .side = side, .owned = owned, .door = door };
         try self.contexts.append(self.allocator, context);
+        // The sessions already waiting for new workers hold this Browser's.
+        self.updateWorkerHolds();
         switch (install) {
             .wait => browser_side.installAndWait(side),
             .post => browser_side.InstallTask.post(side) catch |err| log.warn("devtools: the Browser did not take the remote end's listener: {t}", .{err}),
@@ -388,6 +402,13 @@ pub const Server = struct {
         return null;
     }
 
+    /// The context whose workers' door is `door` (a door a retained relay
+    /// names: its address is not reused while the event lives).
+    fn contextOfDoor(self: *Server, door: *worker_relay.WorkerDoor) ?*targets.Context {
+        for (self.contexts.items) |c| if (c.door == door) return c;
+        return null;
+    }
+
     /// Devtools thread: dispose a context (Target.disposeBrowserContext, a
     /// disposeOnDetach connection's end): its targets go - detachedFromTarget
     /// for their sessions, targetDestroyed for the discoverers - then its
@@ -395,6 +416,9 @@ pub const Server = struct {
     pub fn disposeContext(self: *Server, context: *targets.Context) void {
         if (context.disposed) return;
         context.disposed = true;
+        // Its workers post nothing more, and none is held from now on
+        // (ruling cdpworker1-3); the targets below release the ones held.
+        context.door.close();
         // One target at a time, found afresh: a removal takes a tab's pair
         // (and their sessions) out of the lists at once, so no index into
         // them survives it (lane cdpr's G12: the backward walk read past the
@@ -405,12 +429,14 @@ pub const Server = struct {
     }
 
     fn freeContext(self: *Server, context: *targets.Context) void {
+        context.door.close();
         if (!context.disposed) {
             context.disposed = true;
             browser_side.uninstallAndWait(context.side);
             if (context.owned) context.host.stop();
         }
         context.side.destroy();
+        context.door.release();
         if (context.download_path) |p| self.allocator.free(p);
         self.allocator.destroy(context);
     }
@@ -588,10 +614,14 @@ pub const Server = struct {
             break;
         };
         if (target.partner) |p| p.partner = null;
+        for (self.target_list.items) |t| if (t.parent_target == target) {
+            t.parent_target = null;
+        };
         self.freeTarget(target);
     }
 
     fn freeTarget(self: *Server, target: *targets.Target) void {
+        if (target.relay) |relay| relay.release();
         self.allocator.free(target.url);
         self.allocator.free(target.display_url);
         self.allocator.free(target.title);
@@ -637,6 +667,7 @@ pub const Server = struct {
                 .page => .page,
                 .tab => .tab,
                 .browser => .browser,
+                .worker, .shared_worker, .service_worker => .worker,
             },
             .connection_id = parent.connection_id,
             .link = link,
@@ -655,6 +686,7 @@ pub const Server = struct {
             .waitingForDebugger = wait_now,
         });
         if (session.kind == .page) self.attachPage(session, target);
+        if (session.kind == .worker) self.attachWorker(session, target);
         return session;
     }
 
@@ -687,7 +719,7 @@ pub const Server = struct {
         session.* = .{
             .id = self.freshToken(),
             .implicit = true,
-            .kind = .page,
+            .kind = if (target.type == .page) .page else .worker,
             .connection_id = connection.id,
             .link = link,
             .target = target,
@@ -696,7 +728,17 @@ pub const Server = struct {
         try self.sessions.append(self.allocator, session);
         self.noteAttached(target);
         connection.implicit_session = session;
-        self.attachPage(session, target);
+        if (session.kind == .worker) self.attachWorker(session, target) else self.attachPage(session, target);
+    }
+
+    /// A worker session's worker-thread half, attached through the worker's
+    /// inspector channel (worker_session.zig). A worker that is ending takes
+    /// no attach: its end detaches the session.
+    fn attachWorker(self: *Server, session: *targets.Session, target: *targets.Target) void {
+        const relay = target.relay orelse return;
+        const half = worker_session.WorkerSession.allocate(self.allocator, session.link, relay, session.id) catch return;
+        _ = worker_session.AttachTask.post(half);
+        session.worker = half;
     }
 
     fn attachPage(self: *Server, session: *targets.Session, target: *targets.Target) void {
@@ -732,7 +774,9 @@ pub const Server = struct {
         if (session.target) |t| {
             if (session.waiting) self.doneWaiting(t, session.id);
         }
+        const waited_for_workers = session.auto_attach.enabled and session.auto_attach.wait_for_debugger;
         self.freeSession(session);
+        if (waited_for_workers) self.updateWorkerHolds();
     }
 
     /// A session attached to `target`: its first makes it `attached`, which
@@ -753,7 +797,50 @@ pub const Server = struct {
         return target;
     }
 
+    /// Devtools thread: count, for each Browser's door, the sessions that
+    /// will wait for a new worker (Target.setAutoAttach with
+    /// waitForDebuggerOnStart and a filter that takes it) - a dedicated
+    /// worker's per tab, through its page's sessions and its owner worker's;
+    /// shared and service workers' through browser sessions. A worker reads
+    /// them as its script is about to run (WorkerRelay `starting`; ruling
+    /// cdpworker1-5, option a).
+    pub fn updateWorkerHolds(self: *Server) void {
+        for (self.contexts.items) |c| {
+            if (c.disposed) continue;
+            var tabs: std.ArrayList(worker_relay.WorkerDoor.TabWaiters) = .empty;
+            defer tabs.deinit(self.allocator);
+            var shared: u32 = 0;
+            var service: u32 = 0;
+            var origins: std.ArrayList([]const u8) = .empty;
+            defer origins.deinit(self.allocator);
+            for (self.sessions.items) |s| {
+                if (!s.auto_attach.enabled or !s.auto_attach.wait_for_debugger) continue;
+                switch (s.kind) {
+                    .browser => if (s.target == null) {
+                        if (s.auto_attach.filter.matches(.shared_worker)) shared += 1;
+                        if (s.auto_attach.filter.matches(.service_worker)) service += 1;
+                    },
+                    .page, .worker => if (s.target) |t| {
+                        if (t.context == c and s.auto_attach.filter.matches(.worker)) tabs.append(self.allocator, .{ .tab = t.tab, .count = 1 }) catch {};
+                        // A page session waits for its origin's service
+                        // workers too (pageHasOriginOf).
+                        if (s.kind == .page and t.context == c and s.auto_attach.filter.matches(.service_worker)) {
+                            if (worker_relay.originOf(t.url)) |o| origins.append(self.allocator, o) catch {};
+                        }
+                    },
+                    .tab => {},
+                }
+            }
+            c.door.setWaiters(tabs.items, shared, service, origins.items);
+        }
+    }
+
     fn freeSession(self: *Server, session: *targets.Session) void {
+        // A worker session's half detaches on its worker's thread, after the
+        // session's own tasks (one channel); the task takes the devtools
+        // thread's reference.
+        if (session.worker) |half| worker_session.DetachTask.post(half);
+        session.worker = null;
         if (session.page) |page| {
             if (session.target) |t| {
                 // A detach lets go of what the session holds (Chrome's
@@ -791,6 +878,9 @@ pub const Server = struct {
         };
         if (hold.waiting.items.len != 0 or !hold.held) return;
         hold.held = false;
+        // A worker's hold is its script's start (worker_relay.zig); a
+        // tab's, its first navigation.
+        if (hold.relay) |relay| return relay.releaseHold();
         ReleaseTask.post(hold.context.side, hold.tab);
     }
 
@@ -932,7 +1022,12 @@ pub const Server = struct {
             if (!self.browser_id.eql(request.path[browser_prefix.len..])) return self.respond(connection, 404, http.text_type, "");
         } else if (std.mem.startsWith(u8, request.path, page_prefix)) {
             page_target = self.findTarget(request.path[page_prefix.len..]) orelse return self.respond(connection, 404, http.text_type, "");
-            if (page_target.?.type != .page) return self.respond(connection, 404, http.text_type, "");
+            // A page, or a worker (/json/list names each one's socket, as
+            // Chrome's: ruling cdpworker1-11).
+            switch (page_target.?.type) {
+                .page, .worker, .shared_worker, .service_worker => {},
+                .browser, .tab => return self.respond(connection, 404, http.text_type, ""),
+            }
         } else return self.respond(connection, 404, http.text_type, "");
 
         const accept = ws.handshakeResponse(self.allocator, key) catch return;
@@ -994,6 +1089,7 @@ pub const Server = struct {
             description: []const u8 = "",
             devtoolsFrontendUrl: []const u8,
             id: []const u8,
+            parentId: ?[]const u8 = null,
             title: []const u8,
             type: []const u8,
             url: []const u8,
@@ -1009,22 +1105,31 @@ pub const Server = struct {
             urls.deinit(self.allocator);
         }
         for (self.target_list.items) |t| {
-            if (t.type != .page) continue;
+            // Pages and workers (Chrome 157 lists every worker kind, a
+            // dedicated worker with its parentId: tmp/probes/cdpworker1/
+            // result-chrome-3.txt; ruling cdpworker1-11). Chrome's front end
+            // for a shared or service worker is worker_app.html.
+            const app = switch (t.type) {
+                .page, .worker => "inspector.html",
+                .shared_worker, .service_worker => "worker_app.html",
+                .browser, .tab => continue,
+            };
             const ws_url = try std.fmt.allocPrint(self.allocator, "ws://{s}/devtools/page/{s}", .{ host, t.id.slice() });
             try urls.append(self.allocator, ws_url);
             // GetFrontendURLInternal: "<frontend>?ws=<host>/devtools/page/<id>".
-            const frontend_url = try std.fmt.allocPrint(self.allocator, "https://chrome-devtools-frontend.appspot.com/serve_rev/@{s}/inspector.html?ws={s}/devtools/page/{s}", .{ frontend_revision, host, t.id.slice() });
+            const frontend_url = try std.fmt.allocPrint(self.allocator, "https://chrome-devtools-frontend.appspot.com/serve_rev/@{s}/{s}?ws={s}/devtools/page/{s}", .{ frontend_revision, app, host, t.id.slice() });
             try urls.append(self.allocator, frontend_url);
             try entries.append(self.allocator, .{
                 .devtoolsFrontendUrl = frontend_url,
                 .id = t.id.slice(),
-                .title = if (t.title.len != 0) t.title else t.display_url,
-                .type = "page",
+                .parentId = if (t.parent_id) |*p| p.slice() else null,
+                .title = if (t.type == .page) (if (t.title.len != 0) t.title else t.display_url) else targets.shownTitle(t),
+                .type = t.type.name(),
                 .url = t.url,
                 .webSocketDebuggerUrl = ws_url,
             });
         }
-        return std.json.Stringify.valueAlloc(self.allocator, entries.items, .{ .whitespace = .indent_3 });
+        return std.json.Stringify.valueAlloc(self.allocator, entries.items, .{ .whitespace = .indent_3, .emit_null_optional_fields = false });
     }
 
     // ------------------------------------------------------------------
@@ -1056,10 +1161,20 @@ pub const Server = struct {
         // A page session's Memory.simulatePressureNotification too: Chrome's
         // MemoryHandler answers it in the browser process for a frame's
         // session as for the browser's (domains/memory.zig).
-        const devtools_side = std.mem.eql(u8, domain, "Target") or std.mem.eql(u8, domain, "Browser") or session.kind != .page or
-            memory_domain.answeredOnDevtoolsThread(command.method);
+        const devtools_side = std.mem.eql(u8, domain, "Target") or std.mem.eql(u8, domain, "Browser") or
+            session.kind == .browser or session.kind == .tab or
+            (session.kind == .page and memory_domain.answeredOnDevtoolsThread(command.method));
         if (devtools_side) {
             return dispatch.dispatch(browser_target.Handlers, session, arena, &command);
+        }
+        // A worker session's message: to its worker's thread, through its
+        // inspector channel. A worker that is ending takes none: its detach
+        // follows, the message unanswered (Chrome drops what a closing
+        // agent was sent).
+        if (session.kind == .worker) {
+            const half = session.worker orelse return;
+            _ = worker_session.MessageTask.post(half, raw);
+            return;
         }
         // Page.handleJavaScriptDialog: answered here, by completing the
         // dialog the Browser thread waits in - Chrome's browser process
@@ -1141,6 +1256,11 @@ pub const Server = struct {
                     }
                     self.targetChanged(t);
                 }
+                if (e.cross_document) {
+                    self.rematchServiceWorkers(page);
+                    // Its sessions wait for its new origin's service workers.
+                    self.updateWorkerHolds();
+                }
             },
             // Only the page target carries the title (Chrome's tab target
             // reports ""). Target.getTargets and the next TargetInfo show
@@ -1171,6 +1291,230 @@ pub const Server = struct {
                 }
             },
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Workers (worker_relay.zig): any thread posts, the devtools thread runs
+    // ------------------------------------------------------------------
+
+    fn postWorkerEvent(context: *anyopaque, event: worker_relay.WorkerEvent) void {
+        const self: *Server = @ptrCast(@alignCast(context));
+        _ = self.postTask(WorkerEventTask, .{ .event = event });
+    }
+
+    /// The worker target whose relay is `relay`, or null (its context went).
+    pub fn workerTargetOf(self: *Server, relay: *worker_relay.WorkerRelay) ?*targets.Target {
+        for (self.target_list.items) |t| if (t.relay == relay) return t;
+        return null;
+    }
+
+    /// The event, handled: each arm lets go of what the event carries.
+    fn handleWorkerEvent(self: *Server, event: worker_relay.WorkerEvent) void {
+        switch (event) {
+            .created => |relay| {
+                const context = self.contextOfDoor(relay.door) orelse return relay.release();
+                if (context.disposed) return relay.release();
+                self.addWorker(context, relay);
+            },
+            .started => |e| {
+                defer e.relay.release();
+                defer e.relay.allocator.free(e.url);
+                const target = self.workerTargetOf(e.relay) orelse {
+                    // Its context went: no session will take the hold.
+                    if (e.held) e.relay.releaseHold();
+                    return;
+                };
+                self.workerStarted(target, e.url, e.held);
+            },
+            .run_if_waiting => |e| {
+                defer e.relay.release();
+                const target = self.workerTargetOf(e.relay) orelse return;
+                for (self.sessions.items) |s| {
+                    if (s.target == target and s.id.eql(&e.session_id) and s.waiting) {
+                        s.waiting = false;
+                        self.doneWaiting(target, s.id);
+                        break;
+                    }
+                }
+            },
+            .destroyed => |relay| {
+                defer relay.release();
+                // Chrome's order: its sessions' detachedFromTarget, then its
+                // targetDestroyed (TargetHandler::DevToolsAgentHostDestroyed).
+                if (self.workerTargetOf(relay)) |target| self.removeTarget(target, false);
+            },
+        }
+    }
+
+    /// A worker's thread started: its target, which takes the event's relay
+    /// reference, and Target.targetCreated for the discoverers - Chrome 157
+    /// (raw-CDP probe, tmp/probes/mcp4-workers/result-3.txt): a dedicated
+    /// worker with no URL and no title yet (its script is fetched next), a
+    /// shared worker with its URL and the title "", a service worker with
+    /// its URL and the title "Service Worker <url>"
+    /// (ServiceWorkerDevToolsAgentHost::GetTitle).
+    fn addWorker(self: *Server, context: *targets.Context, relay: *worker_relay.WorkerRelay) void {
+        const target = self.allocator.create(targets.Target) catch return relay.release();
+        const url = switch (relay.kind) {
+            .dedicated => self.allocator.alloc(u8, 0),
+            .shared, .service => self.allocator.dupe(u8, relay.script_url),
+        } catch {
+            self.allocator.destroy(target);
+            return relay.release();
+        };
+        const title = switch (relay.kind) {
+            .service => std.fmt.allocPrint(self.allocator, "Service Worker {s}", .{url}),
+            .dedicated, .shared => self.allocator.alloc(u8, 0),
+        } catch {
+            self.allocator.free(url);
+            self.allocator.destroy(target);
+            return relay.release();
+        };
+        target.* = .{
+            .id = self.freshToken(),
+            .type = switch (relay.kind) {
+                .dedicated => .worker,
+                .shared => .shared_worker,
+                .service => .service_worker,
+            },
+            .context = context,
+            .tab = relay.tab,
+            .url = url,
+            .title = title,
+            .window_id = 0,
+            .relay = relay,
+            .parent_target = if (relay.parent != 0) self.workerTargetById(context, relay.parent) else null,
+        };
+        // A dedicated worker's parent: its owner worker, else its page; its
+        // parent frame the one that made the first worker of its chain
+        // (Chrome 157: result-chrome-1.txt; ruling cdpworker1-10).
+        if (relay.kind == .dedicated) {
+            if (target.parent_target) |owner| {
+                target.parent_id = owner.id;
+            } else if (self.pageTargetOf(context, relay.tab)) |page| {
+                target.parent_id = page.id;
+            }
+            if (relay.frame != 0) target.parent_frame_id = ids.frameId(context.side.token, relay.frame);
+        }
+        self.target_list.append(self.allocator, target) catch {
+            self.freeTarget(target);
+            return;
+        };
+        for (self.sessions.items) |s| {
+            const filter = s.discover orelse continue;
+            if (filter.matches(target.type)) s.emit(protocol.Target.targetCreated, .{ .targetInfo = targets.targetInfo(target) });
+        }
+    }
+
+    /// The worker target of `context` whose relay's id is `id`.
+    fn workerTargetById(self: *Server, context: *targets.Context, id: u64) ?*targets.Target {
+        for (self.target_list.items) |t| {
+            const relay = t.relay orelse continue;
+            if (t.context == context and relay.id == id) return t;
+        }
+        return null;
+    }
+
+    /// A worker's script is about to run at `url`: the target has its URL
+    /// (a dedicated worker's is its title too), and the sessions that
+    /// auto-attach take it - waiting when they asked to and the worker is
+    /// held. A hold no session took is released at once.
+    fn workerStarted(self: *Server, target: *targets.Target, url: []const u8, held: bool) void {
+        target.started = true;
+        targets.setUrl(self.allocator, target, url) catch {};
+        if (target.type == .worker) {
+            if (self.allocator.dupe(u8, target.url)) |title| {
+                self.allocator.free(target.title);
+                target.title = title;
+            } else |_| {}
+        }
+        target.held = held;
+        var i: usize = 0;
+        while (i < self.sessions.items.len) : (i += 1) {
+            const s = self.sessions.items[i];
+            if (!autoAttachesWorker(s, target)) continue;
+            if (alreadyAttachedBy(self, s, target)) continue;
+            _ = self.attach(s, target, s.auto_attach.wait_for_debugger) catch continue;
+        }
+        if (target.held and target.waiting.items.len == 0) {
+            target.held = false;
+            if (target.relay) |relay| relay.releaseHold();
+        }
+    }
+
+    /// Whether session `s` auto-attaches the worker `target` (Chrome's
+    /// auto-attachers): a dedicated worker on its page's sessions - a nested
+    /// one on its owner worker's - and shared and service workers on browser
+    /// sessions; each with Target.setAutoAttach on and a filter that takes
+    /// the worker's type.
+    pub fn autoAttachesWorker(s: *targets.Session, target: *targets.Target) bool {
+        if (!s.auto_attach.enabled or !s.auto_attach.filter.matches(target.type)) return false;
+        return switch (target.type) {
+            .worker => if (target.parent_target) |owner|
+                s.kind == .worker and s.target == owner
+            else
+                s.kind == .page and s.target != null and s.target.?.context == target.context and s.target.?.tab == target.tab,
+            .shared_worker => s.kind == .browser and s.target == null,
+            .service_worker => (s.kind == .browser and s.target == null) or pageHasOriginOf(s, target),
+            else => false,
+        };
+    }
+
+    /// Whether `s` is a page session whose page has the service worker
+    /// `target`'s scope's origin: Chromium's FrameAutoAttacher attaches a
+    /// page's sessions to the service workers whose scope's origin is that
+    /// of one of the page's frame URLs (content/browser/devtools/
+    /// frame_auto_attacher.cc GetMatchingServiceWorkers, Chromium
+    /// 157.0.8103.78, BSD-3: the rule reproduced; probe tmp/probes/
+    /// cdpworker1/result-chrome-3.txt). Stated deviation (ruling
+    /// cdpworker1-14, queue 153): the devtools thread knows a page's
+    /// top-level URL only, so a same-origin iframe of another-origin page
+    /// does not count.
+    fn pageHasOriginOf(s: *targets.Session, target: *targets.Target) bool {
+        if (s.kind != .page) return false;
+        const page = s.target orelse return false;
+        if (page.context != target.context) return false;
+        const relay = target.relay orelse return false;
+        const worker_origin = relay.origin() orelse return false;
+        const page_origin = worker_relay.originOf(page.url) orelse return false;
+        return std.mem.eql(u8, worker_origin, page_origin);
+    }
+
+    /// After `page` committed a document (Chromium's FrameAutoAttacher::
+    /// ReattachServiceWorkers from DidFinishNavigation; ruling
+    /// cdpworker1-16): each of its auto-attaching sessions takes the running
+    /// service workers of its new origin - not waiting, as Chrome reports
+    /// them - and lets go of those of another.
+    fn rematchServiceWorkers(self: *Server, page: *targets.Target) void {
+        const Change = struct { session: *targets.Session, target: *targets.Target, attach: bool, child: ?*targets.Session };
+        var changes: std.ArrayList(Change) = .empty;
+        defer changes.deinit(self.allocator);
+        for (self.sessions.items) |s| {
+            if (s.kind != .page or s.target != page or !s.auto_attach.enabled) continue;
+            for (self.target_list.items) |t| {
+                if (t.type != .service_worker or !t.started) continue;
+                const child = self.childSessionOn(s, t);
+                const matches = autoAttachesWorker(s, t);
+                if (matches and child == null) changes.append(self.allocator, .{ .session = s, .target = t, .attach = true, .child = null }) catch return;
+                if (!matches and child != null) changes.append(self.allocator, .{ .session = s, .target = t, .attach = false, .child = child }) catch return;
+            }
+        }
+        for (changes.items) |c| {
+            if (c.attach) {
+                _ = self.attach(c.session, c.target, false) catch continue;
+            } else if (c.child) |child| self.detach(child, true);
+        }
+    }
+
+    /// The session `parent` attached to `target`, if any.
+    fn childSessionOn(self: *Server, parent: *targets.Session, target: *targets.Target) ?*targets.Session {
+        for (self.sessions.items) |s| if (s.parent == parent and s.target == target) return s;
+        return null;
+    }
+
+    pub fn alreadyAttachedBy(self: *Server, parent: *targets.Session, target: *targets.Target) bool {
+        for (self.sessions.items) |s| if (s.parent == parent and s.target == target) return true;
+        return false;
     }
 };
 
@@ -1209,6 +1553,7 @@ const StopTask = struct {
             closeConnectionForStop(server, server.connections.items[server.connections.items.len - 1]);
         }
         for (server.contexts.items) |c| {
+            c.door.close();
             if (!c.disposed) {
                 c.disposed = true;
                 browser_side.uninstallAndWait(c.side);
@@ -1311,6 +1656,20 @@ const TargetEventTask = struct {
             .title_changed => |e| allocator.free(e.title),
             else => {},
         }
+    }
+};
+
+/// A Browser's worker's news (worker_relay.zig), on the devtools thread.
+const WorkerEventTask = struct {
+    event: worker_relay.WorkerEvent,
+
+    fn run(self: *WorkerEventTask, server: *Server) void {
+        server.handleWorkerEvent(self.event);
+    }
+
+    /// Not handled (the inbox closed): a hold no session took is released.
+    pub fn drop(self: *WorkerEventTask, allocator: Allocator) void {
+        self.event.drop(allocator);
     }
 };
 

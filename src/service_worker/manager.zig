@@ -748,6 +748,10 @@ const Running = struct {
     /// Bumped by every event dispatched to it: an idle check armed before
     /// finds another.
     epoch: u64 = 0,
+    /// A DevTools session is attached to it (CDP worker targets, GH #87):
+    /// no start timeout, lifecycle timeout or idle termination ends it
+    /// meanwhile (`setDevToolsAttached`).
+    devtools_attached: bool = false,
 };
 
 pub const Manager = struct {
@@ -1851,11 +1855,32 @@ pub const Manager = struct {
 
     /// DevTools has a session attached to the service worker `worker_id`
     /// (`attached`), or no longer has: CDP worker targets (GH #87, ruling
-    /// cdpworker1-6). Chromium's ServiceWorkerVersion::SetDevToolsAttached.
-    /// TODO(cdpworker1 F3a): the flag and its timeout effects; this stub of
-    /// the red commit changes nothing.
+    /// cdpworker1-6). Chromium's ServiceWorkerVersion::SetDevToolsAttached
+    /// (content/browser/service_worker/service_worker_version.cc, Chromium
+    /// 157.0.8103.78, BSD-3: the behaviour, not the code): attached, its
+    /// start timer is cleared (ClearTick(&start_time_)), its request
+    /// expirations too (SetAllRequestExpirations(TimeTicks())), and an idle
+    /// termination is refused (OnRequestTermination: "the service worker
+    /// won't be terminated if DevTools is attached"); detached, a worker
+    /// still starting is timed again from now (RestartTick(&start_time_)),
+    /// and an idle one is ended after another idle timeout. Any thread.
     pub fn setDevToolsAttached(self: *Manager, worker_id: u64, attached: bool) void {
-        _ = .{ self, worker_id, attached };
+        self.lock();
+        defer self.unlock();
+        const entry = self.findRunning(worker_id) orelse return;
+        if (entry.devtools_attached == attached) return;
+        entry.devtools_attached = attached;
+        if (attached) return;
+        const worker = self.registry.findWorker(worker_id) orelse return;
+        if (worker.run == .starting) {
+            const check = self.allocator.create(StartTimeout) catch return;
+            check.* = .{ .manager = self, .worker_id = worker_id, .epoch = entry.epoch };
+            self.postToJobThread(.{ .run = StartTimeout.arm, .drop = StartTimeout.drop, .data = check, .source = .internal });
+        } else if (self.registry.isIdle(worker)) {
+            const check = self.allocator.create(IdleCheck) catch return;
+            check.* = .{ .manager = self, .worker_id = worker_id, .epoch = entry.epoch };
+            self.postToJobThread(.{ .run = IdleCheck.arm, .drop = IdleCheck.dropPosted, .data = check, .source = .internal });
+        }
     }
 
     /// The route a reserved client's request takes to Handle Fetch.
@@ -3260,6 +3285,16 @@ pub const Manager = struct {
             self.manager.allocator.destroy(self);
         }
 
+        /// On the job thread: arm the check (a DevTools detach's restart).
+        fn arm(data: ?*anyopaque) void {
+            const self: *StartTimeout = @ptrCast(@alignCast(data.?));
+            const manager = self.manager;
+            const loop = manager.job_loop orelse return manager.allocator.destroy(self);
+            if (loop.timerInterface().setTimeoutOwned(manager.start_timeout_ms, fire, self, drop) == 0) {
+                manager.allocator.destroy(self);
+            }
+        }
+
         fn fire(data: ?*anyopaque) void {
             const self: *StartTimeout = @ptrCast(@alignCast(data.?));
             const manager = self.manager;
@@ -3270,6 +3305,9 @@ pub const Manager = struct {
             defer manager.unlock();
             const entry = manager.findRunning(worker_id) orelse return;
             if (entry.epoch != epoch) return;
+            // DevTools is attached: no start timer runs (its detach starts
+            // one again).
+            if (entry.devtools_attached) return;
             const worker = manager.registry.findWorker(worker_id) orelse return;
             if (worker.run != .starting) return;
             log.debug("service worker {d} did not finish evaluating; terminated", .{worker_id});
@@ -3350,6 +3388,9 @@ pub const Manager = struct {
             defer manager.unlock();
             const entry = manager.findRunning(worker_id) orelse return;
             if (entry.epoch != epoch) return;
+            // DevTools is attached: the termination is refused (its detach
+            // arms another check).
+            if (entry.devtools_attached) return;
             const worker = manager.registry.findWorker(worker_id) orelse return;
             if (!manager.registry.isIdle(worker)) return;
             terminateWorker(manager, worker);
@@ -3449,6 +3490,17 @@ pub const Manager = struct {
             manager.lock();
             defer manager.unlock();
             if (manager.registry.opWorker(op) == null) return;
+            // DevTools is attached: no request expires meanwhile - timed
+            // again, a period on. Stated difference: Chromium clears the
+            // expirations while attached and re-sets them to now +
+            // kRequestTimeout at the detach (SetAllRequestExpirations);
+            // here the event is re-timed within one period after the
+            // detach, as the pending ops are not listed per worker.
+            if (manager.findRunning(worker_id)) |entry| if (entry.devtools_attached) {
+                const again = manager.allocator.create(LifecycleTimeout) catch return;
+                again.* = .{ .manager = manager, .op = op, .worker_id = worker_id };
+                return arm(again);
+            };
             log.debug("a lifecycle event of service worker {d} timed out", .{worker_id});
             manager.registry.lifecycleEventDone(op, true) catch {};
             if (manager.registry.findWorker(worker_id)) |worker| terminateWorker(manager, worker);

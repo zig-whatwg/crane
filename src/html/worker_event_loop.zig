@@ -27,6 +27,13 @@
 //!    most a millisecond;
 //! 6. the timers that came due, then a checkpoint.
 //!
+//! Before step 1, the worker's DevTools sessions' tasks run, from its
+//! inspector channel (`inspector`, worker_inspection.zig): one channel for a
+//! session's attach, its commands, its detach and the release of the
+//! worker's hold. A worker held for the debugger as it starts runs them
+//! alone (`waitForDebugger`), as Blink's WorkerThread::Pause runs inspector
+//! tasks only.
+//!
 //! `run` turns until the worker is closing. At `deinit` the queued tasks are
 //! dropped (each told it will never run), the sink is closed - what other
 //! threads post from then on is dropped by their post - and the timers end,
@@ -75,6 +82,14 @@ pub const WorkerEventLoop = struct {
     wired_fetches: ?*AgentFetches = null,
     /// The worker's inbox (the link's worker_sink). A reference.
     sink: *runtime.TaskSink,
+    /// The worker's inspector channel while DevTools has a relay to it
+    /// (worker_inspection.Relay.channel): its tasks - the worker's DevTools
+    /// sessions' attach, commands and detach, and the release of its hold -
+    /// run at the top of every turn, and alone while the worker waits for
+    /// the debugger (`waitForDebugger`). A post to it also posts a wake to
+    /// `sink`, so the loop's one wait hears it. BORROWED: the worker host
+    /// holds its relay until after the loop's end.
+    inspector: ?*runtime.TaskSink = null,
     timers: *TimerManager,
     /// The clock `timers` reads: the monotonic clock less the time the
     /// worker spent suspended. Its own allocation: the loop is returned by
@@ -189,6 +204,10 @@ pub const WorkerEventLoop = struct {
         if (self.parkWhileSuspended()) did_work = true;
         if (!self.link.runsTasks()) return did_work;
 
+        // 0. The worker's DevTools sessions' tasks, before its own.
+        if (self.runInspectorTasks()) did_work = true;
+        if (!self.link.runsTasks()) return did_work;
+
         // 1. What other threads posted joins the task queue.
         self.takePosted();
 
@@ -269,6 +288,55 @@ pub const WorkerEventLoop = struct {
             self.sink.waitForWork(null);
         }
         return true;
+    }
+
+    /// Run what the inspector channel holds, in the order it was posted:
+    /// DevTools tasks, not the worker's (no microtask checkpoint follows -
+    /// none runs script). Whether any ran.
+    fn runInspectorTasks(self: *WorkerEventLoop) bool {
+        const channel = self.inspector orelse return false;
+        var posted: std.ArrayListUnmanaged(runtime.CrossThreadTask) = .empty;
+        defer posted.deinit(self.allocator);
+        channel.takeAll(&posted, self.allocator) catch {
+            // Left in the channel for the next turn.
+            log.debug("out of memory taking inspector tasks", .{});
+            return false;
+        };
+        for (posted.items) |item| item.run(item.data);
+        return posted.items.len > 0;
+    }
+
+    /// A worker held for the debugger as it starts (worker_inspection:
+    /// Relay.starting answered true): before its script runs, run only its
+    /// inspector channel's tasks - a session's commands are answered, its
+    /// runIfWaitingForDebugger counted - until the hold is released
+    /// (`relay.holding()` false) or the worker is closing. Blink's
+    /// WorkerInspectorController::WaitForDebuggerIfNeeded ->
+    /// WorkerThreadDebugger::PauseWorkerOnStart -> runMessageLoopOnPause ->
+    /// WorkerThread::Pause (Chromium 157.0.8103.78, BSD-3: the design, not
+    /// the code). What other threads post meanwhile joins the task queue
+    /// unrun, in order - its owner's messages, a shared worker's first
+    /// connect - and runs after the script, as parkWhileSuspended keeps a
+    /// suspended worker's. Its timers' clock stands still, as no script has
+    /// set one. Whether the worker still runs: false when it is closing
+    /// (terminated, its owner or its Browser gone), and its script must not
+    /// run.
+    pub fn waitForDebugger(self: *WorkerEventLoop, relay: @import("worker_inspection.zig").Relay) bool {
+        const channel = relay.channel();
+        self.inspector = channel;
+        while (true) {
+            _ = self.runInspectorTasks();
+            if (!self.link.runsTasks()) return false;
+            if (!relay.holding()) return true;
+            self.takePosted();
+            if (!self.link.runsTasks()) return false;
+            // DevTools posts to the channel before it posts the wake to the
+            // sink: a wake taken above had its task in the channel already.
+            if (channel.hasPosted()) continue;
+            // A later post's wake, or a termination's (WorkerLink.terminate),
+            // ends the wait.
+            self.sink.waitForWork(null);
+        }
     }
 
     /// How long a turn may wait (ns): 0 not at all, null with no limit.
