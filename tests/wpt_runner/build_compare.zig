@@ -1469,6 +1469,40 @@ test "the bug-finding log: leaks, bad frees, panics, poison reads and refcount r
     try testing.expectEqual(@as(usize, 10), f.total());
 }
 
+test "the node-document net's warning is a bug-finding gate failure, counted once per line (queue 152)" {
+    // Node.liveOwnerDocument's net (src/webidl/impls/Node.zig): a node read
+    // its document after that document was freed - a generation check
+    // answered InvalidStateError instead of handing out the freed object. A
+    // read of freed memory caught by a net is still one; the FULL A/B after
+    // lane docfree1 reads none (main had 188 lines in 64 files).
+    var f: LogFindings = .{};
+    f.scan(
+        \\  ├── ✅ Test ownerDocument for the element wbr in the template. Document has browsing context
+        \\warning(node): a node's document was freed while the node named it (node type 1)
+        \\warning(node): a node's document was freed while the node named it (node type 3)
+        \\
+        \\[5/12] ✅ shadow-dom/declarative/script-access.html (50ms)
+        \\  ├── ✅ a subtest that mentions a node's document in its name
+    );
+    try testing.expectEqual(@as(usize, 2), f.total());
+
+    var buf: [4096]u8 = undefined;
+    const report: Report = .{
+        .production_files = 1,
+        .bug_finding_files = 1,
+        .differences = &.{},
+        .verdict = .{ .new = &.{}, .stale = &.{}, .known = 0 },
+        .crashes = &.{},
+        .ownership_violations = 0,
+        .log = f,
+        .wrong_build = 0,
+    };
+    try testing.expect(!report.gatePassed());
+    const text = try reportText(report, &buf);
+    try testing.expect(std.mem.indexOf(u8, text, "bug-finding gate: FAIL") != null);
+    try testing.expect(std.mem.indexOf(u8, text, ", freed node documents 2,") != null);
+}
+
 test "the report passes only with the gate clean and the differences all known" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
