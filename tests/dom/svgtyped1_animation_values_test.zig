@@ -67,6 +67,9 @@ test "to-, by-, additive and cumulative animation combine with the underlying va
     try expectAnimate(.number, .{ .by = "10" }, 0.5, 0, "5", "10");
     try expectAnimate(.number, .{ .by = "10" }, 1, 0, "5", "15");
     try expectAnimate(.number, .{ .from = "0", .to = "10", .additive = "sum" }, 0.5, 0, "100", "105");
+    // No base value (an absent attribute): the initial value, the type's zero.
+    try expectAnimate(.orient, .{ .to = "180deg" }, 0.5, 0, null, "90");
+    try expectAnimate(.number, .{ .to = "10" }, 0.5, 0, "not a number", "5");
     // 3.3.1: each iteration adds the last value of the previous one.
     try expectAnimate(.number, .{ .from = "0", .to = "10", .accumulate = "sum" }, 0.5, 1, null, "15");
 }
@@ -102,6 +105,10 @@ test "pairs, rects and angles component by component; preserveAspectRatio discre
     try expectAnimate(.integer_optional_integer, .{ .from = "1", .to = "3 5" }, 0.5, 0, null, "2 3");
     try expectAnimate(.rect, .{ .from = "0 0 100 100", .to = "10 10 200 200" }, 0.5, 0, null, "5 5 150 150");
     try expectAnimate(.orient, .{ .from = "0", .to = "90" }, 0.5, 0, null, "45");
+    try expectAnimate(.rect, .{ .by = "0 0 -100 -100" }, 0.5, 0, "0 0 300 300", "0 0 250 250");
+    // An angle and a keyword switch at the middle.
+    try expectAnimate(.orient, .{ .from = "90deg", .to = "auto" }, 0.25, 0, null, "90deg");
+    try expectAnimate(.orient, .{ .from = "90deg", .to = "auto" }, 0.75, 0, null, "auto");
     try expectAnimate(.preserve_aspect_ratio, .{ .from = "xMinYMin", .to = "xMaxYMax slice" }, 0.25, 0, null, "xMinYMin");
     try expectAnimate(.preserve_aspect_ratio, .{ .from = "xMinYMin", .to = "xMaxYMax slice" }, 0.75, 0, null, "xMaxYMax slice");
 }
