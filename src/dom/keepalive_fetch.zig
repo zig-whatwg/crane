@@ -41,9 +41,9 @@
 //! - `start` performs the budget check and dispatches with an `Observer`
 //!   and a handle, without `send`'s acceptance precheck: the observer
 //!   hears the response's status and the dispatch's end, and the handle
-//!   can `cancel` the fetch until the end is heard. Hyperlink auditing
-//!   cancels its pings when their document is aborted; Reporting reads
-//!   its endpoint's status.
+//!   can `cancel` the fetch until the end is heard. Reporting reads its
+//!   endpoint's status. Hyperlink auditing `send`s its pings: keepalive,
+//!   and never cancelled with their document (ruling flakes8-1).
 //! - `Options.load` says whether the request counts: `.fetch` (the
 //!   default; sendBeacon) does, `.ping` (CSP reports, a-ping) does not -
 //!   the browsers' majority, see `Load` - and neither does `.deferred`
@@ -108,7 +108,7 @@ pub const Load = enum {
     /// reports and pings Ping resources (CachedResource.cpp, the
     /// `type() != Type::Ping` check); Gecko's only caller of
     /// FetchUtil::IncrementPendingKeepaliveRequestSize is dom/fetch/Fetch.cpp,
-    /// and its pings (nsDocShell) and CSP reports (nsCSPContext) open
+    /// and its pings (nsPingListener.cpp's SendPing) and CSP reports (nsCSPContext) open
     /// channels directly. Blink counts both: PingLoader::SendLinkAuditPing
     /// and SendViolationReport set keepalive and start through
     /// ResourceFetcher::StartLoad. No wpt.fyi file tests either.
