@@ -129,6 +129,7 @@ pub const entries = [_]Entry{
     .{ .definer = "PublicKeyCredential", .attribute = "response", .made_by = "impls/PublicKeyCredential.zig get_response: a new authenticator response; every slice duplicated and freed by its own deinit" },
     .{ .definer = "Request", .attribute = "headers", .made_by = "impls/Request.zig get_headers: a new Headers over the request's list by reference; Headers' deinit never frees the list, releases its own edge to the Request, and clears the request's cache only when it names itself" },
     .{ .definer = "Response", .attribute = "headers", .made_by = "impls/Response.zig get_headers: a new Headers over the response's list by reference (as Request.headers)" },
+    .{ .definer = "SVGAElement", .attribute = "target", .made_by = "impls/SVGAElement.zig get_target: a new SVGAnimatedString (interfaces.SVGAnimatedString.initWith; lane smil2, ruling smil2-7)" },
     .{ .definer = "SVGURIReference", .attribute = "href", .made_by = "impls/SVGURIReference.zig get_href: a new SVGAnimatedString; its deinit releases its own element hold and strings" },
     .{ .definer = "Screen", .attribute = "orientation", .made_by = "impls/Screen.zig get_orientation: a new ScreenOrientation (a generation-checked, pruned registry entry; no-op deinit)" },
     .{ .definer = "ServiceWorkerGlobalScope", .attribute = "clients", .made_by = "impls/ServiceWorkerGlobalScope.zig get_clients: a new Clients (no state)" },
