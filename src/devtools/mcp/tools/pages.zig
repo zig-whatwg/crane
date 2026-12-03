@@ -350,6 +350,11 @@ fn command(ctx: *Context, page: *Page, method: []const u8, params: []const u8) !
 /// Puppeteer's page.goto(url, {timeout}): Page.navigate, then the load
 /// event; a navigation error is "<errorText> at <url>".
 fn goto(ctx: *Context, page: *Page, url: []const u8, timeout: u32) !void {
+    // Puppeteer's Frame.goto, first: `if (!this.page()._isUrlAllowed(url))
+    // throw new Error(`Navigation to ${url} is blocked by blocklist/allowlist
+    // rules`)` (out/Default/gen/src/third_party/index.js:68681,
+    // TargetManager.isUrlAllowed; --blockedUrlPattern / --allowedUrlPattern).
+    if (!try ctx.session.url_policy.isUrlAllowed(ctx.arena, url)) return ctx.fail("Navigation to {s} is blocked by blocklist/allowlist rules", .{url});
     page.load_fired = false;
     const params = try std.fmt.allocPrint(ctx.arena, "{{\"url\":{f}}}", .{std.json.fmt(url, .{})});
     var r = try ctx.session.client.call("Page.navigate", params, page.session_id, timeout);

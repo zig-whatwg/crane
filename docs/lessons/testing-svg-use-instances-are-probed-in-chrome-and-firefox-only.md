@@ -1,0 +1,12 @@
+# Testing: SVG use-element instances can be probed in Chrome and Firefox only
+
+**Date**: 2026-12-02
+**Lesson**: A testharness page reaches a `<use>` element's instances only through an event a cloned element fires (a cloned `<image onerror>` whose data cannot decode); Chrome and Firefox deliver it with the instance as target, Safari never does, and Chrome not for instances of another document.
+
+**Why**: The use-element shadow tree is a closed user-agent shadow root: `use.shadowRoot` is null in every browser, and every WPT test of style inside it is a reftest, which Crane's runner does not run. A cloned element's own inline handler runs with `evt.target` the instance (blk9's trick), so `evt.target.getRootNode()` is the shadow root and `getComputedStyle` works on what is in it. But WebKit dispatches an instance's events with the element it was cloned from as their target (EventPath, `eventTargetRespectingTargetRules`): the handler sees the original, in the document. And Chrome runs no inline handler on instances cloned from an external document (`use` fires `load`; the instance's `onerror` never runs).
+
+**What Happened**: Lane svguse1 turned the reftests for SVG 2 5.5.3 (use-inheritance-001, the :nth-child(of) variants, use-element-{id,class,attr}-selector) into a Crane test of computed values. Headless Chrome and Firefox passed every same-document case; Safari (`open -g -j`, a hidden tab) first timed out on throttled timers, then - with event-driven waits - showed every error event's target in the document. The external cases split three ways for reasons unrelated to style: Chrome timed out, Firefox applied the referencing document's rules, Safari could not be observed. The golden-rule-2 reading rested on the engines' source and wpt.fyi's reftest results instead.
+
+**Fix**: Probe use-instance style in headless Chrome and Firefox; for Safari cite WebKit's code (`SVGElement::resolveCustomStyle`) and wpt.fyi's reftest results. Classify an instance by `getRootNode()` being a ShadowRoot whose host is a `use` element (an author shadow root's own elements fire the handler too). In a hidden Safari tab, wait on events or MessageChannel turns, never on timer polling.
+
+**Takeaway**: **For a closed user-agent tree, decide first which browsers can observe it at all - a probe that cannot see the instance is no browser result, and the source and the reftests have to carry that browser.**

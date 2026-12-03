@@ -56,6 +56,11 @@ fn navigate(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Re
         page: *Page,
         url: []const u8,
         pub fn run(self: @This(), c: *Context) !void {
+            // Puppeteer's Frame.goto, first: `if (!this.page()._isUrlAllowed(url))
+            // throw new Error(`Navigation to ${url} is blocked by blocklist/allowlist
+            // rules`)` (out/Default/gen/src/third_party/index.js:68681,
+            // TargetManager.isUrlAllowed; --blockedUrlPattern / --allowedUrlPattern).
+            if (!try c.session.url_policy.isUrlAllowed(c.arena, self.url)) return c.fail("Navigation to {s} is blocked by blocklist/allowlist rules", .{self.url});
             self.page.load_fired = false;
             const params = try std.fmt.allocPrint(c.arena, "{{\"url\":{f}}}", .{std.json.fmt(self.url, .{})});
             var r = try c.session.client.call("Page.navigate", params, self.page.session_id, slim_navigation_timeout_ms);

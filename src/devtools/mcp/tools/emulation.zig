@@ -149,9 +149,13 @@ fn emulate(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Res
 
     const cpu_rate: f64 = if (registry.numberArg(args, "cpuThrottlingRate")) |rate| (if (rate > 1) rate else 1) else 1;
 
-    // emulateNetworkConditions: Puppeteer's NetworkManager sends
-    // overrideNetworkState + emulateNetworkConditionsByRule.
-    if (network_preset) |p| {
+    // McpPage.emulate: with --blockedUrlPattern / --allowedUrlPattern the
+    // network emulation is skipped, as it conflicts with Puppeteer's
+    // blocking rules (url_policy.zig) - and a networkConditions given, ""
+    // included, is refused before anything else is emulated.
+    if (ctx.session.url_policy.active()) {
+        if (network_conditions != null) return ctx.fail("Network throttling is not supported when network blocking (allowlist/blocklist) is configured.", .{});
+    } else if (network_preset) |p| {
         const state_params = try std.fmt.allocPrint(
             ctx.arena,
             "{{\"offline\":{},\"latency\":{d},\"uploadThroughput\":{d},\"downloadThroughput\":{d}}}",

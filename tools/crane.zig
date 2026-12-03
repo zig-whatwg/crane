@@ -116,6 +116,10 @@ pub const usage =
     \\  --maxNavigationSaved=<1-25>      Navigations whose requests and console
     \\                                   messages a page keeps (default: 3)
     \\  --redactNetworkHeaders           Redact sensitive network header values
+    \\  --blockedUrlPattern <p>...       Block the URLs these URL patterns match
+    \\  --allowedUrlPattern <p>...       Allow only the URLs these patterns match
+    \\                                   (repeatable; one list or the other).
+    \\                                   Requests from workers are not covered yet
     \\  (chrome-devtools-mcp's names, camelCase or kebab-case; a boolean also as
     \\  --<name>=true|false and --no-<name>)
     \\
@@ -676,6 +680,12 @@ pub fn main(init: std.process.Init) !u8 {
         try err_out.flush();
         return 2;
     };
+    // --blockedUrlPattern / --allowedUrlPattern's own checks (each builds
+    // a URLPattern).
+    if (try browser_cli.writeUrlPatternError(init.arena.allocator(), err_out, "crane", &options)) {
+        try err_out.flush();
+        return 2;
+    }
 
     if (options.smoke_crash) {
         @panic("crane --smoke-crash test panic");

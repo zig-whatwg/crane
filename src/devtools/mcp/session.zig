@@ -20,6 +20,7 @@ const paths_mod = @import("paths.zig");
 const logpoints_mod = @import("logpoints.zig");
 const heap_snapshot_mod = @import("heap_snapshot.zig");
 const tools_mod = @import("tools.zig");
+const url_policy_mod = @import("url_policy.zig");
 
 const log = std.log.scoped(.mcp);
 
@@ -461,18 +462,40 @@ pub const Session = struct {
     categories: tools_mod.Categories = .{},
     /// Loaded and cached heap snapshots (HeapSnapshotManager).
     heap_snapshots: heap_snapshot_mod.Cache = .{},
+    /// `--blockedUrlPattern` / `--allowedUrlPattern` (url_policy.zig): the
+    /// rules every page session gets, as Puppeteer's TargetManager sends
+    /// them. OWNED (its compiled patterns).
+    url_policy: url_policy_mod.Policy = .{},
+    /// The initial auto-attach is running (TargetManager's
+    /// #initialAttachDone false): a target whose URL the policy refuses is
+    /// detached, not made a page.
+    initial_attach: bool = false,
 
     /// Attach to the browser behind `link` as Puppeteer's connect does.
     pub fn create(allocator: Allocator, link: *LocalLink) !*Session {
-        const self = try allocator.create(Session);
+        return createWithPolicy(allocator, link, .{});
+    }
+
+    /// `create`, with the URL policy in place before the first target is
+    /// attached (Puppeteer gives its TargetManager the lists at launch).
+    /// Takes `policy`.
+    pub fn createWithPolicy(allocator: Allocator, link: *LocalLink, policy: url_policy_mod.Policy) !*Session {
+        var owned_policy = policy;
+        const self = allocator.create(Session) catch |err| {
+            owned_policy.deinit();
+            return err;
+        };
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .client = .{ .allocator = allocator, .link = link }, .paths = .{ .allocator = allocator } };
+        self.* = .{ .allocator = allocator, .client = .{ .allocator = allocator, .link = link }, .paths = .{ .allocator = allocator }, .url_policy = owned_policy };
+        errdefer self.url_policy.deinit();
         self.client.sink = .{ .context = self, .on_event = onEvent };
         var discover = try self.client.call("Target.setDiscoverTargets", "{\"discover\":true}", "", command_timeout_ms);
         discover.deinit();
+        self.initial_attach = true;
         var attach = try self.client.call("Target.setAutoAttach", "{\"autoAttach\":true,\"waitForDebuggerOnStart\":false,\"flatten\":true}", "", command_timeout_ms);
         attach.deinit();
         _ = try self.client.pump(50 * std.time.ns_per_ms);
+        self.initial_attach = false;
         try self.initPages();
         self.snapshot();
         return self;
@@ -493,6 +516,7 @@ pub const Session = struct {
         if (self.schemas) |*parsed| parsed.deinit();
         self.heap_snapshots.deinit(self.allocator);
         self.paths.deinit();
+        self.url_policy.deinit();
         self.allocator.destroy(self);
     }
 
@@ -599,6 +623,16 @@ pub const Session = struct {
             if (p.initialized or p.closed) continue;
             p.initialized = true;
             const session_id = p.session_id;
+            // TargetManager #maybeSetupNetworkConditions: the URL rules,
+            // sent as the target is attached, before its initialisation.
+            if (try self.url_policy.ruleParams(self.allocator)) |params| {
+                defer self.allocator.free(params);
+                var r = self.client.call("Network.emulateNetworkConditionsByRule", params, session_id, command_timeout_ms) catch |err| blk: {
+                    log.warn("mcp: Network.emulateNetworkConditionsByRule on page {d}: {t}", .{ p.id, err });
+                    break :blk null;
+                };
+                if (r) |*answer| answer.deinit();
+            }
             // FrameManager.initialize's order: Page.enable, the frame tree
             // (the main frame's id), then Runtime (whose replayed contexts
             // name their frames), Network and Log.
@@ -637,6 +671,17 @@ pub const Session = struct {
             // A second session on a page's target is its DevTools universe
             // (logpoints.initUniverse), not a page.
             if (self.pageByTarget(str(info.get("targetId"))) != null) return;
+            // TargetManager #onAttachedToTarget: during the initial attach,
+            // a target on a URL the policy refuses is detached silently.
+            if (self.initial_attach and self.url_policy.active()) {
+                var arena_state = std.heap.ArenaAllocator.init(self.allocator);
+                defer arena_state.deinit();
+                if (!try self.url_policy.isUrlAllowed(arena_state.allocator(), str(info.get("url")))) {
+                    const detach_params = try std.fmt.allocPrint(arena_state.allocator(), "{{\"sessionId\":{f}}}", .{std.json.fmt(str(p.get("sessionId")), .{})});
+                    try self.client.post("Target.detachFromTarget", detach_params, "");
+                    return;
+                }
+            }
             const page = try self.allocator.create(Page);
             errdefer self.allocator.destroy(page);
             page.* = .{
