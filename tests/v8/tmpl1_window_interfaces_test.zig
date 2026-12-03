@@ -109,9 +109,28 @@ fn hasExtendedAttribute(comptime T: type, comptime attribute: []const u8) bool {
     }
 }
 
+/// Whether `T` has an interface object on a `scope` global: exposed there
+/// ([Exposed]), not [LegacyNoInterfaceObject] (WebIDL 3.4.5), and not left
+/// off that global by golden rule 2 (`Meta.no_interface_object_in`, which
+/// src/webidl/codegen/interface_object_removals.zig has codegen write; "*"
+/// is every global) - lane exposure1, #30.
+fn hasInterfaceObjectIn(comptime T: type, comptime scope: helpers.GlobalScope) bool {
+    comptime {
+        if (!helpers.isExposedIn(T, scope)) return false;
+        if (hasExtendedAttribute(T, "LegacyNoInterfaceObject")) return false;
+        // hasdecl: T is a generated interface; codegen writes Meta.no_interface_object_in as `pub const`.
+        if (@hasDecl(T.Meta, "no_interface_object_in")) {
+            for (T.Meta.no_interface_object_in) |global| {
+                if (std.mem.eql(u8, global, "*") or scope.matchesExposure(global)) return false;
+            }
+        }
+        return true;
+    }
+}
+
 /// Every interface the generated bindings define, as the JS array literal
 /// `[[name, parent name or null, is a callback interface, is [SecureContext],
-/// is exposed on Window, is exposed in a dedicated worker], ...]`.
+/// has an interface object on Window, has one in a dedicated worker], ...]`.
 const interface_table = blk: {
     @setEvalBranchQuota(50_000_000);
     var out: []const u8 = "[";
@@ -132,8 +151,8 @@ const interface_table = blk: {
             "null";
         out = out ++ "['" ++ name ++ "'," ++ parent ++ "," ++ (if (callback) "1" else "0") ++ "," ++
             (if (isSecureContextOnly(T)) "1" else "0") ++ "," ++
-            (if (helpers.isExposedIn(T, .Window)) "1" else "0") ++ "," ++
-            (if (helpers.isExposedIn(T, .DedicatedWorker)) "1" else "0") ++ "],";
+            (if (hasInterfaceObjectIn(T, .Window)) "1" else "0") ++ "," ++
+            (if (hasInterfaceObjectIn(T, .DedicatedWorker)) "1" else "0") ++ "],";
     }
     break :blk out ++ "]";
 };

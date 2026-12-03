@@ -78,26 +78,51 @@ fn expectEval(r: runtime.Context, source: []const u8, want: []const u8) !void {
     try testing.expectEqualStrings(want, got);
 }
 
+/// Whether golden rule 2 leaves `T`'s interface object off a Window
+/// (`Meta.no_interface_object_in`, from
+/// src/webidl/codegen/interface_object_removals.zig; lane exposure1, #30).
+fn noWindowInterfaceObject(comptime T: type) bool {
+    comptime {
+        // hasdecl: T is a generated interface; codegen writes Meta.no_interface_object_in as `pub const`.
+        if (!@hasDecl(T.Meta, "no_interface_object_in")) return false;
+        for (T.Meta.no_interface_object_in) |global| {
+            if (std.mem.eql(u8, global, "*") or std.mem.eql(u8, global, "Window")) return true;
+        }
+        return false;
+    }
+}
+
 /// Every [HTMLConstructor] interface a Window exposes, as the JS array
-/// literal `[[name, parent name], ...]`.
+/// literal `[[name, parent name], ...]` - and, as `hidden`, the names of
+/// those it has no interface object for (HTMLPortalElement: no browser
+/// exposes Portals), which the check finds absent.
 const html_constructors = blk: {
     @setEvalBranchQuota(50_000_000);
     var out: []const u8 = "[";
+    var hidden: []const u8 = "[";
     var n: usize = 0;
+    var h: usize = 0;
     for (@typeInfo(interfaces).@"struct".decl_names) |name| {
         const T = @field(interfaces, name);
         if (@TypeOf(T) != type or @typeInfo(T) != .@"struct" or !@hasDecl(T, "Meta")) continue;
         if (!@hasDecl(T, "html_constructor") or !T.html_constructor) continue;
         if (v8.interface_bindings.shouldSkipInterface(name)) continue;
         if (!helpers.isExposedIn(T, .Window)) continue;
+        if (noWindowInterfaceObject(T)) {
+            hidden = hidden ++ "'" ++ name ++ "',";
+            h += 1;
+            continue;
+        }
         out = out ++ "['" ++ name ++ "','" ++ T.Meta.ParentInterface.Meta.name ++ "'],";
         n += 1;
     }
-    break :blk .{ .table = out ++ "]", .count = n };
+    break :blk .{ .table = out ++ "]", .count = n, .hidden = hidden ++ "]", .hidden_count = h };
 };
 
 test "the [HTMLConstructor] table is the 77 interfaces HTML and its applicable specifications give the attribute" {
-    try testing.expectEqual(@as(usize, 77), html_constructors.count);
+    try testing.expectEqual(@as(usize, 77), html_constructors.count + html_constructors.hidden_count);
+    // HTMLPortalElement: Portals, which no browser exposes (lane exposure1).
+    try testing.expectEqual(@as(usize, 1), html_constructors.hidden_count);
 }
 
 /// The fingerprint of each [HTMLConstructor] interface prototype object's
@@ -163,7 +188,6 @@ const prototype_shapes = "{" ++
     "'HTMLParagraphElement':'8c4c7915/3'," ++
     "'HTMLParamElement':'661bde24/6'," ++
     "'HTMLPictureElement':'79735475/2'," ++
-    "'HTMLPortalElement':'413578b8/8'," ++
     "'HTMLPreElement':'4a794be6/3'," ++
     "'HTMLProgressElement':'13ca2f02/6'," ++
     "'HTMLQuoteElement':'be0a6495/3'," ++
@@ -205,13 +229,14 @@ const interface_object_shapes = "{" ++
 /// The JS that checks it all in a realm: "ok", or the first failures (and,
 /// for an unrecorded fingerprint, what it read).
 fn shapeCheck(comptime secure: bool) []const u8 {
-    return "const table = " ++ html_constructors.table ++ ";\nconst SHAPES = " ++ prototype_shapes ++
+    return "const table = " ++ html_constructors.table ++ ";\nconst HIDDEN = " ++ html_constructors.hidden ++ ";\nconst SHAPES = " ++ prototype_shapes ++
         ";\nconst OBJECT_SHAPES = " ++ interface_object_shapes ++ ";\nconst SECURE = " ++ (if (secure) "true" else "false") ++ ";\n" ++
         \\(() => {
         \\  const bad = [], record = [];
         \\  const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); };
         \\  const shape = o => Reflect.ownKeys(o).map(k => { const d = Object.getOwnPropertyDescriptor(o, k);
         \\    return String(k) + ':' + ('value' in d ? 'v' + (+d.writable) : 'a' + (d.get ? 1 : 0) + (d.set ? 1 : 0)) + (+d.enumerable) + (+d.configurable); }).join(',');
+        \\  for (const n of HIDDEN) if (Object.prototype.hasOwnProperty.call(globalThis, n)) bad.push('present, no browser exposes it: ' + n);
         \\  for (const [n, p] of table) {
         \\    const X = globalThis[n], P = globalThis[p];
         \\    if (typeof X !== 'function') { bad.push('no interface object ' + n); continue; }
