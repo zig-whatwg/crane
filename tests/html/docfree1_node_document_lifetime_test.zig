@@ -248,16 +248,28 @@ fn aDocumentWhoseUndoHistoryHoldsItsRemovedTreeIsFreed() !void {
     try turnUntilEmpty(page);
     // The undo history holds the removed tree: a held detached tree of the
     // document (a foreign hold, decision D6).
-    if (!removed.alive()) return error.RemovedTreeNotKeptByTheUndoHistory;
-    if (!dom.refcount.isHeld(removed_base)) return error.RemovedTreeNotHeld;
+    if (!removed.alive()) {
+        std.debug.print("cycle check: RemovedTreeNotKeptByTheUndoHistory\n", .{});
+        return error.RemovedTreeNotKeptByTheUndoHistory;
+    }
+    if (!dom.refcount.isHeld(removed_base)) {
+        std.debug.print("cycle check: RemovedTreeNotHeld\n", .{});
+        return error.RemovedTreeNotHeld;
+    }
 
     try page.run("f.remove(); f = null; d = null;");
     for (0..3) |_| {
         try page.collect();
         try turnUntilEmpty(page);
     }
-    if (removed.alive()) return error.RemovedTreeNeverFreed;
-    if (document.alive()) return error.DocumentNeverFreed;
+    if (removed.alive()) {
+        std.debug.print("cycle check: RemovedTreeNeverFreed\n", .{});
+        return error.RemovedTreeNeverFreed;
+    }
+    if (document.alive()) {
+        std.debug.print("cycle check: DocumentNeverFreed\n", .{});
+        return error.DocumentNeverFreed;
+    }
 }
 
 test "a document whose undo history holds a detached tree of it is still freed" {
