@@ -44,6 +44,9 @@ const Fixture = struct {
     client: ?*cdp.Client,
     /// The page target's session. OWNED.
     page_session: []u8,
+    /// The page target's id (its main frame's): a dedicated worker's
+    /// parentId and parentFrameId.
+    page_id_buffer: [32]u8 = undefined,
 
     const Options = struct {
         /// The page session's Target.setAutoAttach: its
@@ -75,9 +78,10 @@ const Fixture = struct {
         const discover = try client.call("Target.setDiscoverTargets", "{\"discover\":true,\"filter\":[{}]}", "");
         discover.deinit();
         const page_url = try site.url(&url_buffer, "/page.html");
-        const page_session = try attachPage(allocator, client, page_url);
+        var page_id_buffer: [32]u8 = undefined;
+        const page_session = try attachPage(allocator, client, page_url, &page_id_buffer);
         errdefer allocator.free(page_session);
-        var fx: Fixture = .{ .allocator = allocator, .site = site, .host = host, .tab = tab, .server = server, .client = client, .page_session = page_session };
+        var fx: Fixture = .{ .allocator = allocator, .site = site, .host = host, .tab = tab, .server = server, .client = client, .page_session = page_session, .page_id_buffer = page_id_buffer };
         if (options.page_auto_attach) |wait| try fx.autoAttach(page_session, wait, "[{}]");
         // Puppeteer's browser-session filter, the tabs left out too: only
         // the workers that are no page's child attach here.
@@ -87,12 +91,15 @@ const Fixture = struct {
         return fx;
     }
 
-    fn attachPage(allocator: std.mem.Allocator, client: *cdp.Client, page_url: []const u8) ![]u8 {
+    fn attachPage(allocator: std.mem.Allocator, client: *cdp.Client, page_url: []const u8, page_id: *[32]u8) ![]u8 {
         const listed = try client.call("Target.getTargets", "{}", "");
         defer listed.deinit();
         for (cdp.at(listed.value, "result.targetInfos").?.array.items) |info| {
             if (!std.mem.eql(u8, cdp.stringAt(info, "type").?, "page")) continue;
             if (!std.mem.eql(u8, cdp.stringAt(info, "url").?, page_url)) continue;
+            const id = cdp.stringAt(info, "targetId").?;
+            if (id.len != page_id.len) return error.UnexpectedTargetId;
+            @memcpy(page_id, id);
             var params_buffer: [128]u8 = undefined;
             const attached = try client.call("Target.attachToTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{cdp.stringAt(info, "targetId").?}), "");
             defer attached.deinit();
@@ -127,6 +134,10 @@ const Fixture = struct {
 
     fn url(self: *Fixture, buffer: []u8, path: []const u8) ![]const u8 {
         return self.site.url(buffer, path);
+    }
+
+    fn pageId(self: *const Fixture) []const u8 {
+        return &self.page_id_buffer;
     }
 
     /// `source` evaluated in the tab, its promise awaited: the BiDi remote
@@ -263,6 +274,10 @@ test "F3a 1: a dedicated worker is created to the discoverers with Chrome's empt
     try testing.expectEqualStrings("", cdp.stringAt(created.value, "params.targetInfo.url").?);
     try testing.expectEqualStrings("", cdp.stringAt(created.value, "params.targetInfo.title").?);
     try testing.expect(!cdp.at(created.value, "params.targetInfo.attached").?.bool);
+    // Its parent is the page (ruling cdpworker1-10: result-chrome-1.txt,
+    // parentId and parentFrameId the page's target and main frame).
+    try testing.expectEqualStrings(fx.pageId(), cdp.stringAt(created.value, "params.targetInfo.parentId").?);
+    try testing.expectEqualStrings(fx.pageId(), cdp.stringAt(created.value, "params.targetInfo.parentFrameId").?);
 
     const attached = try fx.awaitEvent("Target.attachedToTarget", fx.page_session, "worker");
     defer attached.deinit();
@@ -398,7 +413,7 @@ fn startBusy(fx: *Fixture, ms: u32) !void {
     try fx.expectLog(2, "started,busy start");
 }
 
-test "F3a 7: a worker that ends with a command waiting for it answers nothing, detaches its session, and leaks nothing" {
+test "F3a 7: a worker that ends with a command waiting for it answers it before its session detaches, and leaks nothing" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     var fx = try Fixture.open(gpa.allocator(), .{ .page_auto_attach = false });
@@ -419,9 +434,10 @@ test "F3a 7: a worker that ends with a command waiting for it answers nothing, d
     try testing.expectEqualStrings(worker_session, cdp.stringAt(detached.value, "params.sessionId").?);
     const destroyed = try fx.awaitEvent("Target.targetDestroyed", "", null);
     destroyed.deinit();
-    // The command went with its worker (Chrome drops what a closing agent
-    // was sent; the client's own session rejects its callbacks at detach).
-    try testing.expect(!try fx.answered(waiting));
+    // Answered before the detach, as Chrome 157 answers what a worker was
+    // sent before its end (ruling cdpworker1-15; result-chrome-1.txt: the
+    // queued Network.enable answered {} before detachedFromTarget).
+    try testing.expect(try fx.answered(waiting));
 }
 
 test "F3a 8: a session that detaches while its command waits gets no answer on its ended link, and the worker runs on" {
@@ -587,5 +603,194 @@ test "F3a 13: a nested dedicated worker attaches on its owner worker's session" 
     defer nested.deinit();
     try testing.expectEqualStrings(nested_url, cdp.stringAt(nested.value, "params.targetInfo.url").?);
     try testing.expect(!cdp.at(nested.value, "params.waitingForDebugger").?.bool);
+    // Its parent is its owner worker; its parent frame the page's, which made
+    // the first worker of the chain (result-chrome-1.txt).
+    try testing.expectEqualStrings(cdp.stringAt(attached.value, "params.targetInfo.targetId").?, cdp.stringAt(nested.value, "params.targetInfo.parentId").?);
+    try testing.expectEqualStrings(fx.pageId(), cdp.stringAt(nested.value, "params.targetInfo.parentFrameId").?);
     try fx.expectLog(2, "started,nested started");
+}
+
+/// The target of type `target_type` whose URL is `url` in Target.getTargets,
+/// once it is listed (a round trip a try): its JSON. OWNED (`parsed`).
+fn awaitListed(fx: *Fixture, target_type: []const u8, url: []const u8) !struct { parsed: std.json.Parsed(std.json.Value), index: usize } {
+    const deadline = platform.monotonicMillis() + event_deadline_ms;
+    while (true) {
+        const listed = try fx.call("Target.getTargets", "{}", "");
+        for (cdp.at(listed.value, "result.targetInfos").?.array.items, 0..) |info, i| {
+            if (!std.mem.eql(u8, cdp.stringAt(info, "type").?, target_type)) continue;
+            if (!std.mem.eql(u8, cdp.stringAt(info, "url").?, url)) continue;
+            return .{ .parsed = listed, .index = i };
+        }
+        listed.deinit();
+        if (platform.monotonicMillis() >= deadline) {
+            std.debug.print("no {s} at {s} in Target.getTargets in {d} ms\n", .{ target_type, url, event_deadline_ms });
+            return error.TargetNeverListed;
+        }
+    }
+}
+
+test "F3a 14: Target.getTargets and /json/list list every worker kind, a dedicated worker with its parentId, as Chrome 157" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+
+    try fx.expectEvaluate(
+        \\Promise.all([
+        \\  new Promise((r) => { window.w = new Worker('/dw.js'); w.onmessage = (e) => r(e.data); }),
+        \\  new Promise((r) => { window.s = new SharedWorker('/shared.js'); s.port.onmessage = (e) => r(e.data); s.port.start(); }),
+        \\  navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => 'ready'),
+        \\]).then((a) => a.join(','))
+    , "{\"type\":\"string\",\"value\":\"started,connected,ready\"}");
+
+    var url_buffer: [96]u8 = undefined;
+    var title_buffer: [128]u8 = undefined;
+    // Ruling cdpworker1-11 (result-chrome-1.txt): every kind listed, the
+    // dedicated worker with its page as parentId.
+    {
+        const listed = try awaitListed(&fx, "worker", try fx.url(&url_buffer, "/dw.js"));
+        defer listed.parsed.deinit();
+        const info = cdp.at(listed.parsed.value, "result.targetInfos").?.array.items[listed.index];
+        try testing.expectEqualStrings(fx.pageId(), cdp.stringAt(info, "parentId").?);
+    }
+    {
+        const listed = try awaitListed(&fx, "shared_worker", try fx.url(&url_buffer, "/shared.js"));
+        defer listed.parsed.deinit();
+        const info = cdp.at(listed.parsed.value, "result.targetInfos").?.array.items[listed.index];
+        try testing.expect(cdp.at(info, "parentId") == null);
+        try testing.expectEqualStrings("", cdp.stringAt(info, "title").?);
+    }
+    const sw_url = try fx.url(&url_buffer, "/sw.js");
+    {
+        const listed = try awaitListed(&fx, "service_worker", sw_url);
+        defer listed.parsed.deinit();
+        const info = cdp.at(listed.parsed.value, "result.targetInfos").?.array.items[listed.index];
+        try testing.expectEqualStrings(try std.fmt.bufPrint(&title_buffer, "Service Worker {s}", .{sw_url}), cdp.stringAt(info, "title").?);
+    }
+
+    // /json/list: the same targets, a dedicated worker's front end the
+    // inspector's, a shared or service worker's worker_app's
+    // (result-chrome-3.txt).
+    var response = try cdp.httpGet(gpa.allocator(), fx.server.?.port, "/json/list", &.{});
+    defer response.deinit();
+    const list = try std.json.parseFromSlice(std.json.Value, gpa.allocator(), response.body, .{});
+    defer list.deinit();
+    var seen: [3]bool = .{ false, false, false };
+    for (list.value.array.items) |entry| {
+        const kind = cdp.stringAt(entry, "type").?;
+        const front_end = cdp.stringAt(entry, "devtoolsFrontendUrl").?;
+        if (std.mem.eql(u8, kind, "worker")) {
+            seen[0] = true;
+            try testing.expectEqualStrings(fx.pageId(), cdp.stringAt(entry, "parentId").?);
+            try testing.expect(std.mem.indexOf(u8, front_end, "/inspector.html?ws=") != null);
+        } else if (std.mem.eql(u8, kind, "shared_worker")) {
+            seen[1] = true;
+            try testing.expect(std.mem.indexOf(u8, front_end, "/worker_app.html?ws=") != null);
+        } else if (std.mem.eql(u8, kind, "service_worker")) {
+            seen[2] = true;
+            try testing.expect(std.mem.indexOf(u8, front_end, "/worker_app.html?ws=") != null);
+            try testing.expect(std.mem.startsWith(u8, cdp.stringAt(entry, "webSocketDebuggerUrl").?, "ws://"));
+        }
+    }
+    try testing.expect(seen[0] and seen[1] and seen[2]);
+}
+
+test "F3a 15: every worker session hears Inspector.workerScriptLoaded once the worker's script has loaded, and a session attached later right after its attach" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{ .page_auto_attach = true });
+    defer fx.close();
+
+    gpa.allocator().free(try fx.evaluate("window.log = []; window.w = new Worker('/dw.js'); w.onmessage = (e) => log.push(e.data); 0"));
+    const attached = try fx.awaitEvent("Target.attachedToTarget", fx.page_session, "worker");
+    defer attached.deinit();
+    var session_buffer: [64]u8 = undefined;
+    const worker_session = sessionOf(attached.value, &session_buffer);
+    try fx.ok("Runtime.runIfWaitingForDebugger", "{}", worker_session);
+    // Ruling cdpworker1-12 (result-chrome-1.txt, -3.txt).
+    const loaded = try fx.awaitEvent("Inspector.workerScriptLoaded", worker_session, null);
+    loaded.deinit();
+    try fx.expectLog(1, "started");
+
+    // A second session, attached to the running worker: told at once.
+    var params_buffer: [128]u8 = undefined;
+    const second = try fx.call("Target.attachToTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{cdp.stringAt(attached.value, "params.targetInfo.targetId").?}), "");
+    defer second.deinit();
+    const again = try fx.awaitEvent("Inspector.workerScriptLoaded", cdp.stringAt(second.value, "result.sessionId").?, null);
+    again.deinit();
+}
+
+test "F3a 16: Target.closeTarget refuses a dedicated worker with Chrome's error, and ends a shared worker - targetCrashed on its session, then its detach and its targetDestroyed" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{ .page_auto_attach = false, .browser_auto_attach = false });
+    defer fx.close();
+
+    gpa.allocator().free(try fx.evaluate("window.log = []; window.w = new Worker('/dw.js'); w.onmessage = (e) => log.push(e.data); window.s = new SharedWorker('/shared.js'); s.port.onmessage = (e) => log.push(e.data); s.port.start(); 0"));
+    const dedicated = try fx.awaitEvent("Target.attachedToTarget", fx.page_session, "worker");
+    defer dedicated.deinit();
+    const shared = try fx.awaitEvent("Target.attachedToTarget", "", "shared_worker");
+    defer shared.deinit();
+    var session_buffer: [64]u8 = undefined;
+    const shared_session = sessionOf(shared.value, &session_buffer);
+
+    // Ruling cdpworker1-13 (result-chrome-1.txt).
+    var params_buffer: [128]u8 = undefined;
+    const refused = try fx.call("Target.closeTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\"}}", .{cdp.stringAt(dedicated.value, "params.targetInfo.targetId").?}), "");
+    defer refused.deinit();
+    try testing.expectEqual(@as(i64, -32602), cdp.at(refused.value, "error.code").?.integer);
+    try testing.expectEqualStrings("Specified target doesn't support closing", cdp.stringAt(refused.value, "error.message").?);
+    try fx.ok("Target.activateTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\"}}", .{cdp.stringAt(dedicated.value, "params.targetInfo.targetId").?}), "");
+
+    const shared_id = cdp.stringAt(shared.value, "params.targetInfo.targetId").?;
+    const closed = try fx.call("Target.closeTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\"}}", .{shared_id}), "");
+    defer closed.deinit();
+    try testing.expect(cdp.at(closed.value, "result.success").?.bool);
+    const crashed = try fx.awaitEvent("Inspector.targetCrashed", shared_session, null);
+    crashed.deinit();
+    const detached = try fx.awaitEvent("Target.detachedFromTarget", "", null);
+    defer detached.deinit();
+    try testing.expectEqualStrings(shared_session, cdp.stringAt(detached.value, "params.sessionId").?);
+    const destroyed = try fx.awaitEvent("Target.targetDestroyed", "", null);
+    defer destroyed.deinit();
+    try testing.expectEqualStrings(shared_id, cdp.stringAt(destroyed.value, "params.targetId").?);
+}
+
+test "F3a 17: a service worker auto-attaches on the page sessions whose page has its scope's origin - when it starts, and after a page commits a document of that origin; a page that leaves the origin detaches it" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{ .page_auto_attach = false });
+    defer fx.close();
+
+    // A second tab on about:blank whose session auto-attaches.
+    const created = try fx.call("Target.createTarget", "{\"url\":\"about:blank\"}", "");
+    defer created.deinit();
+    var params_buffer: [256]u8 = undefined;
+    const other = try fx.call("Target.attachToTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{cdp.stringAt(created.value, "result.targetId").?}), "");
+    defer other.deinit();
+    const other_session = cdp.stringAt(other.value, "result.sessionId").?;
+    try fx.autoAttach(other_session, false, "[{}]");
+
+    // Ruling cdpworker1-14 (result-chrome-3.txt; Chromium frame_auto_attacher.cc
+    // GetMatchingServiceWorkers): the page of the worker's origin gets it,
+    // the about:blank tab does not.
+    try fx.expectEvaluate("navigator.serviceWorker.register('/sw.js', { scope: '/sub/' }).then((r) => new Promise((res) => { const w = r.installing || r.waiting || r.active; if (w.state === 'activated') return res('activated'); w.onstatechange = () => { if (w.state === 'activated') res('activated'); }; }))", "{\"type\":\"string\",\"value\":\"activated\"}");
+    const on_page = try fx.awaitEvent("Target.attachedToTarget", fx.page_session, "service_worker");
+    defer on_page.deinit();
+
+    // The about:blank tab commits a page of the worker's origin: attached
+    // (ruling cdpworker1-16's re-match, Chromium ReattachServiceWorkers).
+    var url_buffer: [96]u8 = undefined;
+    try fx.ok("Page.navigate", try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\"}}", .{try fx.url(&url_buffer, "/other/page.html")}), other_session);
+    const on_other = try fx.awaitEvent("Target.attachedToTarget", other_session, "service_worker");
+    defer on_other.deinit();
+    var session_buffer: [64]u8 = undefined;
+    const sw_session = sessionOf(on_other.value, &session_buffer);
+    // It leaves the origin: its service worker session detaches.
+    try fx.ok("Page.navigate", "{\"url\":\"about:blank\"}", other_session);
+    while (true) {
+        const detached = try fx.awaitEvent("Target.detachedFromTarget", other_session, null);
+        defer detached.deinit();
+        if (std.mem.eql(u8, cdp.stringAt(detached.value, "params.sessionId").?, sw_session)) break;
+    }
 }
