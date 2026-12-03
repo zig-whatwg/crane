@@ -15,12 +15,14 @@
 //! - numbers interpolate linearly; an integer is rounded half away from zero
 //!   when written (Blink SVGInteger: roundf; Gecko SVGIntegerSMILType:
 //!   NS_lround; WebKit SVGAnimationIntegerFunction: roundf);
-//! - a length interpolates in the "to" value's unit, the "from" value
-//!   converted to it (Blink SVGLength::CalculateAnimatedValue: "from" in
-//!   user units expressed in the "to" value's unit, through the target's
-//!   SVGLengthContext - here dom.svg_lengths in the target's context); an
-//!   addition is made in user units and expressed in the underlying value's
-//!   unit (Blink SVGLength::Add);
+//! - a length interpolates in user units, through the target's length
+//!   context (dom.svg_lengths: its viewport and font size, the attribute's
+//!   direction), and is written in the "from" value's unit before the
+//!   middle and the "to" value's from it on; an addition is made in user
+//!   units too, written in the animation's unit (Blink
+//!   SVGLength::CalculateAnimatedValue: ComputeAnimatedNumber over
+//!   Value(length_context), "unit_determining_length = (percentage < 0.5)
+//!   ? from_length : to_length", "result += Value(length_context)");
 //! - a list or a point list animates item by item when the two lists have
 //!   the same number of items, else discretely, the first at the first half
 //!   and the second at the second (Blink SVGListPropertyHelper::
@@ -119,19 +121,16 @@ const Ops = struct {
         return .{ .nums = nums, .units = units };
     }
 
-    fn userUnits(self: Ops, value: f64, unit: LengthUnit) f64 {
-        return lengths.toUserUnits64(.{ .value = values.clampToFloat(value), .unit = unit }, self.context.lengthContext());
+    /// `v`'s component `i` in user units (a length's), or as it is.
+    fn user(self: Ops, v: Value, i: usize) f64 {
+        if (!self.shape.isLength()) return v.nums[i];
+        return lengths.toUserUnits64(.{ .value = values.clampToFloat(v.nums[i]), .unit = v.units[i] }, self.context.lengthContext());
     }
 
-    /// `v`'s component `i` expressed in `unit` (a length), or as it is.
-    fn componentIn(self: Ops, v: Value, i: usize, unit: ?LengthUnit) f64 {
-        const target = unit orelse return v.nums[i];
-        if (!self.shape.isLength() or v.units[i] == target) return v.nums[i];
-        return lengths.fromUserUnits(self.userUnits(v.nums[i], v.units[i]), target, self.context.lengthContext());
-    }
-
-    fn unitAt(self: Ops, v: Value, i: usize) ?LengthUnit {
-        return if (self.shape.isLength()) v.units[i] else null;
+    /// `user_units` expressed in `out`'s unit at `i` (a length's), or as
+    /// it is.
+    fn store(self: Ops, out: Value, i: usize, user_units: f64) void {
+        out.nums[i] = if (self.shape.isLength()) lengths.fromUserUnits(user_units, out.units[i], self.context.lengthContext()) else user_units;
     }
 
     /// Whether `a` and `b` combine component by component.
@@ -139,32 +138,36 @@ const Ops = struct {
         return a.nums.len == b.nums.len;
     }
 
+    /// Blink SVGLength::CalculateAnimatedValue: both values in user units,
+    /// the result expressed in the "from" value's unit before the
+    /// segment's middle and the "to" value's from it on.
     pub fn interpolate(self: Ops, a: Value, b: Value, t: f64) !Value {
         // Lists of different lengths: discretely, by halves.
         if (!self.compatible(a, b)) return if (t < 0.5) a.borrowed() else b.borrowed();
-        // A length is interpolated in the "to" value's unit.
-        const out = try self.make(b.nums.len, b);
-        for (out.nums, 0..) |*n, i| {
-            const from = self.componentIn(a, i, self.unitAt(b, i));
-            n.* = from + (b.nums[i] - from) * t;
+        const out = try self.make(b.nums.len, if (t < 0.5) a else b);
+        for (0..out.nums.len) |i| {
+            const from = self.user(a, i);
+            self.store(out, i, from + (self.user(b, i) - from) * t);
         }
         return out;
     }
 
-    /// underlying + value, in the underlying value's units.
+    /// underlying + value in user units, in `value`'s units (Blink
+    /// SVGLength::CalculateAnimatedValue: "result += Value(length_context)"
+    /// for an additive animation).
     pub fn add(self: Ops, underlying: Value, value: Value) !Value {
         if (!self.compatible(underlying, value)) return value.borrowed();
-        const out = try self.make(underlying.nums.len, underlying);
-        for (out.nums, 0..) |*n, i| n.* = underlying.nums[i] + self.componentIn(value, i, self.unitAt(underlying, i));
+        const out = try self.make(value.nums.len, value);
+        for (0..out.nums.len) |i| self.store(out, i, self.user(underlying, i) + self.user(value, i));
         return out;
     }
 
-    /// value + last * count, in `value`'s units.
+    /// value + last * count in user units, in `value`'s units.
     pub fn accumulate(self: Ops, value: Value, last: Value, count: u32) !Value {
         if (!self.compatible(value, last)) return value.borrowed();
         const out = try self.make(value.nums.len, value);
         const times: f64 = @floatFromInt(count);
-        for (out.nums, 0..) |*n, i| n.* = value.nums[i] + self.componentIn(last, i, self.unitAt(value, i)) * times;
+        for (0..out.nums.len) |i| self.store(out, i, self.user(value, i) + self.user(last, i) * times);
         return out;
     }
 
@@ -186,7 +189,7 @@ const Ops = struct {
     fn distance(self: Ops, a: Value, b: Value) ?f64 {
         return switch (self.shape) {
             .number, .integer, .angle => @abs(b.nums[0] - a.nums[0]),
-            .length => @abs(self.userUnits(b.nums[0], b.units[0]) - self.userUnits(a.nums[0], a.units[0])),
+            .length => @abs(self.user(b, 0) - self.user(a, 0)),
             // Blink's SVGTransformDistance::Distance: the square root of the
             // sum of the squared argument deltas.
             .transform => blk: {
