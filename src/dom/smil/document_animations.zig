@@ -1195,7 +1195,11 @@ fn animateAttributeValue(allocator: Allocator, view: anytype, timed_element: *co
     // ValueFromString refuse any other: no effect then. Golden rule 2's
     // majority (probes 2026-12-02, patternUnits="userSpaceOnUse" with
     // values="objectBoundingBox;bogus" at 1 s of 4: Chrome 157 and Firefox 1,
-    // the base value; Safari 27.0 2, the first value applied).
+    // the base value; Safari 27.0 2, the first value applied; ruling
+    // smil2-11). This differs from a CSS keyword property's illegal value
+    // (animateCssValue, ruling smil2-6: Safari's behaviour, decided mechanism
+    // by mechanism), because there the three probes split three ways and
+    // here two browsers agree.
     if (value_type == .boolean) {
         for (function.values.items) |value| {
             if (!std.mem.eql(u8, value, "true") and !std.mem.eql(u8, value, "false")) return null;
