@@ -114,8 +114,8 @@ pub const Responder = struct {
 
     /// Steps 21-23 once the task that dispatched the event has: an event
     /// respondWith() was not called on answers now - a network error when
-    /// it was canceled, nothing (the network) otherwise. One it was called
-    /// on is answered by its reaction.
+    /// it was canceled, the network otherwise. One it was called on is
+    /// answered by its reaction.
     pub fn dispatchEnded(self: *Responder, canceled: bool) void {
         if (self.respond_with_entered) return;
         if (canceled) {
@@ -123,7 +123,12 @@ pub const Responder = struct {
             return self.answer(.network_error);
         }
         self.settleHandled(true);
-        self.answer(.fallback);
+        // 21.4 returns null, and Handle Fetch step 19 hands that on. Stated
+        // (ruling swtiming1-1; Call.Answer.timing_info cites the browsers):
+        // Handle Fetch returns timingInfo instead, as its step 18.2 does for
+        // a static router's network fallback, so the fetch keeps the
+        // worker's start time and its fetch event's dispatch time.
+        self.answer(.{ .timing_info = self.timing });
     }
 
     /// respondWith() steps 6-10, the caller having run 1-5: the flags, and

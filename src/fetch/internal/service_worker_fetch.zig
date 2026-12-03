@@ -28,6 +28,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const InternalRequest = @import("request.zig").InternalRequest;
 const InternalResponse = @import("response.zig").InternalResponse;
+const ServiceWorkerTimingInfo = @import("fetch_timing.zig").ServiceWorkerTimingInfo;
 const platform = @import("platform");
 
 /// How long a blocking fetch (fetch.zig: a synchronous XMLHttpRequest,
@@ -116,6 +117,26 @@ pub const Call = struct {
         /// Handle Fetch returned null: fetch goes to the network (HTTP fetch
         /// step 4), as if no service worker had been asked.
         fallback,
+        /// Handle Fetch returned a service worker timing info: the fetch
+        /// event was dispatched and not answered, and fetch goes to the
+        /// network with the worker's timing (HTTP fetch step 3.6). The spec
+        /// returns it only for a static router's "network" source (Handle
+        /// Fetch steps 13.3.2.2 and 18.2); Create Fetch Event and Dispatch's
+        /// plain fallback (step 21.4) returns null there, and workerStart
+        /// reads 0. Stated, golden rule 2 (ruling swtiming1-1): Chrome and
+        /// Safari keep the worker's timing through a fallback - Chromium's
+        /// ServiceWorkerMainResourceLoader::DidDispatchFetchEvent hands its
+        /// load timing to the network's response (ResponseHeadUpdateParams,
+        /// applied in NavigationURLLoaderImpl), ServiceWorkerSubresource
+        /// Loader rewrites the fallback's response heads with it
+        /// (RewriteResponseHead); WebKit's NetworkResourceLoader keeps its
+        /// ServiceWorkerTimingInfo through serviceWorkerDidNotHandle and
+        /// sends it with the network's response. Firefox reads workerStart
+        /// 0 for every controlled load on wpt.fyi (8becd6459e, 2026-12-02:
+        /// service-workers/service-worker/navigation-timing.https.html
+        /// "network fallback" Chrome and Safari PASS, Firefox "got 0");
+        /// w3c/resource-timing#119 records Chrome's as intended.
+        timing_info: ServiceWorkerTimingInfo,
         /// Handle Fetch returned a network error (handleFetchFailed, a
         /// respond-with error, a canceled fetch event).
         network_error,
@@ -248,7 +269,7 @@ pub const Call = struct {
 /// Free an answer nobody will take.
 pub fn freeAnswer(value: Call.Answer) void {
     switch (value) {
-        .fallback, .network_error => {},
+        .fallback, .timing_info, .network_error => {},
         .response => |r| {
             r.response.deinit();
             if (r.body) |relay| {

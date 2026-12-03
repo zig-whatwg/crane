@@ -160,8 +160,10 @@ pub const FetchTimingInfo = struct {
     /// 0 if no service worker handled the request.
     final_service_worker_start_time: DOMHighResTimeStamp = 0,
 
-    /// Its service worker timing info (Fetch HTTP fetch step 3.5.3): the
-    /// service worker's response's, or null.
+    /// Its service worker timing info (Fetch HTTP fetch step 3.5.3, or 3.6
+    /// for a fetch event that fell back to the network): the service
+    /// worker's, or null. Like the final service worker start time, it is
+    /// the last hop's a worker saw (http_fetch.handleFetchStart).
     service_worker_timing_info: ?ServiceWorkerTimingInfo = null,
 
     /// When final network request started (DOMHighResTimeStamp).
