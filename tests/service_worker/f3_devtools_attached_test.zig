@@ -98,7 +98,7 @@ fn openPage(browser: *browser_mod.Browser) !void {
 
 /// The id of the registration's worker in `slot` (its scope "/"), once it
 /// has one.
-fn workerIdIn(browser: *browser_mod.Browser, manager: *sw.Manager, comptime slot: enum { installing, active }) !u64 {
+fn workerIdIn(browser: *browser_mod.Browser, manager: *sw.Manager, comptime slot: enum { active }) !u64 {
     var turns: usize = 0;
     while (turns < 3000) : (turns += 1) {
         const infos = try manager.registrationsOf(testing.allocator, storage_key);
@@ -179,7 +179,11 @@ test "F3a 12: a service worker still starting when DevTools detaches is timed fr
     );
     started.release();
     try waitForRunning(browser, manager, 1);
-    const worker_id = try workerIdIn(browser, manager, .installing);
+    // Its script never finishes evaluating: it is in no registration slot
+    // yet (Install sets installing). The manager's one running worker is
+    // it - read after runningCount took the manager's lock, and nothing
+    // starts or ends a worker meanwhile.
+    const worker_id = manager.running.items[0].worker_id;
 
     // Attached while it starts (a session held it, or inspects it); the
     // timeout gets short; the detach restarts the start timer with it.

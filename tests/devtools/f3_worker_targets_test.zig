@@ -104,8 +104,8 @@ const Fixture = struct {
     fn autoAttach(self: *Fixture, session: []const u8, wait: bool, filter: []const u8) !void {
         var params_buffer: [256]u8 = undefined;
         const params = try std.fmt.bufPrint(&params_buffer, "{{\"autoAttach\":true,\"waitForDebuggerOnStart\":{},\"flatten\":true,\"filter\":{s}}}", .{ wait, filter });
-        const answered = try self.client.?.call("Target.setAutoAttach", params, session);
-        answered.deinit();
+        const reply = try self.client.?.call("Target.setAutoAttach", params, session);
+        reply.deinit();
         // The targets that exist already (none of them a worker).
         _ = self.client.?.dropQueued("Target.attachedToTarget");
     }
