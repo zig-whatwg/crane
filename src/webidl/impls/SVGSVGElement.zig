@@ -18,25 +18,48 @@ pub const ImplError = error{
     NotImplemented,
 };
 
-/// What an svg element keeps: the timeline of the SVG document fragment it
-/// is the outermost svg element of (SVG Animations 2 4.1), made the first
-/// time an animation or a timeline method needs it - most svg elements
-/// never do.
-pub const InternalState = smil.Timeline;
+/// What an svg element keeps, made the first time it needs any of it -
+/// most svg elements never do:
+/// - the timeline of the SVG document fragment it is the outermost svg
+///   element of (SVG Animations 2 4.1), made when an animation or a
+///   timeline method needs it;
+/// - its currentScale (struct.html 5.13.2: the scale of "the document's
+///   magnification and panning transform"), kept on the element as Blink
+///   (SVGSVGElement::current_scale_), Gecko (mCurrentScale) and WebKit
+///   (m_currentScale) keep it; its pan is its currentTranslate point's.
+pub const InternalState = struct {
+    timeline: ?smil.Timeline = null,
+    current_scale: f32 = 1,
+
+    /// What the state owns (dom.orphan_states: no instance is read).
+    pub fn deinit(self: *InternalState) void {
+        if (self.timeline) |*timeline| timeline.deinit();
+    }
+};
 
 /// The state's two exits (dom.orphan_states): this element's deinit, and the
 /// sweep at its Browser's end for an orphan no deinit reaches.
 const States = dom.orphan_states.Swept(.svg_svg_element, InternalState);
 
+/// `svg`'s state, made when `create` is set.
+fn stateOf(svg: *runtime.Instance, create: bool) ?*InternalState {
+    const state = svg.stateAs(State) orelse return null;
+    if (state.own._internal) |internal| return internal;
+    if (!create) return null;
+    const made = States.create(svg, .{}) catch return null;
+    state.own._internal = made;
+    return made;
+}
+
 /// dom.smil.document_animations: `svg`'s timeline, made when `create` is
 /// set.
 fn timelineOf(svg: *runtime.Instance, create: bool) ?*smil.Timeline {
-    const state = svg.stateAs(State) orelse return null;
-    if (state.own._internal) |timeline| return timeline;
-    if (!create) return null;
-    const made = States.create(svg, smil.Timeline.init(svg.ctx.allocator)) catch return null;
-    state.own._internal = made;
-    return made;
+    const internal = stateOf(svg, create) orelse return null;
+    if (internal.timeline == null) {
+        if (!create) return null;
+        internal.timeline = smil.Timeline.init(svg.ctx.allocator);
+    }
+    return &internal.timeline.?;
 }
 
 /// dom.smil.document_animations: whether `element` is an svg element - the
@@ -50,7 +73,7 @@ fn isSvg(element: *runtime.Instance) bool {
 pub fn deinitOwn(instance: *runtime.Instance) void {
     const state = instance.getState(State);
     const internal = state.own._internal orelse return;
-    internal.detach();
+    if (internal.timeline) |*timeline| timeline.detach();
     state.own._internal = null;
     States.destroy(instance);
 }
@@ -101,23 +124,35 @@ pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
     });
 }
 
-/// Getter for currentScale
+/// struct.html 5.13.2 currentScale getter: 1 when this is not the
+/// outermost svg element (step 1), else the scale of the magnification and
+/// panning transform (steps 2-3). An outermost svg element need not be
+/// connected - the spec, Gecko (SVGSVGElement::CurrentScale: IsInner) and
+/// WebKit (isOutermostSVGSVGElement) do not ask; Blink also returns 1 for
+/// one that is not.
 pub fn get_currentScale(instance: *runtime.Instance) anyerror!f32 {
-    _ = instance;
-    return error.NotImplemented;
+    if (!dom.svg_lengths.isOutermostSvg(instance)) return 1;
+    const internal = stateOf(instance, false) orelse return 1;
+    return internal.current_scale;
 }
 
-/// Getter for currentTranslate
+/// currentTranslate: the current translate point object, an SVGPoint that
+/// represents this element's current translation (shapes.html 10.8.6),
+/// made on the getter's first read and kept by the generated [SameObject]
+/// cache (same_object_children.zig: made per miss) - so it is the one
+/// object for this element's lifetime and its coordinates are the pan.
 pub fn get_currentTranslate(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGPoint.initWith(instance.ctx.allocator, instance.ctx, .{ .translate_of = instance });
 }
 
-/// Setter for currentScale
+/// currentScale setter steps 1-4: nothing unless this is the outermost svg
+/// element; then the transform's scale, its pan kept. Not clamped (the
+/// spec, Blink and WebKit; Gecko clamps to [1/16, 16]). Nothing in Crane
+/// reads it: no renderer applies it.
 pub fn set_currentScale(instance: *runtime.Instance, value: f32) anyerror!void {
-    _ = instance;
-    _ = value;
-    return error.NotImplemented;
+    if (!dom.svg_lengths.isOutermostSvg(instance)) return;
+    const internal = stateOf(instance, true) orelse return error.OutOfMemory;
+    internal.current_scale = value;
 }
 
 /// struct.html 5.13.2 createSVGPoint(): a new, detached SVGPoint at (0, 0)
@@ -193,11 +228,13 @@ pub fn call_createSVGAngle(instance: *runtime.Instance) anyerror!*runtime.Instan
     return interfaces.SVGAngle.init(instance.ctx.allocator, instance.ctx);
 }
 
-/// Operation: createSVGTransformFromMatrix
+/// struct.html 5.13.2 createSVGTransformFromMatrix(matrix): "the same as
+/// the createSVGTransformFromMatrix method on SVGTransformList" - a new,
+/// detached SVGTransform whose value setMatrix(matrix) gives (coords.html
+/// 8.15.2), its TypeError rethrown.
 pub fn call_createSVGTransformFromMatrix(instance: *runtime.Instance, matrix: webidl.Opt(dictionaries.DOMMatrix2DInit)) anyerror!*runtime.Instance {
-    _ = instance;
-    _ = matrix;
-    return error.NotImplemented;
+    const value = try dom.svg_values.transformFromMatrixInit(if (matrix.was_passed) matrix.value else dictionaries.DOMMatrix2DInit{});
+    return interfaces.SVGTransform.initWith(instance.ctx.allocator, instance.ctx, .{ .transform = value });
 }
 
 /// Operation: forceRedraw
@@ -255,10 +292,10 @@ pub fn call_createSVGRect(instance: *runtime.Instance) anyerror!*runtime.Instanc
     return interfaces.SVGRect.init(instance.ctx.allocator, instance.ctx);
 }
 
-/// Operation: createSVGTransform
+/// struct.html 5.13.2 createSVGTransform(): "a new, detached SVGTransform
+/// object whose value is matrix(1, 0, 0, 1, 0, 0)".
 pub fn call_createSVGTransform(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGTransform.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// struct.html 5.13.2 createSVGNumber(): "a new, detached SVGNumber object

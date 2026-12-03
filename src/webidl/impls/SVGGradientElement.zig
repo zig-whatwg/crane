@@ -33,10 +33,14 @@ pub fn get_gradientUnits(instance: *runtime.Instance) anyerror!*runtime.Instance
     });
 }
 
-/// Getter for gradientTransform
+/// SVG 2 pservers.html 14.4.1: gradientTransform reflects the
+/// gradientTransform attribute, an SVGAnimatedTransformList kept by the
+/// generated [SameObject] cache.
 pub fn get_gradientTransform(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedTransformList.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_lists.gradient_transform,
+    });
 }
 
 /// SVG 2 pservers.html (SVGGradientElement): spreadMethod reflects spreadMethod;
