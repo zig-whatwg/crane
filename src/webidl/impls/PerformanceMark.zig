@@ -62,8 +62,8 @@ pub fn call_constructor(instance: *runtime.Instance, markName: runtime.DOMString
 
     // 7-8. detail: null, or StructuredDeserialize(StructuredSerialize(detail))
     // in the current realm - before the entry is initialized, so that a
-    // DataCloneError leaves none (performance_timeline.cloneDetail: a
-    // file-backed Blob kept as a handle; its storage form is queue 145).
+    // DataCloneError leaves none (performance_timeline.cloneDetail: not for
+    // storage; a file-backed Blob kept as a handle).
     var detail: ?engine.Owned = null;
     defer if (detail) |d| d.release();
     if (options.detail) |value| {

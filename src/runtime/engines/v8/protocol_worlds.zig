@@ -831,6 +831,22 @@ fn mirrorFrozenArray(isolate: *ffi.Isolate, source: *ffi.Value, source_context: 
 /// pending, as Blink's SerializedScriptValue::SerializeAndSwallowExceptions
 /// does for WorldSafeV8Reference.
 ///
+/// Not for storage (lane stateser1, queue 145): StructuredSerializeInternal
+/// with forStorage false and no transfer list, then StructuredDeserialize
+/// into the target realm - structuredClone()'s pair. A WebAssembly.Module
+/// clones, and shared memory of a cross-origin isolated page reaches the
+/// world over the same memory; a target that may not receive it (no
+/// cross-origin isolated capability, another agent cluster) fails the
+/// deserialization, and the value is null. Blink's ToWorldSafeValue
+/// serializes with SerializeOptions(), kNotForStorage, and answers null
+/// when the serialization holds shared memory its target's execution
+/// context may not take (bindings/core/v8/world_safe_v8_reference.cc,
+/// serialization/serialized_script_value.cc; chromium 6b163243b6); WebKit's
+/// cloneAcrossWorlds serializes with SerializationForStorage::No,
+/// SerializationContext::CloneAcrossWorlds (bindings/js/JSDOMWrapper.cpp;
+/// WebKit 23e9a38d9447). Gecko has no clone across worlds (Xray wrappers).
+/// BSD-3 / BSD-2 - reproduced, not copied.
+///
 /// A file-backed Blob or File inside is carried as a handle in the
 /// serialization's sidecar, its file not read (lane blobsync1): the target
 /// world's Blob shares its data and reads the file when script reads it, so
@@ -852,13 +868,22 @@ const Clone = struct {
         const self: *Clone = @ptrCast(@alignCast(data.?));
         const protocol = @import("protocol.zig");
         const alloc = self.source_realm.allocator;
-        var serialized = protocol.structuredSerializeForStorageWithAttachments(self.source_realm, .{ .handle = .{ .ptr = self.value } }, alloc) catch return;
+        var serialized = protocol.structuredSerializeWithTransfer(self.source_realm, .{ .handle = .{ .ptr = self.value } }, &.{}, nothingTransferable, null, alloc) catch return;
         defer serialized.deinit(alloc);
-        const cloned = protocol.structuredDeserializeWithOptions(self.target_realm, serialized.bytes, .{ .attachments = serialized.attachments }) catch return;
+        const cloned = protocol.structuredDeserializeWithOptions(self.target_realm, serialized.serialized, .{
+            .array_buffers = serialized.array_buffers,
+            .shared_memory = serialized.shared_memory,
+            .attachments = serialized.attachments,
+        }) catch return;
         switch (cloned.value) {
             .handle => |h| self.result = @ptrCast(@alignCast(h.ptr)),
             else => cloned.release(),
         }
+    }
+
+    /// The transfer list is empty, so nothing is ever asked.
+    fn nothingTransferable(_: ?*anyopaque, _: *runtime.Instance) runtime.TransferableState {
+        return .not_transferable;
     }
 };
 
