@@ -3245,10 +3245,10 @@ test "every round has its note, in order" {
     }
     try testing.expect(roundNote(1) != null);
     try testing.expect(roundNote(2) != null);
-    // Every published round, through the latest (round 12): rounds 3-6 went
+    // Every published round, through the latest (round 13): rounds 3-6 went
     // out with no line, which the loop above cannot see - it holds only the
     // lines that exist.
-    for (3..13) |round| try testing.expect(roundNote(@intCast(round)) != null);
+    for (3..14) |round| try testing.expect(roundNote(@intCast(round)) != null);
     try testing.expect(roundNote(99) == null);
 }
 
