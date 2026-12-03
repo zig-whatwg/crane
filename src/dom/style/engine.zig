@@ -3061,7 +3061,7 @@ fn collectMatched(res: *Resolution, element: *runtime.Instance, node: *NodeBase,
     } else if (isShadowRoot(root)) {
         own_depth = shadowDepth(root);
         // SVG 2 5.5.3: an element instance of a use-element shadow tree,
-        // which has no sheets of its own (no style element is instanced),
+        // which has no sheets of its own (an instanced style makes none),
         // matches the sheets of the tree its use element's reference
         // resolved in, or of the other document it was cloned from
         // (dom.svg_use_shadow.ruleSourceOf, which cites the browsers) -

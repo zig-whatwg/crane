@@ -60,6 +60,20 @@ pub fn update(element: *runtime.Instance, internal: *StyleBlock) void {
     internal.load = 0;
     defer if (previous_load != 0) style_sheet_loading.abandon(element, previous_load);
     removeSheet(element, internal);
+    // SVG 2 5.5.3: a use-element shadow tree's style sheets are the
+    // referenced element's document's ("the same document stylesheets will
+    // apply in both the original document and the shadow tree"; "the
+    // stylesheet objects generated when processing that document apply to
+    // the shadow tree"), so an instanced style element makes none of its
+    // own: its rules are already the tree's through its original, and a
+    // sheet of the instance would put :host rules on the use element and
+    // make the shadow tree a scope of its own, whose sheets the style
+    // engine would match in place of the referenced tree's. All three
+    // browsers (ruling useclone1-4): Gecko disables it
+    // (LinkStyle::DoUpdateStyleSheet: "Stylesheets in <use>-cloned subtrees
+    // are disabled"; rule_collector.rs "We allow no stylesheets in <svg:use>
+    // subtrees"; firefox 8f4b9076fe39), Blink and WebKit never instance it.
+    if (dom_module.svg_use_shadow.isInUseTree(element)) return;
     // 3. If element is not connected, then return.
     if (!(interfaces.Node.get_isConnected(element) catch false)) return;
     // 4. If element's type attribute is present and its value is neither the

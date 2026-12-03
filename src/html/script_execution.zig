@@ -203,6 +203,16 @@ fn prepareScriptElementFor(
         return false;
     }
 
+    // SVG 2 5.5.1: "Within a use-element shadow tree, script elements are
+    // inert (do not execute)" - an instance, or a script put there. Gecko
+    // returns here, before the algorithm changes anything
+    // (ScriptElement::MaybeProcessScript: IsInSVGUseShadowTree; firefox
+    // 8f4b9076fe39); no HTML element is instanced (dom.svg_use_shadow
+    // isLeftOut), so this one was inserted by script, which Chrome 157 runs
+    // and Firefox 161 does not (crane/useclone1-use-instances-svg-subtree.html):
+    // the spec and Firefox (ruling useclone1-1).
+    if (dom.svg_use_shadow.isInUseTree(script_element)) return false;
+
     // Step 2: Let parser document be el's parser document
     const parser_document = state.parser_document;
 
@@ -1816,6 +1826,16 @@ fn prepareSvgScriptElement(allocator: std.mem.Allocator, element: *runtime.Insta
     const state = svgScriptState(element) orelse return;
     // Step 1.
     if (state.already_started) return;
+    // SVG 2 5.5.1: "Within a use-element shadow tree, script elements are
+    // inert (do not execute)": an instanced script - or one script put in a
+    // use tree - is never prepared, its "already started" left as cloned.
+    // Gecko returns here (ScriptElement::MaybeProcessScript:
+    // IsInSVGUseShadowTree; firefox 8f4b9076fe39), which covers a clone that
+    // never started - a type made JavaScript after it became connected, a
+    // script another document's parser made - as svg/struct/scripted/
+    // use-script-not-executed.html pins (all three pass; Blink and WebKit
+    // instance no script). Ruling useclone1-1.
+    if (dom.svg_use_shadow.isInUseTree(element)) return;
     // Steps 2-3: the parser document is let go of; step 14 restores it.
     const parser_inserted = state.parser_inserted or from_parser_end_tag;
     state.parser_inserted = false;
