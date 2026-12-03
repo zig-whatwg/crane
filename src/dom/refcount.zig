@@ -1271,6 +1271,29 @@ pub fn hostAttached(hosted_root: *NodeBase, host: *NodeBase) void {
     adjustForeign(walkAdd(null, host, delta), delta);
 }
 
+/// The host of `hosted_root` - a shadow root - is being torn down. When
+/// nothing holds the hosted tree (its total is zero: no wrapper, holder or
+/// other reference on any node of it, so nothing can reach it) it goes with
+/// its host: the answer is true, and the caller frees it now, in the host's
+/// teardown. WebKit's Element::~Element drops the host's reference to its
+/// shadow root (Element.cpp, Element::removeShadowRoot), and an unreferenced
+/// shadow tree dies there, with its host - before the document whose
+/// teardown frees the host. Handed to the deferred teardown queue as a root
+/// of its own instead, it was freed after that document, and its nodes'
+/// teardown read the freed document (lane docfree1). Held, it lives on as a
+/// detached root of its document (`hostGone`): false.
+pub fn hostTornDown(hosted_root: *NodeBase) bool {
+    if (!hosted_root.rc_flags.hosted) return false;
+    if (hosted_root.subtree_holds != 0) {
+        hostGone(hosted_root);
+        return false;
+    }
+    // Unhosted, and never a detached root of its document: its free is the
+    // host's teardown's next step.
+    hosted_root.rc_flags.hosted = false;
+    return true;
+}
+
 /// The host of a shadow root or of a template's contents is torn down, and
 /// `hosted_root` lives on as a detached root of its document. The host's
 /// dying tree keeps its total until its root is freed (`nodeFreed` takes it

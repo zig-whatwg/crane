@@ -27,6 +27,7 @@ const Hook = @import("hook.zig").Hook;
 const instance_bridge = @import("instance_bridge.zig");
 const refcount = @import("refcount.zig");
 const inspector_probes = @import("inspector_probes.zig");
+const node_creation = @import("node_creation.zig");
 
 const runtime = @import("runtime");
 
@@ -57,15 +58,18 @@ pub fn install(impl: Implementation) void {
     implementation.install(combined);
 }
 
-/// `shadow`'s host is being torn down: `shadow` forgets it. Nothing to do
-/// when no shadow root was ever made.
+/// `shadow`'s host is being torn down: `shadow` forgets it, and goes with it
+/// when nothing holds its tree. Nothing to do when no shadow root was ever
+/// made.
 pub fn hostDestroyed(shadow: *runtime.Instance) void {
-    // A detached root of its document from here on (refcount: its holds
-    // leave the dying host's chain and count in its document).
-    if (instance_bridge.getNodeBase(shadow)) |root| refcount.hostGone(root);
-    const impl = implementation.get() orelse return;
-    const step = impl.host_destroyed orelse return;
-    step(shadow);
+    // Held (a wrapper, a holder: refcount.hostTornDown), a detached root of
+    // its document from here on - its holds leave the dying host's chain and
+    // count in its document. Unheld, it goes with its host, now: WebKit's
+    // Element::~Element drops the host's reference to it (Element.cpp,
+    // Element::removeShadowRoot).
+    const goes_with_host = if (instance_bridge.getNodeBase(shadow)) |root| refcount.hostTornDown(root) else false;
+    if (implementation.get()) |impl| if (impl.host_destroyed) |step| step(shadow);
+    if (goes_with_host) node_creation.destroyUninserted(shadow);
 }
 
 /// `shadow` was just attached to `host` (DOM "attach a shadow root", the
