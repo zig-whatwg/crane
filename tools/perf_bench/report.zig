@@ -3009,7 +3009,9 @@ test "the headline table labels each figure, so a phone that hides the table's h
     const a = arena.allocator();
     const records = [_]journal.Record{ try timed(a, 0, .crane, "abc", "dom.a", 0, 20, 100), try timed(a, 0, .chrome, "157", "dom.a", 0, 10, 400) };
     const page = (try render(a, &(try build(a, &records)), .{})).index_html;
-    try testing.expect(std.mem.indexOf(u8, page, "<table class=\"listing versus\">") != null);
+    // The whole table shows at once, as the gap table does: no 32rem scroll box at phone width.
+    try testing.expect(std.mem.indexOf(u8, page, "<div class=\"table-wrap versus-wrap\"><table class=\"listing versus\">") != null);
+    try testing.expect(std.mem.indexOf(u8, page, ".perf .versus-wrap { max-height: none; }") != null);
     try testing.expect(std.mem.indexOf(u8, page, "<tr><th scope=\"row\">Chrome</th><td data-label=\"Version\">157</td><td class=\"n ratio-bad\" data-label=\"Time\">200%</td><td class=\"n\" data-label=\"Time, workloads\">1</td><td class=\"n ratio-good\" data-label=\"Memory\">25%</td><td class=\"n\" data-label=\"Memory, workloads\">1</td></tr>") != null);
     // At phone width each figure is a line of its own with its label (the page's own style).
     try testing.expect(std.mem.indexOf(u8, page, ".perf .listing.versus tbody td::before { content: attr(data-label);") != null);
