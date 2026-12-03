@@ -243,8 +243,16 @@ pub const WorkerEventLoop = struct {
         }
 
         // 5. Nothing queued: wait for a post, the next timer, or - with work
-        // in flight that will not post - a slice.
-        if (self.tasks.items.len == 0) {
+        // in flight that will not post - a slice. Not while the inspector
+        // channel holds a task: DevTools posts to the channel before it
+        // posts the wake to the sink, so the wake of a task posted after
+        // step 0 took the channel may already be gone, taken and run by
+        // steps 1-2, and the wait would sleep with the task unrun (a CDP
+        // command never answered; tests/html/workers/
+        // worker_inspector_wake_test.zig). waitForDebugger checks the
+        // same way. A worker with no DevTools relay has no channel
+        // (`inspector` null): this reads the field and goes on.
+        if (self.tasks.items.len == 0 and !self.inspectorHasPosted()) {
             if (self.waitBound()) |bound| {
                 if (bound > 0) self.sink.waitForWork(bound);
             } else self.sink.waitForWork(null);
@@ -304,6 +312,13 @@ pub const WorkerEventLoop = struct {
         };
         for (posted.items) |item| item.run(item.data);
         return posted.items.len > 0;
+    }
+
+    /// Whether the inspector channel holds a task not yet taken; false with
+    /// no channel, without touching anything else.
+    fn inspectorHasPosted(self: *WorkerEventLoop) bool {
+        const channel = self.inspector orelse return false;
+        return channel.hasPosted();
     }
 
     /// A worker held for the debugger as it starts (worker_inspection:
