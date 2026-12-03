@@ -469,8 +469,9 @@ pub fn call_measure(instance: *runtime.Instance, measureName: runtime.DOMString,
 
     // 9. detail: StructuredSerialize, then StructuredDeserialize in the
     // current realm (done first, so that a DataCloneError makes no entry):
-    // performance_timeline.cloneDetail, which keeps a file-backed Blob as a
-    // handle and says where it serializes for storage instead (queue 145).
+    // performance_timeline.cloneDetail - not for storage, so shared memory
+    // and a WebAssembly.Module clone, and a file-backed Blob is kept as a
+    // handle.
     var detail: ?engine.Owned = null;
     defer if (detail) |d| d.release();
     if (options) |o| {
