@@ -13,6 +13,7 @@
 //! SVGElement::PropertyFromAttribute -> kAnimatedUnknown, WebKit
 //! SVGAttributeAnimator lookup, Gecko SVGElement::GetAnimatedAttr).
 const std = @import("std");
+const enums = @import("../svg_enumerations.zig");
 
 pub const Type = enum {
     string,
@@ -80,10 +81,18 @@ const Entry = struct {
     /// empty: every SVG element.
     elements: []const []const u8,
     type: Type,
+    /// An enumeration's keyword table (the one its SVGAnimatedEnumeration
+    /// reflects through).
+    keywords: ?*const enums.Table = null,
 };
 
 fn e(elements: []const []const u8, t: Type) Entry {
     return .{ .elements = elements, .type = t };
+}
+
+/// An enumeration and its keyword table.
+fn k(elements: []const []const u8, keywords: *const enums.Table) Entry {
+    return .{ .elements = elements, .type = .enumeration, .keywords = keywords };
 }
 
 /// Attribute local name -> the elements that have it and its type. A name
@@ -126,48 +135,48 @@ const table = std.StaticStringMap([]const Entry).initComptime(.{
     .{ "points", &[_]Entry{e(&.{ "polyline", "polygon" }, .points)} },
     // SVGTextContentElement, SVGTextPositioningElement, SVGTextPathElement
     .{ "textLength", &[_]Entry{e(text_content, .length)} },
-    .{ "lengthAdjust", &[_]Entry{e(text_content, .enumeration)} },
+    .{ "lengthAdjust", &[_]Entry{k(text_content, &enums.length_adjust)} },
     .{ "dx", &[_]Entry{ e(text_positioning, .length_list), e(&.{ "feDropShadow", "feOffset" }, .number) } },
     .{ "dy", &[_]Entry{ e(text_positioning, .length_list), e(&.{ "feDropShadow", "feOffset" }, .number) } },
     .{ "rotate", &[_]Entry{e(text_positioning, .number_list)} },
     .{ "startOffset", &[_]Entry{e(&.{"textPath"}, .length)} },
-    .{ "method", &[_]Entry{e(&.{"textPath"}, .enumeration)} },
-    .{ "spacing", &[_]Entry{e(&.{"textPath"}, .enumeration)} },
-    .{ "side", &[_]Entry{e(&.{"textPath"}, .enumeration)} },
+    .{ "method", &[_]Entry{k(&.{"textPath"}, &enums.text_path_method)} },
+    .{ "spacing", &[_]Entry{k(&.{"textPath"}, &enums.text_path_spacing)} },
+    .{ "side", &[_]Entry{k(&.{"textPath"}, &enums.text_path_side)} },
     // SVGMarkerElement
     .{ "refX", &[_]Entry{e(&.{"marker"}, .length)} },
     .{ "refY", &[_]Entry{e(&.{"marker"}, .length)} },
-    .{ "markerUnits", &[_]Entry{e(&.{"marker"}, .enumeration)} },
+    .{ "markerUnits", &[_]Entry{k(&.{"marker"}, &enums.marker_units)} },
     .{ "markerWidth", &[_]Entry{e(&.{"marker"}, .length)} },
     .{ "markerHeight", &[_]Entry{e(&.{"marker"}, .length)} },
     .{ "orient", &[_]Entry{e(&.{"marker"}, .orient)} },
     // SVGGradientElement
-    .{ "gradientUnits", &[_]Entry{e(gradients, .enumeration)} },
-    .{ "spreadMethod", &[_]Entry{e(gradients, .enumeration)} },
+    .{ "gradientUnits", &[_]Entry{k(gradients, &enums.gradient_units)} },
+    .{ "spreadMethod", &[_]Entry{k(gradients, &enums.spread_method)} },
     // SVGStopElement
     .{ "offset", &[_]Entry{ e(&.{"stop"}, .number), e(transfer_functions, .number) } },
     // SVGPatternElement
-    .{ "patternUnits", &[_]Entry{e(&.{"pattern"}, .enumeration)} },
-    .{ "patternContentUnits", &[_]Entry{e(&.{"pattern"}, .enumeration)} },
+    .{ "patternUnits", &[_]Entry{k(&.{"pattern"}, &enums.pattern_units)} },
+    .{ "patternContentUnits", &[_]Entry{k(&.{"pattern"}, &enums.pattern_content_units)} },
     // SVGClipPathElement, SVGMaskElement, SVGFilterElement
-    .{ "clipPathUnits", &[_]Entry{e(&.{"clipPath"}, .enumeration)} },
-    .{ "maskUnits", &[_]Entry{e(&.{"mask"}, .enumeration)} },
-    .{ "maskContentUnits", &[_]Entry{e(&.{"mask"}, .enumeration)} },
-    .{ "filterUnits", &[_]Entry{e(&.{"filter"}, .enumeration)} },
-    .{ "primitiveUnits", &[_]Entry{e(&.{"filter"}, .enumeration)} },
+    .{ "clipPathUnits", &[_]Entry{k(&.{"clipPath"}, &enums.clip_path_units)} },
+    .{ "maskUnits", &[_]Entry{k(&.{"mask"}, &enums.mask_units)} },
+    .{ "maskContentUnits", &[_]Entry{k(&.{"mask"}, &enums.mask_content_units)} },
+    .{ "filterUnits", &[_]Entry{k(&.{"filter"}, &enums.filter_units)} },
+    .{ "primitiveUnits", &[_]Entry{k(&.{"filter"}, &enums.primitive_units)} },
     // SVGFilterPrimitiveStandardAttributes and the filter primitives
     .{ "result", &[_]Entry{e(filter_primitives, .string)} },
     .{ "in", &[_]Entry{e(in1_elements, .string)} },
     .{ "in2", &[_]Entry{e(&.{ "feBlend", "feComposite", "feDisplacementMap" }, .string)} },
-    .{ "mode", &[_]Entry{e(&.{"feBlend"}, .enumeration)} },
-    .{ "type", &[_]Entry{ e(&.{ "feColorMatrix", "feTurbulence" }, .enumeration), e(transfer_functions, .enumeration) } },
+    .{ "mode", &[_]Entry{k(&.{"feBlend"}, &enums.fe_blend_mode)} },
+    .{ "type", &[_]Entry{ k(&.{"feColorMatrix"}, &enums.fe_color_matrix_type), k(&.{"feTurbulence"}, &enums.fe_turbulence_type), k(transfer_functions, &enums.fe_component_transfer_type) } },
     .{ "values", &[_]Entry{e(&.{"feColorMatrix"}, .number_list)} },
     .{ "tableValues", &[_]Entry{e(transfer_functions, .number_list)} },
     .{ "slope", &[_]Entry{e(transfer_functions, .number)} },
     .{ "intercept", &[_]Entry{e(transfer_functions, .number)} },
     .{ "amplitude", &[_]Entry{e(transfer_functions, .number)} },
     .{ "exponent", &[_]Entry{e(transfer_functions, .number)} },
-    .{ "operator", &[_]Entry{e(&.{ "feComposite", "feMorphology" }, .enumeration)} },
+    .{ "operator", &[_]Entry{ k(&.{"feComposite"}, &enums.fe_composite_operator), k(&.{"feMorphology"}, &enums.fe_morphology_operator) } },
     .{ "k1", &[_]Entry{e(&.{"feComposite"}, .number)} },
     .{ "k2", &[_]Entry{e(&.{"feComposite"}, .number)} },
     .{ "k3", &[_]Entry{e(&.{"feComposite"}, .number)} },
@@ -178,7 +187,7 @@ const table = std.StaticStringMap([]const Entry).initComptime(.{
     .{ "bias", &[_]Entry{e(&.{"feConvolveMatrix"}, .number)} },
     .{ "targetX", &[_]Entry{e(&.{"feConvolveMatrix"}, .integer)} },
     .{ "targetY", &[_]Entry{e(&.{"feConvolveMatrix"}, .integer)} },
-    .{ "edgeMode", &[_]Entry{e(&.{ "feConvolveMatrix", "feGaussianBlur" }, .enumeration)} },
+    .{ "edgeMode", &[_]Entry{ k(&.{"feConvolveMatrix"}, &enums.fe_convolve_matrix_edge_mode), k(&.{"feGaussianBlur"}, &enums.fe_gaussian_blur_edge_mode) } },
     .{ "kernelUnitLength", &[_]Entry{e(&.{ "feConvolveMatrix", "feDiffuseLighting", "feSpecularLighting" }, .number_optional_number)} },
     .{ "preserveAlpha", &[_]Entry{e(&.{"feConvolveMatrix"}, .boolean)} },
     .{ "surfaceScale", &[_]Entry{e(&.{ "feDiffuseLighting", "feSpecularLighting" }, .number)} },
@@ -192,14 +201,14 @@ const table = std.StaticStringMap([]const Entry).initComptime(.{
     .{ "pointsAtZ", &[_]Entry{e(&.{"feSpotLight"}, .number)} },
     .{ "limitingConeAngle", &[_]Entry{e(&.{"feSpotLight"}, .number)} },
     .{ "scale", &[_]Entry{e(&.{"feDisplacementMap"}, .number)} },
-    .{ "xChannelSelector", &[_]Entry{e(&.{"feDisplacementMap"}, .enumeration)} },
-    .{ "yChannelSelector", &[_]Entry{e(&.{"feDisplacementMap"}, .enumeration)} },
+    .{ "xChannelSelector", &[_]Entry{k(&.{"feDisplacementMap"}, &enums.fe_channel_selector)} },
+    .{ "yChannelSelector", &[_]Entry{k(&.{"feDisplacementMap"}, &enums.fe_channel_selector)} },
     .{ "stdDeviation", &[_]Entry{e(&.{ "feGaussianBlur", "feDropShadow" }, .number_optional_number)} },
     .{ "radius", &[_]Entry{e(&.{"feMorphology"}, .number_optional_number)} },
     .{ "baseFrequency", &[_]Entry{e(&.{"feTurbulence"}, .number_optional_number)} },
     .{ "numOctaves", &[_]Entry{e(&.{"feTurbulence"}, .integer)} },
     .{ "seed", &[_]Entry{e(&.{"feTurbulence"}, .number)} },
-    .{ "stitchTiles", &[_]Entry{e(&.{"feTurbulence"}, .enumeration)} },
+    .{ "stitchTiles", &[_]Entry{k(&.{"feTurbulence"}, &enums.fe_turbulence_stitch_tiles)} },
 });
 
 const xlink_namespace = "http://www.w3.org/1999/xlink";
@@ -211,11 +220,21 @@ pub fn ofAttribute(element: []const u8, namespace: ?[]const u8, local_name: []co
     if (namespace) |ns| {
         if (!std.mem.eql(u8, ns, xlink_namespace) or !std.mem.eql(u8, local_name, "href")) return null;
     }
+    return (entryOf(element, local_name) orelse return null).type;
+}
+
+/// The keyword table of enumerated attribute `local_name` of a `element`
+/// element (no namespace), or null when it is not one.
+pub fn enumerationOf(element: []const u8, local_name: []const u8) ?*const enums.Table {
+    return (entryOf(element, local_name) orelse return null).keywords;
+}
+
+fn entryOf(element: []const u8, local_name: []const u8) ?Entry {
     const entries = table.get(local_name) orelse return null;
     for (entries) |entry| {
-        if (entry.elements.len == 0) return entry.type;
+        if (entry.elements.len == 0) return entry;
         for (entry.elements) |name| {
-            if (std.mem.eql(u8, name, element)) return entry.type;
+            if (std.mem.eql(u8, name, element)) return entry;
         }
     }
     return null;
