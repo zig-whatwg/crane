@@ -147,6 +147,9 @@ const Probe = struct {
     finalized: usize = 0,
     /// Each finalizer works this long, as an instance's teardown does.
     spin_ns: i128 = 0,
+    /// The object `cancel()` cancelled from script (V8's first passes queue
+    /// in no promised order, so the test does not name it in advance).
+    cancelled: ?usize = null,
     /// Runs inside the finalizer of the object at `hook_index`, before it
     /// returns (the beneath-a-finalizer case).
     hook: ?*const fn (self: *Probe) void = null,
@@ -253,13 +256,16 @@ const Builtins = struct {
         return .undefined;
     }
 
-    /// cancel(i): object i's owner ends while its finalizer waits.
-    fn cancelSteps(_: ?*anyopaque, args: []const runtime.JSValue) runtime.EngineError!runtime.JSValue {
-        const i: usize = switch (args[0]) {
-            .number => |n| @intFromFloat(n),
-            else => return error.TypeError,
-        };
-        probe.?.cancel(i);
+    /// cancel(): the owner of the first armed object whose finalizer has
+    /// not run ends while the finalizer waits.
+    fn cancelSteps(_: ?*anyopaque, _: []const runtime.JSValue) runtime.EngineError!runtime.JSValue {
+        const self = &probe.?;
+        for (0..self.count) |i| {
+            if (self.runs[i] != 0 or self.handles[i] == null) continue;
+            self.cancel(i);
+            self.cancelled = i;
+            break;
+        }
         return .undefined;
     }
 
@@ -272,7 +278,7 @@ const Builtins = struct {
         try protocol.defineBuiltinFunction(p.realm, "collect", 0, &collect_function);
         try protocol.defineBuiltinFunction(p.realm, "queued", 0, &queued_function);
         try protocol.defineBuiltinFunction(p.realm, "armAll", 0, &arm_all_function);
-        try protocol.defineBuiltinFunction(p.realm, "cancel", 1, &cancel_function);
+        try protocol.defineBuiltinFunction(p.realm, "cancel", 0, &cancel_function);
     }
 };
 
@@ -488,7 +494,7 @@ test "cleared records left waiting inside callbacks meet a cancel, a realm's end
         \\globalThis.one = function () { void kept.type; };
         \\globalThis.cancelThenMany = function () {
         \\  void kept.type;
-        \\  cancel(5);
+        \\  cancel();
         \\  for (let i = 0; i < 32; i++) void kept.type;
         \\};
         \\globalThis.many = function () { for (let i = 0; i < 64; i++) void kept.type; };
@@ -501,11 +507,11 @@ test "cleared records left waiting inside callbacks meet a cancel, a realm's end
     page.slicing(one_a_collection);
     try page.callBinding();
     try testing.expectEqual(@as(usize, 1), self.finalized);
-    try testing.expectEqual(@as(u8, 1), self.runs[0]);
     page.slicing(one_an_exit);
     try invoke(page, "cancelThenMany");
+    const cancelled = self.cancelled orelse return error.NothingCancelled;
     try testing.expectEqual(@as(usize, 7), self.finalized);
-    try testing.expectEqual(@as(u8, 0), self.runs[5]);
+    try testing.expectEqual(@as(u8, 0), self.runs[cancelled]);
     try testing.expectEqual(@as(usize, 0), page.queued());
     try testing.expectEqual(@as(u64, 6), page.stats().cleared_in_callback);
 
@@ -545,7 +551,7 @@ test "cleared records left waiting inside callbacks meet a cancel, a realm's end
     ended = true;
     test_agent.close();
     try testing.expectEqual(@as(usize, 15), self.finalized);
-    for (self.runs[0..16], 0..) |r, i| try testing.expectEqual(@as(u8, if (i == 5) 0 else 1), r);
+    for (self.runs[0..16], 0..) |r, i| try testing.expectEqual(@as(u8, if (i == cancelled) 0 else 1), r);
     for (self.handles[0..16]) |handle| try testing.expect(handle == null);
     self.deinit();
     probe = null;
