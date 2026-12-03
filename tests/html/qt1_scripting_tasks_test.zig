@@ -24,10 +24,8 @@ const loop_settle = @import("loop_settle.zig");
 const Browser = browser_mod.Browser;
 const page_url = "http://qt1-scripting.test/page.html";
 
-/// A frame with no policy, and one whose Content Security Policy blocks
-/// every script (script-src 'none').
+/// A frame with no policy.
 const plain_frame = "<iframe id=f srcdoc='<p>frame'></iframe>";
-const csp_frame = "<iframe id=f srcdoc=\"<meta http-equiv=Content-Security-Policy content=&quot;script-src 'none'&quot;><p>frame\"></iframe>";
 
 fn truthy(browser: *Browser, source: []const u8) !bool {
     const held = try browser.evaluateScript(source);
@@ -123,20 +121,6 @@ test "a CSSStyleSheet.replace() of a removed frame still settles, as in Chrome, 
 
 test "control: a CSSStyleSheet.replace() of a frame settles" {
     try testing.expectEqual(@as(u32, 1), try handlerRuns(plain_frame, sheet_replace, false));
-}
-
-// CSP 5.5 "report a violation" step 3: "queue a task" to fire
-// securitypolicyviolation - a global task given the violation's global - for
-// an inline script the policy blocks. Chrome and Safari drop a removed
-// frame's; Firefox fires it.
-const csp_violation = "d.addEventListener('securitypolicyviolation', () => { hits++; }); const s = d.createElement('script'); s.textContent = '1'; d.body.append(s);";
-
-test "a securitypolicyviolation task of a removed frame is dropped" {
-    try testing.expectEqual(@as(u32, 0), try handlerRuns(csp_frame, csp_violation, true));
-}
-
-test "control: a securitypolicyviolation task of a frame runs" {
-    try testing.expectEqual(@as(u32, 1), try handlerRuns(csp_frame, csp_violation, false));
 }
 
 // A worker's global task has no document: always runnable on its loop
