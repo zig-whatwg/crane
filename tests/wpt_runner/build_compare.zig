@@ -21,12 +21,15 @@
 //!   subtest's;
 //! - the bug-finding run's log: the allocator's leak and double-free
 //!   reports, panics (a failed assertion or safety check, the full C
-//!   sanitizer's reports), faults at a poison address, and the per-file V8
-//!   handle gate's leak lines and summaries (handle_gate.zig).
+//!   sanitizer's reports), faults at a poison address, the counts'
+//!   violations, the node-document net's warning (a node read a document
+//!   freed under it), and the per-file V8 handle gate's leak lines and
+//!   summaries (handle_gate.zig).
 //!
 //! What fails it (exit 1): the bug-finding gate - a crash, a poison read, a
-//! leak (of the heap or of V8 handles), a double free, a panic, a refcount
-//! or ownership violation, a handle gate that did not check every OK file -
+//! read of a freed node document, a leak (of the heap or of V8 handles), a
+//! double free, a panic, a refcount or ownership violation, a handle gate
+//! that did not check every OK file -
 //! and any
 //! difference between the runs that the known list does not name, or a known
 //! difference that no longer occurs (remove it: the list only goes down) - an
@@ -529,8 +532,21 @@ pub const LogFindings = struct {
     /// MALLOC_PERTURB_=85 fill and macOS's MallocScribble (0x55 freed,
     /// 0xaa new) - a read of freed (or never-written) memory.
     poison_reads: usize = 0,
-    /// `refcount:` invariant reports (CRANE_REFCOUNT_CHECK) and failed
-    /// isolate cleanup validations.
+    /// The node-document net's warning (src/webidl/impls/Node.zig,
+    /// liveOwnerDocument): a node read its document after the document was
+    /// freed, and a generation check answered InvalidStateError instead of
+    /// handing out the freed object - a read of freed memory a net caught,
+    /// one per line (queue 152, ruling docnet1-1; lane docfree1 took a FULL
+    /// A/B's 188 lines in 64 files to 0). No file is named: the runner
+    /// processes of a --parallel run write their std.log lines straight to
+    /// the shared stderr, between the per-file blocks of their results.
+    freed_node_documents: usize = 0,
+    /// The counts' violations (src/dom/refcount.zig, `violate`, and the
+    /// ledger's `.log` mode: CRANE_REFCOUNT_CHECK's tree checks, the ledger
+    /// at an agent's end), as `refcount: ...` - in a WPT run an error log of
+    /// scope .refcount, `error(refcount): refcount: ...` (ruling docnet1-2:
+    /// the prefixed form went uncounted before) - and failed isolate cleanup
+    /// validations.
     refcount: usize = 0,
     /// The heap's leak report at a Browser's end (runtime.BrowserScope.
     /// reportHeapLeaks, allocator-hardening batch A): Browsers that ended
@@ -557,7 +573,7 @@ pub const LogFindings = struct {
     handle_baseline: []const u8 = "",
 
     pub fn total(self: LogFindings) usize {
-        return self.leaks + self.bad_frees + self.panics + self.poison_reads + self.refcount + self.heap_leaks;
+        return self.leaks + self.bad_frees + self.panics + self.poison_reads + self.freed_node_documents + self.refcount + self.heap_leaks;
     }
 
     pub fn scan(self: *LogFindings, text: []const u8) void {
@@ -572,7 +588,8 @@ pub const LogFindings = struct {
         if (contains(line, "Double free detected") or contains(line, "does not match free size") or contains(line, "does not match free alignment")) self.bad_frees += 1;
         if (contains(line, "panic: ")) self.panics += 1;
         if (poisonFault(line)) self.poison_reads += 1;
-        if (std.mem.startsWith(u8, std.mem.trimStart(u8, line, " "), "refcount: ") or contains(line, "Cleanup validation failed")) self.refcount += 1;
+        if (contains(line, freed_node_document_warning)) self.freed_node_documents += 1;
+        if (refcountViolation(line) or contains(line, "Cleanup validation failed")) self.refcount += 1;
         // The summary line, one per Browser; the per-type lines before it
         // name what it counts.
         if (contains(line, "heap leak: ") and contains(line, " alive at the Browser's end") and contains(line, " Instance slot(s)")) self.heap_leaks += 1;
@@ -747,6 +764,20 @@ fn contains(haystack: []const u8, needle: []const u8) bool {
     return std.mem.indexOf(u8, haystack, needle) != null;
 }
 
+/// The node-document net's warning, as Node.liveOwnerDocument logs it
+/// (src/webidl/impls/Node.zig: keep the two in step).
+pub const freed_node_document_warning = "a node's document was freed while the node named it";
+
+/// Whether `line` is one of the counts' violations: `refcount: ...` bare (a
+/// ledger's report function) or after std.log's prefix for the scope
+/// .refcount (`error(refcount): refcount: ...`). The counts' diagnostics
+/// under that scope (`document freed:`, `dying trees:`, a leaked reference's
+/// continuation lines) are not violations.
+fn refcountViolation(line: []const u8) bool {
+    if (std.mem.startsWith(u8, std.mem.trimStart(u8, line, " "), "refcount: ")) return true;
+    return contains(line, "(refcount): refcount: ");
+}
+
 /// Whether `line` reports a fault at an address made of one poison byte
 /// (`Segmentation fault at address 0xdddddddddddddddd`, or a few bytes past
 /// it: a field of a poisoned pointer's object).
@@ -880,7 +911,7 @@ pub const Report = struct {
         try w.print("bug-finding gate: {s} - crashes {d}, ownership violations {d}", .{ if (self.gatePassed()) "PASS" else "FAIL", self.crashes.len, self.ownership_violations });
         if (self.log) |l| {
             const h = self.handle orelse HandleCoverage{};
-            try w.print(", leaks {d}, bad frees {d}, panics {d}, poison reads {d}, refcount {d}, heap leaks {d}, unexpected rungs {d}, handle leaks {d} (and {d} node(s) swept at Browser ends, not counted)\n", .{ l.leaks, l.bad_frees, l.panics, l.poison_reads, l.refcount, l.heap_leaks, self.unexpectedRungs(), h.blocking_leaks, l.heap_swept_nodes });
+            try w.print(", leaks {d}, bad frees {d}, panics {d}, poison reads {d}, freed node documents {d}, refcount {d}, heap leaks {d}, unexpected rungs {d}, handle leaks {d} (and {d} node(s) swept at Browser ends, not counted)\n", .{ l.leaks, l.bad_frees, l.panics, l.poison_reads, l.freed_node_documents, l.refcount, l.heap_leaks, self.unexpectedRungs(), h.blocking_leaks, l.heap_swept_nodes });
             if (self.handleGateProblem()) |p| switch (p) {
                 .not_run => try w.print("  handle gate: NOT RUN - no file's handle check in the log, so none of the bug-finding run's {d} OK file(s) was checked\n", .{h.ok_files}),
                 .unchecked => try w.print("  handle gate: NOT RECONCILED - checked {d} of the bug-finding run's {d} OK file(s): {d} unread (no counters), {d} with no check line (first: {s})\n", .{ h.checked, h.ok_files, h.unread, h.unchecked, h.first_unchecked orelse "-" }),
@@ -895,7 +926,7 @@ pub const Report = struct {
             if (h.unsettled_quiet > 0) try w.print("  handle gate: {d} unlisted file(s) read unsettled with no handle leak - reported, not failing (first: {s})\n", .{ h.unsettled_quiet, h.first_unsettled_quiet orelse "-" });
             if (h.new_unsettled > 0) try w.print("  handle gate: {d} NEW unsettled file(s) with a handle leak, not in " ++ default_unsettled_path ++ " (first: {s})\n", .{ h.new_unsettled, h.first_new_unsettled orelse "-" });
             if (h.stale_unsettled > 0) try w.print("  handle gate: {d} STALE entry(ies) of " ++ default_unsettled_path ++ " settled - remove them (first: {s})\n", .{ h.stale_unsettled, h.first_stale_unsettled orelse "-" });
-        } else try w.print(", unexpected rungs {d} (no log given: leaks, bad frees, panics, poison reads and handle leaks not read)\n", .{self.unexpectedRungs()});
+        } else try w.print(", unexpected rungs {d} (no log given: leaks, bad frees, panics, poison reads, freed node documents, refcount violations and handle leaks not read)\n", .{self.unexpectedRungs()});
         try self.writeHeapRungs(w);
         for (self.crashes) |path| try w.print("  CRASH {s}\n", .{path});
         try w.print("differences: {d} ({d} known, {d} NEW, {d} STALE)\n", .{ self.differences.len, self.verdict.known, self.verdict.new.len, self.verdict.stale.len + self.verdict.stale_intermittent.len });
@@ -1467,6 +1498,63 @@ test "the bug-finding log: leaks, bad frees, panics, poison reads and refcount r
     // The final sweep's nodes are counted apart, and fail nothing.
     try testing.expectEqual(@as(usize, 12), f.heap_swept_nodes);
     try testing.expectEqual(@as(usize, 10), f.total());
+}
+
+test "the node-document net's warning is a bug-finding gate failure, counted once per line (queue 152)" {
+    // Node.liveOwnerDocument's net (src/webidl/impls/Node.zig): a node read
+    // its document after that document was freed - a generation check
+    // answered InvalidStateError instead of handing out the freed object. A
+    // read of freed memory caught by a net is still one; the FULL A/B after
+    // lane docfree1 reads none (main had 188 lines in 64 files).
+    var f: LogFindings = .{};
+    f.scan(
+        \\  ├── ✅ Test ownerDocument for the element wbr in the template. Document has browsing context
+        \\warning(node): a node's document was freed while the node named it (node type 1)
+        \\warning(node): a node's document was freed while the node named it (node type 3)
+        \\
+        \\[5/12] ✅ shadow-dom/declarative/script-access.html (50ms)
+        \\  ├── ✅ a subtest that mentions a node's document in its name
+    );
+    try testing.expectEqual(@as(usize, 2), f.freed_node_documents);
+    try testing.expectEqual(@as(usize, 2), f.total());
+
+    var buf: [4096]u8 = undefined;
+    const report: Report = .{
+        .production_files = 1,
+        .bug_finding_files = 1,
+        .differences = &.{},
+        .verdict = .{ .new = &.{}, .stale = &.{}, .known = 0 },
+        .crashes = &.{},
+        .ownership_violations = 0,
+        .log = f,
+        .wrong_build = 0,
+    };
+    try testing.expect(!report.gatePassed());
+    const text = try reportText(report, &buf);
+    try testing.expect(std.mem.indexOf(u8, text, "bug-finding gate: FAIL") != null);
+    try testing.expect(std.mem.indexOf(u8, text, ", freed node documents 2,") != null);
+}
+
+test "a refcount violation the counts print through std.log is counted, once per violation (ruling docnet1-2)" {
+    // A WPT run's counts report a violation as an error log of scope
+    // .refcount (src/dom/refcount.zig: `violate` with no ledger, and the
+    // ledger's `.log` mode with no report function - the runner sets none),
+    // so the line carries std.log's prefix before "refcount: ". The ledger's
+    // continuation lines (a leaked reference and its stack) and the counts'
+    // diagnostics are not violations.
+    var f: LogFindings = .{};
+    f.scan(
+        \\error(refcount): refcount: 2 counted reference(s) outstanding at the end of the agent
+        \\error(refcount): leaked reference: node 0x10f0 (holder)
+        \\error(refcount):   acquired at (resolve with atos):
+        \\error(refcount): refcount: InvalidCount at node 0x10f0 (DIV) after a mutation
+        \\warning(refcount): tree checks on: every mutation checks the reference counts (CRANE_REFCOUNT_CHECK)
+        \\warning(refcount): document freed: 3 referencing nodes, 0 holds in its tree, 0 foreign holds, 0 creator references in its tree (0 alone)
+        \\warning(refcount): dying trees: 2 tree(s) predicted dead at a collection's end of marking (64 B), 0 of them alive at their release; 0 B put back into the figure
+        \\warning(refcount): 3 node(s) alive at the agent's end: held past every realm's end, freed only by the final sweep
+    );
+    try testing.expectEqual(@as(usize, 2), f.refcount);
+    try testing.expectEqual(@as(usize, 2), f.total());
 }
 
 test "the report passes only with the gate clean and the differences all known" {

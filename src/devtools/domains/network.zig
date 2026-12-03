@@ -36,6 +36,17 @@ pub const State = struct {
     /// requests carry it only while Network is enabled (`applyHeaders`).
     /// OWNED (session.allocator).
     extra_headers: []host_overrides.ExtraHeader = &.{},
+    /// The session's emulateNetworkConditionsByRule / emulateNetworkConditions
+    /// rules, kept while Network is disabled too: the tab's requests follow
+    /// them only while Network is enabled (`applyRules`), and
+    /// Network.disable clears them. Chrome 157: rules set before enable
+    /// take effect at enable without being sent again, and disable clears
+    /// them (NetworkHandler::Disable's SetNetworkConditions({}, false); the
+    /// renderer tags a request with its throttling profile only through an
+    /// enabled Network agent) - raw-CDP probe, lane mcp4 F1-follow-up
+    /// ([ruling mcp4-F1b]), tmp/probes/mcp4-workers/result-3.txt. Only the
+    /// record's network rules are used; OWNED (session.allocator).
+    rules: host_overrides.HostOverrides = .{},
 };
 
 fn clear(session: *PageSession) void {
@@ -44,6 +55,7 @@ fn clear(session: *PageSession) void {
     dropHeaders(session);
     dropNetworkEmulation(session);
     freeHeaders(session);
+    state.rules.freeNetworkConditions(session.allocator);
     state.* = .{};
 }
 
@@ -71,6 +83,13 @@ fn dropNetworkEmulation(session: *PageSession) void {
 fn applyHeaders(session: *PageSession) !void {
     const bc = frames.navigable(session, session.tab) orelse return;
     try bc.host_overrides.setExtraHeaders(bc.allocator, @intFromPtr(session), session.states.Network.extra_headers);
+}
+
+/// The session's kept rules onto its tab (or, with none, the session's
+/// rules off it), while Network is enabled.
+fn applyRules(session: *PageSession) !void {
+    const bc = frames.navigable(session, session.tab) orelse return;
+    try bc.host_overrides.setNetworkConditions(bc.allocator, @intFromPtr(session), session.states.Network.rules.network_rules);
 }
 
 /// The tab's extra headers, when they are this session's, off it.
@@ -102,8 +121,9 @@ pub fn enable(session: *PageSession, params: N.enable.Params) !N.enable.Result {
     state.resources.?.setLimits(total, one);
     state.max_post_data_size = if (params.maxPostDataSize) |v| @intCast(@max(v, 0)) else 0;
     state.enabled = true;
-    // Headers set while disabled apply from now on.
+    // Headers and rules set while disabled apply from now on.
     if (state.extra_headers.len > 0) try applyHeaders(session);
+    if (state.rules.network_rules.len > 0) try applyRules(session);
     return .{};
 }
 
@@ -234,7 +254,10 @@ pub fn emulateNetworkConditionsByRule(session: *PageSession, params: N.emulateNe
             .upload_bps = throughputBps(c.uploadThroughput),
         };
     }
-    try bc.host_overrides.setNetworkConditions(bc.allocator, @intFromPtr(session), rules);
+    // Kept on the session; on the tab only while Network is enabled.
+    const state = &session.states.Network;
+    try state.rules.setNetworkConditions(session.allocator, @intFromPtr(session), rules);
+    if (state.enabled) try applyRules(session);
     const ids = try arena.alloc([]const u8, params.matchedNetworkConditions.len);
     for (ids) |*id| {
         var bytes: [16]u8 = undefined;
@@ -259,12 +282,18 @@ pub fn emulateNetworkConditions(session: *PageSession, params: N.emulateNetworkC
         .upload_bps = throughputBps(params.uploadThroughput),
     };
     const changed = bc.host_overrides.setNetworkStateOffline(owner, params.offline);
+    // The request rule goes the by-rule way (Chrome: the same
+    // SetNetworkConditions, the same renderer tagging): kept on the
+    // session, on the tab only while Network is enabled. navigator.onLine
+    // above does not wait for it.
+    const state = &session.states.Network;
     if (cond.isDefault()) {
-        try bc.host_overrides.setNetworkConditions(bc.allocator, owner, &.{});
+        try state.rules.setNetworkConditions(session.allocator, owner, &.{});
     } else {
         const one = [_]host_overrides.NetworkRule{.{ .url_pattern = "", .conditions = cond }};
-        try bc.host_overrides.setNetworkConditions(bc.allocator, owner, &one);
+        try state.rules.setNetworkConditions(session.allocator, owner, &one);
     }
+    if (state.enabled) try applyRules(session);
     if (changed) fireOnlineOfflineEvent(session, bc, if (params.offline) "offline" else "online");
     return .{};
 }
