@@ -42,10 +42,17 @@ const v8 = @import("v8");
 const ffi = v8.ffi;
 const protocol = @import("engine");
 const interfaces = @import("interfaces");
+const clock = @import("clock");
 
 const DeferredTeardown = runtime.gc.DeferredTeardown;
 
+const ns_per_us = std.time.ns_per_us;
 const ns_per_s = std.time.ns_per_s;
+
+fn spin(ns: i128) void {
+    const until = clock.monotonicNanos() + ns;
+    while (clock.monotonicNanos() < until) std.atomic.spinLoopHint();
+}
 
 /// The test's own agent, ended with the test (test_process.TestAgent).
 var test_agent: test_process.TestAgent = .{};
@@ -138,6 +145,8 @@ const Probe = struct {
     runs: []u8,
     count: usize = 0,
     finalized: usize = 0,
+    /// Each finalizer works this long, as an instance's teardown does.
+    spin_ns: i128 = 0,
     /// Runs inside the finalizer of the object at `hook_index`, before it
     /// returns (the beneath-a-finalizer case).
     hook: ?*const fn (self: *Probe) void = null,
@@ -199,6 +208,7 @@ const Probe = struct {
     fn finalizedCallback(data: ?*anyopaque, _: usize) callconv(.c) void {
         const index: *const u32 = @ptrCast(@alignCast(data.?));
         const self = &probe.?;
+        if (self.spin_ns > 0) spin(self.spin_ns);
         self.runs[index.*] += 1;
         self.finalized += 1;
         if (self.handles[index.*]) |handle| ffi.v8_Object_Dispose(handle);
@@ -540,4 +550,39 @@ test "cleared records left waiting inside callbacks meet a cancel, a realm's end
     self.deinit();
     probe = null;
     try testing.expectEqual(baseline, ffi.v8_Debug_LiveWeakCallbackData());
+}
+
+// ============================================================================
+// R5: the pacing gap at the defaults (ruling finpile1-2)
+// ============================================================================
+
+// After a slice that ran out of time, the defaults let script run for the
+// pacing gap - 0.25 ms since ruling finpile1-2, 0.5 ms before (finpace1-4) -
+// and then the next binding exit that asks the clock slices again: at most
+// 2/3 of the task's time while records wait. Lane finpile1's window
+// (wpt-results/lanes/finpile1/v1/) found that 0.5 ms (half the time) left
+// streams.enqueue-read's 560,000-record pile undrained when the next
+// collection came, and the bound finished 160,000-242,000 of them at once
+// (35-54 ms); at 0.25 ms the slices drained it in 3 launches of 3. Nothing
+// here sets the slicing: the isolate's own defaults are the ones measured.
+// The queue lets 32 exits pass before it asks (skip_exits): the 33rd of the
+// 40 exits asks, at least 0.26 ms after the slice ended.
+test "at the defaults, a binding exit 0.26 ms after a slice ran out of time slices again" {
+    const self = try begin(400);
+    defer end();
+    const page = self.page;
+    self.spin_ns = 20 * ns_per_us;
+    try self.hold(400);
+    self.armHeld(0);
+    self.collect();
+
+    try page.callBinding();
+    const first = self.finalized;
+    if (first == 0 or first >= 400) std.debug.print("the first binding call after the collection ran {d} of 400 finalizers\n", .{first});
+    try testing.expect(first >= 1 and first < 400);
+
+    spin(260 * ns_per_us);
+    try page.exits(40);
+    if (self.finalized == first) std.debug.print("0.26 ms after a slice that ran out of time: no slice in 40 exits ({d} of 400 run)\n", .{first});
+    try testing.expect(self.finalized > first);
 }
