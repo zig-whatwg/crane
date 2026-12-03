@@ -2462,6 +2462,12 @@ test "HTTP fetch step 4 waits for a stream request body still arriving, then sen
     try std.testing.expectEqualStrings("abcd", step.network.request.body.?);
     // Still a stream's body: no source (HTTP-network fetch step 8.3).
     try std.testing.expect(request.body.?.body.source == .none);
+    try std.testing.expect(step.network.request.require_http2);
+    // And a null length, read whole or not ("extract a body": a
+    // ReadableStream's length is null), so HTTP-network-or-cache fetch steps
+    // 8.5-8.9 append no Content-Length (GH #23 c, ruling smalls5-3).
+    try std.testing.expect(request.body.?.body.length == null);
+    for (step.network.request.headers) |header| try std.testing.expect(!std.ascii.eqlIgnoreCase(header.name, "Content-Length"));
     try std.testing.expectEqual(@as(u32, 0), stream.cancels);
 }
 
