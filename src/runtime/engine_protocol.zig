@@ -4010,6 +4010,62 @@ pub fn traceChild(owner: *Instance, child: *Instance, slot: TracedSlot) void {
     traceChildChecked(owner, child, slot) catch {};
 }
 
+/// Which wrappers of its owner `traceChildFromWrappers` drew the edge from.
+pub const TracedFrom = enum {
+    /// The owner's wrapper in its relevant realm (a Window's: its retained
+    /// store) - and each isolated world's wrapper it has.
+    relevant_realm,
+    /// Only wrappers the owner has in isolated worlds of its realm group: it
+    /// has none in its relevant realm yet.
+    other_worlds,
+    /// None: the owner has no wrapper in any world, or its realm has no
+    /// engine realm left. No edge, nothing held.
+    none,
+};
+
+/// `owner` keeps `child` as `traceChildChecked` does - an edge in `slot`
+/// to `child`'s wrapper in its relevant realm, made if script has not seen
+/// it - but from EVERY wrapper `owner` has: its relevant realm's and each
+/// isolated world's of its realm group (section 4.2a). It NEVER WAITS: an
+/// owner wrapped in no world gets no edge and nothing is held (`.none`),
+/// where `traceChildChecked` holds the child strongly until the relevant
+/// realm wraps the owner (lane isoedge1, queue 124, GitHub #91; [ruling
+/// isoedge1-1]).
+///
+/// ONLY for a child whose owner's cache of it is WEAK - a live collection
+/// (dom.same_object_cache.keepCollection), whose cache lets it go when it is
+/// freed: a child kept by no edge (`.none`), or by a world's wrapper that
+/// dies while the relevant realm's lives, is then freed and made again,
+/// never read freed. A child behind a bare pointer needs
+/// `traceChildChecked`'s wait.
+///
+/// Blink's model: every world's wrapper keeps its object - the main world's
+/// inline in the ScriptWrappable (`ScriptWrappable::Trace` visits
+/// `wrapper_`), each other world's in its DOMDataStore's ephemeron map
+/// (`HeapHashMap<WeakMember<const ScriptWrappable>,
+/// TraceWrapperV8Reference<v8::Object>> wrapper_map_`: "V8 wrapper will be
+/// kept alive as long as ScriptWrappable is";
+/// platform/bindings/dom_data_store.h, script_wrappable.cc) - and the node
+/// keeps its collections as traced Members (NodeListsNodeData's
+/// `Member<NodeList> child_node_list_`, `Member<HTMLCollection> children_`
+/// and the atomic_name_caches_ Members; core/dom/node_lists_node_data.h;
+/// chromium 0ee8b45cee63, BSD). So whichever world's wrapper reaches the
+/// owner keeps them, and none waits for a main-world wrapper. Crane hangs
+/// the edge on each wrapper instead of on the object.
+///
+/// `.relevant_realm` when the relevant realm's wrapper got the edge (it
+/// lives as long as the owner script holds there); `.other_worlds` when
+/// only isolated worlds' wrappers did - a world's wrapper can die while a
+/// relevant-realm wrapper made later lives, so a caller that remembers the
+/// keep draws it again on its next read. FALLIBLE as `traceChildChecked`:
+/// `error.OutOfMemory` when the child's wrapper could not be recorded,
+/// before any edge is drawn - then NOTHING changed. Must not run while the
+/// collector does. JavaScriptCore and QuickJS: `.none` (no edges, no
+/// worlds).
+pub inline fn traceChildFromWrappers(owner: *Instance, child: *Instance, slot: TracedSlot) Error!TracedFrom {
+    return impl.traceChildFromWrappers(owner, child, slot);
+}
+
 /// End the edge `traceChild` drew from `owner` in `slot` (the member was
 /// cleared: Selection's range removed), or the one waiting for `owner`'s
 /// wrapper. A no-op when there is none; never makes a wrapper. The teardown
