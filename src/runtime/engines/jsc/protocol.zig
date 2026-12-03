@@ -834,6 +834,10 @@ pub fn resumeTeardowns(_: Context) void {}
 /// Nothing to record, so nothing can fail (engine.traceChildChecked).
 pub fn traceChildChecked(_: *Instance, _: *Instance, _: engine.TracedSlot) Error!void {}
 pub fn forgetTracedChild(_: *Instance, _: engine.TracedSlot) void {}
+/// No wrappers to hang an edge on (engine.traceChildFromWrappers): none.
+pub fn traceChildFromWrappers(_: *Instance, _: *Instance, _: engine.TracedSlot) Error!engine.TracedFrom {
+    return .none;
+}
 /// No traced values kept (the protocol's contract): the slot reads empty.
 /// Nothing to record, so nothing can fail (engine.traceValueChecked).
 pub fn traceValueChecked(_: *Instance, _: JSValue, _: engine.TracedSlot) Error!void {}

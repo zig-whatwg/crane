@@ -84,7 +84,7 @@ src/fetch/network/connection_pool.zig curl.CURL_HTTP_VERSION_3 2
 src/fetch/network/connection_pool.zig curl.CURLcode 1
 src/fetch/network/curl_backend.zig curl-wrapper.curl_error.mapCurlError 2
 src/fetch/network/curl_backend.zig curl-wrapper.curl_options.mbedtls 1
-src/fetch/network/curl_backend.zig curl.CURL 4
+src/fetch/network/curl_backend.zig curl.CURL 3
 src/fetch/network/curl_backend.zig curl.CURLE_OK 4
 src/fetch/network/curl_backend.zig curl.CURLE_RECV_ERROR 2
 src/fetch/network/curl_backend.zig curl.CURLINFO_APPCONNECT_TIME 1
@@ -133,7 +133,7 @@ src/fetch/network/curl_backend.zig curl.CURL_HTTP_VERSION_1_1 2
 src/fetch/network/curl_backend.zig curl.CURL_HTTP_VERSION_2TLS 1
 src/fetch/network/curl_backend.zig curl.CURL_HTTP_VERSION_2_0 2
 src/fetch/network/curl_backend.zig curl.CURL_HTTP_VERSION_3 3
-src/fetch/network/curl_backend.zig curl.CURL_PREREQFUNC_ABORT 2
+src/fetch/network/curl_backend.zig curl.CURL_PREREQFUNC_ABORT 1
 src/fetch/network/curl_backend.zig curl.CURL_PREREQFUNC_OK 1
 src/fetch/network/curl_backend.zig curl.CURLcode 4
 src/fetch/network/curl_backend.zig extern.mbedtls_ssl_get_alpn_protocol 1

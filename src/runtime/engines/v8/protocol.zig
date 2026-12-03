@@ -1400,6 +1400,7 @@ pub fn resumeTeardowns(realm: Context) void {
 
 const protocol_tracing = @import("protocol_tracing.zig");
 pub const traceChildChecked = protocol_tracing.traceChildChecked;
+pub const traceChildFromWrappers = protocol_tracing.traceChildFromWrappers;
 pub const forgetTracedChild = protocol_tracing.forgetTracedChild;
 pub const traceValueChecked = protocol_tracing.traceValueChecked;
 pub const tracedValue = protocol_tracing.tracedValue;

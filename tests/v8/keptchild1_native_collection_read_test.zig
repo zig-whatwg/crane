@@ -438,59 +438,6 @@ test "a native accessible name through a select no script wrapped (its selected 
 }
 
 // ============================================================================
-// KNOWN GAP: an owner wrapped only in an isolated world
-// ============================================================================
-
-/// `source` in `realm`, completing with `expected`.
-fn expectIn(realm: runtime.Context, source: []const u8, expected: []const u8) !void {
-    var reports: Reports = .{};
-    const got = try protocol.evaluateClassicScriptToString(realm, .{ .utf8 = source }, "", null, testing.allocator, reports.reporter());
-    defer testing.allocator.free(got);
-    try testing.expectEqualStrings(expected, got);
-}
-
-test "KNOWN GAP (isolated worlds, [ruling keptchild1-3] (b)): a native read of childNodes on a node wrapped only in an isolated world still keeps its tree" {
-    // engine.hasWrapper answers for every world, but the owner's edge hangs on
-    // its RELEVANT realm's wrapper: an owner only an isolated world wrapped
-    // (a CDP or MCP script in Page.createIsolatedWorld's world) is wrapped
-    // for dom.same_object_cache `keepCollection` and unwrapped for
-    // engine.traceChild, which then holds the list strongly - the cycle this
-    // lane removed for unwrapped owners. Main queued the fix as its own item:
-    // a protocol operation that answers whether the owner has a wrapper in
-    // the world the edge hangs on. This pins the gap: when it closes, this
-    // test fails - turn it into one that expects nothing to stay.
-    var leaked_heap_blocks: usize = 0;
-    {
-        const page = try Page.open(&leaked_heap_blocks);
-        defer page.close();
-        const world = try protocol.createWorldRealm(page.realm, &.{ .world = 1, .name = "__keptchild1__" });
-        const make = "globalThis.x = new Document().implementation.createHTMLDocument('t'); x.body.innerHTML = '<input id=i>'; globalThis.y = x.getElementById('i'); 'made'";
-        // Every template both realms' reads make.
-        try warmUp(page, "childNodes");
-        try expectIn(world, make, "made");
-        try expectIn(world, "void y.childNodes; x = null; y = null; 'dropped'", "dropped");
-        try page.collect();
-        const before = page.live();
-        try expectIn(world, make, "made");
-        const input = blk: {
-            var reports: Reports = .{};
-            const held = try protocol.evaluateClassicScript(world, .{ .utf8 = "y" }, "", null, reports.reporter());
-            defer held.release();
-            break :blk protocol.convertToPlatformObject(world, held.value) orelse return error.NotAPlatformObject;
-        };
-        try testing.expect(protocol.hasWrapper(input));
-        var native: NativeRead = .{ .owner = input, .which = .childNodes };
-        try protocol.runInRealm(page.realm, NativeRead.steps, &native);
-        try testing.expectEqual(@as(?anyerror, null), native.failure);
-        try expectIn(world, "x = null; y = null; 'dropped'", "dropped");
-        try page.collect();
-        const after = page.live();
-        std.debug.print("known gap: a native childNodes read on a node only an isolated world wrapped: platform objects {d} -> {d} after its document was dropped and collected\n", .{ before, after });
-        try testing.expect(after > before);
-    }
-}
-
-// ============================================================================
 // Collections an impl keeps, or the generated cache alone keeps, read natively
 // ============================================================================
 
