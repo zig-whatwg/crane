@@ -555,18 +555,58 @@ test "F3a 16b: a shared worker that closeTarget ends while a session's attach wa
     const attached = try fx.call("Target.attachToTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{shared_id}), "");
     defer attached.deinit();
     const session = cdp.stringAt(attached.value, "result.sessionId").?;
+    // A command behind the attach: answered at the worker's end, its realm
+    // still alive (ruling cdpworker1-15), before targetCrashed.
+    const command = try fx.sendOnly("Runtime.enable", "{}", session);
     const closed = try fx.call("Target.closeTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\"}}", .{shared_id}), "");
     defer closed.deinit();
     try testing.expect(cdp.at(closed.value, "result.success").?.bool);
 
-    const crashed = try fx.awaitEvent("Inspector.targetCrashed", session, null);
-    crashed.deinit();
-    const detached = try fx.awaitEvent("Target.detachedFromTarget", "", null);
-    defer detached.deinit();
-    try testing.expectEqualStrings(session, cdp.stringAt(detached.value, "params.sessionId").?);
-    const destroyed = try fx.awaitEvent("Target.targetDestroyed", "", null);
-    defer destroyed.deinit();
-    try testing.expectEqualStrings(shared_id, cdp.stringAt(destroyed.value, "params.targetId").?);
+    // The order the client reads them in: the answer, targetCrashed, the
+    // detach on the browser session, targetDestroyed.
+    const deadline = platform.monotonicMillis() + event_deadline_ms;
+    const destroyed_at = while (true) {
+        if (try indexOf(&fx, .{ .method = "Target.targetDestroyed", .session = "", .field = "params.targetId", .value = shared_id })) |i| break i;
+        if (platform.monotonicMillis() >= deadline) return error.EventNeverCame;
+        const r = try fx.call("Browser.getVersion", "{}", "");
+        r.deinit();
+    };
+    const answer_at = (try indexOf(&fx, .{ .id = command })) orelse return error.NeverAnswered;
+    const crashed_at = (try indexOf(&fx, .{ .method = "Inspector.targetCrashed", .session = session })) orelse return error.NoTargetCrashed;
+    const detached_at = (try indexOf(&fx, .{ .method = "Target.detachedFromTarget", .session = "", .field = "params.sessionId", .value = session })) orelse return error.NoDetach;
+    try testing.expect(answer_at < crashed_at);
+    try testing.expect(crashed_at < detached_at);
+    try testing.expect(detached_at < destroyed_at);
+}
+
+/// What `indexOf` looks for: the answer to command `id`, or event `method`
+/// on `session` ("" the browser session) whose string at `field` is `value`.
+const Wanted = struct {
+    id: ?i64 = null,
+    method: []const u8 = "",
+    session: ?[]const u8 = null,
+    field: ?[]const u8 = null,
+    value: []const u8 = "",
+};
+
+/// The place in the client's queue - the order it read them in - of the
+/// first message `wanted` names, or null.
+fn indexOf(fx: *Fixture, wanted: Wanted) !?usize {
+    for (fx.client.?.queued.items, 0..) |text, i| {
+        const parsed = try std.json.parseFromSlice(std.json.Value, fx.allocator, text, .{});
+        defer parsed.deinit();
+        if (wanted.id) |id| {
+            const got = cdp.at(parsed.value, "id") orelse continue;
+            if (got == .integer and got.integer == id) return i;
+            continue;
+        }
+        const method = cdp.stringAt(parsed.value, "method") orelse continue;
+        if (!std.mem.eql(u8, method, wanted.method)) continue;
+        if (wanted.session) |want| if (!std.mem.eql(u8, cdp.stringAt(parsed.value, "sessionId") orelse "", want)) continue;
+        if (wanted.field) |field| if (!std.mem.eql(u8, cdp.stringAt(parsed.value, field) orelse "", wanted.value)) continue;
+        return i;
+    }
+    return null;
 }
 
 test "F3a 17: a service worker auto-attaches on the page sessions whose page has its scope's origin - when it starts, and after a page commits a document of that origin; a page that leaves the origin detaches it" {
