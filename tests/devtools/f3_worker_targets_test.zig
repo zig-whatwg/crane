@@ -527,6 +527,48 @@ test "F3a 16: Target.closeTarget refuses a dedicated worker with Chrome's error,
     try testing.expectEqualStrings(shared_id, cdp.stringAt(destroyed.value, "params.targetId").?);
 }
 
+// Linux test-verify at cf7c6ce09 failed F3a 16 once alone (4/5): no
+// Inspector.targetCrashed in 60 s. Auto-attach sent attachedToTarget and posted
+// the session's attach to the worker, and closeTarget ended the worker before
+// its loop ran that attach. Its end dropped the attach, so the session was in
+// no list that heard targetCrashed. Here the shared worker is busy in a task
+// while the session attaches, so its attach is still waiting when closeTarget
+// ends it - on every run. Chrome's SharedWorkerDevToolsAgentHost::WorkerDestroyed
+// tells every session of the agent host, browser side
+// (InspectorHandler::TargetCrashed), whatever the worker had run.
+test "F3a 16b: a shared worker that closeTarget ends while a session's attach waits for its busy task tells that session targetCrashed, then detaches it" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+
+    gpa.allocator().free(try fx.evaluate("window.log = []; window.s = new SharedWorker('/shared.js'); s.port.onmessage = (e) => log.push(e.data); s.port.start(); 0"));
+    const created = try fx.awaitEvent("Target.targetCreated", "", "shared_worker");
+    defer created.deinit();
+    const shared_id = cdp.stringAt(created.value, "params.targetInfo.targetId").?;
+    try fx.expectLog(1, "connected");
+    // Busy far past every round trip below: terminate aborts it.
+    gpa.allocator().free(try fx.evaluate("s.port.postMessage('busy|20000'); 0"));
+    try fx.expectLog(2, "connected,busy start");
+
+    var params_buffer: [128]u8 = undefined;
+    const attached = try fx.call("Target.attachToTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{shared_id}), "");
+    defer attached.deinit();
+    const session = cdp.stringAt(attached.value, "result.sessionId").?;
+    const closed = try fx.call("Target.closeTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\"}}", .{shared_id}), "");
+    defer closed.deinit();
+    try testing.expect(cdp.at(closed.value, "result.success").?.bool);
+
+    const crashed = try fx.awaitEvent("Inspector.targetCrashed", session, null);
+    crashed.deinit();
+    const detached = try fx.awaitEvent("Target.detachedFromTarget", "", null);
+    defer detached.deinit();
+    try testing.expectEqualStrings(session, cdp.stringAt(detached.value, "params.sessionId").?);
+    const destroyed = try fx.awaitEvent("Target.targetDestroyed", "", null);
+    defer destroyed.deinit();
+    try testing.expectEqualStrings(shared_id, cdp.stringAt(destroyed.value, "params.targetId").?);
+}
+
 test "F3a 17: a service worker auto-attaches on the page sessions whose page has its scope's origin - when it starts, and after a page commits a document of that origin; a page that leaves the origin detaches it" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");

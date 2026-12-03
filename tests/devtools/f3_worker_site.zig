@@ -43,12 +43,21 @@ pub const nested_js =
 ;
 
 /// A shared worker: each connection hears `connected`, then its messages are
-/// fetched as URLs.
+/// fetched as URLs - but `busy|<ms>`, which runs that long (saying so as it
+/// starts and ends).
 pub const shared_js =
     \\onconnect = (e) => {
     \\  const port = e.ports[0];
     \\  port.postMessage('connected');
     \\  port.onmessage = async (m) => {
+    \\    const [op, arg] = String(m.data).split('|');
+    \\    if (op === 'busy') {
+    \\      port.postMessage('busy start');
+    \\      const end = Date.now() + Number(arg);
+    \\      while (Date.now() < end) {}
+    \\      port.postMessage('busy done');
+    \\      return;
+    \\    }
     \\    try { const r = await fetch(m.data); port.postMessage('status ' + r.status); } catch (x) { port.postMessage('ERR ' + x.name); }
     \\  };
     \\};
