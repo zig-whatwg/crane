@@ -1098,6 +1098,13 @@ pub const FetchJob = struct {
             return self.mainFetchFetched(try networkError(self.allocator));
         }
         body.settlePipe() catch return FetchError.OutOfMemory;
+        // The network takes the bytes whole, but the body keeps the null
+        // length a ReadableStream's body has ("extract a body"): settling the
+        // pipe recorded the bytes it read as a length, which
+        // HTTP-network-or-cache fetch steps 8.5-8.9 sent as Content-Length.
+        // Chrome sends a request stream with no length (ruling smalls5-3;
+        // curl_backend tells curl not to add one either).
+        body.length = null;
         return self.httpFetchFromNetwork(self.request_body_preflight);
     }
 
