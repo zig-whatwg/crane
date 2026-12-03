@@ -5,13 +5,13 @@
 //! through the animation function (dom.smil.animation_function).
 const std = @import("std");
 const dom = @import("dom");
-const css = @import("css");
 const testing = std.testing;
 const cv = dom.smil.css_values;
 const af = dom.smil.animation_function;
 
 const allocator = testing.allocator;
-const CssValue = css.style_values.Value;
+const CssValue = @FieldType(cv.Value, "css");
+const Longhand = @FieldType(cv.Ops, "longhand");
 
 fn rgb(r: u8, g: u8, b: u8, a: f32) CssValue {
     return .{ .color = .{ .rgba = .{ .r = r, .g = g, .b = b, .a = a } } };
@@ -23,7 +23,7 @@ fn colorValue(v: CssValue) cv.Value {
     return cv.colorOf(v, no_current).?;
 }
 
-fn expectColor(longhand: css.properties.Longhand, v: cv.Value, r: u8, g: u8, b: u8, a: f32) !void {
+fn expectColor(longhand: Longhand, v: cv.Value, r: u8, g: u8, b: u8, a: f32) !void {
     const out = cv.finish(longhand, v);
     defer out.release();
     try testing.expect(out == .color and out.color == .rgba);
@@ -35,7 +35,7 @@ fn expectColor(longhand: css.properties.Longhand, v: cv.Value, r: u8, g: u8, b: 
     try testing.expectApproxEqAbs(a, c.a, 0.01);
 }
 
-fn run(spec: af.Spec, longhand: css.properties.Longhand, values: []const cv.Value, percent: f64, repeat: u32, underlying: cv.Value) !cv.Value {
+fn run(spec: af.Spec, longhand: Longhand, values: []const cv.Value, percent: f64, repeat: u32, underlying: cv.Value) !cv.Value {
     var f = (try af.Function.init(allocator, spec, .{ .supports_addition = true })).?;
     defer f.deinit();
     const ops: cv.Ops = .{ .allocator = allocator, .longhand = longhand };
