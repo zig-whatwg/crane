@@ -101,6 +101,12 @@ pub const SVGClipPathElement = struct {
             .{ "transform", "get_transform", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "clipPathUnits",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -238,6 +244,7 @@ pub const SVGClipPathElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_clipPathUnits: ?*runtime.Instance = null,
             _internal: ?*SVGClipPathElementImpl.InternalState = null,
         },
     );
@@ -322,6 +329,7 @@ pub const SVGClipPathElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGClipPathElementImpl, "deinit") and @hasDecl(SVGClipPathElementImpl, "deinitOwn")) @compileError("SVGClipPathElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGClipPathElementImpl, "deinit")) return SVGClipPathElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGClipPathElementImpl, "deinitOwn")) SVGClipPathElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -336,8 +344,17 @@ pub const SVGClipPathElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_clipPathUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGClipPathElementImpl.get_clipPathUnits(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_clipPathUnits) |cached| {
+            return cached;
+        }
+        const value = try SVGClipPathElementImpl.get_clipPathUnits(instance);
+        try @import("dom").same_object_cache.made(instance, value, "clipPathUnits", .per_miss);
+        state.own.cached_clipPathUnits = value;
+        return value;
     }
 
     pub fn get_transform(instance: *runtime.Instance) anyerror!*runtime.Instance {

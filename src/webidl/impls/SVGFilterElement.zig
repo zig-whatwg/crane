@@ -2,6 +2,7 @@ const std = @import("std");
 const runtime = @import("runtime");
 const webidl = @import("webidl");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
@@ -21,16 +22,26 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for filterUnits
+/// Filter Effects 1 (SVGFilterElement): filterUnits reflects filterUnits;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.filter_units).
 pub fn get_filterUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "filterUnits",
+        .keywords = &dom.svg_enumerations.filter_units,
+    });
 }
 
-/// Getter for primitiveUnits
+/// Filter Effects 1 (SVGFilterElement): primitiveUnits reflects primitiveUnits;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.primitive_units).
 pub fn get_primitiveUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "primitiveUnits",
+        .keywords = &dom.svg_enumerations.primitive_units,
+    });
 }
 
 /// Getter for x

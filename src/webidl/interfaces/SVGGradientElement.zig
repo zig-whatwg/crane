@@ -403,7 +403,7 @@ pub const SVGGradientElement = struct {
             return cached;
         }
         const value = try SVGGradientElementImpl.get_gradientUnits(instance);
-        try @import("dom").same_object_cache.made(instance, value, "gradientUnits", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "gradientUnits", .per_miss);
         state.own.cached_gradientUnits = value;
         return value;
     }
@@ -429,7 +429,7 @@ pub const SVGGradientElement = struct {
             return cached;
         }
         const value = try SVGGradientElementImpl.get_spreadMethod(instance);
-        try @import("dom").same_object_cache.made(instance, value, "spreadMethod", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "spreadMethod", .per_miss);
         state.own.cached_spreadMethod = value;
         return value;
     }

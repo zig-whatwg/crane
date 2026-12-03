@@ -852,6 +852,33 @@ network thread's, 24 ms of a 32 ms window), so their levels have another cause. 
 figure changes: the rule changes only a pair's verdict and table. A change large enough to widen both sides' groups past half the gap between
 the levels leaves no two levels to read, and the plain rule decides it, as before.
 
+**Since lane finpace1 the drain is sliced** (GitHub #90; docs/engine-protocol.md "Deferred
+teardown"; v8_wrapper.cpp "The finalizers' slices"):
+- a binding's return into script runs at most 500 us of finalizers, then none until 0.5 ms of
+  script has passed;
+- a pump between tasks runs at most 5 ms;
+- the first safe point after a collection runs every record an earlier collection queued (the
+  bound).
+
+So the published medians of these rows no longer skip the drains: every sample pays its share.
+Lane finpace1's window (chat3, 2026-12-02; main f2216275b against the tip, both with probes; 5
+launches, memory pass of 3) measured blob.slice at main / at the tip:
+- median 7.75 / 9.69 ms;
+- worst finalizer pause inside the samples 11.2 / 5.0 ms (a forced finish);
+- steady 58.7 / 55.8 MB, peak 70.4 / 92.0 MB: one batch of dead Blobs is held longer, the trade
+  the user accepted (2026-12-02).
+
+The other rows:
+- blob.structured-clone: pause 4.5 / 0.7 ms;
+- fetch.response-text: pause 3.8 / 0.65 ms;
+- 300,000 Events dropped in one script: 700 drains over 1 ms in 5 launches at main, none at the
+  tip, peak unchanged.
+
+Pauses of 2-2.6 ms left in async rows (blob.filereader-memory, fetch.data-url-text,
+timers.message-channel) are slices between tasks, at most 5 ms by design. streams.enqueue-read
+still meets a forced finish of about 450,000 records in some launches, as long as main's drain:
+records that no callback may run pile up inside its callbacks (a follow-up).
+
 **The two readings that clear a row, and why a median needs them** (lane tl2, 2026-11-17). The
 rows of the streams, attributes, page-growth and fetch pages sit on two memory levels: a median of
 3 or 9 launches flips between them, and two consoles can sit on different levels with disjoint

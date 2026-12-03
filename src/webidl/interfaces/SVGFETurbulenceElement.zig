@@ -115,6 +115,13 @@ pub const SVGFETurbulenceElement = struct {
             .{ "result", "get_result", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "stitchTiles",
+            "type",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -271,6 +278,8 @@ pub const SVGFETurbulenceElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_stitchTiles: ?*runtime.Instance = null,
+            cached_type: ?*runtime.Instance = null,
             _internal: ?*SVGFETurbulenceElementImpl.InternalState = null,
         },
     );
@@ -404,6 +413,7 @@ pub const SVGFETurbulenceElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGFETurbulenceElementImpl, "deinit") and @hasDecl(SVGFETurbulenceElementImpl, "deinitOwn")) @compileError("SVGFETurbulenceElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGFETurbulenceElementImpl, "deinit")) return SVGFETurbulenceElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGFETurbulenceElementImpl, "deinitOwn")) SVGFETurbulenceElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -434,12 +444,30 @@ pub const SVGFETurbulenceElement = struct {
         return try SVGFETurbulenceElementImpl.get_seed(instance);
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_stitchTiles(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFETurbulenceElementImpl.get_stitchTiles(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_stitchTiles) |cached| {
+            return cached;
+        }
+        const value = try SVGFETurbulenceElementImpl.get_stitchTiles(instance);
+        try @import("dom").same_object_cache.made(instance, value, "stitchTiles", .per_miss);
+        state.own.cached_stitchTiles = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_type(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFETurbulenceElementImpl.get_type(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_type) |cached| {
+            return cached;
+        }
+        const value = try SVGFETurbulenceElementImpl.get_type(instance);
+        try @import("dom").same_object_cache.made(instance, value, "type", .per_miss);
+        state.own.cached_type = value;
+        return value;
     }
 
     pub const get_x = mixins.SVGFilterPrimitiveStandardAttributes.get_x;

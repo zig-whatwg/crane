@@ -3,6 +3,7 @@
 const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
@@ -33,10 +34,15 @@ pub fn get_refY(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return error.NotImplemented;
 }
 
-/// Getter for markerUnits
+/// SVG 2 painting.html (SVGMarkerElement): markerUnits reflects markerUnits;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.marker_units).
 pub fn get_markerUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "markerUnits",
+        .keywords = &dom.svg_enumerations.marker_units,
+    });
 }
 
 /// Getter for markerWidth
@@ -51,10 +57,15 @@ pub fn get_markerHeight(instance: *runtime.Instance) anyerror!*runtime.Instance 
     return error.NotImplemented;
 }
 
-/// Getter for orientType
+/// SVG 2 painting.html (SVGMarkerElement): orientType reflects the type of orient's value;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.orient_type).
 pub fn get_orientType(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "orient",
+        .keywords = &dom.svg_enumerations.orient_type,
+    });
 }
 
 /// Getter for orientAngle

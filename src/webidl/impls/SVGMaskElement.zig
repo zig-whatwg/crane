@@ -3,6 +3,7 @@
 const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
@@ -21,16 +22,26 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for maskUnits
+/// CSS Masking 1 (SVGMaskElement): maskUnits reflects maskUnits;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.mask_units).
 pub fn get_maskUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "maskUnits",
+        .keywords = &dom.svg_enumerations.mask_units,
+    });
 }
 
-/// Getter for maskContentUnits
+/// CSS Masking 1 (SVGMaskElement): maskContentUnits reflects maskContentUnits;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.mask_content_units).
 pub fn get_maskContentUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "maskContentUnits",
+        .keywords = &dom.svg_enumerations.mask_content_units,
+    });
 }
 
 /// Getter for x
