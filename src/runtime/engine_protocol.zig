@@ -3647,11 +3647,13 @@ pub inline fn getViewedArrayBuffer(realm: Context, view: JSValue) Error!Owned {
 // that fails is its serialization steps' DataCloneError - the form for a
 // record that must hold its own bytes (IndexedDB's record storage). Every
 // other storage serialization - session history and navigation API state,
-// Notification data, User Timing's detail, a clone across worlds - carries
-// the sidecar (lane blobsync1), as the browsers keep a file-backed Blob as
-// a handle in their serialized values. Shared memory
-// travels separately in the owning sidecar and is disallowed for storage;
-// receiving it requires cross-origin isolation and a matching agent cluster.
+// Notification data - carries the sidecar (lane blobsync1), and so does
+// every serialization not for storage (structuredClone(), postMessage, User
+// Timing's detail, a clone across worlds: lane stateser1), as the browsers
+// keep a file-backed Blob as a handle in their serialized values. Shared
+// memory travels separately in the owning sidecar and is disallowed for
+// storage; receiving it requires cross-origin isolation and a matching
+// agent cluster.
 
 /// StructuredSerializeForStorage of any value: an inline primitive is
 /// serialized as it is (HTML StructuredSerializeInternal step 4), and so is
@@ -3673,9 +3675,11 @@ pub inline fn structuredSerializeForStorage(realm: Context, value: JSValue, allo
 /// retained file.BlobData there, and its file is not read. For IndexedDB's
 /// "clone a value" (IDB 5.11 step 3), run synchronously by add(), put() and
 /// IDBCursor.update(); the record's storage (IDB 6.1 step 4) reads the
-/// handles' bytes later. Also the form of every serialized value that stays
-/// in the process - session history and navigation API state, Notification
-/// data, User Timing's detail, a clone across worlds (lane blobsync1).
+/// handles' bytes later. Also the form of every storage serialization whose
+/// value stays in the process - session history and navigation API state,
+/// Notification data (lane blobsync1). User Timing's detail and a clone
+/// across worlds are not for storage: `structuredSerializeWithTransfer`
+/// with no transfer list (lane stateser1).
 /// Values as the binding hands them over: inline primitives, a bare
 /// platform object, handles.
 ///
