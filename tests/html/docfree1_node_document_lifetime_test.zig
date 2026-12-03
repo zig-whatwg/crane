@@ -42,6 +42,7 @@ const testing = h.testing;
 const dom = h.dom;
 const runtime = h.runtime;
 const clock = @import("clock");
+const interfaces = @import("interfaces");
 
 const DeferredTeardown = runtime.gc.DeferredTeardown;
 
@@ -276,4 +277,146 @@ fn aDocumentWhoseUndoHistoryHoldsItsRemovedTreeIsFreed() !void {
 
 test "a document whose undo history holds a detached tree of it is still freed" {
     try h.onFreshThread(aDocumentWhoseUndoHistoryHoldsItsRemovedTreeIsFreed);
+}
+
+/// The counts of the Document whose NodeBase is `document`.
+fn countsOf(document: *dom.NodeBase) !*dom.refcount.DocumentCounts {
+    return dom.refcount.documentCounts(try instanceOf(document)) orelse error.NoCounts;
+}
+
+fn memoryOf(page: h.Page) *runtime.gc.ExternalMemory {
+    return &page.browser.scope.dom_memory;
+}
+
+/// A windowless document and a detached script element of it, each held
+/// only natively; their holds end in the failing order, so the queue holds
+/// [document, tree] (refcount re-checks the document first). Returns both,
+/// seen, with exactly those two items queued.
+const WaitingPair = struct {
+    document: *dom.NodeBase,
+    element: *dom.NodeBase,
+    document_seen: Seen,
+    element_seen: Seen,
+
+    fn make(page: h.Page) !WaitingPair {
+        try page.run("globalThis.d = document.implementation.createHTMLDocument('docfree1'); globalThis.s = d.createElement('script');");
+        const document = try page.node("d");
+        const element = try page.node("s");
+        dom.refcount.holderRef(document);
+        dom.refcount.holderRef(element);
+        try page.run("d = null; s = null;");
+        try page.collect();
+        try turnUntilEmpty(page);
+        const pair: WaitingPair = .{
+            .document = document,
+            .element = element,
+            .document_seen = try Seen.of(document),
+            .element_seen = try Seen.of(element),
+        };
+        dom.refcount.holderDeref(document);
+        dom.refcount.holderDeref(element);
+        const queue = queueOf(page);
+        if (queue.count != 2) {
+            std.debug.print("queued {d} items, expected the document and its tree\n", .{queue.count});
+            return error.UnexpectedQueue;
+        }
+        try testing.expect(document.rc_flags.garbage);
+        try testing.expect(element.rc_flags.garbage);
+        return pair;
+    }
+
+    /// The document's slice comes first: it leaves the queue unfreed, still
+    /// garbage, marked to be queued again; its tree is still queued.
+    fn documentSliceWaits(self: WaitingPair, page: h.Page) !void {
+        const queue = queueOf(page);
+        _ = queue.runSlice(1);
+        try testing.expect(self.document_seen.alive());
+        try testing.expect(self.element_seen.alive());
+        try testing.expect(self.document.rc_flags.garbage);
+        const counts = try countsOf(self.document);
+        try testing.expect(counts.awaiting_trees);
+        try testing.expectEqual(@as(u32, 1), counts.foreign_roots);
+        try testing.expectEqual(@as(usize, 1), queue.count);
+    }
+};
+
+/// The requeue path: the document's slice waits for its tree, the tree's
+/// free queues the document again, and the next slice frees it. Nothing is
+/// left dying or predicted in the figure.
+fn aWaitingDocumentIsQueuedAgainByItsLastTreesFree() !void {
+    const page = try h.Page.open();
+    defer page.close();
+    const pair = try WaitingPair.make(page);
+    try pair.documentSliceWaits(page);
+
+    const queue = queueOf(page);
+    // The tree's slice: freed, and the document queued again.
+    _ = queue.runSlice(1);
+    try testing.expect(!pair.element_seen.alive());
+    try testing.expect(pair.document_seen.alive());
+    try testing.expect(pair.document.rc_flags.garbage);
+    {
+        const counts = try countsOf(pair.document);
+        try testing.expect(!counts.awaiting_trees);
+        try testing.expectEqual(@as(u32, 0), counts.foreign_roots);
+    }
+    try testing.expectEqual(@as(usize, 1), queue.count);
+    // The next slice frees it.
+    _ = queue.runSlice(1);
+    try testing.expect(!pair.document_seen.alive());
+    try testing.expect(queue.isEmpty());
+    try testing.expectEqual(@as(usize, 0), memoryOf(page).dying);
+    try testing.expectEqual(@as(usize, 0), memoryOf(page).predicted);
+}
+
+test "a garbage document waiting for its detached tree is queued again by that tree's free, and freed in the next slice" {
+    try h.onFreshThread(aWaitingDocumentIsQueuedAgainByItsLastTreesFree);
+}
+
+/// The same wait, ended by adoption: the waiting tree is adopted into
+/// another document (DOM "adopt"), so it no longer names the waiting one,
+/// which is queued again and freed; the tree, its own garbage item, goes
+/// after, naming its new document - which lives.
+fn aWaitingDocumentIsQueuedAgainWhenItsTreeIsAdoptedOut() !void {
+    const page = try h.Page.open();
+    defer page.close();
+    try page.run("globalThis.other = document.implementation.createHTMLDocument('other');");
+    const other = try page.node("other");
+    const other_seen = try Seen.of(other);
+    dom.refcount.holderRef(other);
+    defer dom.refcount.holderDeref(other);
+    try page.run("other = null;");
+    const pair = try WaitingPair.make(page);
+    try pair.documentSliceWaits(page);
+
+    // Adopt the waiting tree's root into the other document.
+    const adopted = try interfaces.Document.call_adoptNode(try instanceOf(other), pair.element_seen.instance);
+    try testing.expect(adopted == pair.element_seen.instance);
+    try testing.expect(pair.element.documentBase() == other);
+    {
+        const counts = try countsOf(pair.document);
+        try testing.expect(!counts.awaiting_trees);
+        try testing.expectEqual(@as(u32, 0), counts.foreign_roots);
+    }
+    try testing.expect(pair.document.rc_flags.garbage);
+
+    // Every queued item runs: the document is freed; the adopted tree too,
+    // garbage still (nothing holds it), after or before - it names the
+    // other document now.
+    const queue = queueOf(page);
+    var slices: usize = 0;
+    while (!queue.isEmpty()) {
+        _ = queue.runSlice(1);
+        slices += 1;
+        if (slices > 100) return error.QueueNeverEmptied;
+    }
+    try testing.expect(!pair.document_seen.alive());
+    try testing.expect(!pair.element_seen.alive());
+    try testing.expect(other_seen.alive());
+    try testing.expectEqual(@as(usize, 0), memoryOf(page).dying);
+    try testing.expectEqual(@as(usize, 0), memoryOf(page).predicted);
+}
+
+test "a garbage document waiting for its detached tree is queued again when that tree is adopted into another document" {
+    try h.onFreshThread(aWaitingDocumentIsQueuedAgainWhenItsTreeIsAdoptedOut);
 }
