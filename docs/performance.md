@@ -316,6 +316,20 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
 - `perf_bench run` serves `tests/perf/` on 127.0.0.1 with cross-origin isolation (COOP
   same-origin, COEP require-corp): `crossOriginIsolated` holds in every engine that has it, so
   `performance.now()` is at its finest resolution (HTML "coarsen time").
+- **A launch shows its engine nothing of its role** (lane perfmove1, GitHub #27, 2026-12-03; runner.zig
+  `launchNames`). The token in the page's URL (`?perf=<token>`) and the profile directory are the pin's
+  index (`e00`, `e01`, ... - one length for every pin), and a Crane console is started through
+  `<profile root>/bin/e<NN>/repl`, a link to its own directory, so its argv[0] and working directory are
+  one length whether the console sits in `tip-<sha>` or `main-<sha>`. The engine's name stays in the
+  journal, the logs (`logs/<engine>.<page>.<run>.log`) and every report. Until then the token was
+  `<engine>.<page>.<run>`, so a base's document URL (`crane_base`) was 5 bytes longer than its tip's
+  (`crane`), and rows whose cost moves with the document URL read a gap no code made: a base-vs-base
+  pair of one console (two copies) read `dom.dialog-modal` 1.045 and `url.anchor-search-get` 1.242 with
+  the launches apart, and the same with the copies swapped; the same pages with their URL set to one
+  length read 0.993 and 1.004 (wpt-results/lanes/perfmove1/evidence/: aa-7396e9891,
+  aa2-swapped-7396e9891, diag-url-length). Every engine's token changed length with it (`crane` was 5 bytes,
+  `chrome` 6, `crane_base` 10; each is now 3), so the first round after the change may step on rows that
+  are sensitive to the document URL; compare those rows across it only as such.
 - Each launch is a fresh process with a fresh profile. For run r the engines go in the order
   given rotated by r, page by page: no engine always first, last, or after the same other.
 - The page reports with `POST /__perf/mark` (loaded, begin, end, step, error, done). On each mark
