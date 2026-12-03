@@ -982,7 +982,10 @@ pub const DeferredTeardown = struct {
     /// of the innermost callback invocation, with no other DOM algorithm
     /// between the two (a binding whose conversion ran that script would be
     /// one, and then nothing runs). Only the fresh finalizers run
-    /// (`Callbacks`); the rest of what the queue owes - every other
+    /// (`Callbacks`), with the CLEARED ones - those a collection queued
+    /// before the agent last passed a depth-zero safe point, which the
+    /// adapter tells apart (V8: v8_wrapper.cpp `IsolateData::cleared_epoch`,
+    /// lane finpile1); the rest of what the queue owes - every other
     /// finalizer, the trees, the relief, the report - waits for depth zero.
     fn runFresh(self: *DeferredTeardown) void {
         std.debug.assert(self.algorithm_depth != 0 and self.algorithm_depth == self.callback.depth);
