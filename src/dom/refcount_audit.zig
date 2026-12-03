@@ -274,12 +274,13 @@ fn agentHostOf(instance: *runtime.Instance) ?*AgentHost {
 
 /// The counts lowered the total of the tree whose root is `root`: when that
 /// leaves it garbage, flag it and queue its re-check on its agent's teardown
-/// queue. `foreign_holds` is the root's document's foreign holds when `root`
-/// is a Document (null: unknown, not garbage).
-pub fn noteLowered(root: *NodeBase, foreign_holds: ?u32) void {
+/// queue. `detached_trees` is what the root's tree waits for when `root` is
+/// a Document (`refcount.documentDetachedTrees`; null: unknown, not
+/// garbage).
+pub fn noteLowered(root: *NodeBase, detached_trees: ?u32) void {
     if (!on()) return;
     if (root.rc_flags.audit_pending or root.rc_flags.zombie) return;
-    if (!isGarbageRoot(root, foreign_holds)) return;
+    if (!isGarbageRoot(root, detached_trees)) return;
     const instance = instanceOf(root) orelse return;
     if (runtime.instance_lifecycle.isCleanupStarted(instance)) return;
     const host = agentHostOf(instance) orelse return;
@@ -337,13 +338,13 @@ fn dropQueued(host: *AgentHost) void {
 
 /// Whether `root` is the root of a tree the counts call garbage: parentless,
 /// unhosted, no hold anywhere in it, not being torn down - and, a Document,
-/// no held detached node of it (decision D6).
-fn isGarbageRoot(root: *const NodeBase, foreign_holds: ?u32) bool {
+/// no detached tree of it left (decision D6, `DocumentCounts.foreign_roots`).
+fn isGarbageRoot(root: *const NodeBase, detached_trees: ?u32) bool {
     if (root.parent_node != null or root.rc_flags.hosted or root.subtree_holds != 0) return false;
     if (root.rc_flags.destroying) return false;
     if (root.node_type == NodeBase.DOCUMENT_NODE) {
-        const foreign = foreign_holds orelse return false;
-        if (foreign != 0) return false;
+        const detached = detached_trees orelse return false;
+        if (detached != 0) return false;
     }
     return true;
 }
@@ -375,8 +376,8 @@ fn runAudit(item: *DeferredTeardown.Item, budget: usize) DeferredTeardown.Progre
     const root = instance_bridge.getNodeBaseUnaudited(item.instance) orelse return done;
     if (!root.rc_flags.audit_pending) return done;
     root.rc_flags.audit_pending = false;
-    const foreign = if (root.node_type == NodeBase.DOCUMENT_NODE) refcount.documentForeignHolds(root) else null;
-    if (!isGarbageRoot(root, foreign)) return done;
+    const detached = if (root.node_type == NodeBase.DOCUMENT_NODE) refcount.documentDetachedTrees(root) else null;
+    if (!isGarbageRoot(root, detached)) return done;
     const host = agentHostOf(item.instance) orelse return done;
     host.refcount_audit.zombie_trees += 1;
     host.refcount_audit.zombie_nodes += markTree(root);

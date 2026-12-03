@@ -5,11 +5,13 @@
 //! A tree is alive while any node in it is held (decision D1). Where the
 //! counts lower a tree's total to zero - a wrapper's, a holder's, a creator's
 //! or a remover's reference ending, a removal leaving two roots, a host's end,
-//! a document's last foreign hold - refcount.zig calls `settle` with the
-//! tree's root. When the root is garbage (parentless, unhosted, no hold
-//! anywhere in its tree; a Document also no held detached node of it,
-//! decision D6) it is flagged `garbage` and queued on its agent's deferred
-//! teardown queue (runtime.gc.DeferredTeardown, the AgentHost's). Nothing is
+//! a document's last foreign hold or last detached tree - refcount.zig calls
+//! `settle` with the tree's root. When the root is garbage (parentless,
+//! unhosted, no hold anywhere in its tree; a Document also no detached tree
+//! of it left, held - decision D6 - or not yet freed - a node's document
+//! outlives the node, lane docfree1) it is flagged `garbage` and queued on
+//! its agent's deferred teardown queue (runtime.gc.DeferredTeardown, the
+//! AgentHost's). Nothing is
 //! freed there, and nothing runs script (decision D8: "deref to zero frees
 //! later").
 //!
@@ -83,23 +85,27 @@ pub fn queueOf(instance: *runtime.Instance) ?*DeferredTeardown {
 }
 
 /// Whether `root` is the root of a garbage tree: parentless, unhosted, no
-/// hold anywhere in it - and, a Document, no held detached node of it
-/// (`foreign_holds`, null when unknown: not garbage).
-pub fn isGarbageRoot(root: *const NodeBase, foreign_holds: ?u32) bool {
+/// hold anywhere in it - and, a Document, no detached tree of it left: none
+/// held (decision D6) and none not yet freed (`DocumentCounts.foreign_roots`:
+/// a node's document outlives it, as WebKit's referencing-node count keeps
+/// one). `detached_trees` is the document's
+/// (`refcount.documentDetachedTrees`), null when unknown: not garbage.
+pub fn isGarbageRoot(root: *const NodeBase, detached_trees: ?u32) bool {
     if (root.parent_node != null or root.rc_flags.hosted or root.subtree_holds != 0) return false;
     if (root.node_type == NodeBase.DOCUMENT_NODE) {
-        const foreign = foreign_holds orelse return false;
-        if (foreign != 0) return false;
+        const detached = detached_trees orelse return false;
+        if (detached != 0) return false;
     }
     return true;
 }
 
 /// The counts lowered the total of the tree rooted at `root`: when that left
-/// it garbage, flag it and queue its teardown. `foreign_holds` is the root's
-/// document's foreign holds when `root` is a Document. Frees nothing.
-pub fn settle(root: *NodeBase, foreign_holds: ?u32) void {
+/// it garbage, flag it and queue its teardown. `detached_trees` is what the
+/// root's tree waits for when `root` is a Document (`isGarbageRoot`). Frees
+/// nothing.
+pub fn settle(root: *NodeBase, detached_trees: ?u32) void {
     if (root.rc_flags.garbage) return;
-    if (!isGarbageRoot(root, foreign_holds)) return;
+    if (!isGarbageRoot(root, detached_trees)) return;
     const instance = instanceOf(root) orelse return;
     // A node being torn down already is that teardown's (a realm's, a
     // tree's): a release inside it is not a garbage moment.
@@ -189,8 +195,8 @@ fn runGarbageTree(item: *DeferredTeardown.Item, budget: usize) DeferredTeardown.
     // Resurrected (the flag went where it was held again).
     if (!root.rc_flags.garbage) return nothing;
     const refcount = @import("refcount.zig");
-    const foreign = if (root.node_type == NodeBase.DOCUMENT_NODE) refcount.documentForeignHolds(root) else null;
-    if (!isGarbageRoot(root, foreign)) {
+    const detached = if (root.node_type == NodeBase.DOCUMENT_NODE) refcount.documentDetachedTrees(root) else null;
+    if (!isGarbageRoot(root, detached)) {
         resurrect(root);
         return nothing;
     }

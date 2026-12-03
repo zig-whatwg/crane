@@ -469,6 +469,21 @@ pub const DocumentCounts = struct {
     /// total and this are both zero: a held detached node keeps its
     /// document's tree (Blink; decision D6).
     foreign_holds: u32 = 0,
+    /// The detached trees of this document not freed yet, held or not: its
+    /// parentless, unhosted nodes other than itself (the nodes flagged
+    /// `foreign`). A document's tree is garbage only when this is zero too:
+    /// a detached tree's teardown reads its node document (an element's own
+    /// teardown steps: dom.document_rendering.unblock), so the document goes
+    /// after the last of them. WebKit deletes a Document only once no node
+    /// references it (Source/WebCore/dom/Document.h,
+    /// Document::decrementReferencingNodeCount; Node.cpp, Node::~Node: "This
+    /// may destroy the document"). Crane counts the trees' roots, not their
+    /// nodes: a tree's nodes go with its root's teardown, the root last
+    /// (dom.tree_teardown). The deferred teardown queue freed a garbage
+    /// document before a detached tree of it that went garbage at the same
+    /// moment, and the tree's teardown read the freed document (lane
+    /// docfree1).
+    foreign_roots: u32 = 0,
     /// The DOM tree version (Blink `Document::dom_tree_version_`, WebKit
     /// `Document::m_domTreeVersion`): it moves on every mutation of a node of
     /// this document, its detached trees included - every insert, remove,
@@ -784,11 +799,12 @@ fn lowered(tree_root: *NodeBase) void {
     // Still held, linked or hosted, or queued already: field tests only (the
     // common case - a removal of a held subtree, a deref that is not the last).
     if (tree_root.subtree_holds != 0 or tree_root.parent_node != null or tree_root.rc_flags.hosted or tree_root.rc_flags.garbage) return;
-    refcount_teardown.settle(tree_root, if (tree_root.node_type == NodeBase.DOCUMENT_NODE) documentForeignHolds(tree_root) else null);
+    refcount_teardown.settle(tree_root, if (tree_root.node_type == NodeBase.DOCUMENT_NODE) documentDetachedTrees(tree_root) else null);
 }
 
-/// The foreign holds of `node`'s node document fell: the document may be
-/// garbage now (decision D6: its tree waits for them).
+/// The foreign holds or the detached roots of `node`'s node document fell:
+/// the document may be garbage now (decision D6 and `foreign_roots`: its
+/// tree waits for them).
 fn documentLowered(node: *NodeBase) void {
     lowered(node.documentBase() orelse return);
 }
@@ -807,6 +823,30 @@ pub fn liveNodeDocument(node: *NodeBase) ?*NodeBase {
 pub fn documentForeignHolds(document: *NodeBase) ?u32 {
     const counts = countsOfDocumentNode(document) orelse return null;
     return counts.foreign_holds;
+}
+
+/// What `document`'s tree waits for (a Document's NodeBase): its held
+/// detached trees' holds and its detached trees not freed yet - zero when
+/// there are none - or null when it has no counts. The garbage check's
+/// (`refcount_teardown.isGarbageRoot`).
+pub fn documentDetachedTrees(document: *NodeBase) ?u32 {
+    const counts = countsOfDocumentNode(document) orelse return null;
+    return counts.foreign_holds +| counts.foreign_roots;
+}
+
+/// `node` became a detached root of its document (flagged `foreign`; the
+/// document's counts are `counts`): the document waits for it.
+fn foreignRootJoined(counts: ?*DocumentCounts) void {
+    if (counts) |c| addTo(&c.foreign_roots, 1, "foreign_roots");
+}
+
+/// `node` is no longer a detached root of the document whose counts are
+/// `counts` (linked, hosted, adopted out or freed): the document's last one
+/// gone, it may be garbage now.
+fn foreignRootLeft(counts: ?*DocumentCounts) bool {
+    const c = counts orelse return false;
+    addTo(&c.foreign_roots, -1, "foreign_roots");
+    return c.foreign_roots == 0;
 }
 
 // ============================================================================
@@ -1042,12 +1082,21 @@ pub fn linkChild(node: *NodeBase, parent: *NodeBase) void {
     const reached: ?*NodeBase = if (holds != 0) walkAdd(null, parent, delta) else null;
     const document = if (reached) |r| countsAt(parent, r) else countsOfParent(parent);
     if (document) |counts| bumpTreeVersion(counts, .{ .node = parent });
-    const tree_root = reached orelse return;
+    // No longer a detached root of its document: the document's last one
+    // linked, it may be garbage (its tree's total is the walk's below).
+    const own_counts = if (!was_foreign) null else if (sameNodeDocument(node, parent)) document else countsOfNodeDocument(node);
+    const last_root = if (was_foreign) foreignRootLeft(own_counts) else false;
+    const tree_root = reached orelse {
+        if (last_root) documentLowered(node);
+        return;
+    };
     // Within one document's detached trees, a move changes nothing there.
-    if (was_foreign and tree_root.rc_flags.foreign and node.documentKey() == tree_root.documentKey()) return;
+    if (was_foreign and tree_root.rc_flags.foreign and node.documentKey() == tree_root.documentKey()) {
+        if (last_root) documentLowered(node);
+        return;
+    }
     if (was_foreign) {
-        const own = if (sameNodeDocument(node, parent)) document else countsOfNodeDocument(node);
-        if (own) |counts| addTo(&counts.foreign_holds, -delta, "foreign_holds");
+        if (own_counts) |counts| addTo(&counts.foreign_holds, -delta, "foreign_holds");
         documentLowered(node);
     }
     adjustForeign(tree_root, delta);
@@ -1113,6 +1162,11 @@ fn unlink(node: *NodeBase, held: bool) void {
     const delta: i64 = holds;
     // Nothing held in the subtree: no walk (as linkChild).
     const reached: ?*NodeBase = if (holds != 0) walkAdd(null, parent, -delta) else null;
+    const document = if (reached) |r| countsAt(parent, r) else countsOfParent(parent);
+    // A detached tree of its document from here on: the document waits for
+    // it (`foreign_roots`), held or not.
+    const own_counts: ?*DocumentCounts = if (!foreign) null else if (sameNodeDocument(node, parent)) document else countsOfNodeDocument(node);
+    if (foreign) foreignRootJoined(own_counts);
     // The removed subtree, and the tree it left, may be garbage (step 7).
     defer {
         lowered(node);
@@ -1122,14 +1176,12 @@ fn unlink(node: *NodeBase, held: bool) void {
     // they now belong, and before the audit looks at it (defers run last
     // first).
     defer if (held) holdRemovedRoot(node);
-    const document = if (reached) |r| countsAt(parent, r) else countsOfParent(parent);
     if (document) |counts| bumpTreeVersion(counts, .{ .node = parent });
     const tree_root = reached orelse return;
     if (foreign and tree_root.rc_flags.foreign and node.documentKey() == tree_root.documentKey()) return;
     adjustForeign(tree_root, -delta);
     if (!foreign) return;
-    const own = if (sameNodeDocument(node, parent)) document else countsOfNodeDocument(node);
-    if (own) |counts| addTo(&counts.foreign_holds, delta, "foreign_holds");
+    if (own_counts) |counts| addTo(&counts.foreign_holds, delta, "foreign_holds");
 }
 
 /// Move (DOM move 19-20): `node`, still linked to its old parent, goes under
@@ -1204,12 +1256,18 @@ pub fn hostAttached(hosted_root: *NodeBase, host: *NodeBase) void {
     const was_foreign = hosted_root.rc_flags.foreign;
     hosted_root.rc_flags.foreign = false;
     hosted_root.rc_flags.hosted = true;
-    if (holds == 0) return;
+    const own_counts = if (was_foreign) countsOfNodeDocument(hosted_root) else null;
+    // No longer a detached root of its document.
+    const last_root = if (was_foreign) foreignRootLeft(own_counts) else false;
+    if (holds == 0) {
+        if (last_root) documentLowered(hosted_root);
+        return;
+    }
     const delta: i64 = holds;
-    if (was_foreign) if (countsOfNodeDocument(hosted_root)) |counts| {
+    if (own_counts) |counts| {
         addTo(&counts.foreign_holds, -delta, "foreign_holds");
         documentLowered(hosted_root);
-    };
+    }
     adjustForeign(walkAdd(null, host, delta), delta);
 }
 
@@ -1226,8 +1284,12 @@ pub fn hostGone(hosted_root: *NodeBase) void {
     // A hosted root whose host is gone is a root of its own now: garbage
     // when nothing holds it.
     defer lowered(hosted_root);
-    if (!foreign or hosted_root.subtree_holds == 0) return;
-    if (countsOfNodeDocument(hosted_root)) |counts| addTo(&counts.foreign_holds, hosted_root.subtree_holds, "foreign_holds");
+    if (!foreign) return;
+    const own_counts = countsOfNodeDocument(hosted_root);
+    // A detached tree of its document: the document waits for it.
+    foreignRootJoined(own_counts);
+    if (hosted_root.subtree_holds == 0) return;
+    if (own_counts) |counts| addTo(&counts.foreign_holds, hosted_root.subtree_holds, "foreign_holds");
 }
 
 /// `node`'s node document changes from the one counted by `old` to the one
@@ -1242,7 +1304,12 @@ pub fn hostGone(hosted_root: *NodeBase) void {
 /// `document.createElement()` between `evaluate()` and `iterateNext()`
 /// leaves an XPath iterator valid. No cache can hold a node no tree has
 /// held yet; its insertion moves the version.
-pub fn nodeDocumentChanged(node: *NodeBase, old: ?*DocumentCounts, new: ?*DocumentCounts) void {
+///
+/// A detached root moves from the old document's detached trees to the new
+/// one's (`foreign_roots`); `old_document`, the old document's NodeBase
+/// while it lives, is re-checked: its last detached tree adopted out, or its
+/// last held one, it may be garbage now.
+pub fn nodeDocumentChanged(node: *NodeBase, old: ?*DocumentCounts, new: ?*DocumentCounts, old_document: ?*NodeBase) void {
     if (node.node_type == NodeBase.DOCUMENT_NODE) return;
     if (old) |counts| {
         addTo(&counts.referencing_nodes, -1, "referencing_nodes");
@@ -1254,9 +1321,17 @@ pub fn nodeDocumentChanged(node: *NodeBase, old: ?*DocumentCounts, new: ?*Docume
     }
     if (node.parent_node != null or node.rc_flags.hosted) return;
     const holds: i64 = node.subtree_holds;
-    if (node.rc_flags.foreign) if (old) |counts| addTo(&counts.foreign_holds, -holds, "foreign_holds");
+    const was_foreign = node.rc_flags.foreign;
+    if (was_foreign) if (old) |counts| {
+        addTo(&counts.foreign_holds, -holds, "foreign_holds");
+        _ = foreignRootLeft(counts);
+    };
     node.rc_flags.foreign = new != null;
-    if (new) |counts| addTo(&counts.foreign_holds, holds, "foreign_holds");
+    if (new) |counts| {
+        addTo(&counts.foreign_holds, holds, "foreign_holds");
+        foreignRootJoined(counts);
+    }
+    if (was_foreign and old != null) if (old_document) |document| lowered(document);
 }
 
 /// `node` is freed, and `counts` are its node document's (null when that
@@ -1298,12 +1373,16 @@ pub fn nodeFreed(node: *NodeBase, counts: ?*DocumentCounts) void {
     if (node.node_type == NodeBase.DOCUMENT_NODE) return;
     const document = counts orelse return;
     addTo(&document.referencing_nodes, -1, "referencing_nodes");
-    const lowers = node.rc_flags.foreign and node.subtree_holds != 0;
-    if (node.rc_flags.foreign) addTo(&document.foreign_holds, -@as(i64, node.subtree_holds), "foreign_holds");
+    const lowers = node.rc_flags.foreign;
+    if (node.rc_flags.foreign) {
+        addTo(&document.foreign_holds, -@as(i64, node.subtree_holds), "foreign_holds");
+        _ = foreignRootLeft(document);
+    }
     node.rc_flags.foreign = false;
-    // The document's last foreign hold may have gone with this tree: its own
-    // tree may be garbage now (decision D6), as a release of the hold would
-    // have told it (adjustForeign).
+    // The document's last detached tree, or its last foreign hold, may have
+    // gone with this tree: its own tree may be garbage now (decision D6,
+    // `foreign_roots`), as a release of the hold would have told it
+    // (adjustForeign). The document goes after the last tree that names it.
     if (lowers) documentLowered(node);
 }
 
