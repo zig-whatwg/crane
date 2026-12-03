@@ -53,11 +53,27 @@ pub fn disabled(scope: ?Scope) bool {
     return std.mem.eql(u8, current.origin, "null");
 }
 
-/// StructuredSerializeForStorage(`value`) for a session history entry: a
-/// primitive or string as it is, anything else through the engine's
-/// serializer, in `realm`. `error.DataCloneError` means "throw a
-/// DataCloneError" (nothing is thrown yet); `error.ExceptionPending` means
-/// script threw while serializing (a getter).
+/// StructuredSerializeForStorage(`value`) for a session history entry - the
+/// classic history API state (HTML "shared history push/replace state
+/// steps" step 3) or a navigation API state (navigate() step 7, reload()
+/// step 3, updateCurrentEntry() step 3, NavigationPrecommitController's
+/// redirect() step 10.1): a primitive or string as it is, anything else
+/// through the engine's serializer, in `realm`. `error.DataCloneError` means
+/// "throw a DataCloneError" (nothing is thrown yet);
+/// `error.ExceptionPending` means script threw while serializing (a getter).
+///
+/// A file-backed Blob or File in the value is kept as a handle in the
+/// serialization's sidecar - its file is not read here, and a file that
+/// cannot be read throws nothing (lane blobsync1): File API's serialization
+/// steps keep the snapshot state and byte sequence, and no browser reads the
+/// file - Blink keeps the BlobDataHandle (History::pushState and
+/// NavigationApi::SerializeState serialize for storage into a
+/// SerializedScriptValue, whose V8ScriptValueSerializer::AttachBlob keeps
+/// the handle; chromium a2f044cad5e0), Gecko the BlobImpl
+/// (nsDocShell::AddState and Navigation::Navigate into an
+/// nsStructuredCloneContainer; firefox ee23a38e8518), WebKit the blob handle
+/// (HistoryItem's SerializedScriptValue, CloneSerializer's m_blobHandles;
+/// WebKit ba8d19ff9f74). A state with no such object has no sidecar.
 pub fn serialize(realm: runtime.Context, allocator: std.mem.Allocator, value: runtime.JSValue) !joint_history.SerializedState {
     return switch (value) {
         .undefined => .undefined,
@@ -65,12 +81,37 @@ pub fn serialize(realm: runtime.Context, allocator: std.mem.Allocator, value: ru
         .boolean => |b| .{ .boolean = b },
         .number => |n| .{ .number = n },
         .string => |s| .{ .string = try allocator.dupe(u8, s.data) },
-        .handle, .instance => .{ .bytes = try engine.structuredSerializeForStorage(realm, value, allocator) },
+        .handle, .instance => blk: {
+            const serialized = try engine.structuredSerializeForStorageWithAttachments(realm, value, allocator);
+            const attachments = serialized.attachments orelse break :blk .{ .bytes = serialized.bytes };
+            break :blk .{ .attached = .{ .bytes = serialized.bytes, .attachments = attachments, .sidecar = &sidecar } };
+        },
     };
+}
+
+/// How a session history state holds a runtime.SerializedAttachments
+/// (joint_history keeps it opaque: html_core imports no runtime).
+const sidecar: joint_history.SerializedState.Sidecar = .{ .retain = retainSidecar, .release = releaseSidecar };
+
+fn retainSidecar(attachments: *anyopaque) void {
+    _ = @as(*runtime.SerializedAttachments, @ptrCast(@alignCast(attachments))).retain();
+}
+
+fn releaseSidecar(attachments: *anyopaque) void {
+    @as(*runtime.SerializedAttachments, @ptrCast(@alignCast(attachments))).release();
+}
+
+/// `state`'s sidecar, when this module made it (`serialize`): an allowlist,
+/// so a state some other code made is never taken for one.
+fn sidecarOf(state: joint_history.SerializedState.Attached) ?*runtime.SerializedAttachments {
+    if (state.sidecar != &sidecar) return null;
+    return @ptrCast(@alignCast(state.attachments));
 }
 
 /// StructuredDeserialize(`state`) in `realm` - a fresh value each call,
 /// OWNED by the caller: release it, or `take()` it as an operation's result.
+/// A state with a sidecar is read with it: its Blobs and Files share the
+/// sidecar's data, and read their files when script reads them.
 pub fn deserialize(realm: runtime.Context, state: joint_history.SerializedState) !engine.Owned {
     return switch (state) {
         .undefined => engine.retainValue(realm, runtime.JSValue.jsUndefined),
@@ -79,5 +120,6 @@ pub fn deserialize(realm: runtime.Context, state: joint_history.SerializedState)
         .number => |n| engine.retainValue(realm, runtime.JSValue.fromNumber(n)),
         .string => |s| engine.retainValue(realm, runtime.JSValue.fromStringRef(s)),
         .bytes => |b| engine.structuredDeserialize(realm, b),
+        .attached => |a| engine.structuredDeserializeWithOptions(realm, a.bytes, .{ .attachments = sidecarOf(a) orelse return error.DataCloneError }),
     };
 }
