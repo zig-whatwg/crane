@@ -171,6 +171,7 @@ has to end right before the samples.)
 | `events.add-remove-listener` | `addEventListener` + `removeEventListener` | |
 | `events.custom-event` | `new CustomEvent` with a detail, dispatched to one listener | |
 | `dom.dialog-modal` | `showModal()` then `close()` of one `<dialog>`: the top layer, inertness and `:modal` (from crane/dl1-modal-cost.html, lane perfmove1, 2026-12-03) | |
+| `dom.slot-assignment` | 1,000 shadow hosts built from a template with a named and a default slot, filled, a child moved between slots by renaming, a slot removed and re-inserted, the hosts removed; time per host (from crane/sl-shadow-heavy-1000-hosts.html) | |
 | `observers.mutation-construct` | `new MutationObserver(fn)`, `observe` and `disconnect`: a callback converted and kept per op (from lane bind1, 2026-11-23) | |
 | `observers.mutation-deliver` | 20,000 MutationObserver deliveries one after another, each callback making the next mutation | |
 | `observers.resize-construct` | `new ResizeObserver(fn)`, `observe` and `disconnect` (observations are the rendering steps', so none is delivered) | |
@@ -222,12 +223,12 @@ Rendering and layout are not Crane's (it draws nothing), so no workload times th
 browsers' footprints include their rendering processes, as running them headless does.
 
 **A cost measurement is a workload here, never a Crane WPT page's message** ([ruling gatefix1-2];
-lane perfmove1, GitHub #27, 2026-12-03). Until then 19 pages in tests/wpt/crane/ timed a loop in
+lane perfmove1, GitHub #27, 2026-12-03). Until then 21 pages in tests/wpt/crane/ timed a loop in
 the page and put the time in a subtest that asserted nothing: one launch, one sample, no
 alternation and no bar. Their measurements are the `storage.*`, `frames.*`, `url.*`, `xhr.*`,
-`dom.dialog-modal`, `streams.pipe-to`, `streams.body-pipe-to` and the four cross-window
+`dom.dialog-modal`, `dom.slot-assignment`, `streams.pipe-to`, `streams.body-pipe-to` and the four cross-window
 `timers.*` rows above (pages `storage.html`, `frames.html`, `url.html`, `xhr.html`,
-`dialog.html`, `streams-pipe.html`, `timers-windows.html`), or rows that already measured them
+`dialog.html`, `slots.html`, `streams-pipe.html`, `timers-windows.html`), or rows that already measured them
 (`timers.set-timeout-batch`, `dom.getter-loop`, `dom.setter-loop`, `dom.create-element`,
 `workers.start-stop`); the Crane pages keep their functional assertions only. What measured
 testharness.js, the WPT runner or V8 alone (harness-cost, harness-scaling, scale-1k, scale-10k,
