@@ -64,3 +64,16 @@ test "additive types: SVG Animations 2 2.17" {
     for ([_]types.Type{ .string, .enumeration, .boolean, .preserve_aspect_ratio }) |t| try testing.expect(!t.supportsAddition());
     for ([_]types.Type{ .number, .integer, .length, .length_list, .color, .number_list, .rect, .points, .path, .orient }) |t| try testing.expect(t.supportsAddition());
 }
+
+test "enumerations name their keyword table, element by element" {
+    const enums = dom.svg_enumerations;
+    try testing.expectEqual(&enums.fe_composite_operator, types.enumerationOf("feComposite", "operator").?);
+    try testing.expectEqual(&enums.fe_morphology_operator, types.enumerationOf("feMorphology", "operator").?);
+    try testing.expectEqual(&enums.fe_component_transfer_type, types.enumerationOf("feFuncA", "type").?);
+    try testing.expectEqual(&enums.fe_turbulence_type, types.enumerationOf("feTurbulence", "type").?);
+    try testing.expectEqual(&enums.pattern_content_units, types.enumerationOf("pattern", "patternContentUnits").?);
+    try testing.expectEqual(&enums.fe_channel_selector, types.enumerationOf("feDisplacementMap", "yChannelSelector").?);
+    try testing.expectEqual(&enums.length_adjust, types.enumerationOf("tspan", "lengthAdjust").?);
+    try testing.expect(types.enumerationOf("rect", "class") == null);
+    try testing.expect(types.enumerationOf("circle", "patternUnits") == null);
+}
