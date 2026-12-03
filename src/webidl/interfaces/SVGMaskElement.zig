@@ -105,6 +105,13 @@ pub const SVGMaskElement = struct {
             .{ "height", "get_height", null },
         };
 
+        /// [SameObject] attributes whose child the owner keeps (in its State, its rare
+        /// data or its impl): the binding ties the child's wrapper to the owner's.
+        pub const same_object_attributes = .{
+            "maskUnits",
+            "maskContentUnits",
+        };
+
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
         pub const methods = .{};
 
@@ -246,6 +253,8 @@ pub const SVGMaskElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_maskUnits: ?*runtime.Instance = null,
+            cached_maskContentUnits: ?*runtime.Instance = null,
             _internal: ?*SVGMaskElementImpl.InternalState = null,
         },
     );
@@ -334,6 +343,7 @@ pub const SVGMaskElement = struct {
     /// defines `deinit` chains by hand.
     pub inline fn deinitChain(instance: *runtime.Instance) void {
         if (comptime @hasDecl(SVGMaskElementImpl, "deinit") and @hasDecl(SVGMaskElementImpl, "deinitOwn")) @compileError("SVGMaskElementImpl defines both deinit and deinitOwn");
+        @import("dom").same_object_cache.end(State, instance);
         if (comptime @hasDecl(SVGMaskElementImpl, "deinit")) return SVGMaskElementImpl.deinit(instance);
         if (comptime @hasDecl(SVGMaskElementImpl, "deinitOwn")) SVGMaskElementImpl.deinitOwn(instance);
         Meta.ParentInterface.deinitChain(instance);
@@ -348,12 +358,30 @@ pub const SVGMaskElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_maskUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGMaskElementImpl.get_maskUnits(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_maskUnits) |cached| {
+            return cached;
+        }
+        const value = try SVGMaskElementImpl.get_maskUnits(instance);
+        try @import("dom").same_object_cache.made(instance, value, "maskUnits", .per_miss);
+        state.own.cached_maskUnits = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_maskContentUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGMaskElementImpl.get_maskContentUnits(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_maskContentUnits) |cached| {
+            return cached;
+        }
+        const value = try SVGMaskElementImpl.get_maskContentUnits(instance);
+        try @import("dom").same_object_cache.made(instance, value, "maskContentUnits", .per_miss);
+        state.own.cached_maskContentUnits = value;
+        return value;
     }
 
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {

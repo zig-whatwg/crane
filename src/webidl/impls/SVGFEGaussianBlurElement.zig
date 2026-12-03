@@ -2,6 +2,7 @@ const std = @import("std");
 const runtime = @import("runtime");
 const webidl = @import("webidl");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
@@ -39,10 +40,15 @@ pub fn get_stdDeviationY(instance: *runtime.Instance) anyerror!*runtime.Instance
     return error.NotImplemented;
 }
 
-/// Getter for edgeMode
+/// Filter Effects 1 (SVGFEGaussianBlurElement): edgeMode reflects feGaussianBlur's edgeMode (only Safari ships it; Crane exposes the spec's IDL);
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.fe_gaussian_blur_edge_mode).
 pub fn get_edgeMode(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "edgeMode",
+        .keywords = &dom.svg_enumerations.fe_gaussian_blur_edge_mode,
+    });
 }
 
 /// Operation: setStdDeviation

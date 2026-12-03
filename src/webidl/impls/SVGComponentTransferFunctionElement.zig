@@ -2,6 +2,7 @@ const std = @import("std");
 const runtime = @import("runtime");
 const webidl = @import("webidl");
 const interfaces = @import("interfaces");
+const dom = @import("dom");
 const typedefs = @import("typedefs");
 const enums = @import("enums");
 const dictionaries = @import("dictionaries");
@@ -21,10 +22,15 @@ pub const ImplError = error{
 /// - Cached computations, buffers, etc.
 pub const InternalState = struct {};
 
-/// Getter for type
+/// Filter Effects 1 (SVGComponentTransferFunctionElement): type reflects the transfer function's type;
+/// an SVGAnimatedEnumeration over its keyword table (SVG 2 4.6.2,
+/// dom.svg_enumerations.fe_component_transfer_type).
 pub fn get_type(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedEnumeration.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected_attribute = "type",
+        .keywords = &dom.svg_enumerations.fe_component_transfer_type,
+    });
 }
 
 /// Getter for tableValues

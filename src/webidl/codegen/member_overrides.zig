@@ -28,8 +28,34 @@ const editing_exec_command = "The editing spec (https://w3c.github.io/editing/do
     "insertHTML command as itself; webref's html.idl keeps optional DOMString, so " ++
     "specs/supplementary/execcommand.idl restates the editing spec's declaration";
 
+/// The SVGAnimatedEnumeration attributes of Filter Effects 1 and CSS Masking 1
+/// (lane svgenum1, ruling svgenum1-2), where the specs' IDL is silent; SVG
+/// 2's own enumerations are [SameObject] in its IDL.
+const svg_animated_enumeration_same_object = "Chrome, Firefox and Safari keep one SVGAnimatedEnumeration per element per attribute " ++
+    "(Blink: a member made in the element's constructor, e.g. svg_filter_element.cc filter_units_; Gecko: " ++
+    "SVGAnimatedEnumeration::ToDOMAnimatedEnum's sSVGAnimatedEnumTearoffTable; WebKit: a const Ref<SVGAnimatedEnumeration> " ++
+    "member, e.g. SVGFilterElement.h m_filterUnits); the Filter Effects 1 and CSS Masking 1 IDL omits [SameObject], " ++
+    "so specs/supplementary/svg-animated-enumeration-same-object.idl restates the member with it (ruling svgenum1-2)";
+const svg_enum_file = "svg-animated-enumeration-same-object.idl";
+
 pub const table = [_]Override{
     .{ .interface = "Document", .member = "execCommand", .file = "execcommand.idl", .reason = editing_exec_command },
+    .{ .interface = "SVGFilterElement", .member = "filterUnits", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGFilterElement", .member = "primitiveUnits", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGFEBlendElement", .member = "mode", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGFEColorMatrixElement", .member = "type", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGComponentTransferFunctionElement", .member = "type", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGFECompositeElement", .member = "operator", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGFEConvolveMatrixElement", .member = "edgeMode", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGFEDisplacementMapElement", .member = "xChannelSelector", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGFEDisplacementMapElement", .member = "yChannelSelector", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGFEGaussianBlurElement", .member = "edgeMode", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGFEMorphologyElement", .member = "operator", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGFETurbulenceElement", .member = "stitchTiles", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGFETurbulenceElement", .member = "type", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGClipPathElement", .member = "clipPathUnits", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGMaskElement", .member = "maskUnits", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
+    .{ .interface = "SVGMaskElement", .member = "maskContentUnits", .file = svg_enum_file, .reason = svg_animated_enumeration_same_object },
 };
 
 /// The override for `interface`'s `member`, in `entries`.

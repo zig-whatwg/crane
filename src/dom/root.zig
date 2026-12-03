@@ -226,6 +226,8 @@ pub const pi_attributes = @import("pi_attributes.zig");
 pub const encoding_parse = @import("encoding_parse.zig");
 pub const element_attributes = @import("element_attributes.zig");
 pub const reflected_with_fallback = @import("reflected_with_fallback.zig");
+/// SVG 2 4.6.2: the keyword tables SVGAnimatedEnumeration reflects through.
+pub const svg_enumerations = @import("svg_enumerations.zig");
 /// An element's attribute list, ID, classes and qualified name, read in
 /// place by the tree's own algorithms (WebKit's ElementData).
 pub const element_data = @import("element_data.zig");
