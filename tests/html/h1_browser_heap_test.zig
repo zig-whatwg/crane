@@ -182,27 +182,54 @@ test "a released heap's window faults, as a stale pointer into the Browser would
 
 test "8 heaps at once on 8 threads are disjoint, and 2,200 in sequence each give their reservation back" {
     defer Heap.releaseKeptReservations();
+    // Every worker holds its heap until all eight are reserved and their
+    // bases compared. A released heap's reservation goes back to the OS
+    // (from Debug's graveyard of 4), and a later reservation can be handed
+    // the same address (lesson architecture-a-released-reservations-
+    // address-goes-to-the-next-reservation.md): two heaps that never lived
+    // at once, which is no overlap. The hold was a 1,000-iteration spin, so
+    // the early workers ended before the late ones started (lane flakes7,
+    // GitHub #95, server1: of 20,000 runs of the old part, 1 had all eight
+    // live at once and most had 2; its 1 equal pair, and the 15 of 2,000
+    // runs under ThreadSanitizer, which skips the random placement hints,
+    // were all heaps that did not live at once).
+    const Hold = struct {
+        /// Workers that have reserved, or failed to.
+        reserved: std.atomic.Value(u32) = .init(0),
+        /// The bases are compared: the workers may release.
+        compared: std.atomic.Value(bool) = .init(false),
+    };
     const Worker = struct {
-        fn run(base: *usize, failed: *bool) void {
+        fn run(hold: *Hold, base: *usize, failed: *bool) void {
             var scope = BrowserScope.init(std.heap.page_allocator);
             defer scope.deinit();
-            scope.reserveHeap(platform, null) catch {
+            if (scope.reserveHeap(platform, null)) |_| {
+                base.* = scope.heap.?.window_base;
+            } else |_| {
                 failed.* = true;
-                return;
-            };
-            base.* = scope.heap.?.window_base;
-            // Hold it while the others reserve.
-            var spin: usize = 0;
-            while (spin < 1000) : (spin += 1) std.atomic.spinLoopHint();
+            }
+            _ = hold.reserved.fetchAdd(1, .release);
+            while (!hold.compared.load(.acquire)) std.Thread.yield() catch {};
         }
     };
-    var bases: [8]usize = @splat(0);
-    var failed: [8]bool = @splat(false);
-    var threads: [8]std.Thread = undefined;
-    for (&threads, 0..) |*t, i| t.* = try std.Thread.spawn(.{}, Worker.run, .{ &bases[i], &failed[i] });
-    for (threads) |t| t.join();
-    for (failed) |f| try testing.expect(!f);
-    for (bases, 0..) |a, i| for (bases[i + 1 ..]) |b| try testing.expect(a != b);
+    {
+        var hold: Hold = .{};
+        var bases: [8]usize = @splat(0);
+        var failed: [8]bool = @splat(false);
+        var threads: [8]std.Thread = undefined;
+        var started: usize = 0;
+        defer {
+            hold.compared.store(true, .release);
+            for (threads[0..started]) |t| t.join();
+        }
+        while (started < threads.len) : (started += 1) {
+            threads[started] = try std.Thread.spawn(.{}, Worker.run, .{ &hold, &bases[started], &failed[started] });
+        }
+        while (hold.reserved.load(.acquire) < threads.len) std.Thread.yield() catch {};
+        // All eight are live now.
+        for (failed) |f| try testing.expect(!f);
+        for (bases, 0..) |a, i| for (bases[i + 1 ..]) |b| try testing.expect(a != b);
+    }
 
     // 2,200 windows of 64 GiB are 137.5 TiB: more than a process's whole
     // address space on either OS (macOS 127.5 TiB, Linux 128 TiB, measured in
