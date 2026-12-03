@@ -802,32 +802,21 @@ fn register(timeline: *Timeline, observer: *Observer, options: Options) !void {
 
 /// "queue the PerformanceObserver task" (5.3) for `timeline`'s global: once
 /// until it runs, on the performance timeline task source - a global task of
-/// the timeline's realm, on its event loop (a window's: dropped, not run,
-/// once the Window's document is not fully active; a worker's own).
+/// the timeline's realm (runtime.global_tasks), on its event loop: a window's
+/// waits while the Window's document is not fully active and may be again,
+/// and is dropped when it can never be; a worker's names no document.
 pub fn queueObserverTask(timeline: *Timeline) void {
     // 1-2.
     if (timeline.task_queued) return;
     const ctx = timeline.owner.ctx;
-    const task = timeline.allocator.create(ObserverTask) catch return;
-    task.* = .{ .allocator = timeline.allocator, .performance = Link.to(timeline.owner) };
-    if (ctx.getOptionalEventLoop()) |loop| {
-        timeline.task_queued = true;
-        // A global task of the window: the Window names the document asked
-        // about when it runs (streams Task.document).
-        const global = globalOf(ctx);
-        loop.queueTask(.{
-            .callback = ObserverTask.run,
-            .context = task,
-            .drop = ObserverTask.drop,
-            .document = if (global) |g| @ptrCast(g) else null,
-            .document_generation = if (global) |g| runtime.SlabAllocator.generationOf(g) else 0,
-            .source = .performance_timeline,
-        });
-        return;
-    }
     // Nowhere to queue it (a bare realm, a unit test's): no task, and the
     // flag stays unset so that a later entry tries again.
-    timeline.allocator.destroy(task);
+    if (ctx.getOptionalEventLoop() == null) return;
+    const global = runtime.global_tasks.realmGlobal(ctx) orelse return;
+    const task = timeline.allocator.create(ObserverTask) catch return;
+    task.* = .{ .allocator = timeline.allocator, .performance = Link.to(timeline.owner) };
+    timeline.task_queued = true;
+    runtime.global_tasks.queueGlobalTask(global, .performance_timeline, ObserverTask.run, task, ObserverTask.drop) catch ObserverTask.drop(task);
 }
 
 /// A realm's global object, as its realm records it.
@@ -1115,18 +1104,10 @@ const BufferFullTask = struct {
                     .fully_active => {},
                     .gone => return drop(context),
                     .inactive => {
-                        const loop = ctx.getOptionalEventLoop() orelse return drop(context);
-                        loop.queueTask(.{
-                            .callback = run,
-                            .context = task,
-                            .drop = drop,
-                            .document = global,
-                            .document_generation = generation,
-                            .source = .performance_timeline,
-                        });
                         // The one-shot was removed before this callback;
                         // the queue owns the task now, even if it dropped it
                         // synchronously. Never access it after the handoff.
+                        runtime.global_tasks.queueGlobalTask(global, .performance_timeline, run, task, drop) catch drop(context);
                         return;
                     },
                 }

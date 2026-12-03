@@ -404,19 +404,15 @@ const EventTask = struct {
 
     fn queue(animation: *model.Animation, queued: QueuedEvent) !void {
         const realm = animation.instance.ctx;
-        const loop = realm.getOptionalEventLoop() orelse return error.NoEventLoop;
+        if (realm.getOptionalEventLoop() == null) return error.NoEventLoop;
+        // Web Animations 4.5.12 / 4.5.14 / 5.5.2 "queue a task ... on the DOM
+        // manipulation task source": a global task given the animation's
+        // relevant global (runtime.global_tasks; lane queuetask1).
+        const global = runtime.global_tasks.realmGlobal(realm) orelse return error.NoEventLoop;
         const task = try realm.allocator.create(EventTask);
         task.* = .{ .allocator = realm.allocator, .queued = queued };
-        const global = performance_timeline.globalOf(realm);
         animation.queued_events += 1;
-        loop.queueTask(.{
-            .callback = run,
-            .context = task,
-            .drop = drop,
-            .document = if (global) |g| @ptrCast(g) else null,
-            .document_generation = if (global) |g| runtime.SlabAllocator.generationOf(g) else 0,
-            .source = .dom_manipulation,
-        });
+        runtime.global_tasks.queueGlobalTask(global, .dom_manipulation, run, task, drop) catch drop(task);
     }
 
     fn run(context: ?*anyopaque) void {

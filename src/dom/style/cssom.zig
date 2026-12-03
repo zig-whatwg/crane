@@ -310,12 +310,14 @@ pub fn replace(object: *runtime.Instance, record: *SheetRecord, text: []const u8
     };
     task.* = .{ .object = object, .record = record, .text = copy, .capability = capability };
     record.ref();
-    if (realm.getOptionalEventLoop()) |loop| {
-        // CSSOM replace() resolves its promise from steps run in parallel and queues no task, so
-        // names no task source; the task is the way back to the realm, and HTML 8.1.7.5 picks a
-        // generic source.
-        loop.queueTask(.{ .callback = ReplaceTask.run, .context = task, .drop = ReplaceTask.drop, .source = .dom_manipulation });
-    } else ReplaceTask.run(task);
+    // CSSOM replace() resolves its promise from steps run in parallel and queues no task, so
+    // names no task source; the task is the way back to the realm - HTML 2.1.1's "queue a global
+    // task ... given global" (here the sheet's relevant global: lane queuetask1), and HTML
+    // 8.1.7.5 picks a generic source. No loop (a bare realm's): the steps run now.
+    const global = runtime.global_tasks.relevantGlobal(object);
+    if (global == null or realm.getOptionalEventLoop() == null) {
+        ReplaceTask.run(task);
+    } else runtime.global_tasks.queueGlobalTask(global.?, .dom_manipulation, ReplaceTask.run, task, ReplaceTask.drop) catch ReplaceTask.run(task);
     return promise.take();
 }
 

@@ -602,17 +602,24 @@ const FaceLoad = struct {
     }
     fn queue(self: *FaceLoad, action: Action) void {
         if (!self.current()) return;
-        const loop = self.realm.getOptionalEventLoop() orelse {
+        // CSS Font Loading 2.2 load() step 5 "queue a task" - a global task
+        // given the font face's relevant global (lane queuetask1): a Window's
+        // names the Window, a worker's none.
+        const global = runtime.global_tasks.realmGlobal(self.realm) orelse {
             self.cancel();
             return;
         };
+        if (self.realm.getOptionalEventLoop() == null) {
+            self.cancel();
+            return;
+        }
         std.debug.assert(!self.queued);
         self.action = action;
         self.queued = true;
         self.retain();
         // Font Loading's font-loading task source uses the live FIFO queue
         // until the separately recorded source-aware scheduler lands (Q15).
-        loop.queueTask(.{ .callback = run, .drop = drop, .context = self, .document = self.document, .document_generation = self.document_generation, .source = .font_loading });
+        runtime.global_tasks.queueGlobalTask(global, .font_loading, run, self, drop) catch drop(self);
     }
     fn run(context: ?*anyopaque) void {
         const self: *FaceLoad = @ptrCast(@alignCast(context orelse return));
@@ -2737,7 +2744,11 @@ pub const Set = struct {
     }
     fn queueEvent(self: *Set, kind: EventTask.Kind) void {
         if (self.retired or !self.ownerLive()) return;
-        const loop = self.realm.getOptionalEventLoop() orelse return;
+        // CSS Font Loading 3.1 "switch the FontFaceSet to loading" step 4 and
+        // "to loaded" step 5, "queue a task": a global task given the set's
+        // relevant global (lane queuetask1).
+        const global = runtime.global_tasks.realmGlobal(self.realm) orelse return;
+        if (self.realm.getOptionalEventLoop() == null) return;
         const task = self.allocator.create(EventTask) catch return;
         task.* = .{ .allocator = self.allocator, .target = InstanceLink.to(self.owner), .kind = kind };
         // A keep the engine could not record is not the task's to release
@@ -2747,8 +2758,7 @@ pub const Set = struct {
             self.allocator.destroy(task);
             return;
         };
-        const document = self.liveDocument();
-        loop.queueTask(.{ .callback = EventTask.run, .drop = EventTask.drop, .context = task, .document = document, .document_generation = if (document) |doc| runtime.SlabAllocator.generationOf(doc) else 0, .source = .font_loading });
+        runtime.global_tasks.queueGlobalTask(global, .font_loading, EventTask.run, task, EventTask.drop) catch EventTask.drop(task);
     }
     const EventTask = struct {
         allocator: Allocator,
