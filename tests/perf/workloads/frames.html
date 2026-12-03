@@ -8,7 +8,7 @@
 <script src="../harness.js"></script>
 <script>
 perf.add('frames.about-blank', {
-  ops: 20,
+  ops: 30,
   setup() {
     const frame = document.createElement('iframe');
     document.body.append(frame);
@@ -26,7 +26,7 @@ perf.add('frames.about-blank', {
   },
 });
 perf.add('frames.srcdoc-load', {
-  ops: 20,
+  ops: 30,
   async run(n) {
     for (let i = 0; i < n; i++) {
       await new Promise((resolve) => {

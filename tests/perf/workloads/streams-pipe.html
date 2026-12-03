@@ -10,7 +10,7 @@
 function need(name) { if (typeof globalThis[name] !== 'function') throw new perf.Unsupported(name); }
 // One op: one chunk pulled, piped and written.
 perf.add('streams.pipe-to', {
-  ops: 10000,
+  ops: 4000,
   setup() { need('ReadableStream'); need('WritableStream'); },
   async run(n) {
     let next = 0;
@@ -25,10 +25,10 @@ perf.add('streams.pipe-to', {
     if (total !== n * (n - 1) / 2) throw new Error('pipeTo delivered ' + total);
   },
 });
-// One op: a 2 MiB body read to its end through pipeThrough and pipeTo.
+// One op: a 2 MiB body read to its end through pipeThrough and pipeTo, 16 to a sample.
 const bodySize = 2 * 1024 * 1024;
 perf.add('streams.body-pipe-to', {
-  ops: 1,
+  ops: 16,
   setup() {
     need('TransformStream'); need('WritableStream');
     if (typeof URL.createObjectURL !== 'function') throw new perf.Unsupported('URL.createObjectURL');

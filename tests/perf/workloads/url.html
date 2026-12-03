@@ -8,13 +8,13 @@
 <script src="../harness.js"></script>
 <script>
 perf.add('url.anchor-href-set', {
-  ops: 1000,
+  ops: 60000,
   setup() { this.a = document.createElement('a'); },
   run(n) { for (let i = 0; i < n; i++) this.a.href = 'https://example.com/path?x=' + i; this.sink = this.a.href; },
 });
 // Over 16 anchors in turn, so no JIT hoists a getter it knows is pure.
 perf.add('url.anchor-search-get', {
-  ops: 10000,
+  ops: 5000,
   setup() {
     this.anchors = [];
     for (let i = 0; i < 16; i++) {
@@ -26,7 +26,7 @@ perf.add('url.anchor-search-get', {
   run(n) { let k = 0; for (let i = 0; i < n; i++) k += this.anchors[i & 15].search.length; this.sink = k; },
 });
 perf.add('url.object-url', {
-  ops: 1000,
+  ops: 25000,
   setup() {
     if (typeof URL.createObjectURL !== 'function' || typeof Blob !== 'function') throw new perf.Unsupported('URL.createObjectURL');
     this.blob = new Blob(['perf object url'], { type: 'text/plain' });

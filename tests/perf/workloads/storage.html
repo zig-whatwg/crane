@@ -18,7 +18,7 @@ function cookieHolds(name, value) { return ('; ' + document.cookie + ';').includ
 // setItem then getItem of one key, each value new: the storage area's map and its quota
 // accounting, and (since lane partition1) the area keyed by storage key.
 perf.add('storage.local-set-get', {
-  ops: 1000,
+  ops: 20000,
   setup: needLocalStorage,
   run(n) {
     for (let i = 0; i < n; i++) {
@@ -33,7 +33,7 @@ perf.add('storage.local-set-get', {
 // service worker container is reached first, as lane sw1-b9 measured it: from then on the jar
 // tells the service worker manager of every change (Cookie Store "process cookie changes").
 perf.add('storage.cookie-set-get', {
-  ops: 1000,
+  ops: 5000,
   async setup() {
     if (navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
       try { await navigator.serviceWorker.getRegistrations(); } catch (e) { /* the jar is measured either way */ }
@@ -54,7 +54,7 @@ perf.add('storage.cookie-set-get', {
 // setItem with a second same-origin document listening: each change queues a storage event
 // in that document (HTML "broadcast"), and a sample ends when the last one is delivered.
 perf.add('storage.local-set-listened', {
-  ops: 1000,
+  ops: 5000,
   async setup() {
     needLocalStorage();
     this.frame = document.createElement('iframe');

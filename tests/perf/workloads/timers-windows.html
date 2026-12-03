@@ -37,18 +37,18 @@ function timeouts(win, n) {
 }
 
 perf.add('timers.post-message-self', {
-  ops: 1000,
+  ops: 5000,
   run(n) { return messages(window, n); },
 });
 perf.add('timers.post-message-frame', {
-  ops: 1000,
+  ops: 5000,
   setup() { this.win = makeFrame(this); },
   run(n) { return messages(this.win, n); },
   teardown() { this.frame.remove(); },
 });
 // One op: a setTimeout(0) and a postMessage, queued alternately on two task sources.
 perf.add('timers.timeout-and-message', {
-  ops: 1000,
+  ops: 5000,
   run(n) {
     return new Promise((resolve) => {
       let left = 2 * n;
@@ -63,7 +63,7 @@ perf.add('timers.timeout-and-message', {
   },
 });
 perf.add('timers.set-timeout-batch-frame', {
-  ops: 1000,
+  ops: 15000,
   setup() { this.win = makeFrame(this); },
   run(n) { return timeouts(this.win, n); },
   teardown() { this.frame.remove(); },

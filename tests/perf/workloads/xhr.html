@@ -16,7 +16,7 @@ function get(url) {
   });
 }
 perf.add('xhr.loopback-small', {
-  ops: 100,
+  ops: 150,
   setup() { if (typeof XMLHttpRequest !== 'function') throw new perf.Unsupported('XMLHttpRequest'); },
   async run(n) { let k = 0; for (let i = 0; i < n; i++) k += await get('/__perf/bytes?n=1024'); this.sink = k; },
 });

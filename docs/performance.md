@@ -203,10 +203,10 @@ has to end right before the samples.)
 | `timers.promise-chain` | a chain of 100,000 `then` | |
 | `timers.queue-microtask` | 100,000 `queueMicrotask` one after another | |
 | `timers.message-channel` | 2,000 `MessageChannel` round trips | |
-| `timers.post-message-self` | 1,000 `window.postMessage` to this window, heard here (from crane/bfa-cost-tasks.html) | |
+| `timers.post-message-self` | 5,000 `window.postMessage` to this window, heard here (from crane/bfa-cost-tasks.html) | |
 | `timers.post-message-frame` | the same to an about:blank frame's window: each task's document checked fully active, its ancestors' too (from crane/bfa-cost-tasks.html) | |
-| `timers.timeout-and-message` | a `setTimeout(0)` and a `postMessage` queued alternately, 1,000 of each (from crane/bfa-cost-timers.html) | |
-| `timers.set-timeout-batch-frame` | `timers.set-timeout-batch` in an about:blank frame's window (from crane/bfa-cost-timers.html; that page's this-window burst is `timers.set-timeout-batch`) | |
+| `timers.timeout-and-message` | a `setTimeout(0)` and a `postMessage` queued alternately, 5,000 of each (from crane/bfa-cost-timers.html) | |
+| `timers.set-timeout-batch-frame` | 15,000 `setTimeout(0)` scheduled together in an about:blank frame's window (from crane/bfa-cost-timers.html; that page's this-window burst is `timers.set-timeout-batch`) | |
 | `frames.about-blank` | an iframe inserted, its initial about:blank document's body written, the iframe removed: a child navigable and its realm, made synchronously (from crane/bf1-context-cost.html) | |
 | `frames.srcdoc-load` | an iframe navigated to a srcdoc document, to its load event, then removed (from crane/xw1-iframe-start-cost.html) | |
 | `workers.start-stop` | 8 dedicated workers one after another, each started, sent one message, answered and terminated: an engine instance's whole life, the worker doing nothing (from round 9) | |
