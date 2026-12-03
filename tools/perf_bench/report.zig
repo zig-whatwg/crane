@@ -2961,6 +2961,46 @@ test "the drift control: the binary an earlier round measured, against that roun
     try testing.expectEqual(Standing.measured_together, try standingOf(a, &(try build(a, &r0)), 0));
 }
 
+test "the drift control's last sentence follows the round's standing: carried rows, or every browser measured with Crane" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const carried_rule = "Only a control within noise lets this round&rsquo;s rows stand beside the browsers&rsquo; round-0 rows.";
+    // A Crane-only round: the browsers' round-0 rows stand, so the control decides.
+    const carried = try build(a, try roundOneRecords(a, 1.2, 1.0));
+    try testing.expectEqual(Standing.carried_drifted, try standingOf(a, &carried, 1));
+    const cp = (try render(a, &carried, .{})).index_html;
+    try testing.expect(std.mem.indexOf(u8, cp, carried_rule) != null);
+    // Round 13's shape: every browser ran in the round's own window, so no earlier round's rows
+    // stand beside it, and the control says how far the host and the method moved instead.
+    var together: std.ArrayList(journal.Record) = .empty;
+    try together.appendSlice(a, try roundOneRecords(a, 1.2, 1.0));
+    for ([_]u32{ 0, 1, 2 }) |run| {
+        try together.append(a, try timed(a, 1, .chrome, "158", "dom.a", run, 10, 500));
+        try together.append(a, try timed(a, 1, .chrome, "158", "dom.b", run, 5, 500));
+    }
+    const tm = try build(a, together.items);
+    try testing.expectEqual(Standing.measured_together, try standingOf(a, &tm, 1));
+    const tp = (try render(a, &tm, .{})).index_html;
+    const i = std.mem.indexOf(u8, tp, "id=\"drift\"").?;
+    const section = tp[i .. i + std.mem.indexOf(u8, tp[i..], "</section>").?];
+    try testing.expect(std.mem.indexOf(u8, section, "<strong class=\"fail\">not within noise</strong>") != null);
+    try testing.expect(std.mem.indexOf(u8, section, carried_rule) == null);
+    try testing.expect(std.mem.indexOf(u8, section, "Every browser ran in this round&rsquo;s own window, so no earlier round&rsquo;s rows stand beside this round&rsquo;s: the control shows how far the host and the method moved Crane&rsquo;s figures since round 0, not whether these rows may stand.") != null);
+}
+
+test "the headline table labels each figure, so a phone that hides the table's head still reads Time and Memory" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const records = [_]journal.Record{ try timed(a, 0, .crane, "abc", "dom.a", 0, 20, 100), try timed(a, 0, .chrome, "157", "dom.a", 0, 10, 400) };
+    const page = (try render(a, &(try build(a, &records)), .{})).index_html;
+    try testing.expect(std.mem.indexOf(u8, page, "<table class=\"listing versus\">") != null);
+    try testing.expect(std.mem.indexOf(u8, page, "<tr><th scope=\"row\">Chrome</th><td data-label=\"Version\">157</td><td class=\"n ratio-bad\" data-label=\"Time\">200%</td><td class=\"n\" data-label=\"Time, workloads\">1</td><td class=\"n ratio-good\" data-label=\"Memory\">25%</td><td class=\"n\" data-label=\"Memory, workloads\">1</td></tr>") != null);
+    // At phone width each figure is a line of its own with its label (the page's own style).
+    try testing.expect(std.mem.indexOf(u8, page, ".perf .listing.versus tbody td::before { content: attr(data-label);") != null);
+}
+
 test "the CPU target alone: round 0's source built for the fixed target, against round 0's binary" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

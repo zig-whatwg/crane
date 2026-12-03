@@ -3576,3 +3576,15 @@ test "site: a directory page whose files' results did not move is byte-identical
     defer gpa.free(after_url);
     try testing.expect(!std.mem.eql(u8, before_url, after_url));
 }
+
+test "site.css: at phone width only the WPT directory and file listings drop their third column" {
+    // The narrow-width grid hides a listing's third cell (failed subtests) and, with the reference
+    // column, its fourth; every other table in the gh-pages tree uses .listing too - /performance/'s
+    // headline among them, whose third cell is Crane's Time (lane pub13, 2026-12-03) - so the hiding
+    // rules name the two WPT listings, never .listing alone.
+    const css = @embedFile("assets/site.css");
+    try testing.expect(std.mem.indexOf(u8, css, ":is(.listing-dirs, .listing-files) tbody td:nth-child(3) { display: none; }") != null);
+    try testing.expect(std.mem.indexOf(u8, css, ":is(.listing-dirs, .listing-files).has-ref tbody td:nth-child(4) { display: none; }") != null);
+    try testing.expect(std.mem.indexOf(u8, css, "  .listing tbody td:nth-child(3) { display: none; }") == null);
+    try testing.expect(std.mem.indexOf(u8, css, "  .listing.has-ref tbody td:nth-child(4) { display: none; }") == null);
+}
