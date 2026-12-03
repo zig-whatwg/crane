@@ -422,6 +422,19 @@ const html_slow = [_][]const u8{
     "nd2_name_lifetime_test.test.names made by script and collected leave the Browser's name table where it started",
     // 293 s / 25 s / 75 s.
     "mem1_kept_edge_teardown_test.test.a delete-join loop past the undo bound keeps no element.style object past its element",
+    // Lane flakes7, GitHub #93, 2026-12-02: 6,000 delete-joins (3,000 in one callback, 3,000 spread) are its
+    // claim. Alone on chat.local 52.6-53.1 s, all of it CPU on the test's thread (52.9 s user of 53.1 s);
+    // gates: chat2 207.8 s and 234.7 s and one 300 s timeout (load ~10 on 8 cores), chat.local 65-193 s,
+    // server1 70-102 s. `sample`: 92% under execCommand('delete'); ~25% Debug-only self-checks
+    // (Instance.stateByScan's oracle 18%, the style cache's selfCheck 5.5%); 48% the editing spec's move
+    // preserving ranges, a walk over every live Range per move, which grows with the dead Ranges awaiting a
+    // collection (100 joins: 461 ms beside ~700 live ranges, 1,409 ms beside 2,000-4,300). Blink walks
+    // every Range on each removal too, and keeps a dead one until a GC clears it (Document `ranges_`, a
+    // HeapHashSet<WeakMember<Range>>, document.h:2923-2924; Document::NodeChildrenWillBeRemoved
+    // document.cc:6534; Range::NodeWillBeRemoved range.cc:1448-1494; chromium 9f156fabb40). No wait: on
+    // server1, 49.4 s alone; on one CPU beside 3 busy loops 209.6 s, beside 7 busy loops 420.3 s (300 s:
+    // the timeout), its CPU 52 s each time - wall time is its CPU share.
+    "perf1_garbage_weight_test.test.3,000 delete-joins in one timer callback peak within 2.5x of the same joins spread over callbacks of 100",
 };
 
 // tests-dom's slow tests (lane flk4 item 8, 2026-11-23): chat2 gate (loaded) / alone on chat2 /

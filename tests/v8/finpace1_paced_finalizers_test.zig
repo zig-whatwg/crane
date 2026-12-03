@@ -567,15 +567,26 @@ test "inside a callback, a look's cost does not grow with the records that wait"
     try testing.expectEqual(@as(u64, 100_000), before.latest_batch);
     try testing.expectEqual(@as(u64, 0), before.older_waiting);
 
-    try invoke(page, "look");
+    // Five looks, each timed whole (every exit asks the clock: no pacing
+    // gap). The slice is 500 us; putting the rest back cost 18 ms (Linux) and
+    // 36 ms (macOS) in Debug at EVERY look. A host that deschedules the thread
+    // inside one look (finflake1: 36 ms on chat2 in 1 of 32 loaded launches)
+    // stretches that look only, so the claim is that the cheapest look stays
+    // within a few slices, never that every look does.
+    page.slicing(.{ .gap_ns = 0, .skip_exits = 0 });
+    const looks = 5;
+    var cheapest: i128 = std.math.maxInt(i128);
+    for (0..looks) |_| {
+        const t0 = clock.monotonicNanos();
+        try invoke(page, "look");
+        cheapest = @min(cheapest, clock.monotonicNanos() - t0);
+    }
     const stats = page.stats();
-    // The slice is 500 us; putting the rest back cost 18 ms (Linux) and
-    // 36 ms (macOS) in Debug. The bound leaves room for a loaded host.
-    if (stats.in_script_slices != 1 or stats.longest_in_script_ns >= 8 * ns_per_ms)
-        std.debug.print("100,000 records waiting: {d} look(s) inside the callback, the longest {d} us, {d} forced finishes\n", .{ stats.in_script_slices, stats.longest_in_script_ns / ns_per_us, stats.forced_finishes });
-    try testing.expectEqual(@as(u64, 1), stats.in_script_slices);
+    if (stats.in_script_slices != looks or cheapest >= 8 * ns_per_ms)
+        std.debug.print("100,000 records waiting: {d} look(s) inside the callback, the cheapest {d} us, the longest slice {d} us, {d} forced finishes\n", .{ stats.in_script_slices, @divTrunc(cheapest, ns_per_us), stats.longest_in_script_ns / ns_per_us, stats.forced_finishes });
+    try testing.expectEqual(@as(u64, looks), stats.in_script_slices);
     try testing.expectEqual(@as(u64, 0), stats.forced_finishes);
-    try testing.expect(stats.longest_in_script_ns < 8 * ns_per_ms);
+    try testing.expect(cheapest < 8 * ns_per_ms);
     // None of them was fresh: all wait, for depth zero.
     try testing.expectEqual(@as(usize, 0), self.finalized);
     try testing.expectEqual(@as(usize, 100_000), page.queued());

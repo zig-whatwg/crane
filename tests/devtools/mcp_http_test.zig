@@ -699,6 +699,38 @@ test "mcp http slots: forty idle sockets that never authenticate cannot lock the
     }
 }
 
+// GitHub #94: a strictly sequential client - each request on a new
+// connection, sent once the last response was read to its Content-Length -
+// got 503 "Too many connections" when the workers that had written those
+// responses had not yet retired: the authenticated slots counted connections
+// already leaving. At max_connections 1 every request needs the previous
+// connection's slot back. Quiet hosts pass either way; on 2 CPUs beside 6
+// busy loops (server1) the old server refused 44-96 of 5,000 such requests
+// in each of 5 runs.
+test "mcp http slots: a client that reads each Connection: close response in full and then opens the next connection is never refused for its own finished ones - 2,000 requests at max_connections 1" {
+    var debug_alloc: LeakChecked = .init;
+    defer testing.expect(debug_alloc.deinit() == .ok) catch {};
+    const allocator = debug_alloc.allocator();
+
+    var fx = try Fixture.start(allocator, .{ .max_connections = 1, .max_requests_per_connection = 0, .max_requests_per_token = 0 });
+    defer fx.stop();
+    const port = fx.mcp_http.boundPort();
+    const req = try std.fmt.allocPrint(allocator, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nAuthorization: Bearer {s}\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: ping\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}", .{ port, fx.mcp_http.bearerToken(), modern_ping.len, modern_ping });
+    defer allocator.free(req);
+    var refused: usize = 0;
+    for (0..2000) |_| {
+        var res = try sendRequest(allocator, port, req);
+        defer res.deinit(allocator);
+        if (res.status == 503) {
+            refused += 1;
+            continue;
+        }
+        try testing.expectEqual(@as(u16, 200), res.status);
+    }
+    if (refused != 0) std.debug.print("2,000 sequential requests at max_connections 1: {d} refused 503\n", .{refused});
+    try testing.expectEqual(@as(usize, 0), refused);
+}
+
 test "mcp http timeouts: a kept-alive connection gone idle, a request head that stalls, a wrong token with a body never sent, and a session gone idle all end (audit M3)" {
     var debug_alloc: LeakChecked = .init;
     defer testing.expect(debug_alloc.deinit() == .ok) catch {};

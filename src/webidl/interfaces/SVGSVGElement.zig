@@ -534,7 +534,7 @@ pub const SVGSVGElement = struct {
             return cached;
         }
         const value = try SVGSVGElementImpl.get_currentTranslate(instance);
-        try @import("dom").same_object_cache.made(instance, value, "currentTranslate", .impl_keeps);
+        try @import("dom").same_object_cache.made(instance, value, "currentTranslate", .per_miss);
         state.own.cached_currentTranslate = value;
         return value;
     }

@@ -95,6 +95,7 @@ fn abandonUpload(call: *service_worker_fetch.Call) *service_worker_fetch.Call {
 fn settleBlocking(answer: service_worker_fetch.Call.Answer) FetchError!FetchJob.ServiceWorkerAnswer {
     return switch (answer) {
         .fallback => .fallback,
+        .timing_info => |timing| .{ .timing_info = timing },
         .network_error => .network_error,
         .response => |r| blk: {
             const relay = r.body orelse break :blk .{ .response = r.response };

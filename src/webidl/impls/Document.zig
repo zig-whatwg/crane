@@ -866,19 +866,40 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
             });
         }
         engine.forgetTracedChild(instance, .{ .name = "template owner document" });
-        // The template contents owner document goes with this document: now
-        // when nothing else can reach it - no engine realm, no wrapper (the
-        // cache is never asked during a coordinated teardown), or, there, no
-        // wrapper any more ([wrap_tracking]: its last one finalized, so the
-        // realm's sweep has no entry left to free it; lane pageretention1).
-        // Else its wrapper frees it.
+        // The template contents owner document outlives this document's
+        // counted reference on it only as long as something else holds it
+        // or a node of it: the counts free it (refcount step 7). Its nodes
+        // are this document's templates' contents - freed by this teardown,
+        // after this step (Node's part frees the tree) - and the nodes script
+        // or a holder took out of them (detached trees of it, which keep it:
+        // decision D6). Freed here, before the contents, it was freed under
+        // every content node whose teardown reads its node document (an
+        // HTMLScriptElement's or HTMLLinkElement's: dom.document_rendering.
+        // unblock; lane docfree1). WebKit's Document keeps m_templateDocument
+        // as a RefPtr (Document.cpp, Document::ensureTemplateDocument), and
+        // the template document is deleted only once no node references it
+        // (Document.h, Document::decrementReferencingNodeCount).
+        //
+        // Where the counts cannot free it - no deferred teardown queue (an
+        // engine-less realm), or a closed one - it goes with this document as
+        // before: now when nothing else can reach it - no engine realm, no
+        // wrapper (the cache is never asked during a coordinated teardown),
+        // or, there, no wrapper any more ([wrap_tracking]: its last one
+        // finalized, so the realm's sweep has no entry left to free it; lane
+        // pageretention1). Else its wrapper frees it.
         if (madeTemplateOwner(internal)) |owner| {
             // This document's counted reference on it ends first
             // (refcount step 5i), unless its teardown began.
+            var counts_free = false;
             if (!runtime.instance_lifecycle.isCleanupStarted(owner)) {
-                if (@import("dom").instance_bridge.getNodeBase(@ptrCast(owner))) |base| @import("dom").refcount.holderDeref(base);
+                if (@import("dom").instance_bridge.getNodeBase(@ptrCast(owner))) |base| {
+                    @import("dom").refcount.holderDeref(base);
+                    counts_free = @import("dom").refcount.countsFreeDocument(base);
+                }
             }
-            if (!instance.ctx.hasEngine() or
+            if (counts_free) {
+                // The counts free it: queued, or held.
+            } else if (!instance.ctx.hasEngine() or
                 (!runtime.cleanup_coordinator.isContextTearingDown() and !engine.hasWrapper(owner)))
             {
                 runtime.Instance.deinit(owner);

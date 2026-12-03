@@ -77,15 +77,33 @@ test "an entry keeps its navigation API state's File after its document is gone;
     try page.delete("kept.txt");
     try testing.expectEqualStrings("?next kept.txt 10 NotFoundError", try page.evaluate(describe_first));
     // reload() with that File as its state (HTML 7.4.3 "reload" steps
-    // 1.2-1.3): serialized again as a handle, and read in the reloaded
-    // document from its entry.
-    try page.navigateBy("(() => { navigation.reload({ state: navigation.entries()[navigation.currentEntry.index - 1].getState() }); return 'ok'; })()");
-    try testing.expectEqualStrings("?next kept.txt 10 NotFoundError", try page.evaluate(
+    // 1.2-1.3), intercepted: serialized again as a handle, and read from
+    // the entry it commits to ("notify about the committed-to entry" step
+    // 2). A cross-document reload would not give the entry the state (lane
+    // stateser1: "reload" sets it on the navigate event's destination only,
+    // as Chrome, Firefox and Safari do).
+    const describe_current =
         \\(async () => {
         \\  const state = navigation.currentEntry.getState();
         \\  const f = state && state.f;
         \\  if (!(f instanceof File)) return 'state ' + JSON.stringify(state);
-        \\  return location.search + ' ' + f.name + ' ' + f.size + ' ' + await f.text().then(t => 'read ' + t, e => e.name);
+        \\  return location.search + ' ' + f.name + ' ' + f.size + ' ' + await f.text().then(t => 'read ' + t, e => e.name) +
+        \\    ('other' in state ? ' other ' + state.other : '');
+        \\})()
+    ;
+    try testing.expectEqualStrings("committed", try page.evaluate(
+        \\(async () => {
+        \\  navigation.addEventListener('navigate', (e) => e.intercept(), { once: true });
+        \\  await navigation.reload({ state: navigation.entries()[navigation.currentEntry.index - 1].getState() }).committed;
+        \\  return 'committed';
         \\})()
     ));
+    try testing.expectEqualStrings("?next kept.txt 10 NotFoundError", try page.evaluate(describe_current));
+    // A cross-document reload given another state: the reloaded document's
+    // entry keeps its OLD state, a File set through updateCurrentEntry() -
+    // the same handle, which still fails its read ([ruling stateser1-3] with
+    // [ruling blobsync1-1]: the entry's state outlives its document).
+    try testing.expectEqualStrings("ok", try page.evaluate("(() => { navigation.updateCurrentEntry({ state: { f: navigation.currentEntry.getState().f } }); return 'ok'; })()"));
+    try page.navigateBy("(() => { navigation.reload({ state: { other: 1 } }); return 'ok'; })()");
+    try testing.expectEqualStrings("?next kept.txt 10 NotFoundError", try page.evaluate(describe_current));
 }
