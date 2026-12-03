@@ -646,7 +646,12 @@ const StreamParser = struct {
         if (!self.documentAlive()) return;
         const scripts = dom.document_scripts.of(self.document) orelse return;
         if (scripts.scripts_to_execute_when_parsing_finished.items.len == 0) return;
-        const loop = self.realm.getOptionalEventLoop() orelse return;
+        // "... given the parser's script target document's relevant global
+        // object": the context document's, whose realm the parser was made
+        // in (lane queuetask1: a Window's task waits while its page is
+        // cached, and is dropped with a removed frame).
+        const global = runtime.global_tasks.realmGlobal(self.realm) orelse return;
+        if (global.ctx.getOptionalEventLoop() == null) return;
         // The deferred scripts keep their parser - and its Document, their
         // parser document - until the last has run, whatever becomes of the
         // stream.
@@ -656,7 +661,7 @@ const StreamParser = struct {
         }
         if (self.parser) |parser| parser.on_resumed_after_end = &deferredScriptReady;
         self.retain();
-        loop.queueTask(.{ .callback = &runDeferredScripts, .context = self, .drop = &dropDeferredScripts, .source = .dom_manipulation });
+        runtime.global_tasks.queueGlobalTask(global, .dom_manipulation, &runDeferredScripts, self, &dropDeferredScripts) catch dropDeferredScripts(self);
     }
 
     fn runDeferredScripts(context: ?*anyopaque) void {
