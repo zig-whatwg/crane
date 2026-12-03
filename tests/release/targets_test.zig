@@ -104,3 +104,21 @@ test "the toolchain's lib directory is read from `zig env`" {
     try testing.expectEqual(@as(?[]const u8, null), targets.libDirFromZigEnv(".{ .version = \"0.17.1\" }"));
     try testing.expectEqual(@as(?[]const u8, null), targets.libDirFromZigEnv(".{ .lib_dir = \"unterminated"));
 }
+
+test "a lib directory `zig env` prints relative to its working directory is made absolute against it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Run with the home as its working directory (the systemd unit), zig
+    // prints the lib directory under it relative (lib/std/zig.zig,
+    // resolvePath): the nightly of 2026-12-03 linked
+    // /opt/crane/zig-lib -> "crane-toolchains/...", a dangling link.
+    try testing.expectEqualStrings(
+        "/home/builder/crane-toolchains/zig-0.17.1-dev+77c319a0f0/lib/zig",
+        try targets.absoluteLibDir(a, "/home/builder", "crane-toolchains/zig-0.17.1-dev+77c319a0f0/lib/zig"),
+    );
+    // An absolute one is kept as it is.
+    try testing.expectEqualStrings("/opt/zig/lib/zig", try targets.absoluteLibDir(a, "/home/builder", "/opt/zig/lib/zig"));
+    // The working directory itself ("" from zig's resolvePath).
+    try testing.expectEqualStrings("/home/builder/zig/lib", try targets.absoluteLibDir(a, "/home/builder/zig/lib", ""));
+}

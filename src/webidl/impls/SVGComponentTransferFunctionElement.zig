@@ -33,10 +33,14 @@ pub fn get_type(instance: *runtime.Instance) anyerror!*runtime.Instance {
     });
 }
 
-/// Getter for tableValues
+/// Filter Effects 1 9.6.1: tableValues reflects the tableValues attribute, an SVGAnimatedNumberList (SVG 2 types.html
+/// 4.6; dom.svg_lists.table_values), one object per element kept by the generated [SameObject]
+/// cache.
 pub fn get_tableValues(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.SVGAnimatedNumberList.initWith(instance.ctx.allocator, instance.ctx, .{
+        .reflected_element = instance,
+        .reflected = &dom.svg_lists.table_values,
+    });
 }
 
 /// Filter Effects 1 9.6.1: slope, reflected as an SVGAnimatedNumber (SVG 2 types.html

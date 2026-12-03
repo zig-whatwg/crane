@@ -143,6 +143,22 @@ pub const table = [_]Override{
     .{ .interface = "SVGFETurbulenceElement", .member = "seed", .file = svg_typed_file, .reason = svg_typed_same_object },
     .{ .interface = "SVGFilterPrimitiveStandardAttributes", .member = "result", .file = svg_typed_file, .reason = svg_typed_same_object },
     .{ .interface = "SVGPathElement", .member = "pathLength", .file = svg_typed_file, .reason = svg_typed_same_object },
+    // Lane svgtyped1, batch B.
+    .{ .interface = "SVGFilterElement", .member = "x", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFilterElement", .member = "y", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFilterElement", .member = "width", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFilterElement", .member = "height", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFilterPrimitiveStandardAttributes", .member = "x", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFilterPrimitiveStandardAttributes", .member = "y", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFilterPrimitiveStandardAttributes", .member = "width", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFilterPrimitiveStandardAttributes", .member = "height", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGMaskElement", .member = "x", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGMaskElement", .member = "y", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGMaskElement", .member = "width", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGMaskElement", .member = "height", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEColorMatrixElement", .member = "values", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGComponentTransferFunctionElement", .member = "tableValues", .file = svg_typed_file, .reason = svg_typed_same_object },
+    .{ .interface = "SVGFEConvolveMatrixElement", .member = "kernelMatrix", .file = svg_typed_file, .reason = svg_typed_same_object },
 };
 
 /// The override for `interface`'s `member`, in `entries`.
