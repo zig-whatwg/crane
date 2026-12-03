@@ -119,22 +119,34 @@ pub fn settle(root: *NodeBase, foreign_holds: ?u32) void {
 /// WebKit deletes a Document only once no node references it
 /// (Source/WebCore/dom/Document.h, Document::decrementReferencingNodeCount;
 /// lane docfree1).
+///
+/// Its agent's queue answers, open, for as long as a tree can be freed: a
+/// slice frees it, and the agent's last drain runs before the agent is
+/// forgotten and before the queue closes (Browser.deinit drains before it
+/// ends its agent, and protocol_agents.endAgent before forgetAgent for a
+/// host that did not: ruling docfree1-2), so the requeue lands in the drain
+/// that freed the tree, which frees the document too. A requeue that finds
+/// no queue, or a refused push, is a teardown order this rule does not
+/// know: an error, which fails a unit test and is counted in a WPT run's
+/// output, never a silent leak. The document is left, unflagged, as a
+/// refused push leaves a tree (`settle`) - never freed here: this runs
+/// inside the last tree root's own release (Node's releaseNodeBase ->
+/// refcount.nodeFreed), and the document's teardown there would run in the
+/// middle of another node's.
 pub fn queueWaitingDocument(document: *NodeBase) void {
     if (!document.rc_flags.garbage) return;
     const instance = instanceOf(document) orelse return;
     if (runtime.instance_lifecycle.isCleanupStarted(instance)) return;
-    const queue = queueOf(instance) orelse {
-        document.rc_flags.garbage = false;
-        return;
-    };
+    const queue = queueOf(instance) orelse return notQueuedAgain(document, "its agent's queue is not answered any more");
     if (queueGarbage(document, instance, queue)) return;
-    // The agent is ending (its queue closed: "push refuses, and its caller
-    // tears down inline", DeferredTeardown.closed). The last tree that named
-    // the document went in the agent's final collections, after its last
-    // drain: the document goes now, as its slice would have freed it - else
-    // nothing would (a test's standalone heap counted it left).
+    notQueuedAgain(document, "its agent's queue refused it: closed, or out of memory");
+}
+
+/// The requeue of a waiting Document failed (`queueWaitingDocument`): its
+/// flag goes, and the error says why.
+fn notQueuedAgain(document: *NodeBase, comptime why: []const u8) void {
     document.rc_flags.garbage = false;
-    runtime.gc.onObjectFreed(instance);
+    log.err("refcount: a garbage document waiting for its detached trees was not queued again ({s}): it is not freed", .{why});
 }
 
 /// Push the garbage tree rooted at `root` (`instance`) on `queue`; false
