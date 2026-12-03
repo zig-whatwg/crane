@@ -2478,3 +2478,38 @@ pass_rate = 16/40
 condition = a sweep's load: the file alone in a fresh runner process with 28 busy threads beside it on server1's 32 (wpt_runner --repeat=40 --load=28); unloaded it passes 42/60 (gap min 7 / p50 105 / max 561 us)
 measured_at = eba5f527f
 paths = src/service_worker/fetch_event.zig, src/service_worker/registry.zig, src/hr_time/time_origin.zig, src/hr_time/coarsen.zig, src/dom/performance_timeline.zig
+
+[html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-pointer-control.html]
+generation = 242
+kind = user-ruling
+why = Lane rsel1 (merged before generation 242) made media resource selection follow the Chrome+Safari majority - after a candidate fails, no error is fired while a later src-less <source> child may still follow (Blink MediaLoadingFailed + HavePotentialSourceChild; WebKit mediaLoadingFailed + havePotentialSourceChild); this file's one subtest asserted Firefox's behaviour (the pointer moves past the trailing sources and errors). Golden rule 2: no newer spec, browsers split, Chrome+Safari majority.
+date = 2026-11-28
+decision = the user answered "a" (follow Chrome+Safari, accept the -5 resource-selection-pointer subtests) at 4:11 AM ET 2026-11-28, ruling rsel1 (memory rsel1-media-source-ruling)
+
+[html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-pointer-insert-br.html]
+generation = 242
+kind = user-ruling
+why = Lane rsel1 (merged before generation 242) made media resource selection follow the Chrome+Safari majority - after a candidate fails, no error is fired while a later src-less <source> child may still follow (Blink MediaLoadingFailed + HavePotentialSourceChild; WebKit mediaLoadingFailed + havePotentialSourceChild); this file's one subtest asserted Firefox's behaviour (the pointer moves past the trailing sources and errors). Golden rule 2: no newer spec, browsers split, Chrome+Safari majority.
+date = 2026-11-28
+decision = the user answered "a" (follow Chrome+Safari, accept the -5 resource-selection-pointer subtests) at 4:11 AM ET 2026-11-28, ruling rsel1 (memory rsel1-media-source-ruling)
+
+[html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-pointer-insert-text.html]
+generation = 242
+kind = user-ruling
+why = Lane rsel1 (merged before generation 242) made media resource selection follow the Chrome+Safari majority - after a candidate fails, no error is fired while a later src-less <source> child may still follow (Blink MediaLoadingFailed + HavePotentialSourceChild; WebKit mediaLoadingFailed + havePotentialSourceChild); this file's one subtest asserted Firefox's behaviour (the pointer moves past the trailing sources and errors). Golden rule 2: no newer spec, browsers split, Chrome+Safari majority.
+date = 2026-11-28
+decision = the user answered "a" (follow Chrome+Safari, accept the -5 resource-selection-pointer subtests) at 4:11 AM ET 2026-11-28, ruling rsel1 (memory rsel1-media-source-ruling)
+
+[html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-pointer-remove-source-after.html]
+generation = 242
+kind = user-ruling
+why = Lane rsel1 (merged before generation 242) made media resource selection follow the Chrome+Safari majority - after a candidate fails, no error is fired while a later src-less <source> child may still follow (Blink MediaLoadingFailed + HavePotentialSourceChild; WebKit mediaLoadingFailed + havePotentialSourceChild); this file's one subtest asserted Firefox's behaviour (the pointer moves past the trailing sources and errors). Golden rule 2: no newer spec, browsers split, Chrome+Safari majority.
+date = 2026-11-28
+decision = the user answered "a" (follow Chrome+Safari, accept the -5 resource-selection-pointer subtests) at 4:11 AM ET 2026-11-28, ruling rsel1 (memory rsel1-media-source-ruling)
+
+[html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-pointer-remove-text.html]
+generation = 242
+kind = user-ruling
+why = Lane rsel1 (merged before generation 242) made media resource selection follow the Chrome+Safari majority - after a candidate fails, no error is fired while a later src-less <source> child may still follow (Blink MediaLoadingFailed + HavePotentialSourceChild; WebKit mediaLoadingFailed + havePotentialSourceChild); this file's one subtest asserted Firefox's behaviour (the pointer moves past the trailing sources and errors). Golden rule 2: no newer spec, browsers split, Chrome+Safari majority.
+date = 2026-11-28
+decision = the user answered "a" (follow Chrome+Safari, accept the -5 resource-selection-pointer subtests) at 4:11 AM ET 2026-11-28, ruling rsel1 (memory rsel1-media-source-ruling)
