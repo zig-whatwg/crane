@@ -80,6 +80,23 @@ fn windowRealmOptions(agent: *protocol.Agent) protocol.WindowRealmOptions {
     };
 }
 
+/// A slice's time budget no host's scheduler can spend: a test whose claim is
+/// which records MAY run, or how many a RECORD bound lets through, takes the
+/// wall clock out of the slice (lesson testing-a-wall-clock-upper-bound-fails-
+/// under-pool-load-assert-on-the-record). The queue reads the clock every
+/// eighth record and ends the slice at the deadline, so a 500 us slice that
+/// is descheduled for a while runs 8, 16, ... records of the 10 or 200 a test
+/// counts on (GitHub #102: 200 expected, 128-168 found, on a loaded host and
+/// alone on a slow one).
+const unbounded_ns: i64 = 3600 * ns_per_s;
+/// Every queued record may run at the next safe point, in any context.
+const unbounded: ffi.FinalizerSlicing = .{ .in_script_ns = unbounded_ns, .task_ns = unbounded_ns, .gap_ns = 0, .skip_exits = 0 };
+
+/// `n` records at every exit, and nothing else ends a slice.
+fn records(n: u32) ffi.FinalizerSlicing {
+    return .{ .in_script_ns = unbounded_ns, .gap_ns = 0, .skip_exits = 0, .max_records = n };
+}
+
 /// One record a slice, and then no other until a collection queues more:
 /// a depth-zero exit that passes the agent's safe point and runs one record.
 const one_a_collection: ffi.FinalizerSlicing = .{ .max_records = 1, .gap_ns = 600 * ns_per_s, .skip_exits = 0 };
@@ -349,8 +366,9 @@ test "records a collection queued before the agent's last depth-zero safe point 
     try page.callBinding();
     try testing.expectEqual(@as(usize, 1), self.finalized);
 
-    // Inside a callback: ten a slice, every exit.
-    page.slicing(.{ .max_records = 10, .gap_ns = 0, .skip_exits = 0 });
+    // Inside a callback: ten a slice, every exit (the record bound alone: a
+    // time budget would end the slice at the eighth record on a loaded host).
+    page.slicing(records(10));
     try invoke(page, "look");
     const counts = try readCounts(page, "globalThis.counts");
     const stats = page.stats();
@@ -389,10 +407,11 @@ test "with no depth-zero safe point since their collection, records wait inside 
     try testing.expectEqual(@as(usize, 0), self.finalized);
     try testing.expectEqual(@as(u64, 0), page.stats().cleared_in_callback);
 
-    // Depth zero runs them.
-    page.slicing(.{});
-    try page.exits(4);
+    // Depth zero runs them: the first exit's slice may take every record.
+    page.slicing(unbounded);
+    try page.exits(1);
     try testing.expectEqual(@as(usize, 200), self.finalized);
+    try testing.expectEqual(@as(usize, 0), page.queued());
 }
 
 // A collection INSIDE the callback, of objects made before it began: the
@@ -420,9 +439,10 @@ test "records a collection inside a callback queued, of objects made before it, 
     try testing.expectEqual(@as(u64, 200), counts[1]);
     try testing.expectEqual(@as(usize, 0), self.finalized);
 
-    page.slicing(.{});
-    try page.exits(4);
+    page.slicing(unbounded);
+    try page.exits(1);
     try testing.expectEqual(@as(usize, 200), self.finalized);
+    try testing.expectEqual(@as(usize, 0), page.queued());
 }
 
 /// The hook of the beneath-a-finalizer test: inside the finalizer of object
@@ -467,9 +487,10 @@ test "a depth-zero exit beneath a running finalizer clears nothing" {
     try testing.expectEqual(@as(u64, 100), counts[2]);
     try testing.expectEqual(@as(usize, 1), self.finalized);
 
-    page.slicing(.{});
-    try page.exits(4);
+    page.slicing(unbounded);
+    try page.exits(1);
     try testing.expectEqual(@as(usize, 101), self.finalized);
+    try testing.expectEqual(@as(usize, 0), page.queued());
 }
 
 // ============================================================================

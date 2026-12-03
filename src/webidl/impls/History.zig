@@ -436,7 +436,7 @@ fn reloadNavigableWithNavigationApiState(window: *runtime.Instance, bc: *Browsin
     // FrameLoader::reload never dispatches it; location.reload() goes
     // through loadURL, which does).
     if (user_involvement == .browser_ui) {
-        apply_history_step.reload(bc, bc.allocator, entry.id, null, cause);
+        apply_history_step.reload(bc, bc.allocator, entry.id, cause);
         return;
     }
     // Copied: the event's handlers can change the history.
@@ -444,9 +444,17 @@ fn reloadNavigableWithNavigationApiState(window: *runtime.Instance, bc: *Browsin
     const url = allocator.dupe(u8, entry.url) catch return;
     defer allocator.free(url);
     const entry_id = entry.id;
-    // Reload's destinationNavigationAPIState is the optional argument, or
-    // the active entry's state. Clone before navigate runs script; the
-    // current entry retains its old state until cancellation checks pass.
+    // Step 1.2-1.3: "Let destinationNavigationAPIState be navigable's
+    // active session history entry's navigation API state. If
+    // navigationAPIState is not null, then set destinationNavigationAPIState
+    // to navigationAPIState." Cloned before navigate runs script. It is the
+    // navigate event's destination state only: no step of "reload" sets the
+    // entry's, which keeps its own (lane stateser1; Chrome 157, Firefox 161
+    // and Safari 27 keep it - Blink's DocumentLoader copies the old item's
+    // navigation API state on a same-origin reload, Gecko's
+    // nsDocShell::ReloadNavigable fires the event with it only; upstream PR
+    // wpt#64000). An intercepted reload's entry takes the state when it
+    // commits ("notify about the committed-to entry" step 2: Navigation).
     var api_state = (navigation_api_state orelse entry.api_state).clone(allocator) catch return;
     defer api_state.deinit(allocator);
     // The Browser's list, asked again after script ran: `bc` may be freed.
@@ -464,10 +472,9 @@ fn reloadNavigableWithNavigationApiState(window: *runtime.Instance, bc: *Browsin
     // Steps 2-4: the entry's reload is pending, and "apply the reload
     // history step" is appended to the traversable's queue - beforeunload at
     // the navigable's document and its descendants' there, then the
-    // population, which the item waits for. The navigation API state given
-    // becomes the entry's once navigate and beforeunload permit it, the
-    // entry captured before either handler ran.
-    apply_history_step.reload(bc, allocator, entry_id, if (navigation_api_state != null) api_state else null, cause);
+    // population, which the item waits for: the entry captured before
+    // either handler ran.
+    apply_history_step.reload(bc, allocator, entry_id, cause);
 }
 
 /// dom.history_traversal: HTML "reload" `window`'s navigable given
