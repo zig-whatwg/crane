@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Streams piped</title>
+<!-- pipeTo with nothing between: a pulled ReadableStream's chunks into a WritableStream, and a
+     fetched blob: URL's body through an identity TransformStream into one. Moved from the
+     timing-only Crane WPT pages crane/xs1-pipe-cost.html and crane/xs1-fetch-pipe-cost.html
+     (lane perfmove1, GitHub #27). -->
+<script src="../harness.js"></script>
+<script>
+function need(name) { if (typeof globalThis[name] !== 'function') throw new perf.Unsupported(name); }
+// One op: one chunk pulled, piped and written.
+perf.add('streams.pipe-to', {
+  ops: 10000,
+  setup() { need('ReadableStream'); need('WritableStream'); },
+  async run(n) {
+    let next = 0;
+    let total = 0;
+    const source = new ReadableStream({
+      pull(controller) {
+        controller.enqueue(next++);
+        if (next === n) controller.close();
+      },
+    });
+    await source.pipeTo(new WritableStream({ write(value) { total += value; } }));
+    if (total !== n * (n - 1) / 2) throw new Error('pipeTo delivered ' + total);
+  },
+});
+// One op: a 2 MiB body read to its end through pipeThrough and pipeTo.
+const bodySize = 2 * 1024 * 1024;
+perf.add('streams.body-pipe-to', {
+  ops: 1,
+  setup() {
+    need('TransformStream'); need('WritableStream');
+    if (typeof URL.createObjectURL !== 'function') throw new perf.Unsupported('URL.createObjectURL');
+    this.url = URL.createObjectURL(new Blob(['x'.repeat(bodySize)]));
+  },
+  async run(n) {
+    for (let i = 0; i < n; i++) {
+      const response = await fetch(this.url);
+      let bytes = 0;
+      await response.body.pipeThrough(new TransformStream()).pipeTo(
+        new WritableStream({ write(chunk) { bytes += chunk.byteLength; } }));
+      if (bytes !== bodySize) throw new Error('body piped ' + bytes + ' bytes');
+    }
+  },
+  teardown() { URL.revokeObjectURL(this.url); },
+});
+</script>

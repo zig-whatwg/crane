@@ -170,6 +170,7 @@ has to end right before the samples.)
 | `events.dispatch` | `dispatchEvent` to a target 10 deep, a capture and a bubble listener per level | |
 | `events.add-remove-listener` | `addEventListener` + `removeEventListener` | |
 | `events.custom-event` | `new CustomEvent` with a detail, dispatched to one listener | |
+| `dom.dialog-modal` | `showModal()` then `close()` of one `<dialog>`: the top layer, inertness and `:modal` (from crane/dl1-modal-cost.html, lane perfmove1, 2026-12-03) | |
 | `observers.mutation-construct` | `new MutationObserver(fn)`, `observe` and `disconnect`: a callback converted and kept per op (from lane bind1, 2026-11-23) | |
 | `observers.mutation-deliver` | 20,000 MutationObserver deliveries one after another, each callback making the next mutation | |
 | `observers.resize-construct` | `new ResizeObserver(fn)`, `observe` and `disconnect` (observations are the rendering steps', so none is delivered) | |
@@ -183,15 +184,30 @@ has to end right before the samples.)
 | `fetch.loopback-small` | 1 KB from the benchmark server on loopback | |
 | `fetch.loopback-json` | 2,000 records from loopback, `json()` | |
 | `fetch.loopback-stream` | 4 MB from loopback, read through `body.getReader()` | |
+| `xhr.loopback-small` | 1 KB from loopback through an asynchronous `XMLHttpRequest`, one after another: the XHR side of `fetch.loopback-small` (from crane/xw1-xhr-async-cost.html) | |
+| `url.anchor-href-set` | `a.href =` a URL: the URL parser through a reflected URL attribute (from crane/subtest-cost.html and throw-cost.html) | |
+| `url.anchor-search-get` | `a.search` over 16 anchors in turn (from crane/subtest-cost.html) | |
+| `url.object-url` | `URL.createObjectURL(blob)` then `revokeObjectURL`: the blob URL store (from crane/partition1-storage-blob-cost.html) | |
+| `storage.local-set-get` | `localStorage.setItem` then `getItem` of one key, each value new (from crane/partition1-storage-blob-cost.html) | |
+| `storage.cookie-set-get` | `document.cookie =` a pair, then read back; the service worker container reached first, so the jar tells its manager of each change (from crane/sw1b9-cookie-cost.https.html) | |
+| `storage.local-set-listened` | `localStorage.setItem` with a same-origin srcdoc frame listening: a sample ends when the frame has its last `storage` event (from crane/bc2-storage-loop-cost.html) | |
 | `streams.reader` | `new ReadableStream(...).getReader()` | stream-reader |
 | `streams.enqueue-read` | 20,000 chunks pulled and read | |
 | `streams.pipe-through-decoder` | `Response.body.pipeThrough(new TextDecoderStream())` read to the end | pipe-through |
 | `streams.transform-chain` | 2,000 chunks through three TransformStreams into a WritableStream | |
 | `streams.blob-stream` | `new Blob(...).stream()` read to the end | blob-stream |
+| `streams.pipe-to` | 10,000 pulled chunks `pipeTo` a WritableStream, nothing between (from crane/xs1-pipe-cost.html) | |
+| `streams.body-pipe-to` | a 2 MiB `blob:` URL fetched and its body `pipeThrough(new TransformStream()).pipeTo(...)` to the end (from crane/xs1-fetch-pipe-cost.html) | |
 | `timers.set-timeout-batch` | 1,000 `setTimeout(0)` scheduled together (no nesting clamp) | |
 | `timers.promise-chain` | a chain of 100,000 `then` | |
 | `timers.queue-microtask` | 100,000 `queueMicrotask` one after another | |
 | `timers.message-channel` | 2,000 `MessageChannel` round trips | |
+| `timers.post-message-self` | 1,000 `window.postMessage` to this window, heard here (from crane/bfa-cost-tasks.html) | |
+| `timers.post-message-frame` | the same to an about:blank frame's window: each task's document checked fully active, its ancestors' too (from crane/bfa-cost-tasks.html) | |
+| `timers.timeout-and-message` | a `setTimeout(0)` and a `postMessage` queued alternately, 1,000 of each (from crane/bfa-cost-timers.html) | |
+| `timers.set-timeout-batch-frame` | `timers.set-timeout-batch` in an about:blank frame's window (from crane/bfa-cost-timers.html; that page's this-window burst is `timers.set-timeout-batch`) | |
+| `frames.about-blank` | an iframe inserted, its initial about:blank document's body written, the iframe removed: a child navigable and its realm, made synchronously (from crane/bf1-context-cost.html) | |
+| `frames.srcdoc-load` | an iframe navigated to a srcdoc document, to its load event, then removed (from crane/xw1-iframe-start-cost.html) | |
 | `workers.start-stop` | 8 dedicated workers one after another, each started, sent one message, answered and terminated: an engine instance's whole life, the worker doing nothing (from round 9) | |
 | `workers.start-work-stop` | the same, each worker allocating 4,000 arrays of 1,024 numbers and keeping every second one until it answers: its heap grows and is given back at its end | |
 | `workers.four-at-once` | four allocating workers alive together, then terminated, twice. The three rows exist from round 9 (rounds 0 to 8 have no value for them); an engine that has `Worker` but never runs one - no message, no error within 5 s of the page's first worker - reads `unsupported` (Lightpanda's nightly of 2026-11-05 as the suite launches it: its log says "resource skipped ... resource=worker") | |
@@ -204,6 +220,18 @@ has to end right before the samples.)
 
 Rendering and layout are not Crane's (it draws nothing), so no workload times them; the
 browsers' footprints include their rendering processes, as running them headless does.
+
+**A cost measurement is a workload here, never a Crane WPT page's message** ([ruling gatefix1-2];
+lane perfmove1, GitHub #27, 2026-12-03). Until then 19 pages in tests/wpt/crane/ timed a loop in
+the page and put the time in a subtest that asserted nothing: one launch, one sample, no
+alternation and no bar. Their measurements are the `storage.*`, `frames.*`, `url.*`, `xhr.*`,
+`dom.dialog-modal`, `streams.pipe-to`, `streams.body-pipe-to` and the four cross-window
+`timers.*` rows above (pages `storage.html`, `frames.html`, `url.html`, `xhr.html`,
+`dialog.html`, `streams-pipe.html`, `timers-windows.html`), or rows that already measured them
+(`timers.set-timeout-batch`, `dom.getter-loop`, `dom.setter-loop`, `dom.create-element`,
+`workers.start-stop`); the Crane pages keep their functional assertions only. What measured
+testharness.js, the WPT runner or V8 alone (harness-cost, harness-scaling, scale-1k, scale-10k,
+encoder-loop-cost, and the harness and pure-JS parts of subtest-cost and throw-cost) was dropped.
 
 ### One timed row per page where rows steer one another
 

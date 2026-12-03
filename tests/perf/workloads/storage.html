@@ -1,0 +1,83 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Web Storage and cookies</title>
+<!-- localStorage set/get, document.cookie set/get, and localStorage sets heard by a second
+     same-origin document (its storage events). Moved from the timing-only Crane WPT pages
+     crane/partition1-storage-blob-cost.html, crane/sw1b9-cookie-cost.https.html and
+     crane/bc2-storage-loop-cost.html (lane perfmove1, GitHub #27). -->
+<script src="../harness.js"></script>
+<script>
+function needLocalStorage() {
+  let storage = null;
+  try { storage = window.localStorage; } catch (e) { throw new perf.Unsupported('localStorage: ' + e); }
+  if (!storage) throw new perf.Unsupported('localStorage');
+}
+// A cookie string "a=b; c=d" holds the pair name=value exactly.
+function cookieHolds(name, value) { return ('; ' + document.cookie + ';').includes('; ' + name + '=' + value + ';'); }
+
+// setItem then getItem of one key, each value new: the storage area's map and its quota
+// accounting, and (since lane partition1) the area keyed by storage key.
+perf.add('storage.local-set-get', {
+  ops: 1000,
+  setup: needLocalStorage,
+  run(n) {
+    for (let i = 0; i < n; i++) {
+      const value = String(i);
+      localStorage.setItem('perf-storage', value);
+      if (localStorage.getItem('perf-storage') !== value) throw new Error('stored value differs');
+    }
+  },
+  teardown() { localStorage.removeItem('perf-storage'); },
+});
+// document.cookie set then read: the cookie parser, the jar, and its serialization. The
+// service worker container is reached first, as lane sw1-b9 measured it: from then on the jar
+// tells the service worker manager of every change (Cookie Store "process cookie changes").
+perf.add('storage.cookie-set-get', {
+  ops: 1000,
+  async setup() {
+    if (navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
+      try { await navigator.serviceWorker.getRegistrations(); } catch (e) { /* the jar is measured either way */ }
+    }
+    document.cookie = 'perf-probe=1; path=/';
+    if (!cookieHolds('perf-probe', '1')) throw new perf.Unsupported('document.cookie');
+    document.cookie = 'perf-probe=; max-age=0; path=/';
+  },
+  run(n) {
+    for (let i = 0; i < n; i++) {
+      const value = String(i);
+      document.cookie = 'perf-cookie=' + value + '; path=/';
+      if (!cookieHolds('perf-cookie', value)) throw new Error('cookie value differs');
+    }
+  },
+  teardown() { document.cookie = 'perf-cookie=; max-age=0; path=/'; },
+});
+// setItem with a second same-origin document listening: each change queues a storage event
+// in that document (HTML "broadcast"), and a sample ends when the last one is delivered.
+perf.add('storage.local-set-listened', {
+  ops: 1000,
+  async setup() {
+    needLocalStorage();
+    this.frame = document.createElement('iframe');
+    const loaded = new Promise((resolve) => { this.frame.onload = resolve; });
+    this.frame.srcdoc = '<!doctype html><title>listener</title>';
+    document.body.append(this.frame);
+    await loaded;
+    this.round = 0;
+    this.last = null;
+    this.done = null;
+    this.frame.contentWindow.addEventListener('storage', (e) => {
+      if (e.key === 'perf-listened' && e.newValue === this.last && this.done) { const done = this.done; this.done = null; done(); }
+    });
+  },
+  run(n) {
+    // Each sample's values are its own, so only this sample's last event ends it.
+    const round = ++this.round;
+    return new Promise((resolve) => {
+      this.last = round + ':' + (n - 1);
+      this.done = resolve;
+      for (let i = 0; i < n; i++) localStorage.setItem('perf-listened', round + ':' + i);
+    });
+  },
+  teardown() { localStorage.removeItem('perf-listened'); this.frame.remove(); },
+});
+</script>

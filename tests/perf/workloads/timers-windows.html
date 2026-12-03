@@ -1,0 +1,71 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Window tasks across windows</title>
+<!-- Tasks on a window's event loop that name their Window: postMessage to this window and to a
+     frame's, setTimeout(0) and postMessage interleaved, and a setTimeout(0) batch in a frame's
+     window. Each task's document is checked for being fully active before it runs - for a frame,
+     its ancestors' too. Moved from the timing-only Crane WPT pages crane/bfa-cost-tasks.html and
+     crane/bfa-cost-timers.html (lane perfmove1, GitHub #27); this window's setTimeout(0) batch is
+     timers.set-timeout-batch (workloads/timers.html). -->
+<script src="../harness.js"></script>
+<script>
+// A frame for the frame rows, made in setup and removed in teardown.
+function makeFrame(ctx) {
+  ctx.frame = document.createElement('iframe');
+  document.body.append(ctx.frame);
+  if (!ctx.frame.contentWindow) throw new perf.Unsupported("an iframe's window");
+  return ctx.frame.contentWindow;
+}
+// n messages posted to `target`, heard on `target`.
+function messages(target, n) {
+  return new Promise((resolve) => {
+    let left = n;
+    function onMessage(e) {
+      if (e.data !== 'perf') return;
+      if (--left === 0) { target.removeEventListener('message', onMessage); resolve(); }
+    }
+    target.addEventListener('message', onMessage);
+    for (let i = 0; i < n; i++) target.postMessage('perf', '*');
+  });
+}
+// n setTimeout(0) in `win`, scheduled together (no nesting clamp).
+function timeouts(win, n) {
+  return new Promise((resolve) => {
+    let left = n;
+    for (let i = 0; i < n; i++) win.setTimeout(() => { if (--left === 0) resolve(); }, 0);
+  });
+}
+
+perf.add('timers.post-message-self', {
+  ops: 1000,
+  run(n) { return messages(window, n); },
+});
+perf.add('timers.post-message-frame', {
+  ops: 1000,
+  setup() { this.win = makeFrame(this); },
+  run(n) { return messages(this.win, n); },
+  teardown() { this.frame.remove(); },
+});
+// One op: a setTimeout(0) and a postMessage, queued alternately on two task sources.
+perf.add('timers.timeout-and-message', {
+  ops: 1000,
+  run(n) {
+    return new Promise((resolve) => {
+      let left = 2 * n;
+      const done = () => { if (--left === 0) { window.removeEventListener('message', onMessage); resolve(); } };
+      function onMessage(e) { if (e.data === 'perf-mixed') done(); }
+      window.addEventListener('message', onMessage);
+      for (let i = 0; i < n; i++) {
+        setTimeout(done, 0);
+        window.postMessage('perf-mixed', '*');
+      }
+    });
+  },
+});
+perf.add('timers.set-timeout-batch-frame', {
+  ops: 1000,
+  setup() { this.win = makeFrame(this); },
+  run(n) { return timeouts(this.win, n); },
+  teardown() { this.frame.remove(); },
+});
+</script>

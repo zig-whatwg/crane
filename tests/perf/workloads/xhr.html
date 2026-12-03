@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>XMLHttpRequest on loopback</title>
+<!-- Asynchronous XMLHttpRequests one after another, 1 KB each from the benchmark server: the
+     XHR side of fetch.loopback-small (workloads/fetch.html). Moved from the timing-only Crane
+     WPT page crane/xw1-xhr-async-cost.html (lane perfmove1, GitHub #27). -->
+<script src="../harness.js"></script>
+<script>
+function get(url) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('GET', url);
+    x.onload = () => (x.status === 200 ? resolve(x.responseText.length) : reject(new Error('status ' + x.status)));
+    x.onerror = () => reject(new Error('network error'));
+    x.send();
+  });
+}
+perf.add('xhr.loopback-small', {
+  ops: 100,
+  setup() { if (typeof XMLHttpRequest !== 'function') throw new perf.Unsupported('XMLHttpRequest'); },
+  async run(n) { let k = 0; for (let i = 0; i < n; i++) k += await get('/__perf/bytes?n=1024'); this.sink = k; },
+});
+</script>
