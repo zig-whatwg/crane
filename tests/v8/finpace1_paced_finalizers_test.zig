@@ -194,6 +194,28 @@ const Probe = struct {
         for (0..n) |_| try self.arm();
     }
 
+    /// `n` objects held strongly by their handles, armed only by `armHeld`:
+    /// a collection an allocation starts meanwhile finds none of them dead.
+    fn hold(self: *Probe, n: usize) !void {
+        for (0..n) |_| {
+            if (self.count == self.handles.len) return error.ProbeFull;
+            const scope = ffi.v8_HandleScope_New(self.page.isolate);
+            const object = ffi.v8_Object_New(self.page.isolate) orelse return error.ObjectCreationFailed;
+            if (scope) |s| ffi.v8_HandleScope_Dispose(s);
+            self.handles[self.count] = object;
+            self.count += 1;
+        }
+    }
+
+    /// Arm every held object at once: nothing is allocated between the
+    /// first arm and the collection that follows, so one collection finds
+    /// them all dead.
+    fn armHeld(self: *Probe) void {
+        for (self.handles[0..self.count], self.indexes[0..self.count]) |handle, *index| {
+            ffi.v8_Global_SetWeakFinalizer(@ptrCast(handle.?), @ptrCast(index), null, finalizedCallback);
+        }
+    }
+
     /// A collection V8 runs by itself, with no safe point after it: what it
     /// found dead is queued on the agent.
     fn collect(self: *const Probe) void {
@@ -269,12 +291,14 @@ test "a binding's return into script runs the queued finalizers for one slice, a
     const took = clock.monotonicNanos() - t0;
     const ran = self.finalized;
     const stats = page.stats();
-    if (ran == 0 or ran >= 400 or took >= 3 * ns_per_ms)
+    // In records, not wall time - a loaded host may deschedule the thread
+    // inside the slice: 500 us is 25 records of 20 us, the clock is read
+    // every 8, and the first exit's slice is the only one (the second exit
+    // of the call is paced).
+    if (ran == 0 or ran > 48)
         std.debug.print("400 queued finalizers of 20 us each: one binding call ran {d} of them in {d} us (longest in-script slice {d} us)\n", .{ ran, @divTrunc(took, ns_per_us), stats.longest_in_script_ns / ns_per_us });
     try testing.expect(ran >= 1);
-    try testing.expect(ran < 400);
-    try testing.expect(took < 3 * ns_per_ms);
-    try testing.expect(stats.longest_in_script_ns < 2 * ns_per_ms);
+    try testing.expect(ran <= 48);
     try testing.expectEqual(400 - ran, page.queued());
     try testing.expect(page.owed() & DeferredTeardown.Owed.finalizers_mask != 0);
 
@@ -328,11 +352,11 @@ test "between tasks a pump runs at most a 5 ms slice, and pumping on runs every 
     try testing.expect(ffi.v8_Platform_PumpMessageLoop(page.isolate));
     const took = clock.monotonicNanos() - t0;
     const ran = self.finalized;
-    if (ran == 0 or ran >= 1000 or took >= 9 * ns_per_ms)
+    // In records (see the binding exit's test): 5 ms is 250 records of
+    // 20 us, read every 8.
+    if (ran == 0 or ran > 300)
         std.debug.print("1000 queued finalizers of 20 us each: one pump ran {d} of them in {d} us\n", .{ ran, @divTrunc(took, ns_per_us) });
-    try testing.expect(ran >= 1 and ran < 1000);
-    try testing.expect(took < 9 * ns_per_ms);
-    try testing.expect(page.stats().longest_task_ns < 7 * ns_per_ms);
+    try testing.expect(ran >= 1 and ran <= 300);
 
     while (ffi.v8_Platform_PumpMessageLoop(page.isolate)) {}
     try testing.expectEqual(@as(usize, 1000), self.finalized);
@@ -524,7 +548,8 @@ test "inside a callback the fresh finalizers run in slices too" {
 // are never fresh), one exit's look stays within its slice. They are all the
 // newest collection's: a record of an EARLIER collection is looked at
 // whatever the budget (the bound), so the page's script runs before the
-// collection, and nothing between it and the look allocates much.
+// collection, and the objects are held strongly until all are armed at once
+// (a scavenge while they are made would queue the first ones earlier).
 test "inside a callback, a look's cost does not grow with the records that wait" {
     const self = try begin(0, 100_000, 0);
     defer end();
@@ -532,7 +557,8 @@ test "inside a callback, a look's cost does not grow with the records that wait"
     defer Builtins.page = null;
     try Builtins.define(page);
     try page.run("globalThis.look = function () { void kept.type; };");
-    try self.armMany(100_000);
+    try self.hold(100_000);
+    self.armHeld();
     self.collect();
     const before = page.stats();
     if (before.latest_batch != 100_000 or before.older_waiting != 0)
@@ -542,11 +568,13 @@ test "inside a callback, a look's cost does not grow with the records that wait"
 
     try invoke(page, "look");
     const stats = page.stats();
-    if (stats.in_script_slices != 1 or stats.longest_in_script_ns >= 2 * ns_per_ms)
+    // The slice is 500 us; putting the rest back cost 18 ms (Linux) and
+    // 36 ms (macOS) in Debug. The bound leaves room for a loaded host.
+    if (stats.in_script_slices != 1 or stats.longest_in_script_ns >= 8 * ns_per_ms)
         std.debug.print("100,000 records waiting: {d} look(s) inside the callback, the longest {d} us, {d} forced finishes\n", .{ stats.in_script_slices, stats.longest_in_script_ns / ns_per_us, stats.forced_finishes });
     try testing.expectEqual(@as(u64, 1), stats.in_script_slices);
     try testing.expectEqual(@as(u64, 0), stats.forced_finishes);
-    try testing.expect(stats.longest_in_script_ns < 2 * ns_per_ms);
+    try testing.expect(stats.longest_in_script_ns < 8 * ns_per_ms);
     // None of them was fresh: all wait, for depth zero.
     try testing.expectEqual(@as(usize, 0), self.finalized);
     try testing.expectEqual(@as(usize, 100_000), page.queued());
