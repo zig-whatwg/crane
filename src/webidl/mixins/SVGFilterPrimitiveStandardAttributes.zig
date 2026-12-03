@@ -40,6 +40,7 @@ pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return try SVGFilterPrimitiveStandardAttributesImpl.get_height(instance);
 }
 
+/// Extended attributes: [SameObject]
 pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
     return try SVGFilterPrimitiveStandardAttributesImpl.get_result(instance);
 }

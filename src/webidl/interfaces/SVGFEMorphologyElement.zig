@@ -115,7 +115,11 @@ pub const SVGFEMorphologyElement = struct {
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
         pub const same_object_attributes = .{
+            "in1",
             "operator",
+            "radiusX",
+            "radiusY",
+            "result",
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
@@ -269,7 +273,11 @@ pub const SVGFEMorphologyElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_in1: ?*runtime.Instance = null,
             cached_operator: ?*runtime.Instance = null,
+            cached_radiusX: ?*runtime.Instance = null,
+            cached_radiusY: ?*runtime.Instance = null,
+            cached_result: ?*runtime.Instance = null,
             _internal: ?*SVGFEMorphologyElementImpl.InternalState = null,
         },
     );
@@ -398,8 +406,17 @@ pub const SVGFEMorphologyElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEMorphologyElementImpl.get_in1(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_in1) |cached| {
+            return cached;
+        }
+        const value = try SVGFEMorphologyElementImpl.get_in1(instance);
+        try @import("dom").same_object_cache.made(instance, value, "in1", .per_miss);
+        state.own.cached_in1 = value;
+        return value;
     }
 
     /// Extended attributes: [SameObject]
@@ -415,12 +432,30 @@ pub const SVGFEMorphologyElement = struct {
         return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_radiusX(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEMorphologyElementImpl.get_radiusX(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_radiusX) |cached| {
+            return cached;
+        }
+        const value = try SVGFEMorphologyElementImpl.get_radiusX(instance);
+        try @import("dom").same_object_cache.made(instance, value, "radiusX", .per_miss);
+        state.own.cached_radiusX = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_radiusY(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFEMorphologyElementImpl.get_radiusY(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_radiusY) |cached| {
+            return cached;
+        }
+        const value = try SVGFEMorphologyElementImpl.get_radiusY(instance);
+        try @import("dom").same_object_cache.made(instance, value, "radiusY", .per_miss);
+        state.own.cached_radiusY = value;
+        return value;
     }
 
     pub const get_x = mixins.SVGFilterPrimitiveStandardAttributes.get_x;
@@ -431,5 +466,16 @@ pub const SVGFEMorphologyElement = struct {
 
     pub const get_height = mixins.SVGFilterPrimitiveStandardAttributes.get_height;
 
-    pub const get_result = mixins.SVGFilterPrimitiveStandardAttributes.get_result;
+    /// Extended attributes: [SameObject]
+    pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_result) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_result(instance);
+        try @import("dom").same_object_cache.made(instance, value, "result", .per_miss);
+        state.own.cached_result = value;
+        return value;
+    }
 };

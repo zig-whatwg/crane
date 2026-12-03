@@ -10,6 +10,7 @@ const duplicates = @import("duplicates.zig");
 const member_overrides = @import("member_overrides.zig");
 const member_removals = @import("member_removals.zig");
 const include_removals = @import("include_removals.zig");
+const alias_removals = @import("alias_removals.zig");
 const type_registry_mod = @import("type_registry.zig");
 
 // Re-export TypeRegistry and TypeKind from type_registry module for backward compatibility
@@ -703,6 +704,54 @@ pub const IR = struct {
             // Printed, not logged: the caller reports the error.
             std.debug.print("  error: include_removals.zig lists {s} includes {s}, which no includes statement says: delete the entry\n", .{ entry.target, entry.mixin });
             return error.StaleIncludeRemoval;
+        }
+    }
+
+    /// After finish(): leave each alias_removals.zig name out of its
+    /// interface's [LegacyWindowAlias] (golden rule 2). A list left with one
+    /// name becomes that name, the same extended attribute in WebIDL's
+    /// identifier form; a list left with none goes. An entry whose interface
+    /// the sources define without that alias is stale - the snapshot update
+    /// that dropped the alias drops the entry too; sources without the
+    /// interface (a test's own IDL) say nothing.
+    pub fn removeWindowAliases(self: *IR, entries: []const alias_removals.Removal) !void {
+        const arena = self.merged.allocator();
+        for (entries) |entry| {
+            const iface = self.interfaces.getPtr(entry.interface) orelse continue;
+            var removed = false;
+            for (iface.extAttrs.items, 0..) |*attr, i| {
+                if (!std.mem.eql(u8, attr.name, "LegacyWindowAlias")) continue;
+                const rhs = attr.rhs orelse continue;
+                switch (rhs) {
+                    .identifier => |name| if (std.mem.eql(u8, name, entry.alias)) {
+                        _ = iface.extAttrs.orderedRemove(i);
+                        removed = true;
+                    },
+                    .identifierList => |names| {
+                        var kept = std.ArrayList([]const u8).empty;
+                        for (names) |name| {
+                            if (std.mem.eql(u8, name, entry.alias)) {
+                                removed = true;
+                                continue;
+                            }
+                            try kept.append(arena, name);
+                        }
+                        if (!removed) continue;
+                        switch (kept.items.len) {
+                            0 => _ = iface.extAttrs.orderedRemove(i),
+                            1 => attr.rhs = .{ .identifier = kept.items[0] },
+                            else => attr.rhs = .{ .identifierList = kept.items },
+                        }
+                    },
+                    else => {},
+                }
+                break;
+            }
+            if (!removed) {
+                // Printed, not logged: the caller reports the error.
+                std.debug.print("  error: alias_removals.zig lists {s} on {s}, whose [LegacyWindowAlias] does not name it: delete the entry\n", .{ entry.alias, entry.interface });
+                return error.StaleAliasRemoval;
+            }
         }
     }
 

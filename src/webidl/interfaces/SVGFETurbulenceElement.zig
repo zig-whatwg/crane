@@ -118,8 +118,13 @@ pub const SVGFETurbulenceElement = struct {
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
         pub const same_object_attributes = .{
+            "baseFrequencyX",
+            "baseFrequencyY",
+            "numOctaves",
+            "seed",
             "stitchTiles",
             "type",
+            "result",
         };
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
@@ -278,8 +283,13 @@ pub const SVGFETurbulenceElement = struct {
         Meta.BaseType,
         Meta.MixinTypes,
         struct {
+            cached_baseFrequencyX: ?*runtime.Instance = null,
+            cached_baseFrequencyY: ?*runtime.Instance = null,
+            cached_numOctaves: ?*runtime.Instance = null,
+            cached_seed: ?*runtime.Instance = null,
             cached_stitchTiles: ?*runtime.Instance = null,
             cached_type: ?*runtime.Instance = null,
+            cached_result: ?*runtime.Instance = null,
             _internal: ?*SVGFETurbulenceElementImpl.InternalState = null,
         },
     );
@@ -428,20 +438,56 @@ pub const SVGFETurbulenceElement = struct {
         }
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_baseFrequencyX(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFETurbulenceElementImpl.get_baseFrequencyX(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_baseFrequencyX) |cached| {
+            return cached;
+        }
+        const value = try SVGFETurbulenceElementImpl.get_baseFrequencyX(instance);
+        try @import("dom").same_object_cache.made(instance, value, "baseFrequencyX", .per_miss);
+        state.own.cached_baseFrequencyX = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_baseFrequencyY(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFETurbulenceElementImpl.get_baseFrequencyY(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_baseFrequencyY) |cached| {
+            return cached;
+        }
+        const value = try SVGFETurbulenceElementImpl.get_baseFrequencyY(instance);
+        try @import("dom").same_object_cache.made(instance, value, "baseFrequencyY", .per_miss);
+        state.own.cached_baseFrequencyY = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_numOctaves(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFETurbulenceElementImpl.get_numOctaves(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_numOctaves) |cached| {
+            return cached;
+        }
+        const value = try SVGFETurbulenceElementImpl.get_numOctaves(instance);
+        try @import("dom").same_object_cache.made(instance, value, "numOctaves", .per_miss);
+        state.own.cached_numOctaves = value;
+        return value;
     }
 
+    /// Extended attributes: [SameObject]
     pub fn get_seed(instance: *runtime.Instance) anyerror!*runtime.Instance {
-        return try SVGFETurbulenceElementImpl.get_seed(instance);
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_seed) |cached| {
+            return cached;
+        }
+        const value = try SVGFETurbulenceElementImpl.get_seed(instance);
+        try @import("dom").same_object_cache.made(instance, value, "seed", .per_miss);
+        state.own.cached_seed = value;
+        return value;
     }
 
     /// Extended attributes: [SameObject]
@@ -478,5 +524,16 @@ pub const SVGFETurbulenceElement = struct {
 
     pub const get_height = mixins.SVGFilterPrimitiveStandardAttributes.get_height;
 
-    pub const get_result = mixins.SVGFilterPrimitiveStandardAttributes.get_result;
+    /// Extended attributes: [SameObject]
+    pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        const state = instance.getState(State);
+        // [SameObject] - Return cached instance
+        if (state.own.cached_result) |cached| {
+            return cached;
+        }
+        const value = try mixins.SVGFilterPrimitiveStandardAttributes.get_result(instance);
+        try @import("dom").same_object_cache.made(instance, value, "result", .per_miss);
+        state.own.cached_result = value;
+        return value;
+    }
 };

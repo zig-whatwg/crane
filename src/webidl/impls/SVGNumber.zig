@@ -1,53 +1,48 @@
-//! Implementation for SVGNumber interface
+//! SVG 2 4.5.1: a number. A detached SVGNumber (createSVGNumber) holds its
+//! own value; one reflecting an element of an SVGNumberList's base value
+//! arrives with the list interfaces (lane svgtyped1 batch B).
+//! https://w3c.github.io/svgwg/svg2-draft/types.html#InterfaceSVGNumber
 
 const std = @import("std");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
-const typedefs = @import("typedefs");
-const enums = @import("enums");
-const dictionaries = @import("dictionaries");
-const callbacks = @import("callbacks");
-const SVGNumber = interfaces.SVGNumber;
 
-pub const State = SVGNumber.State;
+pub const State = interfaces.SVGNumber.State;
 
-pub const ImplError = error{
-    NotImplemented,
+pub const InternalState = struct {
+    allocator: std.mem.Allocator,
+    /// The SVGNumber's value: "createSVGNumber ... whose value is 0".
+    value: f32 = 0,
 };
 
-/// Internal state for implementation-specific data
-/// Implementations can replace this with a real struct containing:
-/// - Private data not exposed via WebIDL attributes
-/// - Cached computations, buffers, etc.
-pub const InternalState = struct {};
-
-/// Initialize instance (creates the instance)
-pub fn init(
-    allocator: std.mem.Allocator,
-    comptime StateType: type,
-    vtable: *const runtime.VTable,
-    ctx: runtime.Context,
-) !*runtime.Instance {
-    const instance = try runtime.Instance.init(allocator, StateType, vtable, ctx);
-    // TODO: Initialize your instance state here if needed
-    return instance;
+/// Initialize only this interface's state; the generated chain owns storage.
+pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, comptime StateType: type, args: anytype) !void {
+    _ = args;
+    const internal = try allocator.create(InternalState);
+    internal.* = .{ .allocator = allocator };
+    instance.getState(StateType).own._internal = internal;
 }
 
-/// Deinitialize instance
-pub fn deinit(instance: *runtime.Instance) void {
-    // TODO: Clean up your instance resources here
-    _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
+pub fn deinitOwn(instance: *runtime.Instance) void {
+    const state = instance.getState(State);
+    if (state.own._internal) |internal| {
+        internal.allocator.destroy(internal);
+        state.own._internal = null;
+    }
 }
 
-/// Getter for value
+fn internalOf(instance: *runtime.Instance) !*InternalState {
+    const state = instance.stateAs(State) orelse return error.TypeError;
+    return state.own._internal orelse error.InvalidStateError;
+}
+
+/// value getter: the SVGNumber's value.
 pub fn get_value(instance: *runtime.Instance) anyerror!f32 {
-    _ = instance;
-    return error.NotImplemented;
+    return (try internalOf(instance)).value;
 }
 
-/// Setter for value
+/// value setter steps 1-3 (a detached number is never read only and
+/// reflects nothing).
 pub fn set_value(instance: *runtime.Instance, value: f32) anyerror!void {
-    _ = instance;
-    _ = value;
-    return error.NotImplemented;
+    (try internalOf(instance)).value = value;
 }
