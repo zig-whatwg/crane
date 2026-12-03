@@ -549,6 +549,8 @@ pub const Runner = struct {
     /// Each pin's label (`engines.pinLabel`), held as long as the Runner:
     /// an Outcome names it.
     label_bufs: [max_pins][32]u8 = undefined,
+    /// The profile root, absolute: what `launchNames` builds on.
+    profile_abs: []const u8 = "",
 
     pub fn init(gpa: Allocator, io: Io, config: Config) Runner {
         return .{ .gpa = gpa, .io = io, .config = config, .live = .{ .io = io } };
@@ -573,6 +575,12 @@ pub const Runner = struct {
         defer self.journal_file.close(self.io);
         self.journal_writer = self.journal_file.writer(self.io, &self.journal_buf);
         try cwd.createDirPath(self.io, self.config.profile_root);
+        // What a launch shows its engine is one length for every pin (`launchNames`).
+        var names_arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer names_arena.deinit();
+        self.profile_abs = try cwd.realPathFileAlloc(self.io, self.config.profile_root, names_arena.allocator());
+        try linkConsoles(self.io, names_arena.allocator(), self.profile_abs, self.config.pins);
+        defer unlinkConsoles(self.io, names_arena.allocator(), self.profile_abs, self.config.pins);
 
         self.server = try server_mod.Server.start(self.gpa, self.io, .{
             .root = self.config.root,
@@ -670,7 +678,7 @@ pub const Runner = struct {
         defer collector_arena.deinit();
         self.launches += 1;
 
-        const token = (try launchNames(arena, self.config.profile_root, label, pin_index, pin, page_index, run_index, 0)).token;
+        const token = (try launchNames(arena, self.profile_abs, pin_index, pin, page_index, run_index, 0)).token;
         const time = try self.nowRfc3339(arena);
         const n_instances: u32 = if (page.kind == .instances) @min(page.instances, max_instances) else 1;
 
@@ -799,14 +807,14 @@ pub const Runner = struct {
                 std.posix.kill(u.pid, .KILL) catch {};
             };
             for (0..started) |i| {
-                const dir = std.fmt.allocPrint(arena, "{s}/{s}.{d}", .{ self.config.profile_root, token, i }) catch continue;
+                const dir = (launchNames(arena, self.profile_abs, pin_index, pin, page_index, run_index, i) catch continue).profile;
                 Io.Dir.cwd().deleteTree(self.io, dir) catch {};
             }
         }
 
         var k: usize = 0;
         while (k < n_instances) : (k += 1) {
-            const names = try launchNames(arena, self.config.profile_root, label, pin_index, pin, page_index, run_index, k);
+            const names = try launchNames(arena, self.profile_abs, pin_index, pin, page_index, run_index, k);
             const inst_token = names.instance_token;
             const profile = names.profile;
             try Io.Dir.cwd().createDirPath(self.io, profile);
@@ -1027,7 +1035,25 @@ pub fn warmupFloorFor(page: suite_mod.Page, warmup: u32, warmup_ms: u32) WarmupF
 /// lane's cost pair (`--collected`) or its pressure pass (`--pressure`).
 /// The names one launch shows its engine: the token the page's URL carries
 /// (`?perf=<token>`, and an instance's `<token>.<k>`), the profile directory,
-/// and the binary the engine is started as.
+/// and the binary the engine is started as (argv[0], and its directory the
+/// working directory a Crane console runs in).
+///
+/// None of them names the engine's role, and each is one length for every
+/// pin: they come from the pin's INDEX ("e00", "e01", ... - up to max_pins,
+/// two digits), never its name. The role's name stays in the journal, the
+/// logs and the reports, which a person reads and the engine never does.
+/// Lane perfmove1 (2026-12-03, GitHub #27): with the token "<engine name>.
+/// <page>.<run>", a base-vs-base pair of one console read dom.dialog-modal
+/// 1.045 and url.anchor-search-get 1.242 with the launches apart, and the same
+/// with the two copies swapped - the gap followed the role, because the
+/// base's document URL ("crane_base") was 5 bytes longer than the tip's
+/// ("crane"), and those rows' cost moves with the document URL's length (the
+/// same pages with the URL set to one length read 0.993 and 1.004). A Crane
+/// console is started through `<profile root>/bin/e<NN>/<its file name>`, a
+/// link to its own directory (`linkConsoles`), so that its path - "tip-<sha>"
+/// against "main-<sha>" - is one length too: the path an engine is started as
+/// is on its initial stack (argv[0], the executable path), which moves where
+/// its stack starts. `profile_root` is absolute (Runner.run resolves it).
 pub const LaunchNames = struct {
     token: []const u8,
     instance_token: []const u8,
@@ -1035,15 +1061,62 @@ pub const LaunchNames = struct {
     binary: []const u8,
 };
 
-pub fn launchNames(arena: Allocator, profile_root: []const u8, label: []const u8, pin_index: usize, pin: engines.Pin, page_index: u32, run_index: u32, instance: usize) Allocator.Error!LaunchNames {
-    _ = pin_index;
-    const token = try std.fmt.allocPrint(arena, "{s}.{d}.{d}", .{ label, page_index, run_index });
+pub fn launchNames(arena: Allocator, profile_root: []const u8, pin_index: usize, pin: engines.Pin, page_index: u32, run_index: u32, instance: usize) Allocator.Error!LaunchNames {
+    const token = try std.fmt.allocPrint(arena, "e{d:0>2}.{d}.{d}", .{ pin_index, page_index, run_index });
     return .{
         .token = token,
         .instance_token = try std.fmt.allocPrint(arena, "{s}.{d}", .{ token, instance }),
         .profile = try std.fmt.allocPrint(arena, "{s}/{s}.{d}", .{ profile_root, token, instance }),
-        .binary = pin.binary,
+        .binary = if (startedThroughLink(pin.name)) try consoleLink(arena, profile_root, pin_index, pin.binary) else pin.binary,
     };
+}
+
+/// Crane's consoles are the pins a pair compares (tip and base, a shared
+/// window's tips): each is started through a link of one length. A browser
+/// is started as itself - an app bundle finds its frameworks from its own path.
+fn startedThroughLink(name: engines.Name) bool {
+    return switch (name) {
+        .crane, .crane_fast, .crane_base, .crane_control => true,
+        else => false,
+    };
+}
+
+/// `<profile root>/bin/e<NN>/<the binary's file name>`.
+fn consoleLink(arena: Allocator, profile_root: []const u8, pin_index: usize, binary: []const u8) Allocator.Error![]const u8 {
+    return std.fmt.allocPrint(arena, "{s}/bin/e{d:0>2}/{s}", .{ profile_root, pin_index, std.fs.path.basename(binary) });
+}
+
+/// The links `launchNames` starts each Crane console through: `<profile
+/// root>/bin/e<NN>` to the directory its binary is in (the console reads its
+/// snapshot from its working directory, which is that link).
+fn linkConsoles(io: Io, arena: Allocator, profile_root: []const u8, pins: []const engines.Pin) !void {
+    const bin_dir = try std.fmt.allocPrint(arena, "{s}/bin", .{profile_root});
+    try Io.Dir.cwd().createDirPath(io, bin_dir);
+    var dir = try Io.Dir.cwd().openDir(io, bin_dir, .{});
+    defer dir.close(io);
+    for (pins, 0..) |pin, i| {
+        if (!startedThroughLink(pin.name)) continue;
+        const target = try Io.Dir.cwd().realPathFileAlloc(io, std.fs.path.dirname(pin.binary) orelse ".", arena);
+        const name = try std.fmt.allocPrint(arena, "e{d:0>2}", .{i});
+        dir.deleteFile(io, name) catch |err| switch (err) {
+            error.FileNotFound => {},
+            else => return err,
+        };
+        try dir.symLink(io, target, name, .{ .is_directory = true });
+    }
+}
+
+/// Removes the links `linkConsoles` made (the links alone: never what they point at).
+fn unlinkConsoles(io: Io, arena: Allocator, profile_root: []const u8, pins: []const engines.Pin) void {
+    const bin_dir = std.fmt.allocPrint(arena, "{s}/bin", .{profile_root}) catch return;
+    var dir = Io.Dir.cwd().openDir(io, bin_dir, .{}) catch return;
+    for (pins, 0..) |pin, i| {
+        if (!startedThroughLink(pin.name)) continue;
+        const name = std.fmt.allocPrint(arena, "e{d:0>2}", .{i}) catch continue;
+        dir.deleteFile(io, name) catch {};
+    }
+    dir.close(io);
+    Io.Dir.cwd().deleteDir(io, bin_dir) catch {};
 }
 
 pub const Pass = enum { default, memory, pressure };
@@ -1738,9 +1811,7 @@ test "a launch shows its engine nothing of its role: a tip's and a base's page U
         var urls: [2][]const u8 = undefined;
         var launches: [2]engines.Launch = undefined;
         for (pins, 0..) |pin, i| {
-            var w: Io.Writer.Allocating = .init(a);
-            try engines.writePinLabel(&w.writer, &pins, i);
-            names[i] = try launchNames(a, "/w/out/profiles", w.written(), i, pin, @intCast(page_index), @intCast(run), instance);
+            names[i] = try launchNames(a, "/w/out/profiles", i, pin, @intCast(page_index), @intCast(run), instance);
             urls[i] = try passUrl(a, 8123, page, names[i].instance_token, 10, 3, 200, 500, pass);
             var launched = pin;
             launched.binary = names[i].binary;
@@ -1757,7 +1828,42 @@ test "a launch shows its engine nothing of its role: a tip's and a base's page U
         try testing.expectEqual(launches[0].env.len, launches[1].env.len);
     };
     // Up to max_pins consoles (a shared window's tips): every index one length.
-    const first = try launchNames(a, "/p", "crane", 0, tip, 0, 0, 0);
-    const last = try launchNames(a, "/p", "crane-4", max_pins - 1, tip, 0, 0, 0);
+    const first = try launchNames(a, "/p", 0, tip, 0, 0, 0);
+    const last = try launchNames(a, "/p", max_pins - 1, tip, 0, 0, 0);
     try testing.expectEqual(first.token.len, last.token.len);
+}
+
+test "a Crane console is started through a link of one length to its own directory; the run removes the link, never the console" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "bins/tip-7396e9891");
+    try tmp.dir.createDirPath(io, "bins/main-1020309005");
+    try tmp.dir.writeFile(io, .{ .sub_path = "bins/tip-7396e9891/repl", .data = "tip" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "bins/main-1020309005/repl", .data = "base" });
+    try tmp.dir.createDirPath(io, "out/profiles");
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const profile_root = try std.fmt.allocPrint(a, "{s}/out/profiles", .{root});
+    const pins = [_]engines.Pin{
+        .{ .name = .crane, .version = "t", .build = "b", .binary = try std.fmt.allocPrint(a, "{s}/bins/tip-7396e9891/repl", .{root}), .sha256 = "" },
+        .{ .name = .crane_base, .version = "b", .build = "b", .binary = try std.fmt.allocPrint(a, "{s}/bins/main-1020309005/repl", .{root}), .sha256 = "" },
+        .{ .name = .chrome, .version = "c", .build = "b", .binary = "/Applications/Chrome.app/Contents/MacOS/Chrome", .sha256 = "" },
+    };
+    try linkConsoles(io, a, profile_root, &pins);
+    const tip = try launchNames(a, profile_root, 0, pins[0], 0, 0, 0);
+    const base = try launchNames(a, profile_root, 1, pins[1], 0, 0, 0);
+    try testing.expectEqual(tip.binary.len, base.binary.len);
+    // Each link reaches its own console.
+    var buf: [8]u8 = undefined;
+    try testing.expectEqualStrings("tip", try Io.Dir.cwd().readFile(io, tip.binary, &buf));
+    try testing.expectEqualStrings("base", try Io.Dir.cwd().readFile(io, base.binary, &buf));
+    // A browser is started as itself.
+    try testing.expectEqualStrings(pins[2].binary, (try launchNames(a, profile_root, 2, pins[2], 0, 0, 0)).binary);
+    unlinkConsoles(io, a, profile_root, &pins);
+    try testing.expectError(error.FileNotFound, tmp.dir.access(io, "out/profiles/bin", .{}));
+    try testing.expectEqualStrings("tip", try tmp.dir.readFile(io, "bins/tip-7396e9891/repl", &buf));
+    try testing.expectEqualStrings("base", try tmp.dir.readFile(io, "bins/main-1020309005/repl", &buf));
 }
