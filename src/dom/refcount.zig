@@ -753,6 +753,24 @@ pub fn holderDeref(node: *NodeBase) void {
     unledgeredDeref(node, "a holder");
 }
 
+/// Whether the counts free `document` - a Document whose holder has just
+/// let it go (`holderDeref`) - by themselves: it is queued as garbage
+/// already, or something still holds it or a tree of it (its wrapper, a
+/// holder, a node of its tree, a held detached tree - decision D6), whose
+/// end queues it. False where the counts cannot free it: its realm has no
+/// deferred teardown queue (an engine-less realm), or the queue is closed
+/// (its agent ending) - the holder then frees it itself, as before the
+/// counts decided (the realm's or the Browser's end).
+pub fn countsFreeDocument(document: *NodeBase) bool {
+    const instance = document.registeredInstance() orelse return false;
+    const queue = refcount_teardown.queueOf(instance) orelse return false;
+    if (queue.closed) return false;
+    if (document.rc_flags.garbage) return true;
+    if (document.subtree_holds != 0) return true;
+    const counts = countsOfDocumentNode(document) orelse return false;
+    return counts.foreign_holds != 0 or counts.foreign_roots != 0;
+}
+
 /// `ref` without a ledger, for the references production takes before step 7
 /// wires one to the agent: a violation is an error log naming `who`.
 fn unledgeredRef(node: *NodeBase, comptime who: []const u8) void {
