@@ -1,0 +1,20 @@
+# Architecture: A document goes after every tree that names it - count its detached roots, and free an unheld hosted tree with its host
+
+**Date**: 2026-12-03
+**Lesson**: Under reference counting, a Document can be garbage at the same moment as trees that still name it. Its free must wait for them: count its detached roots, and let a host's teardown free the unheld shadow tree it owns, instead of queueing that tree behind the document.
+
+**Why**: A node's teardown reads its node document. An element's own teardown steps reach the document's per-document tables, for example `dom.document_rendering.unblock` for a script or a link element. The deferred teardown queue frees each garbage root as its own item. Nothing ordered a document's item after the items of other trees that name it. WebKit gets the order for free: every node counts in its document's referencing-node count (Node::Node and Node::~Node), and the Document is deleted only when that count reaches zero (Document::decrementReferencingNodeCount). Blink traces each node's tree scope.
+
+**What Happened**: The net under "a node keeps its document" (`Node.liveOwnerDocument`: a generation check that answers InvalidStateError plus a warning instead of the freed object) fired 186 times in 68 files of one full bug-finding sweep. That is 127 files across three runs, with the set moving between runs as collection timing moved. The warning printed after a file's results, so it read like noise from teardown. A trace (lane docfree1) logged three things: each Document's free with its stack, the order in which the queue settles and runs each root, and the read with its stack. All 28 reads in 7 files were `HTMLScriptElement`/`HTMLLinkElement` deinit -> `unblock` -> `get_ownerDocument`. Three owners freed the document first:
+- **The tree's last hold ending.** It re-checked the document (`adjustForeign` -> `documentLowered` -> settle) before it settled the tree itself, so the FIFO queue held [document, tree].
+- **A host torn down in its document's one-go teardown.** It handed its shadow root to the queue as a root of its own (`refcount.hostGone`), which put it behind the document.
+- **`Document.deinitOwn`.** It freed its template contents owner document outright, before Node's part of the same teardown freed the templates whose contents name it, and whatever held a node of it.
+
+**Fix**:
+1. `DocumentCounts.foreign_roots` counts the detached trees of a document not freed yet, held or not: the nodes flagged `foreign`, kept at the six places refcount.zig sets or clears the flag. A Document is garbage only when that count and its foreign holds are both zero. A root's free, link, hosting, or adoption out re-checks the document. Reordering the two settles alone would not hold, because the queue runs fresh trees newest first.
+2. `refcount.hostTornDown`: a host's teardown frees its unheld shadow tree with it, as WebKit's `Element::~Element` drops the host's reference to its shadow root (Element.cpp `removeShadowRoot`). A held tree lives on as before.
+3. The template contents owner document goes the counts' way (`refcount.countsFreeDocument`). It is freed outright only where no queue can free it.
+4. The cycle check: a held detached root is already a foreign hold (D6), so a Document-owned holder that releases only at the document's teardown already makes the document wait today. An unheld root is garbage and queued. Pin the release path with a leak test: tests/html/docfree1_node_document_lifetime_test.zig.
+5. The red tests step the queue one slice at a time (`DeferredTeardown.runSlice(1)`) and assert after each slice that the document is alive while the node lives. A one-go teardown leaves no point to look in between; stepping gives one per item.
+
+**Takeaway**: **A net that answers quietly hides the class it catches. Trace the free and the read, plus the queue's settle and run order, to name the owner. Then make the owner wait: a document goes after every tree that names it, and an unheld hosted tree goes with its host.**
