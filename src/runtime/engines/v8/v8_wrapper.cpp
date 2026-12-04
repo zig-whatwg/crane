@@ -21023,6 +21023,13 @@ bool v8_Isolate_IsExecutionTerminating(Isolate* isolate) {
     return isolate && isolate->IsExecutionTerminating();
 }
 
+// engine.requestInterrupt: thread-safe in V8 ("can be invoked from another
+// thread"); the callback runs on the isolate's thread at its next stack
+// check, or when script next runs.
+void v8_Isolate_RequestInterrupt(Isolate* isolate, v8::InterruptCallback callback, void* data) {
+    if (isolate && callback) isolate->RequestInterrupt(callback, data);
+}
+
 } // extern "C"
 // ---- end lane: speed ----
 

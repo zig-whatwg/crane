@@ -78,6 +78,8 @@ pub const capabilities: engine.Capabilities = .{
     .heap_snapshots = .native,
     .diagnostic_counters = .native,
     .script_abort = .native,
+    // Isolate::RequestInterrupt (protocol_agents.zig).
+    .script_interrupt = .native,
     // Isolate::SetModifyCodeGenerationFromStringsCallback and
     // SetAllowWasmCodeGenerationCallback (protocol_agents.zig).
     .code_generation_checks = .native,
@@ -1610,3 +1612,8 @@ pub fn resumeScripts(agent: *Agent) void {
     protocol_agents.resumeScripts(agent);
 }
 // ---- end lane: speed ----
+
+// 4.1 an interrupt of the agent's running script (protocol_agents.zig).
+pub fn requestInterrupt(agent: *Agent, callback: engine.InterruptCallback, data: ?*anyopaque) void {
+    protocol_agents.requestInterrupt(agent, callback, data);
+}

@@ -58,6 +58,7 @@ pub const capabilities: engine.Capabilities = .{
     // The public C API has no way to end a running script from outside
     // (JSContextGroupSetExecutionTimeLimit is SPI).
     .script_abort = .unsupported,
+    .script_interrupt = .unsupported,
     // The public C API has no hook before eval, the Function constructor or
     // WebAssembly compilation compiles: CSP's 'unsafe-eval' and
     // 'wasm-unsafe-eval', and Trusted Types' eval sink, go unenforced.
@@ -917,6 +918,8 @@ pub fn writeHeapSnapshot(_: *Agent, _: [:0]const u8) bool {
 /// [script_abort] is unsupported: never reached (the protocol gates it).
 pub fn abortRunningScript(_: *Agent) void {}
 pub fn resumeScripts(_: *Agent) void {}
+/// [script_interrupt] is unsupported: never reached (the protocol gates it).
+pub fn requestInterrupt(_: *Agent, _: engine.InterruptCallback, _: ?*anyopaque) void {}
 pub fn diagnosticCounters(_: Allocator) Error![]engine.Counter {
     return error.NotSupported;
 }

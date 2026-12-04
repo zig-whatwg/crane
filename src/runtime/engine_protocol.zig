@@ -1145,6 +1145,10 @@ pub const Capabilities = struct {
     /// (`abortRunningScript`). Unsupported: a script that never returns holds
     /// its agent's thread until something outside the process ends it.
     script_abort: Support,
+    /// A host on another thread reaches the agent's running script between
+    /// two of its steps (`requestInterrupt`). Unsupported: what the host
+    /// asks waits for the script to return.
+    script_interrupt: Support,
     /// HostEnsureCanCompileStrings, HostGetCodeForEval and
     /// HostEnsureCanCompileWasmBytes reach the host (HostHooks).
     /// Unsupported: eval, the Function constructors and WebAssembly
@@ -1495,6 +1499,33 @@ pub inline fn abortRunningScript(agent: *Agent) void {
 pub inline fn resumeScripts(agent: *Agent) void {
     comptime gate(.script_abort, "resumeScripts");
     impl.resumeScripts(agent);
+}
+
+/// What `requestInterrupt` runs, on the agent's thread: `agent` is the one
+/// asked of, `data` the caller's.
+pub const InterruptCallback = *const fn (agent: *Agent, data: ?*anyopaque) callconv(.c) void;
+
+/// Run `callback(agent, data)` on `agent`'s thread at the next interrupt
+/// check of the script running there - a loop's back edge, a function's
+/// entry - or, when none runs, as script next runs in the agent. Once per
+/// request; a request is never run once the agent is destroyed. Callable
+/// from ANY thread, while the caller keeps `agent` alive (the host's own
+/// lock, as WorkerLink.agent_lock keeps its worker's).
+///
+/// The callback runs between two steps of the script, inside it: it must
+/// not run script, enter or leave a realm, or allocate on the engine's
+/// heap, and it must not wait for anything another thread holds while it
+/// waits on this one. It may read `entryRealm` and call
+/// `abortRunningScript`; nothing else of the protocol. It is how a host
+/// outside the agent's thread reaches script that will not return - CDP's
+/// Target.closeTarget, Page.navigate and Runtime.terminateExecution on a
+/// tab whose script never ends (GH #130) - as Blink's InspectorTaskRunner
+/// reaches a busy main thread with v8::Isolate::RequestInterrupt
+/// (third_party/blink/renderer/core/inspector/inspector_task_runner.cc;
+/// Chromium, BSD-3: the design, not the code).
+pub inline fn requestInterrupt(agent: *Agent, callback: InterruptCallback, data: ?*anyopaque) void {
+    comptime gate(.script_interrupt, "requestInterrupt");
+    impl.requestInterrupt(agent, callback, data);
 }
 
 // ============================================================================

@@ -1632,3 +1632,14 @@ pub fn resumeScripts(agent: *Agent) void {
     ffi.v8_Isolate_CancelTerminateExecution(@ptrCast(@alignCast(agent)));
 }
 // ---- end lane: speed ----
+
+/// engine.requestInterrupt: V8's Isolate::RequestInterrupt, which any thread
+/// may call without the isolate's lock (v8-isolate.h: "can be invoked from
+/// another thread"). V8 runs the callback on the isolate's thread at the
+/// running script's next stack check, or when script next runs; an isolate
+/// disposed with a request pending never runs it. The callback has V8's
+/// InterruptCallback shape - the isolate is the agent - so nothing is
+/// allocated per request.
+pub fn requestInterrupt(agent: *Agent, callback: engine.InterruptCallback, data: ?*anyopaque) void {
+    ffi.v8_Isolate_RequestInterrupt(@ptrCast(@alignCast(agent)), @ptrCast(callback), data);
+}

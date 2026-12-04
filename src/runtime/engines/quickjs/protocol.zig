@@ -39,6 +39,7 @@ pub const capabilities: engine.Capabilities = .{
     .heap_snapshots = .unsupported,
     .diagnostic_counters = .unsupported,
     .script_abort = .unsupported,
+    .script_interrupt = .unsupported,
     .code_generation_checks = .unsupported,
     // No engine linked. Linked, it can be native: a JS_CFUNC_constructor
     // function receives new.target as this_val.
@@ -840,6 +841,8 @@ pub fn writeHeapSnapshot(_: *Agent, _: [:0]const u8) bool {
 /// [script_abort] is unsupported: never reached (the protocol gates it).
 pub fn abortRunningScript(_: *Agent) void {}
 pub fn resumeScripts(_: *Agent) void {}
+/// [script_interrupt] is unsupported: never reached (the protocol gates it).
+pub fn requestInterrupt(_: *Agent, _: engine.InterruptCallback, _: ?*anyopaque) void {}
 pub fn diagnosticCounters(_: Allocator) Error![]engine.Counter {
     return error.NotSupported;
 }

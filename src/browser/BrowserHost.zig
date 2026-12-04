@@ -27,6 +27,7 @@
 
 const std = @import("std");
 const runtime = @import("runtime");
+const engine = @import("engine");
 const platform = @import("platform");
 const browser_mod = @import("Browser.zig");
 const Browser = browser_mod.Browser;
@@ -70,6 +71,9 @@ pub const BrowserHost = struct {
     /// The `evaluate` calls whose evaluation runs or awaits now. Browser-
     /// thread only.
     evaluations: std.ArrayListUnmanaged(*EvaluationWaiter) = .empty,
+    /// How another thread stops a tab's script that will not return (GH
+    /// #130). Any thread, under its lock.
+    script_abort: ScriptAbort = .{},
 
     /// Start a Browser on a thread of its own, made with `config` (BORROWED
     /// until this returns: Browser.init runs while the caller waits). The
@@ -97,6 +101,9 @@ pub const BrowserHost = struct {
         std.debug.assert(!self.isBrowserThread());
         // A CPU throttle's debt being paid ends now (EventLoop.throttleAfterWork).
         if (self.pause) |p| p.interruptThrottle();
+        // A script that never returns would hold the stop command forever:
+        // whatever runs now is stopped (GH #130).
+        self.abortAnyScript();
         if (self.sink) |sink| {
             _ = sink.post(.{ .run = stopTask, .drop = ignoreDrop, .data = self, .source = .internal });
         }
@@ -596,6 +603,8 @@ pub const BrowserHost = struct {
             return;
         };
         self.sink = loop.taskSink().retain();
+        // Aborts may reach the agent from now on, until it is retired below.
+        if (b.agent) |agent| self.script_abort.publish(agent);
         self.scope = b.scope;
         self.pause = b.scope.of(runtime.BrowserPause) catch null;
         // A dialog that opens ends the waits of its tab's callers (WebDriver:
@@ -619,11 +628,54 @@ pub const BrowserHost = struct {
         self.endReadinessWaits();
         b.removeListener(.{ .context = self, .on_event = hostEvent });
         self.browser_ptr = null;
+        // No abort reaches the agent from now on: it goes with the Browser.
+        self.script_abort.retire();
         // The Browser's end answers the evaluations still pending
         // (failPendingEvaluations -> EvaluationWaiter.answered), which take
         // themselves off `evaluations`: the list outlives it.
         b.deinit();
         self.evaluations.deinit(self.allocator);
+    }
+
+    /// Stop the script tab `tab` is running, if it is running one now -
+    /// never another tab's (HTML 8.1.4.5 "abort a running script"; CDP's
+    /// Target.closeTarget, Page.navigate and Runtime.terminateExecution on a
+    /// tab whose script never returns: GH #130). Any thread; returns at once.
+    /// A tab that runs nothing now is left alone: the request is dropped by
+    /// the interrupt that finds another tab's script, or by the settle task
+    /// once the thread is between tasks. A no-op once the Browser has ended.
+    pub fn abortTabScript(self: *BrowserHost, tab: Browser.TabId) void {
+        self.requestAbort(tab);
+    }
+
+    /// Stop whatever script runs now, whichever tab's: the Browser is about
+    /// to go (CDP's disposeBrowserContext, the server's stop).
+    pub fn abortAnyScript(self: *BrowserHost) void {
+        self.requestAbort(ScriptAbort.any_tab);
+    }
+
+    fn requestAbort(self: *BrowserHost, tab: Browser.TabId) void {
+        if (!self.script_abort.request(tab, interrupted, self)) return;
+        // Behind whatever runs now: decides the request once the thread is
+        // between tasks, with no script running.
+        if (self.sink) |sink| _ = sink.post(.{ .run = settleTask, .drop = ignoreDrop, .data = self, .source = .internal });
+    }
+
+    /// The Browser's thread, inside the script running there (engine
+    /// requestInterrupt): abort it if its tab was asked for.
+    fn interrupted(agent: *engine.Agent, data: ?*anyopaque) callconv(.c) void {
+        const self: *BrowserHost = @ptrCast(@alignCast(data.?));
+        // Whose script this is - read before the lock (ScriptAbort's order).
+        const entry = engine.entryRealm();
+        const tab: ?Browser.TabId = if (entry) |realm| Browser.tabOfRealm(realm) else null;
+        if (self.script_abort.take(agent, tab)) engine.abortRunningScript(agent);
+    }
+
+    /// The Browser's thread, between tasks: nothing runs, so no request still
+    /// pending is for a running script.
+    fn settleTask(data: ?*anyopaque) void {
+        const self: *BrowserHost = @ptrCast(@alignCast(data.?));
+        self.script_abort.clear();
     }
 
     fn stopTask(data: ?*anyopaque) void {
@@ -775,4 +827,116 @@ pub const BrowserHost = struct {
             self.release();
         }
     };
+};
+
+/// Another thread stopping a tab's script that will not return (GH #130,
+/// lane cdpworker1): CDP's Target.closeTarget, Page.navigate and
+/// Runtime.terminateExecution on a looping tab, a context's end - HTML
+/// 8.1.4.5 "abort a running script", aimed at one tab.
+///
+/// Every tab of a Browser runs on its thread and its agent, so an abort must
+/// reach the script of the tab it is for and no other. A request names the
+/// tab and interrupts the running script (engine.requestInterrupt, as
+/// Blink's InspectorTaskRunner reaches a busy main thread with
+/// v8::Isolate::RequestInterrupt: third_party/blink/renderer/core/
+/// inspector/inspector_task_runner.cc; Chromium, BSD-3: the design, not the
+/// code). On the Browser's thread, inside that script, BrowserHost.
+/// interrupted reads its entry realm's tab and aborts it only when that tab
+/// was asked for. V8 ends the abort itself once the script has unwound past
+/// its outermost frame. A request the interrupt does not find running is
+/// dropped there, or by the settle task posted behind it, which runs once
+/// the thread is between tasks: an abort asked for an idle tab ends nothing
+/// later (Chrome 157: an idle Runtime.terminateExecution leaves the next
+/// evaluate alone, tmp/probes/hungtab/result-chrome-2.txt).
+///
+/// Lock order: `lock` is a leaf. Under it, nothing is taken but the
+/// engine's own lock inside engine.requestInterrupt (V8's interrupt queue,
+/// for a push). The Browser's thread takes it inside the interrupt, where
+/// the engine holds none of its own (Isolate::InvokeApiInterruptCallbacks
+/// pops a request, then calls it unlocked), after reading the entry realm.
+/// No one waits for another thread while holding it.
+pub const ScriptAbort = struct {
+    lock: std.Io.Mutex = .init,
+    /// The Browser's agent: published once it exists, retired before it
+    /// goes (as WorkerLink.agent_lock keeps a worker's). Under `lock`.
+    agent: ?*engine.Agent = null,
+    /// The tabs asked for and not yet decided (`any_tab`: whatever runs).
+    /// Under `lock`.
+    tabs: [max_requests]u64 = undefined,
+    count: usize = 0,
+
+    /// Whichever tab's script runs.
+    pub const any_tab: u64 = 0;
+    const max_requests = 16;
+
+    fn acquire(self: *ScriptAbort) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.lock);
+    }
+
+    fn release(self: *ScriptAbort) void {
+        std.Io.Threaded.mutexUnlock(&self.lock);
+    }
+
+    /// The Browser's thread, once its agent exists.
+    pub fn publish(self: *ScriptAbort, agent: *engine.Agent) void {
+        self.acquire();
+        defer self.release();
+        self.agent = agent;
+    }
+
+    /// The Browser's thread, before its agent goes: no request reaches it
+    /// once this returns, and none still pending is honoured.
+    pub fn retire(self: *ScriptAbort) void {
+        self.acquire();
+        defer self.release();
+        self.agent = null;
+        self.count = 0;
+    }
+
+    /// Any thread: ask for `tab` and interrupt the agent's running script
+    /// with `callback(agent, data)`. False when there is no agent (not yet,
+    /// or no more): nothing was asked.
+    pub fn request(self: *ScriptAbort, tab: u64, callback: engine.InterruptCallback, data: ?*anyopaque) bool {
+        if (comptime engine.capabilities.script_interrupt == .unsupported or engine.capabilities.script_abort == .unsupported) return false;
+        self.acquire();
+        defer self.release();
+        const agent = self.agent orelse return false;
+        const known = for (self.tabs[0..self.count]) |t| {
+            if (t == tab) break true;
+        } else false;
+        if (!known) {
+            // Full (16 tabs asked for at once): the oldest goes.
+            if (self.count == max_requests) {
+                std.mem.copyForwards(u64, self.tabs[0 .. max_requests - 1], self.tabs[1..max_requests]);
+                self.count -= 1;
+            }
+            self.tabs[self.count] = tab;
+            self.count += 1;
+        }
+        engine.requestInterrupt(agent, callback, data);
+        return true;
+    }
+
+    /// The Browser's thread, inside the running script whose tab is `tab`
+    /// (null: none): whether to abort it. Every request goes either way -
+    /// one for another tab asked for a script that is not running now.
+    pub fn take(self: *ScriptAbort, agent: *engine.Agent, tab: ?u64) bool {
+        self.acquire();
+        defer self.release();
+        if (self.agent != agent) return false;
+        var hit = false;
+        for (self.tabs[0..self.count]) |t| {
+            if (t == any_tab or (tab != null and t == tab.?)) hit = true;
+        }
+        self.count = 0;
+        return hit;
+    }
+
+    /// The Browser's thread, between tasks: every request still pending goes
+    /// undecided - none of their tabs runs script now.
+    pub fn clear(self: *ScriptAbort) void {
+        self.acquire();
+        defer self.release();
+        self.count = 0;
+    }
 };
