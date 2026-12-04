@@ -14,8 +14,8 @@
 //!     "record task start time" given the task's document) - a long task
 //!     that runs no script completes a frame only when its document is
 //!     named.
-//! An element task queues a global task given the element's relevant global
-//! object.
+//! An element task (dom.element_tasks) queues a global task given the
+//! relevant global of the element's node document ([ruling queuetask1-3]).
 //!
 //! Pages come from a loopback HTTP server through the Browser's proxy: a
 //! page the back/forward cache keeps needs an HTTP 200 response.
@@ -263,7 +263,7 @@ test "an element task of a removed frame's element is dropped, never run" {
     const element = try hostObject(browser, "globalThis.qt1Element = document.getElementById('f').contentDocument.body");
 
     var probe: Probe = .{};
-    try global_tasks.queueElementTask(element, .dom_manipulation, Probe.run, &probe, Probe.drop);
+    try dom.element_tasks.queueElementTask(element, .dom_manipulation, Probe.run, &probe, Probe.drop);
     // In the same task: the frame's navigable is destroyed, and its document.
     _ = try browser.evaluateScript("document.getElementById('f').remove()");
     try loop_settle.settle(browser);
@@ -285,7 +285,7 @@ test "an element task of a fully active frame's element runs" {
     const element = try hostObject(browser, "globalThis.qt1Element = document.getElementById('f').contentDocument.body");
 
     var probe: Probe = .{};
-    try global_tasks.queueElementTask(element, .dom_manipulation, Probe.run, &probe, Probe.drop);
+    try dom.element_tasks.queueElementTask(element, .dom_manipulation, Probe.run, &probe, Probe.drop);
     try loop_settle.settle(browser);
     try testing.expectEqual(@as(u32, 1), probe.ran);
     try testing.expectEqual(@as(u32, 0), probe.dropped);

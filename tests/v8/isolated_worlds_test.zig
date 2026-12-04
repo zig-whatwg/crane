@@ -269,7 +269,7 @@ fn droppedWrappers(page: *Page) u64 {
 // the walk passes it by, and the next full collection takes its listeners,
 // though the world can still reach the node through its tree. So a node that
 // keeps values keeps its wrapper through young collections in EVERY world
-// (engine.keepNodeWrapperInYoungCollections; main's ruling of 2026-11-23
+// (engine.keepWrapperInYoungCollections; main's ruling of 2026-11-23
 // 9:05 PM ET). The first trace-time build's private-property mark was drawn
 // on the main world's wrapper only: it never covered this either.
 

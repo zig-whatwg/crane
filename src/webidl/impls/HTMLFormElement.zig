@@ -1884,7 +1884,7 @@ fn planNavigationWith(form: *runtime.Instance, submitter: *runtime.Instance, url
     };
 
     const internal = Registry.get(form) orelse return task.destroy();
-    const event_loop = form.ctx.getOptionalEventLoop() orelse return task.destroy();
+    if (form.ctx.getOptionalEventLoop() == null) return task.destroy();
     // Steps 3 and 5, as the browsers do them (golden rule 2). The spec text
     // removes the form's planned navigation from its task queue whatever it
     // targets, so three submit() calls aimed at three frames navigate only
@@ -1910,8 +1910,12 @@ fn planNavigationWith(form: *runtime.Instance, submitter: *runtime.Instance, url
     if (internal.pending_allocator == null) internal.pending_allocator = allocator;
     internal.pending_navigations.append(internal.pending_allocator.?, .{ .token = task.token, .navigable = navigable }) catch return task.destroy();
     internal.planned_navigation = task.token;
-    // Step 4: queue a task that navigates.
-    event_loop.queueTask(.{ .callback = &runPlannedNavigation, .context = task, .drop = &dropPlannedNavigation, .source = .dom_manipulation });
+    // Step 4: "queue an element task on the DOM manipulation task source
+    // given the form element" that navigates - named by the form's node
+    // document's global (dom.element_tasks, [ruling queuetask1-3]): a form
+    // of a removed frame plans nothing, and one of a cached page waits for
+    // its restore.
+    @import("dom").element_tasks.queueElementTask(form, .dom_manipulation, &runPlannedNavigation, task, &dropPlannedNavigation) catch dropPlannedNavigation(task);
 }
 
 /// A closing queue still releases everything the task owns, its holds

@@ -859,7 +859,7 @@ fn queueMarkAsReady(script_element: *runtime.Instance, document: *runtime.Instan
     // inline module, prepare step 36), or the fetch's own task: a global task
     // given el's node document's relevant global, which is el's (lane
     // queuetask1: a removed frame's delivery is dropped, a cached page's waits).
-    runtime.global_tasks.queueElementTask(script_element, .networking, &runQueuedMarkAsReady, task, &dropQueuedMarkAsReady) catch dropQueuedMarkAsReady(task);
+    dom.element_tasks.queueElementTask(script_element, .networking, &runQueuedMarkAsReady, task, &dropQueuedMarkAsReady) catch dropQueuedMarkAsReady(task);
 }
 
 /// No event loop to queue on (a context built for tests): the result is still
@@ -2057,7 +2057,7 @@ fn queueSvgScriptRun(element: *runtime.Instance, body: ?[]const u8, url: []const
     }
     // The fetch's task (Fetch "queue a fetch task": a global task on the
     // networking task source given the element's global; lane queuetask1).
-    runtime.global_tasks.queueElementTask(element, .networking, &runQueuedSvgScript, task, &dropQueuedSvgScript) catch dropQueuedSvgScript(task);
+    dom.element_tasks.queueElementTask(element, .networking, &runQueuedSvgScript, task, &dropQueuedSvgScript) catch dropQueuedSvgScript(task);
 }
 
 fn dropQueuedSvgScript(data: ?*anyopaque) void {
@@ -3289,7 +3289,7 @@ fn queueErrorEventTask(script_element: *runtime.Instance) void {
     task.hold.take(script_element);
     // An element task names el's relevant global (lane queuetask1): a
     // removed frame's error event is dropped, a cached page's waits.
-    runtime.global_tasks.queueElementTask(script_element, .dom_manipulation, &runQueuedErrorEvent, task, &dropQueuedErrorEvent) catch dropQueuedErrorEvent(task);
+    dom.element_tasks.queueElementTask(script_element, .dom_manipulation, &runQueuedErrorEvent, task, &dropQueuedErrorEvent) catch dropQueuedErrorEvent(task);
 }
 
 /// A queued error event task: its element, held (`hold`) from queueing to
@@ -3971,7 +3971,7 @@ fn fetchDone(context: *anyopaque, outcome: fetch.algorithms.FetchError!fetch.alg
     // processResponseConsumeBody runs in a fetch task: a global task on the
     // networking task source given the fetch client's global - el's node
     // document's relevant global, which is el's (lane queuetask1).
-    runtime.global_tasks.queueElementTask(self.element, .networking, &runFetchedTask, self, &dropFetchedTask) catch dropFetchedTask(self);
+    dom.element_tasks.queueElementTask(self.element, .networking, &runFetchedTask, self, &dropFetchedTask) catch dropFetchedTask(self);
 }
 
 /// The networking task: onComplete - "mark as ready el given result".

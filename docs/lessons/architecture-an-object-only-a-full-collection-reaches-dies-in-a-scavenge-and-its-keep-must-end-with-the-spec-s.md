@@ -1,0 +1,16 @@
+# Architecture: An object only a full collection's trace reaches dies in a scavenge - and the keep that saves it must end where the spec's keep ends
+
+**Date**: 2026-12-04
+**Lesson**: In Crane a non-node wrapper OWNS its instance, so an object that native code keeps for script only through a trace that runs in FULL collections (engine.traceWrapperOf from the walk) is freed by the first scavenge that drops its unmodified wrapper; keep its wrapper through young collections exactly while the spec keeps the object, and no longer.
+
+**Why**: V8 drops an unmodified API wrapper held by a droppable traced reference in a young-generation collection when nothing young reaches it, and Crane's walk - the only thing that names a registered MutationObserver - runs only in a full collection's atomic pause. Blink never meets this: its MutationObserver is a traced Member of the node's registration (Oilpan), so a dropped wrapper frees nothing. Nodes already had the guard (engine.keepNodeWrapperInYoungCollections at noteNodeHoldsValues); the observers a node holds did not. And a guard that is never undone becomes a cost: a keep that outlived disconnect() held every dropped observer through every scavenge until a full collection.
+
+**What Happened**: Lane exposure1 found a MutationObserver script no longer named, observing document.body, lost after young-generation churn and a full collection (GitHub #112, queue 180). Lane worlds2's probes (tests/v8, real scavenges counted) showed the OBSERVER freed after 4 scavenges while the node's wrapper stayed - not the node's wrapper, as first read. ResizeObserver, IntersectionObserver and PerformanceObserver were fine: each keeps itself alive while it observes (keepPlatformObjectAlive). The first fix widened the node-only operation to any platform object and kept the observer's wrapper "for life"; the whole-suite cost pair then showed observers.mutation-construct (observe + disconnect x20,000) at 4.3 times its base's peak memory - the keep outliving DOM 4.3's ("a node's registered observer list holds it").
+
+**Fix**:
+1. One operation, `engine.keepWrapperInYoungCollections(instance, keep)`: true makes every wrapper record of the object (its realm's and each world's) a default TracedReference - a root in a scavenge, still traced by the walk in a full collection; false makes them droppable again. Nodes pass true only.
+2. MutationObserver keeps at a registration and releases once its node list and transient node set are both empty: disconnect(), the node-released hook (a node's teardown: deferred slices or safe-point finalizers, never inside the collector), the notify step's transient removal.
+3. A pending observer is not this keep's: the agent's pending mutation observers hold it until notified, and a record holds its target, so no release can come between a record and its delivery.
+4. Pin both halves: a red test for the scavenge (the observer freed) AND a guard that a disconnected observer is freed by scavenges alone - the guard that only checked full collections passed while the cost was 4x.
+
+**Takeaway**: **Ask of every native keep "which collection traces it?" - a full-collection-only trace needs a young-collection keep, and that keep must have the same release step as the spec's hold, pinned by a test that runs scavenges, not only full collections.**
