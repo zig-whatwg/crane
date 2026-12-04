@@ -662,44 +662,97 @@ fn exactness(first: u32, last: u32) !void {
 }
 
 fn exactness1() !void {
-    try exactness(1, 8);
-}
-fn exactness2() !void {
-    try exactness(9, 16);
-}
-fn exactness3() !void {
-    try exactness(17, 24);
-}
-fn exactness4() !void {
-    try exactness(25, 32);
-}
-fn exactness5() !void {
-    try exactness(33, 40);
-}
-fn exactness6() !void {
-    try exactness(41, 48);
+    try exactness(1, 4);
 }
 
-test "seeds 1-8: class, id, style, data-* and aria-* changes, moves and adoptions leave every style equal to one resolved from scratch, and resolved by the read that follows them" {
+fn exactness2() !void {
+    try exactness(5, 8);
+}
+
+fn exactness3() !void {
+    try exactness(9, 12);
+}
+
+fn exactness4() !void {
+    try exactness(13, 16);
+}
+
+fn exactness5() !void {
+    try exactness(17, 20);
+}
+
+fn exactness6() !void {
+    try exactness(21, 24);
+}
+
+fn exactness7() !void {
+    try exactness(25, 28);
+}
+
+fn exactness8() !void {
+    try exactness(29, 32);
+}
+
+fn exactness9() !void {
+    try exactness(33, 36);
+}
+
+fn exactness10() !void {
+    try exactness(37, 40);
+}
+
+fn exactness11() !void {
+    try exactness(41, 44);
+}
+
+fn exactness12() !void {
+    try exactness(45, 48);
+}
+
+test "seeds 1-4: class, id, style, data-* and aria-* changes, moves, adoptions and new elements leave every style equal to one resolved from scratch, and resolved by the read that follows them" {
     try helpers.onFreshThread(exactness1);
 }
 
-test "seeds 9-16: the same, from other seeds" {
+test "seeds 5-8: the same, from other seeds" {
     try helpers.onFreshThread(exactness2);
 }
 
-test "seeds 17-24: the same, from other seeds" {
+test "seeds 9-12: the same, from other seeds" {
     try helpers.onFreshThread(exactness3);
 }
 
-test "seeds 25-32: the same, from other seeds" {
+test "seeds 13-16: the same, from other seeds" {
     try helpers.onFreshThread(exactness4);
 }
 
-test "seeds 33-40: the same, from other seeds" {
+test "seeds 17-20: the same, from other seeds" {
     try helpers.onFreshThread(exactness5);
 }
 
-test "seeds 41-48: the same, from other seeds" {
+test "seeds 21-24: the same, from other seeds" {
     try helpers.onFreshThread(exactness6);
+}
+
+test "seeds 25-28: the same, from other seeds" {
+    try helpers.onFreshThread(exactness7);
+}
+
+test "seeds 29-32: the same, from other seeds" {
+    try helpers.onFreshThread(exactness8);
+}
+
+test "seeds 33-36: the same, from other seeds" {
+    try helpers.onFreshThread(exactness9);
+}
+
+test "seeds 37-40: the same, from other seeds" {
+    try helpers.onFreshThread(exactness10);
+}
+
+test "seeds 41-44: the same, from other seeds" {
+    try helpers.onFreshThread(exactness11);
+}
+
+test "seeds 45-48: the same, from other seeds" {
+    try helpers.onFreshThread(exactness12);
 }
