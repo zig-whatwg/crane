@@ -27,7 +27,11 @@
 //! An owner script has not seen yet gets no wrapper here (`holderOf`): its
 //! edges wait, the child held strongly, in its realm's wrapper cache, which
 //! draws them on the wrapper when the binding makes it - a constructor's
-//! `this` or a dispatched event's first wrap.
+//! `this` or a dispatched event's first wrap. An owner an isolated world's
+//! script holds is no such owner: its wrapper in its realm is made for the
+//! edge (`holderForEdge`), and every world's wrapper of it keeps that one
+//! (protocol_worlds.wrapped) - Blink's every-world wrapper keeping the
+//! object (lane worlds2, GitHub #108).
 
 const std = @import("std");
 const engine = @import("engine");
@@ -89,10 +93,48 @@ fn holderOf(owner: *Instance) Holder {
     return .{ .object = wrapper };
 }
 
+/// Where an edge `owner` draws now hangs (traceChildChecked,
+/// traceValueChecked): `holderOf`'s answer - but for an owner its realm has
+/// not wrapped while an isolated world of its realm group has, its wrapper
+/// in its realm, made here (lane worlds2, queue 143, GitHub #108). That
+/// owner is no owner script has not seen: a world's script holds it, and
+/// waiting for its own realm's wrapper held the child STRONGLY until a
+/// teardown that never came whenever the child kept the owner - by a counted
+/// hold (an SVGAnimated* value holds its element), or through the world's
+/// own wrappers (a TreeWalker the world kept on its root, an event on its
+/// target): the owner and its tree stayed until the realm ended. Blink waits
+/// for no world's wrapper: every world's wrapper keeps the object, whose
+/// Trace visits its children (DOMDataStore's ephemeron map and the inline
+/// main-world wrapper, platform/bindings/dom_data_store.h, dom_data_store.cc
+/// DOMDataStore::Trace, script_wrappable.cc ScriptWrappable::Trace;
+/// chromium 58b238199b93, BSD-3: the design, read - no code). Crane's object
+/// is the wrapper made here, which every world's wrapper of the owner keeps
+/// and is kept by: a node's through the walk (node_wrappers.traceHolder),
+/// any other's by the links its wrap draws (protocol_worlds.wrapped). The
+/// caller has `owner`'s realm entered, so the wrap is in that realm.
+/// OutOfMemory when the wrap ran out; a wrap refused for any other reason
+/// leaves the wait, as before.
+fn holderForEdge(isolate: *ffi.Isolate, owner: *Instance) engine.Error!Holder {
+    const holder = holderOf(owner);
+    if (holder != .unwrapped) return holder;
+    if (!protocol_worlds.realmMayHaveWorlds(owner.ctx) or !protocol_worlds.hasWrapperInOtherWorld(owner)) return holder;
+    const made = support.relevantWrapper(isolate, owner) catch |err| {
+        try onlyMemory(err);
+        return holder;
+    };
+    if (!ffi.v8_Value_IsObject(made)) {
+        ffi.v8_Global_Dispose(made);
+        return holder;
+    }
+    return .{ .object = made };
+}
+
 /// engine.traceChildChecked: a private property on `owner`'s wrapper - its
 /// retained store, for a Window - holding `child`'s wrapper, made in its
-/// relevant realm if script has not seen it. An owner with no wrapper yet
-/// keeps the child strongly in its realm's wrapper cache until it gets one.
+/// relevant realm if script has not seen it. An owner no realm of its group
+/// has wrapped yet keeps the child strongly in its realm's wrapper cache
+/// until it gets one; an owner an isolated world wrapped gets its wrapper in
+/// its realm made for the edge (`holderForEdge`).
 ///
 /// The failure reported is Crane's own bookkeeping running out of memory
 /// (lane traceerr1; ruling traceerr1-2): the child's wrapper cache record,
@@ -122,7 +164,7 @@ pub fn traceChildChecked(owner: *Instance, child: *Instance, slot: TracedSlot) e
     // What the edge hangs from, held for the length of the call: a Global of
     // the owner's wrapper (or its Window's retained store), so nothing made
     // below can collect it.
-    const holder = holderOf(owner);
+    const holder = try holderForEdge(entered.isolate, owner);
     defer switch (holder) {
         .object => |object| ffi.v8_Global_Dispose(object),
         .unwrapped, .none => {},
@@ -219,16 +261,18 @@ pub fn traceChild(owner: *Instance, child: *Instance, slot: TracedSlot) void {
 /// engine.traceValueChecked: a private property on `owner`'s wrapper - its
 /// retained store, for a Window - holding `value` (a platform object as its
 /// wrapper in its relevant realm), in `traceChildChecked`'s namespace. An
-/// owner with no wrapper yet keeps the value strongly in its realm's wrapper
-/// cache until it gets one, as `traceChildChecked` does - and `tracedValue`
-/// reads it there. Its failures are `traceChildChecked`'s.
+/// owner no realm of its group has wrapped yet keeps the value strongly in
+/// its realm's wrapper cache until it gets one, as `traceChildChecked` does
+/// - and `tracedValue` reads it there; one an isolated world wrapped gets
+/// its wrapper in its realm made for the edge (`holderForEdge`). Its
+/// failures are `traceChildChecked`'s.
 pub fn traceValueChecked(owner: *Instance, value: engine.JSValue, slot: TracedSlot) engine.Error!void {
     var buffer: [128]u8 = undefined;
     const key = keyOf(&buffer, slot) orelse return error.OperationFailed;
     if (owner.ctx.engine_ctx == null) return;
     const entered = support.enter(owner.ctx) catch |err| return onlyMemory(err);
     defer entered.leave();
-    const holder = holderOf(owner);
+    const holder = try holderForEdge(entered.isolate, owner);
     defer switch (holder) {
         .object => |object| ffi.v8_Global_Dispose(object),
         .unwrapped, .none => {},
