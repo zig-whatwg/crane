@@ -23,6 +23,9 @@ pub fn modeName(mode: std.builtin.OptimizeMode) []const u8 {
 }
 
 pub const BuildInfo = struct {
+    /// The binary's name: `crane`, or a nightly's `crane-nightly`
+    /// (tools/crane_channel.zig), so a report says which channel crashed.
+    name: []const u8 = "crane",
     version: []const u8 = "0.1.0",
     git_sha: []const u8 = "unknown",
     build_mode: []const u8 = modeName(builtin.mode),
@@ -333,7 +336,7 @@ pub fn writeHeader(writer: *std.Io.Writer, info: BuildInfo, kind: CrashKind) std
     try writer.writeAll("\n========================================================================\n");
     try writer.writeAll("Crane crashed unexpectedly!\n");
     try writer.writeAll("========================================================================\n");
-    try writer.print("Version:    crane {s} ({s})\n", .{ info.version, info.git_sha });
+    try writer.print("Version:    {s} {s} ({s})\n", .{ info.name, info.version, info.git_sha });
     try writer.print("Build:      {s} ({s}-{s}, Zig {s})\n", .{
         info.build_mode,
         info.os,

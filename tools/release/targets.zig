@@ -2,9 +2,10 @@
 //! with compilations for macos and linux (probably x86 and aarch64)" - and,
 //! for each, where it is built, what `zig build` is told, the floors its
 //! binary is held to (tools/release/linkage.zig) and how it is run before it
-//! ships. std only.
+//! ships. std only (and tools/crane_channel.zig, std only).
 
 const std = @import("std");
+const Channel = @import("crane_channel").Channel;
 
 /// The machine a target is built on: the Linux release host (server1, which
 /// runs the nightly) or the macOS one (chat.local, reached over ssh: the
@@ -81,14 +82,16 @@ pub fn engineDir(buffer: []u8, engine_root: []const u8, t: Target) std.fmt.BufPr
 }
 
 /// The `zig build` arguments of a release build of `t`, after the step
-/// name: target, CPU, the snapshot generator's emulator, the version
-/// stamped into the banner.
-pub fn zigArgs(allocator: std.mem.Allocator, t: Target, engine_dir: []const u8, version: []const u8, sha: []const u8) std.mem.Allocator.Error![]const []const u8 {
+/// name: target, CPU, the channel (which names the binary: crane-nightly
+/// for a nightly, tools/crane_channel.zig), the snapshot generator's
+/// emulator, the version stamped into the banner.
+pub fn zigArgs(allocator: std.mem.Allocator, t: Target, engine_dir: []const u8, channel: Channel, version: []const u8, sha: []const u8) std.mem.Allocator.Error![]const []const u8 {
     var args: std.ArrayList([]const u8) = .empty;
     try args.appendSlice(allocator, &.{
         try std.fmt.allocPrint(allocator, "-Dtarget={s}", .{t.zig_target}),
         try std.fmt.allocPrint(allocator, "-Dcpu={s}", .{t.cpu}),
         try std.fmt.allocPrint(allocator, "-Dv8-dir={s}", .{engine_dir}),
+        try std.fmt.allocPrint(allocator, "-Dchannel={t}", .{channel}),
         try std.fmt.allocPrint(allocator, "-Dcrane-version={s}", .{version}),
         try std.fmt.allocPrint(allocator, "-Dcrane-git-sha={s}", .{sha}),
     });
@@ -106,6 +109,17 @@ pub fn zigArgs(allocator: std.mem.Allocator, t: Target, engine_dir: []const u8, 
         },
     }
     return args.toOwnedSlice(allocator);
+}
+
+/// The version a build of `tag` stamps: a nightly's date (the binary's
+/// name says the channel: `crane-nightly 2026-12-03 (<sha>)`), a release's
+/// tag as it is.
+pub fn versionOf(channel: Channel, tag: []const u8) []const u8 {
+    const prefix = "nightly-";
+    return switch (channel) {
+        .nightly => if (std.mem.startsWith(u8, tag, prefix)) tag[prefix.len..] else tag,
+        .release => tag,
+    };
 }
 
 /// Where a release is built from when CRANE_RELEASE_ROOT does not say:

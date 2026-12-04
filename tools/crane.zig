@@ -29,6 +29,7 @@ const devtools = @import("devtools");
 const platform = @import("platform");
 const crash_handler = @import("crash_handler");
 const crane_options = @import("crane_options");
+const crane_channel = @import("crane_channel");
 /// The command line the CLI and the console share (pub: tests/cli pins that
 /// both front ends read a switch the same way).
 pub const browser_cli = @import("browser_cli");
@@ -43,7 +44,13 @@ pub const std_options: std.Options = .{
 
 const cli_log = std.log.scoped(.crane);
 
+/// The release channel this binary was built for (-Dchannel; a nightly is
+/// `crane-nightly`, installed beside a release: tools/crane_channel.zig).
+pub const channel: crane_channel.Channel = crane_channel.Channel.fromName(crane_options.channel) orelse
+    @compileError("crane_options.channel names no channel: " ++ crane_options.channel);
+
 pub const build_info: crash_handler.BuildInfo = .{
+    .name = channel.binaryName(),
     .version = crane_options.version,
     .git_sha = crane_options.git_sha,
 };
@@ -146,6 +153,7 @@ pub const usage =
 // ============================================================================
 
 pub const BannerInfo = struct {
+    channel: crane_channel.Channel = .release,
     version: []const u8,
     git_sha: []const u8,
     cdp_url: ?[]const u8 = null,
@@ -157,7 +165,7 @@ pub const BannerInfo = struct {
 };
 
 pub fn writeStartupBanner(writer: *std.Io.Writer, info: BannerInfo) std.Io.Writer.Error!void {
-    try writer.print("crane {s} ({s})\n", .{ info.version, info.git_sha });
+    try info.channel.writeVersionLine(writer, info.version, info.git_sha);
     if (info.cdp_url) |url| {
         try writer.print("DevTools listening on {s}\n", .{url});
     }
@@ -428,6 +436,13 @@ fn daemonSignalHandler(sig: std.posix.SIG) callconv(.c) void {
     }
 }
 
+/// After a listener's port was taken (error.Busy): another daemon - a
+/// release `crane` and a `crane-nightly` default to the same ports - holds
+/// it.
+fn writePortInUseHint(err_out: *std.Io.Writer, flag: []const u8, port: ?u16) std.Io.Writer.Error!void {
+    try err_out.print("crane: port {?d} is in use (another crane or crane-nightly?): pass {s}=0 for any free port, or another port\n", .{ port, flag });
+}
+
 /// Default daemon mode: shared `BrowserHost` + optional CDP TCP/pipe + optional
 /// Streamable HTTP MCP + live structured logs until `SIGINT`/`SIGTERM` or
 /// `Browser.close`.
@@ -511,6 +526,7 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.
 
     var cdp_url_buf: [160]u8 = undefined;
     var banner: BannerInfo = .{
+        .channel = channel,
         .version = build_info.version,
         .git_sha = build_info.git_sha,
         .mcp_host = options.mcp_host,
@@ -542,6 +558,7 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.
                 .on_close = .{ .context = &close_ctx, .run = CloseCtx.onClose },
             }) catch |err| {
                 try err_out.print("crane: remote debugging could not start: {t}\n", .{err});
+                if (err == error.Busy) try writePortInUseHint(err_out, "--remote-debugging-port", options.remote_debugging_port);
                 try err_out.flush();
                 return 1;
             };
@@ -561,6 +578,7 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.
                     .mcp = options.mcpOptions(),
                 }) catch |err| {
                     try err_out.print("crane: MCP HTTP server could not start: {t}\n", .{err});
+                    if (err == error.Busy) try writePortInUseHint(err_out, "--mcp-port", mcp_port);
                     try err_out.flush();
                     return 1;
                 };
@@ -627,33 +645,6 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.
     return 0;
 }
 
-/// Locate `whatwg_snapshot.bin` beside the executable (or in `../share/crane/`
-/// for packaged installs). Returns owned path if present, null otherwise.
-fn resolveSnapshotPath(io: std.Io, allocator: std.mem.Allocator) ?[]u8 {
-    const exe_dir = std.process.executableDirPathAlloc(io, allocator) catch return null;
-    defer allocator.free(exe_dir);
-
-    const beside = std.fs.path.join(allocator, &.{ exe_dir, "whatwg_snapshot.bin" }) catch null;
-    if (beside) |path| {
-        if (std.Io.Dir.cwd().access(io, path, .{})) |_| {
-            return path;
-        } else |_| {
-            allocator.free(path);
-        }
-    }
-
-    const shared = std.fs.path.join(allocator, &.{ exe_dir, "..", "share", "crane", "whatwg_snapshot.bin" }) catch null;
-    if (shared) |path| {
-        if (std.Io.Dir.cwd().access(io, path, .{})) |_| {
-            return path;
-        } else |_| {
-            allocator.free(path);
-        }
-    }
-
-    return null;
-}
-
 pub fn main(init: std.process.Init) !u8 {
     _ = platform.attachSignalStack();
     crash_handler.installSignalHandlers(build_info);
@@ -692,7 +683,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     if (options.version) {
-        try std_out.print("crane {s} ({s})\n", .{ build_info.version, build_info.git_sha });
+        try channel.writeVersionLine(std_out, build_info.version, build_info.git_sha);
         try std_out.flush();
         return 0;
     }
@@ -744,8 +735,10 @@ pub fn main(init: std.process.Init) !u8 {
     // Only the snapshot beside this executable - never one in the current
     // directory, which may be any build's - as Chrome reads snapshot_blob.bin
     // only from its own directory (gin/v8_initializer.cc GetV8FilePath,
-    // DIR_ASSETS). "" is none: Process.init then searches nowhere else.
-    const snapshot_path = resolveSnapshotPath(io, allocator);
+    // DIR_ASSETS) - the real binary's, a symlink on PATH resolved - or in
+    // ../share/<channel>/ for a packaged install (tools/crane_channel.zig).
+    // "" is none: Process.init then searches nowhere else.
+    const snapshot_path = crane_channel.snapshotPathForThisExecutable(io, allocator, channel);
     defer if (snapshot_path) |p| allocator.free(p);
 
     var process = try browser_mod.Process.init(.{ .snapshot_path = snapshot_path orelse "" });
