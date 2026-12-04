@@ -126,18 +126,90 @@ test "#111: closing a tab whose two dedicated workers each have a fetch in fligh
     try closeWithFetchesInFlight("window.ws = ['a', 'b'].map((n) => new Worker('/worker.js?' + n, { name: n })); 0", &.{ "/hang?worker-a", "/hang?worker-b" }, true);
 }
 
+test "#111: closing a tab with a style sheet load in flight neither crashes nor leaks" {
+    try closeWithFetchesInFlight("const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/hang?css'; document.head.appendChild(l); 0", &.{"/hang?css"}, true);
+}
+
+test "#111: closing a tab with a CSS background image load in flight neither crashes nor leaks" {
+    try closeWithFetchesInFlight("document.body.insertAdjacentHTML('beforeend', '<div style=\"background-image: url(/hang?bg); width: 10px; height: 10px\"></div>'); 0", &.{"/hang?bg"}, true);
+}
+
+test "#111: closing a tab with an @font-face load in flight neither crashes nor leaks" {
+    try closeWithFetchesInFlight("const st = document.createElement('style'); st.textContent = '@font-face { font-family: hf; src: url(/hang?fontface); } body { font-family: hf; }'; document.head.appendChild(st); document.body.append('text'); 0", &.{"/hang?fontface"}, true);
+}
+
+test "#111: closing a tab with a FontFace load in flight neither crashes nor leaks" {
+    try closeWithFetchesInFlight("new FontFace('f', 'url(/hang?fontapi)').load().catch(() => {}); 0", &.{"/hang?fontapi"}, true);
+}
+
+test "#111: closing a tab with an SVG <use> load in flight neither crashes nor leaks" {
+    try closeWithFetchesInFlight("document.body.insertAdjacentHTML('beforeend', '<svg><use href=\"/hang?use#x\"></use></svg>'); 0", &.{"/hang?use"}, true);
+}
+
+test "#111: closing a tab with a preload in flight neither crashes nor leaks" {
+    try closeWithFetchesInFlight("const l = document.createElement('link'); l.rel = 'preload'; l.as = 'image'; l.href = '/hang?preload'; document.head.appendChild(l); 0", &.{"/hang?preload"}, true);
+}
+
+test "#111: closing a tab with a sendBeacon in flight neither crashes nor leaks" {
+    try closeWithFetchesInFlight("navigator.sendBeacon('/hang?beacon', 'x'); 0", &.{"/hang?beacon"}, true);
+}
+
+test "#111: closing a tab whose document is still arriving neither crashes nor leaks" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const site = try site_mod.Site.start(allocator);
+    defer site.stop();
+    const host = try BrowserHost.start(allocator, .{});
+    defer host.stop();
+    const tab = try host.createTab(.{});
+    var url_buffer: [96]u8 = undefined;
+    const page_url = try site.url(&url_buffer, "/page.html");
+    allocator.free(try host.navigate(allocator, tab, page_url, .{ .wait = .complete, .timeout_ms = 10_000 }));
+    const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
+    defer server.stop();
+    var path_buffer: [96]u8 = undefined;
+    const client = try cdp.Client.openWebSocket(allocator, server.port, try std.fmt.bufPrint(&path_buffer, "/devtools/browser/{s}", .{server.browser_id.slice()}), null);
+    defer client.close();
+    var page_id: [32]u8 = undefined;
+    const session = try attachPage(allocator, client, page_url, &page_id);
+    defer allocator.free(session);
+    const enabled = try client.call("Network.enable", "{}", session);
+    enabled.deinit();
+
+    // The document's body never ends (`/frame.html`): it commits, runs its
+    // first part's fetches, and is still arriving when the tab closes.
+    var frame_url_buffer: [96]u8 = undefined;
+    allocator.free(try host.navigate(allocator, tab, try site.url(&frame_url_buffer, "/frame.html"), .{ .wait = .none, .timeout_ms = 10_000 }));
+    try awaitRequests(site, &.{ "/frame.html", "/stream", "/hang?font-frame", "/hang?use-frame" });
+
+    var params_buffer: [96]u8 = undefined;
+    const closed = try client.call("Target.closeTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\"}}", .{&page_id}), "");
+    defer closed.deinit();
+    try testing.expect(cdp.at(closed.value, "result.success").?.bool);
+    const detached = try client.waitEvent("Target.detachedFromTarget");
+    detached.deinit();
+}
+
+/// Every kind at once, as a real page has them. A browser opens at most 6
+/// connections to one origin (Chrome, Firefox and Crane alike), so the
+/// never-answering requests go to two: this page's, and the same site named
+/// localhost (`other`).
 const all_kinds =
+    \\const other = 'http://localhost:' + location.port;
     \\fetch('/hang?fetch').catch(() => {});
     \\const x = new XMLHttpRequest(); x.open('GET', '/hang?xhr'); x.send();
-    \\const i = new Image(); i.src = '/hang?img'; document.body.appendChild(i);
-    \\const s = document.createElement('script'); s.src = '/hang?script'; document.head.appendChild(s);
-    \\window.es = new EventSource('/hang?es');
-    \\import('/hang?module').catch(() => {});
     \\window.w = new Worker('/hang?worker-script');
     \\window.ws = ['a', 'b'].map((n) => new Worker('/worker.js?' + n, { name: n }));
+    \\const i = new Image(); i.src = other + '/hang?img'; document.body.appendChild(i);
+    \\const s = document.createElement('script'); s.src = other + '/hang?script'; document.head.appendChild(s);
+    \\window.es = new EventSource(other + '/hang?es');
+    \\import(other + '/hang?module').catch(() => {});
+    \\const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = other + '/hang?css'; document.head.appendChild(l);
+    \\document.body.insertAdjacentHTML('beforeend', '<svg><use href="' + other + '/hang?use#x"></use></svg>');
     \\0
 ;
-const all_targets = [_][]const u8{ "/hang?fetch", "/hang?xhr", "/hang?img", "/hang?script", "/hang?es", "/hang?module", "/hang?worker-script", "/hang?worker-a", "/hang?worker-b" };
+const all_targets = [_][]const u8{ "/hang?fetch", "/hang?xhr", "/hang?worker-script", "/hang?worker-a", "/hang?worker-b", "/hang?img", "/hang?script", "/hang?es", "/hang?module", "/hang?css", "/hang?use" };
 
 test "#111: closing a tab with every kind in flight at once, Network enabled, neither crashes nor leaks" {
     try closeWithFetchesInFlight(all_kinds, &all_targets, true);
