@@ -35,7 +35,7 @@ Measured continuously and published as static pages on GitHub Pages - the number
 1. **The `crane` CLI** - a headless browser daemon that logs what the page does (navigations, `console.*`, uncaught errors and rejections) until Ctrl-C.
    - **One binary, every external library compiled in:** V8 15.7 with its ICU data, Chromium's `libc++`, libcurl, mbedTLS, nghttp2, zlib, Brotli, libjpeg-turbo, Expat, NanoSVG and SQLite. A release binary loads only the system's C library and, on macOS, the system frameworks - `zig build check-release-linkage` holds every release build to that ([`tools/release/linkage.zig`](tools/release/linkage.zig)).
    - **CDP on** (`127.0.0.1:9222`) and **MCP on** (Streamable HTTP at `127.0.0.1:9223/mcp`, or stdio with `--mcp`) by default.
-   - **ReleaseSafe with its debug information:** a crash prints a stack trace with source files and lines (on macOS from the `crane.dSYM` bundle beside the binary; on Linux from the binary's own DWARF), the build, the command line, and what to do with it - a block to copy into an issue, or to hand to an AI agent, which searches the existing issues first.
+   - **ReleaseSafe with its debug information:** a crash prints a stack trace with source files and lines (on macOS from the `crane.dSYM` bundle beside the binary; on Linux from the binary's own DWARF), the build, the command line, and what to do with it - a block to copy into an issue, or to hand to an AI agent, which searches the existing issues first. The CLI also appends each crash to a crash log on disk (see [Crash reports](#crash-reports)), so a crash is recorded even when nothing kept stderr.
 2. **`crane-lib`** - Crane as a Zig package: the high-level Zig module (`crane`), and the C ABI as a static library (`libcrane.a` + [`include/crane.h`](include/crane.h), and the `crane-c` module for Zig callers).
 
 ---
@@ -98,7 +98,7 @@ crane                         # about:blank; CDP on 127.0.0.1:9222, MCP on 127.0
 crane https://example.com     # and open a page
 ```
 
-A nightly is the same program under the name `crane-nightly`. On start it prints the CDP WebSocket URL, the MCP endpoint and its bearer token (and the TLS certificate's SHA-256 fingerprint when TLS is on), then the page's activity. Ctrl-C (SIGINT) or SIGTERM stops it cleanly. `crane --help` lists every switch: Chrome's (`--remote-debugging-port`, `--remote-debugging-pipe`, `--user-data-dir`, `--proxy-server`, `--headless`, `--no-startup-window`, ...), chrome-devtools-mcp's (`--slim`, `--categoryNetworkMocks`, `--memoryDebugging`, `--workspace`, `--isolated`, `--viewport`, ...) and Crane's (`--mcp`, `--mcp-port`, `--mcp-host`, `--mcp-tls`, `--user-agent`, `--ca-bundle`, `--check-leaks`). The browser console (`zig build repl-exe`) takes the same switches through the same code ([`tools/browser_cli.zig`](tools/browser_cli.zig)).
+A nightly is the same program under the name `crane-nightly`. On start it prints the CDP WebSocket URL, the MCP endpoint and its bearer token (and the TLS certificate's SHA-256 fingerprint when TLS is on), then the page's activity. Ctrl-C (SIGINT) or SIGTERM stops it cleanly. `crane --help` lists every switch: Chrome's (`--remote-debugging-port`, `--remote-debugging-pipe`, `--user-data-dir`, `--proxy-server`, `--headless`, `--no-startup-window`, ...), chrome-devtools-mcp's (`--slim`, `--categoryNetworkMocks`, `--memoryDebugging`, `--workspace`, `--isolated`, `--viewport`, ...) and Crane's (`--mcp`, `--mcp-port`, `--mcp-host`, `--mcp-tls`, `--mcp-token-file`, `--user-agent`, `--ca-bundle`, `--check-leaks`). The browser console (`zig build repl-exe`) takes the same switches through the same code ([`tools/browser_cli.zig`](tools/browser_cli.zig)).
 
 A release and a nightly listen on the same default ports, so to run both at once give one of them others: `--remote-debugging-port=0 --mcp-port=0` takes any free ports and prints them.
 
@@ -153,13 +153,57 @@ Add `--remote-debugging-port=9222` to the arguments (`"args": ["--mcp", "--remot
 tail -f ~/crane-mcp.log
 ```
 
-**Over HTTP - several agents, one browser.** The daemon (`crane-nightly` without `--mcp`) serves MCP at `http://127.0.0.1:9223/mcp` beside CDP, so several agents - or an agent and Playwright - can share one browser. Every request carries the bearer token the daemon prints on start (`Authorization: Bearer <token>`): any program on the machine can reach a loopback port, and a web page can reach it through DNS rebinding, so the token is what keeps them from driving your browser. Each start makes a new token; keeping one across restarts is [#110](https://github.com/zig-whatwg/crane/issues/110). In Claude Code: `claude mcp add --transport http crane http://127.0.0.1:9223/mcp --header "Authorization: Bearer <token>"`. `--mcp-port=<n>` (0: any free port), `--mcp-tls` (TLS on loopback too), `--mcp-host=<addr>` (a non-loopback address always uses TLS) and `--mcp-cert`/`--mcp-key` configure it.
+**Over HTTP - several agents, one browser.** The daemon (`crane-nightly` without `--mcp`) serves MCP at `http://127.0.0.1:9223/mcp` beside CDP, so several agents - or an agent and Playwright - can share one browser. Every request carries the bearer token the daemon prints on start (`Authorization: Bearer <token>`): any program on the machine can reach a loopback port, and a web page can reach it through DNS rebinding, so the token is what keeps them from driving your browser. In Claude Code: `claude mcp add --transport http crane http://127.0.0.1:9223/mcp --header "Authorization: Bearer <token>"`. `--mcp-port=<n>` (0: any free port), `--mcp-tls` (TLS on loopback too), `--mcp-host=<addr>` (a non-loopback address always uses TLS) and `--mcp-cert`/`--mcp-key` configure it.
+
+#### Keeping the token across restarts
+
+By default each start makes a new token, which every agent then needs again. To keep one, give Crane either a file or the token itself:
+
+- `--mcp-token-file=<path>`: the first start writes a new 256-bit token to the file, readable and writable by you only; every later start reads it from there. Crane refuses a token file that other users can read or write (`chmod 600` it) or that another user owns, and never creates the file's directory.
+- `CRANE_MCP_TOKEN=<token>`: the token itself, 32 to 512 characters of `A-Z a-z 0-9 - . _ ~ + /` (then `=` padding).
+
+Giving both is an error. The startup banner then says where the token came from (`MCP bearer token: read from <path>`, `new, written to <path>`, `from CRANE_MCP_TOKEN`) and does not print it. Over stdio there is no token, and `--mcp-token-file` with `--mcp` is an error.
+
+```bash
+crane-nightly --mcp-token-file="$HOME/.config/crane/mcp-token"
+```
+
+An agent then reads the token from the same file, or from the variable:
+
+```bash
+# Claude Code: the header is written into its configuration when you add the server
+claude mcp add --transport http crane http://127.0.0.1:9223/mcp \
+  --header "Authorization: Bearer $(cat "$HOME/.config/crane/mcp-token")"
+```
+
+```json
+{ "mcpServers": { "crane": { "type": "http", "url": "http://127.0.0.1:9223/mcp", "headers": { "Authorization": "Bearer ${CRANE_MCP_TOKEN}" } } } }
+```
+
+(a project's `.mcp.json` for Claude Code, which expands `${CRANE_MCP_TOKEN}` from its environment), or in Codex's `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.crane]
+url = "http://127.0.0.1:9223/mcp"
+bearer_token_env_var = "CRANE_MCP_TOKEN"
+```
 
 #### Element input
 
 `click`, `hover`, `drag`, `fill` and `fill_form` act on the element a snapshot uid names, through Crane's own trusted input pipeline (WebDriver's element origin): the same events, order, `isTrusted`, focus and `:hover`/`:active` as Chrome. What Puppeteer's locator waits for, Crane waits for the same way: an element with no box (`display: none`) is acted on once it has one, a form control with a `disabled` attribute once it loses it, and a fill that cannot be made yet (a read-only field, a value the field does not take, no such option) is tried again every 100 ms; after the locator's timeout (5 s, times the CPU throttling rate) the answer is Chrome's "The element did not become interactive within the configured timeout."
 
 Crane has no layout, so where Chrome works from geometry the results differ, as listed in the [MCP differential](https://zig-whatwg.github.io/crane/mcp/): `clientX`/`clientY` are 0, nothing is scrolled into view first, an overlay never takes the click (the element is the target), and an element that hit testing would pass over (`pointer-events: none`, `visibility: hidden`, `inert`) is refused with the reason, where Chrome clicks whatever lies under the element's centre. Geometry arrives with a renderer (roadmap `approx-layout`, 0.2).
+
+### Crash reports
+
+When `crane` crashes it prints a banner to stderr, and it also appends a short entry to its crash log, so a crash leaves a record even when nothing kept stderr. That happens under `--mcp`, where stderr belongs to the MCP client:
+
+| | release (`crane`) | nightly (`crane-nightly`) |
+|---|---|---|
+| macOS | `~/Library/Logs/Crane/crashes.log` | `~/Library/Logs/Crane Nightly/crashes.log` |
+| Linux | `$XDG_STATE_HOME/crane/crashes.log` (default `~/.local/state/crane/crashes.log`) | `$XDG_STATE_HOME/crane-nightly/crashes.log` |
+
+Each entry is one header line (the time in UTC, the process id, the binary, its version and commit, the build, OS and architecture, and the cause - a panic's message, or a signal and its address), then the stack trace, then a blank line. Only you can read the file. It keeps about the newest 512 KiB of entries: a start that finds it over 1 MiB drops the oldest ones. The stderr banner names the file (`Crash log:`). In a bug report, include the crash's entry. On macOS, Console.app also lists the file under Log Reports. `crane --smoke-crash` makes a deliberate crash, so you can see both.
 
 ### Playwright and Puppeteer
 
@@ -312,7 +356,7 @@ WPT judges two builds of one tree: the **production** runner (`wpt_runner`, Cran
 
 ## Contributing and reporting bugs
 
-- **A bug or a crash?** Search the [open and closed issues](https://github.com/zig-whatwg/crane/issues?q=is%3Aissue) first, then [open one](https://github.com/zig-whatwg/crane/issues/new). A crash's banner already holds what an issue needs - copy it whole, or hand it to an AI agent, whose instructions are in it.
+- **A bug or a crash?** Search the [open and closed issues](https://github.com/zig-whatwg/crane/issues?q=is%3Aissue) first, then [open one](https://github.com/zig-whatwg/crane/issues/new). A crash's banner already holds what an issue needs - copy it whole, or hand it to an AI agent, whose instructions are in it. When the banner was not kept (an MCP client's stderr, for one), attach the crash's entry from the crash log instead (see [Crash reports](#crash-reports)).
 - **Contributing code:** read [`AGENTS.md`](AGENTS.md), the rulebook for people and agents alike: spec algorithms step by step, a failing test first, no leaks, no hand-edited generated files, every `zig build test` lint green.
 - **More:** [`docs/building-v8.md`](docs/building-v8.md) &middot; [`docs/console.md`](docs/console.md) &middot; [`docs/instances.md`](docs/instances.md) &middot; [`docs/engine-protocol.md`](docs/engine-protocol.md) &middot; [`docs/platform-protocol.md`](docs/platform-protocol.md) &middot; [`docs/roadmap.toml`](docs/roadmap.toml) &middot; [`docs/lessons/README.md`](docs/lessons/README.md) &middot; [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 

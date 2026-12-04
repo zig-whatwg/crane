@@ -96,6 +96,9 @@ pub const usage =
     \\  --mcp-tls                        Require TLS on loopback too (ephemeral cert)
     \\  --mcp-cert=<pem>                 Host TLS certificate PEM for HTTP MCP
     \\  --mcp-key=<pem>                  Host TLS private key PEM for HTTP MCP
+    \\  --mcp-token-file=<path>          Keep the HTTP MCP bearer token in this file
+    \\                                   across restarts (made, owner-only, when
+    \\                                   missing); or set CRANE_MCP_TOKEN
     \\  --remote-allow-origins=<list>    Comma-separated allowed origins, or *
     \\
     \\Alternate transport modes:
@@ -161,6 +164,9 @@ pub const BannerInfo = struct {
     mcp_host: []const u8 = "127.0.0.1",
     mcp_port: ?u16 = null,
     mcp_bearer_token: ?[]const u8 = null,
+    /// Where the token came from: printed only when it is this start's own.
+    mcp_token_source: browser_cli.McpTokenSource = .per_start,
+    mcp_token_file: ?[]const u8 = null,
     mcp_cert_fingerprint: ?[]const u8 = null,
 };
 
@@ -172,7 +178,7 @@ pub fn writeStartupBanner(writer: *std.Io.Writer, info: BannerInfo) std.Io.Write
     if (info.mcp_port) |port| {
         try writer.print("MCP listening on {s}://{s}:{d}/mcp\n", .{ info.mcp_scheme, info.mcp_host, port });
         if (info.mcp_bearer_token) |token| {
-            try writer.print("MCP bearer token: {s}\n", .{token});
+            try browser_cli.writeMcpTokenLine(writer, token, info.mcp_token_source, info.mcp_token_file);
         }
         if (info.mcp_cert_fingerprint) |fp| {
             try writer.print("MCP TLS SHA-256 fingerprint: {s}\n", .{fp});
@@ -446,7 +452,7 @@ fn writePortInUseHint(err_out: *std.Io.Writer, flag: []const u8, port: ?u16) std
 /// Default daemon mode: shared `BrowserHost` + optional CDP TCP/pipe + optional
 /// Streamable HTTP MCP + live structured logs until `SIGINT`/`SIGTERM` or
 /// `Browser.close`.
-fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.Writer) !u8 {
+fn serveDaemon(allocator: std.mem.Allocator, options: Options, mcp_token: browser_cli.McpToken, err_out: *std.Io.Writer) !u8 {
     if ((options.mcp_cert != null) != (options.mcp_key != null)) {
         try err_out.print("crane: --mcp-cert and --mcp-key must both be given\n", .{});
         try err_out.flush();
@@ -576,6 +582,7 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.
                     .key_pem = key_pem,
                     .allowed_origins = origins,
                     .mcp = options.mcpOptions(),
+                    .bearer_token = mcp_token.token,
                 }) catch |err| {
                     try err_out.print("crane: MCP HTTP server could not start: {t}\n", .{err});
                     if (err == error.Busy) try writePortInUseHint(err_out, "--mcp-port", mcp_port);
@@ -586,6 +593,8 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.
                 banner.mcp_scheme = if (http_srv.isTls()) "https" else "http";
                 banner.mcp_port = http_srv.boundPort();
                 banner.mcp_bearer_token = http_srv.bearerToken();
+                banner.mcp_token_source = mcp_token.source;
+                banner.mcp_token_file = mcp_token.file;
                 banner.mcp_cert_fingerprint = http_srv.certFingerprint();
             }
         }
@@ -645,6 +654,58 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.
     return 0;
 }
 
+// ============================================================================
+// The crash log (GitHub #113)
+// ============================================================================
+
+/// This channel's crash log: `crashes.log` in the platform's log directory
+/// for the channel's names (macOS ~/Library/Logs/Crane or Crane Nightly;
+/// elsewhere $XDG_STATE_HOME/crane or crane-nightly, else
+/// ~/.local/state/...). OWNED; null where the OS gives no log directory.
+pub fn crashLogPath(allocator: std.mem.Allocator, for_channel: crane_channel.Channel) !?[]u8 {
+    const name = for_channel.dataDirectoryName();
+    const dir = (try platform.defaultLogDirectory(allocator, .{ .display = name.display, .id = name.id })) orelse return null;
+    defer allocator.free(dir);
+    return try std.fs.path.join(allocator, &.{ dir, crash_handler.log_file_name });
+}
+
+/// At startup, before anything can crash for a reason of its own: choose
+/// the crash log, make its directory, hand its path to the crash handler,
+/// and trim the file when it has grown past its cap (the handler only
+/// appends). Everything the handler will need is ready here - it opens a
+/// path it already holds. A failure leaves the log off and never stops the
+/// start.
+fn setUpCrashLog(allocator: std.mem.Allocator) void {
+    const path = (crashLogPath(allocator, channel) catch return) orelse return;
+    defer allocator.free(path);
+    const dir = std.fs.path.dirname(path) orelse return;
+    platform.makeDirectoryPath(platform.Str.from(dir)) catch |err| {
+        cli_log.warn("no crash log: {s}: {t}", .{ dir, err });
+        return;
+    };
+    if (!crash_handler.setCrashLog(path)) return;
+    trimCrashLog(allocator, path);
+}
+
+/// Rewrite the crash log with its newest entries when it is over
+/// crash_handler.log_size_cap (crash_handler.trimLog). In place, so it
+/// stays its owner's alone.
+fn trimCrashLog(allocator: std.mem.Allocator, path: []const u8) void {
+    const info = platform.fileInfo(platform.Str.from(path)) catch return;
+    if (info.size <= crash_handler.log_size_cap) return;
+    // A log far past its cap (not one this handler wrote) is not read whole.
+    const limit = 64 * crash_handler.log_size_cap;
+    const bytes = platform.readFile(allocator, platform.Str.from(path), limit) catch {
+        platform.writeFilePrivate(platform.Str.from(path), platform.Bytes.from("")) catch {};
+        return;
+    };
+    defer allocator.free(bytes);
+    const kept = crash_handler.trimLog(bytes, crash_handler.log_keep_bytes);
+    platform.writeFilePrivate(platform.Str.from(path), platform.Bytes.from(kept)) catch |err| {
+        cli_log.warn("the crash log {s} could not be trimmed: {t}", .{ path, err });
+    };
+}
+
 pub fn main(init: std.process.Init) !u8 {
     _ = platform.attachSignalStack();
     crash_handler.installSignalHandlers(build_info);
@@ -677,6 +738,8 @@ pub fn main(init: std.process.Init) !u8 {
         try err_out.flush();
         return 2;
     }
+
+    setUpCrashLog(init.arena.allocator());
 
     if (options.smoke_crash) {
         @panic("crane --smoke-crash test panic");
@@ -752,8 +815,25 @@ pub fn main(init: std.process.Init) !u8 {
         }
     }
 
+    // The HTTP MCP server's token: CRANE_MCP_TOKEN, --mcp-token-file, or a
+    // fresh one per start (GitHub #110). Stdio MCP (--mcp) has no HTTP
+    // server, so it takes no token.
+    var token_problem: browser_cli.McpTokenProblem = .{};
+    var mcp_token = browser_cli.resolveMcpToken(
+        allocator,
+        options,
+        init.environ_map.get(browser_cli.mcp_token_variable),
+        devtools.enabled and !options.mcp and options.mcp_port != null,
+        &token_problem,
+    ) catch |err| {
+        try browser_cli.writeMcpTokenError(err_out, "crane", err, options, token_problem);
+        try err_out.flush();
+        return browser_cli.mcpTokenExitCode(err);
+    };
+    defer mcp_token.deinit(allocator);
+
     if (options.mcp) {
         return browser_cli.serveMcpStdio(allocator, "crane", options, err_out);
     }
-    return serveDaemon(allocator, options, err_out);
+    return serveDaemon(allocator, options, mcp_token, err_out);
 }
