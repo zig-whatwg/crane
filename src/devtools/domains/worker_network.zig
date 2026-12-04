@@ -1,8 +1,9 @@
 //! The Network domain on worker sessions (CDP worker targets, GH #87, batch
-//! F3b), on the worker's thread - and the two neighbours Puppeteer's and the
-//! probes' clients send a worker session: Emulation (its user agent) and
-//! Fetch (shared and service workers). What a worker target's session sets
-//! reaches that worker's own requests. Chrome: each worker target is its
+//! F3b), on the worker's thread - and the neighbour Puppeteer's and the
+//! probes' clients send a worker session: Emulation (its user agent). Fetch
+//! on a shared or service worker's session is the devtools thread's
+//! (domains/fetch.zig WorkerHandlers, batch F3c2a). What a worker target's
+//! session sets reaches that worker's own requests. Chrome: each worker target is its
 //! own override and throttling client - rules sent to a dedicated worker's
 //! session block its fetch, the page session's do not (lane mcp4's probe,
 //! tmp/probes/mcp4-workers/result-3.txt) - and one NetworkHandler serves
@@ -14,10 +15,8 @@
 //!   Network.disable clears them (as on a page: lane mcp4's F1 follow-up);
 //! - Network.setUserAgentOverride and Emulation.setUserAgentOverride change
 //!   the worker's requests' User-Agent, not its navigator.userAgent;
-//! - Fetch.enable answers on shared and service worker sessions and is
-//!   "'Fetch.enable' wasn't found" on a dedicated worker's (ruling
-//!   cdpworker1-9, amended); Emulation.setDeviceMetricsOverride is
-//!   "Operation is only supported for pages, not workers".
+//! - Emulation.setDeviceMetricsOverride is "Operation is only supported for
+//!   pages, not workers".
 //!
 //! The overrides are the worker's own record (its WorkerHost's
 //! devtools_overrides, html.worker_inspection.Overrides): each group names
@@ -48,10 +47,6 @@ pub const State = struct {
     /// kept while Network is disabled too; only the record's network rules
     /// are used. OWNED (session.allocator).
     rules: host_overrides.HostOverrides = .{},
-    /// Fetch.enable on a shared or service worker session: its patterns'
-    /// URL patterns (interception is batch F3c's). OWNED.
-    fetch_enabled: bool = false,
-    fetch_patterns: [][]u8 = &.{},
     /// The bodies and post data of the worker's requests, kept for
     /// getResponseBody / getRequestPostData (network_resources.zig, as a page
     /// session's), from Network.enable on. OWNED.
@@ -94,19 +89,10 @@ fn clear(session: *WorkerSession) void {
     state.cache_disabled = false;
 }
 
-fn freeFetchPatterns(session: *WorkerSession) void {
-    const state = &session.network;
-    for (state.fetch_patterns) |p| session.allocator.free(p);
-    if (state.fetch_patterns.len > 0) session.allocator.free(state.fetch_patterns);
-    state.fetch_patterns = &.{};
-    state.fetch_enabled = false;
-}
-
 /// The session's detach (WorkerSession.detachOnWorker): what it set goes,
 /// its user agent override too.
 pub fn sessionEnded(session: *WorkerSession) void {
     clear(session);
-    freeFetchPatterns(session);
     if (session.network.resources) |*r| r.deinit();
     session.network.resources = null;
     const overrides = session.relay.overrides orelse return;
@@ -261,38 +247,5 @@ pub const Emulation = struct {
     /// result-chrome-1.txt: -32000 on a dedicated worker's session.
     pub fn setDeviceMetricsOverride(session: *WorkerSession, _: E.setDeviceMetricsOverride.Params) !E.setDeviceMetricsOverride.Result {
         return session.fail("Operation is only supported for pages, not workers");
-    }
-};
-
-/// Fetch on a worker session: Chrome answers it on shared and service
-/// worker sessions, and a dedicated worker's has no Fetch domain
-/// (result-chrome-3.txt; ruling cdpworker1-9, amended). Its patterns are
-/// kept; interception is batch F3c's.
-pub const Fetch = struct {
-    const F = protocol.Fetch;
-
-    pub fn enable(session: *WorkerSession, params: F.enable.Params) !F.enable.Result {
-        if (session.relay.kind == .dedicated) return session.failWithCode(.method_not_found, "'Fetch.enable' wasn't found");
-        const given = params.patterns orelse &.{};
-        const copy = try session.allocator.alloc([]u8, given.len);
-        var made: usize = 0;
-        errdefer {
-            for (copy[0..made]) |p| session.allocator.free(p);
-            session.allocator.free(copy);
-        }
-        for (given, copy) |pattern, *out| {
-            out.* = try session.allocator.dupe(u8, pattern.urlPattern orelse "*");
-            made += 1;
-        }
-        freeFetchPatterns(session);
-        session.network.fetch_patterns = copy;
-        session.network.fetch_enabled = true;
-        return .{};
-    }
-
-    pub fn disable(session: *WorkerSession, _: F.disable.Params) !F.disable.Result {
-        if (session.relay.kind == .dedicated) return session.failWithCode(.method_not_found, "'Fetch.disable' wasn't found");
-        freeFetchPatterns(session);
-        return .{};
     }
 };

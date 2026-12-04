@@ -83,6 +83,23 @@ pub const WorkerLink = struct {
     /// lock.
     registry_walk: u64 = 0,
 
+    /// Protects `terminate_listener`. Held while the listener runs, so a
+    /// `setTerminateListener` returns only once no call of the old one is
+    /// running; never held across a task or a script.
+    listener_lock: std.Io.Mutex = .init,
+    /// Who hears "terminate a worker" at once, on the terminating thread:
+    /// the worker's DevTools relay, which lets go of the requests its
+    /// sessions hold while the worker's thread waits in them - a blocking
+    /// fetch (importScripts) its thread would otherwise never return from.
+    /// Blink does the same: ThreadedMessagingProxyBase::TerminateGlobalScope
+    /// signals the worker's terminate_sync_load_event_ before it terminates
+    /// the worker thread, and the synchronous load in flight ends
+    /// (third_party/blink/renderer/core/workers/
+    /// threaded_messaging_proxy_base.cc, public/platform/
+    /// web_worker_fetch_context.h SetTerminateSyncLoadEvent; Chromium,
+    /// BSD-3: the design, not the code; lane cdpworker1 F3c2a).
+    terminate_listener: ?TerminateListener = null,
+
     /// Protects `thread`.
     thread_lock: std.Io.Mutex = .init,
     /// The worker's thread, until someone joins it (`join`): its owner, at
@@ -187,6 +204,11 @@ pub const WorkerLink = struct {
     /// moved the worker to closing (false: it was already closing or ended).
     pub fn terminate(self: *WorkerLink) bool {
         const moved = self.requestClose();
+        // What the worker's thread waits in outside its loop ends now
+        // (`terminate_listener`): on every call, the closing flag set first,
+        // so the listener refuses to hold anything more - a worker closing
+        // by its own close() may still be waiting in one.
+        self.callTerminateListener();
         // Only the call that moved the worker to closing aborts its script:
         // a worker already closing - close() in its own script, or an earlier
         // terminate - is past its last task, and an abort requested now would
@@ -200,6 +222,21 @@ pub const WorkerLink = struct {
         }
         self.wake();
         return moved;
+    }
+
+    /// Install `listener` (null: none) as the worker's terminate listener.
+    /// Any thread. Once this returns, no call of the listener it replaced is
+    /// running, and none will start: its context may go.
+    pub fn setTerminateListener(self: *WorkerLink, listener: ?TerminateListener) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.listener_lock);
+        defer std.Io.Threaded.mutexUnlock(&self.listener_lock);
+        self.terminate_listener = listener;
+    }
+
+    fn callTerminateListener(self: *WorkerLink) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.listener_lock);
+        defer std.Io.Threaded.mutexUnlock(&self.listener_lock);
+        if (self.terminate_listener) |l| l.call(l.context);
     }
 
     /// Set the closing flag (close() in the worker, or termination). Whether
@@ -286,4 +323,14 @@ pub const WorkerLink = struct {
         defer std.Io.Threaded.mutexUnlock(&self.thread_lock);
         return self.thread != null;
     }
+};
+
+/// Who hears "terminate a worker" on the terminating thread
+/// (`WorkerLink.terminate_listener`).
+pub const TerminateListener = struct {
+    context: *anyopaque,
+    /// Any thread, with the link's listener lock held: it must not post to
+    /// the worker, take the link's other locks, run script or wait for the
+    /// worker's thread.
+    call: *const fn (context: *anyopaque) void,
 };
