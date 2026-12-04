@@ -118,8 +118,8 @@ pub const usage =
     \\  --redactNetworkHeaders           Redact sensitive network header values
     \\  --blockedUrlPattern <p>...       Block the URLs these URL patterns match
     \\  --allowedUrlPattern <p>...       Allow only the URLs these patterns match
-    \\                                   (repeatable; one list or the other).
-    \\                                   Requests from workers are not covered yet
+    \\                                   (repeatable; one list or the other);
+    \\                                   pages' and their workers' requests alike
     \\  (chrome-devtools-mcp's names, camelCase or kebab-case; a boolean also as
     \\  --<name>=true|false and --no-<name>)
     \\
