@@ -207,6 +207,17 @@ Each entry is one header line (the time in UTC, the process id, the binary, its 
 
 The browser console (`repl`) keeps the same record in the same file: a console built for a channel appends to that channel's crash log, and its entries' header lines name `repl` where the CLI's name `crane`. `repl --smoke-crash` makes a deliberate crash of the console.
 
+**Sending crash reports (opt-in, off by default).** Nothing leaves your machine unless you turn this on. The installer asks once, on your terminal: "Send crash reports to the Crane developers? [y/N]". With no terminal it does not ask, and the answer is no; `--crash-reports=on|off` answers without asking. Afterwards, `crane crash-reports on`, `off`, `status` or `show` changes it, says what applies, or prints exactly what would be sent. `CRANE_CRASH_REPORTS=0` turns it off whatever the settings say. One setting covers every channel (release and nightly), in `~/Library/Application Support/Crane/settings` on macOS and `$XDG_CONFIG_HOME/crane/settings` (default `~/.config/crane/settings`) on Linux. The console honours it too.
+
+When it is on, a crash still writes its entry to the crash log first. Then a separate, short-lived process sends one report to the Crane developers' crash service (Sentry), with a short timeout, and the crashed process does not wait for it. A report that could not be sent (offline, say) is sent the next time Crane starts. A report holds only:
+- the binary, its version, commit, build, channel, OS and architecture;
+- the kind of crash: a panic, or a signal's name and number;
+- the stack frames, as function names with file and line numbers inside Crane's own source (or Zig's standard library);
+- the message of a panic only when it is one of Zig's own safety checks (such as "integer overflow"), never any other message;
+- the hour it happened.
+
+It never holds your command line, environment variables, URLs, page content, cookies or storage, memory, addresses, the process id, the exact time, your machine's name, or any identifier of you or your machine. Paths are cut to Crane's own source tree. The crash log on your disk is not filtered: only what leaves the machine is. A build made without a crash-report address (`-Dcrash-report-dsn`, given only to the published builds) never sends, and `crane crash-reports status` says so.
+
 ### Playwright and Puppeteer
 
 Connect to a running daemon:
