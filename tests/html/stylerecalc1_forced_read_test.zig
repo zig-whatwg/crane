@@ -226,6 +226,44 @@ test "a class change's transition starts at the geometry read that follows it" {
     try helpers.onFreshThread(classChangeStartsATransitionAtTheRead);
 }
 
+fn slottedElementsFollowTheirSlot() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\document.head.innerHTML = '<style>p { transition: color 10s linear; }</style>';
+        \\document.body.innerHTML = '<div id="host"><p id="light">x</p></div><p id="other"></p>';
+        \\globalThis.$ = (id) => document.getElementById(id);
+        \\const root = $('host').attachShadow({ mode: 'open' });
+        \\root.innerHTML = '<style>.w { color: rgb(255, 0, 0); } .w.on { color: rgb(0, 0, 255); }</style><div class="w"><slot></slot></div>';
+        \\globalThis.w = root.querySelector('.w');
+        \\// Twice: the first update assigns the slot, which moves the slot
+        \\// version every style is keyed on, so the second resolves all again.
+        \\$('other').clientHeight;
+        \\$('other').clientHeight;
+    );
+    const light = try element(page, "light");
+    const before = serialOf(light);
+    try std.testing.expect(before != 0);
+    try std.testing.expectEqual(@as(u64, 0), try resolutionsDuring(page, "$('other').clientHeight;"));
+    // The class is on an element of the shadow tree, above the slot: the
+    // light child assigned to the slot inherits through it, though it is no
+    // descendant of the element that changed. The read resolves it (and
+    // only the three: the wrapper, the slot and the light child), and its
+    // inherited color starts its transition there.
+    const count = try resolutionsDuring(page, "w.classList.add('on'); $('other').clientHeight;");
+    if (count > 8) std.debug.print("a class change above a slot resolved {d} styles\n", .{count});
+    try std.testing.expect(count <= 8);
+    try std.testing.expect(serialOf(light) != before);
+    try page.run(
+        \\if ($('light').getAnimations().length !== 1) throw new Error('light: ' + $('light').getAnimations().length);
+        \\if (getComputedStyle(w).color !== 'rgb(0, 0, 255)') throw new Error('w: ' + getComputedStyle(w).color);
+    );
+}
+
+test "a class change above a slot resolves the elements assigned to it at the next geometry read" {
+    try helpers.onFreshThread(slottedElementsFollowTheirSlot);
+}
+
 /// Every element's values - its own, its ::before's content and its
 /// ::after's color - labelled by its data-n, the document's and each shadow
 /// tree's in tree order, as one string.
