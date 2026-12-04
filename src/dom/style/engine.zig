@@ -83,6 +83,7 @@ const svg_hints = @import("svg_hints.zig");
 const smil_animations = @import("../smil/document_animations.zig");
 pub const available_images = @import("available_images.zig");
 const matched_properties_cache = @import("matched_properties_cache.zig");
+const invalidation = @import("invalidation.zig");
 
 const ComputedStyle = css.computed_style.ComputedStyle;
 const MediaValues = css.media_queries.MediaValues;
@@ -309,8 +310,11 @@ pub const StyleEngine = struct {
         /// only (`collectMatched`). Null while no transition wrote rules.
         view_transitions: @import("../view_transitions.zig").DocumentState = .{},
         view_transition_sheet: ?*Contents = null,
+        /// The style invalidation's state (invalidation.zig).
+        invalidation: InvalidationState = .{},
 
         fn deinit(self: *Rare, allocator: Allocator) void {
+            self.invalidation.dropFeatures(allocator);
             // Hints its elements still hold live on, uncached.
             if (self.svg_hints) |cache| cache.destroy();
             if (self.resources) |resources| resources.destroy();
@@ -330,6 +334,83 @@ pub const StyleEngine = struct {
             if (self.preferred_set_name) |name| allocator.free(name);
         }
     };
+
+    /// What the style invalidation keeps per document (invalidation.zig).
+    pub const InvalidationState = struct {
+        /// How many of the document's DOM tree version moves were changes
+        /// the invalidation handled - their stale styles invalidated one by
+        /// one - which the style tree version leaves out
+        /// (`styleTreeVersion`).
+        handled: u64 = 0,
+        /// A handled change invalidated a style since the last step-16
+        /// update: the next one walks the marked paths
+        /// (`recalculateStyles`).
+        pending: bool = false,
+        /// The names the active sheets' selectors reach other elements
+        /// through; built when first asked, dropped with the active sheets.
+        features: ?*invalidation.Features = null,
+
+        fn dropFeatures(self: *InvalidationState, allocator: Allocator) void {
+            const features = self.features orelse return;
+            features.deinit();
+            allocator.destroy(features);
+            self.features = null;
+        }
+    };
+
+    /// The style tree version every cached style of `document` is keyed on
+    /// (element_style.Key): its DOM tree version (refcount.treeVersion),
+    /// which every mutation moves, less the moves of the changes the style
+    /// invalidation handled by invalidating what they reach
+    /// (invalidation.zig). Every other mutation still makes every style of
+    /// the document stale.
+    pub fn styleTreeVersion(self: *const StyleEngine, document: *runtime.Instance) u64 {
+        const version = refcount.treeVersion(document) orelse 0;
+        const handled: u64 = if (self.rare) |rare| rare.invalidation.handled else 0;
+        return version -% handled;
+    }
+
+    /// Whether a style of this document has been read: before, none is
+    /// cached.
+    pub fn hasActiveSheets(self: *const StyleEngine) bool {
+        return self.active != null;
+    }
+
+    /// A change the style invalidation handled (invalidation.zig): its tree
+    /// version move leaves the style tree version, and when it invalidated
+    /// a style the next step-16 update walks the marked paths. Unrecorded
+    /// when the record cannot be made: the move stands.
+    pub fn domChangeHandled(self: *StyleEngine, invalidated: bool) void {
+        const rare = self.ensureRare() catch return;
+        rare.invalidation.handled +%= 1;
+        if (invalidated) rare.invalidation.pending = true;
+    }
+
+    /// The names the active sheets' selectors - the user agent's, the
+    /// document's and its shadow trees' - reach other elements through
+    /// (invalidation.Features), built at the first change after the active
+    /// sheets were; null with no active sheets.
+    pub fn invalidationFeatures(self: *StyleEngine) Error!?*const invalidation.Features {
+        const rare = try self.ensureRare();
+        if (rare.invalidation.features) |features| return features;
+        const active = if (self.active) |*a| a else return null;
+        const features = try self.allocator.create(invalidation.Features);
+        features.* = .{ .allocator = self.allocator };
+        errdefer {
+            features.deinit();
+            self.allocator.destroy(features);
+        }
+        // The user agent's sheets. The dynamic view transition sheet styles
+        // the document element's ::view-transition-* pseudo-elements by
+        // view-transition-name and view-transition-class, no attribute.
+        if (ua_sheet.get()) |ua| for ([_]*Contents{ ua.rules, ua.hints, ua.quirks, ua.fullscreen }) |contents| {
+            try features.addContents(contents);
+        };
+        for (active.sheets.items) |s| try features.addContents(s.contents);
+        for (active.scopes.items) |scope| for (scope.sheets.items) |s| try features.addContents(s.contents);
+        rare.invalidation.features = features;
+        return features;
+    }
 
     pub fn init(allocator: Allocator) StyleEngine {
         return .{ .allocator = allocator };
@@ -759,6 +840,8 @@ pub const StyleEngine = struct {
             a.deinit(self.allocator);
             self.active = null;
         }
+        // The invalidation's names were the old sheets'.
+        if (self.rare) |rare| rare.invalidation.dropFeatures(self.allocator);
         var built: Active = .{ .sheets_version = self.sheets_version, .media = media, .quirks = quirks };
         errdefer built.deinit(self.allocator);
         try self.buildActive(document, &built);
@@ -1455,7 +1538,7 @@ fn resolvedStyle(element: *runtime.Instance, pseudo: ?[]const u8) Error!?*const 
         .document = document,
         .engine = engine,
         .active = active,
-        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
+        .key = .{ .tree_version = engine.styleTreeVersion(document), .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
         .focused_element = singletons.focused,
     };
     defer res.deinit();
@@ -1680,7 +1763,7 @@ pub fn authorDeclares(element: *runtime.Instance, names: []const []const u8) Err
         .document = document,
         .engine = engine,
         .active = active,
-        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
+        .key = .{ .tree_version = engine.styleTreeVersion(document), .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
         .focused_element = singletons.focused,
     };
     defer res.deinit();
@@ -2494,7 +2577,7 @@ pub fn queriesContainer(element: *runtime.Instance, container: *runtime.Instance
         .document = document,
         .engine = engine,
         .active = active,
-        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
+        .key = .{ .tree_version = engine.styleTreeVersion(document), .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
         .focused_element = singletons.focused,
         .container_probe = &probe,
     };
@@ -2566,7 +2649,7 @@ pub fn inspectMatchedRules(allocator: Allocator, element: *runtime.Instance) Err
         .document = document,
         .engine = engine,
         .active = active,
-        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
+        .key = .{ .tree_version = engine.styleTreeVersion(document), .generation = readGeneration(engine, document), .slot_version = engine.slotVersion(), .singletons = singletons.key },
         .focused_element = singletons.focused,
         .inspect_collector = &collector,
     };
@@ -3660,10 +3743,18 @@ pub fn animationsSheetChanged(record: *SheetRecord) void {
 }
 
 /// DOM "handle attribute changes" (the Element interface's owner calls it
-/// for every attribute change): a style attribute whose value mentions a
-/// transition or an animation opens its node document's gate. One scan, of style attribute
-/// values only.
-pub fn styleAttributeChanged(element: *runtime.Instance, local_name: []const u8, value: ?[]const u8, namespace: ?[]const u8) void {
+/// for every attribute change, after the node document's tree version
+/// moved for it): the style invalidation's (invalidation.zig), and the
+/// transitions gate's (`styleAttributeChanged`).
+pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old_value: ?[]const u8, value: ?[]const u8, namespace: ?[]const u8) void {
+    invalidation.attributeChanged(element, local_name, old_value, value, namespace);
+    styleAttributeChanged(element, local_name, value, namespace);
+}
+
+/// A style attribute whose value mentions a transition or an animation
+/// opens its node document's gate. One scan, of style attribute values
+/// only.
+fn styleAttributeChanged(element: *runtime.Instance, local_name: []const u8, value: ?[]const u8, namespace: ?[]const u8) void {
     if (namespace != null or !std.mem.eql(u8, local_name, "style")) return;
     const text = value orelse return;
     if (!textMentionsAnimation(text)) return;
@@ -3705,8 +3796,16 @@ pub fn dynamicStateChanged(element: *runtime.Instance) void {
 /// HTML update the rendering step 16.2.1, "recalculate styles", for a
 /// document that declares transitions or animations: every element's style resolved (each
 /// resolution whose inputs moved is its style change event), and the cached
-/// pseudo-element styles with them - when a style input moved since the last
-/// update. Run in the document's realm (dom.update_the_rendering).
+/// pseudo-element styles with them - when a style input of the whole
+/// document moved since the last update. When none did, only the subtrees
+/// of the styles that handled changes invalidated since (invalidation.zig),
+/// by the marks on their ancestors: nothing at all when there are none, as
+/// WebKit's Document::updateStyleIfNeeded returns when !needsStyleRecalc()
+/// and Blink's Document::UpdateStyleAndLayoutTreeForElement when
+/// NeedsLayoutTreeUpdateForNodeIncludingDisplayLocked is false, and their
+/// style recalc descends only where childNeedsStyleRecalc (WebKit
+/// Style::TreeResolver) / ChildNeedsStyleRecalc (Blink Element::RecalcStyle).
+/// Run in the document's realm (dom.update_the_rendering).
 pub fn recalculateStyles(document: *runtime.Instance) void {
     const engine = hooks.engineOf(document) orelse return;
     if (!engine.declaresAnimations()) return;
@@ -3718,11 +3817,24 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
     engine.observeTopLayer(@import("../top_layer.zig").revisionOf(document)) catch {};
     engine.observeFocusVisible(@import("../focus_matching.zig").focusVisibleRevision(document)) catch {};
     const inputs: AnimationGate.Inputs = .{
-        .key = .{ .tree_version = refcount.treeVersion(document) orelse 0, .generation = engine.generation, .slot_version = engine.slotVersion(), .singletons = singletonKey(document) },
+        .key = .{ .tree_version = engine.styleTreeVersion(document), .generation = engine.generation, .slot_version = engine.slotVersion(), .singletons = singletonKey(document) },
         .sheets_version = engine.sheets_version,
     };
-    if (rare.animations.updated) |updated| if (updated.eql(inputs) and !rare.animations.updated_volatile) return;
     const root = instance_bridge.getNodeBase(document) orelse return;
+    if (rare.animations.updated) |updated| if (updated.eql(inputs) and !rare.animations.updated_volatile) {
+        if (!rare.invalidation.pending) return;
+        rare.invalidation.pending = false;
+        const style_work = script_timing.beginStyleOrLayoutWork(document, .style);
+        defer script_timing.endStyleOrLayoutWork(style_work);
+        // Marks it could not finish walking may be gone: the next update
+        // resolves everything.
+        const any_volatile = updateInvalidated(engine.allocator, root) catch {
+            rare.animations.updated = null;
+            return;
+        };
+        if (any_volatile) rare.animations.updated_volatile = true;
+        return;
+    };
     // Long Animation Frames §3.2.3: begin and end style recalculation of
     // document around the recalculation itself - the rendering update's
     // (step 16.2.1, a style period "record rendering time" counts) or a read
@@ -3731,9 +3843,48 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
     // animations can settle a promise, an entry point of its own.
     const style_work = script_timing.beginStyleOrLayoutWork(document, .style);
     defer script_timing.endStyleOrLayoutWork(style_work);
+    // Every mark is passed (updateSubtree clears them).
+    rare.invalidation.pending = false;
     rare.animations.updated_volatile = updateSubtree(engine.allocator, root) catch return;
     // The update itself may move nothing it is keyed on; record what it saw.
     rare.animations.updated = inputs;
+}
+
+/// The step-16 update when no style input of the whole document moved: the
+/// whole subtree of each element a handled change invalidated
+/// (`ElementStyle.walk.subtree`), found from `root` through the marks on
+/// their shadow-including ancestors (`walk.descendants`), which it clears as
+/// it passes. Returns whether any resolved style is volatile.
+fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
+    var subtrees: std.ArrayList(*NodeBase) = .empty;
+    defer subtrees.deinit(allocator);
+    var stack: std.ArrayList(*NodeBase) = .empty;
+    defer stack.deinit(allocator);
+    try stack.append(allocator, root);
+    while (stack.pop()) |node| {
+        if (node.node_type == NodeBase.ELEMENT_NODE) {
+            const element = instanceOf(node) orelse continue;
+            const state = element_style.existingOf(element) orelse continue;
+            const walk = state.walk;
+            state.walk = .{};
+            if (walk.subtree) {
+                try subtrees.append(allocator, node);
+                continue;
+            }
+            if (!walk.descendants) continue;
+        } else if (node.node_type != NodeBase.DOCUMENT_NODE and !isShadowRoot(node)) continue;
+        // In reverse, so the stack hands them out in tree order: a host's
+        // shadow tree, then its light children.
+        var child = node.lastChild();
+        while (child) |c| : (child = c.previousSibling()) try stack.append(allocator, c);
+        if (node.is_shadow_host) if (@import("../tree_helpers.zig").shadowRootForHost(node)) |shadow| try stack.append(allocator, shadow);
+    }
+    var any_volatile = false;
+    for (subtrees.items) |node| {
+        if (!node.is_connected) continue;
+        if (try updateSubtree(allocator, node)) any_volatile = true;
+    }
+    return any_volatile;
 }
 
 /// Resolve every connected element of the shadow-including subtree of
@@ -3753,6 +3904,8 @@ fn updateSubtree(allocator: Allocator, root: *NodeBase) !bool {
     for (nodes.items()) |node| {
         if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) continue;
         const element = instanceOf(node) orelse continue;
+        // Walked: no mark of the invalidation's is left in the subtree.
+        if (element_style.existingOf(element)) |state| state.walk = .{};
         _ = resolvedStyle(element, null) catch continue;
         if (generated == null) generated = generatedPseudoRules(node);
         const state = element_style.existingOf(element) orelse continue;

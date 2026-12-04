@@ -134,10 +134,10 @@ fn classChangeResolvesItsSubtree() !void {
     const unused = try resolutionsDuring(page, "$('card0').classList.add('no-rule-names-this'); $('card20').clientHeight;");
     try std.testing.expect(unused <= 48);
     // The style attribute: the same.
-    const inline_style = try resolutionsDuring(page, "$('card0').style.opacity = '0.5'; $('card20').clientHeight;");
+    const inline_style = try resolutionsDuring(page, "$('card0').style.marginLeft = '7px'; $('card20').clientHeight;");
     try std.testing.expect(inline_style <= 48);
     try page.run(
-        \\if (getComputedStyle($('card0')).opacity !== '0.5') throw new Error('card0 opacity: ' + getComputedStyle($('card0')).opacity);
+        \\if (getComputedStyle($('card0')).marginLeft !== '7px') throw new Error('card0 margin-left: ' + getComputedStyle($('card0')).marginLeft);
     );
     // data-*, aria-* and id: the same.
     for ([_][]const u8{
