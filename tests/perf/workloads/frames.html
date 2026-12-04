@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Iframes created and removed</title>
+<!-- A child navigable and its realm, made and discarded: an iframe's initial about:blank
+     document, reached synchronously, and an iframe navigated to a srcdoc document, to its load
+     event. Moved from the timing-only Crane WPT pages crane/bf1-context-cost.html and
+     crane/xw1-iframe-start-cost.html (lane perfmove1, GitHub #27). -->
+<script src="../harness.js"></script>
+<script>
+perf.add('frames.about-blank', {
+  ops: 30,
+  setup() {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const ok = frame.contentWindow && frame.contentWindow.document && frame.contentWindow.document.body;
+    frame.remove();
+    if (!ok) throw new perf.Unsupported("an iframe's initial about:blank document");
+  },
+  run(n) {
+    for (let i = 0; i < n; i++) {
+      const frame = document.createElement('iframe');
+      document.body.append(frame);
+      frame.contentWindow.document.body.textContent = String(i);
+      frame.remove();
+    }
+  },
+});
+perf.add('frames.srcdoc-load', {
+  ops: 30,
+  async run(n) {
+    for (let i = 0; i < n; i++) {
+      await new Promise((resolve) => {
+        const frame = document.createElement('iframe');
+        frame.onload = () => { frame.remove(); resolve(); };
+        frame.srcdoc = '<!doctype html><p>frame</p>';
+        document.body.append(frame);
+      });
+    }
+  },
+});
+</script>

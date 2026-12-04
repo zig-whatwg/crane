@@ -1,0 +1,53 @@
+# Releasing Crane
+
+The release tool is [`tools/release/main.zig`](../tools/release/main.zig) (`crane_release`); its file comment says what each command does. This page records what is decided about the published binaries.
+
+## Channels
+
+A build is for one channel, `-Dchannel=release|nightly` (default `release`; [`tools/crane_channel.zig`](../tools/crane_channel.zig)). The nightly tool passes `-Dchannel=nightly`. The channels install side by side, as Chrome and Chrome Canary do, so everything two installs could share has a name per channel:
+
+| | release | nightly |
+| :--- | :--- | :--- |
+| binary (and its macOS `.dSYM`) | `bin/crane` | `bin/crane-nightly` |
+| `--version` and the startup banner | `crane 0.1.0 (<commit>)` | `crane-nightly 2026-12-03 (<commit>)` |
+| snapshot fallback in a packaged install | `<prefix>/share/crane/` | `<prefix>/share/crane-nightly/` |
+| default profile directory name (macOS / XDG) | `Crane` / `crane` | `Crane Nightly` / `crane-nightly` |
+
+The channel is fixed when the binary is built, never read from the name it was started by. The binary finds its snapshot beside its real path: a symlink on PATH is resolved first (macOS `_NSGetExecutablePath` then `realpath`; Linux `/proc/self/exe`), which `tests/cli/crane_cli_test.zig` checks by running a binary through a link. The CLI keeps no profile on disk unless `--user-data-dir` names one; the default directory names are what a host gets from `platform.defaultDataDirectory`.
+
+The one-line installer at the repository's root ([`install`](../install)) installs nightlies; `tests/release/install_test.zig` runs it against fixture releases.
+
+## Signing and notarizing macOS assets (planned)
+
+The macOS nightlies are not signed with a Developer ID or notarized today, so Gatekeeper refuses a copy that a browser downloaded (README, "macOS"). This is the step `build-target` will run for the macOS targets once there is an account; none of it is implemented yet.
+
+After the smoke run passes, and before the archive is written:
+
+1. **Sign** the one Mach-O executable in the asset - `bin/crane-nightly` (`bin/crane` for a release). `lib/libcrane.a` is a static archive, which is not signed, and the `.dSYM` bundle is debug information, which is not signed either.
+
+   ```bash
+   codesign --force --options runtime --timestamp \
+     --entitlements tools/release/crane.entitlements \
+     --sign "Developer ID Application: <name> (<team id>)" bin/crane-nightly
+   ```
+
+   The hardened runtime (`--options runtime`) is what notarization requires. V8 generates machine code at run time, which the hardened runtime blocks unless the binary carries `com.apple.security.cs.allow-jit`, so `crane.entitlements` holds that entitlement (Chrome's helper processes carry the same one). The smoke runs again on the signed binary, so a missing entitlement fails the build instead of a user's first run.
+
+2. **Notarize.** `notarytool` accepts a zip, a disk image or an installer package, not a `.tar.gz`, so the signed binary goes up in a zip of its own, and the target fails unless the answer is `Accepted`:
+
+   ```bash
+   ditto -c -k --keepParent bin/crane-nightly crane-nightly.zip
+   xcrun notarytool submit crane-nightly.zip --keychain-profile crane-notary --wait
+   ```
+
+   A bare executable cannot have its notarization ticket stapled to it (stapling works on apps, disk images and packages), so Gatekeeper looks the ticket up online the first time the binary runs. A `.pkg` or `.dmg` for macOS, which can be stapled, is a later option.
+
+3. **Package** the signed binary as today. `tar` keeps the signature, which is inside the binary.
+
+**Credentials stay on the macOS build machine, never in this repository:** the Developer ID Application certificate and its private key in a keychain of their own, unlocked for the build's session (`security unlock-keychain`; `security set-key-partition-list` so `codesign` may use the key without a prompt), and the notary credentials stored once with `xcrun notarytool store-credentials crane-notary`.
+
+**What the account holder provides:**
+
+- an Apple Developer Program membership;
+- a **Developer ID Application** certificate (created by the team's Account Holder);
+- for `notarytool`, either an App Store Connect API key (the `.p8` file, its key ID and the issuer ID - preferred) or an Apple ID with an app-specific password, and the team ID.

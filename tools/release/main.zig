@@ -95,6 +95,7 @@ const scan = @import("release_scan");
 const smoke = @import("release_smoke");
 const targets = @import("release_targets");
 const window_common = @import("window_common");
+const Channel = @import("crane_channel").Channel;
 
 const repo_slug = "zig-whatwg/crane";
 const repo_url = "https://github.com/" ++ repo_slug ++ ".git";
@@ -454,7 +455,7 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
     }
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "SHA256SUMS.txt" }), .data = sums.items });
     var built_buffer: [40]u8 = undefined;
-    const notes = try notes_text.releaseNotes(c.arena, short_sha, full_sha, entries.items, window_common.easternTime(&built_buffer, nowSeconds(io), true));
+    const notes = try notes_text.releaseNotes(c.arena, tag, short_sha, full_sha, entries.items, window_common.easternTime(&built_buffer, nowSeconds(io), true));
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "NOTES.md" }), .data = notes });
 
     const final = try std.fs.path.join(c.arena, &.{ c.paths.builds, tag });
@@ -683,7 +684,10 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     Io.Dir.cwd().deleteTree(io, zig_out) catch {};
     try Io.Dir.cwd().createDirPath(io, out);
 
-    const zig_args = try targets.zigArgs(a, t, engine_dir, tag, short_sha);
+    // Nothing but a nightly is built here (no `release` mode: the file's
+    // comment): a nightly's binary is crane-nightly (tools/crane_channel.zig).
+    const channel: Channel = .nightly;
+    const zig_args = try targets.zigArgs(a, t, engine_dir, channel, targets.versionOf(channel, tag), short_sha);
     for ([_][]const u8{ "crane-release", "crane-lib-release" }) |step| {
         var argv: std.ArrayList([]const u8) = .empty;
         // Under qemu-user the target's C library comes from QEMU_LD_PREFIX:
@@ -701,7 +705,7 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     }
 
     // What the binary loads, and its floors.
-    const binary = try std.fs.path.join(a, &.{ zig_out, "bin", "crane" });
+    const binary = try std.fs.path.join(a, &.{ zig_out, "bin", channel.binaryName() });
     const bytes = try Io.Dir.cwd().readFileAlloc(io, binary, a, .limited(4 << 30));
     const linked = try linkage.read(a, bytes);
     var summary_text: Io.Writer.Allocating = .init(a);
@@ -769,20 +773,15 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     const info_path = try std.fmt.allocPrint(a, "{s}/{s}.info", .{ out, name });
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = info_path, .data = build_info });
 
-    const bin = try std.fs.path.join(a, &.{ zig_out, "bin" });
-    const entries = [_]package.Entry{
-        .{ .from = binary, .to = "bin/crane" },
-        .{ .from = try std.fs.path.join(a, &.{ bin, "whatwg_snapshot.bin" }), .to = "bin/whatwg_snapshot.bin" },
-        .{ .from = try std.fs.path.join(a, &.{ bin, "crane.dSYM" }), .to = "bin/crane.dSYM", .optional = t.builder != .macos },
-        .{ .from = try std.fs.path.join(a, &.{ zig_out, "lib", "libcrane.a" }), .to = "lib/libcrane.a" },
-        .{ .from = try std.fs.path.join(a, &.{ zig_out, "include", "crane.h" }), .to = "include/crane.h" },
-        .{ .from = try std.fs.path.join(a, &.{ repo, "LICENSE" }), .to = "LICENSE" },
-        .{ .from = try std.fs.path.join(a, &.{ repo, "THIRD_PARTY_NOTICES.md" }), .to = "THIRD_PARTY_NOTICES.md" },
-        .{ .from = info_path, .to = "BUILD_INFO.txt" },
-    };
+    const entries = try package.craneEntries(a, channel, .{
+        .zig_out = zig_out,
+        .repo = repo,
+        .info_path = info_path,
+        .debug_info_required = t.builder == .macos,
+    });
     try Io.Dir.cwd().createDirPath(io, out);
     const asset = try std.fmt.allocPrint(a, "{s}/{s}.tar.gz", .{ out, name });
-    const files = try package.write(c.gpa, io, asset, name, &entries);
+    const files = try package.write(c.gpa, io, asset, name, entries);
     const stat = try Io.Dir.cwd().statFile(io, asset, .{});
     c.log.line("{s}: {s} ({d} files, {d} MB)", .{ t.name, asset, files, stat.size >> 20 });
 
