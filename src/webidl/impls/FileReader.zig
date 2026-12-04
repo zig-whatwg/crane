@@ -384,16 +384,20 @@ const ReadOperation = struct {
         return self;
     }
 
-    /// Queue a task on the file reading task source to run `step`, on the
-    /// reader's realm's event loop - a window's, or a worker's own (every
-    /// worker runs its own loop on its own thread).
+    /// Queue a task on the file reading task source to run `step` (File API
+    /// 6.2 read operation steps 10.x, "queue a task"): a global task given
+    /// the reader's relevant global (runtime.global_tasks), on its realm's
+    /// event loop - a window's, or a worker's own (every worker runs its own
+    /// loop on its own thread). A removed frame's read is dropped, its result
+    /// staying null, as Chrome 157 and Safari 27.0 do (Firefox 161 reads it;
+    /// lane queuetask1's probe, 2026-12-04).
     fn queue(self: *ReadOperation, step: Step) void {
         const task = self.allocator.create(Task) catch return;
         task.* = .{ .op = self, .step = step };
         const ctx = self.reader.ctx;
-        if (ctx.getOptionalEventLoop()) |loop| {
+        if (ctx.getOptionalEventLoop() != null) {
             self.queued += 1;
-            loop.queueTask(.{ .callback = Task.run, .context = task, .drop = Task.drop, .source = .file_reading });
+            runtime.global_tasks.queueRealmGlobalTask(ctx, .file_reading, Task.run, task, Task.drop) catch Task.drop(task);
             return;
         }
         // Nowhere to queue it (a bare realm with no event loop - a unit
