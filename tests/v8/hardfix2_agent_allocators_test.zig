@@ -6,8 +6,10 @@
 //! AgentWorlds) and its realms (context_manager.Realms) - kept an optional
 //! allocator and, when it was unset, fell back to whatever
 //! protocol_agents.currentAllocator() answered: the current isolate's
-//! allocator, or libc's with none entered. createAgent sets all three, so the
-//! fallback ran nowhere today - but nothing kept it so, and an allocation
+//! allocator, or libc's with none entered (deleted since, with its last
+//! callers: lane heap1, tests/v8/heap1_named_property_allocator_test.zig).
+//! createAgent sets all three, so the fallback ran nowhere today - but
+//! nothing kept it so, and an allocation
 //! that took it would leave the hardened heap without a word (and be freed
 //! by another allocator than the one that made it). The allocator is now the
 //! record's, given at its making, and the compiler checks every record gets
