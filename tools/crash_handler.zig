@@ -6,6 +6,10 @@
 //! - `installSignalHandlers(info)` -> installs POSIX handlers for SIGSEGV, SIGABRT,
 //!   SIGBUS, SIGILL, and SIGFPE using the thread's alternate signal stack (`SA.ONSTACK`).
 //! - Pure `writeHeader` / `writeFooter` formatting helpers for unit testing.
+//! - `setCrashLog(path)` -> the crash log (GitHub #113): every crash also
+//!   appends one compact entry to that file, before the stderr banner, so a
+//!   crash whose stderr nobody keeps (an MCP client's pipe) still leaves a
+//!   record. `writeLogHeader` and `trimLog` are its pure parts.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -33,6 +37,19 @@ pub const BuildInfo = struct {
     arch: []const u8 = @tagName(builtin.cpu.arch),
     zig_version: []const u8 = builtin.zig_version_string,
     command: ?[]const u8 = null,
+    /// What became of this crash's crash-log entry, for the banner's
+    /// "Crash log:" line (none before a log is set up).
+    crash_log: LogStatus = .off,
+};
+
+/// What `appendCrashLog` did with this crash's entry.
+pub const LogStatus = union(enum) {
+    /// No crash log was set up (`setCrashLog` never called, or no home).
+    off,
+    /// The entry was appended to this file.
+    written: []const u8,
+    /// The file could not be opened.
+    failed: struct { path: []const u8, err: []const u8 },
 };
 
 pub const CrashKind = union(enum) {
@@ -54,6 +71,20 @@ var active_info: BuildInfo = .{};
 var command_buf: [max_command_len]u8 = undefined;
 // process-wide: command_buf's length, the publication of the one write.
 var command_len: std.atomic.Value(usize) = .init(0);
+// The crash log's path, NUL-terminated, chosen and its directory made at
+// startup (`setCrashLog`): a crash handler can only open a path it already
+// holds.
+// process-wide: init-once by setCrashLog in main before any thread; path_len publishes it (release/acquire); read only while crashing.
+var crash_log: CrashLog = .{};
+
+const CrashLog = struct {
+    path: [max_log_path_len + 1]u8 = undefined,
+    path_len: std.atomic.Value(usize) = .init(0),
+};
+
+/// The longest crash-log path `setCrashLog` takes.
+pub const max_log_path_len = 1024;
+
 // Which crash is being reported - a panic or a fatal signal on any thread - so
 // a second one on another thread, or a fault inside the report, does not
 // recurse.
@@ -331,6 +362,247 @@ fn appendRaw(buf: []u8, pos: *usize, s: []const u8) bool {
     return true;
 }
 
+// ============================================================================
+// The crash log (GitHub #113)
+// ============================================================================
+
+/// The crash log's file name in the host's log directory
+/// (platform.defaultLogDirectory).
+pub const log_file_name = "crashes.log";
+/// Past this size the log is trimmed at the next start (`trimLog`)...
+pub const log_size_cap: usize = 1 << 20;
+/// ...down to the newest whole entries that fit in this many bytes.
+pub const log_keep_bytes: usize = 512 << 10;
+/// The longest panic message a header line keeps.
+pub const max_log_message_len = 512;
+
+/// Make `path` the crash log: from now on a crash appends its entry there.
+/// Call once at startup, before any thread, after making its directory.
+/// False (and no log) when the path is empty or longer than
+/// `max_log_path_len`.
+pub fn setCrashLog(path: []const u8) bool {
+    if (path.len == 0 or path.len > max_log_path_len) return false;
+    @memcpy(crash_log.path[0..path.len], path);
+    crash_log.path[path.len] = 0;
+    crash_log.path_len.store(path.len, .release);
+    return true;
+}
+
+/// The crash log's path, or null before `setCrashLog`.
+pub fn crashLogPath() ?[]const u8 {
+    const len = crash_log.path_len.load(.acquire);
+    if (len == 0) return null;
+    return crash_log.path[0..len];
+}
+
+/// One crash-log entry's first line: the UTC time, the pid, the binary,
+/// its version and commit, the build mode, OS-arch, and what crashed:
+///   2026-12-04T04:31:07Z pid=48211 crane 0.1.0 (4248b0462) ReleaseSafe macos-aarch64 panic: <message>
+///   2026-12-04T04:31:07Z pid=48211 crane 0.1.0 (4248b0462) ReleaseSafe linux-x86_64 signal: SIGSEGV (Segmentation fault) at 0x10
+/// The time is UTC: local time needs the zone files (localtime_r), which a
+/// crash handler may not read. A panic message keeps its first
+/// `max_log_message_len` bytes, each control character a space, so the
+/// header stays one line. Pure.
+pub fn writeLogHeader(writer: *std.Io.Writer, info: BuildInfo, kind: CrashKind, unix_seconds: i64, pid: i64) std.Io.Writer.Error!void {
+    const secs: u64 = if (unix_seconds < 0) 0 else @intCast(unix_seconds);
+    const epoch: std.time.epoch.EpochSeconds = .{ .secs = secs };
+    const year_day = epoch.getEpochDay().calculateYearDay();
+    const month_day = year_day.calculateMonthDay();
+    const day_seconds = epoch.getDaySeconds();
+    try writer.print("{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z pid={d} {s} {s} ({s}) {s} {s}-{s} ", .{
+        year_day.year,
+        month_day.month.numeric(),
+        @as(u32, month_day.day_index) + 1,
+        day_seconds.getHoursIntoDay(),
+        day_seconds.getMinutesIntoHour(),
+        day_seconds.getSecondsIntoMinute(),
+        pid,
+        info.name,
+        info.version,
+        info.git_sha,
+        info.build_mode,
+        info.os,
+        info.arch,
+    });
+    switch (kind) {
+        .panic => |msg| {
+            try writer.writeAll("panic: ");
+            for (msg[0..@min(msg.len, max_log_message_len)]) |c| {
+                try writer.writeByte(if (c < 0x20 or c == 0x7f) ' ' else c);
+            }
+        },
+        .signal => |sig| {
+            try writer.print("signal: {s}", .{sig.name});
+            if (sig.addr) |a| try writer.print(" at 0x{x}", .{a});
+        },
+    }
+    try writer.writeByte('\n');
+}
+
+/// Whether an entry's header line starts at `bytes[i]`: the
+/// `YYYY-MM-DDTHH:MM:SSZ pid=` that `writeLogHeader` begins with, at the
+/// start of a line.
+fn isEntryStart(bytes: []const u8, i: usize) bool {
+    const shape = "dddd-dd-ddTdd:dd:ddZ pid=";
+    if (i != 0 and bytes[i - 1] != '\n') return false;
+    if (bytes.len - i < shape.len) return false;
+    for (shape, bytes[i .. i + shape.len]) |want, got| {
+        if (want == 'd') {
+            if (!std.ascii.isDigit(got)) return false;
+        } else if (want != got) return false;
+    }
+    return true;
+}
+
+/// The part of a crash log to keep: all of it when it is at most
+/// `log_size_cap` bytes; otherwise its newest whole entries that fit in
+/// `keep` bytes, cut at an entry's header line, never inside one (the
+/// newest entry alone when even it does not fit; nothing when no entry
+/// starts in it). A slice of `bytes`. Pure: the start-up trim rewrites the
+/// file with it; the crash handler never trims.
+pub fn trimLog(bytes: []const u8, keep: usize) []const u8 {
+    if (bytes.len <= log_size_cap) return bytes;
+    var newest: ?usize = null;
+    var i: usize = bytes.len;
+    while (i > 0) {
+        i -= 1;
+        if (!isEntryStart(bytes, i)) continue;
+        if (bytes.len - i > keep) break;
+        newest = i;
+    }
+    if (newest) |start| return bytes[start..];
+    // The newest entry alone, when it is longer than `keep`.
+    i = bytes.len;
+    while (i > 0) {
+        i -= 1;
+        if (isEntryStart(bytes, i)) return bytes[i..];
+    }
+    return bytes[bytes.len..];
+}
+
+/// A std.Io.Writer onto a file descriptor for the crash handler: write(2)
+/// only, from a caller's buffer, no allocation and no lock. Empty lines are
+/// dropped, so in the log a blank line only ever ends an entry.
+const LogFileWriter = struct {
+    interface: std.Io.Writer,
+    fd: std.c.fd_t,
+    last: u8 = '\n',
+
+    fn init(fd: std.c.fd_t, buffer: []u8) LogFileWriter {
+        return .{
+            .fd = fd,
+            .interface = .{ .buffer = buffer, .vtable = &.{ .drain = drain } },
+        };
+    }
+
+    fn drain(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+        const self: *LogFileWriter = @alignCast(@fieldParentPtr("interface", w));
+        self.emit(w.buffer[0..w.end]);
+        w.end = 0;
+        var consumed: usize = 0;
+        for (data[0 .. data.len - 1]) |bytes| {
+            self.emit(bytes);
+            consumed += bytes.len;
+        }
+        const last = data[data.len - 1];
+        for (0..splat) |_| self.emit(last);
+        return consumed + last.len * splat;
+    }
+
+    /// `bytes` to the file, each newline that would make an empty line
+    /// left out.
+    fn emit(self: *LogFileWriter, bytes: []const u8) void {
+        var run_start: usize = 0;
+        for (bytes, 0..) |c, i| {
+            if (c == '\n' and self.last == '\n') {
+                writeAllFd(self.fd, bytes[run_start..i]);
+                run_start = i + 1;
+                continue;
+            }
+            self.last = c;
+        }
+        writeAllFd(self.fd, bytes[run_start..]);
+    }
+};
+
+/// write(2) until done or failed (async-signal-safe).
+fn writeAllFd(fd: std.c.fd_t, bytes: []const u8) void {
+    var done: usize = 0;
+    while (done < bytes.len) {
+        const n = std.c.write(fd, bytes.ptr + done, bytes.len - done);
+        if (n < 0) {
+            const e: std.posix.E = @fromBackingInt(@intCast(std.c._errno().*));
+            if (e == .INTR) continue;
+            return;
+        }
+        if (n == 0) return;
+        done += @intCast(n);
+    }
+}
+
+/// Append this crash's entry to the crash log: the header line in a write
+/// of its own (so a fault while the trace is symbolized still leaves it),
+/// then the stack trace as `trace` writes it, then a blank line. Only
+/// clock_gettime, getpid, open, write and close - all async-signal-safe
+/// (POSIX.1-2017 2.4.3) - on a path set at startup and bytes formatted
+/// here on the stack; the trace is symbolized as the stderr banner's is.
+/// Called before the stderr banner: a crash whose stderr is a closed pipe
+/// still leaves its entry.
+fn appendCrashLog(info: BuildInfo, kind: CrashKind, trace: anytype) LogStatus {
+    const len = crash_log.path_len.load(.acquire);
+    if (len == 0) return .off;
+    const path = crash_log.path[0..len :0];
+    const fd = std.c.open(path, .{ .ACCMODE = .WRONLY, .APPEND = true, .CREAT = true, .CLOEXEC = true, .NOFOLLOW = true }, @as(c_uint, 0o600));
+    if (fd < 0) {
+        const e: std.posix.E = @fromBackingInt(@intCast(std.c._errno().*));
+        return .{ .failed = .{ .path = path, .err = std.enums.tagName(std.posix.E, e) orelse "error" } };
+    }
+    defer _ = std.c.close(fd);
+
+    var ts: std.c.timespec = .{ .sec = 0, .nsec = 0 };
+    _ = std.c.clock_gettime(.REALTIME, &ts);
+    var header_buffer: [max_log_message_len + 512]u8 = undefined;
+    var header: std.Io.Writer = .fixed(&header_buffer);
+    writeLogHeader(&header, info, kind, @intCast(ts.sec), @intCast(std.c.getpid())) catch {
+        // Cut short (it cannot be: the message is capped): end the line.
+        header_buffer[header_buffer.len - 1] = '\n';
+        header.end = header_buffer.len;
+    };
+    writeAllFd(fd, header.buffered());
+
+    var buffer: [4096]u8 = undefined;
+    var log_writer: LogFileWriter = .init(fd, &buffer);
+    trace.write(.{ .writer = &log_writer.interface, .mode = .no_color }) catch {};
+    log_writer.interface.flush() catch {};
+    writeAllFd(fd, if (log_writer.last == '\n') "\n" else "\n\n");
+    return .{ .written = path };
+}
+
+/// A panic's traces, for the crash log: its error return trace when it has
+/// one, then the stack from `first_address`.
+const PanicTrace = struct {
+    first_address: usize,
+    error_return_trace: ?*std.builtin.StackTrace,
+
+    fn write(self: PanicTrace, t: std.Io.Terminal) std.Io.Writer.Error!void {
+        if (self.error_return_trace) |ert| if (ert.index > 0) {
+            try t.writer.writeAll("Error return trace:\n");
+            try std.debug.writeErrorReturnTrace(ert, t);
+            try t.writer.writeAll("Stack trace:\n");
+        };
+        try std.debug.writeCurrentStackTrace(.{ .first_address = self.first_address, .allow_unsafe_unwind = true }, t);
+    }
+};
+
+/// A fatal signal's stack, from the context the kernel saved.
+const SignalTrace = struct {
+    context: ?std.debug.CpuContextPtr,
+
+    fn write(self: SignalTrace, t: std.Io.Terminal) std.Io.Writer.Error!void {
+        try std.debug.writeCurrentStackTrace(.{ .context = self.context, .allow_unsafe_unwind = true }, t);
+    }
+};
+
 /// Write the crash report header before the symbolized stack trace.
 pub fn writeHeader(writer: *std.Io.Writer, info: BuildInfo, kind: CrashKind) std.Io.Writer.Error!void {
     try writer.writeAll("\n========================================================================\n");
@@ -347,6 +619,11 @@ pub fn writeHeader(writer: *std.Io.Writer, info: BuildInfo, kind: CrashKind) std
         if (cmd.len > 0) {
             try writer.print("Command:    {s}\n", .{cmd});
         }
+    }
+    switch (info.crash_log) {
+        .off => {},
+        .written => |path| try writer.print("Crash log:  {s}\n", .{path}),
+        .failed => |f| try writer.print("Crash log:  not written to {s} ({s})\n", .{ f.path, f.err }),
     }
     switch (kind) {
         .panic => |msg| try writer.print("Cause:      panic: {s}\n", .{msg}),
@@ -397,14 +674,20 @@ pub fn PanicHandler(comptime info: BuildInfo) type {
 
             const prev = crash_stage.swap(1, .seq_cst);
             if (prev == 0) {
+                const first_address = first_trace_addr orelse @returnAddress();
+                var effective_info = info;
+                if (effective_info.command == null) {
+                    effective_info.command = recordedCommandLine();
+                }
+                // The log first: stderr may be a pipe nobody reads.
+                effective_info.crash_log = appendCrashLog(effective_info, .{ .panic = msg }, PanicTrace{
+                    .first_address = first_address,
+                    .error_return_trace = @errorReturnTrace(),
+                });
                 trace: {
                     const stderr = std.debug.lockStderr(&.{}).terminal();
                     defer std.debug.unlockStderr();
 
-                    var effective_info = info;
-                    if (effective_info.command == null) {
-                        effective_info.command = recordedCommandLine();
-                    }
                     writeHeader(stderr.writer, effective_info, .{ .panic = msg }) catch break :trace;
                     if (@errorReturnTrace()) |t| if (t.index > 0) {
                         stderr.writer.writeAll("Error return trace:\n") catch break :trace;
@@ -412,7 +695,7 @@ pub fn PanicHandler(comptime info: BuildInfo) type {
                         stderr.writer.writeAll("\nStack trace:\n") catch break :trace;
                     };
                     std.debug.writeCurrentStackTrace(.{
-                        .first_address = first_trace_addr orelse @returnAddress(),
+                        .first_address = first_address,
                         .allow_unsafe_unwind = true,
                     }, stderr) catch break :trace;
                     writeFooter(stderr.writer) catch break :trace;
@@ -515,15 +798,18 @@ fn handleCrashSignal(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuCont
     @branchHint(.cold);
     const prev = crash_stage.swap(1, .seq_cst);
     if (prev == 0) {
+        var effective_info = active_info;
+        if (effective_info.command == null) {
+            effective_info.command = recordedCommandLine();
+        }
+        const kind: CrashKind = .{ .signal = .{ .name = name, .addr = addr } };
+        // The log first: stderr may be a pipe nobody reads.
+        effective_info.crash_log = appendCrashLog(effective_info, kind, SignalTrace{ .context = opt_ctx });
         trace: {
             const stderr = std.debug.lockStderr(&.{}).terminal();
             defer std.debug.unlockStderr();
 
-            var effective_info = active_info;
-            if (effective_info.command == null) {
-                effective_info.command = recordedCommandLine();
-            }
-            writeHeader(stderr.writer, effective_info, .{ .signal = .{ .name = name, .addr = addr } }) catch break :trace;
+            writeHeader(stderr.writer, effective_info, kind) catch break :trace;
             std.debug.writeCurrentStackTrace(.{
                 .context = opt_ctx,
                 .allow_unsafe_unwind = true,
