@@ -328,8 +328,9 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
   (`crane`), and rows whose cost moves with the document URL read a gap no code made: a base-vs-base
   pair of one console (two copies) read `dom.dialog-modal` 1.045 and `url.anchor-search-get` 1.242 with
   the launches apart, and the same with the copies swapped; the same pages with their URL set to one
-  length read 0.993 and 1.004 (wpt-results/lanes/perfmove1/evidence/: aa-7396e9891,
-  aa2-swapped-7396e9891, diag-url-length). Every engine's token changed length with it (`crane` was 5 bytes,
+  length read 0.993 and 1.004 (lane perfmove1's
+  A/As aa-7396e9891 and aa2-swapped-7396e9891, its diag-url-length run, and aa3-81e10aab5 after the fix,
+  1.003 and 0.992). Every engine's token changed length with it (`crane` was 5 bytes,
   `chrome` 6, `crane_base` 10; each is now 3), so the first round after the change may step on rows that
   are sensitive to the document URL; compare those rows across it only as such.
 - Each launch is a fresh process with a fresh profile. For run r the engines go in the order
