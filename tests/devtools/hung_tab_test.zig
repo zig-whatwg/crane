@@ -1,0 +1,455 @@
+//! A tab whose script never returns does not take the browser down with it
+//! (GH #130, lane cdpworker1). All of a Browser's tabs share its thread and
+//! its agent. A tab's while(true) holds that thread, and before this every
+//! command that needed it waited: createTarget, the closeTarget that would
+//! end the tab, and even disposeBrowserContext and Server.stop, whose
+//! uninstallAndWait blocked the DevTools thread itself.
+//!
+//! Chrome for Testing 157.0.8103.78, raw-CDP probe
+//! tmp/probes/hungtab/probe2.mjs -> result-chrome-2.txt (each tab on a site
+//! of its own):
+//! - createTarget is answered in ~20 ms while another tab loops, and the new
+//!   tab loads;
+//! - closeTarget on the looping tab answers at once, and its
+//!   detachedFromTarget and targetDestroyed follow ~0.5 s later; its
+//!   looping Runtime.evaluate is never answered;
+//! - Runtime.terminateExecution answers {} at once; the looping evaluate
+//!   fails with -32000 "Execution was terminated", and the tab evaluates
+//!   1+1 right after. Asked with nothing running, it ends nothing: the next
+//!   evaluate runs;
+//! - Page.navigate on a looping tab answers at once, and the looping
+//!   evaluate fails with -32000. Cross-site, the new page loads at once (a
+//!   new renderer). Same-site, it never loads while the old renderer spins.
+//!
+//! Crane runs every tab of a Browser on one thread, so the new page can load
+//! only once the old document's script has stopped. Crane therefore aborts
+//! it (HTML 8.1.4.5 "abort a running script"), as Chrome's cross-site
+//! navigation outruns the old renderer and Firefox cancels content script
+//! when the user navigates away (dom.ipc.cancel_content_js_when_navigating).
+//! That is the issue's "done when". Tabs here come from the fixture's site
+//! (f3_worker_site.zig): /page.html, /other/page.html, /data.json.
+
+const std = @import("std");
+const testing = std.testing;
+const platform = @import("platform");
+const cdp = @import("cdp_client.zig");
+const fixture = @import("f3_worker_fixture.zig");
+
+const Fixture = fixture.Fixture;
+const LeakChecked = fixture.LeakChecked;
+
+/// A script that never returns.
+const forever = "{\"expression\":\"while (true) {}\"}";
+
+fn sleepMs(ms: u64) void {
+    std.Io.sleep(std.testing.io, .fromMilliseconds(@intCast(ms)), .awake) catch {};
+}
+
+fn nowMs() i64 {
+    return platform.monotonicMillis();
+}
+
+/// The answer to command `id`, if it comes within `ms`: each round is a
+/// DevTools-thread round trip (Browser.getVersion), never a wait on a
+/// Browser's thread. OWNED, or null.
+fn answerWithin(fx: *Fixture, id: i64, ms: i64) !?std.json.Parsed(std.json.Value) {
+    const client = fx.client.?;
+    var prefix_buffer: [32]u8 = undefined;
+    const prefix = try std.fmt.bufPrint(&prefix_buffer, "{{\"id\":{d},", .{id});
+    const deadline = nowMs() + ms;
+    while (true) {
+        for (client.queued.items, 0..) |text, i| {
+            if (!std.mem.startsWith(u8, text, prefix)) continue;
+            const owned = client.queued.orderedRemove(i);
+            defer fx.allocator.free(owned);
+            return try std.json.parseFromSlice(std.json.Value, fx.allocator, owned, .{});
+        }
+        if (nowMs() >= deadline) return null;
+        const r = try fx.call("Browser.getVersion", "{}", "");
+        r.deinit();
+    }
+}
+
+/// The answer to `id` within `ms`, or the test fails naming `what`.
+fn expectAnswer(fx: *Fixture, id: i64, ms: i64, what: []const u8) !std.json.Parsed(std.json.Value) {
+    return (try answerWithin(fx, id, ms)) orelse {
+        std.debug.print("{s}: no answer in {d} ms\n", .{ what, ms });
+        return error.NoAnswerInTime;
+    };
+}
+
+/// The next `method` event on `session` whose params.targetId is
+/// `target_id` (any when null), if it comes within `ms`. OWNED, or null.
+fn eventWithin(fx: *Fixture, method: []const u8, session: []const u8, target_id: ?[]const u8, ms: i64) !?std.json.Parsed(std.json.Value) {
+    const client = fx.client.?;
+    const deadline = nowMs() + ms;
+    while (true) {
+        var i: usize = 0;
+        while (i < client.queued.items.len) : (i += 1) {
+            const parsed = try std.json.parseFromSlice(std.json.Value, fx.allocator, client.queued.items[i], .{});
+            const matches = blk: {
+                if (!std.mem.eql(u8, cdp.stringAt(parsed.value, "method") orelse "", method)) break :blk false;
+                if (!std.mem.eql(u8, cdp.stringAt(parsed.value, "sessionId") orelse "", session)) break :blk false;
+                if (target_id) |want| if (!std.mem.eql(u8, cdp.stringAt(parsed.value, "params.targetId") orelse "", want)) break :blk false;
+                break :blk true;
+            };
+            if (matches) {
+                fx.allocator.free(client.queued.orderedRemove(i));
+                return parsed;
+            }
+            parsed.deinit();
+        }
+        if (nowMs() >= deadline) return null;
+        const r = try fx.call("Browser.getVersion", "{}", "");
+        r.deinit();
+    }
+}
+
+fn targetParams(buffer: []u8, key: []const u8, value: []const u8) ![]const u8 {
+    return std.fmt.bufPrint(buffer, "{{\"{s}\":\"{s}\"}}", .{ key, value });
+}
+
+/// A tab the browser session made with Target.createTarget, and its flat
+/// session.
+const Tab = struct {
+    target_buffer: [64]u8 = undefined,
+    target_len: usize = 0,
+    session_buffer: [64]u8 = undefined,
+    session_len: usize = 0,
+
+    fn target(self: *const Tab) []const u8 {
+        return self.target_buffer[0..self.target_len];
+    }
+
+    fn session(self: *const Tab) []const u8 {
+        return self.session_buffer[0..self.session_len];
+    }
+
+    fn setTarget(self: *Tab, id: []const u8) void {
+        @memcpy(self.target_buffer[0..id.len], id);
+        self.target_len = id.len;
+    }
+
+    /// Attach to it (flat): answered within `ms`.
+    fn attach(self: *Tab, fx: *Fixture, ms: i64) !void {
+        var params_buffer: [160]u8 = undefined;
+        const id = try fx.sendOnly("Target.attachToTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{self.target()}), "");
+        const attached = try expectAnswer(fx, id, ms, "Target.attachToTarget");
+        defer attached.deinit();
+        const s = cdp.stringAt(attached.value, "result.sessionId") orelse return error.AttachRefused;
+        @memcpy(self.session_buffer[0..s.len], s);
+        self.session_len = s.len;
+    }
+};
+
+/// Target.createTarget for `path` of the site (in `context` when given),
+/// answered within `ms`.
+fn createTab(fx: *Fixture, path: []const u8, context: ?[]const u8, ms: i64) !Tab {
+    var url_buffer: [96]u8 = undefined;
+    const url = try fx.url(&url_buffer, path);
+    var params_buffer: [256]u8 = undefined;
+    const params = if (context) |c|
+        try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\",\"browserContextId\":\"{s}\"}}", .{ url, c })
+    else
+        try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\"}}", .{url});
+    const id = try fx.sendOnly("Target.createTarget", params, "");
+    const created = try expectAnswer(fx, id, ms, "Target.createTarget");
+    defer created.deinit();
+    var tab: Tab = .{};
+    tab.setTarget(cdp.stringAt(created.value, "result.targetId") orelse return error.CreateRefused);
+    return tab;
+}
+
+/// `expression` evaluated on `session` until it is `expected`, within `ms`.
+fn evaluateUntil(fx: *Fixture, session: []const u8, expression: []const u8, expected: []const u8, ms: i64) !void {
+    var params_buffer: [256]u8 = undefined;
+    const params = try std.fmt.bufPrint(&params_buffer, "{{\"expression\":\"{s}\",\"returnByValue\":true}}", .{expression});
+    const deadline = nowMs() + ms;
+    while (true) {
+        const id = try fx.sendOnly("Runtime.evaluate", params, session);
+        if (try answerWithin(fx, id, @max(deadline - nowMs(), 1))) |answer| {
+            defer answer.deinit();
+            if (std.mem.eql(u8, cdp.stringAt(answer.value, "result.result.value") orelse "", expected)) return;
+        }
+        if (nowMs() >= deadline) {
+            std.debug.print("{s} never evaluated to {s} in {d} ms\n", .{ expression, expected, ms });
+            return error.NeverEvaluated;
+        }
+        sleepMs(50);
+    }
+}
+
+/// The -32000 error an evaluate's answer carries.
+fn expectServerError(answer: std.json.Value, message: ?[]const u8) !void {
+    const err = cdp.at(answer, "error") orelse {
+        std.debug.print("expected an error, got {f}\n", .{std.json.fmt(answer, .{})});
+        return error.ExpectedError;
+    };
+    try testing.expectEqual(@as(i64, -32000), cdp.at(err, "code").?.integer);
+    if (message) |m| try testing.expectEqualStrings(m, cdp.stringAt(err, "message").?);
+}
+
+test "hung tab 1: Target.closeTarget on a tab running while(true) ends it within 2 s, and a tab created during the loop is answered at once and loads once the loop is gone" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+
+    _ = try fx.sendOnly("Runtime.evaluate", forever, fx.page_session);
+    sleepMs(300);
+    // Answered at once though the Browser's thread is held (Chrome: ~20 ms).
+    var b = try createTab(&fx, "/other/page.html", null, 1000);
+
+    var params_buffer: [128]u8 = undefined;
+    const close = try fx.sendOnly("Target.closeTarget", try targetParams(&params_buffer, "targetId", fx.pageId()), "");
+    const closed = try expectAnswer(&fx, close, 1000, "Target.closeTarget");
+    defer closed.deinit();
+    try testing.expect(cdp.at(closed.value, "result.success").?.bool);
+    const destroyed = (try eventWithin(&fx, "Target.targetDestroyed", "", fx.pageId(), 2000)) orelse return error.LoopingTabNeverClosed;
+    destroyed.deinit();
+
+    // The tab made during the loop is there and loads.
+    try b.attach(&fx, 1000);
+    try evaluateUntil(&fx, b.session(), "location.pathname + ' ' + document.readyState", "/other/page.html complete", 5000);
+}
+
+test "hung tab 2: Page.navigate away from a tab running while(true) stops its script, commits and loads" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+    try fx.ok("Page.enable", "{}", fx.page_session);
+    _ = fx.client.?.dropQueued("Page.loadEventFired");
+
+    const loop = try fx.sendOnly("Runtime.evaluate", forever, fx.page_session);
+    sleepMs(300);
+    var url_buffer: [96]u8 = undefined;
+    var params_buffer: [160]u8 = undefined;
+    const nav = try fx.sendOnly("Page.navigate", try targetParams(&params_buffer, "url", try fx.url(&url_buffer, "/other/page.html")), fx.page_session);
+    const navigated = try expectAnswer(&fx, nav, 2000, "Page.navigate");
+    defer navigated.deinit();
+    try testing.expect(cdp.at(navigated.value, "result.frameId") != null);
+    // The looping evaluate fails with -32000. Chrome says "Inspected target
+    // navigated or closed"; Crane's comes from V8's inspector, whose
+    // terminated evaluate says "Execution was terminated".
+    const looped = try expectAnswer(&fx, loop, 2000, "the looping evaluate");
+    defer looped.deinit();
+    try expectServerError(looped.value, null);
+    const loaded = (try eventWithin(&fx, "Page.loadEventFired", fx.page_session, null, 5000)) orelse return error.NeverLoaded;
+    loaded.deinit();
+    try evaluateUntil(&fx, fx.page_session, "location.pathname", "/other/page.html", 5000);
+}
+
+test "hung tab 3: Runtime.terminateExecution ends a running while(true) at once - the evaluate fails with 'Execution was terminated' and the tab runs script after; with nothing running it ends nothing" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+
+    const loop = try fx.sendOnly("Runtime.evaluate", forever, fx.page_session);
+    sleepMs(300);
+    const term = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
+    const answered = try expectAnswer(&fx, term, 1000, "Runtime.terminateExecution");
+    defer answered.deinit();
+    try testing.expect(cdp.at(answered.value, "error") == null);
+    const looped = try expectAnswer(&fx, loop, 2000, "the looping evaluate");
+    defer looped.deinit();
+    try expectServerError(looped.value, "Execution was terminated");
+    try evaluateUntil(&fx, fx.page_session, "String(1 + 1)", "2", 2000);
+
+    // Asked while nothing runs: the next evaluate is not terminated
+    // (result-chrome-2.txt: 2+2 after an idle terminateExecution).
+    const idle = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
+    const idle_answer = try expectAnswer(&fx, idle, 1000, "the idle Runtime.terminateExecution");
+    idle_answer.deinit();
+    sleepMs(100);
+    try evaluateUntil(&fx, fx.page_session, "String(2 + 2)", "4", 2000);
+}
+
+test "hung tab 4: an abort is only ever for its own tab - closing an idle tab leaves another tab's busy script alone, and a terminateExecution racing the end of a tab's scripts never ends another tab's" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+    var b = try createTab(&fx, "/other/page.html", null, 5000);
+    try b.attach(&fx, 5000);
+    try evaluateUntil(&fx, b.session(), "document.readyState", "complete", 5000);
+    const c = try createTab(&fx, "/other/page.html", null, 5000);
+
+    // Closing idle tab C while A runs a 1 s script: A's script runs to its end.
+    const busy = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"(() => { const e = Date.now() + 1000; while (Date.now() < e); return 'done'; })()\",\"returnByValue\":true}", fx.page_session);
+    sleepMs(200);
+    var params_buffer: [128]u8 = undefined;
+    const close = try fx.sendOnly("Target.closeTarget", try targetParams(&params_buffer, "targetId", c.target()), "");
+    const closed = try expectAnswer(&fx, close, 5000, "Target.closeTarget C");
+    closed.deinit();
+    const done = try expectAnswer(&fx, busy, 10_000, "A's busy script");
+    defer done.deinit();
+    try testing.expectEqualStrings("done", cdp.stringAt(done.value, "result.result.value") orelse "");
+
+    // A's short scripts, each with a terminateExecution on A sent right
+    // behind it, and B's script behind that: whichever run the abort
+    // reaches, it is never B's (condition 2: an abort arriving as A's run
+    // ends, the next run another tab's).
+    var a_ids: [40]i64 = undefined;
+    var b_ids: [40]i64 = undefined;
+    for (&a_ids, &b_ids) |*a_id, *b_id| {
+        a_id.* = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"(() => { const e = Date.now() + 3; while (Date.now() < e); return 'a'; })()\",\"returnByValue\":true}", fx.page_session);
+        _ = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
+        b_id.* = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"'b'\",\"returnByValue\":true}", b.session());
+    }
+    for (b_ids) |id| {
+        const answer = try expectAnswer(&fx, id, 10_000, "B's script");
+        defer answer.deinit();
+        try testing.expectEqualStrings("b", cdp.stringAt(answer.value, "result.result.value") orelse "");
+    }
+    for (a_ids) |id| {
+        const answer = try expectAnswer(&fx, id, 10_000, "A's script");
+        defer answer.deinit();
+        if (cdp.at(answer.value, "error") != null) {
+            try expectServerError(answer.value, "Execution was terminated");
+        } else {
+            try testing.expectEqualStrings("a", cdp.stringAt(answer.value, "result.result.value") orelse "");
+        }
+    }
+}
+
+test "hung tab 5: Target.disposeBrowserContext and Server.stop come back promptly while a tab's script never returns - a dispose right behind a closeTarget too - and nothing leaks" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+
+    var params_buffer: [160]u8 = undefined;
+    for (0..2) |round| {
+        const made = try fx.call("Target.createBrowserContext", "{}", "");
+        defer made.deinit();
+        const context = cdp.stringAt(made.value, "result.browserContextId").?;
+        var tab = try createTab(&fx, "/page.html", context, 5000);
+        try tab.attach(&fx, 5000);
+        try evaluateUntil(&fx, tab.session(), "document.readyState", "complete", 5000);
+        _ = try fx.sendOnly("Runtime.evaluate", forever, tab.session());
+        sleepMs(300);
+        // Round 1: the abort closeTarget asks for is still on its way as
+        // the Browser goes.
+        if (round == 1) _ = try fx.sendOnly("Target.closeTarget", try targetParams(&params_buffer, "targetId", tab.target()), "");
+        const started = nowMs();
+        const dispose = try fx.sendOnly("Target.disposeBrowserContext", try targetParams(&params_buffer, "browserContextId", context), "");
+        const disposed = try expectAnswer(&fx, dispose, 5000, "Target.disposeBrowserContext");
+        defer disposed.deinit();
+        try testing.expect(cdp.at(disposed.value, "error") == null);
+        try testing.expect(nowMs() - started < 5000);
+    }
+
+    // The server's stop, the console's own tab looping.
+    _ = try fx.sendOnly("Runtime.evaluate", forever, fx.page_session);
+    sleepMs(300);
+    const started = nowMs();
+    fx.stopServer();
+    try testing.expect(nowMs() - started < 5000);
+}
+
+test "hung tab 6: a target created while another tab loops takes its session's commands and answers them in order once the loop is gone; one closed before then never becomes a tab" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+
+    _ = try fx.sendOnly("Runtime.evaluate", forever, fx.page_session);
+    sleepMs(300);
+    var b = try createTab(&fx, "/other/page.html", null, 1000);
+    try b.attach(&fx, 1000);
+    const enable = try fx.sendOnly("Page.enable", "{}", b.session());
+    const where = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"'evaluated'\",\"returnByValue\":true}", b.session());
+    // Closed while it waits: it never becomes a tab.
+    const c = try createTab(&fx, "/other/page.html", null, 1000);
+    var params_buffer: [128]u8 = undefined;
+    const close_c = try fx.sendOnly("Target.closeTarget", try targetParams(&params_buffer, "targetId", c.target()), "");
+    const closed_c = try expectAnswer(&fx, close_c, 1000, "Target.closeTarget C");
+    closed_c.deinit();
+    const c_destroyed = (try eventWithin(&fx, "Target.targetDestroyed", "", c.target(), 1000)) orelse return error.PendingTargetNotDestroyed;
+    c_destroyed.deinit();
+
+    // The loop goes.
+    const close_a = try fx.sendOnly("Target.closeTarget", try targetParams(&params_buffer, "targetId", fx.pageId()), "");
+    const closed_a = try expectAnswer(&fx, close_a, 1000, "Target.closeTarget A");
+    closed_a.deinit();
+    // B's commands, in the order sent.
+    const enabled = try expectAnswer(&fx, enable, 5000, "B's Page.enable");
+    defer enabled.deinit();
+    try testing.expect(cdp.at(enabled.value, "error") == null);
+    const evaluated = try expectAnswer(&fx, where, 5000, "B's evaluate");
+    defer evaluated.deinit();
+    try testing.expectEqualStrings("evaluated", cdp.stringAt(evaluated.value, "result.result.value") orelse "");
+    try evaluateUntil(&fx, b.session(), "location.pathname + ' ' + document.readyState", "/other/page.html complete", 5000);
+
+    // C is no target and no tab.
+    const listed = try fx.call("Target.getTargets", "{}", "");
+    defer listed.deinit();
+    for (cdp.at(listed.value, "result.targetInfos").?.array.items) |info| {
+        try testing.expect(!std.mem.eql(u8, cdp.stringAt(info, "targetId").?, c.target()));
+    }
+}
+
+test "hung tab 7: stress - tabs made, closed, terminated and navigated while scripts loop and end, then the context disposed: every command answers, nothing is read after it went (poisoning allocator, TSan)" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+
+    var params_buffer: [160]u8 = undefined;
+    const made = try fx.call("Target.createBrowserContext", "{}", "");
+    defer made.deinit();
+    const context = cdp.stringAt(made.value, "result.browserContextId").?;
+    for (0..3) |_| {
+        var a = try createTab(&fx, "/page.html", context, 5000);
+        try a.attach(&fx, 5000);
+        try evaluateUntil(&fx, a.session(), "document.readyState", "complete", 5000);
+        _ = try fx.sendOnly("Runtime.evaluate", forever, a.session());
+        var ids: [12]i64 = undefined;
+        var n: usize = 0;
+        // Tabs asked for during the loop, one closed at once.
+        for (0..3) |_| {
+            var url_buffer: [96]u8 = undefined;
+            ids[n] = try fx.sendOnly("Target.createTarget", try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\",\"browserContextId\":\"{s}\"}}", .{ try fx.url(&url_buffer, "/other/page.html"), context }), "");
+            n += 1;
+        }
+        ids[n] = try fx.sendOnly("Runtime.terminateExecution", "{}", a.session());
+        n += 1;
+        _ = try fx.sendOnly("Runtime.evaluate", forever, a.session());
+        ids[n] = try fx.sendOnly("Target.closeTarget", try targetParams(&params_buffer, "targetId", a.target()), "");
+        n += 1;
+        for (ids[0..n]) |id| {
+            const answer = try expectAnswer(&fx, id, 5000, "a command of the stress round");
+            answer.deinit();
+        }
+    }
+    const dispose = try fx.sendOnly("Target.disposeBrowserContext", try targetParams(&params_buffer, "browserContextId", context), "");
+    const disposed = try expectAnswer(&fx, dispose, 5000, "Target.disposeBrowserContext");
+    disposed.deinit();
+}
+
+// Condition 3 (main, #130): a tab whose script waits in a synchronous fetch.
+// One that DevTools Fetch holds is let go when its tab closes, as a detach
+// lets it go (fetch_interception release): this test. One waiting on the
+// network itself (a sync XHR to a server that does not answer) cannot be
+// interrupted: closeTarget closes that tab only once the request returns or
+// fails (the queue item main files).
+test "hung tab 8: Target.closeTarget on a tab whose script waits in a synchronous XHR that DevTools Fetch holds lets the request go and closes the tab within 2 s" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+
+    try fx.ok("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*hold*\"}]}", fx.page_session);
+    _ = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"(() => { const x = new XMLHttpRequest(); x.open('GET', '/data.json?hold', false); x.send(); while (true) {} })()\"}", fx.page_session);
+    const paused = (try eventWithin(&fx, "Fetch.requestPaused", fx.page_session, null, 5000)) orelse return error.NotPaused;
+    paused.deinit();
+
+    var params_buffer: [128]u8 = undefined;
+    const close = try fx.sendOnly("Target.closeTarget", try targetParams(&params_buffer, "targetId", fx.pageId()), "");
+    const closed = try expectAnswer(&fx, close, 1000, "Target.closeTarget");
+    closed.deinit();
+    const destroyed = (try eventWithin(&fx, "Target.targetDestroyed", "", fx.pageId(), 2000)) orelse return error.HeldTabNeverClosed;
+    destroyed.deinit();
+}
