@@ -337,7 +337,7 @@ pub const Area = struct {
 /// storage sequence (DomStorageDatabase::Commit's batch). OWNED: every key
 /// and value is a copy, so the area goes on changing meanwhile.
 const CommitJob = struct {
-    job: sequence_mod.Job = .{ .run = run, .drop = drop },
+    job: sequence_mod.Job = .{ .run = run, .drop = drop, .store = .local_storage },
     /// BORROWED: the Profile outlives the sequence's run of every job (the
     /// Browser's end stops the sequence before its storage ends).
     profile: *Profile,
@@ -425,7 +425,7 @@ const CommitJob = struct {
 /// sequence: after every commit posted before it, before every commit
 /// posted after.
 const DeleteJob = struct {
-    job: sequence_mod.Job = .{ .run = run, .drop = drop },
+    job: sequence_mod.Job = .{ .run = run, .drop = drop, .store = .local_storage },
     profile: *Profile,
 
     fn run(job: *sequence_mod.Job) void {
@@ -499,10 +499,13 @@ pub const Profile = struct {
             .commit_rate = .init(max_commits_per_hour, hour_ms),
             .data_rate = .init(@intCast(quota), hour_ms),
         };
-        // The writes posted before this read are written first (the area
-        // may have had a bottle before, its last batch still on the
-        // sequence): Chrome's first read of an area waits for them too.
-        self.sequence.barrier();
+        // The localStorage writes posted before this read are written first
+        // (the area may have had a bottle before, its last batch still on
+        // the sequence): Chrome's first read of an area waits for them too,
+        // on DOM storage's own database sequence - and for no other store's
+        // work (sequence_mod.Store). Under load Cache Storage's start-up
+        // purge held a first read here for 11.6-13.2 s (queue 195).
+        self.sequence.barrierFor(.local_storage);
         self.readInto(area, map) catch |err| {
             clearMap(map);
             if (err == error.OutOfMemory) return error.OutOfMemory;
