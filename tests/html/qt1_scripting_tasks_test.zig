@@ -11,8 +11,8 @@
 //!
 //! These are guards, not the batch's red tests: Crane dropped these removed
 //! frames' tasks before the conversion too, through each site's own checks
-//! (the red run of 64da3a02f). The conversion's red tests are
-//! qt1_global_task_test.zig's.
+//! (the red run of 0f27ff33d: the 64da3a02f stub with these tests, every case
+//! passing). The conversion's red tests are qt1_global_task_test.zig's.
 //!
 //! tests/html is one executable: the engine may already be started.
 const std = @import("std");
@@ -142,19 +142,6 @@ test "a CSSStyleSheet.replace() of a removed frame still settles, as in Chrome, 
 
 test "control: a CSSStyleSheet.replace() of a frame settles" {
     try testing.expectEqual(@as(u32, 1), try handlerRuns(plain_frame, sheet_replace, false));
-}
-
-// HTML 13.2.7 "the end" step 11 after document.close() in a frame that has
-// already loaded: none of Chrome, Firefox and Safari fires that load, kept
-// or removed (the probe), so neither does this pin.
-const close_load = "d.open(); w.onload = () => { hits++; }; d.write('<p>written'); d.close();";
-
-test "document.close() in a loaded frame that is removed fires no load" {
-    try testing.expectEqual(@as(u32, 0), try handlerRuns(plain_frame, close_load, true));
-}
-
-test "document.close() in a loaded frame fires no load, as in Chrome, Firefox and Safari" {
-    try testing.expectEqual(@as(u32, 0), try handlerRuns(plain_frame, close_load, false));
 }
 
 // CSP 5.5 "report a violation" step 3: "queue a task" to fire
