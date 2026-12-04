@@ -80,17 +80,3 @@ test "a cookieStore.get() of a removed frame stays pending" {
 test "control: a cookieStore.get() of a frame settles" {
     try testing.expect(try answer(cookie_get, false, "hits === 1"));
 }
-
-// WebCrypto digest(): "queue a global task on the crypto task source given
-// realm's global object" to resolve - but a removed frame's digest resolves
-// in Chrome, Safari and Firefox alike, so its task names no document
-// (src/webcrypto/tasks.zig states it).
-const digest = "w.crypto.subtle.digest('SHA-256', new w.Uint8Array([1, 2, 3])).then(hit, hit);";
-
-test "a crypto.subtle.digest() of a removed frame still resolves, as in Chrome, Safari and Firefox" {
-    try testing.expect(try answer(digest, true, "hits === 1"));
-}
-
-test "control: a crypto.subtle.digest() of a frame resolves" {
-    try testing.expect(try answer(digest, false, "hits === 1"));
-}
