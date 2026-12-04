@@ -205,6 +205,8 @@ When `crane` crashes it prints a banner to stderr, and it also appends a short e
 
 Each entry is one header line (the time in UTC, the process id, the binary, its version and commit, the build, OS and architecture, and the cause - a panic's message, or a signal and its address), then the stack trace, then a blank line. Only you can read the file. It keeps about the newest 512 KiB of entries: a start that finds it over 1 MiB drops the oldest ones. The stderr banner names the file (`Crash log:`). In a bug report, include the crash's entry. On macOS, Console.app also lists the file under Log Reports. `crane --smoke-crash` makes a deliberate crash, so you can see both.
 
+The browser console (`repl`) keeps the same record in the same file: a console built for a channel appends to that channel's crash log, and its entries' header lines name `repl` where the CLI's name `crane`. `repl --smoke-crash` makes a deliberate crash of the console.
+
 ### Playwright and Puppeteer
 
 Connect to a running daemon:
