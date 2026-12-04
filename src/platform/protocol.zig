@@ -575,21 +575,21 @@ pub inline fn deinitializePlatform() void {
     return impl.deinitializePlatform();
 }
 
-/// A host's name for its profile root (`defaultDataDirectory`): the folder
-/// macOS's Application Support takes (a display name: "Crane", "Crane
-/// Nightly") and the XDG data directory's ("crane", "crane-nightly"). A
+/// A host's names for its profile root (`defaultDataDirectory`): `display`,
+/// the folder macOS's Application Support takes ("Crane", "Crane Nightly"),
+/// and `id`, the XDG data directory's ("crane", "crane-nightly"). A
 /// host's release channel picks it (tools/crane_channel.zig), so a nightly
 /// never opens a release's profile - Chrome's "Google/Chrome" and
 /// "Google/Chrome Canary" (chrome/common/chrome_paths_mac.mm
 /// ProductDirName).
 pub const DataDirectoryName = struct {
-    macos: []const u8,
-    xdg: []const u8,
+    display: []const u8,
+    id: []const u8,
 };
 
 /// A host's default profile root, OWNED (macOS ~/Library/Application
-/// Support/<directory.macos>; elsewhere $XDG_DATA_HOME/<directory.xdg>, else
-/// ~/.local/share/<directory.xdg>; null on iOS - the app passes its container -
+/// Support/<directory.display>; elsewhere $XDG_DATA_HOME/<directory.id>, else
+/// ~/.local/share/<directory.id>; null on iOS - the app passes its container -
 /// or with no HOME). No host passes one by default yet: the CLI and the
 /// console run in memory unless --user-data-dir names a profile. Any thread.
 pub inline fn defaultDataDirectory(allocator: std.mem.Allocator, directory: DataDirectoryName) Error!?[]u8 {

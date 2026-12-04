@@ -37,14 +37,14 @@ pub const Channel = enum {
         return channel.binaryName();
     }
 
-    /// The default profile directory's name: macOS's Application Support
-    /// folder takes a display name ("Crane", "Crane Nightly", as Chrome's
-    /// "Google/Chrome" and "Google/Chrome Canary"), the XDG data directory a
-    /// lower-case one.
+    /// The default profile directory's names: a display name ("Crane",
+    /// "Crane Nightly", as Chrome's "Google/Chrome" and "Google/Chrome
+    /// Canary") where the OS shows the folder to people, and a lower-case
+    /// one elsewhere; the platform picks (platform.defaultDataDirectory).
     pub fn dataDirectoryName(channel: Channel) DataDirectoryName {
         return switch (channel) {
-            .release => .{ .macos = "Crane", .xdg = "crane" },
-            .nightly => .{ .macos = "Crane Nightly", .xdg = "crane-nightly" },
+            .release => .{ .display = "Crane", .id = "crane" },
+            .nightly => .{ .display = "Crane Nightly", .id = "crane-nightly" },
         };
     }
 
@@ -55,11 +55,11 @@ pub const Channel = enum {
     }
 };
 
-/// The profile root's directory name for each OS family (the platform's
-/// defaultDataDirectory takes it).
+/// The profile root's directory names (the platform's defaultDataDirectory
+/// takes them).
 pub const DataDirectoryName = struct {
-    macos: []const u8,
-    xdg: []const u8,
+    display: []const u8,
+    id: []const u8,
 };
 
 /// The engine's startup snapshot for an executable in `exe_dir`: beside it,
@@ -80,9 +80,9 @@ pub fn snapshotPath(io: std.Io, allocator: std.mem.Allocator, channel: Channel, 
 }
 
 /// `snapshotPath` for the running executable. Its directory is the real one:
-/// std.process.executableDirPathAlloc resolves symlinks (macOS:
-/// _NSGetExecutablePath then realpath; Linux: /proc/self/exe), which
-/// tests/cli/crane_cli_test.zig proves by running a binary through a link.
+/// std.process.executableDirPathAlloc resolves symlinks (it asks the OS for
+/// the executable's path and resolves it), which tests/cli/crane_cli_test.zig
+/// proves by running a binary through a link.
 pub fn snapshotPathForThisExecutable(io: std.Io, allocator: std.mem.Allocator, channel: Channel) ?[]u8 {
     const exe_dir = std.process.executableDirPathAlloc(io, allocator) catch return null;
     defer allocator.free(exe_dir);

@@ -380,7 +380,7 @@ test "crane CLI: each channel names its own binary, share/ directory and profile
 /// for it (OWNED; null where the OS has none to give).
 fn dataDirectory(channel: Channel) !?[]u8 {
     const name = channel.dataDirectoryName();
-    return platform.defaultDataDirectory(testing.allocator, .{ .macos = name.macos, .xdg = name.xdg });
+    return platform.defaultDataDirectory(testing.allocator, .{ .display = name.display, .id = name.id });
 }
 
 test "crane CLI: a nightly's default profile root is its own, never a release's (macOS Crane Nightly, XDG crane-nightly)" {
