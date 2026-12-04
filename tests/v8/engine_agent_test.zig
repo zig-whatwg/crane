@@ -199,13 +199,16 @@ test "a task's own steps run with the stack empty, in the realm's entered agent"
 test "a new agent is made and disposed, and an idle one has no engine work" {
     defer test_agent.close();
     try setup();
-    const agent = try v8.worker_realm.createAgent();
+    // Made as every agent is, with the allocator its owner gives (lane
+    // alloc2: the bare isolate worker_realm made had none).
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks, .allocator = std.testing.allocator });
     try std.testing.expect(!v8.worker_realm.hasRunningScript(agent));
     try std.testing.expect(!v8.worker_realm.hasPendingEngineWork(agent));
     try std.testing.expect(!v8.worker_realm.runEngineTasks(agent));
     // Neither left the new agent entered.
     try std.testing.expectEqual(page, ffi.v8_Isolate_GetCurrent());
-    v8.worker_realm.destroyAgent(agent);
+    protocol.destroyAgent(agent);
+    try std.testing.expectEqual(page, ffi.v8_Isolate_GetCurrent());
 }
 
 // ---- lane: speed ----

@@ -356,9 +356,13 @@ test "every kind of Window realm made without the snapshot has the interface obj
 test "an isolate gives each interface it registers its registration order as an index, kept through a re-registration" {
     test_process.start();
     const isolate = ffi.v8_Isolate_New() orelse return error.IsolateCreationFailed;
+    defer ffi.v8_Isolate_Dispose(isolate);
+    // A bare isolate's template storage is made with the allocator it is
+    // given: there is no libc fallback (lane alloc2).
+    try v8.isolate_allocator.initIsolateAllocator(isolate, testing.allocator, false);
     defer {
         v8.template_registry.forgetIsolateForTest(isolate);
-        ffi.v8_Isolate_Dispose(isolate);
+        v8.isolate_allocator.deinitIsolateAllocator(isolate);
     }
     const registry = v8.template_registry;
     registry.register("Element", @ptrFromInt(0x1110), isolate);

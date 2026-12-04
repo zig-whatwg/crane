@@ -133,6 +133,18 @@ fn generate(init: std.process.Init, log: *Log) !void {
     };
     log.print("  Isolate obtained\n\n", .{});
 
+    // Step 3b: The isolate's allocator. createAgent did not make it, so it
+    // has no agent allocator, and the adapter's state for it - the template
+    // registry the templates below are registered in - is made with the one
+    // given here: the process's arena, which lives until this process exits.
+    // The adapter has no libc fallback (lane alloc2, queue 169). Isolate
+    // data slots are not serialized: the blob is the same.
+    v8.isolate_allocator.initIsolateAllocator(isolate, init.arena.allocator(), false) catch |err| {
+        log.print("  ERROR: the isolate's allocator was not made: {}\n", .{err});
+        v8.ffi.v8_SnapshotCreator_Dispose(creator);
+        return err;
+    };
+
     // Step 4: Enter isolate and enable snapshot mode
     log.print("Step 4: Entering isolate...\n", .{});
     v8.ffi.v8_Isolate_Enter(isolate);
