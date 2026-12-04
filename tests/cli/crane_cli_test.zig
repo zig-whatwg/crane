@@ -339,6 +339,9 @@ test "the CLI and the console read every shared switch the same way: one parser,
     try testing.expectError(error.UnknownOption, cli.parse(.crane, &.{"--timeout=500"}, &bad));
     try testing.expect((try cli.parse(.crane, &.{"--version"}, &bad)).version);
     try testing.expectError(error.UnknownOption, cli.parse(.repl, &.{"--version"}, &bad));
+    // --smoke-crash is both front ends': each keeps a crash log (lane cli2).
+    try testing.expect((try cli.parse(.crane, &.{"--smoke-crash"}, &bad)).smoke_crash);
+    try testing.expect((try cli.parse(.repl, &.{"--smoke-crash"}, &bad)).smoke_crash);
 }
 
 test "the first window opens only a URL other than about:blank, in both front ends" {

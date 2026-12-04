@@ -9,8 +9,8 @@
 //! first window navigated to an explicit about:blank, the console's did not).
 //!
 //! What a front end adds is its own (`Mode`): the CLI's default listeners
-//! (CDP on 9222, MCP on 9223), --version and --smoke-crash; the console's
-//! --timeout, --wait-for-navigation, --profile and --memory-map. Every other
+//! (CDP on 9222, MCP on 9223) and --version; the console's --timeout,
+//! --wait-for-navigation, --profile and --memory-map. Every other
 //! switch is Chrome's (--remote-debugging-*, --user-data-dir, --proxy-server,
 //! --headless, --no-startup-window, ...), chrome-devtools-mcp's (--slim,
 //! --categoryNetworkMocks, --memoryDebugging, --workspace, ...: camelCase and
@@ -162,7 +162,9 @@ pub const Options = struct {
     // The CLI's own (Mode.crane).
     /// `--version`, `-v`.
     version: bool = false,
-    /// `--smoke-crash`: an intentional panic, to see the crash banner.
+
+    /// `--smoke-crash`: an intentional panic, to see the crash banner and
+    /// the crash log's entry. Both front ends keep a crash log (lane cli2).
     smoke_crash: bool = false,
 
     // The console's own (Mode.repl).
@@ -857,10 +859,10 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
                 options.version = true;
                 continue;
             }
-            if (std.mem.eql(u8, arg, "--smoke-crash")) {
-                options.smoke_crash = true;
-                continue;
-            }
+        }
+        if (std.mem.eql(u8, arg, "--smoke-crash")) {
+            options.smoke_crash = true;
+            continue;
         }
 
         if (std.mem.eql(u8, arg, "--mcp")) {
@@ -1079,6 +1081,66 @@ pub fn writeMcpTokenLine(w: *std.Io.Writer, server_token: []const u8, source: Mc
         .file_read => try w.print("MCP bearer token: read from {s}\n", .{file orelse ""}),
         .file_created => try w.print("MCP bearer token: new, written to {s}\n", .{file orelse ""}),
     }
+}
+
+// ============================================================================
+// The crash log (GitHub #113): both front ends'
+// ============================================================================
+
+const crash_handler = @import("crash_handler");
+const crash_log = std.log.scoped(.crash_log);
+
+/// The crash log of the release channel whose directories are named
+/// `names`: `crashes.log` in the platform's log directory for them (macOS
+/// ~/Library/Logs/Crane or Crane Nightly; elsewhere $XDG_STATE_HOME/crane or
+/// crane-nightly, else ~/.local/state/...). One file per channel, which the
+/// CLI and the console both append to: each entry's header line names the
+/// binary that crashed. OWNED; null where the OS gives no log directory.
+pub fn crashLogPath(allocator: std.mem.Allocator, names: @import("platform").DataDirectoryName) !?[]u8 {
+    const platform = @import("platform");
+    const dir = (try platform.defaultLogDirectory(allocator, names)) orelse return null;
+    defer allocator.free(dir);
+    return try std.fs.path.join(allocator, &.{ dir, crash_handler.log_file_name });
+}
+
+/// At a front end's start, before anything can crash for a reason of its
+/// own: choose the channel's crash log, make its directory, hand its path to
+/// the crash handler, and trim the file when it has grown past its cap (the
+/// handler only appends). Everything the handler will need is ready here -
+/// it opens a path it already holds. A failure leaves the log off and never
+/// stops the start. The CLI (tools/crane.zig) and the console
+/// (tools/repl.zig) both call it, after installing the crash handler.
+pub fn setUpCrashLog(allocator: std.mem.Allocator, names: @import("platform").DataDirectoryName) void {
+    const platform = @import("platform");
+    const path = (crashLogPath(allocator, names) catch return) orelse return;
+    defer allocator.free(path);
+    const dir = std.fs.path.dirname(path) orelse return;
+    platform.makeDirectoryPath(platform.Str.from(dir)) catch |err| {
+        crash_log.warn("no crash log: {s}: {t}", .{ dir, err });
+        return;
+    };
+    if (!crash_handler.setCrashLog(path)) return;
+    trimCrashLog(allocator, path);
+}
+
+/// Rewrite the crash log with its newest entries when it is over
+/// crash_handler.log_size_cap (crash_handler.trimLog). In place, so it
+/// stays its owner's alone.
+fn trimCrashLog(allocator: std.mem.Allocator, path: []const u8) void {
+    const platform = @import("platform");
+    const info = platform.fileInfo(platform.Str.from(path)) catch return;
+    if (info.size <= crash_handler.log_size_cap) return;
+    // A log far past its cap (not one this handler wrote) is not read whole.
+    const limit = 64 * crash_handler.log_size_cap;
+    const bytes = platform.readFile(allocator, platform.Str.from(path), limit) catch {
+        platform.writeFilePrivate(platform.Str.from(path), platform.Bytes.from("")) catch {};
+        return;
+    };
+    defer allocator.free(bytes);
+    const kept = crash_handler.trimLog(bytes, crash_handler.log_keep_bytes);
+    platform.writeFilePrivate(platform.Str.from(path), platform.Bytes.from(kept)) catch |err| {
+        crash_log.warn("the crash log {s} could not be trimmed: {t}", .{ path, err });
+    };
 }
 
 /// fetch.network.NetworkContext.ProxyRules, as BrowserConfig names it.

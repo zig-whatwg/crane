@@ -67,7 +67,7 @@ pub const debug = struct {
 
 /// The command line: one parser for the CLI and the console
 /// (tools/browser_cli.zig) - the CLI's mode adds its default listeners
-/// (CDP 9222, MCP 9223), --version and --smoke-crash.
+/// (CDP 9222, MCP 9223) and --version.
 pub const Options = browser_cli.Options;
 pub const OptionsError = browser_cli.OptionsError;
 pub const default_cdp_port = browser_cli.default_cdp_port;
@@ -658,52 +658,18 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, mcp_token: browse
 // The crash log (GitHub #113)
 // ============================================================================
 
-/// This channel's crash log: `crashes.log` in the platform's log directory
-/// for the channel's names (macOS ~/Library/Logs/Crane or Crane Nightly;
-/// elsewhere $XDG_STATE_HOME/crane or crane-nightly, else
+/// This channel's crash log (browser_cli.crashLogPath: the file the CLI and
+/// the console of the channel append to; macOS ~/Library/Logs/Crane or
+/// Crane Nightly; elsewhere $XDG_STATE_HOME/crane or crane-nightly, else
 /// ~/.local/state/...). OWNED; null where the OS gives no log directory.
 pub fn crashLogPath(allocator: std.mem.Allocator, for_channel: crane_channel.Channel) !?[]u8 {
+    return browser_cli.crashLogPath(allocator, logDirectoryName(for_channel));
+}
+
+/// The platform's names of a channel's log directory.
+fn logDirectoryName(for_channel: crane_channel.Channel) platform.DataDirectoryName {
     const name = for_channel.dataDirectoryName();
-    const dir = (try platform.defaultLogDirectory(allocator, .{ .display = name.display, .id = name.id })) orelse return null;
-    defer allocator.free(dir);
-    return try std.fs.path.join(allocator, &.{ dir, crash_handler.log_file_name });
-}
-
-/// At startup, before anything can crash for a reason of its own: choose
-/// the crash log, make its directory, hand its path to the crash handler,
-/// and trim the file when it has grown past its cap (the handler only
-/// appends). Everything the handler will need is ready here - it opens a
-/// path it already holds. A failure leaves the log off and never stops the
-/// start.
-fn setUpCrashLog(allocator: std.mem.Allocator) void {
-    const path = (crashLogPath(allocator, channel) catch return) orelse return;
-    defer allocator.free(path);
-    const dir = std.fs.path.dirname(path) orelse return;
-    platform.makeDirectoryPath(platform.Str.from(dir)) catch |err| {
-        cli_log.warn("no crash log: {s}: {t}", .{ dir, err });
-        return;
-    };
-    if (!crash_handler.setCrashLog(path)) return;
-    trimCrashLog(allocator, path);
-}
-
-/// Rewrite the crash log with its newest entries when it is over
-/// crash_handler.log_size_cap (crash_handler.trimLog). In place, so it
-/// stays its owner's alone.
-fn trimCrashLog(allocator: std.mem.Allocator, path: []const u8) void {
-    const info = platform.fileInfo(platform.Str.from(path)) catch return;
-    if (info.size <= crash_handler.log_size_cap) return;
-    // A log far past its cap (not one this handler wrote) is not read whole.
-    const limit = 64 * crash_handler.log_size_cap;
-    const bytes = platform.readFile(allocator, platform.Str.from(path), limit) catch {
-        platform.writeFilePrivate(platform.Str.from(path), platform.Bytes.from("")) catch {};
-        return;
-    };
-    defer allocator.free(bytes);
-    const kept = crash_handler.trimLog(bytes, crash_handler.log_keep_bytes);
-    platform.writeFilePrivate(platform.Str.from(path), platform.Bytes.from(kept)) catch |err| {
-        cli_log.warn("the crash log {s} could not be trimmed: {t}", .{ path, err });
-    };
+    return .{ .display = name.display, .id = name.id };
 }
 
 pub fn main(init: std.process.Init) !u8 {
@@ -739,7 +705,8 @@ pub fn main(init: std.process.Init) !u8 {
         return 2;
     }
 
-    setUpCrashLog(init.arena.allocator());
+    // The crash log, set up as the console sets it up (browser_cli).
+    browser_cli.setUpCrashLog(init.arena.allocator(), logDirectoryName(channel));
 
     if (options.smoke_crash) {
         @panic("crane --smoke-crash test panic");
