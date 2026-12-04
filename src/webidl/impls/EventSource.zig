@@ -163,7 +163,7 @@ pub const InternalState = struct {
     /// The ONE remote-event queue, always the relevant realm's live loop.
     fn queue(self: *InternalState, kind: Task.Kind) !void {
         const instance = self.instance orelse return error.InvalidStateError;
-        const loop = instance.ctx.getOptionalEventLoop() orelse return error.NotSupportedError;
+        if (instance.ctx.getOptionalEventLoop() == null) return error.NotSupportedError;
         const task = try self.allocator.create(Task);
         task.* = .{ .source = self, .kind = kind, .generation = self.generation };
         // HTML 9.2: the fetch's data is processed in its tasks, on the
@@ -174,16 +174,11 @@ pub const InternalState = struct {
             .read => .networking,
             else => .remote_event,
         };
-        var queued: runtime.EventLoopTask = .{ .callback = Task.run, .context = task, .drop = Task.drop, .source = source };
-        if (globalOf(instance.ctx)) |global| {
-            if (std.mem.eql(u8, global.vtable.name, "Window")) {
-                queued.document = global;
-                queued.document_generation = runtime.SlabAllocator.generationOf(global);
-            }
-        }
         self.connection.beginTask();
         self.syncPendingActivity();
-        loop.queueTask(queued);
+        // A global task given the EventSource's relevant global
+        // (runtime.global_tasks): a Window's names the Window.
+        runtime.global_tasks.queueRealmGlobalTask(instance.ctx, source, Task.run, task, Task.drop) catch Task.drop(task);
     }
     fn queueFailure(self: *InternalState) void {
         self.endFetch();
