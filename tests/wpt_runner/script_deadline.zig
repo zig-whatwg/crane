@@ -145,18 +145,43 @@ pub const ScriptDeadline = struct {
 const Seen = struct {
     var calls: std.atomic.Value(u32) = .init(0);
     var last_target: std.atomic.Value(usize) = .init(0);
-    var hold_ms: u64 = 0;
+    /// Hold each abort until the owner says it is disarming (`disarming`).
+    var hold: bool = false;
+    /// An abort has begun.
+    var entered: std.atomic.Value(bool) = .init(false);
+    /// The owner is about to disarm.
+    var disarming: std.atomic.Value(bool) = .init(false);
 
     fn abort(target: ?*anyopaque) void {
         last_target.store(@intFromPtr(target), .release);
-        if (hold_ms > 0) clock.sleep(hold_ms * std.time.ns_per_ms);
+        entered.store(true, .release);
+        if (hold) {
+            // Real time only as the guard against an owner that never
+            // disarms; then a little more, so that its disarm is waiting
+            // when this returns.
+            const guard = clock.monotonicMillis() + 60_000;
+            while (!disarming.load(.acquire) and clock.monotonicMillis() < guard) clock.sleep(std.time.ns_per_ms);
+            clock.sleep(20 * std.time.ns_per_ms);
+        }
         _ = calls.fetchAdd(1, .acq_rel);
     }
 
     fn reset() void {
         calls.store(0, .release);
         last_target.store(0, .release);
-        hold_ms = 0;
+        hold = false;
+        entered.store(false, .release);
+        disarming.store(false, .release);
+    }
+
+    /// Until an abort has begun (and is held): real time is only the guard
+    /// against a thread that never aborts.
+    fn awaitEntered() !void {
+        const guard = clock.monotonicMillis() + 60_000;
+        while (!entered.load(.acquire)) {
+            if (clock.monotonicMillis() > guard) return error.NeverAborted;
+            clock.sleep(std.time.ns_per_ms);
+        }
     }
 };
 
@@ -219,17 +244,22 @@ test "a run that waits past its ceiling inside the slack is not aborted" {
 
 test "a disarm during an abort waits for it, and reports it" {
     Seen.reset();
-    Seen.hold_ms = 1_500;
-    var d: ScriptDeadline = .{ .abort = Seen.abort, .slack_ms = 0, .repeat_ms = 10_000, .poll_ms = 2 };
+    Seen.hold = true;
+    // One abort, held until the owner disarms: a repeat would need the
+    // thread an hour past it.
+    var d: ScriptDeadline = .{ .abort = Seen.abort, .slack_ms = 0, .repeat_ms = 3_600_000, .poll_ms = 2 };
     try d.start();
     defer d.stop();
 
     d.arm(&agent_stand_in, clock.monotonicMillis());
-    // Let the thread enter the abort (it holds it 1.5 s).
-    clock.sleep(100 * std.time.ns_per_ms);
+    // The thread enters the abort - waited for, not slept for: a 100 ms
+    // sleep before this check failed on the pool's starved macOS hosts with
+    // the thread not yet in it (lane flakes9).
+    try Seen.awaitEntered();
     try std.testing.expectEqual(ScriptDeadline.State.aborting, d.state.load(.acquire));
     // The disarm returns only once the abort has, and counts it: the owner
     // resumes the agent after the abort, never before.
+    Seen.disarming.store(true, .release);
     try std.testing.expectEqual(@as(u32, 1), d.disarm());
     try std.testing.expectEqual(@as(u32, 1), Seen.calls.load(.acquire));
 }

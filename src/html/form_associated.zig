@@ -916,10 +916,10 @@ pub fn queueCancelEvent(element: *Instance, pending: PendingSelectTasks) void {
 
 fn queueControlEvent(element: *Instance, pending: PendingSelectTasks, comptime event_type: []const u8) void {
     const Task = ControlEventTask(event_type);
-    const loop = element.ctx.getOptionalEventLoop() orelse {
+    if (element.ctx.getOptionalEventLoop() == null) {
         log.warn("{s} event not queued: the element's realm has no event loop", .{event_type});
         return;
-    };
+    }
     const count = pending(element) orelse return;
     const allocator = element.ctx.allocator;
     const task = allocator.create(Task) catch |err| {
@@ -941,7 +941,12 @@ fn queueControlEvent(element: *Instance, pending: PendingSelectTasks, comptime e
         return;
     };
     count.* += 1;
-    loop.queueTask(.{ .callback = &Task.run, .context = task, .drop = &Task.drop, .source = .user_interaction });
+    // An element task, named by the control's node document's global
+    // (dom.element_tasks, [ruling queuetask1-3]): select is dropped with a
+    // removed frame the control was moved into (Chrome and Safari), and runs
+    // for a control of a document with no browsing context (Firefox and
+    // Safari; Chrome fires none there).
+    @import("dom").element_tasks.queueElementTask(element, .user_interaction, &Task.run, task, &Task.drop) catch Task.drop(task);
 }
 
 /// DOM "fire an event" named `event_type` at `target`: a trusted Event with

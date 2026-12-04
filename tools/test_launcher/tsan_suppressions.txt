@@ -2,7 +2,10 @@
 # tools/test_launcher, which names it in every test child's TSAN_OPTIONS).
 #
 # ONLY proven false positives belong here: a report whose race is inside the
-# uninstrumented V8 prebuilt, or ordered by V8's own atomics that TSAN cannot see.
+# uninstrumented V8 prebuilt, or ordered by V8's own atomics that TSAN cannot see;
+# or a race inside a third-party C library that the library's own maintainers
+# document as a ThreadSanitizer false positive - ordered by the library's own memory
+# barriers, which TSAN cannot see - with that upstream source quoted in its entry.
 # V8 is a static archive, so `called_from_lib:` (dynamic libraries only) cannot
 # name it; an entry names the V8 frame instead (`race:v8::internal::<function>`).
 # Each entry carries, above it: the report (test, both stacks' top frames), why it
@@ -113,3 +116,42 @@ race:absl::
 race:cppgc::
 race:heap::base::
 race:std::__Cr::
+#
+# --- 6. SQLite's WAL-index header read ---
+# Report (tests-browser prof2_storage_sequence_test "a worker's IndexedDB transactions
+# and the page's commit on the storage sequence side by side", -Dsanitize-thread on
+# server1, Linux x86-64): a write of size 8 by thread 'crane-storage' (the Browser's
+# storage sequence) - #0 memcpy, #1 walIndexWriteHdr (sqlite3.c:67855), then Crane's
+# caller #2 kit/sqlite commitTransaction, for an IndexedDB CommitJob - against a
+# previous read of size 8 by a dedicated worker's thread - #0 memcpy, #1
+# walIndexTryHdr (sqlite3.c:69571), then Crane's caller #2 kit/sqlite
+# beginTransaction, for the worker's IDBObjectStore.put. Two SQLite connections to one
+# database in WAL mode, on two threads. In both stacks the access itself is SQLite's
+# (frame #1, sqlite3.c, under libc's memcpy interceptor); Crane's frames begin at #2,
+# below it, as its callers. The memory is the wal-index header, which SQLite's own
+# VFS maps (walIndexHdr(pWal): the first wal-index page, pWal->apWiData[0], the
+# database's -shm), not Crane state.
+# Why it is a false positive (SQLite 3.54.1, the amalgamation build.zig.zon fetches):
+# the wal-index holds two copies of its header. walIndexWriteHdr writes aHdr[1], then
+# walShmBarrier(), then aHdr[0]; walIndexTryHdr reads aHdr[0], walShmBarrier(), then
+# aHdr[1], and answers "dirty read" - its caller tries again - unless the two copies
+# are equal and their checksum holds. Both functions are SQLITE_NO_TSAN
+# (__attribute__((no_sanitize_thread))), and each memcpy is commented "Possible TSAN
+# false-positive"; the attribute does not reach libc's memcpy, whose interceptor
+# reports the access. sqlite3.c tag-20200519-1, in walIndexTryHdr: "There are two
+# copies of the header at the beginning of the wal-index. When reading, read [0]
+# first then [1]. Writes are in the reverse order. Memory barriers are used to
+# prevent the compiler or the hardware from reordering the reads and writes. TSAN and
+# similar tools can sometimes give false-positive warnings about these accesses
+# because the tools do not account for the double-read and the memory barrier. The
+# use of mutexes here would be problematic as the memory being accessed is
+# potentially shared among multiple processes and not all mutex implementations work
+# reliably in that environment."
+# It predates the change that found it: main ca5b27415's own build reports it in its
+# -Dsanitize-thread test-verify and in 10 of 10 runs alone, every report with these
+# two #1 frames; the finding change's tip 20 of 20 on Linux, 0 of 20 on macOS.
+# What the entries give up, as every entry here does by matching either stack: a race
+# whose one side is inside these two SQLite functions. Neither touches anything but
+# the wal-index header. Proved by lane flakes9, 2026-12-04.
+race:walIndexTryHdr
+race:walIndexWriteHdr

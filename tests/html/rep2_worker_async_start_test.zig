@@ -101,6 +101,17 @@ const Server = struct {
             try started_writer.interface.flush();
             return;
         }
+        if (std.mem.startsWith(u8, reader.interface.buffered(), "GET /has-started")) {
+            // The owner's script asks whether a running worker has reported
+            // in: "yes" or "no".
+            const body: []const u8 = if (self.started_ms.load(.acquire) != 0) "yes" else "no";
+            var status_writer = stream.writer(testing.io, &output_buffer);
+            var status_head: [160]u8 = undefined;
+            try status_writer.interface.writeAll(try std.fmt.bufPrint(&status_head, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {d}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", .{body.len}));
+            try status_writer.interface.writeAll(body);
+            try status_writer.interface.flush();
+            return;
+        }
         if (std.mem.startsWith(u8, reader.interface.buffered(), "GET /missing")) {
             var missing_writer = stream.writer(testing.io, &output_buffer);
             try missing_writer.interface.writeAll("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
@@ -110,9 +121,12 @@ const Server = struct {
         if (self.requests.fetchAdd(1, .acq_rel) == 0) self.first_request_ms.store(clock.monotonicMillis(), .release);
         // Held until released - at most 5 s, so that a constructor that
         // waits for the script (the bug) ends - or, for a server that never
-        // answers, until the server stops.
+        // answers, until the server stops or for a minute: a Browser whose
+        // end waited on the network would be answered then, and its test
+        // fails on `answered` instead of hanging.
         const deadline = clock.monotonicMillis() + 5000;
-        while (!self.listener.isStopping() and (self.never.load(.acquire) or (!self.released.load(.acquire) and clock.monotonicMillis() < deadline))) clock.sleep(std.time.ns_per_ms);
+        const never_deadline = clock.monotonicMillis() + 60_000;
+        while (!self.listener.isStopping() and (if (self.never.load(.acquire)) clock.monotonicMillis() < never_deadline else !self.released.load(.acquire) and clock.monotonicMillis() < deadline)) clock.sleep(std.time.ns_per_ms);
         if (self.listener.isStopping()) return;
         const script: []const u8 = if (self.reports_start.load(.acquire)) "fetch('/started');" else "postMessage('ran');";
         var writer = stream.writer(testing.io, &output_buffer);
@@ -311,27 +325,44 @@ fn startsWhileOwnerRuns() !void {
     var page = try Page.open();
     defer page.close();
     // The script is sent at once, and the worker it starts asks for
-    // /started. The owner's script runs for 600 ms after new Worker(): the
-    // worker has started meanwhile, in parallel - its script fetched and
-    // run without the owner's event loop.
+    // /started. The owner's script runs on until it learns from the server
+    // that the worker has started - in parallel: its script fetched and run
+    // without the owner's event loop, which cannot turn while this script
+    // runs. It waits for that start, not for a span of time: a 600 ms busy
+    // loop with the start due 100 ms inside it failed 10 of 10 runs on a
+    // starved host (lane flakes9). The 30 s is only a guard.
     page.server.released.store(true, .release);
     page.server.reports_start.store(true, .release);
     try page.run(
         \\new Worker('worker.js');
-        \\const end = Date.now() + 600;
-        \\while (Date.now() < end);
+        \\globalThis.sawStart = false;
+        \\const end = Date.now() + 30000;
+        \\while (!sawStart && Date.now() < end) {
+        \\  const asked = new XMLHttpRequest();
+        \\  asked.open('GET', 'has-started', false);
+        \\  asked.send();
+        \\  sawStart = asked.responseText === 'yes';
+        \\  const next = Date.now() + 2;
+        \\  while (Date.now() < next);
+        \\}
     );
     const returned_ms = clock.monotonicMillis();
+    const saw = try page.eval("String(sawStart)");
+    defer testing.allocator.free(saw);
+    try testing.expectEqualStrings("true", saw);
+    // Its script was requested, and it started, before its owner's script
+    // returned.
+    const requested = page.server.first_request_ms.load(.acquire);
     const started = page.server.started_ms.load(.acquire);
-    try testing.expect(started != 0);
-    try testing.expect(returned_ms - started >= 100);
+    try testing.expect(requested != 0 and requested < returned_ms);
+    try testing.expect(started != 0 and started < returned_ms);
 }
 
 test "a worker starts while its owner's script still runs: its script is fetched in parallel" {
     try helpers.onFreshThread(startsWhileOwnerRuns);
 }
 
-fn neverAnsweringWorkersEndPromptly() !void {
+fn neverAnsweringWorkersEndWithoutWaiting() !void {
     var page = try Page.openNeverAnswering();
     {
         errdefer page.close();
@@ -357,17 +388,20 @@ fn neverAnsweringWorkersEndPromptly() !void {
     }
     // The Browser ends with three fetches still waiting on a server that
     // never answers: its end - every worker's thread joined - does not wait
-    // on the network.
-    const t0 = clock.monotonicMillis();
+    // on the network (no join does: worker_host.zig fetchScript; and a
+    // fetch has no time limit of its own, http_fetch's timeout_ms is 0).
+    // The server answers only at its stop, after the end, or at its minute's
+    // guard - so a Browser whose end waited would find it `answered`. How
+    // long the joins take is the host's, not a promise: the end is not timed.
     page.browser.deinit();
-    const ended_ms = clock.monotonicMillis() - t0;
+    const answered = page.server.answered.load(.acquire);
     page.server.stop();
     testing.allocator.free(page.base);
-    try testing.expect(ended_ms < 1000);
+    try testing.expect(!answered);
 }
 
-test "a Browser whose workers' scripts never arrive ends in under a second, and its page runs tasks meanwhile" {
-    try helpers.onFreshThread(neverAnsweringWorkersEndPromptly);
+test "a Browser whose workers' scripts never arrive ends without waiting for them, and its page runs tasks meanwhile" {
+    try helpers.onFreshThread(neverAnsweringWorkersEndWithoutWaiting);
 }
 
 fn missingScriptFailsOnce() !void {

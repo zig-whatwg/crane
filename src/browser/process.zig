@@ -30,12 +30,21 @@ const std = @import("std");
 const engine = @import("engine");
 const host = @import("host");
 const process_start = @import("dom").process_start;
+/// The build graph's own engine startup data, in a test build (build.zig
+/// ModuleConfig.startup_data): an options module whose `path` is the
+/// snapshot the graph's generator made. Empty in a products' graph.
+const startup_data = @import("startup_data");
 
 const log = std.log.scoped(.process);
 
 pub const Options = struct {
-    /// The snapshot agents are made from. Null: the first of
-    /// DEFAULT_SNAPSHOT_PATHS the engine takes. Empty: none.
+    /// The snapshot agents are made from: the whatwg_snapshot.bin shipped
+    /// beside the program, as Crane's own programs pass it (tools/crane.zig,
+    /// tools/repl.zig, the WPT runner: Chromium's gin reads snapshot_blob.bin
+    /// only from the executable's directory, GetV8FilePath / DIR_ASSETS).
+    /// Empty: none. Null: none either, said at warn - except in a test
+    /// build, where it is the build graph's own snapshot (`build_startup_data`).
+    /// Never a file found from the working directory.
     snapshot_path: ?[]const u8 = null,
 };
 
@@ -49,22 +58,30 @@ pub const Error = error{
     PlatformStartFailed,
     /// The engine would not start.
     EngineStartFailed,
+    /// A test build's own snapshot (`build_startup_data`) could not be read
+    /// or was refused - the engine said why: a test never runs without the
+    /// snapshot its build made.
+    SnapshotRefused,
     /// curl's global initialization failed.
     NetworkStartFailed,
 };
 
-/// Where a snapshot is looked for, first to last. The build's own output
-/// comes first: a `whatwg_snapshot.bin` in the current directory - one that
-/// was tracked in git from January to September 2026 - won over it, and
-/// every run from the repository root restored that stale snapshot against
-/// the running build's callback table. A candidate the engine refuses (no
-/// build stamp, not a valid blob, another build's external references) is
-/// skipped, not taken because it exists.
-pub const DEFAULT_SNAPSHOT_PATHS = [_][]const u8{
-    "zig-out/bin/whatwg_snapshot.bin", // Zig build output (highest priority)
-    "whatwg_snapshot.bin", // Current directory
-    "../whatwg_snapshot.bin", // Parent directory (for tests run from subdirs)
-};
+/// The snapshot a Browser started with no snapshot path restores from in a
+/// TEST build: the one the build graph's own generator made (build.zig
+/// ModuleConfig.startup_data), never one found from the working directory.
+/// Null in a products' build, which starts from the snapshot its host
+/// passes or none.
+///
+/// The process searched zig-out/bin/whatwg_snapshot.bin, then
+/// ./whatwg_snapshot.bin and ../whatwg_snapshot.bin, relative to the working
+/// directory: every run from the repository root restored a snapshot tracked
+/// in git for nine months (docs/lessons/
+/// debugging-a-tracked-build-artifact-shadows-the-build.md), and on
+/// 2026-12-03 main's tests in a shared pool mirror restored a lane's, built
+/// from another tree whose constructs table its stamp could not name
+/// (GitHub #105).
+// hasdecl: startup_data is the options module build.zig gives the browser module (ModuleConfig.startup_data) - the test graph's declares `path`, a products' graph's is empty
+pub const build_startup_data: ?[]const u8 = if (@hasDecl(startup_data, "path")) startup_data.path else null;
 
 /// The process, started. Held by the host from `init` to `deinit`.
 pub const Process = struct {
@@ -89,7 +106,10 @@ pub const Process = struct {
             return error.PlatformStartFailed;
         };
         var start: EngineStart = .{};
-        startEngine(&start, options.snapshot_path);
+        startEngine(&start, options.snapshot_path) catch |err| {
+            process_start.end();
+            return err;
+        };
         if (start.snapshot == null) engine.initializeEngine(.{}) catch {
             process_start.end();
             return error.EngineStartFailed;
@@ -175,28 +195,43 @@ const EngineStart = struct {
     }
 };
 
-/// Start the engine with the configured snapshot, or the first of
-/// DEFAULT_SNAPSHOT_PATHS the engine takes; an empty configured path means
-/// none. `start.snapshot` is null when no snapshot was taken, and the engine
-/// is not started then.
-fn startEngine(start: *EngineStart, config_path: ?[]const u8) void {
-    if (config_path) |path| {
-        if (path.len > 0) _ = start.offer(path);
-        return;
+/// Start the engine with the snapshot `snapshotSource` names. `start.snapshot`
+/// is null when no snapshot was taken, and the engine is not started then;
+/// a test build whose own snapshot was not taken fails instead.
+fn startEngine(start: *EngineStart, config_path: ?[]const u8) Error!void {
+    switch (snapshotSource(config_path, build_startup_data)) {
+        .none => {},
+        .unconfigured => log.warn("no snapshot path was given; starting without a snapshot (each page's realm is built from scratch: a slower start) - pass the whatwg_snapshot.bin shipped beside the program (Options.snapshot_path)", .{}),
+        // The engine said why when it refused it; the process starts
+        // without it, as Chrome would start V8 without a snapshot it could
+        // not load.
+        .host => |path| _ = start.offer(path),
+        .build => |path| if (!start.offer(path)) {
+            log.err("this test build's own snapshot {s} was not taken (unreadable, or refused for the reason above): a test never runs without the snapshot its build made", .{path});
+            return error.SnapshotRefused;
+        },
     }
-    _ = firstUsableSnapshot(start, &DEFAULT_SNAPSHOT_PATHS, EngineStart.offer);
 }
 
-/// The first of `candidates` that `usable` accepts, in order, or null.
-fn firstUsableSnapshot(
-    context: anytype,
-    candidates: []const []const u8,
-    comptime usable: fn (@TypeOf(context), []const u8) bool,
-) ?[]const u8 {
-    for (candidates) |path| {
-        if (usable(context, path)) return path;
-    }
-    return null;
+/// Which snapshot a process starts from.
+const SnapshotSource = union(enum) {
+    /// The host asked for none ("").
+    none,
+    /// The host gave no path, in a products' build: none, said at warn.
+    unconfigured,
+    /// The host's path; refused, the process starts without it.
+    host: []const u8,
+    /// A test build's own snapshot, which it must take.
+    build: []const u8,
+};
+
+/// Which snapshot a process with `config_path` (Options.snapshot_path)
+/// starts from in a build whose own startup data is `build_path`
+/// (`build_startup_data`): never a path of its own making.
+fn snapshotSource(config_path: ?[]const u8, build_path: ?[]const u8) SnapshotSource {
+    if (config_path) |path| return if (path.len == 0) .none else .{ .host = path };
+    if (build_path) |path| return .{ .build = path };
+    return .unconfigured;
 }
 
 /// The file's bytes, or null when it cannot be read. OWNED by `allocator`.
@@ -217,21 +252,23 @@ fn readSnapshot(allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
     return bytes;
 }
 
-test "the build's own snapshot is looked for first, and a refused candidate is skipped" {
-    try std.testing.expectEqualStrings("zig-out/bin/whatwg_snapshot.bin", DEFAULT_SNAPSHOT_PATHS[0]);
-    const Only = struct {
-        fn accepts(accepted: []const u8, path: []const u8) bool {
-            return std.mem.eql(u8, accepted, path);
-        }
-    };
-    // The build output is refused here, so the next candidate is taken.
-    try std.testing.expectEqualStrings(
-        "whatwg_snapshot.bin",
-        firstUsableSnapshot(@as([]const u8, "whatwg_snapshot.bin"), &DEFAULT_SNAPSHOT_PATHS, Only.accepts).?,
-    );
-    try std.testing.expectEqualStrings(
-        "zig-out/bin/whatwg_snapshot.bin",
-        firstUsableSnapshot(@as([]const u8, "zig-out/bin/whatwg_snapshot.bin"), &DEFAULT_SNAPSHOT_PATHS, Only.accepts).?,
-    );
-    try std.testing.expect(firstUsableSnapshot(@as([]const u8, "nowhere.bin"), &DEFAULT_SNAPSHOT_PATHS, Only.accepts) == null);
+test "a process starts from the host's snapshot, none, or a test build's own - never one it looks for" {
+    // The host's path, whatever the build.
+    try std.testing.expectEqualStrings("/opt/app/whatwg_snapshot.bin", snapshotSource("/opt/app/whatwg_snapshot.bin", "/cache/o/1/whatwg_snapshot.bin").host);
+    try std.testing.expectEqualStrings("/opt/app/whatwg_snapshot.bin", snapshotSource("/opt/app/whatwg_snapshot.bin", null).host);
+    // "" is none, whatever the build.
+    try std.testing.expect(snapshotSource("", "/cache/o/1/whatwg_snapshot.bin") == .none);
+    try std.testing.expect(snapshotSource("", null) == .none);
+    // No path: a test build's own, which it must take; a product's none.
+    try std.testing.expectEqualStrings("/cache/o/1/whatwg_snapshot.bin", snapshotSource(null, "/cache/o/1/whatwg_snapshot.bin").build);
+    try std.testing.expect(snapshotSource(null, null) == .unconfigured);
+}
+
+test "this build's own snapshot, if it has one, is its graph's file, named by an absolute path" {
+    // A test build of an engine with startup data (src/browser's own tests
+    // are built in the test graph): the generator's output in the build
+    // cache - never a path resolved from the working directory.
+    const path = build_startup_data orelse return;
+    try std.testing.expect(std.fs.path.isAbsolute(path));
+    try std.testing.expect(std.mem.endsWith(u8, path, "whatwg_snapshot.bin"));
 }

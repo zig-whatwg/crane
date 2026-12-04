@@ -5,11 +5,16 @@ const std = @import("std");
 const browser_mod = @import("browser");
 const loop_settle = @import("loop_settle.zig");
 
+/// Runs `exercise` on a thread of its own and returns its error. The error's
+/// trace is that thread's: it is printed there, where the error began, since
+/// the caller's own trace starts at the return below and names nothing of it
+/// (lane flakes9: a starved failure here printed one frame).
 pub fn onFreshThread(comptime exercise: fn () anyerror!void) !void {
     const Run = struct {
         failure: ?anyerror = null,
         fn thread(self: *@This()) void {
             exercise() catch |err| {
+                if (@errorReturnTrace()) |trace| std.debug.dumpErrorReturnTrace(trace);
                 self.failure = err;
             };
         }
