@@ -1040,9 +1040,9 @@ const TimerDataBaseShape = struct {
 };
 
 test "a window timer's record is no larger than before the back/forward cache" {
-    // A setTimeout(0) burst allocates 50,000 of these at once
-    // (crane/bfa-cost-timers.html): 16 more bytes each measured 4-8%
-    // slower there. A suspension asks the native timer for the wait still
+    // A setTimeout(0) burst allocates thousands of these at once
+    // (perf_bench timers.set-timeout-batch; lane bfcache-a measured a
+    // 50,000-timer burst): 16 more bytes each measured 4-8% slower there. A suspension asks the native timer for the wait still
     // to go (TimerInterface.remainingMs) instead of storing a due time.
     try std.testing.expectEqual(@sizeOf(TimerDataBaseShape), @sizeOf(WindowTimerData));
 }
