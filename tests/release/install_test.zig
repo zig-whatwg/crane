@@ -389,6 +389,8 @@ test "install: --uninstall removes the nightlies and the crane-nightly link only
     // A release install's `crane` in the same bin directory.
     try f.tmp.dir.createDirPath(testing.io, "home/.local/bin");
     try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "home/.local/bin/crane", .data = "#!/bin/sh\necho release\n" });
+    // Something else of the person's in ~/.crane, which stays.
+    try f.tmp.dir.createDirPath(testing.io, "home/.crane");
     try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "home/.crane/keep", .data = "" });
     const mac: Machine = .{ .s = "Darwin", .m = "arm64" };
     try expectOk(try f.run(mac, .file, &.{}, &.{}));
