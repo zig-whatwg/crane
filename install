@@ -331,6 +331,24 @@ newest() {
 	printf '%s\n' "$tags" | sort | tail -n 1
 }
 
+# The size of the file at $1, in bytes, when a HEAD request names it (the
+# last Content-Length, after GitHub's redirect to the asset's host); nothing
+# otherwise. It takes a moment at most and never stops the install: a signed
+# asset URL may refuse a HEAD.
+size_of() {
+	curl -fsSLI --connect-timeout 3 --max-time 5 "$1" 2>/dev/null | tr -d '\r' |
+		awk 'tolower($1) == "content-length:" { n = $2 } END { if (n != "") print n }' || true
+}
+
+# A size for people: KB under 1 MiB, MB with a decimal under 10 MiB.
+human_size() {
+	awk -v b="$1" 'BEGIN {
+		if (b < 1048576) printf "%d KB", (b + 1023) / 1024
+		else if (b < 10485760) printf "%.1f MB", b / 1048576
+		else printf "%.0f MB", b / 1048576
+	}'
+}
+
 if [ -n "$version" ]; then tag=$version; else tag=$(newest); fi
 asset=crane-$tag-$target.tar.gz
 say "Crane $tag for $target"
@@ -339,7 +357,22 @@ curl -fsSL -o "$tmp/SHA256SUMS.txt" "$base/$tag/SHA256SUMS.txt" ||
 	die "$tag: no such nightly, or GitHub did not answer (https://github.com/$repo/releases/tag/$tag)"
 expected=$(awk -v a="$asset" '$2 == a || $2 == "*" a { print $1 }' "$tmp/SHA256SUMS.txt")
 [ -n "$expected" ] || unsupported " ($tag has no $target build)"
-curl -fsSL -o "$tmp/$asset" "$base/$tag/$asset" || die "could not download $base/$tag/$asset"
+# The archive is the one large download: named first, with its size when a
+# HEAD request gives it, so a quiet download is not taken for a hang.
+url=$base/$tag/$asset
+bytes=$(size_of "$url")
+case $bytes in
+'' | *[!0-9]*) say "Downloading $asset" ;;
+*) say "Downloading $asset ($(human_size "$bytes"))" ;;
+esac
+# On a terminal - stderr, which stays the terminal under `curl ... | bash`,
+# whose stdin is the script - curl's progress bar; elsewhere (CI, a log) as
+# quiet as the small fetches.
+if [ -t 2 ]; then
+	curl -fL --progress-bar -o "$tmp/$asset" "$url" || die "could not download $url"
+else
+	curl -fsSL -o "$tmp/$asset" "$url" || die "could not download $url"
+fi
 actual=$(sha256 "$tmp/$asset")
 [ "$actual" = "$expected" ] ||
 	die "$asset: its SHA-256 is $actual, not $expected as SHA256SUMS.txt says: refusing it"
