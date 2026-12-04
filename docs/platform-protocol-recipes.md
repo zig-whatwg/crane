@@ -373,7 +373,7 @@ defer allocator.free(bytes);
 `BrowserConfig.storage_root` + `persist_storage = true` (Browser.zig:90-93, default ~/.whatwg/) become
 `BrowserOptions.profile_dir: ?Str`, default null = in memory. The `~` expansion with
 `std.c.getenv("HOME")` and its "/tmp" fallback (Storage.zig:349-357) go; the CLI passes
-`platform.defaultDataDirectory()`. Directory creation is `platform.makeDirectoryPath`.
+`platform.defaultDataDirectory(name)` (the channel's name: tools/crane_channel.zig). Directory creation is `platform.makeDirectoryPath`.
 
 ### R7. file: URLs
 

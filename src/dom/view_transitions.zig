@@ -477,7 +477,7 @@ const Task = struct {
 /// Queue a global task on the DOM manipulation task source, given the
 /// transition's relevant global object.
 fn queueTask(transition: *Transition, kind: TaskKind) !void {
-    const loop = transition.owner.ctx.getOptionalEventLoop() orelse return;
+    if (transition.owner.ctx.getOptionalEventLoop() == null) return;
     const task = try transition.allocator.create(Task);
     task.* = .{ .allocator = transition.allocator, .transition = Link.to(transition.owner), .kind = kind, .kept = true };
     // A keep the engine could not record is not the task's to release
@@ -486,8 +486,8 @@ fn queueTask(transition: *Transition, kind: TaskKind) !void {
         transition.allocator.destroy(task);
         return err;
     };
-    const document = transition.documentInstance();
-    loop.queueTask(.{ .callback = Task.run, .drop = Task.drop, .context = task, .document = document, .document_generation = if (document) |doc| runtime.SlabAllocator.generationOf(doc) else 0, .source = .dom_manipulation });
+    // The global names the task (runtime.global_tasks; lane queuetask1).
+    runtime.global_tasks.queueRealmGlobalTask(transition.owner.ctx, .dom_manipulation, Task.run, task, Task.drop) catch Task.drop(task);
 }
 
 /// The snapshot containing block's size: the viewport's (Crane's media

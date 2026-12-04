@@ -7,8 +7,10 @@
 //! pattern online and a "" rule offline. The tools add their own checks:
 //! emulate refuses to throttle while patterns are set (McpPage), and
 //! loadResource refuses a blocked URL (McpContext, validateUrlNotBlocked).
-//! Requests from workers are not covered yet: Crane's CDP has no worker
-//! targets to send the rules to ([ruling mcp4-21]; the next batch, F3).
+//! Requests from workers are covered too: the server sends the same rules
+//! to each worker target's session, as Puppeteer does, and the worker's own
+//! requests follow them (lane cdpworker1 F3b, GH #87;
+//! f3_mcp_worker_test.zig).
 
 const std = @import("std");
 const testing = std.testing;

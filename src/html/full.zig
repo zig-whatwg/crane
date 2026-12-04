@@ -261,6 +261,10 @@ pub const structure_commands = @import("structure_commands.zig");
 pub const worker_host = @import("worker_host.zig");
 pub const WorkerHost = worker_host.WorkerHost;
 
+/// The worker host's DevTools hook (CDP worker targets): the door DevTools
+/// installs on a Browser's scope, the relay each worker opens through it.
+pub const worker_inspection = @import("worker_inspection.zig");
+
 /// A worker on a thread of its own: the link both threads share (its life,
 /// its agent for "terminate a worker", its thread), the event loop the thread
 /// spins, the thread's body, and the Browser's registry of live workers (a

@@ -26,7 +26,7 @@ Measured continuously and published as static pages on GitHub Pages - the number
 - **[Web Platform Tests](https://zig-whatwg.github.io/crane/)** - Crane's 0.1 worklist ([`tests/wpt_0_1_worklist.txt`](tests/wpt_0_1_worklist.txt)) and its crashtests ([`tests/wpt_0_1_crashtests.txt`](tests/wpt_0_1_crashtests.txt)), run by the production build of the WPT runner (Crane exactly as `crane-release` builds it), per generation: passing subtests, blocking files, and every exempt file with its evidence ([`tools/wpt_gate_exemptions.txt`](tools/wpt_gate_exemptions.txt)).
 - **[JavaScript frameworks](https://zig-whatwg.github.io/crane/frameworks/)** - each framework's own test suite run in Crane beside Chrome.
 - **[Performance and memory](https://zig-whatwg.github.io/crane/performance/)** - Crane beside Chrome, Firefox, Safari, Lightpanda and Ladybird, per round.
-- **[MCP parity](https://zig-whatwg.github.io/crane/mcp/)** - Crane's MCP server against `chrome-devtools-mcp` 1.13.0, case by case. The 2026-12-02 run: 104 of 118 cases equal and 14 differing only where expected, each expected difference naming the lines it hides and why - all 59 cases run a second time with `--experimentalStructuredContent`, comparing each answer's `structuredContent` too, the heap snapshot tools' `heapSnapshot*` members included; `--blockedUrlPattern` and `--allowedUrlPattern` restrict pages' requests as Puppeteer does, but requests from workers are not covered yet (Crane's CDP has no worker targets); 2 of its 66 tools not implemented yet (`list_webmcp_tools`, `execute_webmcp_tool`).
+- **[MCP parity](https://zig-whatwg.github.io/crane/mcp/)** - Crane's MCP server against `chrome-devtools-mcp` 1.13.0, case by case. The 2026-12-03 run: 106 of 120 cases equal and 14 differing only where expected, each expected difference naming the lines it hides and why - all 60 cases run a second time with `--experimentalStructuredContent`, comparing each answer's `structuredContent` too, the heap snapshot tools' `heapSnapshot*` members included; `--blockedUrlPattern` and `--allowedUrlPattern` restrict pages' and their workers' requests as Puppeteer does; 2 of its 66 tools not implemented yet (`list_webmcp_tools`, `execute_webmcp_tool`).
 
 ---
 
@@ -44,6 +44,8 @@ Measured continuously and published as static pages on GitHub Pages - the number
 
 Releases are built on Crane's own build hosts, one per target, each binary run on its target before it ships ([`tools/release/main.zig`](tools/release/main.zig)). Until 0.1 is tagged there are **nightly pre-releases** of `main` - [github.com/zig-whatwg/crane/releases](https://github.com/zig-whatwg/crane/releases), tags `nightly-YYYY-MM-DD`, the last three kept.
 
+The two channels install side by side, as Chrome and Chrome Canary do: a release is `crane`, a nightly is `crane-nightly`. They never share a binary name, a `share/` directory or a profile directory, so a nightly on your PATH never shadows or replaces a release's `crane`.
+
 | Asset | Runs on |
 | :--- | :--- |
 | `crane-<tag>-linux-x86_64.tar.gz` | Linux x86_64 with glibc 2.31 or newer (Ubuntu 20.04+, Debian 11+, RHEL 9+) |
@@ -51,16 +53,41 @@ Releases are built on Crane's own build hosts, one per target, each binary run o
 | `crane-<tag>-macos-arm64.tar.gz` | macOS 13 or newer, Apple silicon |
 | `crane-<tag>-macos-x86_64.tar.gz` | macOS 13 or newer, Intel |
 
+### Install a nightly
+
 ```bash
-tag=nightly-2026-11-28 target=linux-x86_64        # or linux-arm64, macos-arm64, macos-x86_64
+curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash
+crane-nightly --version
+```
+
+The [installer](install) finds the newest nightly, picks the archive for this machine (macOS or Linux, arm64 or x86_64; an x86_64 shell under Rosetta gets the arm64 build), checks it against the nightly's `SHA256SUMS.txt`, unpacks it into `~/.crane/nightly/<tag>/` and links `~/.local/bin/crane-nightly` to it. It never touches a `crane`. When `~/.local/bin` is not on your PATH it prints the line to add; `--modify-path` adds it to your shell's startup file instead. It needs only `sh`, `curl`, `tar` and `sha256sum` or `shasum`; on any other OS or architecture it says what it found and points to [Building from source](#building-from-source).
+
+Options go after `bash -s --` (`curl -fsSL .../install | bash -s -- --version nightly-2026-12-03`): `--version <tag>` installs that nightly, `--bin-dir <dir>` links somewhere else, `--list` shows what is installed, `--rollback` returns to the nightly before the current one (kept until the next install), and `--uninstall` removes the nightlies and the link. `CRANE_INSTALL_DIR` moves `~/.crane/nightly`.
+
+By hand:
+
+```bash
+tag=nightly-2026-12-03 target=linux-x86_64        # or linux-arm64, macos-arm64, macos-x86_64
 curl -fLO https://github.com/zig-whatwg/crane/releases/download/$tag/crane-$tag-$target.tar.gz
 curl -fLO https://github.com/zig-whatwg/crane/releases/download/$tag/SHA256SUMS.txt
 sha256sum -c --ignore-missing SHA256SUMS.txt      # macOS: shasum -a 256 -c --ignore-missing SHA256SUMS.txt
 tar -xzf crane-$tag-$target.tar.gz
-./crane-$tag-$target/bin/crane --version
+mkdir -p ~/.local/bin
+ln -sf "$PWD/crane-$tag-$target/bin/crane-nightly" ~/.local/bin/crane-nightly
+crane-nightly --version                           # crane-nightly 2026-12-03 (<commit>)
 ```
 
-Each archive holds `bin/crane`, `bin/whatwg_snapshot.bin` (V8's startup snapshot, read from beside the binary), on macOS `bin/crane.dSYM` (keep it beside `crane`: the crash banner's source lines come from it), `lib/libcrane.a`, `include/crane.h`, `LICENSE`, `THIRD_PARTY_NOTICES.md` and `BUILD_INFO.txt` (where and how that asset was built and checked).
+`~/.local/bin` works on macOS too (put it on PATH in `~/.zshrc`), or link into `/opt/homebrew/bin` (Homebrew on Apple silicon) or `/usr/local/bin` (with `sudo`). Keep the extracted directory where it is: `crane-nightly` reads `whatwg_snapshot.bin` (and on macOS `crane-nightly.dSYM`) from beside the binary the link points to. Nightlies built before the rename ship `bin/crane`: link that file as `crane-nightly` (the installer does). A release, once there is one, installs the same way with `bin/crane` linked as `crane`.
+
+Each archive holds `bin/crane-nightly` (a release: `bin/crane`), `bin/whatwg_snapshot.bin` (V8's startup snapshot, read from beside the binary or from `../share/crane-nightly/` - a release's `../share/crane/` - in a packaged install), on macOS `bin/crane-nightly.dSYM` (keep it beside the binary: the crash banner's source lines come from it), `lib/libcrane.a`, `include/crane.h`, `LICENSE`, `THIRD_PARTY_NOTICES.md` and `BUILD_INFO.txt` (how that asset was built and checked).
+
+#### macOS: "Apple could not verify ... is free of malware"
+
+The nightly binaries are not yet signed with a Developer ID or notarized by Apple. macOS quarantines a file that a browser downloads, and Gatekeeper refuses to run a quarantined binary that is not notarized. A file that `curl` fetches - the installer, or the steps above - or that `gh release download` fetches is not quarantined, and runs. After a browser download, clear the quarantine from the extracted directory once, and Gatekeeper stays on for everything else:
+
+```bash
+xattr -dr com.apple.quarantine crane-nightly-2026-12-03-macos-arm64
+```
 
 ---
 
@@ -71,21 +98,62 @@ crane                         # about:blank; CDP on 127.0.0.1:9222, MCP on 127.0
 crane https://example.com     # and open a page
 ```
 
-On start `crane` prints the CDP WebSocket URL, the MCP endpoint and its bearer token (and the TLS certificate's SHA-256 fingerprint when TLS is on), then the page's activity. Ctrl-C (SIGINT) or SIGTERM stops it cleanly. `crane --help` lists every switch: Chrome's (`--remote-debugging-port`, `--remote-debugging-pipe`, `--user-data-dir`, `--proxy-server`, `--headless`, `--no-startup-window`, ...), chrome-devtools-mcp's (`--slim`, `--categoryNetworkMocks`, `--memoryDebugging`, `--workspace`, `--isolated`, `--viewport`, ...) and Crane's (`--mcp`, `--mcp-port`, `--mcp-host`, `--mcp-tls`, `--user-agent`, `--ca-bundle`, `--check-leaks`). The browser console (`zig build repl-exe`) takes the same switches through the same code ([`tools/browser_cli.zig`](tools/browser_cli.zig)).
+A nightly is the same program under the name `crane-nightly`. On start it prints the CDP WebSocket URL, the MCP endpoint and its bearer token (and the TLS certificate's SHA-256 fingerprint when TLS is on), then the page's activity. Ctrl-C (SIGINT) or SIGTERM stops it cleanly. `crane --help` lists every switch: Chrome's (`--remote-debugging-port`, `--remote-debugging-pipe`, `--user-data-dir`, `--proxy-server`, `--headless`, `--no-startup-window`, ...), chrome-devtools-mcp's (`--slim`, `--categoryNetworkMocks`, `--memoryDebugging`, `--workspace`, `--isolated`, `--viewport`, ...) and Crane's (`--mcp`, `--mcp-port`, `--mcp-host`, `--mcp-tls`, `--user-agent`, `--ca-bundle`, `--check-leaks`). The browser console (`zig build repl-exe`) takes the same switches through the same code ([`tools/browser_cli.zig`](tools/browser_cli.zig)).
+
+A release and a nightly listen on the same default ports, so to run both at once give one of them others: `--remote-debugging-port=0 --mcp-port=0` takes any free ports and prints them.
 
 ### MCP for AI agents
 
 Crane's MCP server matches `chrome-devtools-mcp`'s tools, in the browser's own process - no Node.js and no separate Chrome.
 
+**Over stdio - the setup for one agent.** The agent starts Crane itself and talks to it over stdin and stdout, as `chrome-devtools-mcp` is used: no port is opened, no token is needed, and the browser ends with the agent's session. The examples run `crane-nightly`, the name a nightly installs as (a release: `crane`). A client that does not search your PATH needs the binary's absolute path, written out in full - for the installer's link, `/Users/<you>/.local/bin/crane-nightly` on macOS or `/home/<you>/.local/bin/crane-nightly` on Linux. Every other switch goes after `--mcp` (`--slim`, `--isolated`, `--user-data-dir=<dir>`, ...).
+
+[Claude Code](https://code.claude.com/docs/en/mcp):
+
 ```bash
-claude mcp add crane -- crane --mcp            # Claude Code, over stdio
+claude mcp add crane -- crane-nightly --mcp
+claude mcp add --scope user crane -- /Users/<you>/.local/bin/crane-nightly --mcp    # every project, absolute path
 ```
+
+[Codex](https://developers.openai.com/codex/mcp) - `codex mcp add crane -- crane-nightly --mcp`, or in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.crane]
+command = "crane-nightly"        # or "/Users/<you>/.local/bin/crane-nightly"
+args = ["--mcp"]
+```
+
+[Cursor](https://cursor.com/docs/context/mcp) - `.cursor/mcp.json` in a project, `~/.cursor/mcp.json` for every project; with an absolute path, `"command": "/Users/<you>/.local/bin/crane-nightly"`:
 
 ```json
-{ "mcpServers": { "crane": { "command": "crane", "args": ["--mcp"] } } }
+{ "mcpServers": { "crane": { "command": "crane-nightly", "args": ["--mcp"] } } }
 ```
 
-Over HTTP, the daemon's `http://127.0.0.1:9223/mcp` takes the bearer token it prints (`Authorization: Bearer <token>`). `--mcp-port=<n>` (0: any free port), `--mcp-tls` (TLS on loopback too), `--mcp-host=<addr>` (a non-loopback address always uses TLS) and `--mcp-cert`/`--mcp-key` configure it.
+[VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) - `.vscode/mcp.json` in a workspace, or `code --add-mcp '{"name":"crane","type":"stdio","command":"crane-nightly","args":["--mcp"]}'` for your user profile; with an absolute path, `"command": "/Users/<you>/.local/bin/crane-nightly"`:
+
+```json
+{ "servers": { "crane": { "type": "stdio", "command": "crane-nightly", "args": ["--mcp"] } } }
+```
+
+Any client that reads the common `mcpServers` JSON:
+
+```json
+{ "mcpServers": { "crane": { "command": "/Users/<you>/.local/bin/crane-nightly", "args": ["--mcp"] } } }
+```
+
+#### Watching what the agent does
+
+Add `--remote-debugging-port=9222` to the arguments (`"args": ["--mcp", "--remote-debugging-port=9222"]`). MCP and CDP then share one browser, so the pages the agent opens are listed in Chrome's `chrome://inspect` (which looks at `localhost:9222` by default; `http://127.0.0.1:9222/json/list` lists them too), and Chrome's DevTools attaches to the page the agent is driving. In stdio mode stdout carries the protocol and nothing else; the page's console output and Crane's warnings go to stderr. To keep them, start Crane through a shell that appends stderr to a file, and follow the file:
+
+```json
+{ "mcpServers": { "crane": { "command": "sh", "args": ["-c", "exec crane-nightly --mcp 2>>\"$HOME/crane-mcp.log\""] } } }
+```
+
+```bash
+tail -f ~/crane-mcp.log
+```
+
+**Over HTTP - several agents, one browser.** The daemon (`crane-nightly` without `--mcp`) serves MCP at `http://127.0.0.1:9223/mcp` beside CDP, so several agents - or an agent and Playwright - can share one browser. Every request carries the bearer token the daemon prints on start (`Authorization: Bearer <token>`): any program on the machine can reach a loopback port, and a web page can reach it through DNS rebinding, so the token is what keeps them from driving your browser. Each start makes a new token; keeping one across restarts is [#110](https://github.com/zig-whatwg/crane/issues/110). In Claude Code: `claude mcp add --transport http crane http://127.0.0.1:9223/mcp --header "Authorization: Bearer <token>"`. `--mcp-port=<n>` (0: any free port), `--mcp-tls` (TLS on loopback too), `--mcp-host=<addr>` (a non-loopback address always uses TLS) and `--mcp-cert`/`--mcp-key` configure it.
 
 #### Element input
 
@@ -107,7 +175,15 @@ import puppeteer from "puppeteer-core";
 const browser = await puppeteer.connect({ browserURL: "http://127.0.0.1:9222" });
 ```
 
-Or launch `crane` as the browser executable (`executablePath: "/path/to/crane"`): a Chrome launcher's command line (`--remote-debugging-port`/`--remote-debugging-pipe` and Chrome's other switches, which Crane accepts and ignores) is served the way Chrome serves it.
+Or launch Crane as the browser executable: a Chrome launcher's command line (`--remote-debugging-port`/`--remote-debugging-pipe` and Chrome's other switches, which Crane accepts and ignores) is served the way Chrome serves it. `executablePath` is the binary - the installer's link, or `bin/crane-nightly` in an extracted archive (a release: `bin/crane`):
+
+```js
+const browser = await chromium.launch({ executablePath: "/Users/<you>/.local/bin/crane-nightly" });
+```
+
+```js
+const browser = await puppeteer.launch({ executablePath: "/Users/<you>/.local/bin/crane-nightly" });
+```
 
 ---
 

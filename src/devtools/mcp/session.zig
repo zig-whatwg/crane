@@ -623,6 +623,15 @@ pub const Session = struct {
             if (p.initialized or p.closed) continue;
             p.initialized = true;
             const session_id = p.session_id;
+            // TargetManager #onAttachedToTarget: every attached target's
+            // session auto-attaches its children - a page's workers -
+            // waiting for the debugger, which #attachWorker lets go once
+            // their rules are sent (CDP worker targets, GH #87).
+            var auto = self.client.call("Target.setAutoAttach", "{\"autoAttach\":true,\"waitForDebuggerOnStart\":true,\"flatten\":true}", session_id, command_timeout_ms) catch |err| blk: {
+                log.warn("mcp: Target.setAutoAttach on page {d}: {t}", .{ p.id, err });
+                break :blk null;
+            };
+            if (auto) |*answer| answer.deinit();
             // TargetManager #maybeSetupNetworkConditions: the URL rules,
             // sent as the target is attached, before its initialisation.
             if (try self.url_policy.ruleParams(self.allocator)) |params| {
@@ -657,6 +666,38 @@ pub const Session = struct {
     // Events
     // ------------------------------------------------------------------
 
+    /// A worker target attached (on a page's session, a worker's, or the
+    /// browser's): Puppeteer's TargetManager #onAttachedToTarget for it
+    /// (chrome-devtools-mcp 1.13.0's bundle, out/Default/gen/src/
+    /// third_party/index.js). A dedicated or shared worker: its own
+    /// auto-attach (its nested workers), the URL rules
+    /// (#maybeSetupNetworkConditions: Network.enable, then
+    /// Network.emulateNetworkConditionsByRule), then
+    /// Runtime.runIfWaitingForDebugger - sent in that order, not awaited one
+    /// by one. A service worker keeps its session only while there are
+    /// rules to apply; otherwise it is let go (#silentDetach:
+    /// runIfWaitingForDebugger, then Target.detachFromTarget on its parent).
+    /// Workers are no pages: list_pages never shows them.
+    fn attachWorker(self: *Session, target_type: []const u8, worker_session: []const u8, parent_session: []const u8) !void {
+        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const rules = try self.url_policy.ruleParams(arena);
+        if (std.mem.eql(u8, target_type, "service_worker") and rules == null) {
+            try self.client.post("Runtime.runIfWaitingForDebugger", "{}", worker_session);
+            const detach_params = try std.fmt.allocPrint(arena, "{{\"sessionId\":{f}}}", .{std.json.fmt(worker_session, .{})});
+            return self.client.post("Target.detachFromTarget", detach_params, parent_session);
+        }
+        if (!std.mem.eql(u8, target_type, "service_worker")) {
+            try self.client.post("Target.setAutoAttach", "{\"autoAttach\":true,\"waitForDebuggerOnStart\":true,\"flatten\":true}", worker_session);
+        }
+        if (rules) |params| {
+            try self.client.post("Network.enable", "{}", worker_session);
+            try self.client.post("Network.emulateNetworkConditionsByRule", params, worker_session);
+        }
+        try self.client.post("Runtime.runIfWaitingForDebugger", "{}", worker_session);
+    }
+
     fn onEvent(context: *anyopaque, method: []const u8, params: std.json.Value, session_id: []const u8) void {
         const self: *Session = @ptrCast(@alignCast(context));
         self.event(method, params, session_id) catch |err| log.warn("mcp: event {s}: {t}", .{ method, err });
@@ -667,7 +708,11 @@ pub const Session = struct {
         const p = params.object;
         if (std.mem.eql(u8, method, "Target.attachedToTarget")) {
             const info = (p.get("targetInfo") orelse return).object;
-            if (!std.mem.eql(u8, str(info.get("type")), "page")) return;
+            const target_type = str(info.get("type"));
+            if (std.mem.eql(u8, target_type, "worker") or std.mem.eql(u8, target_type, "shared_worker") or std.mem.eql(u8, target_type, "service_worker")) {
+                return self.attachWorker(target_type, str(p.get("sessionId")), session_id);
+            }
+            if (!std.mem.eql(u8, target_type, "page")) return;
             // A second session on a page's target is its DevTools universe
             // (logpoints.initUniverse), not a page.
             if (self.pageByTarget(str(info.get("targetId"))) != null) return;

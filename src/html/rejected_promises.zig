@@ -540,7 +540,7 @@ const Notification = struct {
 /// (`dropNotification`). A bare realm with none (a unit test's) notifies
 /// nothing.
 fn queueNotification(global: *runtime.Instance, kind: Kind, promises: []const Rejected) void {
-    const loop = global.ctx.getOptionalEventLoop() orelse return releaseAll(promises);
+    if (global.ctx.getOptionalEventLoop() == null) return releaseAll(promises);
     const alloc = runtime.allocatorOf(global);
     const task = alloc.create(Notification) catch return releaseAll(promises);
     const copy = alloc.dupe(Rejected, promises) catch {
@@ -554,7 +554,10 @@ fn queueNotification(global: *runtime.Instance, kind: Kind, promises: []const Re
         .kind = kind,
         .promises = copy,
     };
-    loop.queueTask(.{ .callback = &runNotification, .context = task, .drop = &dropNotification, .source = .dom_manipulation });
+    // A Window's task names the Window: it runs only while the Window's
+    // Document is fully active, and a removed frame's is dropped (HTML
+    // 8.1.7.1; lane queuetask1).
+    runtime.global_tasks.queueGlobalTask(global, .dom_manipulation, &runNotification, task, &dropNotification) catch task.discard();
 }
 
 /// The queued global task: its steps run as a task of the global's realm -
