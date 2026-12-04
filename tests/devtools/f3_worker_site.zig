@@ -11,7 +11,7 @@ const Allocator = std.mem.Allocator;
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 
 /// A dedicated worker: it says it started, then answers its owner -
-/// `fetch|<url>` fetches, `busy|<ms>` runs that long (saying so as it
+/// `fetch|<url>` fetches, `post|<url>` POSTs 'hello worker', `loop|<url>` fetches it again and again (saying `looping`), `busy|<ms>` runs that long (saying so as it
 /// starts and ends), `ua` reports its navigator.userAgent, `nest` starts a
 /// nested worker whose messages it passes on, anything else is echoed as
 /// `got <message>`.
@@ -21,6 +21,11 @@ pub const dedicated_js =
     \\  const [op, arg] = String(e.data).split('|');
     \\  if (op === 'fetch') {
     \\    try { const r = await fetch(arg); postMessage('status ' + r.status); } catch (x) { postMessage('ERR ' + x.name); }
+    \\  } else if (op === 'loop') {
+    \\    postMessage('looping');
+    \\    for (;;) { try { await (await fetch(arg)).text(); } catch (x) {} }
+    \\  } else if (op === 'post') {
+    \\    try { const r = await fetch(arg, { method: 'POST', body: 'hello worker' }); postMessage('status ' + r.status); } catch (x) { postMessage('ERR ' + x.name); }
     \\  } else if (op === 'busy') {
     \\    postMessage('busy start');
     \\    const end = Date.now() + Number(arg);
@@ -89,6 +94,8 @@ pub const Site = struct {
     listener: LoopbackListener,
     thread: ?std.Thread = null,
     active: std.atomic.Value(u32) = .init(0),
+    /// The site is stopping: a held answer (`/hang`) ends.
+    stopping: std.atomic.Value(bool) = .init(false),
     /// Protects `requests`.
     mutex: std.Io.Mutex = .init,
     requests: std.ArrayList(Request) = .empty,
@@ -103,6 +110,7 @@ pub const Site = struct {
     }
 
     pub fn stop(self: *Site) void {
+        self.stopping.store(true, .release);
         self.listener.stop();
         self.thread.?.join();
         self.listener.close();
@@ -214,6 +222,11 @@ pub const Site = struct {
         const target = parts.next() orelse return;
         self.record(target, headerValue(head, "user-agent"), headerValue(head, "x-worker"));
         const path = if (std.mem.indexOfScalar(u8, target, '?')) |q| target[0..q] else target;
+        // `/hang`: no answer at all until the site stops - a request in flight.
+        if (std.mem.eql(u8, path, "/hang")) {
+            while (!self.stopping.load(.acquire)) std.Io.sleep(std.testing.io, .fromMilliseconds(5), .awake) catch {};
+            return;
+        }
         const Page = struct { status: u16 = 200, reason: []const u8 = "OK", content_type: []const u8 = "text/javascript", body: []const u8 };
         const page: Page = if (std.mem.eql(u8, path, "/page.html") or std.mem.eql(u8, path, "/other/page.html"))
             .{ .content_type = "text/html", .body = page_html }

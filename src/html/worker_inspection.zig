@@ -35,6 +35,7 @@ const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const WorkerLink = @import("worker_link.zig").WorkerLink;
 const HostOverrides = @import("html_core").window.host_overrides.HostOverrides;
+const AgentFetches = @import("fetch").algorithms.AgentFetches;
 
 /// The kinds of worker DevTools shows as targets.
 pub const Kind = enum { dedicated, shared, service };
@@ -82,6 +83,12 @@ pub const Opening = struct {
     /// The worker's DevTools override record (set by the worker host as it
     /// opens the relay).
     overrides: ?Overrides = null,
+    /// The worker agent's fetches (set by the worker host as it opens the
+    /// relay): the relay sets their own observer (AgentFetches.observer),
+    /// which reports the worker's requests to its sessions, on this thread,
+    /// and clears it before the worker ends. BORROWED: the agent's, which
+    /// outlives the relay's end.
+    fetches: ?*AgentFetches = null,
 };
 
 /// DevTools' side of one Browser's workers.
