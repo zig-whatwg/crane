@@ -209,11 +209,15 @@ pub const InternalState = struct {
     last_modified_known: bool = false,
     /// HTML "page showing": set when pageshow fires at the end of loading.
     page_showing: bool = false,
-    /// The window's load event is under way: set as "the end" step 9.5 fires
-    /// load at the window, cleared when page showing becomes true (step 9.10)
-    /// or the document unloads. "Unload a document" step 10 reads it beside
-    /// page showing - a document unloaded inside its own load listeners
-    /// hears pagehide and visibilitychange, as in all three browsers.
+    /// The document's load event is under way: set as "the end" step 9.5
+    /// fires load at the window, cleared once pageshow has fired (step 9.11),
+    /// with the container's load event steps between - Blink's
+    /// kLoadEventInProgress and WebKit's m_processingLoadEvent - or when the
+    /// document unloads. "Unload a document" step 10 reads it beside page
+    /// showing - a document unloaded inside its own load listeners hears
+    /// pagehide and visibilitychange, as in all three browsers - and the
+    /// document open steps read it: a document opened inside its load event
+    /// fires no load when that open's parser ends (`load_aborted`).
     in_load_event: bool = false,
     /// HTML 7.4.6.3 "has been revealed": pagereveal fires once per
     /// activation - at the first rendering opportunity after the document is
@@ -236,7 +240,9 @@ pub const InternalState = struct {
     iframe_load_in_progress: bool = false,
     /// HTML "mute iframe load": the document was opened (document open steps
     /// step 14) while its iframe load was in progress, and the iframe load
-    /// event steps fire no load for it (step 3).
+    /// event steps fire no load for it (step 3). Each open assigns it, so it
+    /// lasts until the next open, as no browser keeps it (the step's stated
+    /// deviation).
     mute_iframe_load: bool = false,
     /// HTML "salvageable"; abort and unload may prevent bfcache storage
     /// without changing which document is currently active.
@@ -287,7 +293,10 @@ pub const InternalState = struct {
     /// A navigation aborted this document ("abort a document and its
     /// descendants", navigate step 24.3) before its load event fired: it never
     /// fires load or pageshow, and its container gets no load event for it
-    /// (Document's completeLoading).
+    /// (Document's completeLoading). The document open steps assign it too
+    /// (step 14's stated deviation): an open inside the document's own load
+    /// event (`in_load_event`) mutes the load of the parser it makes, and an
+    /// open outside it starts a load that fires its events.
     load_aborted: bool = false,
     /// Load-task tokens and shadow-tree scope serials share this sequence:
     /// monotonic per document, never zero and never reused.

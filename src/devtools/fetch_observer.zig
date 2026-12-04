@@ -29,9 +29,12 @@
 //! printed as Chrome prints a renderer's request ids ("<n>.<counter>"). A
 //! request's loaderId is its document's, read from the ONE record the Page
 //! domain reads too (frames.zig Frames: the navigation that committed the
-//! document, or the id an initial about:blank was given) - never a copy of
-//! it here (lane cdpr's G3: two loaderIds for one navigation, and
-//! Playwright's goto answered null).
+//! document, or the id an initial about:blank was given) - never a second
+//! record of it here (lane cdpr's G3: two loaderIds for one navigation, and
+//! Playwright's goto answered null). It is read once, as the request starts
+//! (`willSendRequest`), with its tab and frame: the request's later events
+//! read those ids (`attributed`), never its client's Window again - a
+//! request can end after its Window went (GH #111).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -60,6 +63,10 @@ const TombstoneGuard = @import("infra").tombstones.TombstoneGuard;
 /// The high bit marks a request id that is a counter, not a navigation id.
 const counter_bit: u64 = 1 << 63;
 
+/// An Attribution's ids, kept from `willSendRequest`: no pointer into the
+/// client's realm.
+pub const KeptAttribution = struct { tab: u64 = 0, frame: u64 = 0, loader: u64 = 0 };
+
 /// What the observer keeps of one request while it is in flight.
 pub const RequestInfo = struct {
     /// Its interception job (fetch_interception.zig), 0 until first held.
@@ -82,6 +89,9 @@ pub const RequestInfo = struct {
     pending_data: u64 = 0,
     /// The navigable whose in-flight count this request is in.
     counted_frame: ?u64 = null,
+    /// Whom the request is for, as `willSendRequest` attributed it while
+    /// its client stood (`attributed`).
+    who: KeptAttribution = .{},
 
     fn deinit(self: *RequestInfo, allocator: Allocator) void {
         if (self.redirect) |*r| r.deinit(allocator);
@@ -455,6 +465,25 @@ pub fn attribute(side: *BrowserSide, request: *const InternalRequest) ?Attributi
     return .{ .tab = bc.getTop().id, .frame = bc.id, .loader = loader, .document = frames.documentOf(bc) };
 }
 
+/// Whom `request` is for, as `willSendRequest` attributed it - the one
+/// observer call that reads its client's Window, while the Window stands
+/// (bypass_cache too, just before it). Every later call reads what it kept:
+/// a request may end after its Window went (a keepalive request; any request
+/// before GH #111's fix, whose end read the freed Window here). Blink keeps
+/// a request's loader id from its start the same way (InspectorNetworkAgent::
+/// WillSendRequest -> NetworkResourcesData::ResourceCreated,
+/// third_party/blink/renderer/core/inspector/network_resources_data.cc;
+/// Chromium 157.0.8103.78, BSD-3: the design). A request never attributed
+/// has nothing kept: a navigation's is looked up again by its navigation id,
+/// which reads no Window; any other is no request of a page's.
+pub fn attributed(side: *BrowserSide, request: *const InternalRequest) ?Attribution {
+    if (side.fetch_state.requests.getPtr(request.request_id)) |info| {
+        return .{ .tab = info.who.tab, .frame = info.who.frame, .loader = info.who.loader, .document = null };
+    }
+    if (request.navigation_id != 0) return attribute(side, request);
+    return null;
+}
+
 /// The request's documentURL (Network.requestWillBeSent): a navigation
 /// request's own URL, else its document's.
 fn documentUrlOf(arena: Allocator, who: Attribution, request: *const InternalRequest) []const u8 {
@@ -635,6 +664,7 @@ fn willSendRequest(context: *anyopaque, request: *const InternalRequest) u64 {
         }
     }
     const info = entry.value_ptr;
+    info.who = .{ .tab = who.tab, .frame = who.frame, .loader = who.loader };
     // A redirect's next hop: its response goes with this event.
     var redirect = info.redirect;
     info.redirect = null;
@@ -693,7 +723,7 @@ fn redirectReceived(context: *anyopaque, request: *const InternalRequest, respon
 
 fn servedFromCache(context: *anyopaque, request: *const InternalRequest) void {
     const side = sideOf(context) orelse return;
-    const who = attribute(side, request) orelse return;
+    const who = attributed(side, request) orelse return;
     var buffer: [16]*PageSession = undefined;
     var id_buffer: [48]u8 = undefined;
     for (sessionsWith(side, who.tab, "Network", &buffer)) |s| {
@@ -709,7 +739,7 @@ fn servedFromCache(context: *anyopaque, request: *const InternalRequest) void {
 /// Cookie header carries them).
 fn requestSent(context: *anyopaque, request: *const InternalRequest, network_request: *const fetch.network.NetworkRequest) void {
     const side = sideOf(context) orelse return;
-    const who = attribute(side, request) orelse return;
+    const who = attributed(side, request) orelse return;
     var buffer: [16]*PageSession = undefined;
     const sessions = sessionsWith(side, who.tab, "Network", &buffer);
     if (sessions.len == 0) return;
@@ -746,7 +776,7 @@ fn hostOf(url: []const u8) ?[]const u8 {
 /// (DevToolsObserver::OnRawResponse).
 fn responseHeadReceived(context: *anyopaque, request: *const InternalRequest, network_response: *const fetch.network.NetworkResponse) void {
     const side = sideOf(context) orelse return;
-    const who = attribute(side, request) orelse return;
+    const who = attributed(side, request) orelse return;
     if (requestInfo(side, request.request_id)) |info| info.extra_info = true;
     var buffer: [16]*PageSession = undefined;
     const sessions = sessionsWith(side, who.tab, "Network", &buffer);
@@ -788,7 +818,7 @@ fn addressSpaceOf(ip: ?[]const u8) N.IPAddressSpace {
 
 fn responseReceived(context: *anyopaque, request: *const InternalRequest, response: *const InternalResponse) void {
     const side = sideOf(context) orelse return;
-    const who = attribute(side, request) orelse return;
+    const who = attributed(side, request) orelse return;
     // Log.entryAdded "Failed to load resource: the server responded with a
     // status of N (text)" for the tab's Log sessions (lane cdph's
     // domains/log.zig; Blink's ResourceLoadObserverForFrame::
@@ -835,7 +865,7 @@ fn responseReceived(context: *anyopaque, request: *const InternalRequest, respon
 /// loadingFinished).
 fn dataReceived(context: *anyopaque, request: *const InternalRequest, bytes: []const u8) void {
     const side = sideOf(context) orelse return;
-    const who = attribute(side, request) orelse return;
+    const who = attributed(side, request) orelse return;
     const info = requestInfo(side, request.request_id);
     const announce = if (info) |i| i.response_seen else true;
     if (!announce) info.?.pending_data += bytes.len;
@@ -854,7 +884,7 @@ fn dataReceived(context: *anyopaque, request: *const InternalRequest, bytes: []c
 
 fn loadingFinished(context: *anyopaque, request: *const InternalRequest, encoded_length: u64) void {
     const side = sideOf(context) orelse return;
-    const who = attribute(side, request) orelse return;
+    const who = attributed(side, request) orelse return;
     endRequest(side, request.request_id, who.tab);
     var buffer: [16]*PageSession = undefined;
     var id_buffer: [48]u8 = undefined;
@@ -872,7 +902,7 @@ fn loadingFinished(context: *anyopaque, request: *const InternalRequest, encoded
 
 fn loadingFailed(context: *anyopaque, request: *const InternalRequest, error_text: []const u8, canceled: bool) void {
     const side = sideOf(context) orelse return;
-    const who = attribute(side, request) orelse {
+    const who = attributed(side, request) orelse {
         // Its frame went: the count goes with the frame.
         endRequest(side, request.request_id, null);
         return;

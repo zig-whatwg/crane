@@ -102,14 +102,6 @@ pub fn inactiveWindowOf(object: *runtime.Instance) ?*runtime.Instance {
 /// was queued; the caller runs the steps now otherwise.
 pub fn queuedUntilFullyActive(object: *runtime.Instance, source: runtime.EventLoopTask.Source, callback: *const fn (?*anyopaque) void, drop: *const fn (?*anyopaque) void, context: *anyopaque) bool {
     const global = inactiveWindowOf(object) orelse return false;
-    const loop = object.ctx.getOptionalEventLoop() orelse return false;
-    loop.queueTask(.{
-        .callback = callback,
-        .context = context,
-        .drop = drop,
-        .document = global,
-        .document_generation = runtime.SlabAllocator.generationOf(global),
-        .source = source,
-    });
+    runtime.global_tasks.queueGlobalTask(global, source, callback, context, drop) catch return false;
     return true;
 }
