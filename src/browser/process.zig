@@ -80,6 +80,7 @@ pub const Error = error{
 /// 2026-12-03 main's tests in a shared pool mirror restored a lane's, built
 /// from another tree whose constructs table its stamp could not name
 /// (GitHub #105).
+// hasdecl: startup_data is the options module build.zig gives the browser module (ModuleConfig.startup_data) - the test graph's declares `path`, a products' graph's is empty
 pub const build_startup_data: ?[]const u8 = if (@hasDecl(startup_data, "path")) startup_data.path else null;
 
 /// The process, started. Held by the host from `init` to `deinit`.
