@@ -974,35 +974,12 @@ pub fn get_implementation(instance: *runtime.Instance) anyerror!*runtime.Instanc
 }
 
 /// Getter for URL
-/// DOM §4.6 - Returns document's URL
+/// DOM §4.6 - Returns document's URL, serialized: dom.document_internals
+/// .documentURL (a navigated window document's URL is its realm's, read
+/// live), copied for the binding to free.
 pub fn get_URL(instance: *runtime.Instance) anyerror!runtime.USVString {
-    const internal = getInternal(instance) orelse return error.InvalidStateError;
-    if (internal.url.len == 0 and internal.default_view != null) {
-        // HTML "create and initialize a Document object": the document's URL
-        // is the navigation's URL. The context records that URL when the
-        // navigation commits (context_manager.setDocumentUrl) and the parser
-        // never copies it here, so a navigated document read as "". Only a
-        // window's document is navigated: one made by createHTMLDocument or
-        // DOMParser has no default view and keeps its own URL. Read live, not
-        // cached: an iframe's context records a new URL on every navigation.
-        if (navigatedUrl(instance)) |url| {
-            return try instance.ctx.allocator.dupe(u8, url);
-        }
-    }
-    // DOM: a document's URL is "about:blank" unless stated otherwise - the
-    // URL of every document createHTMLDocument, createDocument and
-    // `new Document()` make. It read "" before, and so did their baseURI.
-    if (internal.url.len == 0) return try instance.ctx.allocator.dupe(u8, "about:blank");
-    // Clone to transfer ownership to caller (interface layer will free)
-    return try instance.ctx.allocator.dupe(u8, internal.url);
-}
-
-/// The URL the context navigated to, if it has one. The instance's own
-/// context, not the current one: a parent reading `iframe.contentDocument.URL`
-/// must get the iframe's URL.
-fn navigatedUrl(instance: *runtime.Instance) ?[]const u8 {
-    const url = instance.ctx.documentUrl() orelse return null;
-    return if (url.len == 0) null else url;
+    const url = @import("dom").document_internals.documentURL(instance) orelse return error.InvalidStateError;
+    return try instance.ctx.allocator.dupe(u8, url);
 }
 
 /// Getter for documentURI
@@ -5254,8 +5231,7 @@ fn lifecycleSetAboutBaseUrl(document: *runtime.Instance, url: ?[]const u8) void 
 fn lifecycleAboutFallbackBaseUrl(document: *runtime.Instance) ?[]const u8 {
     const internal = getInternal(document) orelse return null;
     const about = internal.about_base_url orelse return null;
-    const url = get_URL(document) catch return null;
-    defer document.ctx.allocator.free(url);
+    const url = @import("dom").document_internals.documentURL(document) orelse return null;
     const navigate_steps = @import("html_core").navigation.navigate_steps;
     if (navigate_steps.matchesAboutSrcdoc(url) or navigate_steps.matchesAboutBlank(url)) return about;
     return null;
