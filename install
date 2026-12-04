@@ -1,0 +1,4 @@
+#!/bin/sh
+# The one-line nightly installer: written in the next commit.
+echo "install: not written yet" >&2
+exit 1

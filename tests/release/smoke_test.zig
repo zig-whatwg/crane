@@ -32,3 +32,14 @@ test "a run passes only when the page ran and Ctrl-C ended it with status 0" {
     try testing.expect(!(smoke.Result{ .ran = true, .exit_status = null, .banner = "" }).passed());
     try testing.expect(!(smoke.Result{ .ran = false, .exit_status = 0, .banner = "" }).passed());
 }
+
+test "a nightly's banner is its own name's version line: crane-nightly <date> (<sha>)" {
+    const output =
+        \\crane-nightly 2026-12-03 (abc123def)
+        \\DevTools listening on ws://127.0.0.1:43211/devtools/browser/1
+        \\[console.log] ran 42
+        \\
+    ;
+    try testing.expectEqualStrings("crane-nightly 2026-12-03 (abc123def)", smoke.bannerOf(output));
+    try testing.expectEqualStrings("", smoke.bannerOf("crane-nightly: the browser could not start: x (y)\n"));
+}
