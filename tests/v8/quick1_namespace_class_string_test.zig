@@ -50,6 +50,11 @@ fn runChecks(checks: []const Check) !void {
     test_process.start();
     const isolate = ffi.v8_Isolate_New() orelse return error.NoIsolate;
     defer ffi.v8_Isolate_Dispose(isolate);
+    // A namespace call in a context no realm was made for runs over the
+    // isolate's agent allocator; a bare isolate is given one explicitly -
+    // there is no libc fallback (lane alloc2).
+    try v8.isolate_allocator.initIsolateAllocator(isolate, std.testing.allocator, false);
+    defer v8.isolate_allocator.deinitIsolateAllocator(isolate);
     ffi.v8_Isolate_Enter(isolate);
     defer ffi.v8_Isolate_Exit(isolate);
     const scope = ffi.v8_HandleScope_New(isolate) orelse return error.NoScope;

@@ -104,7 +104,7 @@ test "a Window realm: what script did to its globals does not change the intrins
 
 test "a worker realm: an async iterator's prototype inherits from the worker realm's %AsyncIteratorPrototype%" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const made = try v8.worker_realm.createWorkerRealm(agent, .{
         .agent_cluster_cross_origin_isolated = true,
@@ -159,7 +159,7 @@ test "realms restored from the snapshot, and a ShadowRealm inside one: each iter
 
     var scope = runtime.BrowserScope.init(std.heap.c_allocator);
     defer scope.deinit();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &test_process.no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &test_process.no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     if (!ffi.v8_Isolate_IsFromSnapshot(@ptrCast(@alignCast(agent)))) return error.AgentNotRestoredFromSnapshot;
     const realm = try protocol.createWindowRealm(&.{

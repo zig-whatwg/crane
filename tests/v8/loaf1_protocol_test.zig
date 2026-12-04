@@ -122,7 +122,7 @@ const Page = struct {
 
     fn open(host: *Host) !Page {
         test_process.start();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = host });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = host, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         const realm = try protocol.createWindowRealm(&.{
             .agent_cluster_cross_origin_isolated = true,

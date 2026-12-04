@@ -222,9 +222,12 @@ const BlockingHold = struct {
     };
 
     /// Whether the observer holds the fetch at `stage`; when it does, this
-    /// returns once it has decided (`decision`).
+    /// returns once it has decided (`decision`). The observer is the job's:
+    /// its agent's own first (a worker's DevTools relay, which decides on
+    /// the devtools thread - or, as the worker is terminated, on the
+    /// terminating one), then the Browser's (lane cdpworker1 F3c2a).
     fn ask(self: *BlockingHold, stage: network.observer.Stage, job: *FetchJob, request: ?*const network.NetworkRequest, asked: Asked, chain: u32) bool {
-        const o = network.observer.of(job.request) orelse return false;
+        const o = job.observer() orelse return false;
         const interception: network.observer.Interception = .{
             .context = self,
             .resume_fn = resumed,

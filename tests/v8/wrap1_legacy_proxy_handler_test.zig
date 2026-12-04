@@ -113,7 +113,7 @@ test "a kept legacy platform object costs no handler of its own" {
     // Each row keeps an element's object, and so the element (the object's edge to it): two wrappers, a proxy
     // and their edges - under 300 B of V8's heap. With a handler per proxy it was 3,900.
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -146,7 +146,7 @@ test "a kept legacy platform object costs no handler of its own" {
 
 test "the proxies of a realm share one handler, frozen and with no prototype; another realm has its own" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const here = try windowRealm(agent);
     defer protocol.destroyWindowRealm(here, .global_detached);
@@ -227,7 +227,7 @@ test "a property of Object.prototype named like a proxy trap is no trap of a leg
     // %Object.prototype% above it, a page's Object.prototype.get was the [[Get]] trap of every legacy platform
     // object in the realm.)
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -255,7 +255,7 @@ test "a property of Object.prototype named like a proxy trap is no trap of a leg
 
 test "every trap answers for its own target through the shared handler, and none is visible to script" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);

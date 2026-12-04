@@ -44,7 +44,7 @@ const Page = struct {
         test_process.start();
         const own = test_process.OwnRuntime.begin(testing.allocator);
         errdefer own.end();
-        const agent = try engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        const agent = try engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer engine.destroyAgent(agent);
         const realm = try engine.createWindowRealm(&.{
             .agent_cluster_cross_origin_isolated = true,

@@ -578,9 +578,12 @@ pub const AgentOptions = struct {
     /// AgentHost (dom.agent_hosts.agentOptions).
     host_state: ?*HostState = null,
     /// What the engine allocates for the agent itself (its caches, what
-    /// destroyAgent frees), BORROWED for the agent's life.
-    // direct-allocator: default field value for standalone createAgent(.{}) tests without a Browser
-    allocator: std.mem.Allocator = std.heap.c_allocator,
+    /// destroyAgent frees), BORROWED for the agent's life: a Browser's or
+    /// worker's heap general allocator. Required - no default - so no agent
+    /// is made with an allocator its owner did not choose; a test passes its
+    /// own (lane alloc2, queue 169: the default was libc's, a path out of the
+    /// hardened heap).
+    allocator: std.mem.Allocator,
     /// The host's queue of native objects whose last owner went away
     /// (runtime.gc.DeferredTeardown), BORROWED past the agent's end: the
     /// trees whose counts reached zero (refcount step 7, dom.refcount_teardown).

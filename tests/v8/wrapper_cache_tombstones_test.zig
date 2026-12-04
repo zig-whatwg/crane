@@ -78,6 +78,7 @@ const Page = struct {
             .hooks = &no_hooks,
             .host = null,
             .deferred_teardown = queue,
+            .allocator = std.heap.c_allocator,
         });
         errdefer protocol.destroyAgent(agent);
         const realm = try protocol.createWindowRealm(&.{

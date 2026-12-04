@@ -122,7 +122,7 @@ const checks =
 test "CSSStyleProperties' CSS property attributes are accessors on its prototype (a realm made without the snapshot)" {
     test_process.start();
     dom.style.ua_sheet.build();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try protocol.createWindowRealm(&.{
         .agent_cluster_cross_origin_isolated = true,
@@ -159,7 +159,7 @@ const SnapshotPage = struct {
         try test_process.startSnapshot(bytes);
         errdefer test_process.endSnapshot();
         dom.style.ua_sheet.build();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         if (!ffi.v8_Isolate_IsFromSnapshot(@ptrCast(@alignCast(agent)))) return error.AgentNotRestoredFromSnapshot;
         const realm = try protocol.createWindowRealm(&.{

@@ -414,7 +414,7 @@ const SnapshotAgent = struct {
         try test_process.startSnapshot(bytes);
         errdefer test_process.endSnapshot();
         dom.style.ua_sheet.build();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         if (!ffi.v8_Isolate_IsFromSnapshot(@ptrCast(@alignCast(agent)))) return error.AgentNotRestoredFromSnapshot;
         return .{ .bytes = bytes, .agent = agent };
@@ -436,7 +436,7 @@ test "the [HTMLConstructor] interface objects of Window realms restored from the
 test "the [HTMLConstructor] interface objects of Window realms made without the snapshot keep their pinned shape" {
     test_process.start();
     dom.style.ua_sheet.build();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     try checkRealms(agent, false);
 }

@@ -57,7 +57,7 @@ const Page = struct {
     fn open(self: *Page, origin: []const u8) !void {
         self.scope = runtime.BrowserScope.init(std.heap.c_allocator);
         errdefer self.scope.deinit();
-        self.agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        self.agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(self.agent);
         self.realm = try protocol.createWindowRealm(&.{
             .agent_cluster_cross_origin_isolated = true,

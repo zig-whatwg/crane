@@ -36,8 +36,8 @@ noinline fn triggerIll() noreturn {
     unreachable;
 }
 
-/// `--crash-log=<path>` anywhere after the mode: the crash log, as crane's
-/// main sets it up (tools/crane.zig setUpCrashLog).
+/// `--crash-log=<path>` anywhere after the mode: the crash log, as both
+/// front ends set it up at start (tools/browser_cli.zig setUpCrashLog).
 fn crashLogArgument(args: []const []const u8) ?[]const u8 {
     for (args) |arg| {
         if (std.mem.startsWith(u8, arg, "--crash-log=")) return arg["--crash-log=".len..];

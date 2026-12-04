@@ -171,9 +171,10 @@ pub fn getOrCreateTemplateStorage(
 }
 
 /// The isolate's template storage, made if it has none: with the isolate's
-/// allocator (isolate_allocator.zig), or - for an isolate without one, the
-/// snapshot generator's or a test's own - the C allocator. Null when out of
-/// memory. On the isolate's own thread.
+/// agent allocator (protocol_agents.allocatorOf). An isolate createAgent did
+/// not make - the snapshot generator's, a test's own - is given its
+/// allocator first (isolate_allocator.initIsolateAllocator); there is no
+/// libc fallback. Null when out of memory. On the isolate's own thread.
 pub fn storageFor(isolate: *v8.Isolate) ?*IsolateTemplates {
     if (getTemplateStorage(isolate)) |existing| return existing;
     const allocator = @import("protocol_agents.zig").allocatorOf(isolate);
@@ -203,8 +204,8 @@ pub fn forgetTemplateStorage(isolate: *v8.Isolate) void {
 fn endStorage(isolate: *v8.Isolate, dispose: bool) void {
     const storage = getTemplateStorage(isolate) orelse return;
     v8.v8_Isolate_SetData(isolate, TEMPLATE_SLOT, null);
-    // The storage's own allocator: the isolate's, or the C allocator for an
-    // isolate without one.
+    // The storage's own allocator: the isolate's agent allocator it was made
+    // with (`storageFor`).
     const storage_allocator = storage.allocator;
     storage.deinit(dispose);
     storage_allocator.destroy(storage);

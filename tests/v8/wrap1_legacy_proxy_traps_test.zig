@@ -168,7 +168,7 @@ const Realm = struct {
 
     fn open() !Realm {
         test_process.start();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         const realm = try windowRealm(agent);
         (try evalOwned(realm, setup)).release();
@@ -333,7 +333,7 @@ test "accessors a page puts on Object.prototype are not called for a legacy plat
 
 test "another realm's Reflect is not asked either: a collection answers the same from a realm that replaced its own, and after its own realm's is replaced" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const here = try windowRealm(agent);
     defer protocol.destroyWindowRealm(here, .global_detached);
