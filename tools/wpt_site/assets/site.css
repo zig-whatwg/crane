@@ -612,12 +612,13 @@ table.versus .n b { font-weight: 600; }
   .listing tbody th, .listing tbody td { padding: 0; border: 0; width: auto; }
   .listing tbody th { grid-column: 1 / -1; margin-bottom: 0.15rem; }
   .listing tbody td:nth-child(2) { grid-column: 1; text-align: left; }
-  .listing tbody td:nth-child(3) { display: none; }
-  .listing tbody td:nth-child(4) { grid-column: 2; }
+  /* Only the WPT directory and file listings drop their third cell (and, with the reference, their fourth); every other .listing - /performance/'s among them - keeps every cell. */
+  :is(.listing-dirs, .listing-files) tbody td:nth-child(3) { display: none; }
+  :is(.listing-dirs, .listing-files) tbody td:nth-child(4) { grid-column: 2; }
   .listing .mini { display: none; }
   /* With the reference column: its count and the third count give way to the standing. */
-  .listing.has-ref tbody td:nth-child(4) { display: none; }
-  .listing.has-ref tbody td:nth-child(5) { grid-column: 2; }
+  :is(.listing-dirs, .listing-files).has-ref tbody td:nth-child(4) { display: none; }
+  :is(.listing-dirs, .listing-files).has-ref tbody td:nth-child(5) { grid-column: 2; }
   /* The comparison tables keep both counts and the difference. */
   .listing-compare tbody tr { grid-template-columns: repeat(3, minmax(0, auto)); justify-content: start; column-gap: 1.25rem; }
   .listing-compare tbody td:nth-child(n+2) { display: block; grid-column: auto; text-align: left; }
