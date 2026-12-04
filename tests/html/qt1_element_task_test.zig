@@ -133,6 +133,29 @@ test "an adopted canvas's toBlob() still calls back when its node document's fra
     try testing.expectEqual(@as(u32, 1), try hits(adopted("canvas", "e.width = e.height = 4; e.toBlob(hit);")));
 }
 
+// Tasks whose effect is no event at their element - a promise - can tell
+// the two readings apart, so each payload of that kind is pinned to the
+// browsers' answer (lane queuetask1's second probe, 2026-12-04):
+// requestFullscreen()'s rejection (no user activation) for an element
+// adopted into a frame that is then removed: Firefox 161 and Safari 27.0
+// reject it, Chrome 157 drops it - queued given the element's own relevant
+// global (html/fullscreen.zig).
+test "an adopted element's requestFullscreen() still rejects when its node document's frame is removed (Firefox, Safari)" {
+    try testing.expectEqual(@as(u32, 1), try hits(adopted("div", "globalThis.kept = e; e.requestFullscreen().then(hit, hit);")));
+}
+
+// A windowless document's element: all three reject.
+test "a windowless document's element.requestFullscreen() rejects" {
+    try testing.expectEqual(@as(u32, 1), try hits(windowless ++ " const e = d.createElement('div'); d.body.append(e); e.requestFullscreen().then(hit, hit);"));
+}
+
+// scrollIntoView()'s promise for an element adopted into a frame that is then
+// removed: Chrome 157 - the one browser whose scrollIntoView() returns a
+// promise - resolves it (dom/scroll_promises.zig).
+test "an adopted element's scrollIntoView() promise still settles when its node document's frame is removed (Chrome)" {
+    try testing.expectEqual(@as(u32, 1), try hits(adopted("div", "globalThis.kept = e; const p = e.scrollIntoView(); if (p) p.then(hit, hit);")));
+}
+
 // Controls: the same steps in this document.
 test "control: this document's canvas.toBlob(), dialog toggle, details toggle and select run" {
     try testing.expectEqual(@as(u32, 1), try hits("const c = document.createElement('canvas'); c.width = c.height = 4; document.body.append(c); c.toBlob(hit);"));

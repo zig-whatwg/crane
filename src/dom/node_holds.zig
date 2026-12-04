@@ -539,11 +539,16 @@ pub const ElementTasks = struct {
 ///   * `fn steps(payload: *Payload, held: []const TaskHold) void`: the task's
 ///     steps, run as a task of the element's realm; `held[i].get()` reads a
 ///     member (null only after a teardown - the task then skips it);
-///   * optionally `fn deinit(payload: *Payload) void`: what the payload owns.
+///   * optionally `fn deinit(payload: *Payload) void`: what the payload owns;
+///   * optionally `queued_given_relevant_global = true`: the task is a global
+///     task given the ELEMENT's relevant global (runtime.global_tasks) - for
+///     steps a spec or the browsers key on the element's own realm, not an
+///     HTML element task. Each payload that sets it says why.
 ///
-/// The task is queued by dom.element_tasks.queueElementTask: a global task
-/// given the relevant global of the element's node document ([ruling
-/// queuetask1-3]: Chrome and Safari), which names the task's document.
+/// Otherwise the task is HTML's "queue an element task", queued by
+/// dom.element_tasks.queueElementTask: a global task given the relevant
+/// global of the element's node document ([ruling queuetask1-3]: Chrome and
+/// Safari). Either global names the task's document.
 ///
 /// The record goes when the task ends: when it runs (after its steps: the
 /// running task is the holder while they run script), when it is cancelled
@@ -587,8 +592,8 @@ pub fn ElementTask(comptime Payload: type) type {
                 deinitPayload(&owned);
                 return false;
             };
-            if (element_tasks.nodeDocumentRealm(element).getOptionalEventLoop() == null) {
-                log.warn("{s} not queued: the element's node document's realm has no event loop", .{kind});
+            if (taskRealm(element).getOptionalEventLoop() == null) {
+                log.warn("{s} not queued: the task's realm has no event loop", .{kind});
                 deinitPayload(&owned);
                 return false;
             }
@@ -613,8 +618,16 @@ pub fn ElementTask(comptime Payload: type) type {
             }
             // The handoff: from here the loop owns the record, which may be
             // gone before queueElementTask returns.
-            element_tasks.queueElementTask(element, Payload.task_source, &run, self, &drop) catch drop(self);
+            runtime.global_tasks.queueRealmGlobalTask(taskRealm(element), Payload.task_source, &run, self, &drop) catch drop(self);
             return true;
+        }
+
+        /// The realm whose global names the task: the element's own for a
+        /// Payload queued given the element's relevant global, else its node
+        /// document's (dom.element_tasks).
+        fn taskRealm(element: *runtime.Instance) runtime.Context {
+            const relevant_global = comptime @hasDecl(Payload, "queued_given_relevant_global") and Payload.queued_given_relevant_global;
+            return if (relevant_global) element.ctx else element_tasks.nodeDocumentRealm(element);
         }
 
         /// The task of this kind queued given `element` that has neither run
