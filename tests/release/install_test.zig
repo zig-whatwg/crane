@@ -344,7 +344,7 @@ test "install: --version installs that nightly; a malformed or unpublished one i
     try testing.expectEqualStrings("crane-nightly 2026-12-01 (fixture macos-arm64)", try f.launch("home/.local/bin/crane-nightly"));
 }
 
-test "install: a re-install switches current and keeps one previous nightly; --list names them" {
+test "install: a re-install switches current and keeps one previous nightly; --list names them, --rollback returns to it" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     var f: Fixture = try .init(arena.allocator());
@@ -371,6 +371,12 @@ test "install: a re-install switches current and keeps one previous nightly; --l
     try expectContains(listed.stdout, "nightly-2026-12-02");
     try expectContains(listed.stdout, "nightly-2026-12-03 (current)");
     try testing.expect(std.mem.indexOf(u8, listed.stdout, "nightly-2026-12-01") == null);
+    // --rollback: back to the one before, with no download; and forward again.
+    try expectOk(try f.run(linux, .file, &.{"--rollback"}, &.{}));
+    try testing.expectEqualStrings("crane-nightly 2026-12-02 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+    try testing.expectEqualStrings("nightly-2026-12-03", try f.linkTarget("home/.crane/nightly/previous"));
+    try expectOk(try f.run(linux, .file, &.{"--rollback"}, &.{}));
+    try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
 }
 
 test "install: --uninstall removes the nightlies and the crane-nightly link only; a release's crane is never touched" {
@@ -451,7 +457,7 @@ test "install: --help says what it does and touches nothing" {
     defer f.deinit();
     const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--help"}, &.{});
     try expectOk(r);
-    for ([_][]const u8{ "crane-nightly", "--version", "--uninstall", "--list", "--bin-dir", "--modify-path", "CRANE_INSTALL_DIR" }) |word| try expectContains(r.stdout, word);
+    for ([_][]const u8{ "crane-nightly", "--version", "--uninstall", "--list", "--rollback", "--bin-dir", "--modify-path", "CRANE_INSTALL_DIR" }) |word| try expectContains(r.stdout, word);
     try testing.expect(!f.exists("home/.crane"));
     const unknown = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--frobnicate"}, &.{});
     try testing.expect(unknown.code != 0);

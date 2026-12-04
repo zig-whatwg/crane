@@ -84,11 +84,44 @@ pub const Entry = struct {
 };
 
 /// NOTES.md, the GitHub release body. `built_at` is a time in ET.
-pub fn releaseNotes(a: Allocator, short_sha: []const u8, full_sha: []const u8, entries: []const Entry, built_at: []const u8) ![]u8 {
+pub fn releaseNotes(a: Allocator, tag: []const u8, short_sha: []const u8, full_sha: []const u8, entries: []const Entry, built_at: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
     try out.print(a, "Automated nightly build of `main` at `{s}` ({s}). Not a release: Crane 0.1 is not tagged yet.\n\nEach asset was built, checked and smoke-tested before it was published:\n\n", .{ short_sha, full_sha });
     for (entries) |e| try out.print(a, "- `{s}`: {s}\n", .{ e.asset, e.summary });
     try out.print(a, "\nBuilt at {s}. Verify with `sha256sum -c SHA256SUMS.txt` (macOS: `shasum -a 256 -c SHA256SUMS.txt`).\n", .{built_at});
+    try out.print(a, install_text, .{ .tag = tag });
     return out.toOwnedSlice(a);
 }
+
+/// How to install this nightly (README.md, "Install a nightly", says the
+/// same): as `crane-nightly`, never `crane`, so it sits beside a release
+/// (tools/crane_channel.zig); and macOS's quarantine of an un-notarized
+/// binary that a browser downloaded, with the ways around it that keep
+/// Gatekeeper on.
+const install_text =
+    \\
+    \\## Install
+    \\
+    \\This nightly installs as `crane-nightly`, beside any release `crane`: the two never share a binary name, a `share/` directory or a profile directory.
+    \\
+    \\One line, on macOS or Linux (it checks the archive against SHA256SUMS.txt and links `crane-nightly` into `~/.local/bin`):
+    \\
+    \\```bash
+    \\curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --version {[tag]s}
+    \\```
+    \\
+    \\Or by hand, with `<target>` one of `linux-x86_64`, `linux-arm64`, `macos-arm64`, `macos-x86_64`:
+    \\
+    \\```bash
+    \\tar -xzf crane-{[tag]s}-<target>.tar.gz
+    \\mkdir -p ~/.local/bin
+    \\ln -sf "$PWD/crane-{[tag]s}-<target>/bin/crane-nightly" ~/.local/bin/crane-nightly
+    \\crane-nightly --version
+    \\```
+    \\
+    \\Keep the extracted directory where it is: the binary reads `whatwg_snapshot.bin` (and on macOS `crane-nightly.dSYM`) from beside itself, through the link.
+    \\
+    \\**macOS:** these binaries are not notarized yet, so macOS refuses one that a browser downloaded ("Apple could not verify ... is free of malware"). Install with the line above, or download with `curl -L` or `gh release download`, which do not quarantine the file; after a browser download, run `xattr -dr com.apple.quarantine crane-{[tag]s}-<target>` once on the extracted directory.
+    \\
+;

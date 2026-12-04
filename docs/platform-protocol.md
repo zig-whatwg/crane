@@ -184,7 +184,7 @@ pub inline fn destroyBrowserPlatform(browser: *BrowserPlatform) void
 
 | Field | Meaning |
 |---|---|
-| `profile_dir: ?Str` | Where the Browser's stores live. Null: in memory, nothing written to disk (decision 12; docs/instances.md). The CLI passes `defaultDataDirectory()`. |
+| `profile_dir: ?Str` | Where the Browser's stores live. Null: in memory, nothing written to disk (decision 12; docs/instances.md). The CLI and the console pass `--user-data-dir` here, and null without it; `defaultDataDirectory(name)` is the per-channel default a host may choose. |
 | `user_agent: Str` | Empty: the platform's default (from `identity`). |
 | `preferred_languages: ?[]const Str` | Null: the platform's (OS) preference list. |
 | `proxy: ?ProxyConfig` | Explicit proxies only for 0.1 (docs/instances.md). |
@@ -346,7 +346,7 @@ today; a lane that implements the capability flips the constant.
 | `initializePlatform` | `(options: *const PlatformOptions) Error!void` | once, before any Browser | crane.Process calls it. Holds what is truly per process: curl_global_init, the process Io and its SIGIO/SIGPIPE dispositions (src/platform/host.zig:32-39). |
 | `deinitializePlatform` | `() void` | at process end | |
 | `identity` | `pub const identity: Identity` | - | comptime: `navigator_platform`, `ua_os_token`, `oscpu`, `native_line_ending` (File API), `path_separator`, `storage_engine`. HTML 8.10.1.1 Client identification. |
-| `defaultDataDirectory` | `(allocator) Error!?[]u8` | any | The CLI's profile root, OWNED (macOS ~/Library/Application Support/Crane; Linux $XDG_DATA_HOME/crane; null on iOS - the app passes its container). |
+| `defaultDataDirectory` | `(allocator, DataDirectoryName) Error!?[]u8` | any | A host's default profile root, OWNED, named per release channel so a nightly never opens a release's profile (tools/crane_channel.zig: macOS ~/Library/Application Support/Crane or Crane Nightly; Linux $XDG_DATA_HOME/crane or crane-nightly; null on iOS - the app passes its container). |
 | `preferredLanguages` | `(allocator) Error![]Str` | any | The OS's preferred languages, OWNED. HTML 8.10.1.2. |
 | `defaultTimeZone` | `(allocator) Error![]u8` | any | IANA id for the engine adapter's Date/Intl. |
 | `localDateTime` | `(time: WallTime) LocalDateTime` | any | OS local calendar fields, including historical offsets. HTML `document.lastModified`. The queued PLATFORM fix for `defaultTimeZone`'s regular-file `/etc/localtime` fallback must align Date on those hosts. |

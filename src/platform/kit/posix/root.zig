@@ -185,24 +185,24 @@ fn raiseDescriptorLimit(wanted: std.c.rlim_t) void {
 
 pub fn deinitializePlatform() void {}
 
-/// $HOME/<relative>, OWNED; null with no HOME.
-fn homeRelative(allocator: std.mem.Allocator, relative: []const u8) Error!?[]u8 {
-    const home = std.c.getenv("HOME") orelse return null;
-    return std.fs.path.join(allocator, &.{ std.mem.span(home), relative }) catch error.OutOfMemory;
-}
-
-/// macOS: ~/Library/Application Support/Crane; iOS: null (the app passes its
-/// container); elsewhere $XDG_DATA_HOME/crane, else ~/.local/share/crane.
-pub fn defaultDataDirectory(allocator: std.mem.Allocator) Error!?[]u8 {
+/// macOS: ~/Library/Application Support/<name.macos>; iOS: null (the app
+/// passes its container); elsewhere $XDG_DATA_HOME/<name.xdg>, else
+/// ~/.local/share/<name.xdg> (the XDG Base Directory Specification: an
+/// empty $XDG_DATA_HOME is unset).
+pub fn defaultDataDirectory(allocator: std.mem.Allocator, name: platform.DataDirectoryName) Error!?[]u8 {
     switch (builtin.os.tag) {
         .ios, .tvos, .watchos, .visionos => return null,
-        .macos => return homeRelative(allocator, "Library/Application Support/Crane"),
+        .macos => {
+            const home = std.c.getenv("HOME") orelse return null;
+            return std.fs.path.join(allocator, &.{ std.mem.span(home), "Library", "Application Support", name.macos }) catch error.OutOfMemory;
+        },
         else => {
             if (std.c.getenv("XDG_DATA_HOME")) |xdg| {
                 const base = std.mem.span(xdg);
-                if (base.len != 0) return std.fs.path.join(allocator, &.{ base, "crane" }) catch error.OutOfMemory;
+                if (base.len != 0) return std.fs.path.join(allocator, &.{ base, name.xdg }) catch error.OutOfMemory;
             }
-            return homeRelative(allocator, ".local/share/crane");
+            const home = std.c.getenv("HOME") orelse return null;
+            return std.fs.path.join(allocator, &.{ std.mem.span(home), ".local", "share", name.xdg }) catch error.OutOfMemory;
         },
     }
 }
