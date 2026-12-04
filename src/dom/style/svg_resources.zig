@@ -2,6 +2,7 @@
 //! The owners install their state accessors; no helper names an impl.
 const std = @import("std");
 const runtime = @import("runtime");
+const element_tasks = @import("../element_tasks.zig");
 const element_data = @import("../element_data.zig");
 const attribute_steps = @import("../attribute_change_steps.zig");
 const hooks = @import("hooks.zig");
@@ -487,19 +488,14 @@ pub const UseLoad = struct {
     }
 
     fn deliver(self: *UseLoad, valid: bool) void {
-        const loop = self.realm.getOptionalEventLoop() orelse return self.finish();
+        if (self.realm.getOptionalEventLoop() == null) return self.finish();
         const delivery = self.allocator.create(Delivery) catch return self.finish();
         self.retain();
         delivery.* = .{ .load = self, .generation = self.generation, .valid = valid };
-        // SVG resource completion: networking task source.
-        loop.queueTask(.{
-            .callback = Delivery.run,
-            .context = delivery,
-            .drop = Delivery.drop,
-            .document = self.document,
-            .document_generation = self.document_generation,
-            .source = .networking,
-        });
+        // SVG resource completion: the fetch's task on the networking task
+        // source, given the use element - an element task (element_tasks,
+        // [ruling queuetask1-3]).
+        element_tasks.queueElementTask(self.element, .networking, Delivery.run, delivery, Delivery.drop) catch Delivery.drop(delivery);
     }
 
     const Delivery = struct {

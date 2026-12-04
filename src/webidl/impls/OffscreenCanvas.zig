@@ -336,11 +336,10 @@ const BlobTask = struct {
             return err;
         };
         task.* = .{ .allocator = allocator, .realm = instance.ctx, .capability = capability, .file = file };
-        const loop = instance.ctx.getOptionalEventLoop() orelse {
-            run(task);
-            return;
-        };
-        queueGlobalTask(instance, loop, .{ .callback = run, .context = task, .drop = drop, .source = .canvas_blob_serialization });
+        // "Queue a global task on the canvas blob serialization task source
+        // given global" - this's relevant global (runtime.global_tasks). No
+        // loop (a context built for tests): the steps run now.
+        runtime.global_tasks.queueRealmGlobalTask(instance.ctx, .canvas_blob_serialization, run, task, drop) catch run(task);
     }
 
     fn run(data: ?*anyopaque) void {
@@ -380,22 +379,6 @@ const BlobTask = struct {
         self.allocator.destroy(self);
     }
 };
-
-/// HTML "queue a global task" given `instance`'s relevant global, on `loop`
-/// (its realm's): a Window's names the Window as the task's document, so the
-/// window loop runs it only while the Window's Document is fully active. A
-/// worker's realm has no Document: its loop runs every task.
-fn queueGlobalTask(instance: *runtime.Instance, loop: runtime.EventLoop, task: runtime.EventLoopTask) void {
-    var global_task = task;
-    if (instance.ctx.isWindow()) {
-        if (instance.ctx.getRealm()) |record| if (record.global_object) |object| {
-            const global: *runtime.Instance = @ptrCast(@alignCast(object));
-            global_task.document = global;
-            global_task.document_generation = runtime.SlabAllocator.generationOf(global);
-        };
-    }
-    loop.queueTask(global_task);
-}
 
 // ============================================================================
 // Transferable objects (HTML 2.7.2): OffscreenCanvas is [Transferable]

@@ -1321,7 +1321,7 @@ fn loadMicrotaskCallback(data: ?*anyopaque) void {
 fn queueImageTask(instance: *runtime.Instance, generation: u64, outcome: Outcome, allocator: std.mem.Allocator) void {
     var owned = outcome;
     if (getInternal(instance)) |internal| internal.event_pending = true;
-    const loop = instance.ctx.getOptionalEventLoop() orelse {
+    if (instance.ctx.getOptionalEventLoop() == null) {
         // No event loop - apply and fire synchronously as fallback
         defer owned.deinit(allocator);
         defer releaseLoadHold(instance, runtime.SlabAllocator.generationOf(instance), generation);
@@ -1330,7 +1330,7 @@ fn queueImageTask(instance: *runtime.Instance, generation: u64, outcome: Outcome
         const event_type = owned.eventType();
         if (applyOutcome(instance, internal, generation, &owned)) fireEventOnElement(instance, @tagName(event_type)) catch {};
         return;
-    };
+    }
     const task_ctx = allocator.create(FireEventTaskContext) catch {
         // OOM: the outcome is lost; the request stays as it was, and no
         // event fires.
@@ -1346,12 +1346,10 @@ fn queueImageTask(instance: *runtime.Instance, generation: u64, outcome: Outcome
         .outcome = owned,
         .allocator = allocator,
     };
-    var task: runtime.EventLoopTask = .{ .callback = fireEventTaskCallback, .context = task_ctx, .drop = dropImageEvent, .source = .dom_manipulation };
-    if (getInternal(instance)) |internal| if (internal.document) |document| {
-        task.document = document.instance;
-        task.document_generation = document.generation;
-    };
-    loop.queueTask(task);
+    // HTML 4.8.4.3.5 "update the image data": "queue an element task on the
+    // DOM manipulation task source given the img element" - named by its
+    // node document's global (dom.element_tasks, [ruling queuetask1-3]).
+    dom.element_tasks.queueElementTask(instance, .dom_manipulation, fireEventTaskCallback, task_ctx, dropImageEvent) catch dropImageEvent(task_ctx);
 }
 
 /// The response's body as the image request's image data: typed by MIME
@@ -1739,16 +1737,11 @@ fn settleDecodes(instance: *runtime.Instance, internal: *InternalState, settleme
         return;
     };
     task.* = .{ .allocator = internal.allocator, .realm = instance.ctx, .capabilities = taken, .resolve = settlement == .resolve_current };
-    const loop = instance.ctx.getOptionalEventLoop() orelse {
-        DecodeTask.run(task);
-        return;
-    };
-    var queued: runtime.EventLoopTask = .{ .callback = DecodeTask.run, .context = task, .drop = DecodeTask.drop, .source = .dom_manipulation };
-    if (internal.document) |document| {
-        queued.document = document.instance;
-        queued.document_generation = document.generation;
-    }
-    loop.queueTask(queued);
+    // HTML 4.8.3 img decode() steps: "queue a global task on the DOM manipulation
+    // task source with global" - step 1's "this's relevant global object",
+    // the img's own realm's (runtime.global_tasks). No loop (a context built
+    // for tests): the steps run now.
+    runtime.global_tasks.queueRealmGlobalTask(instance.ctx, .dom_manipulation, DecodeTask.run, task, DecodeTask.drop) catch DecodeTask.run(task);
 }
 
 /// The global task that settles decode() promises.
