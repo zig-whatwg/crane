@@ -607,6 +607,17 @@ pub inline fn defaultLogDirectory(allocator: std.mem.Allocator, directory: DataD
     return impl.defaultLogDirectory(allocator, directory);
 }
 
+/// A host's directory for its settings, OWNED: macOS ~/Library/Application
+/// Support/<directory.display> (the Application Support folder macOS apps
+/// keep their state in); elsewhere $XDG_CONFIG_HOME/<directory.id>, else
+/// ~/.config/<directory.id> (the XDG Base Directory Specification:
+/// "user-specific configuration files"; an empty or relative value is
+/// unset); null on iOS or with no HOME. The CLI's one settings file for
+/// every channel (opt-in crash reports, GitHub #129). Any thread.
+pub inline fn defaultConfigDirectory(allocator: std.mem.Allocator, directory: DataDirectoryName) Error!?[]u8 {
+    return impl.defaultConfigDirectory(allocator, directory);
+}
+
 /// The OS's preferred languages (HTML 8.10.1.2), most preferred first. The
 /// slice and every string in it are OWNED, allocated with `allocator`. Any
 /// thread.
@@ -1375,6 +1386,33 @@ pub const WebSocketChunk = extern struct {
     bytes_left: u64,
     more_fragments: bool,
 };
+
+/// A request the host makes for itself (hostRequestBlocking): never a web
+/// fetch - no Browser, no cookies, no CORS, no cache; redirects are not
+/// followed.
+pub const HostRequest = struct {
+    method: []const u8 = "GET",
+    url: []const u8,
+    /// In order, as sent. BORROWED.
+    headers: []const Header = &.{},
+    /// BORROWED; empty: none.
+    body: []const u8 = "",
+    connect_timeout_ms: u32 = 10_000,
+    /// The whole exchange, the connection included.
+    total_timeout_ms: u32 = 30_000,
+};
+
+pub const HostRequestError = error{ OutOfMemory, DnsFailed, ConnectFailed, TlsFailed, TimedOut, NetworkError };
+
+/// Make `request` and wait for its answer, on the calling thread: the
+/// response's status (its body is dropped). The host's own requests - the
+/// CLI's opt-in crash reports (GitHub #129) - through the platform's
+/// network and its system trust store, separate from a Browser's fetch
+/// (`startTransfer`, which recipe step 2 brings and which may absorb it).
+/// Any thread.
+pub inline fn hostRequestBlocking(allocator: std.mem.Allocator, request: *const HostRequest) HostRequestError!u16 {
+    return impl.hostRequestBlocking(allocator, request);
+}
 
 /// One per event loop (the Browser's, each worker's), OWNED by it, bound to
 /// the Browser's network context. The agent's thread.

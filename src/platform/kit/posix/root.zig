@@ -246,6 +246,44 @@ pub fn logDirectoryFor(
     }
 }
 
+/// The directory for a host's settings (platform.defaultConfigDirectory),
+/// read from this process's environment.
+pub fn defaultConfigDirectory(allocator: std.mem.Allocator, name: platform.DataDirectoryName) Error!?[]u8 {
+    const home: ?[]const u8 = if (std.c.getenv("HOME")) |h| std.mem.span(h) else null;
+    const config: ?[]const u8 = if (std.c.getenv("XDG_CONFIG_HOME")) |x| std.mem.span(x) else null;
+    return configDirectoryFor(allocator, name, builtin.os.tag, home, config);
+}
+
+/// defaultConfigDirectory's rule, pure: macOS <home>/Library/Application
+/// Support/<name.display>; iOS null; elsewhere <xdg_config_home>/<name.id>
+/// when that is set, not empty and absolute (the XDG Base Directory
+/// Specification: an empty value is unset, a relative one invalid), else
+/// <home>/.config/<name.id>; null without a home. OWNED.
+pub fn configDirectoryFor(
+    allocator: std.mem.Allocator,
+    name: platform.DataDirectoryName,
+    os: std.Target.Os.Tag,
+    home: ?[]const u8,
+    xdg_config_home: ?[]const u8,
+) Error!?[]u8 {
+    switch (os) {
+        .ios, .tvos, .watchos, .visionos => return null,
+        .macos => {
+            const h = home orelse return null;
+            if (h.len == 0) return null;
+            return std.fs.path.join(allocator, &.{ h, "Library", "Application Support", name.display }) catch error.OutOfMemory;
+        },
+        else => {
+            if (xdg_config_home) |base| {
+                if (base.len != 0 and base[0] == '/') return std.fs.path.join(allocator, &.{ base, name.id }) catch error.OutOfMemory;
+            }
+            const h = home orelse return null;
+            if (h.len == 0) return null;
+            return std.fs.path.join(allocator, &.{ h, ".config", name.id }) catch error.OutOfMemory;
+        },
+    }
+}
+
 /// Today's answer everywhere: an en-US user's list as the browsers' majority
 /// gives it - "en-US", then its base language "en" (Chrome's accept-languages
 /// default and Firefox's intl.accept_languages "en-US, en"; Safari reports

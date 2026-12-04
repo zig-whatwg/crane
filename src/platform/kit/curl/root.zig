@@ -98,6 +98,9 @@ pub fn resumeTransfer(handle: *platform.EventLoopPort, transfer: *platform.Trans
 
 // The WebSocket pump owns and polls each transport through the facade. It uses
 // no event-loop port callbacks, so cancellation is synchronous with release.
+/// The host's own blocking requests (platform.hostRequestBlocking).
+pub const hostRequestBlocking = @import("host_request.zig").hostRequestBlocking;
+
 const websocket = @import("websocket.zig");
 pub const openWebSocket = websocket.open;
 pub const pollWebSocketHandshake = websocket.pollHandshake;
