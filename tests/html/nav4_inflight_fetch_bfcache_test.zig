@@ -377,7 +377,6 @@ test "a fetch() its pagehide listener starts as the page is kept goes on - the s
     try testing.expectEqualStrings("ok:held-post-body", outcome);
 }
 
-
 test "an XMLHttpRequest its pagehide listener sends as the page is kept goes on - the server gets it, and the page has its load once shown again (Chrome, Firefox)" {
     const fixture = try Fixture.start();
     defer fixture.stop();
@@ -398,4 +397,3 @@ test "an XMLHttpRequest its pagehide listener sends as the page is kept goes on 
     defer testing.allocator.free(outcome);
     try testing.expectEqualStrings("load:held-post-body", outcome);
 }
-
