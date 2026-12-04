@@ -12,6 +12,11 @@
 //! - `/keepalive-start`: held until `release`, then a 302 to
 //!   `/keepalive-end`: a request still going on after its tab closed reaches
 //!   the second only if it was kept alive.
+//! - `/stream`: a body that sends its first chunk and then nothing more.
+//! - `/frame.html`: a document still loading - its first part (`frame_html`:
+//!   a streaming fetch body read, an SVG <use> and a font load in flight,
+//!   each saying on BroadcastChannel 'closetab' what of it ran), then
+//!   nothing more.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -23,6 +28,21 @@ pub const worker_js =
     \\fetch('/hang?worker-' + self.name).catch(() => {});
     \\postMessage('started');
 ;
+
+/// What a page or frame of `/frame.html`'s kind starts: a fetch whose body's
+/// first chunk comes and the rest never does, an SVG <use> and a font whose
+/// loads never end, and a load handler - each saying on BroadcastChannel
+/// 'closetab' that it ran. `<who>` names the sender.
+pub fn inFlightScript(comptime who: []const u8) []const u8 {
+    return "const bc = new BroadcastChannel('closetab');" ++
+        "window.addEventListener('load', () => bc.postMessage('" ++ who ++ " load ran'));" ++
+        "fetch('/stream').then(async (r) => { const reader = r.body.getReader(); await reader.read(); bc.postMessage('" ++ who ++ " first chunk');" ++
+        " try { await reader.read(); bc.postMessage('" ++ who ++ " body settled ran'); } catch (e) { bc.postMessage('" ++ who ++ " body error ran'); } });" ++
+        "new FontFace('f', 'url(/hang?font-" ++ who ++ ")').load().then(() => bc.postMessage('" ++ who ++ " font loaded ran'), () => bc.postMessage('" ++ who ++ " font failed ran'));" ++
+        "document.body.insertAdjacentHTML('beforeend', '<svg><use href=\"/hang?use-" ++ who ++ "#x\"></use></svg>');";
+}
+
+pub const frame_html = "<!doctype html><title>frame</title><body><script>" ++ inFlightScript("frame") ++ "</script><p>still loading";
 
 pub const Site = struct {
     allocator: Allocator,
@@ -128,6 +148,17 @@ pub const Site = struct {
         var writer = stream.writer(std.testing.io, &output);
         const out = &writer.interface;
         if (std.mem.eql(u8, path, "/hang")) {
+            _ = self.holdUntil(null);
+            return;
+        }
+        if (std.mem.eql(u8, path, "/stream") or std.mem.eql(u8, path, "/frame.html")) {
+            // No length: the body goes on until the connection closes, which
+            // it does only when the site stops.
+            const first = if (std.mem.eql(u8, path, "/stream")) "first chunk" else frame_html;
+            const kind = if (std.mem.eql(u8, path, "/stream")) "text/plain" else "text/html";
+            try out.print("HTTP/1.1 200 OK\r\nContent-Type: {s}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", .{kind});
+            try out.writeAll(first);
+            try out.flush();
             _ = self.holdUntil(null);
             return;
         }
