@@ -773,6 +773,123 @@ test "a localStorage commit is written on the storage sequence: the window threa
     try testing.expectEqual(@as(usize, 3), try countRecords(browser));
 }
 
+/// An area's first read (`Profile.load`, through the bottle map), on a thread
+/// of its own, so a test can hold the storage sequence while it waits.
+const FirstRead = struct {
+    user_agent_storage: *@import("standard.zig").UserAgentStorage,
+    key: @import("standard.zig").StorageKey,
+    done: sequence_mod.Done = .{},
+    value: ?[]u8 = null,
+    failure: ?anyerror = null,
+
+    fn run(self: *FirstRead) void {
+        defer self.done.set();
+        const standard = @import("standard.zig");
+        const map = (standard.obtainLocalStorageBottleMap(self.user_agent_storage, self.key, .localStorage) catch |err| {
+            self.failure = err;
+            return;
+        }) orelse {
+            self.failure = error.NoMap;
+            return;
+        };
+        if (map.get("kept")) |value| self.value = std.testing.allocator.dupe(u8, value) catch null;
+    }
+
+    /// Whether the read returned within `guard_ms` of real time - a guard
+    /// only: a read that waits for nothing returns at once.
+    fn returnedWithin(self: *const FirstRead, guard_ms: i64) bool {
+        const until = platform.monotonicMillis() + guard_ms;
+        while (!self.done.isSet()) {
+            if (platform.monotonicMillis() > until) return false;
+            platform.sleepThread(std.time.ns_per_ms);
+        }
+        return true;
+    }
+};
+
+test "an area's first read waits for no other store's job on the storage sequence" {
+    // Chrome loads a localStorage area on DOM storage's own database sequence
+    // (AsyncDomStorageDatabase), and Cache Storage's operations on their own
+    // scheduler: an area's load never waits for a Cache Storage write. Here
+    // another store's job - Cache Storage's start-up purge, say - holds the
+    // Browser's one sequence, and the first read of an area must not wait
+    // for it (lane flakes9, queue 195: it waited 11.6 and 13.2 s for that
+    // purge under load, and its evaluation passed the C API's 30 s).
+    const testing = std.testing;
+    const standard = @import("standard.zig");
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(base);
+    const directory = try std.fs.path.join(testing.allocator, &.{ base, "profile" });
+    defer testing.allocator.free(directory);
+    const browser = try platform.createBrowserPlatform(testing.allocator, &.{ .profile_dir = platform.Str.from(directory) }, no_events);
+    defer platform.destroyBrowserPlatform(browser);
+    var user_agent_storage = standard.UserAgentStorage.init(testing.allocator);
+    defer user_agent_storage.deinit();
+    var sequence = StorageSequence.init(testing.allocator);
+    defer sequence.deinit();
+    try sequence.start();
+    try user_agent_storage.attachProfile(browser, null, &sequence);
+    // Another store's job holds the sequence (Held is no localStorage job).
+    var held: Held = .{};
+    sequence.post(&held.job);
+    // Released before the sequence ends, whatever the outcome.
+    defer held.gate.set();
+    var read: FirstRead = .{ .user_agent_storage = &user_agent_storage, .key = standard.StorageKey.initBorrowed("https://example.test", "https://example.test", false) };
+    const thread = try std.Thread.spawn(.{}, FirstRead.run, .{&read});
+    const returned = read.returnedWithin(10_000);
+    held.gate.set();
+    thread.join();
+    try testing.expect(returned);
+    if (read.failure) |err| return err;
+}
+
+test "an area's first read still waits for the localStorage writes posted before it, and sees them" {
+    // The order the first read keeps (StorageAreaImpl's load after the
+    // area's own pending commit): a commit handed to the sequence before
+    // another reader's first read of the same area is written first, and
+    // read back. A second UserAgentStorage on the same profile and sequence
+    // stands for a reader that never saw the first's map.
+    const testing = std.testing;
+    const standard = @import("standard.zig");
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(base);
+    const directory = try std.fs.path.join(testing.allocator, &.{ base, "profile" });
+    defer testing.allocator.free(directory);
+    const key = standard.StorageKey.initBorrowed("https://example.test", "https://example.test", false);
+    const browser = try platform.createBrowserPlatform(testing.allocator, &.{ .profile_dir = platform.Str.from(directory) }, no_events);
+    defer platform.destroyBrowserPlatform(browser);
+    var writer_storage = standard.UserAgentStorage.init(testing.allocator);
+    defer writer_storage.deinit();
+    var reader_storage = standard.UserAgentStorage.init(testing.allocator);
+    defer reader_storage.deinit();
+    var sequence = StorageSequence.init(testing.allocator);
+    defer sequence.deinit();
+    try sequence.start();
+    try writer_storage.attachProfile(browser, null, &sequence);
+    try reader_storage.attachProfile(browser, null, &sequence);
+    // The sequence is held, and the writer's commit waits behind it.
+    var held: Held = .{};
+    sequence.post(&held.job);
+    defer held.gate.set();
+    const map = (try standard.obtainLocalStorageBottleMap(&writer_storage, key, .localStorage)).?;
+    try map.set("kept", "written first");
+    writer_storage.flushProfile();
+    var read: FirstRead = .{ .user_agent_storage = &reader_storage, .key = key };
+    defer if (read.value) |value| testing.allocator.free(value);
+    const thread = try std.Thread.spawn(.{}, FirstRead.run, .{&read});
+    // The read waits for the commit, which waits for the held job.
+    const early = read.returnedWithin(200);
+    held.gate.set();
+    thread.join();
+    try testing.expect(!early);
+    if (read.failure) |err| return err;
+    try testing.expectEqualStrings("written first", read.value orelse return error.NotRead);
+}
+
 test "the commit delay: Chrome's 5 s default, longer once the commit rate limit needs it" {
     var area: Area = .{
         .profile = undefined,
