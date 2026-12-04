@@ -46,6 +46,10 @@ fn onThread(comptime case: fn () anyerror!void) !void {
         failure: ?anyerror = null,
         fn thread(self: *@This()) void {
             case() catch |err| {
+                // Its trace is this thread's: printed here, where the error
+                // began. The test returns only the error, and its own trace
+                // starts at that return (lane flakes9, queue 188).
+                if (@errorReturnTrace()) |trace| std.debug.dumpErrorReturnTrace(trace);
                 self.failure = err;
             };
         }
