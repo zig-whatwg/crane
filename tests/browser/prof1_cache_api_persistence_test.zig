@@ -7,6 +7,7 @@
 const std = @import("std");
 const testing = std.testing;
 const Browser = @import("browser").Browser;
+const platform = @import("platform");
 
 const page_url = "https://example.test/";
 
@@ -29,16 +30,29 @@ fn evaluate(browser: *Browser, source: []const u8) ![]u8 {
     return ctx.evaluateScriptToString(source, testing.allocator);
 }
 
+/// The guard on a settle-wait: a promise unsettled this long is a hang.
+const settle_guard_s = 120;
+
+/// Runs `body` as an async function in the page and expects its result.
+/// Waits for the condition, not for a count of turns, with real time only
+/// as the guard against a promise that never settles: runEventLoopBlocking
+/// returns once nothing is pending, so a turn spent waiting on another
+/// thread is not the 10 ms it is given, and with a profile directory each
+/// operation is a job on the Browser's storage sequence that commits to
+/// disk (kit/sqlite, synchronous=FULL: an fsync each). Under write load the
+/// turns ran out first: error.TimedOut here in 7 of 10 runs on server1
+/// beside three writers fsyncing 128 MB files (lane flakes9, queue 188).
 fn expectInPage(browser: *Browser, comptime body: []const u8, want: []const u8) !void {
     const launch = "globalThis.answer = 'pending'; (async () => {" ++ body ++ "})().then(r => { answer = String(r); }, e => { answer = 'threw:' + e; }); 'ok'";
     testing.allocator.free(try evaluate(browser, launch));
-    for (0..2000) |_| {
+    const guard_ns = platform.monotonicNow().ns + settle_guard_s * std.time.ns_per_s;
+    while (true) {
         const answer = try evaluate(browser, "globalThis.answer");
         defer testing.allocator.free(answer);
         if (!std.mem.eql(u8, answer, "pending")) return testing.expectEqualStrings(want, answer);
+        if (platform.monotonicNow().ns > guard_ns) return error.NeverSettled;
         _ = try browser.runEventLoopBlocking(10);
     }
-    return error.TimedOut;
 }
 
 fn onThread(comptime case: fn () anyerror!void) !void {
