@@ -3,6 +3,12 @@ const testing = std.testing;
 const crash_handler = @import("crash_handler");
 const cli_fixtures = @import("cli_fixtures");
 
+/// `n` copies of `c`, comptime (Zig 0.17 has no `**`).
+fn rep(comptime c: u8, comptime n: usize) *const [n]u8 {
+    const a: [n]u8 = comptime @splat(c);
+    return &a;
+}
+
 test "crash_handler: formats panic header with version, sha, build info, and message" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
@@ -242,4 +248,255 @@ test "crash_handler: the Version line names the binary, so a nightly's report sa
     out.clearRetainingCapacity();
     try crash_handler.writeHeader(&out.writer, .{ .version = "0.1.0", .git_sha = "abc123def" }, .{ .panic = "x" });
     try testing.expect(std.mem.indexOf(u8, out.written(), "Version:    crane 0.1.0 (abc123def)\n") != null);
+}
+
+// ============================================================================
+// Lane cli1 (GitHub #113): the crash log. A crash also appends one compact
+// entry - a header line, the stack trace, a blank line - to one running log
+// per channel, before the stderr banner, so a crash whose stderr nobody keeps
+// (an MCP client's pipe) still leaves its record. No banner and no
+// issue-reporting text in the log; the banner names the log.
+// ============================================================================
+
+const cli1_info: crash_handler.BuildInfo = .{
+    .name = "crane-nightly",
+    .version = "2026-12-03",
+    .git_sha = "4248b0462",
+    .build_mode = "ReleaseSafe",
+    .os = "macos",
+    .arch = "aarch64",
+};
+
+test "crash log: a panic's header line names time (UTC), pid, binary, version, commit, build, OS-arch and the message" {
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    // 2026-12-04T04:31:07Z
+    try crash_handler.writeLogHeader(&out.writer, cli1_info, .{ .panic = "index out of bounds: index 5, len 3" }, 1796358667, 48211);
+    try testing.expectEqualStrings(
+        "2026-12-04T04:31:07Z pid=48211 crane-nightly 2026-12-03 (4248b0462) ReleaseSafe macos-aarch64 panic: index out of bounds: index 5, len 3\n",
+        out.written(),
+    );
+}
+
+test "crash log: a signal's header line names the signal and its address, or no address" {
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var info = cli1_info;
+    info.name = "crane";
+    info.os = "linux";
+    info.arch = "x86_64";
+    try crash_handler.writeLogHeader(&out.writer, info, .{ .signal = .{ .name = "SIGSEGV (Segmentation fault)", .addr = 0x10 } }, 0, 7);
+    try testing.expectEqualStrings("1970-01-01T00:00:00Z pid=7 crane 2026-12-03 (4248b0462) ReleaseSafe linux-x86_64 signal: SIGSEGV (Segmentation fault) at 0x10\n", out.written());
+    out.clearRetainingCapacity();
+    try crash_handler.writeLogHeader(&out.writer, info, .{ .signal = .{ .name = "SIGABRT (Aborted)" } }, 951782400, 7);
+    try testing.expectEqualStrings("2000-02-29T00:00:00Z pid=7 crane 2026-12-03 (4248b0462) ReleaseSafe linux-x86_64 signal: SIGABRT (Aborted)\n", out.written());
+}
+
+test "crash log: a header stays one line - a message's control characters become spaces, and it is capped" {
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try crash_handler.writeLogHeader(&out.writer, cli1_info, .{ .panic = "line one\nline two\ttab\r" }, 0, 1);
+    try testing.expectStringEndsWith(out.written(), "panic: line one line two tab \n");
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "\n"));
+
+    out.clearRetainingCapacity();
+    const long = rep('x', crash_handler.max_log_message_len + 100);
+    try crash_handler.writeLogHeader(&out.writer, cli1_info, .{ .panic = long }, 0, 1);
+    const tail = out.written()[std.mem.indexOf(u8, out.written(), "panic: ").? + "panic: ".len ..];
+    try testing.expectEqual(crash_handler.max_log_message_len + 1, tail.len);
+}
+
+/// A log of `count` entries, each a header (a second apart) and `body_lines`
+/// trace lines, then a blank line.
+fn buildLog(allocator: std.mem.Allocator, count: usize, body_lines: usize) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    for (0..count) |i| {
+        try crash_handler.writeLogHeader(&out.writer, cli1_info, .{ .panic = "p" }, @intCast(1796358667 + i), @intCast(i));
+        for (0..body_lines) |line| try out.writer.print("/src/x.zig:{d}:1: 0x1234 in frame{d} (crane)\n", .{ line, i });
+        try out.writer.writeByte('\n');
+    }
+    return out.toOwnedSlice();
+}
+
+test "crash log: under the cap, the start-up trim keeps everything" {
+    const log = try buildLog(testing.allocator, 3, 4);
+    defer testing.allocator.free(log);
+    try testing.expectEqual(log.len, crash_handler.trimLog(log, crash_handler.log_keep_bytes).len);
+}
+
+test "crash log: over the cap, the trim keeps the newest whole entries that fit, cut at a header line" {
+    // About 10 KiB an entry: well over 1 MiB in all.
+    const log = try buildLog(testing.allocator, 150, 200);
+    defer testing.allocator.free(log);
+    try testing.expect(log.len > crash_handler.log_size_cap);
+    const kept = crash_handler.trimLog(log, crash_handler.log_keep_bytes);
+    try testing.expect(kept.len <= crash_handler.log_keep_bytes);
+    // It is a suffix that starts at an entry's header...
+    try testing.expect(std.mem.endsWith(u8, log, kept));
+    try testing.expectStringStartsWith(kept, "2026-12-0");
+    try testing.expect(log[log.len - kept.len - 1] == '\n' and log[log.len - kept.len - 2] == '\n');
+    // ...holding the newest entry (pid=149), and as many whole entries as
+    // fit: one more would not.
+    try testing.expect(std.mem.indexOf(u8, kept, "pid=149 ") != null);
+    const entries = std.mem.count(u8, kept, " pid=");
+    const entry_len = kept.len / entries;
+    try testing.expect(kept.len + entry_len > crash_handler.log_keep_bytes);
+}
+
+test "crash log: an entry longer than what is kept is kept alone; a log with no entry is emptied" {
+    const log = try buildLog(testing.allocator, 2, 13000);
+    defer testing.allocator.free(log);
+    try testing.expect(log.len > crash_handler.log_size_cap);
+    const kept = crash_handler.trimLog(log, 1024);
+    try testing.expectStringStartsWith(kept, "2026-12-0");
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, kept, " pid="));
+    try testing.expect(std.mem.indexOf(u8, kept, "pid=1 ") != null);
+
+    const junk = try testing.allocator.alloc(u8, crash_handler.log_size_cap + 1);
+    defer testing.allocator.free(junk);
+    @memset(junk, 'j');
+    try testing.expectEqual(@as(usize, 0), crash_handler.trimLog(junk, 1024).len);
+}
+
+test "crash log: setCrashLog takes a path once, refuses an empty or too long one" {
+    // The process-wide path is the crash handler's; this test leaves it as
+    // it found it (none) - no crash happens here.
+    try testing.expectEqual(@as(?[]const u8, null), crash_handler.crashLogPath());
+    try testing.expect(!crash_handler.setCrashLog(""));
+    try testing.expect(!crash_handler.setCrashLog(rep('x', crash_handler.max_log_path_len + 1)));
+    try testing.expectEqual(@as(?[]const u8, null), crash_handler.crashLogPath());
+}
+
+/// A scratch directory's absolute path, OWNED; `tmp` holds it.
+fn scratchPath(tmp: *std.testing.TmpDir) ![:0]u8 {
+    return tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+}
+
+fn readLog(path: []const u8) ![]u8 {
+    return std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .limited(1 << 22));
+}
+
+/// The log entries' header lines, in order.
+fn expectEntry(entry: []const u8, kind: []const u8) !void {
+    const header_end = std.mem.indexOfScalar(u8, entry, '\n').?;
+    const header = entry[0..header_end];
+    try testing.expect(std.mem.indexOf(u8, header, " pid=") == "YYYY-MM-DDTHH:MM:SSZ".len);
+    try testing.expect(std.mem.indexOf(u8, header, " cli_crash_fixture 0.1.0-test (deadbeef0) ReleaseSafe ") != null or
+        std.mem.indexOf(u8, header, " crane 0.1.0-test (deadbeef0) ReleaseSafe ") != null);
+    try testing.expect(std.mem.indexOf(u8, header, kind) != null);
+    // The trace follows: it names the fixture's frames.
+    const body = entry[header_end + 1 ..];
+    try testing.expect(body.len > 0);
+    try testing.expect(std.mem.indexOf(u8, body, "crash_fixture.zig") != null or std.mem.indexOf(u8, body, "cli_crash_fixture") != null);
+    // No empty line inside an entry: a blank line only ever ends one.
+    try testing.expect(std.mem.indexOf(u8, body, "\n\n") == null);
+    // No banner and no issue-reporting text.
+    try testing.expect(std.mem.indexOf(u8, entry, "Crane crashed") == null);
+    try testing.expect(std.mem.indexOf(u8, entry, "=====") == null);
+    try testing.expect(std.mem.indexOf(u8, entry, "github.com") == null);
+    try testing.expect(std.mem.indexOf(u8, entry, "Command:") == null);
+}
+
+/// The log's entries: split at the blank lines that end them.
+fn entriesOf(allocator: std.mem.Allocator, log: []const u8) ![]const []const u8 {
+    var list: std.ArrayList([]const u8) = .empty;
+    errdefer list.deinit(allocator);
+    try testing.expect(std.mem.endsWith(u8, log, "\n\n"));
+    var it = std.mem.splitSequence(u8, log[0 .. log.len - 2], "\n\n");
+    while (it.next()) |e| try list.append(allocator, e);
+    return list.toOwnedSlice(allocator);
+}
+
+test "crash log: a real panic and a real SIGABRT each append one entry, and the banner names the log" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try scratchPath(&tmp);
+    defer testing.allocator.free(dir);
+    const log_path = try std.fs.path.join(testing.allocator, &.{ dir, "crashes.log" });
+    defer testing.allocator.free(log_path);
+    const flag = try std.fmt.allocPrint(testing.allocator, "--crash-log={s}", .{log_path});
+    defer testing.allocator.free(flag);
+
+    for ([_][]const u8{ "panic", "abort" }) |mode| {
+        const res = try std.process.run(testing.allocator, testing.io, .{ .argv = &.{ cli_fixtures.crash_fixture, mode, flag } });
+        defer testing.allocator.free(res.stdout);
+        defer testing.allocator.free(res.stderr);
+        errdefer std.debug.print("\n{s} stderr:\n{s}\n", .{ mode, res.stderr });
+        try testing.expect(std.mem.indexOf(u8, res.stderr, "Crane crashed") != null);
+        const line = try std.fmt.allocPrint(testing.allocator, "Crash log:  {s}\n", .{log_path});
+        defer testing.allocator.free(line);
+        try testing.expect(std.mem.indexOf(u8, res.stderr, line) != null);
+    }
+
+    const log = try readLog(log_path);
+    defer testing.allocator.free(log);
+    errdefer std.debug.print("\nlog:\n{s}\n", .{log});
+    const entries = try entriesOf(testing.allocator, log);
+    defer testing.allocator.free(entries);
+    try testing.expectEqual(@as(usize, 2), entries.len);
+    try expectEntry(entries[0], "panic: intentional crash fixture panic");
+    try expectEntry(entries[1], "signal: SIGABRT (Aborted)");
+
+    // The file is its owner's alone.
+    const st = try std.Io.Dir.cwd().statFile(testing.io, log_path, .{});
+    try testing.expectEqual(@as(u32, 0o600), @as(u32, @intCast(st.permissions.toMode() & 0o777)));
+}
+
+test "crash log: a crash with stderr closed still writes its entry" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try scratchPath(&tmp);
+    defer testing.allocator.free(dir);
+    const log_path = try std.fs.path.join(testing.allocator, &.{ dir, "crashes.log" });
+    defer testing.allocator.free(log_path);
+    const flag = try std.fmt.allocPrint(testing.allocator, "--crash-log={s}", .{log_path});
+    defer testing.allocator.free(flag);
+
+    const res = try std.process.run(testing.allocator, testing.io, .{ .argv = &.{ cli_fixtures.crash_fixture, "panic-stderr-closed", flag } });
+    defer testing.allocator.free(res.stdout);
+    defer testing.allocator.free(res.stderr);
+    try testing.expect(res.term != .exited or res.term.exited != 0);
+    try testing.expectEqual(@as(usize, 0), res.stderr.len);
+
+    const log = try readLog(log_path);
+    defer testing.allocator.free(log);
+    errdefer std.debug.print("\nlog:\n{s}\n", .{log});
+    const entries = try entriesOf(testing.allocator, log);
+    defer testing.allocator.free(entries);
+    try testing.expectEqual(@as(usize, 1), entries.len);
+    try expectEntry(entries[0], "panic: intentional crash fixture panic");
+}
+
+test "crash log: a crash whose stderr pipe's reader has gone (an MCP client that exited) still writes its entry" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try scratchPath(&tmp);
+    defer testing.allocator.free(dir);
+    const log_path = try std.fs.path.join(testing.allocator, &.{ dir, "crashes.log" });
+    defer testing.allocator.free(log_path);
+    const flag = try std.fmt.allocPrint(testing.allocator, "--crash-log={s}", .{log_path});
+    defer testing.allocator.free(flag);
+
+    var child = try std.process.spawn(testing.io, .{
+        .argv = &.{ cli_fixtures.crash_fixture, "panic-after-stdin", flag },
+        .stdin = .pipe,
+        .stdout = .ignore,
+        .stderr = .pipe,
+    });
+    // The reader goes first; then the fixture is told to crash.
+    child.stderr.?.close(testing.io);
+    child.stderr = null;
+    child.stdin.?.close(testing.io);
+    child.stdin = null;
+    const term = try child.wait(testing.io);
+    try testing.expect(term != .exited or term.exited != 0);
+
+    const log = try readLog(log_path);
+    defer testing.allocator.free(log);
+    errdefer std.debug.print("\nlog:\n{s}\n", .{log});
+    const entries = try entriesOf(testing.allocator, log);
+    defer testing.allocator.free(entries);
+    try testing.expectEqual(@as(usize, 1), entries.len);
+    try expectEntry(entries[0], "panic: intentional crash fixture panic");
 }

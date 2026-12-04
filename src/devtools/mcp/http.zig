@@ -15,9 +15,11 @@
 //!   otherwise with `error.TlsRequired`, RFC 6750 5.3). Optional TLS on loopback
 //!   too; ephemeral ECDSA P-256 self-signed cert with SHA-256 fingerprint or
 //!   host-supplied PEM cert/key.
-//! - Mandatory 256-bit cryptographically random pre-shared bearer token per
-//!   start (`Authorization: Bearer <token>`, constant-time compare, never in
-//!   query string, `401` when missing or wrong — required on loopback too).
+//! - Mandatory pre-shared bearer token (`Authorization: Bearer <token>`,
+//!   constant-time compare, never in query string, `401` when missing or
+//!   wrong — required on loopback too): a fresh 256-bit cryptographically
+//!   random one per start, or the host's (`Options.bearer_token`: the CLI's
+//!   `--mcp-token-file` / `CRANE_MCP_TOKEN`, GitHub #110).
 //! - `Host` validation (IP literal or localhost, matching `devtools/http.zig`)
 //!   and `Origin` validation (`403` when present and not allowed — DNS
 //!   rebinding defense).
@@ -150,6 +152,10 @@ pub const Options = struct {
     reap_interval_ms: u32 = 1_000,
     /// Options passed through to `McpServer`.
     mcp: server_mod.Options = .{},
+    /// The bearer token every request must carry, copied: the host's, kept
+    /// across restarts (tools/browser_cli.zig resolveMcpToken checks its
+    /// length and characters). Null: a fresh 256-bit random one per start.
+    bearer_token: ?[]const u8 = null,
 };
 
 pub const max_body_bytes: usize = 4 * 1024 * 1024;
@@ -222,18 +228,25 @@ fn encodeHexLower(bytes: []const u8, out: []u8) void {
     }
 }
 
-/// Constant-time check of `Authorization: Bearer <64-hex-token>`.
-fn verifyBearerToken(expected: *const [64]u8, auth_header: ?[]const u8) bool {
+/// A bearer token's SHA-256: what `verifyBearerToken` compares.
+fn tokenDigest(token: []const u8) [32]u8 {
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(token, &digest, .{});
+    return digest;
+}
+
+/// Constant-time check of `Authorization: Bearer <token>` against the
+/// expected token's SHA-256: digests of equal length are compared, so a
+/// host's token of any length is checked without an early exit on its
+/// length or on its first differing byte.
+fn verifyBearerToken(expected_digest: *const [32]u8, auth_header: ?[]const u8) bool {
     const raw = auth_header orelse return false;
     const trimmed = std.mem.trim(u8, raw, " \t");
     if (trimmed.len < 7) return false;
     if (!std.ascii.eqlIgnoreCase(trimmed[0..6], "bearer")) return false;
     if (trimmed[6] != ' ' and trimmed[6] != '\t') return false;
     const token = std.mem.trim(u8, trimmed[7..], " \t");
-    if (token.len != expected.len) return false;
-    var candidate: [64]u8 = undefined;
-    @memcpy(&candidate, token);
-    return std.crypto.timing_safe.eql([64]u8, expected.*, candidate);
+    return std.crypto.timing_safe.eql([32]u8, expected_digest.*, tokenDigest(token));
 }
 
 /// Whether a URI target carries a bearer/access token in its query string
@@ -421,7 +434,9 @@ pub const HttpServer = struct {
     tls_server: ?*platform.DevtoolsTlsServer = null,
     fingerprint_buf: [95]u8 = undefined,
     has_fingerprint: bool = false,
-    bearer_token: [64]u8 = undefined,
+    /// OWNED.
+    bearer_token: []u8,
+    bearer_digest: [32]u8,
     wake: platform.DevtoolsWake,
     mcp_server: *McpServer,
 
@@ -466,11 +481,22 @@ pub const HttpServer = struct {
             copied += 1;
         }
 
-        // 256-bit cryptographically random pre-shared bearer token.
-        var token_bytes: [32]u8 = undefined;
-        platform.fillRandom(&token_bytes);
-        var token_hex: [64]u8 = undefined;
-        encodeHexLower(&token_bytes, &token_hex);
+        // The host's pre-shared bearer token, or a 256-bit
+        // cryptographically random one.
+        const bearer_token: []u8 = if (options.bearer_token) |given| blk: {
+            if (given.len == 0) return error.InvalidBearerToken;
+            break :blk try allocator.dupe(u8, given);
+        } else blk: {
+            var token_bytes: [32]u8 = undefined;
+            platform.fillRandom(&token_bytes);
+            const token_hex = try allocator.alloc(u8, 64);
+            encodeHexLower(&token_bytes, token_hex);
+            break :blk token_hex;
+        };
+        errdefer {
+            std.crypto.secureZero(u8, bearer_token);
+            allocator.free(bearer_token);
+        }
 
         var tls_handle: ?*platform.DevtoolsTlsServer = null;
         var fp_buf: [95]u8 = undefined;
@@ -501,6 +527,7 @@ pub const HttpServer = struct {
         var stored_options = options;
         stored_options.allowed_origins = origin_slices;
         stored_options.max_pending_connections = @max(options.max_pending_connections, 1);
+        stored_options.bearer_token = null;
 
         self.* = .{
             .allocator = allocator,
@@ -512,7 +539,8 @@ pub const HttpServer = struct {
             .tls_server = tls_handle,
             .fingerprint_buf = fp_buf,
             .has_fingerprint = has_fp,
-            .bearer_token = token_hex,
+            .bearer_token = bearer_token,
+            .bearer_digest = tokenDigest(bearer_token),
             .wake = wake,
             .mcp_server = mcp_server,
         };
@@ -535,7 +563,7 @@ pub const HttpServer = struct {
     }
 
     pub fn bearerToken(self: *const HttpServer) []const u8 {
-        return &self.bearer_token;
+        return self.bearer_token;
     }
 
     pub fn certFingerprint(self: *const HttpServer) ?[]const u8 {
@@ -623,6 +651,8 @@ pub const HttpServer = struct {
         self.allocator.free(self.owned_origins);
         self.allocator.free(self.bind_host);
         self.allocator.free(self.origin_slices);
+        std.crypto.secureZero(u8, self.bearer_token);
+        self.allocator.free(self.bearer_token);
         self.allocator.destroy(self);
     }
 
@@ -1114,7 +1144,7 @@ pub const HttpServer = struct {
         }
 
         // Security 4: Mandatory 256-bit pre-shared bearer token (loopback included).
-        if (!verifyBearerToken(&self.bearer_token, req.header("authorization"))) {
+        if (!verifyBearerToken(&self.bearer_digest, req.header("authorization"))) {
             writeResponse(io, arena, 401, "Unauthorized", "application/json", "WWW-Authenticate: Bearer\r\n", "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Unauthorized\"}}", true) catch {};
             return true;
         }
@@ -1848,18 +1878,23 @@ test "isLoopbackHost distinguishes loopback from non-loopback addresses" {
 }
 
 test "verifyBearerToken enforces exact constant-time Bearer token match and rejects query tokens" {
-    var expected: [64]u8 = @splat('a');
+    const expected: [64]u8 = @splat('a');
+    const digest = tokenDigest(&expected);
     var header_buf: [128]u8 = undefined;
     const good = try std.fmt.bufPrint(&header_buf, "Bearer {s}", .{expected});
-    try std.testing.expect(verifyBearerToken(&expected, good));
+    try std.testing.expect(verifyBearerToken(&digest, good));
     const lower = try std.fmt.bufPrint(&header_buf, "bearer {s}", .{expected});
-    try std.testing.expect(verifyBearerToken(&expected, lower));
-    try std.testing.expect(!verifyBearerToken(&expected, null));
-    try std.testing.expect(!verifyBearerToken(&expected, "Basic abc"));
+    try std.testing.expect(verifyBearerToken(&digest, lower));
+    try std.testing.expect(!verifyBearerToken(&digest, null));
+    try std.testing.expect(!verifyBearerToken(&digest, "Basic abc"));
     var bad_token = expected;
     bad_token[63] = 'b';
     const bad = try std.fmt.bufPrint(&header_buf, "Bearer {s}", .{bad_token});
-    try std.testing.expect(!verifyBearerToken(&expected, bad));
+    try std.testing.expect(!verifyBearerToken(&digest, bad));
+    // A prefix or an extension of the token is not the token.
+    try std.testing.expect(!verifyBearerToken(&digest, good[0 .. good.len - 1]));
+    const longer = try std.fmt.bufPrint(&header_buf, "Bearer {s}a", .{expected});
+    try std.testing.expect(!verifyBearerToken(&digest, longer));
 
     try std.testing.expect(queryHasToken("/mcp?token=abc"));
     try std.testing.expect(queryHasToken("/mcp?x=1&access_token=abc"));
