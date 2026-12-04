@@ -185,21 +185,108 @@ pub fn devtoolsWakeClose(wake: platform.DevtoolsWake) void {
 /// Wait, with no timeout, until `fd` is readable (true) or `wake` was woken
 /// (false; a wake wins when both are).
 fn waitReadableOrWoken(fd: c.fd_t, wake: platform.DevtoolsWake) Error!bool {
+    return switch (try waitReadableOrWokenFor(fd, wake, -1)) {
+        .readable => true,
+        .woken => false,
+        .timed_out => unreachable,
+    };
+}
+
+const Waited = enum { readable, woken, timed_out };
+
+/// Wait until `fd` is readable, `wake` was woken (a wake wins when both
+/// are), or `timeout_ms` passed (-1: never).
+fn waitReadableOrWokenFor(fd: c.fd_t, wake: platform.DevtoolsWake, timeout_ms: c_int) Error!Waited {
     var poll_fds = [_]c.pollfd{
         .{ .fd = fd, .events = c.POLL.IN, .revents = 0 },
         .{ .fd = fdOf(wake.read), .events = c.POLL.IN, .revents = 0 },
     };
     while (true) {
-        const ready = c.poll(&poll_fds, poll_fds.len, -1);
+        const ready = c.poll(&poll_fds, poll_fds.len, timeout_ms);
         if (ready < 0) {
             const err = lastError();
+            // An interrupted timed wait starts its interval again: the
+            // timeout only paces the FIFO's probes (readFifoOrWake).
             if (err == .INTR) continue;
             return mapError(err);
         }
-        if (poll_fds[1].revents != 0) return false;
+        if (ready == 0) return .timed_out;
+        if (poll_fds[1].revents != 0) return .woken;
         // Readable, or the peer's end closed (POLLHUP): the caller's read or
         // accept says which.
-        if (poll_fds[0].revents != 0) return true;
+        if (poll_fds[0].revents != 0) return .readable;
+    }
+}
+
+/// Darwin: whether `fd` is a FIFO - a named pipe, as `crane --mcp < fifo`
+/// has for stdin. An anonymous pipe reports S_IFIFO too, but only a FIFO is
+/// a file with a path (F_GETPATH; a pipe's fails with EBADF, measured by
+/// lane cli2), and only a FIFO needs `readFifoOrWake`.
+fn isDarwinFifo(fd: c.fd_t) bool {
+    if (comptime !is_darwin) return false;
+    var info: c.Stat = undefined;
+    if (c.fstat(fd, &info) != 0) return false;
+    if (!c.S.ISFIFO(@as(u32, info.mode))) return false;
+    var path: [darwin_max_path_len]u8 = undefined;
+    return c.fcntl(fd, c.F.GETPATH, &path) != -1;
+}
+
+/// Darwin's MAXPATHLEN (<sys/param.h>): F_GETPATH's buffer.
+const darwin_max_path_len = 1024;
+
+/// The first quiet interval of a FIFO's timed wait, doubled after each
+/// probe up to `fifo_probe_max_ms`: a writer that closes right after its
+/// last message is seen within tens of milliseconds, and an idle FIFO costs
+/// one probe each `fifo_probe_max_ms`.
+const fifo_probe_first_ms: c_int = 10;
+const fifo_probe_max_ms: c_int = 250;
+
+/// `devtoolsReadOrWake` on a Darwin FIFO. Darwin reports a FIFO readable
+/// only while it holds bytes: when its last writer closes, poll raises no
+/// POLLHUP (nor POLLIN), select nothing, and kqueue's EVFILT_READ no EV_EOF
+/// - while read(2) returns 0, the end (measured by lane cli2 on Darwin
+/// 27.2; an anonymous pipe reports POLLIN|POLLHUP and EV_EOF). Go's runtime
+/// keeps FIFOs off its kqueue poller on Darwin for that reason and reads
+/// them blocking (golang/go#24164; src/os/file_unix.go newFile: "closing
+/// the last writer does not cause a kqueue event for any readers"). A
+/// blocking read could not be woken here (the wake is for a client that
+/// keeps its end open), so the wait is timed instead: bytes or a wake end
+/// it as on any stream, and each quiet interval ends with one read that
+/// cannot block - 0 is the end, EAGAIN a writer still there.
+fn readFifoOrWake(fd: c.fd_t, buffer: []u8, wake: platform.DevtoolsWake) Error!?usize {
+    var interval_ms = fifo_probe_first_ms;
+    while (true) {
+        switch (try waitReadableOrWokenFor(fd, wake, interval_ms)) {
+            .woken => return null,
+            .readable => return try devtoolsRead(.{ .handle = fd }, buffer),
+            .timed_out => {
+                if (try readWithoutBlocking(fd, buffer)) |n| return n;
+                interval_ms = @min(interval_ms * 2, fifo_probe_max_ms);
+            },
+        }
+    }
+}
+
+/// One read of `fd` that cannot block: what has arrived (0: the end), or
+/// null when nothing has and a writer is still there (EAGAIN). O_NONBLOCK
+/// is set for this read only and the flags restored after it: they belong
+/// to the open file description, which another process may share.
+fn readWithoutBlocking(fd: c.fd_t, buffer: []u8) Error!?usize {
+    const flags = c.fcntl(fd, c.F.GETFL);
+    if (flags < 0) return mapError(lastError());
+    const nonblock: c_int = @bitCast(@as(u32, @bitCast(c.O{ .NONBLOCK = true })));
+    const set_here = (flags & nonblock) == 0;
+    if (set_here and c.fcntl(fd, c.F.SETFL, flags | nonblock) < 0) return mapError(lastError());
+    defer if (set_here) {
+        _ = c.fcntl(fd, c.F.SETFL, flags);
+    };
+    while (true) {
+        const n = c.read(fd, buffer.ptr, buffer.len);
+        if (n >= 0) return @intCast(n);
+        const err = lastError();
+        if (err == .INTR) continue;
+        if (err == .AGAIN) return null;
+        return mapError(err);
     }
 }
 
@@ -240,7 +327,10 @@ pub fn devtoolsRead(stream: platform.DevtoolsStream, buffer: []u8) Error!usize {
 }
 
 pub fn devtoolsReadOrWake(stream: platform.DevtoolsStream, buffer: []u8, wake: platform.DevtoolsWake) Error!?usize {
-    if (!try waitReadableOrWoken(fdOf(stream.handle), wake)) return null;
+    const fd = fdOf(stream.handle);
+    // A Darwin FIFO's end raises no event: its wait is timed (queue 187).
+    if (is_darwin and isDarwinFifo(fd)) return readFifoOrWake(fd, buffer, wake);
+    if (!try waitReadableOrWoken(fd, wake)) return null;
     return try devtoolsRead(stream, buffer);
 }
 
