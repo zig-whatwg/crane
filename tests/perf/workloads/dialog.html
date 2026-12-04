@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A modal dialog opened and closed</title>
+<!-- showModal() then close(): the top layer, the document made inert and back, :modal, and the
+     close event's task. Moved from the timing-only Crane WPT page crane/dl1-modal-cost.html
+     (lane perfmove1, GitHub #27). -->
+<script src="../harness.js"></script>
+<dialog id="dialog"></dialog>
+<script>
+perf.add('dom.dialog-modal', {
+  ops: 1000,
+  setup() {
+    this.dialog = document.getElementById('dialog');
+    if (typeof this.dialog.showModal !== 'function') throw new perf.Unsupported('HTMLDialogElement.showModal');
+  },
+  run(n) { const d = this.dialog; for (let i = 0; i < n; i++) { d.showModal(); d.close(); } },
+});
+</script>

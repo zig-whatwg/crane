@@ -191,7 +191,7 @@ fn jobOf(side: *BrowserSide, request: *const InternalRequest) ?Id {
 
 pub fn interceptRequest(context: *anyopaque, request: *const InternalRequest, network_request: *const fetch.network.NetworkRequest, interception: observer.Interception) bool {
     const side = fetch_observer.sideOf(context) orelse return false;
-    const who = fetch_observer.attribute(side, request) orelse return false;
+    const who = fetch_observer.attributed(side, request) orelse return false;
     const resource_type = fetch_observer.resourceTypeOf(request);
     const url = matchedUrl(request);
     // The `chain`-th session whose request-stage patterns take it: the ones
@@ -218,7 +218,7 @@ pub fn interceptRequest(context: *anyopaque, request: *const InternalRequest, ne
 
 pub fn interceptResponse(context: *anyopaque, request: *const InternalRequest, network_request: *const fetch.network.NetworkRequest, answer: observer.NetworkAnswer, interception: observer.Interception) bool {
     const side = fetch_observer.sideOf(context) orelse return false;
-    const who = fetch_observer.attribute(side, request) orelse return false;
+    const who = fetch_observer.attributed(side, request) orelse return false;
     const resource_type = fetch_observer.resourceTypeOf(request);
     const url = matchedUrl(request);
     // The session whose response-stage patterns take it - or whose
@@ -246,7 +246,7 @@ pub fn interceptResponse(context: *anyopaque, request: *const InternalRequest, n
 
 pub fn interceptAuth(context: *anyopaque, request: *const InternalRequest, challenge: *const observer.AuthChallenge, interception: observer.Interception) bool {
     const side = fetch_observer.sideOf(context) orelse return false;
-    const who = fetch_observer.attribute(side, request) orelse return false;
+    const who = fetch_observer.attributed(side, request) orelse return false;
     const resource_type = fetch_observer.resourceTypeOf(request);
     const url = matchedUrl(request);
     // A session handling auth whose patterns take the request at any stage

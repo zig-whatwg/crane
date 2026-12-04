@@ -329,6 +329,7 @@ pub fn installHooks() void {
         .declarative_refresh = &lifecycleDeclarativeRefresh,
         .set_iframe_load_in_progress = &lifecycleSetIframeLoadInProgress,
         .is_iframe_load_muted = &lifecycleIsIframeLoadMuted,
+        .show_initial_about_blank = &lifecycleShowInitialAboutBlank,
         .delay_load_event = &lifecycleDelayLoadEvent,
         .undelay_load_event = &lifecycleUndelayLoadEvent,
     });
@@ -973,35 +974,12 @@ pub fn get_implementation(instance: *runtime.Instance) anyerror!*runtime.Instanc
 }
 
 /// Getter for URL
-/// DOM §4.6 - Returns document's URL
+/// DOM §4.6 - Returns document's URL, serialized: dom.document_internals
+/// .documentURL (a navigated window document's URL is its realm's, read
+/// live), copied for the binding to free.
 pub fn get_URL(instance: *runtime.Instance) anyerror!runtime.USVString {
-    const internal = getInternal(instance) orelse return error.InvalidStateError;
-    if (internal.url.len == 0 and internal.default_view != null) {
-        // HTML "create and initialize a Document object": the document's URL
-        // is the navigation's URL. The context records that URL when the
-        // navigation commits (context_manager.setDocumentUrl) and the parser
-        // never copies it here, so a navigated document read as "". Only a
-        // window's document is navigated: one made by createHTMLDocument or
-        // DOMParser has no default view and keeps its own URL. Read live, not
-        // cached: an iframe's context records a new URL on every navigation.
-        if (navigatedUrl(instance)) |url| {
-            return try instance.ctx.allocator.dupe(u8, url);
-        }
-    }
-    // DOM: a document's URL is "about:blank" unless stated otherwise - the
-    // URL of every document createHTMLDocument, createDocument and
-    // `new Document()` make. It read "" before, and so did their baseURI.
-    if (internal.url.len == 0) return try instance.ctx.allocator.dupe(u8, "about:blank");
-    // Clone to transfer ownership to caller (interface layer will free)
-    return try instance.ctx.allocator.dupe(u8, internal.url);
-}
-
-/// The URL the context navigated to, if it has one. The instance's own
-/// context, not the current one: a parent reading `iframe.contentDocument.URL`
-/// must get the iframe's URL.
-fn navigatedUrl(instance: *runtime.Instance) ?[]const u8 {
-    const url = instance.ctx.documentUrl() orelse return null;
-    return if (url.len == 0) null else url;
+    const url = @import("dom").document_internals.documentURL(instance) orelse return error.InvalidStateError;
+    return try instance.ctx.allocator.dupe(u8, url);
 }
 
 /// Getter for documentURI
@@ -2924,7 +2902,47 @@ pub fn call_open(instance: *runtime.Instance, unused1: webidl.Opt(runtime.DOMStr
     // Step 14: "If document's iframe load in progress flag is set, then set
     // document's mute iframe load flag." A load handler that writes to its
     // frame's document does not make the frame fire load again.
-    if (internal.iframe_load_in_progress) internal.mute_iframe_load = true;
+    //
+    // Stated deviation, golden rule 2 [ruling docclose1-1]: no newer spec
+    // (whatwg/html#4292, open since 2019: the flag "doesn't seem to
+    // accurately capture what UAs do"), and Chrome, Firefox and Safari agree
+    // on two things the flag does not say (lane docclose1's probe, 2026-12-03:
+    // Chrome 157/158, Firefox 161, Safari 27.0.1; tmp/probes/docclose1/).
+    // (A) A document opened while its own load event is being dispatched -
+    //   in its window's load listeners, in its container's (the iframe's load
+    //   is dispatched inside the window's), in its first pageshow listeners,
+    //   in a microtask any of them queues, or in the load listeners of an
+    //   initial about:blank's iframe as it is inserted - fires no load at its
+    //   window and none at its container when the parser made here ends:
+    //   `load_aborted` below, which completeLoading reads. HTML's "the end"
+    //   step 11.5 fires load whatever the moment. The span is Blink's and
+    //   WebKit's, which include pageshow (Chrome and Safari fire no load for
+    //   an open in a pageshow listener; Firefox, whose span ends before
+    //   pageshow, does).
+    // (B) The mute lasts until the next open: opened again in a later task,
+    //   the document fires load at its window and then at its iframe in all
+    //   three browsers, so this step ASSIGNS the flag rather than only setting
+    //   it.
+    // And an open() that is never closed mutes nothing of the load under way:
+    // opened (no close()) in the frame window's load listener, the iframe's
+    // load and the first pageshow still fire in all three (the probe's p166c
+    // row), so `load_aborted` - read only as a parser's "the end" completes -
+    // rather than the iframe load event steps' step 3 carries (A).
+    // The engines: Blink document.cc (f91a7dfac24e) Document::ImplicitOpen
+    // resets load_event_progress_ to kLoadEventNotRun unless it is
+    // kLoadEventInProgress, which Document::DispatchLoadEventAndFinalize holds
+    // around LocalDOMWindow::DispatchLoadAndPageshowEvents (the window's load,
+    // the owner's load from DispatchLoadEvent, pageshow), and ShouldComplete is
+    // false while it does. Gecko Document::Open (04739ed73236) sets
+    // mSkipLoadEventAfterClose to mLoadEventFiring, which
+    // nsDocumentViewer::LoadComplete holds around the window's load, and
+    // nsDocLoader::DocLoaderIsEmpty fires a document.open load only when it
+    // is clear. WebKit Document::implicitClose (7c6264d687e6) fires no load
+    // while m_processingLoadEvent, which spans dispatchWindowLoadEvent and
+    // dispatchPageshowEvent, and FrameLoader::didExplicitOpen clears
+    // m_didCallImplicitClose so that a later open loads again.
+    internal.mute_iframe_load = internal.iframe_load_in_progress;
+    internal.load_aborted = internal.in_load_event or internal.iframe_load_in_progress;
 
     // Step 15: "Set document to no-quirks mode."
     internal.mode = .no_quirks;
@@ -4858,6 +4876,71 @@ fn lifecycleMarkInitialAboutBlank(document: *runtime.Instance) void {
     internal.page_showing = true;
 }
 
+/// dom.document_lifecycle: an iframe's or frame's initial about:blank
+/// `document`, which "process the iframe attributes" step 2.3 (or "process
+/// the frame attributes" step 3) kept on insertion and whose container load
+/// event steps have just run, fires pageshow with persisted false at its
+/// window - unless the container's load listeners took it out of its window
+/// (they removed the frame: it was destroyed, and had its pagehide).
+///
+/// Stated deviation, golden rule 2 [ruling small8-1]. No newer spec is
+/// involved: whatwg/html#12778 (open since 2026-08-12) lists the initial
+/// about:blank's differences between the spec and browsers and proposes no
+/// change. As written, that document's load is completely finished at its
+/// creation, with no container yet ("create a new browsing context and
+/// document" step 24, and the note at "completely finish loading" step 3):
+/// only the iframe's load event fires, synchronously, and the window hears
+/// neither load nor pageshow. Chrome 157, Firefox 161 and Safari 27.0.1
+/// complete it as they complete any document: the frame window's load
+/// (performance.timing.loadEventStart is set by the iframe's load
+/// listeners), the container's load, then pageshow - all before the
+/// insertion returns (lane small8's probe p182, 2026-12-04,
+/// tmp/probes/small8/): every case alike - no src, src '', 'about:blank',
+/// 'about:blank?foo' and 'about:blank#foo' (Firefox and Safari; Chrome fires
+/// no load at all for '#foo'), a parser-inserted iframe (pageshow before the
+/// next script), an iframe inserted with a script in one fragment (pageshow
+/// before the script runs), two load listeners (pageshow after both), a
+/// frame element in a frameset, and a frame its load listener removes
+/// (pagehide, no pageshow). The engines (designs read, not copied): Blink
+/// LocalDOMWindow::DispatchLoadAndPageshowEvents - the window's load, whose
+/// DispatchLoadEvent fires the owner's load, then
+/// EnqueueNonPersistedPageshowEvent, synchronous outside a ScopedEventQueue
+/// (core/frame/local_dom_window.cc at bdd44109cd51; LGPL); Gecko
+/// nsDocumentViewer::LoadComplete, whose InitialAboutBlankLoadCompleting()
+/// branch fires load and then doc->OnPageShow (layout/base/nsDocumentViewer.cpp
+/// at bc037a90304e; MPL); WebKit Document::implicitClose,
+/// dispatchWindowLoadEvent then dispatchPageshowEvent(NotPersisted)
+/// (dom/Document.cpp at 46655398e9da; LGPL). Its page showing is already true
+/// (lifecycleMarkInitialAboutBlank's deviation), so a later document.open()
+/// and close() fires no second pageshow, as in Firefox and Safari
+/// ([ruling docclose1-1]). The window's load before the container's, and its
+/// timing marks, are queue 192.
+///
+/// The load event is under way while pageshow is dispatched, as in "the
+/// end" (completeLoading's `in_load_event`): a document.open() in one of its
+/// listeners mutes the load of the parser it makes (the document open steps,
+/// step 14's stated deviation, [ruling docclose1-1]). Like the rest of its
+/// load, the event is made and dispatched in the document's own realm: the
+/// container's insertion called here from its node document's.
+fn lifecycleShowInitialAboutBlank(document: *runtime.Instance) void {
+    engine.runInRealm(document.ctx, showInitialAboutBlankSteps, document) catch |err| {
+        log.debug("an initial about:blank's pageshow did not run: {}", .{err});
+    };
+}
+
+fn showInitialAboutBlankSteps(data: ?*anyopaque) void {
+    const document: *runtime.Instance = @ptrCast(@alignCast(data.?));
+    const internal = getInternal(document) orelse return;
+    if (!isShownByItsWindow(document)) return;
+    const window = (get_defaultView(document) catch null) orelse return;
+    const realm = document.ctx;
+    const had_engine = realm.hasEngine();
+    const generation = runtime.SlabAllocator.generationOf(document);
+    internal.in_load_event = true;
+    firePageShow(document, window);
+    endLoadEvent(document, realm, had_engine, generation);
+}
+
 fn lifecycleIsUnloading(document: *runtime.Instance) bool {
     const internal = getInternal(document) orelse return false;
     return internal.unload_counter > 0;
@@ -5148,8 +5231,7 @@ fn lifecycleSetAboutBaseUrl(document: *runtime.Instance, url: ?[]const u8) void 
 fn lifecycleAboutFallbackBaseUrl(document: *runtime.Instance) ?[]const u8 {
     const internal = getInternal(document) orelse return null;
     const about = internal.about_base_url orelse return null;
-    const url = get_URL(document) catch return null;
-    defer document.ctx.allocator.free(url);
+    const url = @import("dom").document_internals.documentURL(document) orelse return null;
     const navigate_steps = @import("html_core").navigation.navigate_steps;
     if (navigate_steps.matchesAboutSrcdoc(url) or navigate_steps.matchesAboutBlank(url)) return about;
     return null;
@@ -5448,13 +5530,18 @@ fn queueLifecycleTaskWith(target: *runtime.Instance, step: LifecycleStep, load_t
     };
     task.ref.take(target, @import("dom").instance_bridge.getNodeBase(@ptrCast(target)));
     linkLifecycleTask(task);
-    const loop = target.ctx.getOptionalEventLoop() orelse {
+    // HTML 13.2.7 "the end" step 11: "queue a global task on the DOM
+    // manipulation task source given the Document's relevant global object"
+    // - named as the task's document (lane queuetask1): a removed frame's load
+    // is dropped, a cached page's waits. The global, not the Document: a
+    // document with no browsing context has its creator's Window, fully
+    // active, and its task runs. The declarative refresh's task is the same
+    // document's.
+    runtime.global_tasks.queueRealmGlobalTask(target.ctx, .dom_manipulation, &runLifecycleTask, task, &dropLifecycleTask) catch {
         // No loop to queue on (a context built for tests): the events are
         // still owed, so fire them now rather than lose them.
         runLifecycleTask(task);
-        return;
     };
-    loop.queueTask(.{ .callback = &runLifecycleTask, .context = task, .drop = &dropLifecycleTask, .source = .dom_manipulation });
 }
 
 fn dropLifecycleTask(context: ?*anyopaque) void {
@@ -5616,7 +5703,10 @@ fn completeLoading(document: *runtime.Instance) void {
     // ends without load, pageshow or its container's load - as Gecko's
     // nsDocumentViewer::LoadComplete for an NS_BINDING_ABORTED load. Its
     // readiness still becomes "complete" (as "abort a parser" step 5 leaves
-    // a document whose parser a navigation aborted).
+    // a document whose parser a navigation aborted). So does the load of a
+    // parser document.open() made while the document's load event was being
+    // dispatched (the document open steps, step 14's stated deviation): the
+    // load under way fires the events, once, and this one fires none.
     if (getInternal(document)) |internal| if (internal.load_aborted) {
         updateReadiness(document, ._complete_);
         return;
@@ -5629,10 +5719,18 @@ fn completeLoading(document: *runtime.Instance) void {
     @import("dom").performance_timeline.recordLoadTiming(document.ctx, .load_event_start);
     // Step 9.5: "Fire an event named load at window, with legacy target
     // override flag set" - the event's target is this document (DOM
-    // dispatch step 5). The load event is under way until page showing
-    // (step 9.10): a load listener that unloads this document (it removes
-    // the document's frame) gets pagehide and visibilitychange
-    // (`unloadSteps` step 10).
+    // dispatch step 5). The load event is under way from here until
+    // pageshow has fired (step 9.11), with the container's load event steps
+    // between: Blink's kLoadEventInProgress (Document::
+    // DispatchLoadEventAndFinalize around DispatchLoadAndPageshowEvents) and
+    // WebKit's m_processingLoadEvent (Document::implicitClose). A load
+    // listener that unloads this document (it removes the document's frame)
+    // gets pagehide and visibilitychange (`unloadSteps` step 10), and a
+    // document.open() in any of these listeners mutes the load of the parser
+    // it makes (the document open steps, step 14's stated deviation).
+    const load_event_realm = document.ctx;
+    const load_event_had_engine = load_event_realm.hasEngine();
+    const load_event_generation = runtime.SlabAllocator.generationOf(document);
     if (getInternal(document)) |loading| loading.in_load_event = true;
     fireAtWindow(document, window, "load");
     // Step 9.8: the load event end time.
@@ -5645,7 +5743,7 @@ fn completeLoading(document: *runtime.Instance) void {
     const internal = getInternal(document) orelse return;
     // The window's load listeners ran script: a document they took out of
     // its navigable (they removed its frame) finishes nothing more.
-    if (!isShownByItsWindow(document)) return;
+    if (!isShownByItsWindow(document)) return endLoadEvent(document, load_event_realm, load_event_had_engine, load_event_generation);
     // "Completely finish loading" steps 3-5, moved before steps 9.9-9.11
     // (above): the container's load event steps, now, in its realm (the
     // iframe load event steps, or a load at an object or embed element).
@@ -5668,15 +5766,17 @@ fn completeLoading(document: *runtime.Instance) void {
     const container = @import("dom").navigable_container.of(window);
     const was_showing = internal.page_showing;
     internal.page_showing = true;
-    internal.in_load_event = false;
     if (container) |element| runContainerLoadEventSteps(element);
     // Step 9.11: pageshow, persisted false - unless the document was showing
     // already, or the container's listeners left it not fully active (they
     // removed the frame: its document is destroyed, and had its pagehide).
     // A navigation they started has not committed: the document is still
     // active, and gets its pageshow.
-    if (!isShownByItsWindow(document)) return;
+    if (!isShownByItsWindow(document)) return endLoadEvent(document, load_event_realm, load_event_had_engine, load_event_generation);
     if (!was_showing) firePageShow(document, window);
+    // The load event is over (Blink's kLoadEventCompleted): a document.open()
+    // from here on - the parent's load listeners, below - loads again.
+    endLoadEvent(document, load_event_realm, load_event_had_engine, load_event_generation);
     // The document is shown: its first rendering opportunity reveals it
     // (HTML "update the rendering" step 6), whether or not script asked for
     // an animation frame.
@@ -5709,6 +5809,17 @@ fn completeLoading(document: *runtime.Instance) void {
     // loaded time. Its wait starts in a task queued behind the container's
     // load event, so a refresh of no time never overtakes that event.
     if (internal.declarative_refresh != null) queueLifecycleTask(document, .declarative_refresh);
+}
+
+/// completeLoading's load event is over for `document`: `in_load_event`,
+/// set as step 9.5 fired load at its window, is cleared - unless its
+/// listeners ended the realm or took the document away (`generation` is the
+/// document's when the load event began). Unloading clears it too
+/// (`unloadSteps`).
+fn endLoadEvent(document: *runtime.Instance, realm: runtime.Context, had_engine: bool, generation: u64) void {
+    if (had_engine and !realm.hasEngine()) return;
+    if (runtime.SlabAllocator.generationOf(document) != generation) return;
+    if (getInternal(document)) |internal| internal.in_load_event = false;
 }
 
 /// html_core.navigation.observer: a lifecycle milestone of `document`, its

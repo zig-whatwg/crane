@@ -353,21 +353,10 @@ fn settleInTask(global: *runtime.Instance, bitmap: ?*dom.image_bitmaps.Bitmap) !
         .image_bitmap = image_bitmap,
         .generation = if (image_bitmap) |made| runtime.SlabAllocator.generationOf(made) else 0,
     };
-    const loop = realm.getOptionalEventLoop() orelse {
-        BitmapTask.run(task);
-        return result.take();
-    };
-    var queued: runtime.EventLoopTask = .{ .callback = BitmapTask.run, .context = task, .drop = BitmapTask.drop, .source = .bitmap };
-    // "Queue a global task": a Window's runs only while its Document is
-    // fully active.
-    if (realm.isWindow()) {
-        if (realm.getRealm()) |record| if (record.global_object) |object| {
-            const window: *runtime.Instance = @ptrCast(@alignCast(object));
-            queued.document = window;
-            queued.document_generation = runtime.SlabAllocator.generationOf(window);
-        };
-    }
-    loop.queueTask(queued);
+    // "Queue a global task on the bitmap task source given this": a
+    // Window's runs only while its Document is fully active. No loop (a
+    // bare realm's): the steps run now.
+    runtime.global_tasks.queueGlobalTask(global, .bitmap, BitmapTask.run, task, BitmapTask.drop) catch BitmapTask.run(task);
     // 7.
     return result.take();
 }
@@ -719,18 +708,7 @@ const FetchCall = struct {
     /// a bare realm with no event loop).
     fn queueSettle(self: *Self) void {
         self.task_holds = true;
-        if (self.ctx.getOptionalEventLoop()) |loop| {
-            const window = self.taskWindow();
-            loop.queueTask(.{
-                .callback = settle,
-                .context = self,
-                .drop = drop,
-                .document = window,
-                .document_generation = if (window) |w| runtime.SlabAllocator.generationOf(w) else 0,
-                .source = .networking,
-            });
-            return;
-        }
+        if (runtime.global_tasks.queueRealmGlobalTask(self.ctx, .networking, settle, self, drop)) |_| return else |_| {}
         settle(self);
     }
 
@@ -741,12 +719,6 @@ const FetchCall = struct {
     /// Window's document is not fully active - a page the back/forward cache
     /// keeps, shown again later - and drop it once that document is gone,
     /// instead of running the page's promise reactions while it is cached.
-    fn taskWindow(self: *const Self) ?*runtime.Instance {
-        if (!self.ctx.isWindow()) return null;
-        const record = self.ctx.getRealm() orelse return null;
-        return @ptrCast(@alignCast(record.global_object orelse return null));
-    }
-
     /// The fetch task: HTML "queue a global task", its run side - it runs
     /// in the realm, which ends it (a worker's end of task too).
     fn settle(context: ?*anyopaque) void {

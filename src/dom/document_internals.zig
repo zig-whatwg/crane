@@ -31,6 +31,8 @@ pub const InternalState = document_state.InternalState;
 pub const DocType = document_state.DocType;
 /// The document mode (DOM): "no-quirks", "quirks" or "limited-quirks".
 pub const Mode = document_state.Mode;
+/// A document's base URL kept parsed (dom.encoding_parse).
+pub const ParsedBaseUrl = document_state.ParsedBaseUrl;
 pub const SpeculationEagerness = @import("document_scripts.zig").SpeculationEagerness;
 
 // =============================================================================
@@ -211,6 +213,49 @@ pub fn setURL(instance: *runtime.Instance, url: []const u8) !void {
 pub fn getURL(instance: *runtime.Instance) ?[]const u8 {
     const internal = getInternal(instance) orelse return null;
     return internal.url;
+}
+
+/// DOM: a document's URL, serialized - what `document.URL` copies. Borrowed
+/// until the document's URL next changes; null when `instance` is not a
+/// Document.
+///
+/// HTML "create and initialize a Document object": the document's URL is
+/// the navigation's URL. The realm records that URL when the navigation
+/// commits (context_manager.setDocumentUrl) and the parser never copies it
+/// here, so a navigated window document's own URL stays unset: it is read
+/// from its realm, live - an iframe's realm records a new URL on every
+/// navigation, and history's URL updates write there too. A document no
+/// window shows (createHTMLDocument, DOMParser) keeps its own URL, and is
+/// "about:blank" unless stated otherwise (DOM).
+pub fn documentURL(instance: *runtime.Instance) ?[]const u8 {
+    const internal = getInternal(instance) orelse return null;
+    if (internal.url.len == 0 and internal.default_view != null) {
+        if (instance.ctx.documentUrl()) |url| if (url.len > 0) return url;
+    }
+    if (internal.url.len == 0) return "about:blank";
+    return internal.url;
+}
+
+/// HTML "document base URL" of `document`, serialized and borrowed until a
+/// base mutation, a change of the document's URL or of its about base URL;
+/// null when `document` is not a Document. `Node.baseURI` copies it, and
+/// dom.encoding_parse keeps it parsed (`InternalState.parsed_base_url`).
+pub fn documentBaseURL(document: *runtime.Instance) ?[]const u8 {
+    // Step 1: the first base[href]'s URL is frozen by its mutation steps,
+    // not re-resolved against a later history URL.
+    if (getFrozenBaseURL(document)) |frozen| return frozen;
+    // Step 2: "If document's base URL override is non-null, then return
+    // document's base URL override" - set when the document was cloned
+    // (DOM "clone a single node", Document step 2; whatwg/dom#454:
+    // Firefox 160 and Safari 27.2 pass dom/nodes/Document-cloneNode-*base-url*
+    // at wpt.fyi 2358bd4835, Chrome 157 does not - golden rule 2, the
+    // majority, which is also the spec).
+    if (getBaseURLOverride(document)) |override| return override;
+    // Step 3: the fallback base URL - step 1, an about:blank or iframe
+    // srcdoc document's about base URL (its creator's base) when it has one,
+    // and otherwise (step 2) the document's URL.
+    const url = documentURL(document) orelse return null;
+    return @import("document_lifecycle.zig").aboutFallbackBaseUrl(document) orelse url;
 }
 
 /// Get the document type (html or xml).

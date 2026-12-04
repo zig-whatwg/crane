@@ -838,7 +838,7 @@ fn isReadyToBeParserExecuted(script_element: *runtime.Instance) bool {
 /// "an element task on the networking task source given el".
 fn queueMarkAsReady(script_element: *runtime.Instance, document: *runtime.Instance) void {
     const ctx = script_element.ctx;
-    const loop = ctx.getOptionalEventLoop() orelse return markReadyNow(ctx.allocator, script_element, document);
+    if (ctx.getOptionalEventLoop() == null) return markReadyNow(ctx.allocator, script_element, document);
     const task = ctx.allocator.create(QueuedMarkAsReady) catch {
         // Allocation failure cannot turn an asynchronous completion into
         // synchronous script execution. Discard the undeliverable owner.
@@ -855,7 +855,11 @@ fn queueMarkAsReady(script_element: *runtime.Instance, document: *runtime.Instan
     // The element's GCReachableRef (refcount step 5d): the keep this task
     // always took, and a counted reference.
     if (dom.instance_bridge.getNodeBase(script_element)) |base| task.hold.take(script_element, base);
-    loop.queueTask(.{ .callback = &runQueuedMarkAsReady, .context = task, .drop = &dropQueuedMarkAsReady, .source = .networking });
+    // "Queue an element task on the networking task source given el" (an
+    // inline module, prepare step 36), or the fetch's own task: a global task
+    // given el's node document's relevant global, which is el's (lane
+    // queuetask1: a removed frame's delivery is dropped, a cached page's waits).
+    runtime.global_tasks.queueElementTask(script_element, .networking, &runQueuedMarkAsReady, task, &dropQueuedMarkAsReady) catch dropQueuedMarkAsReady(task);
 }
 
 /// No event loop to queue on (a context built for tests): the result is still
@@ -2017,7 +2021,7 @@ const QueuedSvgScript = struct {
 };
 
 fn queueSvgScriptRun(element: *runtime.Instance, body: ?[]const u8, url: []const u8, muted: bool, credentials_mode: fetch.internal.CredentialsMode) void {
-    const loop = element.ctx.getOptionalEventLoop() orelse return;
+    if (element.ctx.getOptionalEventLoop() == null) return;
     const alloc = runtime.allocatorOf(element);
     const task = alloc.create(QueuedSvgScript) catch return;
     task.* = .{
@@ -2051,7 +2055,9 @@ fn queueSvgScriptRun(element: *runtime.Instance, body: ?[]const u8, url: []const
         task.delayed_document_generation = runtime.SlabAllocator.generationOf(document);
         dom.document_lifecycle.delayLoadEvent(document);
     }
-    loop.queueTask(.{ .callback = &runQueuedSvgScript, .context = task, .drop = &dropQueuedSvgScript, .source = .networking });
+    // The fetch's task (Fetch "queue a fetch task": a global task on the
+    // networking task source given the element's global; lane queuetask1).
+    runtime.global_tasks.queueElementTask(element, .networking, &runQueuedSvgScript, task, &dropQueuedSvgScript) catch dropQueuedSvgScript(task);
 }
 
 fn dropQueuedSvgScript(data: ?*anyopaque) void {
@@ -2394,7 +2400,7 @@ fn loadImport(realm: runtime.Context, base: ImportBase, specifier: []const u8, t
     // its request now and completes from a task - or from a microtask when
     // every module is in the map already (module_script Client). A
     // ShadowRealm's still fetches from a task, synchronously.
-    const loop = window.ctx.getOptionalEventLoop() orelse
+    if (window.ctx.getOptionalEventLoop() == null)
         return finishImportWithTypeError(realm, request, "No event loop to load the module on");
     const import_referrer = switch (base) {
         .url => base_url,
@@ -2433,7 +2439,10 @@ fn loadImport(realm: runtime.Context, base: ImportBase, specifier: []const u8, t
         };
         return;
     }
-    loop.queueTask(.{ .callback = &runDynamicImport, .context = task, .drop = &dropDynamicImport, .source = .internal });
+    // The ShadowRealm's import: a task of its principal realm's Window, named
+    // as a global task's (lane queuetask1), whose steps fetch the module and
+    // finish the import.
+    runtime.global_tasks.queueGlobalTask(window, .internal, &runDynamicImport, task, &dropDynamicImport) catch dropDynamicImport(task);
 }
 
 /// FinishLoadingImportedModule with ThrowCompletion(a new TypeError).
@@ -3254,12 +3263,12 @@ fn documentBaseUrlAlloc(allocator: std.mem.Allocator, document: ?*runtime.Instan
 /// the element's error event waited out the harness timeout.
 fn queueErrorEventTask(script_element: *runtime.Instance) void {
     const ctx = script_element.ctx;
-    const loop = ctx.getOptionalEventLoop() orelse {
+    if (ctx.getOptionalEventLoop() == null) {
         // No event loop to queue on (a context built for tests): the event is
         // still owed, so fire it now rather than lose it.
         fireErrorEvent(ctx.allocator, script_element);
         return;
-    };
+    }
 
     const task = ctx.allocator.create(QueuedElementEvent) catch {
         fireErrorEvent(ctx.allocator, script_element);
@@ -3278,7 +3287,9 @@ fn queueErrorEventTask(script_element: *runtime.Instance) void {
     // collection in between (crane/rc6-script-error-event-gc.html). Refcount
     // step 5d: the shadow-mode GCReachableRef.
     task.hold.take(script_element);
-    loop.queueTask(.{ .callback = &runQueuedErrorEvent, .context = task, .drop = &dropQueuedErrorEvent, .source = .dom_manipulation });
+    // An element task names el's relevant global (lane queuetask1): a
+    // removed frame's error event is dropped, a cached page's waits.
+    runtime.global_tasks.queueElementTask(script_element, .dom_manipulation, &runQueuedErrorEvent, task, &dropQueuedErrorEvent) catch dropQueuedErrorEvent(task);
 }
 
 /// A queued error event task: its element, held (`hold`) from queueing to
@@ -3955,10 +3966,12 @@ fn fetchDone(context: *anyopaque, outcome: fetch.algorithms.FetchError!fetch.alg
         }
     } else |_| {}
 
-    const loop = if (self.elementIsLive()) self.element.ctx.getOptionalEventLoop() else null;
-    const event_loop = loop orelse return finishFetch(self, .teardown);
+    if (!self.elementIsLive() or self.element.ctx.getOptionalEventLoop() == null) return finishFetch(self, .teardown);
     self.task_queued = true;
-    event_loop.queueTask(.{ .callback = &runFetchedTask, .context = self, .drop = &dropFetchedTask, .source = .networking });
+    // processResponseConsumeBody runs in a fetch task: a global task on the
+    // networking task source given the fetch client's global - el's node
+    // document's relevant global, which is el's (lane queuetask1).
+    runtime.global_tasks.queueElementTask(self.element, .networking, &runFetchedTask, self, &dropFetchedTask) catch dropFetchedTask(self);
 }
 
 /// The networking task: onComplete - "mark as ready el given result".

@@ -12,7 +12,9 @@
 
 const std = @import("std");
 const infra = @import("infra");
-const URLRecord = @import("url_record").URLRecord;
+/// A parsed URL: what a caller keeps to parse against it again
+/// (`encodingParseAndSerializeAgainstRecord`).
+pub const URLRecord = @import("url_record").URLRecord;
 const basic_parser = @import("basic_parser");
 const url_serializer = @import("url_serializer");
 
@@ -66,14 +68,35 @@ pub fn encodingParseAndSerialize(
     encoding: *const basic_parser.Encoding,
 ) error{OutOfMemory}!?[]const u8 {
     var base_record: ?URLRecord = null;
-    if (base) |b| {
-        if (b.len > 0) base_record = basic_parser.parse(allocator, b, null) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => null,
-        };
-    }
+    if (base) |b| base_record = try parseBase(allocator, b);
     defer if (base_record) |*record| record.deinit();
-    var record = basic_parser.parseWithEncoding(allocator, input, if (base_record) |*r| r else null, encoding) catch |err| switch (err) {
+    return encodingParseAndSerializeAgainstRecord(allocator, input, if (base_record) |*r| r else null, encoding);
+}
+
+/// The base URL string `base` parsed (UTF-8, no base of its own), as
+/// `encodingParseAndSerialize` parses it: null when it is empty or does not
+/// parse - no base. Owned by `allocator`; the caller deinits it.
+pub fn parseBase(allocator: std.mem.Allocator, base: []const u8) error{OutOfMemory}!?URLRecord {
+    if (base.len == 0) return null;
+    return basic_parser.parse(allocator, base, null) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => null,
+    };
+}
+
+/// `input` parsed against the parsed base URL `base` (none when null) given
+/// `encoding`, serialized; null for failure. Owned by `allocator`. What
+/// `encodingParseAndSerialize` does once it has parsed its base string: a
+/// caller that keeps a document's base URL parsed (as Blink's
+/// Document::base_url_ and WebKit's Document::m_baseURL are kept) resolves
+/// against it without parsing that string again.
+pub fn encodingParseAndSerializeAgainstRecord(
+    allocator: std.mem.Allocator,
+    input: []const u8,
+    base: ?*const URLRecord,
+    encoding: *const basic_parser.Encoding,
+) error{OutOfMemory}!?[]const u8 {
+    var record = basic_parser.parseWithEncoding(allocator, input, base, encoding) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => return null,
     };
