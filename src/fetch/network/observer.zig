@@ -215,10 +215,13 @@ pub const FailReason = enum {
     }
 };
 
-/// The observer of the Browser `request`'s client belongs to, if any.
+/// The observer of the Browser `request`'s client belongs to, if any - for
+/// a fetch on the thread that installed it only (NetworkContext.observerHere:
+/// a worker's fetch never reads it, GH #114). Each hook call asks again; no
+/// caller keeps what this answers across a turn.
 pub fn of(request: *const InternalRequest) ?*const Observer {
     const network = request.network orelse return null;
-    return if (network.observer) |*o| o else null;
+    return network.observerHere();
 }
 
 /// Where a held response's whole body goes (`Interception.readBody`):

@@ -111,12 +111,57 @@ pub const NetworkContext = struct {
     /// error, and it is not tried again.
     network_thread_failed: bool = false,
     /// The Browser's fetch observer (observer.zig): told of each fetch's
-    /// progress and able to hold a request before the network; set and
-    /// cleared on the Browser's window thread, read by its fetches. Null:
-    /// nobody observes.
+    /// progress and able to hold a request before the network. Null: nobody
+    /// observes. Set and cleared on the thread that installs it
+    /// (`setObserver`, `clearObserver`: the Browser's window thread), and
+    /// read on that thread ALONE (`observerHere`): a worker's fetch, on its
+    /// own thread, never reads it (GH #114).
     observer: ?@import("observer.zig").Observer = null,
+    /// The thread `observer` belongs to, 0 with none: the one value other
+    /// threads read, so that only that thread reads `observer` itself.
+    observer_thread: std.atomic.Value(u64) = .init(0),
 
     pub const SiteDataClearer = @import("../algorithms/clear_site_data.zig").Clearer;
+
+    /// The installing thread (the Browser's window thread): `observer` is
+    /// `o` from now on, for this thread's fetches. Written before the
+    /// thread's id is published (release), so the thread that passes
+    /// `observerHere`'s check - this one - finds it whole.
+    pub fn setObserver(self: *NetworkContext, o: @import("observer.zig").Observer) void {
+        self.observer = o;
+        self.observer_thread.store(currentThreadId(), .release);
+    }
+
+    /// The installing thread: nobody observes from now on. The id goes
+    /// first, so no thread passes `observerHere`'s check from here on; the
+    /// field is cleared on the only thread that reads it.
+    pub fn clearObserver(self: *NetworkContext) void {
+        self.observer_thread.store(0, .release);
+        self.observer = null;
+    }
+
+    /// The observer, for a fetch on the thread that installed it; null on
+    /// any other thread and with none - without reading `observer`. A
+    /// worker's fetch never reaches the Browser's observer: its hooks report
+    /// only the window agent's fetches (devtools fetch_observer.sideOf,
+    /// decision D10), and a worker that copied it could call a hook after
+    /// the observer's owner was freed (GH #114). The design is Chromium's:
+    /// DevTools network state is reached only on its own sequence - its
+    /// interceptor holds its handler through a base::WeakPtr, dereferenced
+    /// only on the sequence that owns it
+    /// (content/browser/devtools/devtools_url_loader_interceptor.cc,
+    /// protocol/network_handler.cc; Chromium 157.0.8103.78, BSD-3: the
+    /// design, not the code). With none installed - every WPT and perf run
+    /// - one atomic load, no thread id read.
+    pub fn observerHere(self: *const NetworkContext) ?*const @import("observer.zig").Observer {
+        const thread = self.observer_thread.load(.acquire);
+        if (thread == 0 or thread != currentThreadId()) return null;
+        return if (self.observer) |*o| o else null;
+    }
+
+    fn currentThreadId() u64 {
+        return @intCast(std.Thread.getCurrentId());
+    }
 
     /// The options a Browser gives its network (BrowserConfig).
     pub const Options = struct {

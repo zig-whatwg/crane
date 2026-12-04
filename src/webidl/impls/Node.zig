@@ -563,8 +563,9 @@ pub fn get_nodeName(instance: *runtime.Instance) anyerror!runtime.DOMString {
 /// Spec: https://dom.spec.whatwg.org/#dom-node-baseuri - "this's node
 /// document's document base URL, serialized".
 ///
-/// HTML "document base URL": the frozen base URL of the first `base` element
-/// with an `href` attribute in tree order, and otherwise the document's
+/// HTML "document base URL" (dom.document_internals.documentBaseURL): the
+/// frozen base URL of the first `base` element with an `href` attribute in
+/// tree order, then the base URL override, and otherwise the document's
 /// fallback base URL: its about base URL - what an about:srcdoc or
 /// about:blank document inherits from its creator - or else its URL.
 ///
@@ -575,33 +576,8 @@ pub fn get_baseURI(instance: *runtime.Instance) anyerror!runtime.USVString {
         instance
     else
         internal.base.documentInstance() orelse return error.InvalidStateError;
-    const allocator = instance.ctx.allocator;
-
-    // HTML document base URL step 1: the first base[href]'s URL is frozen
-    // by its mutation steps, not re-resolved against a later history URL.
-    if (@import("dom").document_internals.getFrozenBaseURL(document)) |frozen| {
-        return allocator.dupe(u8, frozen);
-    }
-    // Step 2: "If document's base URL override is non-null, then return
-    // document's base URL override" - set when the document was cloned
-    // (DOM "clone a single node", Document step 2; whatwg/dom#454:
-    // Firefox 160 and Safari 27.2 pass dom/nodes/Document-cloneNode-*base-url*
-    // at wpt.fyi 2358bd4835, Chrome 157 does not - golden rule 2, the
-    // majority, which is also the spec).
-    if (@import("dom").document_internals.getBaseURLOverride(document)) |override| {
-        return allocator.dupe(u8, override);
-    }
-    // Step 3: return the fallback.
-
-    // The fallback base URL: step 1, an about:blank or iframe srcdoc
-    // document's about base URL - its creator's base - when it has one, and
-    // otherwise (step 2) the document's URL. The getter clones into the
-    // document's allocator.
-    const url = try interfaces.Document.get_URL(document);
-    defer document.ctx.allocator.free(url);
-    const fallback = @import("dom").document_lifecycle.aboutFallbackBaseUrl(document) orelse url;
-
-    return allocator.dupe(u8, fallback);
+    const base = @import("dom").document_internals.documentBaseURL(document) orelse return error.InvalidStateError;
+    return instance.ctx.allocator.dupe(u8, base);
 }
 
 /// Getter for isConnected

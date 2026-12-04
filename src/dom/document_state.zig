@@ -149,6 +149,39 @@ pub const PendingLifecycleTasks = struct {
     }
 };
 
+/// A document's base URL parsed (`InternalState.parsed_base_url`), keyed by
+/// its serialization. The document base URL has several owners - the
+/// realm's record of the document's URL (navigation, history), the frozen
+/// base URL of the first base element, the clone's base URL override, the
+/// about base URL - so the parse is kept with the serialization it was made
+/// from, and a URL parsed relative to the document parses the base again
+/// only when that serialization differs: a change of any owner shows
+/// there, and nothing can go stale. Blink re-parses in
+/// Document::UpdateBaseURL, which each owner's setter calls; WebKit in
+/// Document::updateBaseURL.
+pub const ParsedBaseUrl = struct {
+    /// The base URL's serialization the record was parsed from. OWNED.
+    key: []u8,
+    /// The parse; null when `key` does not parse (no base, as before).
+    record: ?@import("api_parser").URLRecord,
+
+    pub fn create(allocator: std.mem.Allocator, base: []const u8) error{OutOfMemory}!*ParsedBaseUrl {
+        const key = try allocator.dupe(u8, base);
+        errdefer allocator.free(key);
+        var record = try @import("api_parser").parseBase(allocator, key);
+        errdefer if (record) |*r| r.deinit();
+        const parsed = try allocator.create(ParsedBaseUrl);
+        parsed.* = .{ .key = key, .record = record };
+        return parsed;
+    }
+
+    pub fn destroy(self: *ParsedBaseUrl, allocator: std.mem.Allocator) void {
+        if (self.record) |*record| record.deinit();
+        allocator.free(self.key);
+        allocator.destroy(self);
+    }
+};
+
 pub const InternalState = struct {
     allocator: std.mem.Allocator,
     /// Prepared at construction for the policy. The Document owns all
@@ -165,9 +198,12 @@ pub const InternalState = struct {
     /// src/dom/refcount.zig, through `countsOf`.
     refcounts: @import("refcount.zig").DocumentCounts = .{},
 
-    /// Document base URL (fallback: empty string for about:blank)
-    /// Stored as owned slice
-    base_uri: []const u8,
+    /// The document base URL, parsed, for "encoding-parse a URL"
+    /// (dom.encoding_parse): Blink's Document::base_url_ and WebKit's
+    /// Document::m_baseURL keep the same. OWNED; null until a URL is first
+    /// parsed relative to this document. It replaced `base_uri`, a string
+    /// nothing wrote.
+    parsed_base_url: ?*ParsedBaseUrl = null,
 
     // HTML's frozen base URL and the pragma-set default language are rare
     // data (`rare`): few documents have a base element or a
@@ -579,7 +615,6 @@ pub const InternalState = struct {
     pub fn init(allocator: std.mem.Allocator) InternalState {
         return .{
             .allocator = allocator,
-            .base_uri = "",
             .content_type = runtime.DOMString.initEmpty(),
             .doc_type = .xml,
             .url = "",
@@ -672,8 +707,9 @@ pub const InternalState = struct {
         self.node_iterators.deinit(self.allocator);
 
         // Free owned strings
-        if (self.base_uri.len > 0) {
-            self.allocator.free(self.base_uri);
+        if (self.parsed_base_url) |parsed| {
+            self.parsed_base_url = null;
+            parsed.destroy(self.allocator);
         }
         if (self.about_base_url) |url| {
             self.allocator.free(url);
