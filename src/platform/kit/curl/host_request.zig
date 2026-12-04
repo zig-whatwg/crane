@@ -25,9 +25,9 @@ pub fn hostRequestBlocking(allocator: std.mem.Allocator, request: *const platfor
     const easy = c.curl_easy_init() orelse return error.NetworkError;
     defer c.curl_easy_cleanup(easy);
 
-    const url = try allocator.dupeZ(u8, request.url);
+    const url = try allocator.dupeSentinel(u8, request.url, 0);
     defer allocator.free(url);
-    const method = try allocator.dupeZ(u8, request.method);
+    const method = try allocator.dupeSentinel(u8, request.method, 0);
     defer allocator.free(method);
 
     var list: ?*c.struct_curl_slist = null;

@@ -39,8 +39,10 @@ const How = enum {
     /// curl ... | sh
     sh_stdin,
     /// sh install <args>, its stdout and stderr a terminal: `script`
-    /// runs it under a pseudo-terminal (its output: the terminal's), whose
-    /// keyboard types CRANE_TEST_INPUT (an extra variable; none: nothing).
+    /// runs it under a pseudo-terminal (its output: the terminal's). With
+    /// CRANE_TEST_INPUT among the extra variables, its keyboard types that
+    /// once the crash-report question is on the terminal (typed before it,
+    /// BSD script would hand the shell its end-of-input first).
     file_terminal,
 };
 
@@ -192,7 +194,7 @@ const Fixture = struct {
         try env.put("SHELL", "/bin/sh");
         for (extra_env) |kv| try env.put(kv[0], kv[1]);
         var argv: std.ArrayList([]const u8) = .empty;
-        switch (how) {
+        spawn: switch (how) {
             .file => try argv.appendSlice(f.a, &.{ "/bin/sh", fixtures.install_script }),
             // `curl ... | bash`: the script through a pipe on the shell's
             // stdin, its arguments after -s --.
@@ -203,17 +205,17 @@ const Fixture = struct {
             // script(1) differs by OS: BSD's takes the command after the
             // typescript file, util-linux's takes it as one -c string.
             .file_terminal => {
-                // What the keyboard types goes in through script's stdin.
-                if (env.get("CRANE_TEST_INPUT") == null) try env.put("CRANE_TEST_INPUT", "");
-                var command: std.ArrayList(u8) = .empty;
-                try command.print(f.a, "/bin/sh '{s}'", .{fixtures.install_script});
-                for (args) |arg| try command.print(f.a, " '{s}'", .{arg});
-                const typed = "printf '%s' \"$CRANE_TEST_INPUT\" | ";
                 if (builtin.os.tag.isDarwin()) {
-                    try argv.appendSlice(f.a, &.{ "/bin/sh", "-c", try std.fmt.allocPrint(f.a, "{s}script -q /dev/null {s}", .{ typed, command.items }) });
+                    try argv.appendSlice(f.a, &.{ "script", "-q", "/dev/null", "/bin/sh", fixtures.install_script });
+                    try argv.appendSlice(f.a, args);
                 } else {
-                    try argv.appendSlice(f.a, &.{ "/bin/sh", "-c", try std.fmt.allocPrint(f.a, "{s}script -qec \"{s}\" /dev/null", .{ typed, command.items }) });
+                    var command: std.ArrayList(u8) = .empty;
+                    try command.print(f.a, "/bin/sh '{s}'", .{fixtures.install_script});
+                    for (args) |arg| try command.print(f.a, " '{s}'", .{arg});
+                    try argv.appendSlice(f.a, &.{ "script", "-qec", command.items, "/dev/null" });
                 }
+                const typed = env.get("CRANE_TEST_INPUT") orelse break :spawn;
+                return f.runTyping(argv.items, &env, typed);
             },
         }
         if (how != .file_terminal) try argv.appendSlice(f.a, args);
@@ -223,6 +225,46 @@ const Fixture = struct {
             else => 255,
         };
         return .{ .code = code, .stdout = result.stdout, .stderr = result.stderr };
+    }
+
+    /// Run `argv` (script(1) around the installer), typing `typed` on its
+    /// terminal once the crash-report question appears there - or nothing,
+    /// when it never does.
+    fn runTyping(f: Fixture, argv: []const []const u8, env: *const std.process.Environ.Map, typed: []const u8) !Run {
+        var child = try std.process.spawn(testing.io, .{ .argv = argv, .environ_map = env, .stdin = .pipe, .stdout = .pipe, .stderr = .ignore });
+        const out_fd = child.stdout.?.handle;
+        var out: std.ArrayList(u8) = .empty;
+        var chunk: [4096]u8 = undefined;
+        var asked = false;
+        while (true) {
+            var fds = [_]std.c.pollfd{.{ .fd = out_fd, .events = std.c.POLL.IN, .revents = 0 }};
+            if (std.c.poll(&fds, 1, 30_000) <= 0) return error.TerminalTimedOut;
+            const n = std.c.read(out_fd, &chunk, chunk.len);
+            if (n <= 0) break;
+            try out.appendSlice(f.a, chunk[0..@intCast(n)]);
+            if (!asked and std.mem.indexOf(u8, out.items, crash_question) != null) {
+                asked = true;
+                var rest = typed;
+                while (rest.len > 0) {
+                    const w = std.c.write(child.stdin.?.handle, rest.ptr, rest.len);
+                    if (w <= 0) break;
+                    rest = rest[@intCast(w)..];
+                }
+                child.stdin.?.close(testing.io);
+                child.stdin = null;
+            }
+        }
+        if (child.stdin) |in| {
+            in.close(testing.io);
+            child.stdin = null;
+        }
+        child.stdout.?.close(testing.io);
+        child.stdout = null;
+        const term = try child.wait(testing.io);
+        return .{ .code = switch (term) {
+            .exited => |c| c,
+            else => 255,
+        }, .stdout = out.items, .stderr = "" };
     }
 
     /// The curl calls the script made (CRANE_TEST_CURL_LOG), one line of
@@ -564,8 +606,8 @@ test "install: with stderr a terminal (as under curl | bash) the archive's downl
     var f: Fixture = try .init(arena.allocator());
     defer f.deinit();
     const nightly = try oneNightly(&f);
-    // The crash-report question is answered with Enter (no).
-    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file_terminal, &.{}, &.{ .{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }, .{ "CRANE_TEST_INPUT", "\n" } });
+    // The crash-report question answered by its switch.
+    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file_terminal, &.{"--crash-reports=off"}, &.{.{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }});
     try expectOk(r);
     // The terminal's output: the script's stdout and stderr together.
     try expectContains(r.stdout, try std.fmt.allocPrint(f.a, "Downloading {s} ({s})", .{ nightly.asset, try f.sizeText(nightly.bytes) }));

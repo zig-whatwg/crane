@@ -830,7 +830,7 @@ pub const Front = struct {
     }
 };
 
-const log = std.log.scoped(.crash_report);
+const report_log = std.log.scoped(.crash_report);
 
 /// At a front end's start, once its crash log is set up in `log_dir`: when
 /// the user opted in and the build has a DSN, arm the crash handler's
@@ -841,7 +841,7 @@ const log = std.log.scoped(.crash_report);
 pub fn armAtStart(allocator: std.mem.Allocator, log_dir: []const u8, front: Front) void {
     if (front.decision(allocator) != .on) return;
     arm(allocator, log_dir, front) catch |err| {
-        log.warn("crash reports are on, but the reporter could not be prepared: {t}", .{err});
+        report_log.warn("crash reports are on, but the reporter could not be prepared: {t}", .{err});
         return;
     };
     if (hasUnsent(allocator, log_dir)) _ = crash_handler.spawnReporter();
