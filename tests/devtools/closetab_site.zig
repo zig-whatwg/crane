@@ -42,7 +42,10 @@ pub fn inFlightScript(comptime who: []const u8) []const u8 {
         "document.body.insertAdjacentHTML('beforeend', '<svg><use href=\"/hang?use-" ++ who ++ "#x\"></use></svg>');";
 }
 
-pub const frame_html = "<!doctype html><title>frame</title><body><script>" ++ inFlightScript("frame") ++ "</script><p>still loading";
+/// Its first part runs before the rest is there: past the 1024 bytes the
+/// encoding prescan may wait for (HTML 13.2.3.2), a comment pads it.
+const frame_padding: [1100]u8 = @splat('x');
+pub const frame_html = "<!doctype html><title>frame</title><!--" ++ frame_padding ++ "--><body><script>" ++ inFlightScript("frame") ++ "</script><p>still loading";
 
 pub const Site = struct {
     allocator: Allocator,

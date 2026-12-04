@@ -193,8 +193,9 @@ test "#111: closing a tab whose document is still arriving neither crashes nor l
 
 /// Every kind at once, as a real page has them. A browser opens at most 6
 /// connections to one origin (Chrome, Firefox and Crane alike), so the
-/// never-answering requests go to two: this page's, and the same site named
-/// localhost (`other`).
+/// never-answering requests go to two: this page's (six, the SVG <use> among
+/// them - a cross-origin <use> is not fetched), and the same site named
+/// localhost (`other`, six).
 const all_kinds =
     \\const other = 'http://localhost:' + location.port;
     \\fetch('/hang?fetch').catch(() => {});
@@ -206,10 +207,11 @@ const all_kinds =
     \\window.es = new EventSource(other + '/hang?es');
     \\import(other + '/hang?module').catch(() => {});
     \\const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = other + '/hang?css'; document.head.appendChild(l);
-    \\document.body.insertAdjacentHTML('beforeend', '<svg><use href="' + other + '/hang?use#x"></use></svg>');
+    \\document.body.insertAdjacentHTML('beforeend', '<svg><use href="/hang?use#x"></use></svg>');
+    \\document.body.insertAdjacentHTML('beforeend', '<div style="background-image: url(' + other + '/hang?bg); width: 10px; height: 10px"></div>');
     \\0
 ;
-const all_targets = [_][]const u8{ "/hang?fetch", "/hang?xhr", "/hang?worker-script", "/hang?worker-a", "/hang?worker-b", "/hang?img", "/hang?script", "/hang?es", "/hang?module", "/hang?css", "/hang?use" };
+const all_targets = [_][]const u8{ "/hang?fetch", "/hang?xhr", "/hang?worker-script", "/hang?worker-a", "/hang?worker-b", "/hang?use", "/hang?img", "/hang?script", "/hang?es", "/hang?module", "/hang?css", "/hang?bg" };
 
 test "#111: closing a tab with every kind in flight at once, Network enabled, neither crashes nor leaks" {
     try closeWithFetchesInFlight(all_kinds, &all_targets, true);
