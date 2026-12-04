@@ -3285,11 +3285,12 @@ pub extern fn v8_NodeWrapper_Wrappable(isolate: *Isolate, box: *Object) bool;
 /// nothing reaches; else a root there - the anchor registered. `box` stays
 /// the caller's: it holds the wrapper strongly until the caller disposes it.
 pub extern fn v8_NodeWrapper_Attach(isolate: *Isolate, box: *Object, slot: *anyopaque, droppable: bool) void;
-/// The non-empty node slot `slot`'s reference is made again as a default
-/// TracedReference: young-generation collections keep its wrapper from here
-/// (engine.keepNodeWrapperInYoungCollections). On the isolate's thread,
-/// outside a collection.
-pub extern fn v8_NodeWrapper_KeepInYoungCollections(isolate: *Isolate, slot: *anyopaque) void;
+/// The non-empty traced reference `slot` - a node's slot, or a wrapper cache
+/// record's word - is made again as a default TracedReference (`keep`): young-
+/// generation collections keep its wrapper from here
+/// (engine.keepWrapperInYoungCollections); or, `keep` false, as a droppable
+/// one again. On the isolate's thread, outside a collection.
+pub extern fn v8_NodeWrapper_KeepInYoungCollections(isolate: *Isolate, slot: *anyopaque, keep: bool) void;
 
 /// A traced root for a kept node's wrapper (a cppgc::Persistent on its
 /// anchor), OWNED until v8_NodeWrapper_Unroot; null for an empty slot.
