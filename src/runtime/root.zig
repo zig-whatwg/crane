@@ -289,6 +289,9 @@ pub const EventLoop = @import("event_loop").EventLoop;
 /// one - the Browser's).
 pub const EventLoopTask = @import("event_loop").Task;
 pub const EventLoopMicrotask = @import("event_loop").Microtask;
+/// HTML's "queue a global task" and "queue an element task": the task's
+/// loop is the global's agent's and its document the global's (a Window's).
+pub const global_tasks = @import("global_tasks.zig");
 pub const TimerVTable = timer.TimerVTable;
 pub const TimerError = timer.TimerError;
 /// A timer's destructor for its user_data: run when the timer will never
