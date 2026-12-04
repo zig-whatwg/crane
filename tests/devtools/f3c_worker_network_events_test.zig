@@ -70,6 +70,20 @@ fn anyEvent(fx: *Fixture, method_name: []const u8, session: ?[]const u8, request
     return false;
 }
 
+/// The next `method` event on `session` for the request `request_id`: the
+/// session's events for other requests are passed over. The page session
+/// also hears the page's own requests once Network is enabled there - its
+/// favicon, which the page may fetch late on a loaded host - so the first
+/// ExtraInfo there need not be the worker's (a Linux gate at 6b811e219
+/// read "75658.1", a page request, where F3c 1 waited for its worker's).
+fn awaitFor(fx: *Fixture, method: []const u8, session: []const u8, request_id: []const u8) !std.json.Parsed(std.json.Value) {
+    while (true) {
+        const event = try fx.awaitEvent(method, session, null);
+        if (std.mem.eql(u8, cdp.stringAt(event.value, "params.requestId") orelse "", request_id)) return event;
+        event.deinit();
+    }
+}
+
 test "F3c 1: a dedicated worker's fetch reports requestWillBeSent, responseReceived, dataReceived and loadingFinished on its session in Chrome's shape, and the page session gets only its two ExtraInfo events" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
@@ -104,12 +118,12 @@ test "F3c 1: a dedicated worker's fetch reports requestWillBeSent, responseRecei
     try testing.expectEqualStrings(id, cdp.stringAt(finished.value, "params.requestId").?);
 
     // The ExtraInfo goes to the page's session, under the worker request's id.
-    const request_extra = try fx.awaitEvent("Network.requestWillBeSentExtraInfo", fx.page_session, null);
+    const request_extra = try awaitFor(&fx, "Network.requestWillBeSentExtraInfo", fx.page_session, id);
     defer request_extra.deinit();
-    try testing.expectEqualStrings(id, cdp.stringAt(request_extra.value, "params.requestId").?);
-    const response_extra = try fx.awaitEvent("Network.responseReceivedExtraInfo", fx.page_session, null);
+    try testing.expect(cdp.at(request_extra.value, "params.headers") != null);
+    const response_extra = try awaitFor(&fx, "Network.responseReceivedExtraInfo", fx.page_session, id);
     defer response_extra.deinit();
-    try testing.expectEqualStrings(id, cdp.stringAt(response_extra.value, "params.requestId").?);
+    try testing.expectEqual(@as(i64, 200), cdp.at(response_extra.value, "params.statusCode").?.integer);
     // Nothing else of it on the page session; no ExtraInfo on the worker's.
     try testing.expect(!try anyEvent(&fx, "Network.requestWillBeSent", fx.page_session, id));
     try testing.expect(!try anyEvent(&fx, "Network.responseReceived", fx.page_session, id));
