@@ -558,7 +558,7 @@ pub fn spawnReporter() bool {
                 _ = linux.dup2(fd, 1);
                 _ = linux.dup2(fd, 2);
             }
-            if (linux.errno(linux.close_range(3, std.math.maxInt(i32), .{})) != .SUCCESS) {
+            if (linux.errno(linux.close_range(3, std.math.maxInt(i32), .{ .UNSHARE = false, .CLOEXEC = false })) != .SUCCESS) {
                 var fd: i32 = 3;
                 while (fd < r.max_fd) : (fd += 1) _ = linux.close(fd);
             }
