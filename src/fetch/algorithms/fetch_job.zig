@@ -114,6 +114,10 @@ pub const FetchJob = struct {
     /// The Browser's fetch observer heard this fetch begin, and heard it end
     /// (loading_finished or loading_failed): a job destroyed between the two
     /// was canceled, and says so.
+    /// Its agent's own observer slot (AgentFetches.observer), asked before
+    /// the Browser's: a worker's fetches report to the worker's DevTools
+    /// sessions. Null for a fetch no agent's fetches made (a blocking one).
+    agent_observer: ?*const ?network.observer.Observer = null,
     observed_start: bool = false,
     observed_end: bool = false,
     /// The observer heard the response handed over (response_received) with
@@ -631,8 +635,12 @@ pub const FetchJob = struct {
         }
     }
 
-    /// The Browser's fetch observer (network/observer.zig), if any.
-    fn observer(self: *const FetchJob) ?*const network.observer.Observer {
+    /// The fetch's observer, if any: its agent's own (a worker's DevTools
+    /// relay's, AgentFetches.observer), else the Browser's
+    /// (network/observer.zig, on the Browser's thread only). Asked again at
+    /// every hook call; never kept.
+    pub fn observer(self: *const FetchJob) ?*const network.observer.Observer {
+        if (self.agent_observer) |slot| if (slot.*) |*o| return o;
         return network.observer.of(self.request);
     }
 

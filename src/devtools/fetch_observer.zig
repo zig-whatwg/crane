@@ -395,6 +395,20 @@ fn sessionsWith(side: *BrowserSide, tab: u64, comptime field: []const u8, out: [
     return out[0..n];
 }
 
+/// The Browser's thread: an event a dedicated worker's request made on the
+/// worker's thread (worker_fetch_observer.zig's ExtraInfo), its params
+/// encoded, for its page's tab's sessions with Network enabled - Chrome
+/// attributes a dedicated worker's raw request and response to its page
+/// (tmp/probes/cdpworker1/result-chrome-4.txt). A tab with none hears
+/// nothing.
+pub fn emitToTab(side: *BrowserSide, tab: u64, method: []const u8, params_json: []const u8) void {
+    var buffer: [16]*PageSession = undefined;
+    for (sessionsWith(side, tab, "Network", &buffer)) |s| {
+        const message = @import("json_rpc.zig").encodeRawEvent(s.link.allocator, method, params_json, s.link.sessionId()) catch continue;
+        s.link.send(message);
+    }
+}
+
 // ----------------------------------------------------------------------------
 // The observer's calls
 // ----------------------------------------------------------------------------
