@@ -29,8 +29,9 @@ pub const options = @import("options.zig");
 /// curl's multi interface for a Browser's network thread (multi.zig).
 pub const multi = @import("multi.zig");
 
-/// The certificates TLS connections verify against: the system roots,
-/// parsed once per process, with a Browser's extra anchors (trust.zig).
+/// The certificates TLS connections verify against: the platform's trust
+/// store with a Browser's extra anchors, less what the platform denies,
+/// parsed once per Browser (trust.zig).
 pub const trust = @import("trust.zig");
 
 /// RFC 6455 framing for the WebSocket transport (websocket.zig): the

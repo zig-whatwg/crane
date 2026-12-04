@@ -54,8 +54,31 @@ const user_agent = @import("../internal/user_agent.zig");
 const Share = @import("kit_curl_share").Share;
 const NetworkThread = @import("scheduler.zig").NetworkThread;
 const TrustStore = @import("kit_curl_share").trust.Store;
+const TrustCollector = @import("kit_curl_share").trust.Collector;
+const TrustSource = @import("kit_curl_share").trust.Source;
 
 pub const CertVerifyOptions = backend.CertVerifyOptions;
+
+/// Where a Browser's trust store reads the platform's trust anchors
+/// (kit/curl trust.zig `Source`): platform.systemTrustAnchors for
+/// `browser` (null: the host's own view). The kit's trust store imports no
+/// facade, so its owner reads the platform for it.
+pub fn platformTrustSource(browser: ?*platform.BrowserPlatform) TrustSource {
+    return .{ .context = browser, .read = readPlatformTrustAnchors };
+}
+
+fn readPlatformTrustAnchors(context: ?*anyopaque, allocator: Allocator, collector: *TrustCollector) void {
+    const browser: ?*platform.BrowserPlatform = @ptrCast(@alignCast(context));
+    platform.systemTrustAnchors(allocator, browser, .{ .context = collector, .add = addPlatformTrustAnchor });
+}
+
+fn addPlatformTrustAnchor(context: ?*anyopaque, kind: platform.TrustAnchorKind, der: platform.Bytes) callconv(.c) void {
+    const collector: *TrustCollector = @ptrCast(@alignCast(context.?));
+    collector.add(switch (kind) {
+        .trusted => .trusted,
+        .denied => .denied,
+    }, der.slice());
+}
 
 pub const NetworkContext = struct {
     allocator: Allocator,
@@ -70,8 +93,11 @@ pub const NetworkContext = struct {
     share_tried: bool = false,
     /// What `configure` set. OWNED copies.
     tls: CertVerifyOptions = .{},
-    /// The certificates the Browser's connections verify against: the system
-    /// roots and `tls.ca_bundle_path`, parsed the first time a connection asks
+    /// The certificates the Browser's connections verify against: the
+    /// platform's trust store (platform.systemTrustAnchors - on macOS the
+    /// trust settings domains, so a Keychain root an administrator or a
+    /// TLS-inspecting agent installed is trusted and a "Never Trust" one is
+    /// not) and `tls.ca_bundle_path`, parsed the first time a connection asks
     /// (kit/curl trust.zig) - once for the Browser, not once per handshake.
     trust: TrustStore,
     /// WebSocket's CONNECTING gate: one holder per host and port.
@@ -168,6 +194,12 @@ pub const NetworkContext = struct {
         /// A certificate authority bundle the Browser trusts besides the
         /// system's - the WPT runner's cacert.pem. Copied.
         ca_bundle_path: ?[]const u8 = null,
+        /// The Browser's platform state, whose trust store its connections
+        /// verify against beside `ca_bundle_path` (systemTrustAnchors).
+        /// BORROWED: the Browser's, which outlives its network context. Null
+        /// (a context a test makes): the platform's store as the host's own
+        /// requests see it.
+        platform: ?*platform.BrowserPlatform = null,
         /// The user agent string: the `User-Agent` its requests send and
         /// navigator.userAgent. Null: the default (fetch.internal.user_agent).
         /// Copied.
@@ -276,6 +308,7 @@ pub const NetworkContext = struct {
 
     /// Set the Browser's options, once, before any request.
     pub fn configure(self: *NetworkContext, options: Options) Allocator.Error!void {
+        if (options.platform != null or self.trust.source == null) self.trust.source = platformTrustSource(options.platform);
         if (options.ca_bundle_path) |path| {
             const copy = try self.allocator.dupe(u8, path);
             if (self.tls.ca_bundle_path) |old| self.allocator.free(old);

@@ -99,8 +99,10 @@ test "conformance: the bound platform matches every operation" {
     // devtoolsTlsAccept, devtoolsTlsRead, devtoolsTlsWrite, devtoolsTlsClose);
     // 263 since lane retain1 added initializeBeforeThreadCreation (6.1);
     // 265 since lane cli1 added defaultLogDirectory (6.1: the CLI's crash
-    // log, GitHub #113) and readFilePrivate (6.5: --mcp-token-file, #110).
-    try testing.expectEqual(@as(usize, 265), count);
+    // log, GitHub #113) and readFilePrivate (6.5: --mcp-token-file, #110);
+    // 266 since lane tls1 added systemTrustAnchors (6.7: the platform's TLS
+    // trust store, GitHub #132).
+    try testing.expectEqual(@as(usize, 266), count);
 }
 
 test "address space (6.11): this platform reserves, commits, decommits and releases" {

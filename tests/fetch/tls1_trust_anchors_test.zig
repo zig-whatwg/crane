@@ -55,7 +55,7 @@ const Browser = struct {
         errdefer platform.destroyBrowserPlatform(browser_platform);
         try platform.adapter.setTrustStore(browser_platform, entries);
         var store = kit.trust.Store.init(testing.allocator);
-        store.browser = browser_platform;
+        store.source = fetch.network.network_context.platformTrustSource(browser_platform);
         return .{ .platform = browser_platform, .store = store };
     }
 
@@ -184,4 +184,48 @@ test "a Browser asks its platform once and parses its anchors once, however many
     for (0..20) |_| try expectLoads(try tls12.get(server.port, &browser.store, null));
     try testing.expectEqual(@as(u32, 1), platform.adapter.trustAnchorCalls(browser.platform));
     try testing.expectEqual(@as(u32, 1), browser.store.parseCount());
+}
+
+test "a Browser whose connections are not TLS never reads its platform's trust store" {
+    if (!kit.trust.enabled) return error.SkipZigTest;
+    var ders = try Ders.load();
+    defer ders.deinit();
+    try fetch.network.globalInit();
+    defer fetch.network.globalCleanup();
+    var browser = try Browser.init(&.{.{ .der = ders.root }});
+    defer browser.deinit();
+    // A handle made with the Browser's trust store and verification on, for
+    // http: (port 1 refuses): no handshake, so no parse - macOS's trust
+    // settings walk costs tens of milliseconds a Browser that speaks only
+    // HTTP never pays.
+    const handle = curl.easy_init() orelse return error.CurlInitFailed;
+    defer curl.easy_cleanup(handle);
+    try kit.options.apply(handle, testing.allocator, .{ .trust = &browser.store });
+    _ = curl.easy_setopt(handle, curl.c.CURLOPT_URL, @as([*:0]const u8, "http://127.0.0.1:1/"));
+    _ = curl.easy_setopt(handle, curl.c.CURLOPT_PROXY, @as([*:0]const u8, ""));
+    _ = curl.easy_setopt(handle, curl.c.CURLOPT_TIMEOUT_MS, @as(c_long, 10_000));
+    _ = curl.easy_setopt(handle, curl.c.CURLOPT_NOSIGNAL, @as(c_long, 1));
+    try testing.expect(curl.easy_perform(handle) != curl.CURLE_OK);
+    try testing.expectEqual(@as(u32, 0), platform.adapter.trustAnchorCalls(browser.platform));
+    try testing.expectEqual(@as(u32, 0), browser.store.parseCount());
+}
+
+test "a Browser's network context reads its platform's trust store for its connections" {
+    if (!kit.trust.enabled) return error.SkipZigTest;
+    var ders = try Ders.load();
+    defer ders.deinit();
+    try fetch.network.globalInit();
+    defer fetch.network.globalCleanup();
+    const server = try tls12.Server.start(testing.allocator, .{ .chain_pem_paths = &.{leaf_pem}, .key_pem_path = leaf_key, .scheme = .rsa_pkcs1_sha256 });
+    defer server.deinit();
+    const browser_platform = try platform.createBrowserPlatform(testing.allocator, &.{}, no_events);
+    defer platform.destroyBrowserPlatform(browser_platform);
+    try platform.adapter.setTrustStore(browser_platform, &.{.{ .der = ders.root }});
+    // As Browser.init configures it: the Browser's platform state.
+    var network = fetch.network.NetworkContext.init(testing.allocator);
+    defer network.deinit();
+    try network.configure(.{ .platform = browser_platform });
+    const store = network.certOptions().trust orelse return error.NoTrustStore;
+    try expectLoads(try tls12.get(server.port, store, null));
+    try testing.expectEqual(@as(u32, 1), platform.adapter.trustAnchorCalls(browser_platform));
 }

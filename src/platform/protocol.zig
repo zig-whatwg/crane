@@ -1460,6 +1460,49 @@ pub inline fn releaseWebSocket(socket: *WebSocket) void {
     return impl.releaseWebSocket(socket);
 }
 
+/// How the platform's TLS trust store holds a certificate (systemTrustAnchors).
+pub const TrustAnchorKind = enum(u8) {
+    /// A trust anchor for TLS server authentication: a root the platform
+    /// trusts (macOS: a certificate whose trust settings make it one; Linux:
+    /// the distribution's bundle; Windows: the ROOT store).
+    trusted = 0,
+    /// Never trusted, wherever it appears on a path and whatever else trusts
+    /// it (macOS: trust settings that deny it - Keychain Access's "Never
+    /// Trust"; Windows: the Disallowed store), as Chrome's trust stores
+    /// report a distrusted certificate (net/cert/internal/trust_store_mac.cc
+    /// TrustStatus::DISTRUSTED, bssl::CertificateTrust::ForDistrusted).
+    denied = 1,
+};
+
+/// Where systemTrustAnchors hands each certificate.
+pub const TrustAnchorSink = extern struct {
+    context: ?*anyopaque,
+    /// One certificate, DER. The bytes are BORROWED for the call.
+    add: *const fn (context: ?*anyopaque, kind: TrustAnchorKind, der: Bytes) callconv(.c) void,
+};
+
+/// The platform's TLS server trust store [system_trust_store]: every
+/// certificate it trusts as a root for TLS server authentication and every
+/// certificate it denies, each handed to `sink` once, on the calling thread,
+/// before this returns, in no particular order. `browser` is the Browser whose
+/// connections will verify against them (a platform may keep per-Browser
+/// trust, as the testing platform's fake store); null for the host's own
+/// requests (hostRequestBlocking). kit/curl's trust store (trust.zig) reads
+/// it through the Browser's network context (fetch.network
+/// platformTrustSource) once per Browser, at the Browser's first TLS
+/// handshake, and builds the Browser's chain from it: the trusted, then the
+/// Browser's extra anchors, minus every denied certificate. Chrome's shape: a platform trust
+/// store beside its root store, whose distrust wins
+/// (net/cert/internal/system_trust_store.cc; bssl TrustStoreCollection).
+/// Any thread; may block on the OS (macOS reads its trust settings domains
+/// through Security.framework; Linux reads a bundle file). Where the
+/// capability is unsupported (iOS; -Dplatform-without=system_trust_store)
+/// nothing is handed: a Browser's connections trust its extra anchors alone.
+pub inline fn systemTrustAnchors(allocator: std.mem.Allocator, browser: ?*BrowserPlatform, sink: TrustAnchorSink) void {
+    if (comptime capabilities.system_trust_store == .unsupported) return;
+    return impl.systemTrustAnchors(allocator, browser, sink);
+}
+
 // ============================================================================
 // 6.8 Crypto primitives (decision 11)
 // ============================================================================
