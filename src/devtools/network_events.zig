@@ -29,7 +29,7 @@ pub const Head = struct {
     /// The HTTP version it came over; null for a response that did not.
     http_version: ?fetch.network.HttpVersion = null,
 
-    fn of(allocator: Allocator, response: *const InternalResponse) !Head {
+    pub fn of(allocator: Allocator, response: *const InternalResponse) !Head {
         var headers: std.json.ObjectMap = .empty;
         errdefer freeHeaders(allocator, &headers);
         for (response.header_list.entries.items) |h| try putHeader(allocator, &headers, h.name, h.value);
@@ -45,7 +45,7 @@ pub const Head = struct {
         return .{ .url = url, .status = response.status, .status_text = status_text, .headers = headers, .mime_type = mime, .charset = charset, .http_version = response.http_version };
     }
 
-    fn deinit(self: *Head, allocator: Allocator) void {
+    pub fn deinit(self: *Head, allocator: Allocator) void {
         allocator.free(self.url);
         allocator.free(self.status_text);
         allocator.free(self.mime_type);
@@ -53,7 +53,7 @@ pub const Head = struct {
         freeHeaders(allocator, &self.headers);
     }
 
-    fn toResponse(self: *const Head, encoded_length: f64) N.Response {
+    pub fn toResponse(self: *const Head, encoded_length: f64) N.Response {
         return .{
             .url = self.url,
             .status = self.status,
