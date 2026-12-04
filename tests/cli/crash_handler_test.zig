@@ -233,3 +233,13 @@ test "crash_handler: real SIGABRT subprocess prints signal banner, command, stac
     try testing.expect(std.mem.indexOf(u8, res.stderr, "1.") != null);
     try testing.expect(std.mem.indexOf(u8, res.stderr, "4.") != null);
 }
+
+test "crash_handler: the Version line names the binary, so a nightly's report says crane-nightly" {
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try crash_handler.writeHeader(&out.writer, .{ .name = "crane-nightly", .version = "2026-12-03", .git_sha = "abc123def" }, .{ .panic = "x" });
+    try testing.expect(std.mem.indexOf(u8, out.written(), "Version:    crane-nightly 2026-12-03 (abc123def)\n") != null);
+    out.clearRetainingCapacity();
+    try crash_handler.writeHeader(&out.writer, .{ .version = "0.1.0", .git_sha = "abc123def" }, .{ .panic = "x" });
+    try testing.expect(std.mem.indexOf(u8, out.written(), "Version:    crane 0.1.0 (abc123def)\n") != null);
+}
