@@ -443,11 +443,12 @@ pub fn writeLogHeader(writer: *std.Io.Writer, info: BuildInfo, kind: CrashKind, 
 /// `YYYY-MM-DDTHH:MM:SSZ pid=` that `writeLogHeader` begins with, at the
 /// start of a line.
 fn isEntryStart(bytes: []const u8, i: usize) bool {
-    const shape = "dddd-dd-ddTdd:dd:ddZ pid=";
+    // '#' is a digit.
+    const shape = "####-##-##T##:##:##Z pid=";
     if (i != 0 and bytes[i - 1] != '\n') return false;
     if (bytes.len - i < shape.len) return false;
     for (shape, bytes[i .. i + shape.len]) |want, got| {
-        if (want == 'd') {
+        if (want == '#') {
             if (!std.ascii.isDigit(got)) return false;
         } else if (want != got) return false;
     }

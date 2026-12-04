@@ -369,7 +369,7 @@ test "crash log: setCrashLog takes a path once, refuses an empty or too long one
 }
 
 /// A scratch directory's absolute path, OWNED; `tmp` holds it.
-fn scratchPath(tmp: *std.testing.TmpDir) ![]u8 {
+fn scratchPath(tmp: *std.testing.TmpDir) ![:0]u8 {
     return tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
 }
 
