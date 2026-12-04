@@ -65,12 +65,14 @@
             .hash = "curl-8.18.0-mFDAWBgwYAB4EgZYstPNBgx259yfzbzdyxj4Ybex-lkT",
             .lazy = true, // Only fetch when fetch module is used
         },
-        // mbedTLS - TLS for libcurl, and WebCrypto's PSA/RSA/NIST-KW. The curl
-        // package pins its own (3.6.4); configureStaticLibcurl in build.zig links
-        // THIS one into libcurl in place of it (tests/linked_libraries/versions_test.zig).
+        // mbedTLS - TLS for libcurl, and WebCrypto's PSA/RSA/NIST-KW: the
+        // upstream 3.6.8 release (tag mbedtls-3.6.8, commit 82e69999f911),
+        // compiled by src/platform/kit/curl/curl_build.zig (buildMbedtls). The
+        // curl package pins its own (3.6.4); buildStaticLibcurl links THIS one
+        // into libcurl in place of it (tests/linked_libraries/versions_test.zig).
         .mbedtls = .{
-            .url = "git+https://github.com/allyourcodebase/mbedtls#55f2af148634945e9508a3a50de2ccfe65eb971f",
-            .hash = "mbedtls-3.6.6-E4NUR4cWAACCHFSwZ5urTBPK4A6EZlm3pSUjfg4c3QAw",
+            .url = "https://codeload.github.com/Mbed-TLS/mbedtls/tar.gz/82e69999f91126589a28b70dd75b69fbcabe2711",
+            .hash = "N-V-__8AAJiVmgK8m52FlgB-3nQfNv4JiOPOA4rdnbtfFuq8",
             .lazy = true,
         },
         // nghttp2 - HTTP/2 for libcurl, compiled from this release tarball
