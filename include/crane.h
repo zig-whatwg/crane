@@ -56,7 +56,10 @@ typedef enum {
 
 typedef struct {
     uint32_t struct_size;
-    const char *snapshot_path; /* NULL: the default; "": none */
+    /* The engine's startup snapshot: pass the path of the
+     * whatwg_snapshot.bin shipped beside your program. NULL: none, with a
+     * warning; "": none. Never searched for. */
+    const char *snapshot_path;
 } crane_process_options_t;
 
 /* Once, first in main, before the embedder makes any thread that will run

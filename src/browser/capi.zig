@@ -47,6 +47,9 @@ pub const Readiness = enum(c_int) { none = 0, interactive = 1, complete = 2 };
 
 pub const ProcessOptions = extern struct {
     struct_size: u32,
+    /// The whatwg_snapshot.bin shipped beside the embedder's program
+    /// (process.zig Options.snapshot_path): null is none, with a warning;
+    /// "" none. Never searched for.
     snapshot_path: ?[*:0]const u8 = null,
 };
 
