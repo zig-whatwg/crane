@@ -17,7 +17,10 @@
 //! scavenges between observe() and the full collection, and probe which
 //! link breaks before the full collection runs: the observer (its instance
 //! still the one the registration names, by generation) and the node's
-//! wrapper (its slot).
+//! wrapper (its slot). This fixture has no host to deliver records (a page's
+//! event loop does: tests/html/worlds2_unreferenced_observers_test.zig), so
+//! it asks the registration itself whether its observer is still the one it
+//! registered.
 
 const std = @import("std");
 const test_process = @import("test_process.zig");
@@ -180,9 +183,7 @@ const observe_unreferenced =
     \\'observing'
 ;
 
-const mutate_and_read = "d.documentElement.setAttribute('a', '1'); 'mutated'";
-
-test "a MutationObserver no script names, observing a connected element, still delivers its records after scavenges and a full collection" {
+test "a MutationObserver no script names, observing a connected element, is still the observer its registration names after scavenges and a full collection" {
     var queue: DeferredTeardown = .init(std.heap.c_allocator);
     defer queue.deinit();
     var leaked_heap_blocks: usize = 0;
@@ -193,20 +194,20 @@ test "a MutationObserver no script names, observing a connected element, still d
         const element = try page.instance("d.documentElement");
         try testing.expect(registeredObserverAlive(element));
         try page.minorGC(4);
-        // The probes, before any full collection.
+        // The probes, before any full collection: which link a scavenge broke.
         const observer_alive = registeredObserverAlive(element);
         const element_wrapped = engine.hasWrapper(element);
         if (!observer_alive or !element_wrapped) std.debug.print("worlds2 #112 probe after 4 scavenges: the registered observer {s}; the element's wrapper {s}\n", .{ if (observer_alive) "is alive" else "was FREED", if (element_wrapped) "is there" else "was DROPPED" });
+        try testing.expect(observer_alive);
+        try testing.expect(element_wrapped);
         try page.fullGC();
-        try page.expect(mutate_and_read, "mutated");
-        try engine.performMicrotaskCheckpoint(page.agent);
-        try page.expect("seen.join()", "attributes:a");
+        try testing.expect(registeredObserverAlive(element));
         try page.expect("globalThis.d = null; 'dropped'", "dropped");
     }
     try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
 }
 
-test "the same observer after a full collection alone still delivers its records (the case that never broke)" {
+test "the same observer after a full collection alone is still the one its registration names (the case that never broke)" {
     var queue: DeferredTeardown = .init(std.heap.c_allocator);
     defer queue.deinit();
     var leaked_heap_blocks: usize = 0;
@@ -216,34 +217,8 @@ test "the same observer after a full collection alone still delivers its records
         try page.expect(observe_unreferenced, "observing");
         const element = try page.instance("d.documentElement");
         try page.fullGC();
-        if (!registeredObserverAlive(element)) std.debug.print("worlds2 #112 probe after a full collection alone: the registered observer was FREED\n", .{});
-        try page.expect(mutate_and_read, "mutated");
-        try engine.performMicrotaskCheckpoint(page.agent);
-        try page.expect("seen.join()", "attributes:a");
+        try testing.expect(registeredObserverAlive(element));
         try page.expect("globalThis.d = null; 'dropped'", "dropped");
-    }
-    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
-}
-
-test "control: a MutationObserver script keeps delivers its records in this fixture, with no collection" {
-    var queue: DeferredTeardown = .init(std.heap.c_allocator);
-    defer queue.deinit();
-    var leaked_heap_blocks: usize = 0;
-    {
-        const page = try Page.open(&queue, &leaked_heap_blocks);
-        defer page.close();
-        try page.expect(
-            \\globalThis.seen = [];
-            \\globalThis.d = new Document();
-            \\d.appendChild(d.createElement('e'));
-            \\globalThis.mo = new MutationObserver((records) => { for (const r of records) seen.push(r.type + ':' + r.attributeName); });
-            \\mo.observe(d.documentElement, { attributes: true });
-            \\'observing'
-        , "observing");
-        try page.expect(mutate_and_read, "mutated");
-        try engine.performMicrotaskCheckpoint(page.agent);
-        try page.expect("seen.join()", "attributes:a");
-        try page.expect("mo.disconnect(); globalThis.mo = null; globalThis.d = null; 'dropped'", "dropped");
     }
     try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
 }
