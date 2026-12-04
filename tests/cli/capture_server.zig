@@ -141,7 +141,7 @@ pub const Server = struct {
             try buffer.appendSlice(self.allocator, chunk[0..@intCast(n)]);
         };
         const head = buffer.items[0..head_end];
-        if (std.ascii.indexOfIgnoreCase(head, "expect: 100-continue") != null) {
+        if (std.ascii.findIgnoreCase(head, "expect: 100-continue") != null) {
             writeAll(conn, "HTTP/1.1 100 Continue\r\n\r\n");
         }
         const length = contentLength(head) orelse 0;

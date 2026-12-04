@@ -229,7 +229,10 @@ const Fixture = struct {
 
     /// Run `argv` (script(1) around the installer), typing `typed` on its
     /// terminal once the crash-report question appears there - or nothing,
-    /// when it never does.
+    /// when it never does. The keyboard stays open until the answer has been
+    /// taken ("crash reports: ..." is on the terminal): BSD script turns the
+    /// end of its input into an end-of-file character on the terminal, which
+    /// must not reach the shell before the answer does.
     fn runTyping(f: Fixture, argv: []const []const u8, env: *const std.process.Environ.Map, typed: []const u8) !Run {
         var child = try std.process.spawn(testing.io, .{ .argv = argv, .environ_map = env, .stdin = .pipe, .stdout = .pipe, .stderr = .ignore });
         const out_fd = child.stdout.?.handle;
@@ -250,6 +253,8 @@ const Fixture = struct {
                     if (w <= 0) break;
                     rest = rest[@intCast(w)..];
                 }
+            }
+            if (asked and child.stdin != null and std.mem.indexOf(u8, out.items, "crash reports: ") != null) {
                 child.stdin.?.close(testing.io);
                 child.stdin = null;
             }
