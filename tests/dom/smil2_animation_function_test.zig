@@ -291,17 +291,96 @@ test "from-to: interpolate from 'from' to 'to'; discrete: from for the first hal
     try expectNumber(&f, 0.5, 0, 999, 75);
     try expectNumber(&f, 1, 0, 999, 100);
 
+    // A type with no addition: "from" up to and including the half, "to"
+    // after it (Chrome and Safari; ruling small9-1, see the from-to tests
+    // below).
     var d = (try make(.{ .from = "userSpaceOnUse", .to = "objectBoundingBox" }, discrete_type)).?;
     defer d.deinit();
     try expectSample(&d, 0.4999, 0, 0, 0);
-    try expectSample(&d, 0.5, 1, 1, 0);
+    try expectSample(&d, 0.5, 0, 0, 0);
+    try expectSample(&d, 0.5001, 1, 1, 0);
     try expectSample(&d, 1, 1, 1, 0);
 
-    // Discrete from-to with keyTimes: "to" from the second key time.
+    // Discrete from-to with keyTimes: "to" after the second key time.
     var k = (try make(.{ .from = "a", .to = "b", .key_times = "0; 0.25", .calc_mode = "discrete" }, discrete_type)).?;
     defer k.deinit();
     try expectSample(&k, 0.2, 0, 0, 0);
-    try expectSample(&k, 0.25, 1, 1, 0);
+    try expectSample(&k, 0.25, 0, 0, 0);
+    try expectSample(&k, 0.2501, 1, 1, 0);
+}
+
+// Ruling small9-1 (golden rule 2, no newer spec, Chrome + Safari against
+// Firefox): a from-to or to-animation sampled discretely takes Blink's and
+// WebKit's one from-to rule. svg/animations/svgboolean-animation-1.html
+// samples a boolean from-to at exactly 2.0 s of 4 s and expects "from".
+
+test "small9 R1: a type with no addition keeps 'from' at exactly the half of a from-to, and the underlying value of a to-animation" {
+    var d = (try make(.{ .from = "false", .to = "true" }, discrete_type)).?;
+    defer d.deinit();
+    try expectSample(&d, 0.5, 0, 0, 0);
+    try expectSample(&d, 0.500001, 1, 1, 0);
+    // calcMode paced written: the same.
+    var p = (try make(.{ .from = "false", .to = "true", .calc_mode = "paced" }, discrete_type)).?;
+    defer p.deinit();
+    try expectSample(&p, 0.5, 0, 0, 0);
+    try expectSample(&p, 0.75, 1, 1, 0);
+
+    // A to-animation: the underlying value (no contribution) at the half.
+    var t = (try make(.{ .to = "b" }, discrete_type)).?;
+    defer t.deinit();
+    try testing.expect((try af.effectValue([]const u8, StringOps{}, &t, &.{"b"}, t.sample(0.5, null), 0, null)) == null);
+    try testing.expectEqualStrings("b", (try af.effectValue([]const u8, StringOps{}, &t, &.{"b"}, t.sample(0.500001, null), 0, null)).?);
+    // The end of the simple duration is "to" (Blink: percentage == 1).
+    try expectSample(&t, 1, 1, 1, 0);
+}
+
+test "small9 R2: calcMode discrete from-to or to with keyTimes switches after the second key time, for any type" {
+    var k = (try make(.{ .from = "10", .to = "20", .key_times = "0;0.25", .calc_mode = "discrete" }, additive_type)).?;
+    defer k.deinit();
+    try expectSample(&k, 0.2499, 0, 0, 0);
+    try expectSample(&k, 0.25, 0, 0, 0);
+    try expectSample(&k, 0.2501, 1, 1, 0);
+    try expectNumber(&k, 0.25, 0, 0, 10);
+    try expectNumber(&k, 0.26, 0, 0, 20);
+
+    var t = (try make(.{ .to = "20", .key_times = "0;0.25", .calc_mode = "discrete" }, additive_type)).?;
+    defer t.deinit();
+    try expectSample(&t, 0.25, 0, 0, 0);
+    try expectSample(&t, 0.2501, 1, 1, 0);
+}
+
+test "small9 R3: a type with no addition ignores calcMode linear's keyTimes 0;1 and switches after the half" {
+    var d = (try make(.{ .from = "false", .to = "true", .key_times = "0;1" }, discrete_type)).?;
+    defer d.deinit();
+    try expectSample(&d, 0.25, 0, 0, 0);
+    try expectSample(&d, 0.5, 0, 0, 0);
+    try expectSample(&d, 0.75, 1, 1, 0);
+    try expectSample(&d, 1, 1, 1, 0);
+}
+
+test "small9 unchanged: calcMode discrete without keyTimes switches AT the half; values lists switch at each boundary" {
+    // Written discrete: Blink and WebKit snap the percentage to 0 below the
+    // half and 1 from it, Gecko floors - all three "to" at exactly 0.5
+    // (svg/animations/animate-elem-02-t-drt.html samples 2.0 s of 4 s).
+    var n = (try make(.{ .from = "200", .to = "20", .calc_mode = "discrete" }, additive_type)).?;
+    defer n.deinit();
+    try expectSample(&n, 0.4999, 0, 0, 0);
+    try expectSample(&n, 0.5, 1, 1, 0);
+    var b = (try make(.{ .from = "false", .to = "true", .calc_mode = "discrete" }, discrete_type)).?;
+    defer b.deinit();
+    try expectSample(&b, 0.5, 1, 1, 0);
+    var t = (try make(.{ .to = "b", .calc_mode = "discrete" }, discrete_type)).?;
+    defer t.deinit();
+    try testing.expectEqualStrings("b", (try af.effectValue([]const u8, StringOps{}, &t, &.{"b"}, t.sample(0.5, null), 0, null)).?);
+
+    // A values list: floor(p * n) in all three browsers.
+    var v = (try make(.{ .values = "false;true" }, discrete_type)).?;
+    defer v.deinit();
+    try expectSample(&v, 0.5, 1, 1, 0);
+    var w = (try make(.{ .values = "a;b;c", .key_times = "0;0.25;0.5", .calc_mode = "discrete" }, discrete_type)).?;
+    defer w.deinit();
+    try expectSample(&w, 0.25, 1, 1, 0);
+    try expectSample(&w, 0.5, 2, 2, 0);
 }
 
 test "to: from the underlying value; discrete to (SVG 2.10): the underlying value for the first half" {
