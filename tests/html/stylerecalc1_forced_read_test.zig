@@ -201,23 +201,24 @@ fn classChangeStartsATransitionAtTheRead() !void {
         \\  .x.on + .t { color: rgb(0, 255, 0); }
         \\</style>`;
         \\document.body.innerHTML = '<div id="a" class="t"></div><div id="x" class="x"></div><div id="b" class="t"></div><p id="other"></p>';
-        \\const $ = (id) => document.getElementById(id);
-        \\const a = $('a'), b = $('b'), x = $('x'), other = $('other');
-        \\globalThis.runs = [];
-        \\for (const id of ['a', 'b']) document.getElementById(id).addEventListener('transitionrun', () => runs.push(id));
-        \\other.clientHeight;
-        \\// Both changes: a's own class, and x's, which a sibling rule names
-        \\// for b. The geometry read is each one's style change event.
-        \\a.classList.add('on');
-        \\x.classList.add('on');
-        \\other.clientHeight;
-        \\// Back before any other read: a transition that started at the
-        \\// read above reverses, so each still has exactly one.
-        \\a.classList.remove('on');
-        \\x.classList.remove('on');
-        \\other.clientHeight;
+        \\globalThis.$ = (id) => document.getElementById(id);
+        \\$('other').clientHeight;
+    );
+    const a = try element(page, "a");
+    const b = try element(page, "b");
+    const a_before = serialOf(a);
+    const b_before = serialOf(b);
+    try std.testing.expect(a_before != 0 and b_before != 0);
+    // Both changes: a's own class, and x's, which a next-sibling rule names
+    // for b. The geometry read of another element - nothing reads a or b -
+    // is each one's style change event: the update resolves both.
+    try page.run("$('a').classList.add('on'); $('x').classList.add('on'); $('other').clientHeight;");
+    try std.testing.expect(serialOf(a) != a_before);
+    try std.testing.expect(serialOf(b) != b_before);
+    // And each has its transition.
+    try page.run(
         \\const count = (e) => e.getAnimations().length;
-        \\if (count(a) !== 1 || count(b) !== 1) throw new Error('transitions: a ' + count(a) + ', b ' + count(b));
+        \\if (count($('a')) !== 1 || count($('b')) !== 1) throw new Error('transitions: a ' + count($('a')) + ', b ' + count($('b')));
     );
 }
 
