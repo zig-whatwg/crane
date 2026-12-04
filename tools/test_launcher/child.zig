@@ -1216,6 +1216,9 @@ test "real processes: the Crane test runner fails a test that leaves process sta
         .{ .name = "leaves the process starting", .first = .log_err, .says = "process_start.phase: not_started -> starting" },
         .{ .name = "ends the process", .first = .log_err, .says = "process_start.phase: not_started -> ended" },
         .{ .name = "leaves the active cleanup coordinator set", .first = .log_err, .says = "global src/runtime/cleanup_coordinator.zig active_coordinator: " },
+        // A failure's output names its error, though the error began on
+        // another thread and its trace there is lost (lane flakes9).
+        .{ .name = "fails with an error its own thread returned", .first = .fail, .says = "the test failed: error.ReturnedByItsOwnThread" },
     };
     try testing.expectEqual(cases.len, md.names.len);
     var all: [cases.len]u32 = undefined;
