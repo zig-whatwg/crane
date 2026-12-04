@@ -182,6 +182,13 @@ pub const StartupRequest = struct {
     /// The tests' copy (`Startup.test_import`): the options module
     /// `Engine.startupTestOptions` made, to which the adapter adds `path`.
     test_options: *std.Build.Step.Options,
+    /// Where the adapter lists every file of its startup data a program
+    /// reads when it starts - the tests' copy and the installed one. The
+    /// root build declares each an input of every Run step that runs an
+    /// executable the engine was linked into, so a step whose executable
+    /// did not change still runs again when the startup data did, instead
+    /// of replaying a result made with another (GitHub #105).
+    inputs: *std.ArrayList(std.Build.LazyPath),
     /// What every run of such a program needs for the modules it shares
     /// with the tests (-Dsanitize-thread: their suppressions file, as an
     /// input, from the build root); null: none.

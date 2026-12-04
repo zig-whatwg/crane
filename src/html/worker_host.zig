@@ -1483,6 +1483,7 @@ pub const WorkerHost = struct {
     fn openInspection(self: *Self, thread: *WorkerThread, opening: worker_inspection.Opening) void {
         var with_record = opening;
         with_record.overrides = .{ .record = &self.devtools_overrides, .allocator = self.allocator };
+        with_record.fetches = &self.agent_host.fetches;
         const relay = worker_inspection.Slot.open(self.browser_scope, with_record) orelse return;
         self.inspection = relay;
         thread.loop.inspector = relay.channel();

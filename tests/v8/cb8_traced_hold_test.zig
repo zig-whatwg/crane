@@ -350,7 +350,7 @@ test "a hold its owner releases after the agent's end reads empty and is release
 // wrapped: 32 bytes of V8's handles, a map entry and a key for every node
 // REMOVED under a subtree MutationObserver (DOM "remove" step 15 gives each a
 // transient registered observer). Now the node's wrapper slot is simply not
-// droppable (engine.keepNodeWrapperInYoungCollections), decided where the node
+// droppable (engine.keepWrapperInYoungCollections), decided where the node
 // is marked if it has a wrapper and where it is wrapped if not: nothing is
 // made for an unwrapped node, and nothing is written on a wrapper.
 

@@ -314,7 +314,7 @@ pub fn call_toBlob(instance: *runtime.Instance, _callback: callbacks.BlobCallbac
     // 4.2. "Queue an element task on the canvas blob serialization task
     //    source given the canvas element".
     const global = realmGlobal(instance.ctx) orelse return;
-    const loop = instance.ctx.getOptionalEventLoop() orelse return error.InvalidStateError;
+    if (instance.ctx.getOptionalEventLoop() == null) return error.InvalidStateError;
     const task = try allocator.create(BlobTask);
     task.* = .{
         .allocator = allocator,
@@ -325,12 +325,14 @@ pub fn call_toBlob(instance: *runtime.Instance, _callback: callbacks.BlobCallbac
     };
     callback_owned = false;
     file_owned = false;
-    var queued: runtime.EventLoopTask = .{ .callback = BlobTask.run, .context = task, .drop = BlobTask.drop, .source = .canvas_blob_serialization };
-    if (interfaces.Node.get_ownerDocument(instance) catch null) |document| {
-        queued.document = document;
-        queued.document_generation = runtime.SlabAllocator.generationOf(document);
-    }
-    loop.queueTask(queued);
+    // The canvas's OWN relevant global names the task, the HTML text's
+    // reading - not its node document's, as dom.element_tasks reads every
+    // other element task ([ruling queuetask1-3]): Chrome 157 and 158,
+    // Firefox 161 and Safari 27.0 all call back for a canvas of a
+    // createHTMLDocument document and for one adopted into a frame that is
+    // then removed (lane queuetask1's probe, 2026-12-03). It named the
+    // canvas's node Document before, so both were dropped.
+    runtime.global_tasks.queueGlobalTask(global, .canvas_blob_serialization, BlobTask.run, task, BlobTask.drop) catch BlobTask.drop(task);
 }
 
 /// The global of `realm`.

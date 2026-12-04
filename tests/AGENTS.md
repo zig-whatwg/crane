@@ -132,7 +132,10 @@ back, in Debug code): suites that link no V8 and swap no allocator pay the
 same share as the rest. The drop-in and the scribble are memsets; from the
 per-suite split they add about 0-3% over the check alone.
 A test that needs this build's V8 snapshot imports `test_snapshot` (tests/v8),
-never a path under `zig-out/`.
+never a path under `zig-out/`. A test build's Browser or Process started with no
+snapshot path restores its own build graph's snapshot and fails
+(`error.SnapshotRefused`) without it; nothing searches the working directory
+(src/browser/process.zig `build_startup_data`, GitHub #105).
 
 **Logs in a test executable.** The runner compiles `std.log` at .info and
 prints at .warn while a test runs (`testing.log_level`, which a test may lower

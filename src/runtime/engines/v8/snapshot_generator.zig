@@ -23,7 +23,10 @@
 //!    restored isolate takes back once (interface_bindings.
 //!    takeSnapshotTemplates): its one copy of them. Every other template is
 //!    made on first use.
-//! 6. The blob, then its build stamp (the external-reference count).
+//! 6. The blob, then its build stamp: the engine build, the digests of the
+//!    tables the blob addresses by position (the constructs table, the
+//!    snapshot templates' member tables, the external-reference layout) and
+//!    the external-reference count (snapshot_loader.zig `stamp_magic`).
 //!
 //! What it no longer holds - every interface object, in both contexts - cost
 //! every restored isolate 1.42 MB and every restored realm ~860 KB it never
@@ -345,10 +348,13 @@ fn generate(init: std.process.Init, log: *Log) !void {
     defer file.close(io);
     try file.writeStreamingAll(io, blob_data);
     // The build stamp: the loader restores only a blob made by its own
-    // engine build against its own external-reference table
-    // (snapshot_loader.splitStamp).
+    // engine build from its own tables - the constructs, the snapshot
+    // templates, the external-reference layout registered in step 2 - and
+    // against as many external references (snapshot_loader.splitStamp).
     var stamp: [v8.snapshot_loader.stamp_len]u8 = undefined;
     v8.snapshot_loader.writeStamp(&stamp, stats.count, v8.snapshot_loader.build_id);
+    const tables = v8.snapshot_loader.tablesHere();
+    log.print("  Stamp: engine build {s}, constructs {x:0>16} ({d} entries), templates {x:0>16}, reference layout {x:0>16}, {d} references\n", .{ v8.snapshot_loader.build_id, tables.constructs, tables.constructs_count, tables.templates, tables.references, stats.count });
     try file.writeStreamingAll(io, &stamp);
 
     // Free snapshot data

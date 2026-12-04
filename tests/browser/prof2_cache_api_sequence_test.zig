@@ -11,6 +11,7 @@
 const std = @import("std");
 const testing = std.testing;
 const Browser = @import("browser").Browser;
+const platform = @import("platform");
 const storage = @import("storage");
 
 const page_url = "https://example.test/";
@@ -39,14 +40,28 @@ fn launch(browser: *Browser, comptime body: []const u8) !void {
     testing.allocator.free(try evaluate(browser, source));
 }
 
+/// The guard on a settle-wait: a promise unsettled this long is a hang.
+const settle_guard_s = 120;
+
+/// The page's answer, once its promise has settled.
+/// Waits for the condition, not for a count of turns, with real time only
+/// as the guard against a promise that never settles: runEventLoopBlocking
+/// returns once nothing is pending, so a turn spent waiting on another
+/// thread is not the 10 ms it is given, and with a profile directory each
+/// operation is a job on the Browser's storage sequence that commits to
+/// disk (kit/sqlite, synchronous=FULL: an fsync each). Under write load the
+/// turns ran out first - prof1_cache_api_persistence_test's error.TimedOut
+/// in 7 of 10 runs on server1 beside three writers fsyncing 128 MB files,
+/// and this file's in 1 of 5 (lane flakes9, queue 188).
 fn awaitAnswer(browser: *Browser) ![]u8 {
-    for (0..4000) |_| {
+    const guard_ns = platform.monotonicNow().ns + settle_guard_s * std.time.ns_per_s;
+    while (true) {
         const answer = try evaluate(browser, "globalThis.answer");
         if (!std.mem.eql(u8, answer, "pending")) return answer;
         testing.allocator.free(answer);
+        if (platform.monotonicNow().ns > guard_ns) return error.NeverSettled;
         _ = try browser.runEventLoopBlocking(10);
     }
-    return error.TimedOut;
 }
 
 fn expectInPage(browser: *Browser, comptime body: []const u8, want: []const u8) !void {
@@ -68,6 +83,10 @@ fn onThread(comptime case: fn () anyerror!void) !void {
         failure: ?anyerror = null,
         fn thread(self: *@This()) void {
             case() catch |err| {
+                // Its trace is this thread's: printed here, where the error
+                // began. The test returns only the error, and its own trace
+                // starts at that return (lane flakes9, queue 188).
+                if (@errorReturnTrace()) |trace| std.debug.dumpErrorReturnTrace(trace);
                 self.failure = err;
             };
         }

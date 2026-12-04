@@ -40,6 +40,8 @@ const runtime = @import("runtime");
 const html = @import("html");
 const inspection = html.worker_inspection;
 const WorkerSession = @import("worker_session.zig").WorkerSession;
+const worker_fetch_observer = @import("worker_fetch_observer.zig");
+const AgentFetches = @import("fetch").algorithms.AgentFetches;
 
 const log = std.log.scoped(.devtools);
 
@@ -244,6 +246,12 @@ pub const WorkerDoor = struct {
         }
         relay.id = self.next_id;
         self.next_id += 1;
+        // The worker's requests report to its sessions from now on, on this
+        // thread (F3c1): its agent's own observer is the relay's.
+        if (opening.fetches) |fetches| {
+            relay.fetches = fetches;
+            fetches.observer = worker_fetch_observer.observerFor(relay);
+        }
         // The event's reference, which the target keeps.
         _ = self.postLocked(.{ .created = relay.retain() });
         return relay.htmlRelay();
@@ -300,6 +308,13 @@ pub const WorkerRelay = struct {
     /// Its end was reported (`ending`): what its channel held has run, and
     /// the channel is closed.
     ended: bool = false,
+    /// Its worker agent's fetches, whose own observer (AgentFetches.observer)
+    /// is this relay's while it stands (worker_fetch_observer.zig): set as
+    /// the relay opens, cleared at `ending`. BORROWED.
+    fetches: ?*AgentFetches = null,
+    /// Its requests in flight, for its sessions' Network events
+    /// (worker_fetch_observer.zig).
+    net: worker_fetch_observer.State = .{},
 
     fn create(door: *WorkerDoor, opening: inspection.Opening) Allocator.Error!*WorkerRelay {
         const allocator = door.allocator;
@@ -335,6 +350,8 @@ pub const WorkerRelay = struct {
         if (self.refs.fetchSub(1, .acq_rel) != 1) return;
         std.debug.assert(self.sessions.items.len == 0);
         self.sessions.deinit(self.allocator);
+        // Emptied at `ending`; a relay that never reached it made no request.
+        self.net.deinit(self.allocator);
         self.channel.release();
         if (self.link) |link| link.release();
         self.allocator.free(self.script_url);
@@ -493,6 +510,13 @@ pub const WorkerRelay = struct {
         // channel.
         self.runPending();
         self.ended = true;
+        // The worker's requests report to no one from here on: its agent's
+        // fetches end after this (their own end and the realm's), and none of
+        // their hooks may reach the relay's sessions or state (#114's rule:
+        // the observer goes on the thread that reads it, first).
+        if (self.fetches) |fetches| fetches.observer = null;
+        self.fetches = null;
+        self.net.deinit(self.allocator);
         // Inspector.targetCrashed after Target.closeTarget is the devtools
         // thread's, to every session it reported attached, once it hears
         // `destroyed` below: the answers written here come first.

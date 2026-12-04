@@ -73,6 +73,10 @@ pub const Implementation = struct {
     declarative_refresh: *const fn (document: *runtime.Instance, input: []const u8, meta: ?*runtime.Instance) void,
     set_iframe_load_in_progress: *const fn (document: *runtime.Instance, in_progress: bool) void,
     is_iframe_load_muted: *const fn (document: *runtime.Instance) bool,
+    /// An iframe's or frame's initial about:blank `document` whose container
+    /// load event steps ran as it was inserted: its window's pageshow
+    /// (Document's lifecycleShowInitialAboutBlank, [ruling small8-1]).
+    show_initial_about_blank: *const fn (document: *runtime.Instance) void,
     delay_load_event: *const fn (document: *runtime.Instance) void,
     undelay_load_event: *const fn (document: *runtime.Instance) void,
 };
@@ -407,6 +411,17 @@ pub fn setIframeLoadInProgress(document: *runtime.Instance, in_progress: bool) v
 pub fn isIframeLoadMuted(document: *runtime.Instance) bool {
     const impl = implementation.get() orelse return false;
     return impl.is_iframe_load_muted(document);
+}
+
+/// "Process the iframe attributes" step 2.3 and "process the frame
+/// attributes" step 3 kept `document`, the frame's initial about:blank, and
+/// ran its container's load event steps: now its window's pageshow, as all
+/// three browsers fire it after the frame's load (a stated deviation:
+/// Document's lifecycleShowInitialAboutBlank). The caller has checked that
+/// the container's listeners left the document alive.
+pub fn showInitialAboutBlank(document: *runtime.Instance) void {
+    const impl = implementation.get() orelse return;
+    impl.show_initial_about_blank(document);
 }
 
 /// HTML "delay the load event": `document`'s load event - "the end" step 8 -
