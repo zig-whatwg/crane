@@ -1,6 +1,7 @@
 # Testing: Compare two runners only with each runner's own snapshot
 
 **Date**: 2026-09-27
+**Status** (2026-12-03, lane snapstamp1): no process searches its working directory for a snapshot any more (GitHub #105, src/browser/process.zig): a runner restores only the whatwg_snapshot.bin beside its executable, or starts without one and warns, and a test build restores its own build graph's snapshot. Keep a runner and its snapshot together as below; the working-directory hazard itself is gone.
 **Lesson**: The WPT runner loads `zig-out/bin/whatwg_snapshot.bin` relative to its working directory, whatever binary it is. A runner copied aside for an A/B still loads whatever snapshot the last build wrote.
 
 **Why**: Browser.zig's snapshot paths are relative (`zig-out/bin/whatwg_snapshot.bin` first). The snapshot's stamp checks only the external-reference count, so a snapshot from another build is accepted whenever the counts match. That leaves a lane's runner running on main's templates and callbacks.

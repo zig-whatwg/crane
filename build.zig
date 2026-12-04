@@ -908,6 +908,98 @@ fn checkNoEnvironmentCopies(b: *std.Build, check: *std.Build.Step) void {
     }
 }
 
+/// Whether `run` runs an executable the engine was linked into - its
+/// producer (`addRunArtifact`) or an artifact on its command line (the test
+/// launcher runs a test executable that way) - by the build's own record of
+/// its links (`Engine.isLinkedInto`).
+fn runsEngine(run: *std.Build.Step.Run, engine: *const engine_build.Engine) bool {
+    if (run.producer) |exe| if (engine.isLinkedInto(exe.root_module)) return true;
+    for (run.argv.items) |arg| switch (arg) {
+        .artifact => |a| if (engine.isLinkedInto(a.artifact.root_module)) return true,
+        else => {},
+    };
+    return false;
+}
+
+/// Whether `a` and `b` name the same file a step generates.
+fn sameGeneratedPath(a: std.Build.LazyPath, b: std.Build.LazyPath) bool {
+    if (a != .generated or b != .generated) return false;
+    return a.generated.index == b.generated.index and a.generated.up == b.generated.up and
+        std.mem.eql(u8, a.generated.sub_path, b.generated.sub_path);
+}
+
+/// The Run steps every top-level step reaches that run an executable the
+/// engine was linked into and read its startup data `inputs` when it starts:
+/// all of them but the steps that MAKE that data (the snapshot generator's
+/// runs, and whatever those depend on) - which would otherwise depend on
+/// their own output.
+fn startupDataReaders(b: *std.Build, engine: *const engine_build.Engine, inputs: []const std.Build.LazyPath) std.ArrayList(*std.Build.Step.Run) {
+    var makers: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    var stack: std.ArrayList(*std.Build.Step) = .empty;
+    for (inputs) |input| if (input == .generated) {
+        stack.append(b.allocator, b.graph.generated_files.items[@backingInt(input.generated.index)]) catch @panic("OOM");
+    };
+    while (stack.pop()) |step| {
+        if ((makers.getOrPut(b.allocator, step) catch @panic("OOM")).found_existing) continue;
+        stack.appendSlice(b.allocator, step.dependencies.items) catch @panic("OOM");
+    }
+    var readers: std.ArrayList(*std.Build.Step.Run) = .empty;
+    var seen: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    for (b.top_level_steps.values()) |top| stack.append(b.allocator, &top.step) catch @panic("OOM");
+    while (stack.pop()) |step| {
+        if ((seen.getOrPut(b.allocator, step) catch @panic("OOM")).found_existing) continue;
+        if (step.cast(std.Build.Step.Run)) |run| {
+            if (!makers.contains(step) and runsEngine(run, engine)) readers.append(b.allocator, run) catch @panic("OOM");
+        }
+        stack.appendSlice(b.allocator, step.dependencies.items) catch @panic("OOM");
+    }
+    return readers;
+}
+
+/// Whether `run` declares `input` among its file inputs.
+fn declaresInput(run: *const std.Build.Step.Run, input: std.Build.LazyPath) bool {
+    for (run.file_inputs.items) |declared| if (sameGeneratedPath(declared, input)) return true;
+    return false;
+}
+
+/// Make each file of the engine's startup data (`inputs`, the adapter's
+/// `StartupRequest.inputs`) an input of every Run step that runs an
+/// executable the engine was linked into (`startupDataReaders`): the test
+/// launcher's run of a test executable, the WPT runner's, gc_bench's, the
+/// console's. Zig runs a step again when a declared input changes, so a
+/// changed snapshot - another tree's tables, another engine build - reruns
+/// every step that read the old one, instead of replaying its cached result
+/// (GitHub #105). Called once every step exists, at the end of `build`.
+fn declareStartupInputs(b: *std.Build, engine: *const engine_build.Engine, inputs: []const std.Build.LazyPath) void {
+    for (startupDataReaders(b, engine, inputs).items) |run| {
+        for (inputs) |input| if (!declaresInput(run, input)) run.addFileInput(input);
+    }
+}
+
+/// Fail `check` naming every Run step that runs an executable the engine
+/// was linked into and does not declare each file of the engine's startup
+/// data (`inputs`, the adapter's `StartupRequest.inputs`) as an input: Zig
+/// caches a Run step on its executable and its declared inputs, so such a
+/// step replays a result made with ANOTHER snapshot when only the snapshot
+/// changed - a test executable's run is cached on the executable's bytes
+/// (the launcher's "digest" seed). GitHub #105; the step
+/// check-startup-inputs, part of `test`.
+fn checkStartupInputs(b: *std.Build, engine: *const engine_build.Engine, inputs: []const std.Build.LazyPath, check: *std.Build.Step) void {
+    var missing: std.ArrayList(u8) = .empty;
+    var count: usize = 0;
+    for (startupDataReaders(b, engine, inputs).items) |run| {
+        for (inputs) |input| if (!declaresInput(run, input)) {
+            count += 1;
+            missing.print(b.allocator, "\n  {s}", .{run.step.name}) catch @panic("OOM");
+            break;
+        };
+    }
+    if (count > 0) check.dependOn(&b.addFail(b.fmt(
+        "{d} Run step(s) run an executable the engine was linked into without declaring the engine's startup data as an input, so a changed snapshot would replay their cached results (GitHub #105; build.zig declareStartupInputs):{s}",
+        .{ count, missing.items },
+    )).step);
+}
+
 fn useCraneTestRunner(b: *std.Build, test_exe: *std.Build.Step.Compile, engine: *const engine_build.Engine, name: []const u8, checks: StateChecks, standalone: StandaloneRuntime, members: []const SuiteGroup, many_browsers: bool, log_level: ?std.log.Level) bool {
     const root = test_exe.root_module;
     const wf = b.addWriteFiles();
@@ -2139,6 +2231,11 @@ fn withCapability(b: *std.Build, list: []const []const u8, capability: []const u
 
 /// What every module graph shares, decided once in build().
 const ModuleConfig = struct {
+    /// What the graph's browser module imports as "startup_data" (browser
+    /// process.zig): the tests' copy of the engine's startup data for the
+    /// test graph - an options module whose `path` is it - and an empty one
+    /// for a products' graph.
+    startup_data: *std.Build.Module,
     optimize: std.builtin.OptimizeMode,
     build_options: *std.Build.Step.Options,
     debug_options: *std.Build.Step.Options,
@@ -2569,7 +2666,26 @@ pub fn build(b: *std.Build) void {
     // WPT runner, the one its build names (runnerGraph). docs/platform-
     // protocol.md 1.1.
     const target_platform: Platform = chosen_platform.platform;
+
+    // The engine's startup data for its own tests (its build file's
+    // `facts.startup`): THIS build's, made by the adapter where it makes the
+    // rest of its startup data (below, `addStartupData`) and passed by path,
+    // so the tests depend on it. Never a file found from the current
+    // directory: a stale one there made three snapshot tests fail and, where
+    // there was none, all of them skip (feature queue, 2026-11-01). The test
+    // graph's browser module takes the same path as its default
+    // ("startup_data": browser process.zig), so every test harness's Browser
+    // starts from the snapshot of the build graph it was built in - never a
+    // working directory's, which on 2026-12-03 was another tree's in a shared
+    // pool mirror (GitHub #105). The products' graphs take none: a product
+    // passes the snapshot beside its own executable.
+    const engine_startup_tests = engine.startupTestOptions(b);
+    const engine_startup_test_module: ?*std.Build.Module = if (engine_startup_tests) |startup_tests| startup_tests.createModule() else null;
+    const no_startup_data = b.addOptions().createModule();
+    const tests_startup_data = engine_startup_test_module orelse no_startup_data;
+
     const module_config: ModuleConfig = .{
+        .startup_data = if (target_platform == platform_build.tests_platform) tests_startup_data else no_startup_data,
         .optimize = optimize,
         .build_options = build_options,
         .dom_options = dom_options,
@@ -2587,7 +2703,11 @@ pub fn build(b: *std.Build) void {
         .impl_names = implModuleNames(b),
     };
     const crane_graph = addCraneModules(b, target, target_platform, module_config, true);
-    const testing_graph = if (target_platform == platform_build.tests_platform) crane_graph else addCraneModules(b, target, platform_build.tests_platform, module_config, false);
+    const testing_graph = if (target_platform == platform_build.tests_platform) crane_graph else testing: {
+        var testing_config = module_config;
+        testing_config.startup_data = tests_startup_data;
+        break :testing addCraneModules(b, target, platform_build.tests_platform, testing_config, false);
+    };
 
     // The WPT runner's two builds (tests/wpt_runner/build_mode.zig
     // `RunnerBuild`; the user, 2026-11-09: "I want our WPT to only ever run
@@ -2980,15 +3100,6 @@ pub fn build(b: *std.Build) void {
         if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) test_step.dependOn(&run_poisoning_tests.step);
         b.top_level_steps.get("test-launcher").?.step.dependOn(&run_poisoning_tests.step);
     }
-
-    // The engine's startup data for its own tests (its build file's
-    // `facts.startup`): THIS build's, made by the adapter where it makes the
-    // rest of its startup data (below, `addStartupData`) and passed by path,
-    // so the tests depend on it. Never a file found from the current
-    // directory: a stale one there made three snapshot tests fail and, where
-    // there was none, all of them skip (feature queue, 2026-11-01).
-    const engine_startup_tests = engine.startupTestOptions(b);
-    const engine_startup_test_module: ?*std.Build.Module = if (engine_startup_tests) |startup_tests| startup_tests.createModule() else null;
 
     // What -Dtarget can build without running anything there: the artifacts
     // that link no engine are built (libwhatwg, the image codecs, the platform
@@ -4753,7 +4864,11 @@ pub fn build(b: *std.Build) void {
     // every engine-running program below waits for; null when the engine
     // has none. Its programs share the test executables' modules, so they
     // link the engine as the tests do, and under -Dsanitize-thread run with
-    // the tests' suppressions (useTsanSuppressions).
+    // the tests' suppressions (useTsanSuppressions). `engine_startup_inputs`
+    // collects every file of it a program reads when it starts, which each
+    // Run step of such a program declares as an input (`declareStartupInputs`,
+    // at the end of this function; GitHub #105).
+    var engine_startup_inputs: std.ArrayList(std.Build.LazyPath) = .empty;
     const engine_startup_install: ?*std.Build.Step = if (engine_startup_tests) |startup_tests| engine.addStartupData(b, .{
         .modules = &.{
             .{ .name = "runtime", .module = runtime_mod },
@@ -4763,6 +4878,7 @@ pub fn build(b: *std.Build) void {
         },
         .link = tests_engine_link,
         .test_options = startup_tests,
+        .inputs = &engine_startup_inputs,
         .prepare_run = if (sanitize_thread_option) &useTsanSuppressions else null,
         .run_environment = if (sanitize_thread_option) &tsan_suppressions_environment else &.{},
     }) else null;
@@ -7429,6 +7545,14 @@ pub fn build(b: *std.Build) void {
         }
     }
 
+    // Every Run step of an executable the engine was linked into declares
+    // the engine's startup data as an input (checkStartupInputs), so a
+    // changed snapshot runs it again: part of the whole test run.
+    declareStartupInputs(b, &engine, engine_startup_inputs.items);
+    const startup_inputs_step = b.step("check-startup-inputs", "Check that every Run step of an executable that links the engine declares the engine's startup data as an input, so a changed snapshot never replays a cached result (nothing is compiled)");
+    checkStartupInputs(b, &engine, engine_startup_inputs.items, startup_inputs_step);
+    if ((spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) and test_selection.file == null) test_step.dependOn(startup_inputs_step);
+
     // No Run step replays the configure-time environment from a cached
     // configuration (checkNoEnvironmentCopies): part of check-configure-cache.
     checkNoEnvironmentCopies(b, configure_environment_step);
@@ -9156,6 +9280,10 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     // The Browser's Clear-Site-Data handler clears its service worker
     // registrations (src/browser/clear_site_data.zig).
     browser_mod.addImport("service_worker", service_worker_mod);
+    // A test graph's own engine startup data, which a Browser started with
+    // no snapshot path restores from; none in a products' graph
+    // (ModuleConfig.startup_data; GitHub #105).
+    browser_mod.addImport("startup_data", config.startup_data);
 
     // WebDriver module - W3C WebDriver protocol implementation for wptrunner
     const webdriver_mod = graphModule(b, public, "webdriver", .{

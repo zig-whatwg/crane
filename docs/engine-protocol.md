@@ -825,7 +825,15 @@ V8, Crane's heap snapshot, with its generator and the steps `snapshot-generator`
 and `snapshot` - and returns its install, which the console, gc_bench and both
 WPT runners wait for; `engine.startupTestOptions(b)` makes, before the tests
 are wired, the options module through which the adapter's tests get their
-copy; an engine with no startup data answers null.
+copy - and, as `startup_data`, the test graph's browser module, whose Browsers
+restore it when given no snapshot path; an engine with no startup data answers
+null. The request's `inputs` list is where the adapter names every file of it
+a program reads when it starts (for V8 the tests' copy and the installed
+one): the root build makes each an input of every Run step that runs an
+executable the engine was linked into (`declareStartupInputs`, held by
+`check-startup-inputs`), so a step whose executable did not change runs again
+when the startup data did, instead of replaying a result made with another
+(GitHub #105).
 
 The protocol's own build file, `src/runtime/engine_build_protocol.zig`, keeps
 the list of adapters (`adapters`: every adapter's build file, by `-Dengine`
