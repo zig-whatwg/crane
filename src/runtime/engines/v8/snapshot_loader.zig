@@ -395,7 +395,7 @@ pub fn tablesHere() Tables {
         .constructs = constructs_digest,
         .constructs_count = interface_bindings.constructs.len,
         .templates = templates_digest,
-        .references = ext_refs.getExternalReferenceStats().layout,
+        .references = ext_refs.getLayoutDigest(),
     };
 }
 

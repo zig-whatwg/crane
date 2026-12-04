@@ -385,6 +385,12 @@ fn registerAllNamespaceCallbacks() void {
     }
 }
 
+/// The digest of the table's layout so far (`Registration.layoutDigest`):
+/// what a snapshot's stamp carries, without hashing the addresses.
+pub fn getLayoutDigest() u64 {
+    return runtime_registration.layoutDigest();
+}
+
 /// Get the count of registered external references
 pub fn getExternalReferenceCount() usize {
     return runtime_registration.count;
