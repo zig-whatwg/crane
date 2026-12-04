@@ -701,6 +701,39 @@ fn refreshIntervalFromPlatform(frames: *Frames) void {
     frames.interval_ns = @intCast(interval);
 }
 
+/// HTML 8.1.7.3, the window event loop's in-parallel steps, at the first
+/// task boundary past a refresh moment: each of the loop's frame clocks
+/// whose refresh moment has passed has its rendering opportunity now -
+/// its last render opportunity time set and its rendering task queued
+/// (`frameTimerFired`) - rather than when its timer runs. The steps run "in
+/// parallel", at the opportunity, whatever the loop is running: Chromium
+/// posts BeginMainFrame from the compositor thread when the vsync arrives,
+/// and the main thread's selector orders it by that post among the page's
+/// tasks (base/task/sequence_manager/task_queue_selector.cc
+/// SelectWorkQueueToService); Gecko's vsync observer posts the refresh tick
+/// at the vsync (layout/base/nsRefreshDriver.cpp, VsyncRefreshDriverTimer).
+/// The timer counts whole milliseconds (`schedule`) and runs in a turn's
+/// timer step, up to a millisecond and some turns after the moment, by
+/// which time the tasks queued after the moment had run ahead of the
+/// frame: the place the drain marked for it (EventLoop.render_mark) lasts
+/// one turn. So the loop calls this right after its drain, where that mark
+/// stands. An idle loop still wakes for the timer, the frame clock's only
+/// wake-up (lane timeline1: web-animations/timing-model/timelines/
+/// document-timelines.html read a srcdoc iframe's timeline as 0 in 28 of 100
+/// runs - the iframe's load ran ahead of a frame stamped before the
+/// iframe's time origin, and the test's requestAnimationFrame after that
+/// load ran in it).
+pub fn deliverPassedOpportunities(loop: *EventLoop) void {
+    var index: usize = 0;
+    while (index < loop.frame_clocks.items.len) : (index += 1) {
+        const frames = loop.frame_clocks.items[index];
+        const id = frames.timer_id orelse continue;
+        if (frames.nowNs() < frames.timer_due_ns) continue;
+        if (loop.timerInterface()) |timers| _ = timers.clearTimeout(id);
+        frameTimerFired(frames);
+    }
+}
+
 /// The clock's timer: a rendering opportunity.
 fn frameTimerFired(data: ?*anyopaque) void {
     const frames: *Frames = @ptrCast(@alignCast(data orelse return));

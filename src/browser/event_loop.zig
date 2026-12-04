@@ -783,6 +783,11 @@ pub const EventLoop = struct {
         // other threads posted, taken into the queue now.
         self.takePosted();
         if (self.runQueuedTasks()) did_work = true;
+        // Step 2a: a refresh moment the drain passed has its rendering
+        // opportunity now, its task queued where the drain marked the moment
+        // (`render_mark`, this turn's), not when the frame clock's timer of
+        // whole milliseconds gets to run (rendering.deliverPassedOpportunities).
+        rendering.deliverPassedOpportunities(self);
 
         // Step 2b: the tasks the engine has posted for itself (a bounded
         // batch, each followed by a microtask checkpoint, since it may have
