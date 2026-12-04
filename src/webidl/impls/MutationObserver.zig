@@ -105,6 +105,22 @@ pub const InternalState = struct {
     /// held (refcount decision D1) and takes itself off the set when it goes.
     transient_nodes: std.ArrayListUnmanaged(WeakNode) = .empty,
 
+    /// Its wrapper is kept by young-generation collections
+    /// (engine.keepWrapperInYoungCollections; lane worlds2, queue 180, GitHub
+    /// #112): set at its first registration, never cleared. The walk keeps a
+    /// registered observer only in a FULL collection's marking (the node's
+    /// edge above), so an observer script no longer names - its wrapper
+    /// unmodified, a reference V8 may drop in a scavenge - was freed by a
+    /// scavenge while a node still listed it, and its records were never
+    /// delivered. From here the wrapper is a root in every scavenge for the
+    /// rest of the observer's life, the lifetime a node's keep has had since
+    /// refcount step 8; a full collection still decides by the walk alone, so
+    /// an observer that no node lists and script no longer names - after
+    /// disconnect(), or once its nodes are gone - is freed by the next one.
+    /// Blink has no such step: MutationObserverRegistration's observer_ is a
+    /// traced Member of the node, whatever the wrapper does.
+    wrapper_kept_in_young_collections: bool = false,
+
     /// Queue of pending mutation records. Its type is the mutation observer
     /// algorithms' (dom.observer_registrations), which reach it through
     /// `recordQueueOf`; the state is this observer's.
@@ -433,8 +449,14 @@ pub fn call_observe(instance: *runtime.Instance, target: *runtime.Instance, opti
                     .options = reg_options,
                 }) catch return error.OutOfMemory;
                 // Registered: the walk keeps this observer from the target
-                // (dom.wrapper_tracing.traceNodeValues).
+                // (dom.wrapper_tracing.traceNodeValues) in a full
+                // collection, and its wrapper is kept by young ones from its
+                // first registration (`wrapper_kept_in_young_collections`).
                 dom_module.wrapper_tracing.noteNodeHoldsValues(target, nodebase);
+                if (!internal.wrapper_kept_in_young_collections) {
+                    engine.keepWrapperInYoungCollections(instance);
+                    internal.wrapper_kept_in_young_collections = true;
+                }
             }
         }
     } else {

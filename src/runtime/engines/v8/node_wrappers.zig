@@ -532,7 +532,7 @@ pub fn adopt(isolate: *ffi.Isolate, instance: *runtime.Instance, box: *ffi.Objec
     // wrapper nothing reaches in a young collection - unless the node keeps
     // values for script (a listener, a registered observer: refcount step 8),
     // which the walk traces only while the node is held
-    // (engine.keepNodeWrapperInYoungCollections).
+    // (engine.keepWrapperInYoungCollections).
     ffi.v8_NodeWrapper_Attach(isolate, box, @ptrCast(slot), !runtime.lifetime.keepsValues(node));
     registry.live += 1;
     return .{ .handle = @ptrCast(slot), .box = box };
@@ -566,7 +566,8 @@ fn holdKept(isolate: *ffi.Isolate, instance: *runtime.Instance, slot: *NodeWrapp
     if (kept.root == null) kept.root = ffi.v8_NodeWrapper_Root(isolate, @ptrCast(slot));
 }
 
-/// engine.keepNodeWrapperInYoungCollections: `instance`, a node, keeps values
+/// engine.keepWrapperInYoungCollections for a node
+/// (wrapper_cache.keepWrapperInYoungCollections): `instance` keeps values
 /// for script from now on. Each wrapper it has - the main world's, in its
 /// slot, and each isolated world's, in that world's wrapper cache
 /// (protocol_worlds.keepNodeWrappersInYoungCollections) - has its droppable

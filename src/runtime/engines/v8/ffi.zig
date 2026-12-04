@@ -3287,7 +3287,7 @@ pub extern fn v8_NodeWrapper_Wrappable(isolate: *Isolate, box: *Object) bool;
 pub extern fn v8_NodeWrapper_Attach(isolate: *Isolate, box: *Object, slot: *anyopaque, droppable: bool) void;
 /// The non-empty node slot `slot`'s reference is made again as a default
 /// TracedReference: young-generation collections keep its wrapper from here
-/// (engine.keepNodeWrapperInYoungCollections). On the isolate's thread,
+/// (engine.keepWrapperInYoungCollections). On the isolate's thread,
 /// outside a collection.
 pub extern fn v8_NodeWrapper_KeepInYoungCollections(isolate: *Isolate, slot: *anyopaque) void;
 

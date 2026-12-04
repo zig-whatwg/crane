@@ -7032,7 +7032,7 @@ extern "C" void v8_NodeTracer_TraceSlot(cppgc::Visitor* visitor, void* slot) {
     visitor->Trace(*static_cast<const TracedReference<Object>*>(slot));
 }
 
-/// engine.keepNodeWrapperInYoungCollections on V8 (refcount step 8): the node
+/// engine.keepWrapperInYoungCollections on V8 (refcount step 8): the node
 /// whose non-empty slot `slot` is keeps values for script from now on - a
 /// listener's callback, a registered observer - which the walk traces only
 /// while the node is held, and a wrapped node may be held by its wrapper
