@@ -5448,13 +5448,18 @@ fn queueLifecycleTaskWith(target: *runtime.Instance, step: LifecycleStep, load_t
     };
     task.ref.take(target, @import("dom").instance_bridge.getNodeBase(@ptrCast(target)));
     linkLifecycleTask(task);
-    const loop = target.ctx.getOptionalEventLoop() orelse {
+    // HTML 13.2.7 "the end" step 11: "queue a global task on the DOM
+    // manipulation task source given the Document's relevant global object"
+    // - named as the task's document (lane queuetask1): a removed frame's load
+    // is dropped, a cached page's waits. The global, not the Document: a
+    // document with no browsing context has its creator's Window, fully
+    // active, and its task runs. The declarative refresh's task is the same
+    // document's.
+    runtime.global_tasks.queueRealmGlobalTask(target.ctx, .dom_manipulation, &runLifecycleTask, task, &dropLifecycleTask) catch {
         // No loop to queue on (a context built for tests): the events are
         // still owed, so fire them now rather than lose them.
         runLifecycleTask(task);
-        return;
     };
-    loop.queueTask(.{ .callback = &runLifecycleTask, .context = task, .drop = &dropLifecycleTask, .source = .dom_manipulation });
 }
 
 fn dropLifecycleTask(context: ?*anyopaque) void {
