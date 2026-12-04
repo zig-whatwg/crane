@@ -557,6 +557,23 @@ test "crash report: the reporter starts even when a fork handler would block (as
     try testing.expect(try m.waitSent(15_000));
 }
 
+test "crash report: macOS - with every malloc zone locked (as fork() locks them), the crash is still logged and the reporter still starts" {
+    if (comptime !builtin.os.tag.isDarwin()) return error.SkipZigTest;
+    const server = try capture.Server.start(testing.allocator, .{ .mode = .ok });
+    defer server.deinit();
+    const dsn = try server.dsn(testing.allocator);
+    defer testing.allocator.free(dsn);
+    var m = try Machine.init();
+    defer m.deinit();
+
+    // A crash path that allocated would wait on the locked zone for ever.
+    const r = try m.run("panic-malloc-locked", &.{ .{ report.environment_variable, "1" }, .{ report.test_dsn_variable, dsn } });
+    defer freeRun(r);
+    try testing.expect(crashed(r));
+    try testing.expect(server.waitReceived(1, 15_000));
+    try testing.expect(try m.waitSent(15_000));
+}
+
 test "crash report: a send that failed at the crash is made by the next start" {
     const server = try capture.Server.start(testing.allocator, .{ .mode = .server_error });
     defer server.deinit();

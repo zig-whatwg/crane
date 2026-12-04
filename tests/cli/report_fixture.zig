@@ -12,6 +12,10 @@
 //!                            returns - what libc's fork() would run (malloc
 //!                            takes its locks in one) while another thread
 //!                            holds them: the reporter must start without it
+//!     panic-malloc-locked    macOS: the same, with every malloc zone locked
+//!                            as fork() locks them (the default zone's
+//!                            introspect->force_lock): the crash path and the
+//!                            reporter's start must not allocate
 //!     start                  a start: arm, start the reporter for what is
 //!                            pending, exit 0
 //!     --send-crash-report    the reporter (it first touches
@@ -42,6 +46,21 @@ const names: platform.DataDirectoryName = .{ .display = "Crane", .id = "crane" }
 noinline fn triggerPanic() noreturn {
     @panic("could not load https://secret.example/?token=hunter2");
 }
+
+/// <malloc/malloc.h>: the fields up to `introspect` of malloc_zone_t and
+/// up to `force_lock` of malloc_introspection_t (what fork() calls through
+/// _malloc_fork_prepare).
+const MallocZone = extern struct {
+    reserved: [2]?*anyopaque,
+    functions: [7]?*const anyopaque,
+    zone_name: ?[*:0]const u8,
+    batch: [2]?*const anyopaque,
+    introspect: *const extern struct {
+        before: [5]?*const anyopaque,
+        force_lock: *const fn (zone: *MallocZone) callconv(.c) void,
+    },
+};
+extern "c" fn malloc_default_zone() *MallocZone;
 
 extern "c" fn pthread_atfork(prepare: ?*const fn () callconv(.c) void, parent: ?*const fn () callconv(.c) void, child: ?*const fn () callconv(.c) void) c_int;
 
@@ -82,6 +101,12 @@ pub fn main(init: std.process.Init) !u8 {
     if (std.mem.eql(u8, mode, "panic")) triggerPanic();
     if (std.mem.eql(u8, mode, "panic-atfork-blocked")) {
         if (pthread_atfork(blockForever, null, null) != 0) return error.AtforkFailed;
+        triggerPanic();
+    }
+    if (std.mem.eql(u8, mode, "panic-malloc-locked")) {
+        if (comptime !@import("builtin").os.tag.isDarwin()) return 3;
+        const zone = malloc_default_zone();
+        zone.introspect.force_lock(zone);
         triggerPanic();
     }
     if (std.mem.eql(u8, mode, "start")) return 0;
