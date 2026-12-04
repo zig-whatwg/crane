@@ -52,9 +52,15 @@ pub const test_dsn_variable = "CRANE_TEST_CRASH_REPORT_DSN";
 /// The reporter's command line switch.
 pub const reporter_switch = "--send-crash-report";
 /// The environment the reporter is given (crash_handler.zig's envp): what it
-/// needs to find the setting and the log, and nothing else - a parent's
-/// environment can hold secrets.
-pub const reporter_environment = [_][]const u8{ "HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", environment_variable, test_dsn_variable };
+/// needs to find the setting and the log, and the proxy settings libcurl
+/// reads, so a report reaches the server wherever the browser can - nothing
+/// else: a parent's environment can hold secrets.
+pub const reporter_environment = [_][]const u8{
+    "HOME",               "TMPDIR",          "XDG_CONFIG_HOME", "XDG_STATE_HOME",
+    environment_variable, test_dsn_variable, "https_proxy",     "HTTPS_PROXY",
+    "http_proxy",         "HTTP_PROXY",      "all_proxy",       "ALL_PROXY",
+    "no_proxy",           "NO_PROXY",
+};
 
 // ============================================================================
 // The setting

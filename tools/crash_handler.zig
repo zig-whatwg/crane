@@ -93,7 +93,7 @@ const CrashLog = struct {
 pub const max_reporter_path_len = 1024;
 /// The reporter's environment: at most this many variables, in this many
 /// bytes ("NAME=value" each, NUL-terminated).
-pub const max_reporter_env = 8;
+pub const max_reporter_env = 16;
 pub const max_reporter_env_bytes = 8192;
 
 const is_darwin = builtin.os.tag.isDarwin();
