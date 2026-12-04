@@ -345,20 +345,59 @@ test "the bound is the whole file's: every run's ceiling and margin" {
     try testing.expectEqual(@as(u64, 10_000 + 30_000), fileBound(0, 10_000, 30_000));
 }
 
+/// A holder whose hold ends on the WAITER's clock: the waiter's heartbeat
+/// releases the lock once the waiter has waited past `after_ms`. `acquire`
+/// tries the lock after every beat's sleep, before it checks its bound again,
+/// so a release made in a beat is always seen.
+const ReleaseFromBeat = struct {
+    lock: FileLock,
+    after_ms: u64,
+    /// The wait, in milliseconds, at the beat that released the lock.
+    released_at_ms: ?u64 = null,
+
+    fn beat(context: ?*anyopaque, waited_ms: u64) void {
+        const self: *ReleaseFromBeat = @ptrCast(@alignCast(context.?));
+        if (self.released_at_ms != null or waited_ms <= self.after_ms) return;
+        self.lock.release(testing.io);
+        self.released_at_ms = waited_ms;
+    }
+};
+
 test "a waiter waits out a holder running a file's three runs under one hold, longer than one run's bound" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     try makeFile(tmp.dir, "fm4-radio-arrow-cost.html");
-    // Three runs of 100 ms each, held at once: past one run's bound (100 ms
-    // and a 50 ms margin), within the file's.
+    // Three runs of 100 ms each, held at once: the waiter's bound is the
+    // file's (fileBound: 450 ms), and the hold lasts past one run's bound
+    // (100 ms and a 50 ms margin).
+    //
+    // The hold ends on the waiter's own clock, not on a second thread's
+    // timer. A holder thread that slept 300 ms made the test a claim about
+    // the host - that the sleep ends within 150 ms of its time - and macOS
+    // delays a low-QoS thread's sleeps: at the `utility` clamp every pool
+    // build and test runs at (the pool's zig wrapper), that thread released
+    // at +400 to +450 ms of the waiter's 450 ms on an idle host (+304 to
+    // +310 ms unclamped), and at `background` up to +500 ms, once at +485 ms
+    // after the waiter had rightly given up at +455 ms: the gate's
+    // HeldTooLong (queue 181; main's test failed 11 of 100 starved runs).
+    // The waiter fails now only if one of its own polls takes over 300 ms
+    // while the hold it ends is still on (450 ms for its first): at
+    // `background` beside 24 busy loops they took at most 251 ms.
     const run_ms: u64 = 100;
     const margin_ms: u64 = 50;
-    const first = try FileLock.acquire(testing.io, tmp.dir, "fm4-radio-arrow-cost.html", .{ .bound_ms = no_bound });
-    const holder = try std.Thread.spawn(.{}, holdThenRelease, .{ first, 3 * run_ms });
-    const second = FileLock.acquire(testing.io, tmp.dir, "fm4-radio-arrow-cost.html", .{ .bound_ms = fileBound(3, run_ms, margin_ms) });
-    holder.join();
-    const held = try second;
+    var holder: ReleaseFromBeat = .{
+        .lock = try FileLock.acquire(testing.io, tmp.dir, "fm4-radio-arrow-cost.html", .{ .bound_ms = no_bound }),
+        .after_ms = run_ms + margin_ms,
+    };
+    defer if (holder.released_at_ms == null) holder.lock.release(testing.io);
+    const held = try FileLock.acquire(testing.io, tmp.dir, "fm4-radio-arrow-cost.html", .{
+        .bound_ms = fileBound(3, run_ms, margin_ms),
+        .waiting = .{ .context = &holder, .beat = ReleaseFromBeat.beat },
+    });
     defer held.release(testing.io);
+    // The hold outlasted one run's bound, and the waiter waited it out and
+    // took the file.
+    try testing.expect(holder.released_at_ms.? > run_ms + margin_ms);
     try testing.expect(held.waited_ms > run_ms + margin_ms);
 }
 
