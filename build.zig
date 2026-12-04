@@ -907,6 +907,84 @@ fn checkNoEnvironmentCopies(b: *std.Build, check: *std.Build.Step) void {
     }
 }
 
+/// Whether `run` runs an executable the engine was linked into - its
+/// producer (`addRunArtifact`) or an artifact on its command line (the test
+/// launcher runs a test executable that way) - by the build's own record of
+/// its links (`Engine.isLinkedInto`).
+fn runsEngine(run: *std.Build.Step.Run, engine: *const engine_build.Engine) bool {
+    if (run.producer) |exe| if (engine.isLinkedInto(exe.root_module)) return true;
+    for (run.argv.items) |arg| switch (arg) {
+        .artifact => |a| if (engine.isLinkedInto(a.artifact.root_module)) return true,
+        else => {},
+    };
+    return false;
+}
+
+/// Whether `a` and `b` name the same file a step generates.
+fn sameGeneratedPath(a: std.Build.LazyPath, b: std.Build.LazyPath) bool {
+    if (a != .generated or b != .generated) return false;
+    return a.generated.index == b.generated.index and a.generated.up == b.generated.up and
+        std.mem.eql(u8, a.generated.sub_path, b.generated.sub_path);
+}
+
+/// The Run steps every top-level step reaches that run an executable the
+/// engine was linked into and read its startup data `inputs` when it starts:
+/// all of them but the steps that MAKE that data (the snapshot generator's
+/// runs, and whatever those depend on) - which would otherwise depend on
+/// their own output.
+fn startupDataReaders(b: *std.Build, engine: *const engine_build.Engine, inputs: []const std.Build.LazyPath) std.ArrayList(*std.Build.Step.Run) {
+    var makers: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    var stack: std.ArrayList(*std.Build.Step) = .empty;
+    for (inputs) |input| if (input == .generated) {
+        stack.append(b.allocator, b.graph.generated_files.items[@backingInt(input.generated.index)]) catch @panic("OOM");
+    };
+    while (stack.pop()) |step| {
+        if ((makers.getOrPut(b.allocator, step) catch @panic("OOM")).found_existing) continue;
+        stack.appendSlice(b.allocator, step.dependencies.items) catch @panic("OOM");
+    }
+    var readers: std.ArrayList(*std.Build.Step.Run) = .empty;
+    var seen: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    for (b.top_level_steps.values()) |top| stack.append(b.allocator, &top.step) catch @panic("OOM");
+    while (stack.pop()) |step| {
+        if ((seen.getOrPut(b.allocator, step) catch @panic("OOM")).found_existing) continue;
+        if (step.cast(std.Build.Step.Run)) |run| {
+            if (!makers.contains(step) and runsEngine(run, engine)) readers.append(b.allocator, run) catch @panic("OOM");
+        }
+        stack.appendSlice(b.allocator, step.dependencies.items) catch @panic("OOM");
+    }
+    return readers;
+}
+
+/// Whether `run` declares `input` among its file inputs.
+fn declaresInput(run: *const std.Build.Step.Run, input: std.Build.LazyPath) bool {
+    for (run.file_inputs.items) |declared| if (sameGeneratedPath(declared, input)) return true;
+    return false;
+}
+
+/// Fail `check` naming every Run step that runs an executable the engine
+/// was linked into and does not declare each file of the engine's startup
+/// data (`inputs`, the adapter's `StartupRequest.inputs`) as an input: Zig
+/// caches a Run step on its executable and its declared inputs, so such a
+/// step replays a result made with ANOTHER snapshot when only the snapshot
+/// changed - a test executable's run is cached on the executable's bytes
+/// (the launcher's "digest" seed). GitHub #105; the step
+/// check-startup-inputs, part of `test`.
+fn checkStartupInputs(b: *std.Build, engine: *const engine_build.Engine, inputs: []const std.Build.LazyPath, check: *std.Build.Step) void {
+    var missing: std.ArrayList(u8) = .empty;
+    var count: usize = 0;
+    for (startupDataReaders(b, engine, inputs).items) |run| {
+        for (inputs) |input| if (!declaresInput(run, input)) {
+            count += 1;
+            missing.print(b.allocator, "\n  {s}", .{run.step.name}) catch @panic("OOM");
+            break;
+        };
+    }
+    if (count > 0) check.dependOn(&b.addFail(b.fmt(
+        "{d} Run step(s) run an executable the engine was linked into without declaring the engine's startup data as an input, so a changed snapshot would replay their cached results (GitHub #105; build.zig declareStartupInputs):{s}",
+        .{ count, missing.items },
+    )).step);
+}
+
 fn useCraneTestRunner(b: *std.Build, test_exe: *std.Build.Step.Compile, engine: *const engine_build.Engine, name: []const u8, checks: StateChecks, standalone: StandaloneRuntime, members: []const SuiteGroup, many_browsers: bool, log_level: ?std.log.Level) bool {
     const root = test_exe.root_module;
     const wf = b.addWriteFiles();
@@ -4720,7 +4798,11 @@ pub fn build(b: *std.Build) void {
     // every engine-running program below waits for; null when the engine
     // has none. Its programs share the test executables' modules, so they
     // link the engine as the tests do, and under -Dsanitize-thread run with
-    // the tests' suppressions (useTsanSuppressions).
+    // the tests' suppressions (useTsanSuppressions). `engine_startup_inputs`
+    // collects every file of it a program reads when it starts, which each
+    // Run step of such a program declares as an input (`declareStartupInputs`,
+    // at the end of this function; GitHub #105).
+    var engine_startup_inputs: std.ArrayList(std.Build.LazyPath) = .empty;
     const engine_startup_install: ?*std.Build.Step = if (engine_startup_tests) |startup_tests| engine.addStartupData(b, .{
         .modules = &.{
             .{ .name = "runtime", .module = runtime_mod },
@@ -4730,6 +4812,7 @@ pub fn build(b: *std.Build) void {
         },
         .link = tests_engine_link,
         .test_options = startup_tests,
+        .inputs = &engine_startup_inputs,
         .prepare_run = if (sanitize_thread_option) &useTsanSuppressions else null,
         .run_environment = if (sanitize_thread_option) &tsan_suppressions_environment else &.{},
     }) else null;
@@ -7374,6 +7457,13 @@ pub fn build(b: *std.Build) void {
             run.step.dependOn(&thread_local_check.step);
         }
     }
+
+    // Every Run step of an executable the engine was linked into declares
+    // the engine's startup data as an input (checkStartupInputs), so a
+    // changed snapshot runs it again: part of the whole test run.
+    const startup_inputs_step = b.step("check-startup-inputs", "Check that every Run step of an executable that links the engine declares the engine's startup data (the V8 snapshot) as an input, so a changed snapshot never replays a cached result (nothing is compiled)");
+    checkStartupInputs(b, &engine, engine_startup_inputs.items, startup_inputs_step);
+    if ((spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) and test_selection.file == null) test_step.dependOn(startup_inputs_step);
 
     // No Run step replays the configure-time environment from a cached
     // configuration (checkNoEnvironmentCopies): part of check-configure-cache.
