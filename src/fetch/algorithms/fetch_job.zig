@@ -92,6 +92,13 @@ pub const FetchOptions = struct {
     /// an opaque-redirect filtered response, which is what browsers hand a
     /// preload (navigation-preload/redirect.https.html).
     follows_manual_redirects: bool = false,
+    /// A blocking fetch on a worker's thread (a service worker's
+    /// importScripts): its agent's own observer slot (AgentFetches.observer,
+    /// BORROWED for the fetch), which the job asks first - as AsyncFetch's
+    /// jobs do - so the worker's DevTools sessions hear of the request and
+    /// may hold it (devtools worker_fetch_observer.zig; lane cdpworker1
+    /// F3c2a). Null: the Browser's observer alone, on its own thread.
+    agent_observer: ?*const ?network.observer.Observer = null,
 };
 
 pub const FetchJob = struct {
@@ -116,7 +123,8 @@ pub const FetchJob = struct {
     /// was canceled, and says so.
     /// Its agent's own observer slot (AgentFetches.observer), asked before
     /// the Browser's: a worker's fetches report to the worker's DevTools
-    /// sessions. Null for a fetch no agent's fetches made (a blocking one).
+    /// sessions. AsyncFetch sets it; a blocking fetch has it when its caller
+    /// named one (FetchOptions.agent_observer).
     agent_observer: ?*const ?network.observer.Observer = null,
     observed_start: bool = false,
     observed_end: bool = false,
@@ -382,6 +390,7 @@ pub const FetchJob = struct {
             .timing_info = FetchTimingInfo.init(allocator),
             .controller = controller,
             .params = undefined,
+            .agent_observer = options.agent_observer,
         };
         self.params = FetchParams.init(allocator, request, controller, &self.timing_info) catch {
             self.timing_info.deinit();

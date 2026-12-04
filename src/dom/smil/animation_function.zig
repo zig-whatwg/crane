@@ -279,12 +279,19 @@ pub const Function = struct {
         if (n == 1 or p == 1) return .{ .from = n - 1, .to = n - 1, .t = 0 };
         const key_times: ?[]const f64 = if (self.calc_mode == .paced) paced_times else if (self.key_times.items.len != 0) self.key_times.items else null;
         if (self.calc_mode == .discrete) {
+            // A discrete from-to (and, SVG Animations 2 2.10, to) animation is
+            // the first value for the first half and the second after - and
+            // where the switch falls is the browsers' (fromToSwitched).
+            if (self.mode == .from_to or self.mode == .to) {
+                const index: usize = if (self.fromToSwitched(p)) 1 else 0;
+                return .{ .from = index, .to = index, .t = 0 };
+            }
             // "For discrete animation, the duration is divided into equal
             // time periods, one per value. The animation function takes on
             // the values in order"; with keyTimes, "the animation function
-            // uses that value until the next time defined in keyTimes". A
-            // discrete from-to (and, SVG Animations 2 2.10, to) animation is
-            // the first value for the first half and the second after.
+            // uses that value until the next time defined in keyTimes" -
+            // SMIL 3.0 12.6.2's f(t) = value[floor(t*n/d)], as Chrome,
+            // Firefox and Safari sample a values list.
             var index: usize = 0;
             if (key_times) |times| {
                 for (times, 0..) |time, i| {
@@ -319,6 +326,56 @@ pub const Function = struct {
             t = easing.evaluateFunction(.{ .cubic = self.key_splines.items[index] }, t, false);
         }
         return .{ .from = index, .to = index + 1, .t = t };
+    }
+
+    /// Whether a from-to or to-animation sampled discretely has switched to
+    /// its "to" value at `p` (0 <= p < 1; the end is "to", `sample`).
+    ///
+    /// SMIL Animation 3.2.3 says only "the 'from' value for the first half
+    /// of the simple duration and the 'to' value for the second half", and
+    /// SVG Animations 2 2.10 a discrete to-animation's underlying value
+    /// "until" keyTimes' second value; SMIL 3.0 12.6.2 makes it f(t) =
+    /// value[floor(t*n/d)], "to" AT the half and AT keyTimes[1], which
+    /// Firefox does (dom/smil/SMILAnimationFunction.cpp InterpolateResult and
+    /// ScaleSimpleProgress). Chrome and Safari share one rule instead:
+    ///
+    /// 1. With calcMode="discrete" and keyTimes "0;k", the percentage is 1
+    ///    only after k (Blink SVGAnimationElement::CalculatePercentForFromTo
+    ///    `percent > keyTimes[1] ? 1 : 0`; WebKit SVGAnimationElement::
+    ///    calculatePercentForFromTo, the same).
+    /// 2. calcMode="discrete" snaps the percentage, 0 below the half and 1
+    ///    from it (Blink SVGAnimateElement::CalculateAnimationValue; WebKit
+    ///    SVGAnimateElementBase::calculateAnimatedValue).
+    /// 3. A type with no addition then takes "to" only after the half or at
+    ///    1 (Blink DiscreteSelectValue, WebKit SVGAnimationDiscreteFunction::
+    ///    animate: `percentage > 0.5 || percentage == 1`), "from" - or for a
+    ///    to-animation the underlying value - otherwise. Its calcMode
+    ///    linear's keyTimes "0;1" do not move the switch: only calcMode
+    ///    discrete's keyTimes reach step 1.
+    ///
+    /// So calcMode discrete switches AT the half (all three browsers agree)
+    /// or after k; a type animated discretely only because it has no
+    /// addition switches after the half. Golden rule 2, no newer spec SVG
+    /// references, Chrome and Safari against Firefox: the majority (ruling
+    /// small9-1; svg/animations/svgboolean-animation-1.html "from" at
+    /// exactly 2.0 s of 4 s - wpt.fyi WPT a4f7757da1, 2026-12-03: Chrome 158
+    /// PASS, Safari 27.2 PASS, Firefox 161 FAIL). Read 2026-12-04: Blink
+    /// third_party/blink/renderer/core/svg/svg_animate_element.cc and
+    /// svg_animation_element.cc at chromium 9f66860a (LGPL: the algorithm
+    /// is reproduced, no code copied); WebKit Source/WebCore/svg/properties/
+    /// SVGAnimationDiscreteFunction.h, svg/SVGAnimateElementBase.cpp and
+    /// svg/SVGAnimationElement.cpp at f8feccb8. Their calcMode spline with
+    /// keyTimes applies the bezier before step 3 (queue 199, not here).
+    fn fromToSwitched(self: *const Function, p: f64) bool {
+        if (self.written_calc_mode == .discrete) {
+            // 1. (A from-to or to keyTimes list has exactly two values,
+            //    readKeyTimes.)
+            if (self.key_times.items.len == 2) return p > self.key_times.items[1];
+            // 2.
+            return p >= 0.5;
+        }
+        // 3.
+        return p > 0.5;
     }
 };
 

@@ -29,6 +29,25 @@
 //! Request ids: "<n>.<counter>" as Chrome prints them, `n` the relay's
 //! 100000 + id - never a page's (fetch_observer prints a page request's with
 //! the Browser's token mod 100000).
+//!
+//! Interception (batch F3c2a): a service worker's requests are held on its
+//! own sessions with Fetch enabled - Chrome's FetchHandler, the page's, on
+//! the worker's target (tmp/probes/cdpworker1/result-chrome-5.txt,
+//! result-chrome-5e-held-fixed.txt): interception-job-<n>.<hop>, frameId the
+//! worker's target id, networkId its Network requestId, resourceType the
+//! interceptor's (fetch() "XHR", an import "Script"). A shared worker's are
+//! held on the browser session in Chrome (result-chrome-6.txt; queue 202),
+//! never on its own, and a dedicated worker's on its page's (batch F3c2b).
+//! The relay's `Holds` - its sessions' patterns and its held requests - are
+//! locked: the devtools thread answers every Fetch command of a worker
+//! session (domains/fetch.zig WorkerHandlers), so a detach or a disable
+//! takes effect while the worker's thread waits in a held importScripts; a
+//! blocking fetch's hold is decided there, an event loop fetch's on the
+//! worker's thread (its inspector channel). "Terminate a worker" aborts a
+//! blocking hold (`workerTerminated`, WorkerLink's terminate listener), and
+//! nothing is held once the worker is closing. No auth stage: HTTP-network-
+//! or-cache fetch prompts only for a request with a traversable for user
+//! prompts (Fetch 4.5 step 14), which a worker's has not.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -37,6 +56,9 @@ const protocol = @import("protocol/root.zig");
 const json_rpc = @import("json_rpc.zig");
 const events = @import("network_events.zig");
 const fetch_observer = @import("fetch_observer.zig");
+const fetch_interception = @import("fetch_interception.zig");
+const fetch_domain = @import("domains/fetch.zig");
+const dispatch = @import("dispatch.zig");
 const WorkerRelay = @import("worker_relay.zig").WorkerRelay;
 const WorkerSession = @import("worker_session.zig").WorkerSession;
 const TombstoneGuard = @import("infra").tombstones.TombstoneGuard;
@@ -45,6 +67,7 @@ const observer = fetch.network.observer;
 const InternalRequest = fetch.internal.InternalRequest;
 const InternalResponse = fetch.internal.InternalResponse;
 const N = protocol.Network;
+const F = protocol.Fetch;
 
 /// What the relay keeps of one request in flight, on the worker's thread.
 const Info = struct {
@@ -58,6 +81,10 @@ const Info = struct {
     /// responseReceived went; bytes before it are announced with it.
     response_seen: bool = false,
     pending_data: u64 = 0,
+    /// Its interception job (assigned at its first hold, under the holds'
+    /// lock) and the redirects it followed: "interception-job-<job>.<hop>".
+    job: u64 = 0,
+    hop: u32 = 0,
 
     fn deinit(self: *Info, allocator: Allocator) void {
         if (self.redirect) |*r| r.deinit(allocator);
@@ -68,6 +95,8 @@ const Info = struct {
 /// The relay's requests in flight (WorkerRelay.net), on the worker's thread.
 pub const State = struct {
     next_request: u64 = 1,
+    /// The next interception job (Chrome's InterceptionJob id_seq_).
+    next_job: u64 = 1,
     requests: std.AutoHashMapUnmanaged(u64, Info) = .empty,
     /// Its tombstones, bounded (infra.tombstones; tools/lint_tombstones.zig).
     requests_guard: TombstoneGuard = .{},
@@ -81,9 +110,11 @@ pub const State = struct {
 };
 
 /// The worker agent's observer for `relay` (AgentFetches.observer).
-/// Interception is batch F3c2's.
 pub fn observerFor(relay: *WorkerRelay) observer.Observer {
     return .{
+        .intercept_request = interceptRequest,
+        .intercept_response = interceptResponse,
+        .interception_dropped = interceptionDropped,
         .context = relay,
         .will_send_request = willSendRequest,
         .redirect_received = redirectReceived,
@@ -201,6 +232,7 @@ fn redirectReceived(context: *anyopaque, request: *const InternalRequest, respon
     if (info.redirect) |*old| old.deinit(relay.allocator);
     info.redirect = head;
     info.redirect_extra_info = info.extra_info;
+    info.hop += 1;
 }
 
 fn servedFromCache(context: *anyopaque, request: *const InternalRequest) void {
@@ -319,6 +351,7 @@ fn dataReceived(context: *anyopaque, request: *const InternalRequest, bytes: []c
 fn loadingFinished(context: *anyopaque, request: *const InternalRequest, encoded_length: u64) void {
     const relay = relayOf(context);
     endRequest(relay, request.request_id);
+    relay.holds.table.forget(request.request_id);
     var buffer: [16]*WorkerSession = undefined;
     var id_buffer: [48]u8 = undefined;
     const reported_length: u64 = if (events.isStaticData(request)) 0 else encoded_length;
@@ -335,6 +368,7 @@ fn loadingFinished(context: *anyopaque, request: *const InternalRequest, encoded
 fn loadingFailed(context: *anyopaque, request: *const InternalRequest, error_text: []const u8, canceled: bool) void {
     const relay = relayOf(context);
     endRequest(relay, request.request_id);
+    relay.holds.table.forget(request.request_id);
     var buffer: [16]*WorkerSession = undefined;
     var id_buffer: [48]u8 = undefined;
     for (sessionsOn(relay, &buffer)) |s| {
@@ -402,3 +436,277 @@ const PageExtraInfo = struct {
         self.allocator.destroy(self);
     }
 };
+
+// ============================================================================
+// Interception (batch F3c2a)
+// ============================================================================
+
+/// A worker's Fetch interception, its relay's (WorkerRelay.holds): every
+/// field is read and written under `table`'s lock - by the devtools thread
+/// (Fetch.enable, disable, the decisions, a detach), the worker's thread
+/// (holding a request, its end) and a terminating thread (`workerTerminated`).
+pub const Holds = struct {
+    /// Its held requests, and the lock.
+    table: fetch_interception.Table = .{},
+    /// The sessions with Fetch enabled, in the order they enabled it, each
+    /// with its patterns. The list is the relay's allocator's.
+    sessions: std.ArrayListUnmanaged(Enabled) = .empty,
+    /// Nothing more is held: the worker was terminated or is ending.
+    closed: bool = false,
+
+    pub fn deinit(self: *Holds, allocator: Allocator) void {
+        for (self.sessions.items) |e| fetch_domain.freePatterns(e.allocator, e.patterns);
+        self.sessions.deinit(allocator);
+        self.table.deinit(allocator);
+    }
+
+    fn find(self: *Holds, session: *const WorkerSession) ?usize {
+        for (self.sessions.items, 0..) |e, i| if (e.session == session) return i;
+        return null;
+    }
+};
+
+/// A session's Fetch.enable.
+const Enabled = struct {
+    /// Attached (or attaching) to the worker: the worker's thread sends it
+    /// Fetch.requestPaused. Its entry goes before its detach is posted
+    /// (Server.freeSession), so it is alive whenever the worker's thread
+    /// finds it here.
+    session: *WorkerSession,
+    /// The patterns' allocator (the session's).
+    allocator: Allocator,
+    /// OWNED.
+    patterns: []fetch_domain.Pattern,
+    handle_auth: bool,
+
+    fn takes(self: Enabled, url: []const u8, resource_type: N.ResourceType, stage: fetch_domain.PatternStage) bool {
+        for (self.patterns) |p| {
+            if (p.stage == stage and fetch_interception.patternTakes(p, url, resource_type)) return true;
+        }
+        return false;
+    }
+};
+
+/// Devtools thread: Fetch.enable on `session` - its patterns (taken, OWNED
+/// by the session's allocator) replace any it had.
+pub fn enable(session: *WorkerSession, patterns: []fetch_domain.Pattern, handle_auth: bool) void {
+    const relay = session.relay;
+    const holds = &relay.holds;
+    var old: ?[]fetch_domain.Pattern = null;
+    defer if (old) |o| fetch_domain.freePatterns(session.allocator, o);
+    holds.table.lock();
+    defer holds.table.unlock();
+    if (holds.find(session)) |i| {
+        old = holds.sessions.items[i].patterns;
+        holds.sessions.items[i].patterns = patterns;
+        holds.sessions.items[i].handle_auth = handle_auth;
+        return;
+    }
+    // A worker that ended holds nothing more; no memory: none held for it.
+    if (holds.closed) {
+        old = patterns;
+        return;
+    }
+    holds.sessions.append(relay.allocator, .{ .session = session, .allocator = session.allocator, .patterns = patterns, .handle_auth = handle_auth }) catch {
+        old = patterns;
+    };
+}
+
+/// Devtools thread: Fetch.disable on `session`, or its detach: its patterns
+/// go, and whatever it holds goes on as it was (Table.letGo) - a blocking
+/// fetch's hold now, as the worker's thread waits in it.
+pub fn disable(session: *WorkerSession) void {
+    const relay = session.relay;
+    const holds = &relay.holds;
+    var gone: ?Enabled = null;
+    holds.table.lock();
+    if (holds.find(session)) |i| gone = holds.sessions.orderedRemove(i);
+    holds.table.unlock();
+    if (gone) |e| fetch_domain.freePatterns(e.allocator, e.patterns);
+    holds.table.letGo(relay.allocator, loopOf(relay), session);
+}
+
+fn enabled(relay: *WorkerRelay, session: *const WorkerSession) bool {
+    relay.holds.table.lock();
+    defer relay.holds.table.unlock();
+    return relay.holds.find(session) != null;
+}
+
+/// Devtools thread: decide `session`'s hold `id_text` (Table.decide on the
+/// relay's holds; an event loop fetch's decision goes to the worker's
+/// thread through its inspector channel).
+pub fn decide(session: *WorkerSession, id_text: []const u8, decision: observer.Decision, intercept_response: ?bool) fetch_interception.Outcome {
+    const relay = session.relay;
+    if (!enabled(relay, session)) return fetch_interception.fail(.server_error, fetch_interception.not_enabled);
+    return relay.holds.table.decide(relay.allocator, loopOf(relay), session, id_text, decision, intercept_response);
+}
+
+/// Devtools thread: Fetch.getResponseBody on `session`'s hold.
+pub fn getResponseBody(session: *WorkerSession, id_text: []const u8, reply: dispatch.Reply(F.getResponseBody)) void {
+    const relay = session.relay;
+    if (!enabled(relay, session)) return reply.fail(.server_error, fetch_interception.not_enabled);
+    relay.holds.table.getResponseBody(relay.allocator, loopOf(relay), session, id_text, reply);
+}
+
+/// WorkerLink's terminate listener (set as the relay opens, cleared at its
+/// end): on the terminating thread, with the link's listener lock held.
+/// Nothing more is held, and a blocking fetch's hold fails with
+/// net::ERR_ABORTED - its import throws, the worker is ending - as Blink's
+/// terminate_sync_load_event_ ends a terminated worker's synchronous load
+/// (ThreadedMessagingProxyBase::TerminateGlobalScope). No post to the
+/// worker: closeWorker calls this under the relay's link lock.
+pub fn workerTerminated(context: *anyopaque) void {
+    const relay = relayOf(context);
+    relay.holds.table.lock();
+    relay.holds.closed = true;
+    relay.holds.table.unlock();
+    relay.holds.table.abortBlocking();
+}
+
+/// The worker's thread, at the relay's end (its observer already cleared):
+/// nothing more is held; the holds go undecided - their fetches end with the
+/// worker's agent - and so do the sessions' patterns.
+pub fn workerEnded(relay: *WorkerRelay) void {
+    const holds = &relay.holds;
+    holds.table.clear();
+    holds.table.lock();
+    holds.closed = true;
+    var sessions = holds.sessions;
+    holds.sessions = .empty;
+    holds.table.unlock();
+    for (sessions.items) |e| fetch_domain.freePatterns(e.allocator, e.patterns);
+    sessions.deinit(relay.allocator);
+}
+
+/// The relay's worker thread, as decisions and body reads reach it.
+fn loopOf(relay: *WorkerRelay) fetch_interception.Loop {
+    return .{ .context = relay, .post = postToWorker, .retain = retainRelay, .release = releaseRelay };
+}
+
+fn postToWorker(context: *anyopaque, task: *fetch_interception.Task) void {
+    // A closed channel (the worker ending) drops it here.
+    _ = relayOf(context).postToWorker(.{ .run = runTask, .drop = dropTask, .data = task, .source = .internal });
+}
+
+fn runTask(data: ?*anyopaque) void {
+    const task: *fetch_interception.Task = @ptrCast(@alignCast(data.?));
+    task.run();
+}
+
+fn dropTask(data: ?*anyopaque) void {
+    const task: *fetch_interception.Task = @ptrCast(@alignCast(data.?));
+    task.drop();
+}
+
+fn retainRelay(context: *anyopaque) void {
+    _ = relayOf(context).retain();
+}
+
+fn releaseRelay(context: *anyopaque) void {
+    relayOf(context).release();
+}
+
+/// The resourceType a worker's held request pauses with: Chrome's
+/// interceptor reports the request's blink::mojom::ResourceType, and a
+/// fetch() is kXhr - "XHR" where its Network events say "Fetch"; an import
+/// is "Script" (result-chrome-5e-held-fixed.txt).
+fn interceptionTypeOf(request: *const InternalRequest) N.ResourceType {
+    const t = events.resourceTypeOf(request);
+    return if (t == .Fetch) .XHR else t;
+}
+
+/// Whether the worker holds a request now (under the holds' lock): a
+/// service worker's, not ended, not closing - a closing worker runs no more
+/// tasks, and a terminate's abort (`workerTerminated`) came, or comes after
+/// the closing flag it reads here was set.
+fn holding(relay: *WorkerRelay) bool {
+    if (relay.kind != .service or relay.holds.closed) return false;
+    const link = relay.link orelse return false;
+    return link.runsTasks();
+}
+
+/// The request's job (assigned at its first hold) and hop. The worker's
+/// thread.
+fn jobOf(relay: *WorkerRelay, request: *const InternalRequest) ?fetch_interception.Id {
+    const info = relay.net.requests.getPtr(request.request_id) orelse return null;
+    if (info.job == 0) {
+        info.job = relay.net.next_job;
+        relay.net.next_job += 1;
+    }
+    return .{ .job = info.job, .hop = info.hop };
+}
+
+/// Hold `request` for `holder` as `job` and tell it (Fetch.requestPaused),
+/// under the holds' lock - the event goes before a disable's answer that
+/// lets it go.
+fn hold(relay: *WorkerRelay, holder: Enabled, request: *const InternalRequest, network_request: *const fetch.network.NetworkRequest, interception: observer.Interception, answer: ?observer.NetworkAnswer, url: []const u8, resource_type: N.ResourceType) bool {
+    const id = jobOf(relay, request) orelse return false;
+    if (!relay.holds.table.putLocked(relay.allocator, id.job, .{
+        .interception = interception,
+        .holder = holder.session,
+        .hop = id.hop,
+        .response_stage_requested = answer != null or holder.takes(url, resource_type, .response),
+    })) return false;
+    var arena_state = std.heap.ArenaAllocator.init(relay.allocator);
+    defer arena_state.deinit();
+    var id_buffer: [48]u8 = undefined;
+    var network_buffer: [48]u8 = undefined;
+    const params = fetch_interception.pausedParams(arena_state.allocator(), request, network_request, answer, .{
+        .request_id = fetch_interception.idText(id, &id_buffer),
+        .frame_id = if (relay.target_id) |*t| t.slice() else "",
+        .resource_type = resource_type,
+        .network_id = requestIdText(relay, request.request_id, &network_buffer),
+    }) catch return true;
+    holder.session.emit(F.requestPaused, params);
+    return true;
+}
+
+fn interceptRequest(context: *anyopaque, request: *const InternalRequest, network_request: *const fetch.network.NetworkRequest, interception: observer.Interception) bool {
+    const relay = relayOf(context);
+    if (relay.kind != .service) return false;
+    const resource_type = interceptionTypeOf(request);
+    const url = fetch_interception.matchedUrl(request);
+    const holds = &relay.holds;
+    holds.table.lock();
+    defer holds.table.unlock();
+    if (!holding(relay)) return false;
+    // The `chain`-th session whose request-stage patterns take it: the ones
+    // before let it go already.
+    var skip = interception.chain;
+    const holder = for (holds.sessions.items) |e| {
+        if (!e.takes(url, resource_type, .request)) continue;
+        if (skip > 0) {
+            skip -= 1;
+            continue;
+        }
+        break e;
+    } else return false;
+    return hold(relay, holder, request, network_request, interception, null, url, resource_type);
+}
+
+fn interceptResponse(context: *anyopaque, request: *const InternalRequest, network_request: *const fetch.network.NetworkRequest, answer: observer.NetworkAnswer, interception: observer.Interception) bool {
+    const relay = relayOf(context);
+    if (relay.kind != .service) return false;
+    const resource_type = interceptionTypeOf(request);
+    const url = fetch_interception.matchedUrl(request);
+    const holds = &relay.holds;
+    // The session whose response-stage patterns take it - or whose
+    // continueRequest said interceptResponse true; one that said false lets
+    // it go (FetchHandler ContinueRequest's interceptResponse override).
+    const override = holds.table.takeResponseOverride(request.request_id);
+    holds.table.lock();
+    defer holds.table.unlock();
+    if (!holding(relay)) return false;
+    const holder = for (holds.sessions.items) |e| {
+        if (override) |o| if (o.holder == @as(*const anyopaque, e.session)) {
+            if (o.intercept) break e;
+            continue;
+        };
+        if (e.takes(url, resource_type, .response)) break e;
+    } else return false;
+    return hold(relay, holder, request, network_request, interception, answer, url, resource_type);
+}
+
+fn interceptionDropped(context: *anyopaque, request_id: u64) void {
+    relayOf(context).holds.table.dropRequest(request_id);
+}
