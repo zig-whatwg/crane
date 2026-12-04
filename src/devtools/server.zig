@@ -395,7 +395,12 @@ pub const Server = struct {
     /// navigates away (dom.ipc.cancel_content_js_when_navigating). Every tab
     /// of a Browser shares its thread, so a script that holds it this long
     /// is stopped - never another tab's - and the navigation goes on (GH
-    /// #130).
+    /// #130). A stated timing difference: Crane answers Page.navigate once
+    /// the navigation starts on that thread, so at most this much later
+    /// than Chrome's immediate answer while a script holds it; at once
+    /// otherwise. Stopping at once instead hit the tab's next script - a
+    /// host script of the new document - whenever the tab was busy but not
+    /// hung (tests/devtools/fw2_navigate_holds_commands_test.zig).
     pub const navigate_hang_ms: i64 = 1000;
 
     /// Devtools thread: Page.navigate on `target`'s tab is on its way. A
