@@ -107,6 +107,19 @@ test "an adopted input's select task is dropped with its node document's frame" 
     try testing.expectEqual(@as(u32, 0), try hits(adopted("input", "e.value = 'abc'; e.addEventListener('select', hit); e.select();")));
 }
 
+// The same two with the element kept by the page (a global names it): the
+// element lives on after its node document's frame is removed, so only the
+// task's document decides - the case [ruling queuetask1-3] is about. The
+// cases above, where nothing keeps the element, are guards: the removed
+// frame's teardown ends the element, and its task finds none.
+test "an adopted details element the page keeps has its toggle task dropped with its node document's frame" {
+    try testing.expectEqual(@as(u32, 0), try hits(adopted("details", "globalThis.kept = e; e.addEventListener('toggle', hit); e.open = true;")));
+}
+
+test "an adopted input the page keeps has its select task dropped with its node document's frame" {
+    try testing.expectEqual(@as(u32, 0), try hits(adopted("input", "globalThis.kept = e; e.value = 'abc'; e.addEventListener('select', hit); e.select();")));
+}
+
 // toBlob runs given the canvas's own relevant global, this page's Window
 // (C/F/S: 1/1/1).
 test "an adopted canvas's toBlob() still calls back when its node document's frame is removed" {
