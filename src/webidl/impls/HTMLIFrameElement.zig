@@ -6919,6 +6919,36 @@ fn documentIsNavigating(document: *runtime.Instance) bool {
     return integration.ongoing_navigation == .id;
 }
 
+/// The initial about:blank document of a frame's navigable, as "process the
+/// iframe attributes" step 2.3 and "process the frame attributes" step 3
+/// find it before the container's load event steps run script. `show` gives
+/// it its pageshow after those steps (dom.document_lifecycle
+/// .showInitialAboutBlank, [ruling small8-1]) if their listeners left the
+/// document alive: they may remove the frame, which destroys it.
+const InitialAboutBlank = struct {
+    document: ?*runtime.Instance = null,
+    generation: u64 = 0,
+    realm: ?runtime.Context = null,
+    had_engine: bool = false,
+
+    fn of(integration: *IFrameIntegration) InitialAboutBlank {
+        const document = activeDocumentOf(integration) orelse return .{};
+        return .{
+            .document = document,
+            .generation = runtime.SlabAllocator.generationOf(document),
+            .realm = document.ctx,
+            .had_engine = document.ctx.hasEngine(),
+        };
+    }
+
+    fn show(self: InitialAboutBlank) void {
+        const document = self.document orelse return;
+        if (self.had_engine and !self.realm.?.hasEngine()) return;
+        if (runtime.SlabAllocator.generationOf(document) != self.generation) return;
+        document_lifecycle.showInitialAboutBlank(document);
+    }
+};
+
 /// HTML "iframe load event steps" (§4.8.5): fire load at the element - and
 /// with that, its navigation no longer delays its node document's load
 /// event.
@@ -7354,11 +7384,14 @@ fn processIframeAttributes(element: *runtime.Instance, initial_insertion: bool) 
     }) orelse return;
     defer element.ctx.allocator.free(url);
     // Step 2.3: a URL that matches about:blank, on initial insertion, is not
-    // navigated to: the frame keeps its initial about:blank document - whose
-    // window never sees load or pageshow - and only the iframe load event
-    // steps run.
+    // navigated to: the frame keeps its initial about:blank document, and
+    // the iframe load event steps run. Then its window's pageshow, as all
+    // three browsers fire it (Document's lifecycleShowInitialAboutBlank,
+    // the stated deviation).
     if (navigate_steps.matchesAboutBlank(url) and initial_insertion) {
+        const initial = InitialAboutBlank.of(internal.integration);
         runIframeLoadEventSteps(element);
+        initial.show();
         return;
     }
     // 2.4 "Let referrerPolicy be the current state of element's
@@ -7625,9 +7658,12 @@ fn processFrameAttributes(element: *runtime.Instance, integration: *IFrameIntegr
     // Step 3: "If url matches about:blank and initialInsertion is true: fire
     // an event named load at element" - the frame keeps its initial
     // about:blank document, and with the event its navigable no longer
-    // delays its node document's load.
+    // delays its node document's load. Then its window's pageshow, as for
+    // an iframe (processIframeAttributes step 2.3).
     if (navigate_steps.matchesAboutBlank(url) and initial_insertion) {
+        const initial = InitialAboutBlank.of(integration);
         dom_module.navigables.containerLoadEventSteps(element, integration);
+        initial.show();
         return;
     }
     // Step 4: "Navigate an iframe or frame given element, url, the empty

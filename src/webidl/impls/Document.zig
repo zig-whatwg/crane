@@ -329,6 +329,7 @@ pub fn installHooks() void {
         .declarative_refresh = &lifecycleDeclarativeRefresh,
         .set_iframe_load_in_progress = &lifecycleSetIframeLoadInProgress,
         .is_iframe_load_muted = &lifecycleIsIframeLoadMuted,
+        .show_initial_about_blank = &lifecycleShowInitialAboutBlank,
         .delay_load_event = &lifecycleDelayLoadEvent,
         .undelay_load_event = &lifecycleUndelayLoadEvent,
     });
@@ -4896,6 +4897,71 @@ fn lifecycleMarkInitialAboutBlank(document: *runtime.Instance) void {
     // pageshow" (Firefox does). Its unload event is not gated on this: that
     // follows salvageable (unload step 12).
     internal.page_showing = true;
+}
+
+/// dom.document_lifecycle: an iframe's or frame's initial about:blank
+/// `document`, which "process the iframe attributes" step 2.3 (or "process
+/// the frame attributes" step 3) kept on insertion and whose container load
+/// event steps have just run, fires pageshow with persisted false at its
+/// window - unless the container's load listeners took it out of its window
+/// (they removed the frame: it was destroyed, and had its pagehide).
+///
+/// Stated deviation, golden rule 2 [ruling small8-1]. No newer spec is
+/// involved: whatwg/html#12778 (open since 2026-08-12) lists the initial
+/// about:blank's differences between the spec and browsers and proposes no
+/// change. As written, that document's load is completely finished at its
+/// creation, with no container yet ("create a new browsing context and
+/// document" step 24, and the note at "completely finish loading" step 3):
+/// only the iframe's load event fires, synchronously, and the window hears
+/// neither load nor pageshow. Chrome 157, Firefox 161 and Safari 27.0.1
+/// complete it as they complete any document: the frame window's load
+/// (performance.timing.loadEventStart is set by the iframe's load
+/// listeners), the container's load, then pageshow - all before the
+/// insertion returns (lane small8's probe p182, 2026-12-04,
+/// tmp/probes/small8/): every case alike - no src, src '', 'about:blank',
+/// 'about:blank?foo' and 'about:blank#foo' (Firefox and Safari; Chrome fires
+/// no load at all for '#foo'), a parser-inserted iframe (pageshow before the
+/// next script), an iframe inserted with a script in one fragment (pageshow
+/// before the script runs), two load listeners (pageshow after both), a
+/// frame element in a frameset, and a frame its load listener removes
+/// (pagehide, no pageshow). The engines (designs read, not copied): Blink
+/// LocalDOMWindow::DispatchLoadAndPageshowEvents - the window's load, whose
+/// DispatchLoadEvent fires the owner's load, then
+/// EnqueueNonPersistedPageshowEvent, synchronous outside a ScopedEventQueue
+/// (core/frame/local_dom_window.cc at bdd44109cd51; LGPL); Gecko
+/// nsDocumentViewer::LoadComplete, whose InitialAboutBlankLoadCompleting()
+/// branch fires load and then doc->OnPageShow (layout/base/nsDocumentViewer.cpp
+/// at bc037a90304e; MPL); WebKit Document::implicitClose,
+/// dispatchWindowLoadEvent then dispatchPageshowEvent(NotPersisted)
+/// (dom/Document.cpp at 46655398e9da; LGPL). Its page showing is already true
+/// (lifecycleMarkInitialAboutBlank's deviation), so a later document.open()
+/// and close() fires no second pageshow, as in Firefox and Safari
+/// ([ruling docclose1-1]). The window's load before the container's, and its
+/// timing marks, are queue 192.
+///
+/// The load event is under way while pageshow is dispatched, as in "the
+/// end" (completeLoading's `in_load_event`): a document.open() in one of its
+/// listeners mutes the load of the parser it makes (the document open steps,
+/// step 14's stated deviation, [ruling docclose1-1]). Like the rest of its
+/// load, the event is made and dispatched in the document's own realm: the
+/// container's insertion called here from its node document's.
+fn lifecycleShowInitialAboutBlank(document: *runtime.Instance) void {
+    engine.runInRealm(document.ctx, showInitialAboutBlankSteps, document) catch |err| {
+        log.debug("an initial about:blank's pageshow did not run: {}", .{err});
+    };
+}
+
+fn showInitialAboutBlankSteps(data: ?*anyopaque) void {
+    const document: *runtime.Instance = @ptrCast(@alignCast(data.?));
+    const internal = getInternal(document) orelse return;
+    if (!isShownByItsWindow(document)) return;
+    const window = (get_defaultView(document) catch null) orelse return;
+    const realm = document.ctx;
+    const had_engine = realm.hasEngine();
+    const generation = runtime.SlabAllocator.generationOf(document);
+    internal.in_load_event = true;
+    firePageShow(document, window);
+    endLoadEvent(document, realm, had_engine, generation);
 }
 
 fn lifecycleIsUnloading(document: *runtime.Instance) bool {
