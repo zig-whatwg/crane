@@ -97,7 +97,7 @@ const Nested = struct {
 test "a realm ended inside another realm's teardown leaves that teardown its coordinator" {
     try setup();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
 
     const outer = try windowRealm(agent);

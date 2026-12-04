@@ -51,50 +51,59 @@ const log = std.log.scoped(.devtools);
 /// One held request.
 pub const Paused = struct {
     interception: observer.Interception,
-    /// Its holder (compared, never dereferenced, off the Browser thread).
-    session: *PageSession,
+    /// Its holder: a page session, or a worker session (worker_fetch_
+    /// observer.zig). Compared, never dereferenced, off its own thread.
+    holder: *const anyopaque,
     /// The redirects its fetch followed before this hold.
     hop: u32,
     /// The holder's patterns asked for its response stage
     /// (getResponseBody's first refusal).
     response_stage_requested: bool,
-    /// An event loop fetch's decision is on its way to the Browser thread.
+    /// An event loop fetch's decision is on its way to the fetch's thread.
     deciding: bool = false,
 };
 
-/// A Browser's held requests, by job. Any thread: every access holds the
-/// mutex, never across a call into a fetch or a reply.
+/// The held requests of a Browser's pages (BrowserSide.interceptions) or of
+/// one worker (its relay's), by job. Any thread: every access holds the
+/// mutex, never across a call into a fetch or a reply - a decision is made
+/// after the hold is taken off the table and the lock let go.
 pub const Table = struct {
     mutex: std.Io.Mutex = .init,
     paused: std.AutoHashMapUnmanaged(u64, Paused) = .empty,
     /// continueRequest's interceptResponse, by request id: whether the
     /// deciding session holds that request's response whatever its
     /// patterns say (written by the devtools thread, read at the response
-    /// stage on the Browser thread).
+    /// stage on the fetch's thread).
     response_overrides: std.AutoHashMapUnmanaged(u64, ResponseOverride) = .empty,
     /// Jobs and requests come and go for the remote end's life on the
     /// Browser.
     paused_guard: TombstoneGuard = .{},
     response_overrides_guard: TombstoneGuard = .{},
 
-    fn lock(self: *Table) void {
+    pub fn lock(self: *Table) void {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
     }
 
-    fn unlock(self: *Table) void {
+    pub fn unlock(self: *Table) void {
         std.Io.Threaded.mutexUnlock(&self.mutex);
     }
 
-    fn put(self: *Table, allocator: Allocator, job: u64, paused: Paused) bool {
-        self.lock();
-        defer self.unlock();
+    /// Record `paused` as `job`'s hold (locked by the caller). False: no
+    /// memory, nothing held.
+    pub fn putLocked(self: *Table, allocator: Allocator, job: u64, paused: Paused) bool {
         self.paused_guard.beforeInsert(&self.paused);
         self.paused.put(allocator, job, paused) catch return false;
         return true;
     }
 
+    fn put(self: *Table, allocator: Allocator, job: u64, paused: Paused) bool {
+        self.lock();
+        defer self.unlock();
+        return self.putLocked(allocator, job, paused);
+    }
+
     /// Remove and return the hold of `job` (locked by the caller).
-    fn takeLocked(self: *Table, job: u64) ?Paused {
+    pub fn takeLocked(self: *Table, job: u64) ?Paused {
         const removed = self.paused.fetchRemove(job) orelse return null;
         self.paused_guard.noteRemoval(&self.paused);
         return removed.value;
@@ -105,31 +114,280 @@ pub const Table = struct {
         self.response_overrides.deinit(allocator);
         self.* = .{};
     }
+
+    /// The request ended: what was kept for it goes (the fetch's thread).
+    pub fn forget(self: *Table, request_id: u64) void {
+        self.lock();
+        defer self.unlock();
+        if (self.response_overrides.remove(request_id)) self.response_overrides_guard.noteRemoval(&self.response_overrides);
+    }
+
+    /// continueRequest's interceptResponse for `request_id`, taken (the
+    /// fetch's thread, at the response stage).
+    pub fn takeResponseOverride(self: *Table, request_id: u64) ?ResponseOverride {
+        self.lock();
+        defer self.unlock();
+        const removed = self.response_overrides.fetchRemove(request_id) orelse return null;
+        self.response_overrides_guard.noteRemoval(&self.response_overrides);
+        return removed.value;
+    }
+
+    /// A held request's fetch ended before its holder decided
+    /// (Observer.interception_dropped): its hold goes, undecided.
+    pub fn dropRequest(self: *Table, request_id: u64) void {
+        self.lock();
+        defer self.unlock();
+        var it = self.paused.iterator();
+        while (it.next()) |e| {
+            if (e.value_ptr.interception.request_id != request_id) continue;
+            _ = self.takeLocked(e.key_ptr.*);
+            return;
+        }
+    }
+
+    /// Every hold `holder` has (any holder: null) that `which` admits,
+    /// taken off the table and let go as if never held - Chrome's
+    /// interceptor Detach: a paused request is continued unchanged, a
+    /// paused auth challenge gets the default. `which`: .any (on the
+    /// fetches' own thread), .blocking (any thread: the holds whose fetch's
+    /// thread waits - a detach, a stop or a disable while it is blocked).
+    /// Each is decided with the lock let go: an event loop fetch resumes
+    /// here, and may be held again.
+    pub fn release(self: *Table, holder: ?*const anyopaque, which: enum { any, blocking }) void {
+        self.decideEach(holder, which == .blocking, .{ .@"continue" = .{} });
+    }
+
+    /// Any thread, as the worker whose fetches these are is terminated:
+    /// every hold a blocking fetch's thread waits in fails with
+    /// net::ERR_ABORTED - the load ends, as Blink's terminate_sync_load_event_
+    /// ends a terminated worker's synchronous load (WorkerLink's terminate
+    /// listener).
+    pub fn abortBlocking(self: *Table) void {
+        self.decideEach(null, true, .{ .fail = .aborted });
+    }
+
+    fn decideEach(self: *Table, holder: ?*const anyopaque, blocking_only: bool, decision: observer.Decision) void {
+        while (true) {
+            self.lock();
+            var found: ?Paused = null;
+            var it = self.paused.iterator();
+            while (it.next()) |e| {
+                if (holder) |h| if (e.value_ptr.holder != h) continue;
+                if (blocking_only and !e.value_ptr.interception.any_thread) continue;
+                if (e.value_ptr.deciding) continue;
+                found = self.takeLocked(e.key_ptr.*);
+                break;
+            }
+            self.unlock();
+            const paused = found orelse return;
+            paused.interception.decide(decision);
+        }
+    }
+
+    /// Any thread (a detach or Fetch.disable on the devtools thread): every
+    /// hold of `holder` let go as if never held - a blocking fetch's here,
+    /// an event loop fetch's continue carried to its thread through `loop`.
+    /// One whose task cannot be made (no memory) stays, for its fetch's end
+    /// to drop.
+    pub fn letGo(self: *Table, allocator: Allocator, loop: Loop, holder: *const anyopaque) void {
+        self.release(holder, .blocking);
+        while (true) {
+            const task = DecisionTask.make(self, allocator, loop, .{ .@"continue" = .{} }) catch return;
+            self.lock();
+            var found = false;
+            var it = self.paused.iterator();
+            while (it.next()) |e| {
+                if (e.value_ptr.holder != holder or e.value_ptr.deciding or e.value_ptr.interception.any_thread) continue;
+                e.value_ptr.deciding = true;
+                task.job = e.key_ptr.*;
+                found = true;
+                break;
+            }
+            self.unlock();
+            if (!found) return task.free();
+            loop.post(loop.context, &task.task);
+        }
+    }
+
+    /// The fetches' thread, at their end (a worker's relay ending): every
+    /// hold goes, undecided - their fetches end with their agent.
+    pub fn clear(self: *Table) void {
+        self.lock();
+        defer self.unlock();
+        self.paused.clearRetainingCapacity();
+        self.paused_guard.reset();
+        self.response_overrides.clearRetainingCapacity();
+        self.response_overrides_guard.reset();
+    }
+
+    /// Decide `id_text`'s hold for `holder` with `decision` (BORROWED;
+    /// copied for an event loop fetch's task): a blocking fetch's here and
+    /// now - its thread waits for it - an event loop fetch's on its own
+    /// thread, through `loop`, where the hold is looked up again (the fetch
+    /// may have gone meanwhile: dropped, as one waiting for its transfer
+    /// is).
+    pub fn decide(self: *Table, allocator: Allocator, loop: Loop, holder: *const anyopaque, id_text: []const u8, decision: observer.Decision, intercept_response: ?bool) Outcome {
+        const id = parseId(id_text) orelse return fail(.invalid_params, invalid_id);
+        // Made first: a hold marked deciding always has its task.
+        const task = DecisionTask.make(self, allocator, loop, decision) catch return fail(.internal_error, "Out of memory");
+        self.lock();
+        const entry = self.paused.getPtr(id.job) orelse {
+            self.unlock();
+            task.free();
+            return fail(.invalid_params, invalid_id);
+        };
+        if (entry.holder != holder or entry.hop != id.hop or entry.deciding) {
+            self.unlock();
+            task.free();
+            return fail(.invalid_params, invalid_id);
+        }
+        // InterceptionJob::InnerContinueRequest's stage checks.
+        const at_auth = entry.interception.stage == .auth;
+        if (at_auth and decision != .auth) {
+            self.unlock();
+            task.free();
+            return fail(.invalid_params, "authChallengeResponse required.");
+        }
+        if (!at_auth and decision == .auth) {
+            self.unlock();
+            task.free();
+            return fail(.invalid_params, "authChallengeResponse not expected.");
+        }
+        // continueRequest's interceptResponse, for this request's response.
+        if (intercept_response) |intercept| {
+            self.response_overrides_guard.beforeInsert(&self.response_overrides);
+            self.response_overrides.put(allocator, entry.interception.request_id, .{ .holder = holder, .intercept = intercept }) catch {
+                self.unlock();
+                task.free();
+                return fail(.internal_error, "Out of memory");
+            };
+        }
+        if (entry.interception.any_thread) {
+            // The fetch's thread waits for this: decided here, its data
+            // copied before decide returns.
+            const paused = self.takeLocked(id.job).?;
+            self.unlock();
+            task.free();
+            paused.interception.decide(decision);
+            return .ok;
+        }
+        entry.deciding = true;
+        task.job = id.job;
+        self.unlock();
+        loop.post(loop.context, &task.task);
+        return .ok;
+    }
+
+    /// Fetch.getResponseBody: the held response's whole body, always base64
+    /// (InterceptionJob's BodyReader: "encoded_body_ = base::Base64Encode(...);
+    /// cb->sendSuccess(encoded_body_, true)"), answered through `reply` - now
+    /// for a blocking fetch's (its body is here), on the fetch's thread
+    /// through `loop` once the body has arrived for an event loop fetch's.
+    pub fn getResponseBody(self: *Table, allocator: Allocator, loop: Loop, holder: *const anyopaque, id_text: []const u8, reply: dispatch.Reply(F.getResponseBody)) void {
+        const id = parseId(id_text) orelse return reply.fail(.invalid_params, invalid_id);
+        self.lock();
+        const entry = self.paused.getPtr(id.job) orelse {
+            self.unlock();
+            return reply.fail(.invalid_params, invalid_id);
+        };
+        if (entry.holder != holder or entry.hop != id.hop) {
+            self.unlock();
+            return reply.fail(.invalid_params, invalid_id);
+        }
+        if (!entry.response_stage_requested) {
+            self.unlock();
+            return reply.fail(.server_error, "Can only get response body on HeadersReceived pattern matched requests.");
+        }
+        if (entry.interception.stage != .response or entry.deciding) {
+            self.unlock();
+            return reply.fail(.server_error, "Can only get response body on requests captured after headers received.");
+        }
+        const task = BodyTask.make(self, allocator, loop, id.job, reply) catch {
+            self.unlock();
+            return reply.fail(.internal_error, "Out of memory");
+        };
+        if (entry.interception.any_thread) {
+            // Under the lock: the waiting fetch cannot be decided meanwhile,
+            // and its body is all here (the reader is called at once).
+            _ = entry.interception.readBody(task.reader());
+            self.unlock();
+            return;
+        }
+        self.unlock();
+        loop.post(loop.context, &task.task);
+    }
 };
 
 pub const ResponseOverride = struct {
     /// Compared only.
-    session: *PageSession,
+    holder: *const anyopaque,
     intercept: bool,
 };
 
 /// The request ended: what was kept for it goes (Browser thread).
 pub fn forget(side: *BrowserSide, request_id: u64) void {
-    const table = &side.interceptions;
-    table.lock();
-    defer table.unlock();
-    if (table.response_overrides.remove(request_id)) table.response_overrides_guard.noteRemoval(&table.response_overrides);
+    side.interceptions.forget(request_id);
 }
 
-/// continueRequest's interceptResponse for `request_id`, taken (Browser
-/// thread, at the response stage).
-fn takeResponseOverride(side: *BrowserSide, request_id: u64) ?ResponseOverride {
-    const table = &side.interceptions;
-    table.lock();
-    defer table.unlock();
-    const removed = table.response_overrides.fetchRemove(request_id) orelse return null;
-    table.response_overrides_guard.noteRemoval(&table.response_overrides);
-    return removed.value;
+// ============================================================================
+// The fetches' thread (a Browser's, or a worker's)
+// ============================================================================
+
+/// A task a holder's decision or body read sends to the thread its fetch
+/// runs on (`Loop.post`): it runs there, or is dropped.
+pub const Task = struct {
+    run_fn: *const fn (task: *Task) void,
+    drop_fn: *const fn (task: *Task) void,
+
+    pub fn run(self: *Task) void {
+        self.run_fn(self);
+    }
+
+    pub fn drop(self: *Task) void {
+        self.drop_fn(self);
+    }
+};
+
+/// Where a table's event loop fetches run: the Browser's thread for its
+/// pages', a worker's for its relay's (worker_fetch_observer.zig).
+pub const Loop = struct {
+    context: *anyopaque,
+    /// Post `task` to that thread: it runs there (Task.run), or - the loop
+    /// gone - it is dropped (Task.drop), here or there.
+    post: *const fn (context: *anyopaque, task: *Task) void,
+    /// Keep what the table lives in while a task carries it (a worker's
+    /// relay); null: it outlives its loop's tasks (a BrowserSide, whose
+    /// uninstall drains them first).
+    retain: ?*const fn (context: *anyopaque) void = null,
+    release: ?*const fn (context: *anyopaque) void = null,
+
+    fn keep(self: Loop) void {
+        if (self.retain) |r| r(self.context);
+    }
+
+    fn letGo(self: Loop) void {
+        if (self.release) |r| r(self.context);
+    }
+};
+
+/// A Browser's page fetches: its thread, through its host.
+fn pageLoop(side: *BrowserSide) Loop {
+    return .{ .context = side, .post = postToBrowser };
+}
+
+fn postToBrowser(context: *anyopaque, task: *Task) void {
+    const side: *BrowserSide = @ptrCast(@alignCast(context));
+    _ = side.host.post(task, runOnBrowser, dropOnBrowser);
+}
+
+fn runOnBrowser(context: ?*anyopaque, _: *host_bridge.Browser) void {
+    const task: *Task = @ptrCast(@alignCast(context.?));
+    task.run();
+}
+
+fn dropOnBrowser(context: ?*anyopaque) void {
+    const task: *Task = @ptrCast(@alignCast(context.?));
+    task.drop();
 }
 
 // ============================================================================
@@ -157,7 +415,8 @@ pub fn parseId(text: []const u8) ?Id {
 // Holding (the Browser thread: the observer's calls)
 // ============================================================================
 
-fn patternTakes(pattern: fetch_domain.Pattern, url: []const u8, resource_type: N.ResourceType) bool {
+/// Whether `pattern` takes `url` (without its fragment) of `resource_type`.
+pub fn patternTakes(pattern: fetch_domain.Pattern, url: []const u8, resource_type: N.ResourceType) bool {
     if (pattern.resource_type) |t| if (t != resource_type) return false;
     return wildcardMatch(pattern.url_pattern, url);
 }
@@ -174,7 +433,7 @@ fn sessionTakes(session: *PageSession, url: []const u8, resource_type: N.Resourc
 
 /// Chrome matches the URL without its fragment
 /// (NetworkHandler::ExtractFragment before base::MatchPattern).
-fn matchedUrl(request: *const InternalRequest) []const u8 {
+pub fn matchedUrl(request: *const InternalRequest) []const u8 {
     const url = request.currentUrl();
     return if (std.mem.indexOfScalar(u8, url, '#')) |at| url[0..at] else url;
 }
@@ -208,7 +467,7 @@ pub fn interceptRequest(context: *anyopaque, request: *const InternalRequest, ne
     const id = jobOf(side, request) orelse return false;
     if (!side.interceptions.put(side.allocator, id.job, .{
         .interception = interception,
-        .session = holder,
+        .holder = holder,
         .hop = id.hop,
         .response_stage_requested = sessionTakes(holder, url, resource_type, .response),
     })) return false;
@@ -224,10 +483,10 @@ pub fn interceptResponse(context: *anyopaque, request: *const InternalRequest, n
     // The session whose response-stage patterns take it - or whose
     // continueRequest said interceptResponse true; one that said false lets
     // it go (FetchHandler ContinueRequest's interceptResponse override).
-    const override = takeResponseOverride(side, request.request_id);
+    const override = side.interceptions.takeResponseOverride(request.request_id);
     const holder = for (side.sessions.items) |s| {
         if (s.tab != who.tab or !s.states.Fetch.enabled) continue;
-        if (override) |o| if (o.session == s) {
+        if (override) |o| if (o.holder == @as(*const anyopaque, s)) {
             if (o.intercept) break s;
             continue;
         };
@@ -236,7 +495,7 @@ pub fn interceptResponse(context: *anyopaque, request: *const InternalRequest, n
     const id = jobOf(side, request) orelse return false;
     if (!side.interceptions.put(side.allocator, id.job, .{
         .interception = interception,
-        .session = holder,
+        .holder = holder,
         .hop = id.hop,
         .response_stage_requested = true,
     })) return false;
@@ -258,7 +517,7 @@ pub fn interceptAuth(context: *anyopaque, request: *const InternalRequest, chall
     const id = jobOf(side, request) orelse return false;
     if (!side.interceptions.put(side.allocator, id.job, .{
         .interception = interception,
-        .session = holder,
+        .holder = holder,
         .hop = id.hop,
         .response_stage_requested = false,
     })) return false;
@@ -290,73 +549,70 @@ pub fn interceptAuth(context: *anyopaque, request: *const InternalRequest, chall
 fn emitPaused(side: *BrowserSide, holder: *PageSession, who: fetch_observer.Attribution, request: *const InternalRequest, network_request: *const fetch.network.NetworkRequest, id: Id, answer: ?observer.NetworkAnswer) void {
     var arena_state = std.heap.ArenaAllocator.init(side.allocator);
     defer arena_state.deinit();
-    const arena = arena_state.allocator();
-    var n_request = fetch_observer.requestOf(arena, request, 0) catch return;
+    var id_buffer: [48]u8 = undefined;
+    var network_buffer: [48]u8 = undefined;
+    var frame_buffer: [32]u8 = ids.frameId(side.token, who.frame).text;
+    const params = pausedParams(arena_state.allocator(), request, network_request, answer, .{
+        .request_id = idText(id, &id_buffer),
+        .frame_id = &frame_buffer,
+        .resource_type = fetch_observer.resourceTypeOf(request),
+        .network_id = fetch_observer.requestIdText(holder, request.request_id, &network_buffer),
+    }) catch return;
+    holder.emit(F.requestPaused, params);
+}
+
+/// What names a held request in its Fetch.requestPaused, by holder kind.
+pub const PausedNames = struct {
+    request_id: []const u8,
+    frame_id: []const u8,
+    resource_type: N.ResourceType,
+    network_id: []const u8,
+};
+
+/// Fetch.requestPaused's params (request stage: `answer` null; response
+/// stage: its status, text and headers, or its error), in `arena`.
+pub fn pausedParams(arena: Allocator, request: *const InternalRequest, network_request: *const fetch.network.NetworkRequest, answer: ?observer.NetworkAnswer, names: PausedNames) Allocator.Error!F.requestPaused.Params {
+    var n_request = try fetch_observer.requestOf(arena, request, 0);
     // What a holder before this one changed (chained sessions) is the
     // request this one sees.
     const sent_url = network_request.url;
     const hash = std.mem.indexOfScalar(u8, sent_url, '#');
     n_request.url = if (hash) |at| sent_url[0..at] else sent_url;
     n_request.method = network_request.method;
-    var id_buffer: [48]u8 = undefined;
-    var network_buffer: [48]u8 = undefined;
-    var frame_buffer: [32]u8 = ids.frameId(side.token, who.frame).text;
     var params: F.requestPaused.Params = .{
-        .requestId = idText(id, &id_buffer),
+        .requestId = names.request_id,
         .request = n_request,
-        .frameId = &frame_buffer,
-        .resourceType = fetch_observer.resourceTypeOf(request),
-        .networkId = fetch_observer.requestIdText(holder, request.request_id, &network_buffer),
+        .frameId = names.frame_id,
+        .resourceType = names.resource_type,
+        .networkId = names.network_id,
     };
     if (answer) |a| switch (a) {
         .response => |response| {
             params.responseStatusCode = response.status;
             params.responseStatusText = if (response.status_message.len > 0) response.status_message else reasonPhrase(response.status);
-            const entries = arena.alloc(F.HeaderEntry, response.headers.len) catch return;
+            const entries = try arena.alloc(F.HeaderEntry, response.headers.len);
             for (response.headers, 0..) |h, i| entries[i] = .{ .name = h.name, .value = h.value };
             params.responseHeaders = entries;
         },
         .failed => |err| params.responseErrorReason = errorReasonOf(err),
     };
-    holder.emit(F.requestPaused, params);
+    return params;
 }
 
 pub fn interceptionDropped(context: *anyopaque, request_id: u64) void {
     const side = fetch_observer.sideOf(context) orelse return;
-    const table = &side.interceptions;
-    table.lock();
-    defer table.unlock();
-    var it = table.paused.iterator();
-    while (it.next()) |e| {
-        if (e.value_ptr.interception.request_id != request_id) continue;
-        _ = table.takeLocked(e.key_ptr.*);
-        return;
-    }
+    side.interceptions.dropRequest(request_id);
 }
 
-/// Every hold `holder` has (any holder: null) that `which` admits, taken off
-/// the table and let go as if never held - Chrome's interceptor Detach: a
-/// paused request is continued unchanged, a paused auth challenge gets the
-/// default. `which`: .any (the Browser thread: Fetch.disable, a session's
-/// end), .blocking (the devtools thread, for holds whose fetch's thread
-/// waits: a detach or a stop while the Browser thread is blocked).
+/// A Browser's page holds of `holder` (any: null) that `which` admits, let
+/// go as if never held (Table.release): .any on the Browser thread
+/// (Fetch.disable, a session's end), .blocking on the devtools thread (a
+/// detach or a stop while the Browser thread waits in a blocking fetch).
 pub fn release(side: *BrowserSide, holder: ?*PageSession, which: enum { any, blocking }) void {
-    const table = &side.interceptions;
-    while (true) {
-        table.lock();
-        var found: ?Paused = null;
-        var it = table.paused.iterator();
-        while (it.next()) |e| {
-            if (holder) |h| if (e.value_ptr.session != h) continue;
-            if (which == .blocking and !e.value_ptr.interception.any_thread) continue;
-            if (e.value_ptr.deciding) continue;
-            found = table.takeLocked(e.key_ptr.*);
-            break;
-        }
-        table.unlock();
-        const paused = found orelse return;
-        paused.interception.decide(.{ .@"continue" = .{} });
-    }
+    side.interceptions.release(holder, switch (which) {
+        .any => .any,
+        .blocking => .blocking,
+    });
 }
 
 // ============================================================================
@@ -365,9 +621,11 @@ pub fn release(side: *BrowserSide, holder: ?*PageSession, which: enum { any, blo
 
 const invalid_id = "Invalid InterceptionId.";
 
-/// The Fetch commands the devtools thread answers (Chrome's browser-side
-/// FetchHandler): never queued behind the page, which a synchronous fetch
-/// may hold.
+/// The Fetch commands the devtools thread answers on a page's session
+/// (Chrome's browser-side FetchHandler): never queued behind the page,
+/// which a synchronous fetch may hold. A shared or service worker's
+/// session has every Fetch command answered there (domains/fetch.zig
+/// WorkerHandlers).
 pub fn isDevtoolsThreadCommand(method: []const u8) bool {
     const names = [_][]const u8{
         F.continueRequest.method,  F.fulfillRequest.method,   F.failRequest.method,
@@ -384,190 +642,128 @@ pub const Outcome = union(enum) {
     failed: struct { code: dispatch.Code, message: []const u8 },
 };
 
-fn fail(code: dispatch.Code, message: []const u8) Outcome {
+pub fn fail(code: dispatch.Code, message: []const u8) Outcome {
     return .{ .failed = .{ .code = code, .message = message } };
 }
 
-/// Decide `id_text`'s hold for `holder` with `decision` (BORROWED; copied
-/// for an event loop fetch's task).
+pub const not_enabled = "Fetch domain is not enabled";
+
+/// Decide a page's hold `id_text` for `holder` with `decision` (BORROWED;
+/// copied for an event loop fetch's task): Table.decide on the Browser's
+/// table, its event loop fetches decided on the Browser thread.
 pub fn decide(side: *BrowserSide, holder: *PageSession, id_text: []const u8, decision: observer.Decision, intercept_response: ?bool) Outcome {
-    if (!holder.fetch_enabled.load(.acquire)) return fail(.server_error, "Fetch domain is not enabled");
-    const id = parseId(id_text) orelse return fail(.invalid_params, invalid_id);
-    const table = &side.interceptions;
-    table.lock();
-    const entry = table.paused.getPtr(id.job) orelse {
-        table.unlock();
-        return fail(.invalid_params, invalid_id);
-    };
-    if (entry.session != holder or entry.hop != id.hop or entry.deciding) {
-        table.unlock();
-        return fail(.invalid_params, invalid_id);
-    }
-    // InterceptionJob::InnerContinueRequest's stage checks.
-    const at_auth = entry.interception.stage == .auth;
-    if (at_auth and decision != .auth) {
-        table.unlock();
-        return fail(.invalid_params, "authChallengeResponse required.");
-    }
-    if (!at_auth and decision == .auth) {
-        table.unlock();
-        return fail(.invalid_params, "authChallengeResponse not expected.");
-    }
-    // continueRequest's interceptResponse, for this request's response.
-    if (intercept_response) |intercept| {
-        table.response_overrides_guard.beforeInsert(&table.response_overrides);
-        table.response_overrides.put(side.allocator, entry.interception.request_id, .{ .session = holder, .intercept = intercept }) catch {
-            table.unlock();
-            return fail(.internal_error, "Out of memory");
-        };
-    }
-    if (entry.interception.any_thread) {
-        // The fetch's thread waits for this: decided here, its data copied
-        // before decide returns.
-        const paused = table.takeLocked(id.job).?;
-        table.unlock();
-        paused.interception.decide(decision);
-        return .ok;
-    }
-    const task = DecisionTask.make(side, id.job, decision) catch {
-        table.unlock();
-        return fail(.internal_error, "Out of memory");
-    };
-    entry.deciding = true;
-    table.unlock();
-    task.post();
-    return .ok;
+    if (!holder.fetch_enabled.load(.acquire)) return fail(.server_error, not_enabled);
+    return side.interceptions.decide(side.allocator, pageLoop(side), holder, id_text, decision, intercept_response);
 }
 
-/// An event loop fetch's decision, carried to the Browser thread.
+/// An event loop fetch's decision, carried to the fetch's thread.
 const DecisionTask = struct {
-    side: *BrowserSide,
-    job: u64,
+    task: Task = .{ .run_fn = run, .drop_fn = drop },
+    table: *Table,
+    allocator: Allocator,
+    loop: Loop,
+    /// Set as the hold is marked deciding.
+    job: u64 = 0,
     arena: std.heap.ArenaAllocator,
     decision: observer.Decision,
 
-    fn make(side: *BrowserSide, job: u64, decision: observer.Decision) Allocator.Error!*DecisionTask {
-        const task = try side.allocator.create(DecisionTask);
-        errdefer side.allocator.destroy(task);
-        task.* = .{ .side = side, .job = job, .arena = std.heap.ArenaAllocator.init(side.allocator), .decision = undefined };
-        errdefer task.arena.deinit();
-        task.decision = try observer.copyDecision(task.arena.allocator(), decision);
-        return task;
+    /// The task, `loop`'s owner kept until it is freed.
+    fn make(table: *Table, allocator: Allocator, loop: Loop, decision: observer.Decision) Allocator.Error!*DecisionTask {
+        const self = try allocator.create(DecisionTask);
+        errdefer allocator.destroy(self);
+        self.* = .{ .table = table, .allocator = allocator, .loop = loop, .arena = std.heap.ArenaAllocator.init(allocator), .decision = undefined };
+        errdefer self.arena.deinit();
+        self.decision = try observer.copyDecision(self.arena.allocator(), decision);
+        loop.keep();
+        return self;
     }
 
-    fn post(self: *DecisionTask) void {
-        _ = self.side.host.post(self, run, drop);
-    }
-
-    fn run(context: ?*anyopaque, _: *host_bridge.Browser) void {
-        const self: *DecisionTask = @ptrCast(@alignCast(context.?));
+    /// The fetch's thread: the hold decided, if it is still there.
+    fn run(task: *Task) void {
+        const self: *DecisionTask = @fieldParentPtr("task", task);
         defer self.free();
-        const table = &self.side.interceptions;
-        table.lock();
+        self.table.lock();
         // Gone meanwhile (its fetch dropped): nothing to decide.
-        const paused: ?Paused = if (table.paused.get(self.job)) |p| (if (p.deciding) table.takeLocked(self.job) else null) else null;
-        table.unlock();
+        const paused: ?Paused = if (self.table.paused.get(self.job)) |p| (if (p.deciding) self.table.takeLocked(self.job) else null) else null;
+        self.table.unlock();
         if (paused) |p| p.interception.decide(self.decision);
     }
 
-    fn drop(context: ?*anyopaque) void {
-        const self: *DecisionTask = @ptrCast(@alignCast(context.?));
+    fn drop(task: *Task) void {
+        const self: *DecisionTask = @fieldParentPtr("task", task);
         self.free();
     }
 
     fn free(self: *DecisionTask) void {
+        const loop = self.loop;
         self.arena.deinit();
-        self.side.allocator.destroy(self);
+        self.allocator.destroy(self);
+        loop.letGo();
     }
 };
 
-/// Fetch.getResponseBody: the held response's whole body, always base64
-/// (InterceptionJob's BodyReader: "encoded_body_ = base::Base64Encode(...);
-/// cb->sendSuccess(encoded_body_, true)"), answered through `reply` - now
-/// for a blocking fetch's (its body is here), from the Browser thread once
-/// the body has arrived for an event loop fetch's.
+/// Fetch.getResponseBody on a page's hold (Table.getResponseBody).
 pub fn getResponseBody(side: *BrowserSide, holder: *PageSession, id_text: []const u8, reply: dispatch.Reply(F.getResponseBody)) void {
-    if (!holder.fetch_enabled.load(.acquire)) return reply.fail(.server_error, "Fetch domain is not enabled");
-    const id = parseId(id_text) orelse return reply.fail(.invalid_params, invalid_id);
-    const table = &side.interceptions;
-    table.lock();
-    const entry = table.paused.getPtr(id.job) orelse {
-        table.unlock();
-        return reply.fail(.invalid_params, invalid_id);
-    };
-    if (entry.session != holder or entry.hop != id.hop) {
-        table.unlock();
-        return reply.fail(.invalid_params, invalid_id);
-    }
-    if (!entry.response_stage_requested) {
-        table.unlock();
-        return reply.fail(.server_error, "Can only get response body on HeadersReceived pattern matched requests.");
-    }
-    if (entry.interception.stage != .response or entry.deciding) {
-        table.unlock();
-        return reply.fail(.server_error, "Can only get response body on requests captured after headers received.");
-    }
-    const task = BodyTask.make(side, id.job, reply) catch {
-        table.unlock();
-        return reply.fail(.internal_error, "Out of memory");
-    };
-    if (entry.interception.any_thread) {
-        // Under the lock: the waiting fetch cannot be decided meanwhile, and
-        // its body is all here (the reader is called at once).
-        _ = entry.interception.readBody(task.reader());
-        table.unlock();
-        return;
-    }
-    table.unlock();
-    _ = side.host.post(task, BodyTask.run, BodyTask.drop);
+    if (!holder.fetch_enabled.load(.acquire)) return reply.fail(.server_error, not_enabled);
+    side.interceptions.getResponseBody(side.allocator, pageLoop(side), holder, id_text, reply);
 }
 
 const BodyTask = struct {
-    side: *BrowserSide,
+    task: Task = .{ .run_fn = run, .drop_fn = drop },
+    table: *Table,
+    allocator: Allocator,
+    loop: Loop,
     job: u64,
     reply: dispatch.Reply(F.getResponseBody),
-    answered: bool = false,
 
-    fn make(side: *BrowserSide, job: u64, reply: dispatch.Reply(F.getResponseBody)) Allocator.Error!*BodyTask {
-        const task = try side.allocator.create(BodyTask);
-        task.* = .{ .side = side, .job = job, .reply = reply };
-        return task;
+    /// The task, `loop`'s owner kept until it is freed (once the reply
+    /// went).
+    fn make(table: *Table, allocator: Allocator, loop: Loop, job: u64, reply: dispatch.Reply(F.getResponseBody)) Allocator.Error!*BodyTask {
+        const self = try allocator.create(BodyTask);
+        self.* = .{ .table = table, .allocator = allocator, .loop = loop, .job = job, .reply = reply };
+        loop.keep();
+        return self;
     }
 
     fn reader(self: *BodyTask) observer.BodyReader {
         return .{ .context = self, .done = done };
     }
 
-    /// Browser thread: the hold read, if it is still there.
-    fn run(context: ?*anyopaque, _: *host_bridge.Browser) void {
-        const self: *BodyTask = @ptrCast(@alignCast(context.?));
-        const table = &self.side.interceptions;
-        table.lock();
-        const interception: ?observer.Interception = if (table.paused.get(self.job)) |p| (if (!p.deciding and p.interception.stage == .response) p.interception else null) else null;
-        table.unlock();
+    /// The fetch's thread: the hold read, if it is still there.
+    fn run(task: *Task) void {
+        const self: *BodyTask = @fieldParentPtr("task", task);
+        self.table.lock();
+        const interception: ?observer.Interception = if (self.table.paused.get(self.job)) |p| (if (!p.deciding and p.interception.stage == .response) p.interception else null) else null;
+        self.table.unlock();
         const held = interception orelse {
             self.reply.fail(.invalid_params, invalid_id);
-            return self.side.allocator.destroy(self);
+            return self.free();
         };
         if (!held.readBody(self.reader())) {
             self.reply.fail(.server_error, "Can only get response body on requests captured after headers received.");
-            self.side.allocator.destroy(self);
+            self.free();
         }
     }
 
-    fn drop(context: ?*anyopaque) void {
-        const self: *BodyTask = @ptrCast(@alignCast(context.?));
+    fn drop(task: *Task) void {
+        const self: *BodyTask = @fieldParentPtr("task", task);
         self.reply.drop();
-        self.side.allocator.destroy(self);
+        self.free();
     }
 
     fn done(context: *anyopaque, body: ?[]const u8) void {
         const self: *BodyTask = @ptrCast(@alignCast(context));
-        defer self.side.allocator.destroy(self);
+        defer self.free();
         const bytes = body orelse return self.reply.fail(.server_error, "Failed to read response body");
-        const encoded = @import("network_resources.zig").base64(self.side.allocator, bytes) catch return self.reply.fail(.internal_error, "Out of memory");
-        defer self.side.allocator.free(encoded);
+        const encoded = @import("network_resources.zig").base64(self.allocator, bytes) catch return self.reply.fail(.internal_error, "Out of memory");
+        defer self.allocator.free(encoded);
         self.reply.ok(.{ .body = encoded, .base64Encoded = true });
+    }
+
+    fn free(self: *BodyTask) void {
+        const loop = self.loop;
+        self.allocator.destroy(self);
+        loop.letGo();
     }
 };
 
@@ -667,7 +863,7 @@ pub fn reasonPhrase(status: u16) []const u8 {
 }
 
 /// CDP's Network.ErrorReason of a network error.
-fn errorReasonOf(err: fetch.network.NetworkError) N.ErrorReason {
+pub fn errorReasonOf(err: fetch.network.NetworkError) N.ErrorReason {
     return switch (err) {
         error.DnsResolutionFailed => .NameNotResolved,
         error.ConnectionRefused => .ConnectionRefused,

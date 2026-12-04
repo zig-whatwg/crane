@@ -1003,10 +1003,10 @@ fn complete(load: *Load) void {
     // rendering on el".
     unblockRenderingFor(load);
     if (!load.elementIsLive() or load.realm.engine_ctx == null) return release(load, .teardown);
-    const loop = load.element.ctx.getOptionalEventLoop() orelse {
+    if (load.element.ctx.getOptionalEventLoop() == null) {
         log.warn("style sheet load event not queued: the element's realm has no event loop", .{});
         return release(load, .settled);
-    };
+    }
     // The queued task keeps the element alive: a link made by script,
     // inserted and dropped still fires. The hold is a flag, so it is taken
     // for an element's first waiting task and ended with its last.
@@ -1018,7 +1018,10 @@ fn complete(load: *Load) void {
     };
     load.event_ref.take(load.element, dom.instance_bridge.getNodeBase(load.element));
     load.event_queued = true;
-    loop.queueTask(.{ .callback = &runEventTask, .context = load, .drop = &dropEventTask, .source = .networking });
+    // HTML 4.2.6 (style) "critical subresources" step 4 and the link's fetch
+    // task: "queue an element task on the networking task source given
+    // element" (dom.element_tasks, [ruling queuetask1-3]).
+    dom.element_tasks.queueElementTask(load.element, .networking, &runEventTask, load, &dropEventTask) catch dropEventTask(load);
 }
 
 /// Whether another load of `load`'s element has its event task queued.

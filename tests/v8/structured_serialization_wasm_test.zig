@@ -203,7 +203,7 @@ const check_received =
 test "wasm serialization: structuredClone of a WebAssembly.Module is a new module of the same code" {
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -224,7 +224,7 @@ test "wasm serialization: structuredClone of a WebAssembly.Module is a new modul
 test "wasm serialization: a module posted from one realm arrives in another realm of the agent" {
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const sender = try windowRealm(agent);
     defer protocol.destroyWindowRealm(sender, .global_detached);
@@ -256,7 +256,7 @@ test "wasm serialization: a module posted from one realm arrives in another real
 test "wasm serialization: forStorage serialization of a module is a DataCloneError" {
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -276,7 +276,7 @@ test "wasm serialization: forStorage serialization of a module is a DataCloneErr
 test "wasm serialization: a realm that may not compile WebAssembly receives no module" {
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const sender = try windowRealm(agent);
     defer protocol.destroyWindowRealm(sender, .global_detached);
@@ -338,7 +338,7 @@ const Receiver = struct {
 test "wasm serialization: a module crosses to an agent on another thread" {
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const sender = try windowRealm(agent);
     defer protocol.destroyWindowRealm(sender, .global_detached);
@@ -377,7 +377,7 @@ const ClusterHost = struct {
 test "wasm serialization: a module is received only in the agent cluster that sent it" {
     try setup();
     var host: ClusterHost = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &ClusterHost.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &ClusterHost.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const sender = try windowRealm(agent);
     defer protocol.destroyWindowRealm(sender, .global_detached);

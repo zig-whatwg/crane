@@ -1,5 +1,6 @@
-//! HTML 8.1.7.2's wrapper algorithms "queue a global task" and "queue an
-//! element task": the task's event loop is the global's relevant agent's,
+//! HTML 8.1.7.2's wrapper algorithm "queue a global task" (its sibling
+//! "queue an element task" is dom.element_tasks, which reads the element's
+//! node document): the task's event loop is the global's relevant agent's,
 //! and its document the global's associated Document when the global is a
 //! Window - so the window event loop runs it only while that Document is
 //! fully active (8.1.7.1 "runnable"), keeps it while the back/forward cache
@@ -25,7 +26,6 @@
 //! another thread is posted through that loop's sink (runtime.TaskSink).
 //!
 //! Spec: https://html.spec.whatwg.org/multipage/webappapis.html#queue-a-global-task
-//! Spec: https://html.spec.whatwg.org/multipage/webappapis.html#queue-an-element-task
 
 const Instance = @import("instance.zig").Instance;
 const Context = @import("context.zig").Context;
@@ -93,12 +93,4 @@ pub fn queueRealmGlobalTask(realm: Context, source: Source, callback: Callback, 
     if (realmGlobal(realm)) |global| return queueGlobalTask(global, source, callback, context, drop);
     const loop = realm.getOptionalEventLoop() orelse return error.NoEventLoop;
     loop.queueTask(.{ .callback = callback, .context = context, .drop = drop, .source = source });
-}
-
-/// HTML 8.1.7.2 "queue an element task on `source`, with `element` and
-/// steps". On success the loop owns `context`, as `queueGlobalTask`.
-pub fn queueElementTask(element: *Instance, source: Source, callback: Callback, context: ?*anyopaque, drop: Drop) Error!void {
-    // Step 1: "Let global be element's relevant global object."
-    // Step 2: "Queue a global task given source, global, and steps."
-    return queueRealmGlobalTask(element.ctx, source, callback, context, drop);
 }

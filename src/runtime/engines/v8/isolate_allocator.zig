@@ -102,8 +102,10 @@ pub fn initIsolateAllocator(
         //
         // Not a DebugAllocator: that retains freed pages to detect use-after-free
         // and never returns them to the OS, which would swap one non-reclaiming
-        // allocator for another. The parent is whatever the caller supplied, and
-        // the call sites supply `std.heap.c_allocator`.
+        // allocator for another. The parent is whatever the caller supplied:
+        // createAgent's AgentOptions.allocator (the agent's Browser or worker
+        // heap), or what a test or the snapshot generator gives an isolate
+        // createAgent did not make - never a libc fallback (lane alloc2).
         data.* = .{
             .allocator = parent,
             .parent = parent,
@@ -197,7 +199,10 @@ pub fn getOrInitAllocator(
 
 /// Hot-path variant of `getOrInitAllocator` for V8 callbacks & dispatchers:
 /// avoids eagerly calling `protocol_agents.allocatorOf(isolate)` on every DOM
-/// call when the isolate's allocator is already installed in slot 0.
+/// call when the isolate's allocator is already installed in slot 0. With
+/// the slot empty, the agent's record's allocator is installed; an isolate
+/// with neither - one createAgent did not make and nobody gave an allocator
+/// - panics in allocatorOf, never installing libc's (lane alloc2).
 pub inline fn getOrInitAgentAllocator(isolate: *v8.Isolate) !std.mem.Allocator {
     if (getIsolateAllocator(isolate)) |alloc| return alloc;
     return initAgentAllocatorSlow(isolate);

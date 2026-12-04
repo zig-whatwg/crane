@@ -368,6 +368,10 @@ fn importScript(manager_ptr: *anyopaque, worker_id: u64, ctx: runtime.Context, u
                 .network = client.request.network,
                 .blob_url_store = client.request.blob_url_store,
                 .network_partition_key = partition,
+                // Its agent's own fetch observer: the worker's DevTools
+                // sessions hear of the import and may hold it (Chrome pauses
+                // it on the worker's session: lane cdpworker1 F3c2a).
+                .agent_observer = if (dom.agent_fetches.of(ctx)) |fetches| &fetches.observer else null,
             }) catch |err| return err;
             defer response.deinit();
             // 11. A bad import script response is a network error.

@@ -97,7 +97,7 @@ test "agents restored from the snapshot read the engine's blob in place, and all
     const live_before = v8.protocol_agents.liveSnapshotAgents();
 
     for (0..4) |_| {
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         defer protocol.destroyAgent(agent);
         const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
         // Restored, not made afresh (createAgent falls back to a fresh

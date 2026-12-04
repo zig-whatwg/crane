@@ -50,6 +50,12 @@ pub const FetchDevtoolsHandlers = struct {
     pub const Fetch = @import("domains/fetch.zig").DevtoolsThread;
 };
 
+/// Every Fetch command of a shared or service worker's session, answered on
+/// the devtools thread (domains/fetch.zig WorkerHandlers; lane cdpworker1
+/// F3c2a).
+const FetchWorkerHandlers = @import("domains/fetch.zig").WorkerHandlers;
+const worker_fetch_observer = @import("worker_fetch_observer.zig");
+
 const log = std.log.scoped(.devtools);
 
 fn futexIo() std.Io {
@@ -838,8 +844,12 @@ pub const Server = struct {
     fn freeSession(self: *Server, session: *targets.Session) void {
         // A worker session's half detaches on its worker's thread, after the
         // session's own tasks (one channel); the task takes the devtools
-        // thread's reference.
-        if (session.worker) |half| worker_session.DetachTask.post(half);
+        // thread's reference. What it holds goes on first, here: the
+        // worker's thread may be waiting in a held importScripts (F3c2a).
+        if (session.worker) |half| {
+            worker_fetch_observer.disable(half);
+            worker_session.DetachTask.post(half);
+        }
         session.worker = null;
         if (session.page) |page| {
             if (session.target) |t| {
@@ -1173,6 +1183,15 @@ pub const Server = struct {
         // agent was sent).
         if (session.kind == .worker) {
             const half = session.worker orelse return;
+            // Fetch on a shared or service worker's session: answered here,
+            // as Chrome's browser-side FetchHandler answers it for every
+            // target - a detach or a disable takes effect while the worker's
+            // thread waits in a held request (F3c2a). A dedicated worker's
+            // session has no Fetch domain: its worker answers "'Fetch.x'
+            // wasn't found" (ruling cdpworker1-9, amended).
+            if (std.mem.eql(u8, domain, "Fetch") and half.relay.kind != .dedicated) {
+                return dispatch.dispatch(FetchWorkerHandlers, session, arena, &command);
+            }
             _ = worker_session.MessageTask.post(half, raw);
             return;
         }
@@ -1402,6 +1421,9 @@ pub const Server = struct {
             .relay = relay,
             .parent_target = if (relay.parent != 0) self.workerTargetById(context, relay.parent) else null,
         };
+        // Its held requests' frameId (F3c2a): set before any session can
+        // attach to the target and enable Fetch.
+        relay.target_id = target.id;
         // A dedicated worker's parent: its owner worker, else its page; its
         // parent frame the one that made the first worker of its chain
         // (Chrome 157: result-chrome-1.txt; ruling cdpworker1-10).

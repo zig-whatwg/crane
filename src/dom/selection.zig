@@ -2,6 +2,7 @@
 //! lint-impls: hook for Selection, Range
 const std = @import("std");
 const runtime = @import("runtime");
+const element_tasks = @import("element_tasks.zig");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
 const process_start = @import("process_start.zig");
@@ -73,7 +74,7 @@ pub fn scheduleTextControlSelectionchange(element: *runtime.Instance, flag: Sele
     }
 
     if ((flag(element) orelse return).*) return; // Scheduling step 1.
-    const loop = element.ctx.getOptionalEventLoop() orelse return;
+    if (element.ctx.getOptionalEventLoop() == null) return;
     const hold = try engine.retainValue(element.ctx, .{ .instance = element });
     errdefer hold.release();
     const allocator = element.ctx.allocator;
@@ -92,16 +93,10 @@ pub fn scheduleTextControlSelectionchange(element: *runtime.Instance, flag: Sele
         return;
     };
     scheduled.* = true;
-    // Step 3: the existing loop is FIFO; task-source discrimination remains
-    // an event-loop follow-up (codex-selection Q5), as for document events.
-    loop.queueTask(.{
-        .callback = &TextControlSelectionchangeTask.run,
-        .context = task,
-        .drop = &TextControlSelectionchangeTask.drop,
-        .document = document,
-        .document_generation = runtime.SlabAllocator.generationOf(document),
-        .source = .user_interaction,
-    });
+    // Step 3: "queue a task on the user interaction task source", whose
+    // implied document is the control's node document - an element task
+    // (element_tasks, [ruling queuetask1-3]).
+    element_tasks.queueElementTask(element, .user_interaction, &TextControlSelectionchangeTask.run, task, &TextControlSelectionchangeTask.drop) catch TextControlSelectionchangeTask.drop(task);
     // Do not read task after the handoff.
 }
 

@@ -160,7 +160,7 @@ const Side = struct {
     fn steps(self: *Side) !void {
         var scope = runtime.BrowserScope.init(std.heap.c_allocator);
         defer scope.deinit();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = self.from_snapshot, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = self.from_snapshot, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         defer protocol.destroyAgent(agent);
         // Restored, not made afresh (createAgent falls back to a fresh
         // isolate, with a warning, when the snapshot does not restore).

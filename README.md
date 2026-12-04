@@ -60,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bas
 crane-nightly --version
 ```
 
-The [installer](install) finds the newest nightly, picks the archive for this machine (macOS or Linux, arm64 or x86_64; an x86_64 shell under Rosetta gets the arm64 build), checks it against the nightly's `SHA256SUMS.txt`, unpacks it into `~/.crane/nightly/<tag>/` and links `~/.local/bin/crane-nightly` to it. It never touches a `crane`. When `~/.local/bin` is not on your PATH it prints the line to add; `--modify-path` adds it to your shell's startup file instead. It needs only `sh`, `curl`, `tar` and `sha256sum` or `shasum`; on any other OS or architecture it says what it found and points to [Building from source](#building-from-source).
+The [installer](install) finds the newest nightly, picks the archive for this machine (macOS or Linux, arm64 or x86_64; an x86_64 shell under Rosetta gets the arm64 build), names the archive and its size before downloading it (with curl's progress bar on a terminal), checks it against the nightly's `SHA256SUMS.txt`, unpacks it into `~/.crane/nightly/<tag>/` and links `~/.local/bin/crane-nightly` to it. It never touches a `crane`. When `~/.local/bin` is not on your PATH it prints the line to add; `--modify-path` adds it to your shell's startup file instead. It needs only `sh`, `curl`, `tar` and `sha256sum` or `shasum`; on any other OS or architecture it says what it found and points to [Building from source](#building-from-source).
 
 Options go after `bash -s --` (`curl -fsSL .../install | bash -s -- --version nightly-2026-12-03`): `--version <tag>` installs that nightly, `--bin-dir <dir>` links somewhere else, `--list` shows what is installed, `--rollback` returns to the nightly before the current one (kept until the next install), and `--uninstall` removes the nightlies and the link. `CRANE_INSTALL_DIR` moves `~/.crane/nightly`.
 
@@ -204,6 +204,8 @@ When `crane` crashes it prints a banner to stderr, and it also appends a short e
 | Linux | `$XDG_STATE_HOME/crane/crashes.log` (default `~/.local/state/crane/crashes.log`) | `$XDG_STATE_HOME/crane-nightly/crashes.log` |
 
 Each entry is one header line (the time in UTC, the process id, the binary, its version and commit, the build, OS and architecture, and the cause - a panic's message, or a signal and its address), then the stack trace, then a blank line. Only you can read the file. It keeps about the newest 512 KiB of entries: a start that finds it over 1 MiB drops the oldest ones. The stderr banner names the file (`Crash log:`). In a bug report, include the crash's entry. On macOS, Console.app also lists the file under Log Reports. `crane --smoke-crash` makes a deliberate crash, so you can see both.
+
+The browser console (`repl`) keeps the same record in the same file: a console built for a channel appends to that channel's crash log, and its entries' header lines name `repl` where the CLI's name `crane`. `repl --smoke-crash` makes a deliberate crash of the console.
 
 ### Playwright and Puppeteer
 

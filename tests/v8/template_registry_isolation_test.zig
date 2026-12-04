@@ -57,14 +57,22 @@ fn startEngine() !void {
 /// test weaker, never wrong.
 const FULL_INTERFACE_SET = 1263;
 
+/// A bare isolate (createAgent did not make it), given the allocator its
+/// template storage is made with explicitly: the adapter has no libc
+/// fallback for an isolate with no agent (lane alloc2). The test allocator,
+/// so a storage left behind fails the test.
 fn newIsolate() !*ffi.Isolate {
-    return ffi.v8_Isolate_New() orelse error.IsolateCreationFailed;
+    const isolate = ffi.v8_Isolate_New() orelse return error.IsolateCreationFailed;
+    errdefer ffi.v8_Isolate_Dispose(isolate);
+    try v8.isolate_allocator.initIsolateAllocator(isolate, std.testing.allocator, false);
+    return isolate;
 }
 
 /// End an isolate whose registry holds synthetic templates: its storage goes
-/// without disposing them, then the isolate.
+/// without disposing them, then its allocator, then the isolate.
 fn endIsolate(isolate: *ffi.Isolate) void {
     registry.forgetIsolateForTest(isolate);
+    v8.isolate_allocator.deinitIsolateAllocator(isolate);
     ffi.v8_Isolate_Dispose(isolate);
 }
 
@@ -194,14 +202,15 @@ test "isolates alive at once each keep a full set, however many there are" {
 }
 
 test "an isolate's registry ends with it" {
-    // An ended isolate's entries go with it (clearForIsolate), so a process
+    // An ended isolate's entries go with it (its template storage ends with
+    // the agent: isolate_templates.cleanupTemplateStorage), so a process
     // that makes and ends isolates one after another never fills anything.
-    // `forgetIsolateForTest` is clearForIsolate without disposing the
+    // `forgetIsolateForTest` ends the storage without disposing the
     // synthetic templates.
     try startEngine();
     for (0..20) |k| {
         const isolate = try newIsolate();
-        defer ffi.v8_Isolate_Dispose(isolate);
+        defer endIsolate(isolate);
         registry.register("EventTarget", @ptrFromInt(0x10_0000 + k * 8), isolate);
         registry.register("Event", @ptrFromInt(0x20_0000 + k * 8), isolate);
         try std.testing.expectEqual(@as(usize, 2), registry.registeredCount(isolate));
@@ -222,7 +231,7 @@ const Churn = struct {
     fn run(self: *Churn) void {
         const names = [_][]const u8{ "EventTarget", "Event", "Node", "Element", "Document", "Window", "XMLHttpRequest", "ProgressEvent" };
         for (0..self.rounds) |round| {
-            const isolate = ffi.v8_Isolate_New() orelse {
+            const isolate = newIsolate() catch {
                 self.failed = true;
                 return;
             };

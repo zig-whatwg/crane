@@ -71,8 +71,9 @@ const context_manager = @import("context_manager.zig");
 const isolate_allocator = @import("isolate_allocator.zig");
 
 /// The runtime context a namespace call runs with: the realm's, or one made
-/// for a context no realm was made for - over the isolate's allocator (the C
-/// allocator for an isolate without one) - and ended with the call.
+/// for a context no realm was made for - over the isolate's agent allocator
+/// (protocol_agents.allocatorOf: an isolate createAgent did not make is given
+/// one first) - and ended with the call.
 const CallRealm = struct {
     realm: ?runtime.Context = null,
     scoped: ?runtime.ContextData = null,

@@ -94,7 +94,7 @@ const SnapshotPage = struct {
         // then the engine's snapshot, for this page alone.
         try test_process.startSnapshot(bytes);
         errdefer test_process.endSnapshot();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         // Restored, not made afresh: v8_Isolate_NewFromSnapshot keeps the
         // blob's StartupData in the isolate's record (createAgent falls back

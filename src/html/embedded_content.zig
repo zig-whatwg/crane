@@ -356,14 +356,37 @@ const Task = struct {
     }
 };
 
-/// Queue `step` for processing `id` as an element task of the element's
-/// event loop - pending, so delaying the load event and keeping the element.
+/// The task source each step's spec names - so its task is ordered and
+/// attributed (Long Animation Frames) as the spec's:
+/// - object, HTML 4.8.7: "queue an element task on the DOM manipulation
+///   task source given the object element to run the following steps to
+///   (re)determine what the object element represents"; step 11 fires load,
+///   and the fallback fires error, from element tasks on the same source;
+/// - embed, HTML 4.8.6: "queue an element task on the embed task source
+///   given the element to run the embed element setup steps"; its load (and
+///   error) fire inside the fetch's processResponse, a fetch task on the
+///   networking task source;
+/// - the response, for both: the task "queued by the networking task
+///   source once the resource has been fetched" (4.8.7 step 5; 4.8.6 step 4,
+///   Fetch's processResponse).
+fn sourceOf(kind: Kind, step: Step) runtime.EventLoopTask.Source {
+    return switch (step) {
+        .response => .networking,
+        .process => if (kind == .object) .dom_manipulation else .embed,
+        .fire_load, .fire_error => if (kind == .object) .dom_manipulation else .networking,
+    };
+}
+
+/// Queue `step` for processing `id` as an element task given the element
+/// (dom.element_tasks: named by its node document's global, [ruling
+/// queuetask1-3]) - pending, so delaying the load event and keeping the
+/// element.
 fn queueTask(content: *Content, step: Step, id: u64, response: ?ResponseSummary) void {
     var summary = response;
-    const loop = content.ctx.getOptionalEventLoop() orelse {
+    if (content.ctx.getOptionalEventLoop() == null) {
         if (summary) |*r| r.deinit(content.allocator);
         return;
-    };
+    }
     const task = content.allocator.create(Task) catch {
         if (summary) |*r| r.deinit(content.allocator);
         return;
@@ -377,7 +400,7 @@ fn queueTask(content: *Content, step: Step, id: u64, response: ?ResponseSummary)
         return;
     };
     if (step != .process and id == content.current) content.resource_tasks += 1;
-    loop.queueTask(.{ .callback = &runTask, .context = task, .drop = &dropTask, .source = .internal });
+    @import("dom").element_tasks.queueElementTask(content.element, sourceOf(content.kind, step), &runTask, task, &dropTask) catch dropTask(task);
 }
 
 /// Queue the element's processing: a newer one supersedes whatever is

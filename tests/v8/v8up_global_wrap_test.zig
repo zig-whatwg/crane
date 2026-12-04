@@ -82,7 +82,7 @@ fn expectOk(r: runtime.Context, source: []const u8) !void {
 
 test "2.3: a function of a realm whose WindowProxy went on reads its own Window's members contextually" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     // The page that keeps the old realm's function, as a parent keeps a frame's.
     const keeper = try windowRealm(agent, .new_window_proxy);
@@ -125,7 +125,7 @@ test "2.3: a function of a realm whose WindowProxy went on reads its own Window'
 
 test "2.6: a realm's count queuing strategy size function is one function, kept by its global object" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent, .new_window_proxy);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -139,7 +139,7 @@ test "2.6: a realm's count queuing strategy size function is one function, kept 
 
 test "2.6: after a navigation hands the WindowProxy on, each realm's size functions are its own" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     // The page that keeps the old realm's strategies, as a parent keeps a frame's.
     const keeper = try windowRealm(agent, .new_window_proxy);
@@ -233,7 +233,7 @@ test "2.3 gap (b3b): a lazy interface object read contextually by a frame realm 
     // api-callbacks-inl.h): contextless, so lazyConstructorGetter's GetCreationContext(holder) fails and the read
     // answered undefined. The spec's answer is the old realm's interface object (its global's own property).
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const parent = try windowRealm(agent, .new_window_proxy);
     defer protocol.destroyWindowRealm(parent, .global_detached);

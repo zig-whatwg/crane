@@ -73,7 +73,7 @@ const Page = struct {
 
     fn open() !Page {
         try setup();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         return .{ .agent = agent, .realm = try windowRealmIn(agent) };
     }

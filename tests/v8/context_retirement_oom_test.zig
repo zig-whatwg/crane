@@ -36,7 +36,7 @@ fn retireUnderFailingAllocator() !void {
     // poisoned and anything left behind at the agent's end is reported as a
     // leak. It outlives the agent, whose end frees through it.
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{});
-    const agent = try engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks });
+    const agent = try engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .allocator = std.heap.c_allocator });
     defer engine.destroyAgent(agent);
     const i: *ffi.Isolate = @ptrCast(@alignCast(agent));
     try v8.context_manager.useAllocator(i, failing.allocator());
