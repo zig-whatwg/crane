@@ -78,7 +78,7 @@ pub const ExternalRef = struct {
 };
 
 /// The process's external reference table, null-terminated at
-/// `runtime_ref_count`: what V8 resolves a snapshot's callbacks against, by
+/// `runtime_registration`: what V8 resolves a snapshot's callbacks against, by
 /// index. Filled by `registerAllExternalReferences` - the engine's start
 /// (protocol_agents.initializeEngine, through usableSnapshot) or the snapshot
 /// generator - while no isolate exists, and only read after: every isolate
@@ -89,7 +89,7 @@ pub const ExternalRef = struct {
 // process-wide: V8's external reference table - one per process, because the process's one snapshot names every callback by its index in it and every isolate restores against it; written only by the engine's start (or the snapshot generator) while no isolate exists, read-only while any isolate lives.
 var runtime_refs: [MAX_EXTERNAL_REFS]isize = @as([MAX_EXTERNAL_REFS]isize, @splat(0));
 // process-wide: the length of V8's external reference table (runtime_refs); written with it by the engine's start while no isolate exists, read-only after.
-var runtime_ref_count: usize = 0;
+var runtime_registration: usize = 0;
 
 /// Register a callback at runtime
 ///
@@ -118,13 +118,13 @@ pub fn registerPointer(ptr: usize) void {
     const ptr_value: isize = @intCast(ptr);
 
     // One slot stays for the terminator.
-    if (runtime_ref_count + 1 >= MAX_EXTERNAL_REFS) {
+    if (runtime_registration + 1 >= MAX_EXTERNAL_REFS) {
         std.debug.panic("Too many external references - increase MAX_EXTERNAL_REFS", .{});
     }
 
-    runtime_refs[runtime_ref_count] = ptr_value;
-    runtime_ref_count += 1;
-    runtime_refs[runtime_ref_count] = 0; // null-terminate
+    runtime_refs[runtime_registration] = ptr_value;
+    runtime_registration += 1;
+    runtime_refs[runtime_registration] = 0; // null-terminate
 }
 
 /// Register a callback at comptime
@@ -145,13 +145,13 @@ pub inline fn comptimeRegister(
 
 /// Get the current count of runtime-registered references
 pub fn getRuntimeCount() usize {
-    return runtime_ref_count;
+    return runtime_registration;
 }
 
 /// Get runtime external references array (null-terminated). Reads only:
 /// the table is terminated as it is filled.
 pub fn getRuntimeExternalReferences() []const isize {
-    return runtime_refs[0 .. runtime_ref_count + 1];
+    return runtime_refs[0 .. runtime_registration + 1];
 }
 
 /// Get a raw pointer to runtime external references (null-terminated).
@@ -163,14 +163,14 @@ pub fn getRuntimeExternalReferencesPtr() [*]const isize {
 /// Empty the table, before it is filled again (the engine's start, with no
 /// isolate alive).
 pub fn clearRuntimeReferences() void {
-    runtime_ref_count = 0;
+    runtime_registration = 0;
     runtime_refs[0] = 0;
 }
 
 /// Verify that a callback is registered at runtime
 pub fn isRegisteredRuntime(callback: v8.FunctionCallback) bool {
     const ptr_value: isize = @intCast(@intFromPtr(callback));
-    for (runtime_refs[0..runtime_ref_count]) |ref| {
+    for (runtime_refs[0..runtime_registration]) |ref| {
         if (ref == ptr_value) return true;
     }
     return false;
@@ -330,7 +330,7 @@ fn registerAllNamespaceCallbacks() void {
 
 /// Get the count of registered external references
 pub fn getExternalReferenceCount() usize {
-    return runtime_ref_count;
+    return runtime_registration;
 }
 
 /// Compute a hash of the external reference array for determinism verification.
@@ -350,7 +350,7 @@ pub fn computeExternalReferenceHash() u64 {
     // This is fast, order-dependent, and provides good distribution
     var hash: u64 = 0xcbf29ce484222325; // FNV offset basis
 
-    for (runtime_refs[0..runtime_ref_count]) |ref| {
+    for (runtime_refs[0..runtime_registration]) |ref| {
         // FNV-1a: XOR then multiply
         const ref_bytes: [8]u8 = @bitCast(@as(i64, ref));
         for (ref_bytes) |byte| {
@@ -370,7 +370,7 @@ pub const ExternalRefStats = struct {
 
 pub fn getExternalReferenceStats() ExternalRefStats {
     return .{
-        .count = runtime_ref_count,
+        .count = runtime_registration,
         .hash = computeExternalReferenceHash(),
     };
 }
