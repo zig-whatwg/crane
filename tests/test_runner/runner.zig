@@ -429,6 +429,14 @@ fn mainServer(init: std.process.Init.Minimal) !void {
                 } else |err| switch (err) {
                     error.SkipZigTest => .skip,
                     else => s: {
+                        // The error's name, then its trace: the launcher
+                        // shows what a test printed before its result, and
+                        // the trace names no error when it began on a
+                        // thread the test made and crossed back as a value -
+                        // the test's own trace then starts at that return
+                        // (lane flakes9: a tests-browser failure on a Linux
+                        // gate printed one frame and no error, queue 188).
+                        std.debug.print("the test failed: error.{t}\n", .{err});
                         if (@errorReturnTrace()) |trace| {
                             std.debug.dumpErrorReturnTrace(trace);
                         }
