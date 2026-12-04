@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>URLs: an anchor's href</title>
+<!-- An <a>'s href set (the URL parser, through a reflected URL attribute) and its search read
+     back (HTMLHyperlinkElementUtils). Moved from the timing-only Crane WPT pages
+     crane/subtest-cost.html and crane/throw-cost.html (lane perfmove1, GitHub #27). A blob URL
+     made and revoked (crane/partition1-storage-blob-cost.html) was measured here too and dropped:
+     its launches read 15.0-17.3 ms with each launch's samples within 2%, and three base-vs-base
+     pairs read 1.008, 0.954 and 1.024 - no level a 3% bar can judge. -->
+<script src="../harness.js"></script>
+<script>
+perf.add('url.anchor-href-set', {
+  ops: 60000,
+  setup() { this.a = document.createElement('a'); },
+  run(n) { for (let i = 0; i < n; i++) this.a.href = 'https://example.com/path?x=' + i; this.sink = this.a.href; },
+});
+// Over 16 anchors in turn, so no JIT hoists a getter it knows is pure.
+perf.add('url.anchor-search-get', {
+  ops: 5000,
+  setup() {
+    this.anchors = [];
+    for (let i = 0; i < 16; i++) {
+      const a = document.createElement('a');
+      a.href = 'https://example.com/path?q=' + i + '&r=' + (i * 7);
+      this.anchors.push(a);
+    }
+  },
+  run(n) { let k = 0; for (let i = 0; i < n; i++) k += this.anchors[i & 15].search.length; this.sink = k; },
+});
+</script>
