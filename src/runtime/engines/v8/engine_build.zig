@@ -634,7 +634,8 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
     const product_gen_exe = productGenerator(b, snapshot_gen_exe, snapshot_generator_optimize, request);
     const gen_snapshot = engine_build.startupRun(b, product_gen_exe orelse snapshot_gen_exe, request);
     expectQuietSuccess(gen_snapshot);
-    const install_snapshot = b.addInstallBinFile(gen_snapshot.addOutputFileArg("whatwg_snapshot.bin"), "whatwg_snapshot.bin");
+    const product_blob = gen_snapshot.addOutputFileArg("whatwg_snapshot.bin");
+    const install_snapshot = b.addInstallBinFile(product_blob, "whatwg_snapshot.bin");
 
     // Create a build step for manual snapshot generation
     const snapshot_step = b.step("snapshot", "Generate V8 heap snapshot with WebIDL interfaces");
@@ -654,9 +655,17 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
         prepare_run(b, gen_snapshot);
         prepare_run(b, run_snapshot_gen);
     }
-    request.test_options.addOptionPath("path", gen_test_snapshot.addOutputFileArg("whatwg_snapshot.bin"));
+    const test_blob = gen_test_snapshot.addOutputFileArg("whatwg_snapshot.bin");
+    request.test_options.addOptionPath("path", test_blob);
+    // What every program that runs the engine may read when it starts - the
+    // tests' copy (tests/v8 by path, and every test build's Browsers by
+    // default: browser process.zig) and the products' installed one: the
+    // root build makes them inputs of each Run step of such a program, so a
+    // changed snapshot runs it again (GitHub #105).
+    request.inputs.append(b.allocator, test_blob) catch @panic("OOM");
     // A target of another OS gets no installed startup data (see above).
     if (product_gen_exe == null) return null;
+    request.inputs.append(b.allocator, product_blob) catch @panic("OOM");
     return &install_snapshot.step;
 }
 
@@ -765,7 +774,7 @@ const tests: engine_build.Tests = .{
 
 /// tests/v8's tests that need their process to themselves under the
 /// many-Browsers variant (`SuiteConfig.alone`; lane tsanfix1).
-const alone = snapshot_first ++ [_]engine_build.DeclaredTest{
+const alone = snapshot_first ++ snapshot_stamps ++ [_]engine_build.DeclaredTest{
     // The subject is a count the whole process shares.
     .{ .name = "diagnostic_live_counters_test.test.live_agents counts an agent from createAgent to destroyAgent", .reason = "the subject is engine.live_agents, the process's count of live agents, which the busy Browser's agent is in" },
     .{ .name = "worker_thread_state_test.test.worker threads that end leave no per-thread containers mapped", .reason = "the subject is the process's mapped memory over 32 worker threads, which the busy Browser's allocations grow" },
@@ -782,6 +791,18 @@ const ledger_tests = [_]engine_build.DeclaredTest{
     .{ .name = "object_global_ledger_test.test.the other object constructors are counted the same way", .reason = ledger_reason },
     .{ .name = "object_global_ledger_test.test.a counted entry point released through a generic dispose leaves nothing counted", .reason = ledger_reason },
     .{ .name = "object_global_ledger_test.test.a binding call that makes and releases objects leaves the ledger where it started", .reason = ledger_reason },
+};
+
+/// The many-Browsers variant's reason for a test that offers the engine a
+/// snapshot (lane snapstamp1).
+const snapshot_stamps_reason = "offers the engine a snapshot, which registers the process's external reference table again (external_references.registerAllExternalReferences) while the busy Browser's isolate reads it";
+
+/// Tests that offer the engine this build's snapshot under other stamps.
+const snapshot_stamps = [_]engine_build.DeclaredTest{
+    .{ .name = "snapstamp1_tables_test.test.this build's own blob carries this build's tables, and is taken", .reason = snapshot_stamps_reason },
+    .{ .name = "snapstamp1_tables_test.test.a blob made from a constructs table with one entry more is refused, naming the constructs table", .reason = snapshot_stamps_reason },
+    .{ .name = "snapstamp1_tables_test.test.a blob whose snapshot templates are in another order is refused, naming them", .reason = snapshot_stamps_reason },
+    .{ .name = "snapstamp1_tables_test.test.a blob made against as many callbacks in another layout is refused, naming the layout", .reason = snapshot_stamps_reason },
 };
 
 /// The many-Browsers variant's reason for a test that restores agents from

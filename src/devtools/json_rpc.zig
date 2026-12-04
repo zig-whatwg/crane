@@ -152,6 +152,30 @@ pub fn encodeEvent(allocator: Allocator, comptime E: type, params: E.Params, ses
     return out.toOwnedSlice();
 }
 
+/// An event's params alone, encoded: what a worker's thread hands its page's
+/// thread (worker_fetch_observer.zig), for `encodeRawEvent` there. OWNED by
+/// the caller.
+pub fn encodeParams(allocator: Allocator, comptime E: type, params: E.Params) Allocator.Error![]u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    json.Stringify.value(params, stringify_options, &out.writer) catch return error.OutOfMemory;
+    return out.toOwnedSlice();
+}
+
+/// `{"method":"<method>","params":<params_json>,"sessionId":...}`, the params
+/// already encoded (`encodeParams`). OWNED by the caller.
+pub fn encodeRawEvent(allocator: Allocator, method: []const u8, params_json: []const u8, session_id: []const u8) Allocator.Error![]u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    const w = &out.writer;
+    w.writeAll("{\"method\":\"") catch return error.OutOfMemory;
+    w.writeAll(method) catch return error.OutOfMemory;
+    w.writeAll("\",\"params\":") catch return error.OutOfMemory;
+    w.writeAll(params_json) catch return error.OutOfMemory;
+    writeSessionTail(w, session_id) catch return error.OutOfMemory;
+    return out.toOwnedSlice();
+}
+
 /// A message V8's inspector made (`{"id":..,"result":..}` or an event), with
 /// `"sessionId"` added at its end, as DevToolsSession::AppendSessionId does
 /// for its renderer's messages. OWNED by the caller.

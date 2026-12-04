@@ -1,0 +1,15 @@
+# Architecture: A snapshot's stamp must name every table the blob addresses by position, and a test must take the snapshot its own build graph made
+
+**Date**: 2026-12-03
+**Lesson**: A V8 startup snapshot names things by POSITION - callbacks by their index in the external-reference table, Window's exposed constructs by their index in interface_bindings.constructs, attached templates by their AddData index - so a stamp that checks a count lets another tree's blob through whenever the count happens to match; and a test that finds "its" snapshot from the working directory restores whatever build last left one there.
+
+**Why**: The stamp (snapshot_loader.zig, CRANESN2) held the engine build and the external-reference COUNT, a proxy for "the same table". Two trees with the same number of callbacks - one interface gaining a callback that another loses, or a construct added as an alias, which registers none - pass it, and every index after the first difference names another function or another interface. Test harnesses started with no snapshot path searched zig-out/bin/whatwg_snapshot.bin, ./ and ../ (process.zig DEFAULT_SNAPSHOT_PATHS), and the snapshot was no declared input of any test run step, so a cached run replayed a result made with a different snapshot.
+
+**What Happened**: On 2026-12-03 main's tests, run in a warm pool mirror after a lane had built there, restored the lane's snapshot (the lane changed interface exposure, not the callback count) and failed in ways no bisect of main could explain (GitHub #105; workflow-a-failure-seen-on-one-mirror-reproduce-it-on-a-fresh-mirror-before-bisecting-code.md). Until it was fixed every test job had to build `wpt-runner` first, and every re-run needed `-Dlaunch-seed=random`.
+
+**Fix** (lane snapstamp1):
+1. The stamp CRANESN3 carries a digest per positional table (`Tables`): the constructs table entry by entry (name, exposure, [SecureContext]) and the snapshot templates' generated member tables, both computed at compile time; and the external-reference LAYOUT - each registrant's name and kind with the length at which it began, folded by `setRegistrationContext` into the registration state beside the count (never an address: those differ between build modes). A mismatch is refused naming the table, both counts and both digests.
+2. A test build's Browser started with no snapshot path restores the snapshot its own build graph made (the test graph's browser module imports the tests' copy as `startup_data`) and fails with error.SnapshotRefused without it; nothing searches the working directory any more. A product passes the snapshot beside its executable (Chromium's gin reads only DIR_ASSETS).
+3. Every Run step of an engine-linked executable declares the snapshot files as inputs (build.zig `declareStartupInputs`, through the build protocol's `StartupRequest.inputs`), held by `check-startup-inputs`.
+
+**Takeaway**: **A count is not an identity. Stamp a digest of every table an artifact addresses by position, computed from the source - and make the artifact a declared input, read by path from the build graph that made it, never found where some build last left one.**

@@ -239,7 +239,9 @@ pub export fn whatwg_browser_evaluate(
 /// application they would disable V8's parallelism, make `Math.random()`
 /// deterministic and drop hash-flooding protection.)
 pub export fn whatwg_runtime_init() callconv(.c) void {
-    // crane.Process: the engine and every hook, once (docs/instances.md).
+    // crane.Process: the engine and every hook, once (docs/instances.md),
+    // with no snapshot - this entry point takes no path, and none is
+    // searched for (browser process.zig): crane_process_init takes one.
     browser.Process.ensureStarted(.{}) catch {};
 }
 

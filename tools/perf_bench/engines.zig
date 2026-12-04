@@ -370,11 +370,10 @@ pub const Launch = struct {
     stdin_pipe: bool = false,
     /// The directory it runs in, when not the runner's: a Crane build's own
     /// (its binary's), where its frozen snapshot is. The console restores
-    /// the whatwg_snapshot.bin beside its executable (tools/repl.zig, main),
-    /// and only when there is none searches from its working directory
-    /// (src/browser/process.zig DEFAULT_SNAPSHOT_PATHS, zig-out/bin/ first):
-    /// run there, even that fallback is the build's own, never the
-    /// runner's directory's last build.
+    /// only the whatwg_snapshot.bin beside its executable (tools/repl.zig,
+    /// main) and searches nowhere else (src/browser/process.zig, GitHub
+    /// #105); it runs in its own build's directory all the same, so nothing
+    /// it reads by a relative path is another build's.
     cwd: ?[]const u8 = null,
 };
 
@@ -570,13 +569,13 @@ test "Crane ReleaseFast launches as Crane does: the console, its stdin held open
 }
 
 test "each Crane build runs in its own directory, so it restores its own snapshot" {
-    // The console restores the snapshot beside its executable (tools/repl.zig)
-    // and, when there is none, the first of src/browser/process.zig
-    // DEFAULT_SNAPSHOT_PATHS from its working directory (zig-out/bin/ first):
-    // started from the runner's directory, that fallback would be whatever
-    // snapshot the directory's last build left (docs/lessons/testing-a-runner-
-    // finds-its-snapshot-from-its-working-directory.md). Each frozen build
-    // keeps its snapshot beside its binary, and runs there.
+    // The console restores only the snapshot beside its executable
+    // (tools/repl.zig; src/browser/process.zig searches no working directory
+    // since GitHub #105). Before that it fell back to zig-out/bin/ from its
+    // working directory: started from the runner's directory, that was
+    // whatever snapshot the directory's last build left (docs/lessons/
+    // testing-a-runner-finds-its-snapshot-from-its-working-directory.md).
+    // Each frozen build keeps its snapshot beside its binary, and runs there.
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();

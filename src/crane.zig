@@ -64,6 +64,11 @@ pub const Runtime = struct {
 /// Attaches the main thread's alternate signal stack, initializes engine
 /// per-process state before thread creation, starts the platform and JavaScript
 /// engine, initializes networking, and installs DOM hooks.
+///
+/// Pass `options.snapshot_path`: the whatwg_snapshot.bin shipped beside your
+/// program. Without one the engine starts without a snapshot (each page's
+/// realm built from scratch: a slower start), and says so; it is never
+/// searched for.
 pub fn initRuntime(options: RuntimeOptions) browser.process.Error!Runtime {
     _ = platform.attachSignalStack();
     platform.initializeBeforeThreadCreation();

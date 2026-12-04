@@ -28,6 +28,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const protocol = @import("../protocol/root.zig");
 const rules_mod = @import("network_rules.zig");
+const network_resources = @import("../network_resources.zig");
+const worker_fetch_observer = @import("../worker_fetch_observer.zig");
 const WorkerSession = @import("../worker_session.zig").WorkerSession;
 const host_overrides = @import("html").window.host_overrides;
 
@@ -50,6 +52,13 @@ pub const State = struct {
     /// URL patterns (interception is batch F3c's). OWNED.
     fetch_enabled: bool = false,
     fetch_patterns: [][]u8 = &.{},
+    /// The bodies and post data of the worker's requests, kept for
+    /// getResponseBody / getRequestPostData (network_resources.zig, as a page
+    /// session's), from Network.enable on. OWNED.
+    resources: ?network_resources.NetworkResources = null,
+    /// Network.enable's maxPostDataSize: requestWillBeSent carries a body no
+    /// longer than it (0: any).
+    max_post_data_size: u64 = 0,
 };
 
 fn owner(session: *WorkerSession) host_overrides.Owner {
@@ -98,11 +107,22 @@ fn freeFetchPatterns(session: *WorkerSession) void {
 pub fn sessionEnded(session: *WorkerSession) void {
     clear(session);
     freeFetchPatterns(session);
+    if (session.network.resources) |*r| r.deinit();
+    session.network.resources = null;
     const overrides = session.relay.overrides orelse return;
     overrides.record.clearOwnedBy(overrides.allocator, owner(session));
 }
 
-pub fn enable(session: *WorkerSession, _: N.enable.Params) !N.enable.Result {
+/// As a page session's (domains/network.zig, Blink's
+/// InspectorNetworkAgent::enable): the buffer limits and the post data
+/// limit, then the domain on.
+pub fn enable(session: *WorkerSession, params: N.enable.Params) !N.enable.Result {
+    const state = &session.network;
+    const total: u64 = if (params.maxTotalBufferSize) |v| @intCast(@max(v, 0)) else network_resources.default_total_buffer_size;
+    const one: u64 = if (params.maxResourceBufferSize) |v| @intCast(@max(v, 0)) else network_resources.default_resource_buffer_size;
+    if (state.resources == null) state.resources = network_resources.NetworkResources.init(session.allocator);
+    state.resources.?.setLimits(total, one);
+    state.max_post_data_size = if (params.maxPostDataSize) |v| @intCast(@max(v, 0)) else 0;
     session.network.enabled = true;
     // Headers and rules set while disabled apply from now on.
     try apply(session);
@@ -114,6 +134,36 @@ pub fn enable(session: *WorkerSession, _: N.enable.Params) !N.enable.Result {
 pub fn disable(session: *WorkerSession, _: N.disable.Params) !N.disable.Result {
     clear(session);
     return .{};
+}
+
+/// A worker request's body, as a page session answers its own
+/// (domains/network.zig getResponseBody; result-chrome-4.txt: the worker's
+/// session answers it).
+pub fn getResponseBody(session: *WorkerSession, params: N.getResponseBody.Params) !N.getResponseBody.Result {
+    const resources = if (session.network.resources) |*r| r else return session.fail("No resource with given identifier found");
+    const id = worker_fetch_observer.parseRequestId(session.relay, params.requestId) orelse return session.fail("No resource with given identifier found");
+    switch (resources.body(id)) {
+        .unknown => return session.fail("No resource with given identifier found"),
+        .evicted => return session.fail("Request content was evicted from inspector cache"),
+        .none => return session.fail("No data found for resource with given identifier"),
+        .content => |c| {
+            const reported = try network_resources.reportedBody(session.arena.?, c.bytes, c.resource.mime_type, c.resource.charset);
+            return .{ .body = reported.text, .base64Encoded = reported.base64 };
+        },
+    }
+}
+
+/// A worker request's post data (domains/network.zig getRequestPostData).
+pub fn getRequestPostData(session: *WorkerSession, params: N.getRequestPostData.Params) !N.getRequestPostData.Result {
+    const resources = if (session.network.resources) |*r| r else return session.fail("No resource with given id was found");
+    const id = worker_fetch_observer.parseRequestId(session.relay, params.requestId) orelse return session.fail("No resource with given id was found");
+    var known = false;
+    const data = resources.postData(id, &known);
+    if (!known) return session.fail("No resource with given id was found");
+    const bytes = data orelse return session.fail("No post data available for the request");
+    if (bytes.len == 0) return session.fail("No post data available for the request");
+    const reported = try network_resources.reportedPostData(session.arena.?, bytes);
+    return .{ .postData = reported.text, .base64Encoded = reported.base64 };
 }
 
 pub fn setCacheDisabled(session: *WorkerSession, params: N.setCacheDisabled.Params) !N.setCacheDisabled.Result {
