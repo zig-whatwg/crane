@@ -92,7 +92,14 @@ fn adopted(comptime tag: []const u8, comptime steps: []const u8) []const u8 {
 }
 
 // The details toggle task of an element adopted into a frame that is then
-// removed (C/F/S: 0/1/0).
+// removed (C/F/S: 0/1/0). This and the next three adopted cases are GUARDS,
+// not reds: an element task whose only effect is an event at its element
+// cannot be told dropped from run by a listener, as DOM inner invoke steps
+// 2.6-2.8 skip every listener when "targetGlobal" - the current target's node
+// document's relevant global - is a Window whose associated Document is not
+// fully active (whatwg/dom#1084; EventTarget.globalsFullyActive). Before
+// [ruling queuetask1-3] Crane reached the browsers' answer there; now the
+// task's document drops it first.
 test "an adopted details element's toggle task is dropped with its node document's frame" {
     try testing.expectEqual(@as(u32, 0), try hits(adopted("details", "e.addEventListener('toggle', hit); e.open = true;")));
 }
@@ -108,10 +115,10 @@ test "an adopted input's select task is dropped with its node document's frame" 
 }
 
 // The same two with the element kept by the page (a global names it): the
-// element lives on after its node document's frame is removed, so only the
-// task's document decides - the case [ruling queuetask1-3] is about. The
-// cases above, where nothing keeps the element, are guards: the removed
-// frame's teardown ends the element, and its task finds none.
+// element lives on after its node document's frame is removed - guards for
+// the same reason (a listener sees nothing in either reading).
+// Where nothing keeps the element (above), the removed frame's teardown also
+// ends it, and its task finds none.
 test "an adopted details element the page keeps has its toggle task dropped with its node document's frame" {
     try testing.expectEqual(@as(u32, 0), try hits(adopted("details", "globalThis.kept = e; e.addEventListener('toggle', hit); e.open = true;")));
 }

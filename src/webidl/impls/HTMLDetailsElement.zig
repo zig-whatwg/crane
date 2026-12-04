@@ -311,11 +311,6 @@ const DetailsToggle = struct {
     /// HTML "queue a details toggle event task" (html.md:92575): the DOM manipulation task
     /// source.
     pub const task_source: @import("runtime").EventLoopTask.Source = .dom_manipulation;
-    /// Queued given the element's relevant global (HTML "queue an element
-    /// task"): a details in a DOMParser document still toggles
-    /// (the-details-element/toggleEvent.html, "Setting open from the parser
-    /// fires a toggle event"; the task this replaced named no document).
-    pub const queued_given_relevant_global = true;
     old_state: []const u8,
     new_state: []const u8,
 

@@ -375,7 +375,6 @@ const RequestPayload = struct {
     /// Fullscreen names no task source for these steps; HTML 8.1.7.5: "pick one of the generic
     /// task sources that sounds most applicable".
     pub const task_source: @import("runtime").EventLoopTask.Source = .dom_manipulation;
-    pub const queued_given_relevant_global = true;
 
     capability: engine.PromiseCapability,
     failed: bool,
@@ -538,7 +537,6 @@ const ExitPayload = struct {
     /// Fullscreen names no task source for these steps; HTML 8.1.7.5: "pick one of the generic
     /// task sources that sounds most applicable".
     pub const task_source: @import("runtime").EventLoopTask.Source = .dom_manipulation;
-    pub const queued_given_relevant_global = true;
 
     capability: ?engine.PromiseCapability,
     resize: bool,

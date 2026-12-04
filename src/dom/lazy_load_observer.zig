@@ -210,7 +210,6 @@ const CallbackPayload = struct {
     /// IntersectionObserver queues its notify task on the IntersectionObserver task source
     /// (IntersectionObserver.md:790).
     pub const task_source: @import("runtime").EventLoopTask.Source = .intersection_observer;
-    pub const queued_given_relevant_global = true;
 
     resume_steps: ?Resume,
     poster_steps: ?Resume,

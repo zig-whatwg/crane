@@ -51,6 +51,7 @@ const Allocator = std.mem.Allocator;
 const log = std.log.scoped(.node_holds);
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
+const element_tasks = @import("element_tasks.zig");
 const engine = @import("engine");
 const NodeBase = @import("node_base.zig").NodeBase;
 const instance_bridge = @import("instance_bridge.zig");
@@ -538,12 +539,11 @@ pub const ElementTasks = struct {
 ///   * `fn steps(payload: *Payload, held: []const TaskHold) void`: the task's
 ///     steps, run as a task of the element's realm; `held[i].get()` reads a
 ///     member (null only after a teardown - the task then skips it);
-///   * optionally `fn deinit(payload: *Payload) void`: what the payload owns;
-///   * optionally `queued_given_relevant_global = true`: the task is HTML's
-///     "queue an element task" read to the letter - a global task given the
-///     element's relevant global object, whose document is that global's
-///     associated Document (`taskDocument`). Without it the task's document
-///     is the element's node document.
+///   * optionally `fn deinit(payload: *Payload) void`: what the payload owns.
+///
+/// The task is queued by dom.element_tasks.queueElementTask: a global task
+/// given the relevant global of the element's node document ([ruling
+/// queuetask1-3]: Chrome and Safari), which names the task's document.
 ///
 /// The record goes when the task ends: when it runs (after its steps: the
 /// running task is the holder while they run script), when it is cancelled
@@ -574,8 +574,8 @@ pub fn ElementTask(comptime Payload: type) type {
         allocator: Allocator,
         cancelled: bool = false,
 
-        /// Queue the task given `members[0]`, the element, on its realm's event
-        /// loop, with its node document as the task's document. Whether it
+        /// Queue the task given `members[0]`, the element: an element task
+        /// (dom.element_tasks), named by its node document's global. Whether it
         /// was queued: false when the realm has no loop or memory ran out -
         /// then nothing was taken and `payload` was deinitialized. A queued
         /// task may already have ended when this returns (a closing loop
@@ -587,11 +587,11 @@ pub fn ElementTask(comptime Payload: type) type {
                 deinitPayload(&owned);
                 return false;
             };
-            const loop = element.ctx.getOptionalEventLoop() orelse {
-                log.warn("{s} not queued: the element's realm has no event loop", .{kind});
+            if (element_tasks.nodeDocumentRealm(element).getOptionalEventLoop() == null) {
+                log.warn("{s} not queued: the element's node document's realm has no event loop", .{kind});
                 deinitPayload(&owned);
                 return false;
-            };
+            }
             const allocator = element.ctx.allocator;
             const self = allocator.create(Self) catch {
                 log.warn("{s} not queued: out of memory", .{kind});
@@ -611,35 +611,10 @@ pub fn ElementTask(comptime Payload: type) type {
                 self.tasks = books;
                 self.linked = true;
             }
-            const document = taskDocument(element);
             // The handoff: from here the loop owns the record, which may be
-            // gone before queueTask returns.
-            loop.queueTask(.{
-                .callback = &run,
-                .context = self,
-                .drop = &drop,
-                .document = document,
-                .document_generation = if (document) |d| runtime.SlabAllocator.generationOf(d) else 0,
-                .source = Payload.task_source,
-            });
+            // gone before queueElementTask returns.
+            element_tasks.queueElementTask(element, Payload.task_source, &run, self, &drop) catch drop(self);
             return true;
-        }
-
-        /// The document the loop runs the task for: HTML "queue an element
-        /// task ... given element" queues a global task given element's
-        /// relevant global object, whose document is the global's
-        /// associated Document when it is a Window - here the Window
-        /// itself, which the loop classifies through its navigable
-        /// (dom.document_activity), as html/media's tasks do. So an element
-        /// of a document no browsing context shows (DOMParser's) still has
-        /// its task run in its realm's Window. A Payload that does not opt
-        /// in keeps its node document.
-        fn taskDocument(element: *runtime.Instance) ?*runtime.Instance {
-            const relevant_global = comptime @hasDecl(Payload, "queued_given_relevant_global") and Payload.queued_given_relevant_global;
-            if (!relevant_global) return interfaces.Node.get_ownerDocument(element) catch null;
-            const realm = element.ctx.getRealm() orelse return null;
-            const global: *runtime.Instance = @ptrCast(@alignCast(realm.global_object orelse return null));
-            return if (std.mem.eql(u8, global.vtable.name, "Window")) global else null;
         }
 
         /// The task of this kind queued given `element` that has neither run

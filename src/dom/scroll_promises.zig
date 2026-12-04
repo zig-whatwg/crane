@@ -63,7 +63,6 @@ const SettlePayload = struct {
     pub const held_count = 1;
     /// [ruling codegen1-5]: Chrome's TaskType::kDOMManipulation.
     pub const task_source: runtime.EventLoopTask.Source = .dom_manipulation;
-    pub const queued_given_relevant_global = true;
 
     capability: engine.PromiseCapability,
 
