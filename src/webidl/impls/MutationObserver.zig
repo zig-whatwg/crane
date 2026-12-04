@@ -107,18 +107,25 @@ pub const InternalState = struct {
 
     /// Its wrapper is kept by young-generation collections
     /// (engine.keepWrapperInYoungCollections; lane worlds2, queue 180, GitHub
-    /// #112): set at its first registration, never cleared. The walk keeps a
-    /// registered observer only in a FULL collection's marking (the node's
-    /// edge above), so an observer script no longer names - its wrapper
-    /// unmodified, a reference V8 may drop in a scavenge - was freed by a
-    /// scavenge while a node still listed it, and its records were never
-    /// delivered. From here the wrapper is a root in every scavenge for the
-    /// rest of the observer's life, the lifetime a node's keep has had since
-    /// refcount step 8; a full collection still decides by the walk alone, so
-    /// an observer that no node lists and script no longer names - after
-    /// disconnect(), or once its nodes are gone - is freed by the next one.
-    /// Blink has no such step: MutationObserverRegistration's observer_ is a
-    /// traced Member of the node, whatever the wrapper does.
+    /// #112) while a node lists it: set when it is registered on a node
+    /// (observe() step 8, a transient registration), cleared once its node
+    /// list and its transient node set are both empty (disconnect(), a node
+    /// it was registered on going away, the notify step taking its transient
+    /// registrations off) - `setYoungKeep`. The walk keeps a registered
+    /// observer only in a FULL collection's marking (the node's edge above),
+    /// so an observer script no longer names - its wrapper unmodified, a
+    /// reference V8 may drop in a scavenge - was freed by a scavenge while a
+    /// node still listed it, and its records were never delivered. While a
+    /// node lists it, its wrapper is a root in every scavenge; a full
+    /// collection still decides by the walk alone. The keep ends with the
+    /// spec's: DOM 4.3 keeps an observer while a node's registered observer
+    /// list names it, and a keep that outlived disconnect() kept every
+    /// dropped observer through every scavenge until a full collection
+    /// (perf_bench observers.mutation-construct: 4.3 times its base's peak
+    /// memory). Records waiting for delivery keep the observer by the
+    /// agent's pending mutation observers (above), not by this. Blink has no
+    /// such step: MutationObserverRegistration's observer_ is a traced
+    /// Member of the node, whatever the wrapper does.
     wrapper_kept_in_young_collections: bool = false,
 
     /// Queue of pending mutation records. Its type is the mutation observer
@@ -453,10 +460,7 @@ pub fn call_observe(instance: *runtime.Instance, target: *runtime.Instance, opti
                 // collection, and its wrapper is kept by young ones from its
                 // first registration (`wrapper_kept_in_young_collections`).
                 dom_module.wrapper_tracing.noteNodeHoldsValues(target, nodebase);
-                if (!internal.wrapper_kept_in_young_collections) {
-                    engine.keepWrapperInYoungCollections(instance);
-                    internal.wrapper_kept_in_young_collections = true;
-                }
+                setYoungKeep(instance, internal, true);
             }
         }
     } else {
@@ -540,8 +544,25 @@ fn transientAddedHook(observer: *runtime.Instance, generation: u64, node: *runti
     // The node keeps the observer it lists now (the walk's
     // traceNodeValues).
     dom_module.wrapper_tracing.noteNodeHoldsValues(node, nodebase);
+    setYoungKeep(observer, internal, true);
     const weak = WeakNode.of(nodebase) orelse return;
     internal.transient_nodes.append(internal.allocator, weak) catch {};
+}
+
+/// Keep, or stop keeping, the observer's wrapper through young-generation
+/// collections (`InternalState.wrapper_kept_in_young_collections`): one
+/// engine call per change, none when it is already so.
+fn setYoungKeep(instance: *runtime.Instance, internal: *InternalState, keep: bool) void {
+    if (internal.wrapper_kept_in_young_collections == keep) return;
+    engine.keepWrapperInYoungCollections(instance, keep);
+    internal.wrapper_kept_in_young_collections = keep;
+}
+
+/// The keep ends once no node lists the observer: its node list and its
+/// transient node set are both empty.
+fn releaseYoungKeepIfUnlisted(instance: *runtime.Instance, internal: *InternalState) void {
+    if (internal.node_list.items.len != 0 or internal.transient_nodes.items.len != 0) return;
+    setYoungKeep(instance, internal, false);
 }
 
 /// Whether `weak` still names `instance`: the same Instance, at the slab
@@ -568,6 +589,7 @@ fn removeTransientsHook(observer: *runtime.Instance) void {
     const internal_ptr = state.own._internal orelse return;
     const internal: *InternalState = @ptrCast(@alignCast(internal_ptr));
     removeTransientsWhere(observer, internal, null);
+    releaseYoungKeepIfUnlisted(observer, internal);
 }
 
 /// `dom.observer_registrations`: `node` is going away while this observer is
@@ -595,6 +617,12 @@ fn nodeReleasedHook(observer: *runtime.Instance, generation: u64, node: *runtime
         }
         i += 1;
     }
+    // A node's teardown (Node.releaseNodeBase, through
+    // dom.observer_registrations.releaseList): a deferred teardown slice or
+    // a collected wrapper's finalizer at the agent's safe point - never
+    // inside the collector - or the Browser's final sweep, after the engine
+    // is gone, where the engine operation does nothing.
+    releaseYoungKeepIfUnlisted(observer, internal);
 }
 
 /// DOM §7.1 - MutationObserver.disconnect()
@@ -616,6 +644,9 @@ pub fn call_disconnect(instance: *runtime.Instance) anyerror!void {
 
     // No registration is left to use a filter.
     internal.releaseAllFilters();
+
+    // No node lists it now but a transient registration's.
+    releaseYoungKeepIfUnlisted(instance, internal);
 }
 
 /// DOM §7.1 - MutationObserver.takeRecords()

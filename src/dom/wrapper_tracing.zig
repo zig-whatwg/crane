@@ -156,7 +156,7 @@ fn traceHolderNode(node: *NodeBase, tracer: *engine.Tracer) void {
 pub fn noteNodeHoldsValues(node: *runtime.Instance, base: *NodeBase) void {
     if (base.traces_held.values) return;
     base.traces_held.values = true;
-    engine.keepWrapperInYoungCollections(node);
+    engine.keepWrapperInYoungCollections(node, true);
 }
 
 /// Refcount step 8 (decision D7; the trace-time design of 2026-11-23): what

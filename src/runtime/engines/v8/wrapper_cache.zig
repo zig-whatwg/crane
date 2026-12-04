@@ -800,19 +800,34 @@ fn cacheOf(instance: *runtime.Instance) ?*WrapperCache {
 
 /// engine.keepWrapperInYoungCollections (refcount step 8; lane worlds2, queue
 /// 180, GitHub #112): every wrapper `instance` has is kept by young-generation
-/// collections from here. A node's slot, and its world wrappers, through
-/// node_wrappers.keepInYoungCollections. Any other object's record in its own
-/// realm's cache and in each other realm's of its group: a MutationObserver
-/// a node's registered observer list holds is reached only by the walk of a
-/// FULL collection (engine.traceWrapperOf), so an unmodified wrapper of one
-/// script no longer names - a droppable traced reference - was dropped by a
+/// collections from here (`keep`), or no longer (`keep` false: an object
+/// that is no node, once nothing the walk traces names it). A node's slot,
+/// and its world wrappers, through node_wrappers.keepInYoungCollections - a
+/// node's keep is never ended. Any other object's record in its own realm's
+/// cache and in each other realm's of its group: a MutationObserver a node's
+/// registered observer list holds is reached only by the walk of a FULL
+/// collection (engine.traceWrapperOf), so an unmodified wrapper of one script
+/// no longer names - a droppable traced reference - was dropped by a
 /// scavenge, and the instance its wrapper owned freed under the node's
-/// registration. On the agent's thread, outside the collector.
-pub fn keepWrapperInYoungCollections(instance: *runtime.Instance) void {
-    if (instance.vtable.counted != null) return node_wrappers.keepInYoungCollections(instance);
+/// registration. On the agent's thread, outside the collector. A realm with
+/// no engine left, a cache being torn down, an agent that ended: nothing (an
+/// object of a realm the Browser's final sweep reaches after its engine is
+/// gone). The isolate is entered for the call when it is not the current
+/// one (a teardown slice run with no script on the stack).
+pub fn keepWrapperInYoungCollections(instance: *runtime.Instance, keep: bool) void {
+    if (instance.vtable.counted != null) {
+        if (keep) node_wrappers.keepInYoungCollections(instance);
+        return;
+    }
+    if (instance.ctx.engine_ctx == null) return;
     const own = cacheOf(instance) orelse return;
-    if (own.isolate) |isolate| own.keepEntryInYoungCollections(isolate, instance);
-    if (protocol_worlds_mod.realmMayHaveWorlds(instance.ctx)) protocol_worlds_mod.keepWrappersInOtherWorldsInYoungCollections(instance, own);
+    const isolate = own.isolate orelse return;
+    const current = v8.v8_Isolate_GetCurrent();
+    const enter = current != isolate;
+    if (enter) v8.v8_Isolate_Enter(isolate);
+    defer if (enter) v8.v8_Isolate_Exit(isolate);
+    own.keepEntryInYoungCollections(isolate, instance, keep);
+    if (protocol_worlds_mod.realmMayHaveWorlds(instance.ctx)) protocol_worlds_mod.keepWrappersInOtherWorldsInYoungCollections(instance, own, keep);
 }
 
 /// `instance`'s entry in its realm's cache, or null when it has no wrapper
@@ -2961,7 +2976,7 @@ pub const WrapperCache = struct {
             // young-generation collections keep, as the main world's is
             // (node_wrappers.adopt): the walk traces those values only while
             // the node is held, and this wrapper may be its only hold.
-            if (world_node) |node| if (runtime.lifetime.keepsValues(node)) v8.v8_NodeWrapper_KeepInYoungCollections(isolate, @ptrCast(entry));
+            if (world_node) |node| if (runtime.lifetime.keepsValues(node)) v8.v8_NodeWrapper_KeepInYoungCollections(isolate, @ptrCast(entry), true);
         }
         if (entry.bits.boxed) entry.wrapper = @ptrCast(wrapper);
 
@@ -3207,19 +3222,20 @@ pub const WrapperCache = struct {
     /// (protocol_worlds.keepNodeWrappersInYoungCollections), or any realm's
     /// wrapper of an object that is no node (`keepWrapperInYoungCollections`,
     /// lane worlds2, GitHub #112) - has its record's droppable traced
-    /// reference made a default one: a root in a young-generation collection,
-    /// traced by the walk in a full one as before (`traceWorldEntry`). The
-    /// record's address, the handle its borrowers hold, does not change.
-    /// Nothing for an object this cache has not wrapped (a world's `set` asks
-    /// for a node when it does), or for a record with no traced reference: a
-    /// boxed one, or a weak handle - a wrapper V8 never drops in a scavenge
-    /// (`heldByWeakHandle`).
-    pub fn keepEntryInYoungCollections(self: *const Self, isolate: *v8.Isolate, instance: *runtime.Instance) void {
+    /// reference made a default one (`keep`): a root in a young-generation
+    /// collection, traced by the walk in a full one as before
+    /// (`traceWorldEntry`); or, `keep` false, droppable again, as the record
+    /// was made. The record's address, the handle its borrowers hold, does
+    /// not change. Nothing for an object this cache has not wrapped (a
+    /// world's `set` asks for a node when it does), or for a record with no
+    /// traced reference: a boxed one, or a weak handle - a wrapper V8 never
+    /// drops in a scavenge (`heldByWeakHandle`).
+    pub fn keepEntryInYoungCollections(self: *const Self, isolate: *v8.Isolate, instance: *runtime.Instance, keep: bool) void {
         const entry = self.cache.get(instance) orelse return;
         const bits = entry.bits;
         if (!bits.in_use or bits.boxed or bits.weak_handle or bits.collected) return;
         if (entry.wrapper == null) return;
-        v8.v8_NodeWrapper_KeepInYoungCollections(isolate, @ptrCast(entry));
+        v8.v8_NodeWrapper_KeepInYoungCollections(isolate, @ptrCast(entry), keep);
     }
 
     /// The canonical pending-activity keep count for `instance` on its own

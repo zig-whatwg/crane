@@ -1144,7 +1144,7 @@ pub fn keepNodeWrappersInYoungCollections(worlds: *const AgentWorlds, isolate: *
     for (list.items) |w| {
         const storage = w.realm.getV8WrapperCacheStorage() orelse continue;
         const cache: *const WrapperCache = @ptrCast(@alignCast(storage));
-        cache.keepEntryInYoungCollections(isolate, instance);
+        cache.keepEntryInYoungCollections(isolate, instance, true);
     }
 }
 
@@ -1478,14 +1478,20 @@ fn isOwnWindow(instance: *engine.Instance) bool {
 /// engine.keepWrapperInYoungCollections for an object that is no node, the
 /// other realms' half (wrapper_cache.keepWrapperInYoungCollections): its
 /// record in each realm of its group but its own - a world's - is kept by
-/// young-generation collections too (lane worlds2, GitHub #112).
-pub fn keepWrappersInOtherWorldsInYoungCollections(instance: *engine.Instance, except: *const WrapperCache) void {
-    forEachOtherWorldCache(instance, except, keepEntryInYoungCollections);
+/// young-generation collections too, or no longer (`keep` false; lane
+/// worlds2, GitHub #112).
+pub fn keepWrappersInOtherWorldsInYoungCollections(instance: *engine.Instance, except: *const WrapperCache, keep: bool) void {
+    if (keep) forEachOtherWorldCache(instance, except, keepEntryInYoungCollections) else forEachOtherWorldCache(instance, except, dropEntryInYoungCollections);
 }
 
 fn keepEntryInYoungCollections(cache: *WrapperCache, instance: *engine.Instance) void {
     const isolate = cache.isolate orelse return;
-    cache.keepEntryInYoungCollections(isolate, instance);
+    cache.keepEntryInYoungCollections(isolate, instance, true);
+}
+
+fn dropEntryInYoungCollections(cache: *WrapperCache, instance: *engine.Instance) void {
+    const isolate = cache.isolate orelse return;
+    cache.keepEntryInYoungCollections(isolate, instance, false);
 }
 
 /// engine.keepPlatformObjectAlive, the other worlds' half: hold every wrapper

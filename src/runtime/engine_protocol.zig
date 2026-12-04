@@ -4219,10 +4219,10 @@ pub inline fn keepOpaqueRoot(owner: *Instance, member: *Instance, slot: TracedSl
 // read-only walk, dom.wrapper_tracing, reached through runtime.lifetime's
 // `traceTree` hook - and names each wrapper with the two operations below.
 
-/// `instance` - a platform object - is kept for script from now on by
-/// something the collector reaches only in a FULL collection's marking: a
-/// node that keeps values the walk traces from it (refcount step 8: a
-/// listener's callback, a registered observer; dom.wrapper_tracing.
+/// `keep` true: `instance` - a platform object - is kept for script from now
+/// on by something the collector reaches only in a FULL collection's
+/// marking: a node that keeps values the walk traces from it (refcount step
+/// 8: a listener's callback, a registered observer; dom.wrapper_tracing.
 /// noteNodeHoldsValues), or a MutationObserver a node's registered observer
 /// list holds (DOM 4.3; the walk's engine.traceWrapperOf). Each wrapper it
 /// has - in every world it is wrapped in (section 4.2a) - is kept by
@@ -4238,15 +4238,24 @@ pub inline fn keepOpaqueRoot(owner: *Instance, member: *Instance, slot: TracedSl
 /// of the node's registration and its listeners die with the cppgc node,
 /// whatever their wrappers do. For a node with no wrapper it costs nothing:
 /// the engine asks runtime.lifetime's `keepsValues` where it makes a node's
-/// wrapper, in any world. Never undone: once kept, a wrapper waits for a
-/// full collection for the rest of its life. On the agent's thread, outside
-/// the collector; writes nothing on the wrapper. V8: the wrapper's traced
-/// reference - a node's slot, any other object's wrapper cache record -
-/// becomes a default TracedReference, not a droppable one (a root in a
-/// scavenge). JavaScriptCore, QuickJS and the test adapter drop no wrapper
-/// in a young collection: nothing.
-pub inline fn keepWrapperInYoungCollections(instance: *Instance) void {
-    impl.keepWrapperInYoungCollections(instance);
+/// wrapper, in any world.
+///
+/// `keep` false ends it, for an object that is no node, once nothing the
+/// walk traces names it any more (a MutationObserver no node lists: after
+/// disconnect(), or once its nodes are gone): its wrappers are droppable in
+/// a young collection again, as they were made. A keep that outlived its
+/// registrations kept every dropped observer through every scavenge until a
+/// full collection (perf_bench observers.mutation-construct: 4.3 times its
+/// base's peak memory). A node's keep is never ended: its callers pass true
+/// only, and false does nothing for a node. On the agent's thread, outside
+/// the collector; nothing for an object whose realm has no engine left.
+/// Writes nothing on the wrapper. V8: the wrapper's traced reference - a
+/// node's slot, any other object's wrapper cache record - becomes a default
+/// TracedReference (a root in a scavenge), or droppable again.
+/// JavaScriptCore, QuickJS and the test adapter drop no wrapper in a young
+/// collection: nothing.
+pub inline fn keepWrapperInYoungCollections(instance: *Instance, keep: bool) void {
+    impl.keepWrapperInYoungCollections(instance, keep);
 }
 
 /// Inside runtime.lifetime's `traceTree` hook only (`tracer` is the one the

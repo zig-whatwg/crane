@@ -583,7 +583,7 @@ pub fn keepInYoungCollections(instance: *runtime.Instance) void {
     const isolate = isolateOfInstance(instance) orelse return;
     const registry = registryOf(isolate) orelse return;
     if (registry.ended) return;
-    if (!slot.isEmpty()) ffi.v8_NodeWrapper_KeepInYoungCollections(isolate, @ptrCast(slot));
+    if (!slot.isEmpty()) ffi.v8_NodeWrapper_KeepInYoungCollections(isolate, @ptrCast(slot), true);
     if (registry.worlds) |worlds| @import("protocol_worlds.zig").keepNodeWrappersInYoungCollections(worlds, isolate, instance);
 }
 

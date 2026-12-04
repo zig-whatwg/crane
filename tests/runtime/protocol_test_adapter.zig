@@ -757,7 +757,7 @@ pub fn keepOpaqueRoot(_: *Instance, _: *Instance, _: engine.TracedSlot) void {}
 pub fn traceNodeWrapper(_: *Tracer, _: *const NodeWrapperSlot) void {}
 /// engine.keepWrapperInYoungCollections: no wrapper is dropped in a
 /// young collection here, so there is nothing to keep.
-pub fn keepWrapperInYoungCollections(_: *Instance) void {}
+pub fn keepWrapperInYoungCollections(_: *Instance, _: bool) void {}
 
 /// engine.TracedHold (refcount step 8). The test adapter traces no values: a hold would
 /// be a strong one, kept until released - with no engine linked there is no
