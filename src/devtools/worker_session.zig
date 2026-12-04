@@ -96,7 +96,7 @@ pub const WorkerSession = struct {
     }
 
     /// Send event `E` on this session, from the worker's thread.
-    fn emit(self: *WorkerSession, comptime E: type, params: E.Params) void {
+    pub fn emit(self: *WorkerSession, comptime E: type, params: E.Params) void {
         const message = json_rpc.encodeEvent(self.link.allocator, E, params, self.link.sessionId()) catch return;
         self.link.send(message);
     }

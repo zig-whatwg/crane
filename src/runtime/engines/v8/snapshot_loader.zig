@@ -44,6 +44,12 @@ const std = @import("std");
 const adapter_options = @import("adapter_options");
 const ffi = @import("ffi.zig");
 const ext_refs = @import("external_references.zig");
+/// The constructs table and the snapshot templates (the stamp's `Tables`).
+const interface_bindings = @import("interface_bindings.zig");
+/// The global's internal field count (the stamp's `templates`).
+const interface_mod = @import("interface.zig");
+/// The generated interfaces, whose member tables the templates digest folds.
+const interfaces = @import("interfaces");
 const host = @import("host");
 const memory_pool = @import("memory_pool.zig");
 /// The platform protocol: its preferred languages, for ICU's default locale.
@@ -296,19 +302,22 @@ pub const SnapshotError = error{
     OutOfMemory,
 };
 
-/// The build stamp the snapshot generator appends to every blob: the
-/// identity of the V8 build it linked (`build_id_len` bytes, zero-padded),
-/// then `stamp_magic`, then its external-reference count (a little-endian
-/// u64).
+/// The build stamp the snapshot generator appends to every blob, read from
+/// the end: the identity of the V8 build it linked (`build_id_len` bytes,
+/// zero-padded), the digests of the tables the blob addresses by position
+/// (`Tables`: constructs, its entry count, templates, references - each a
+/// little-endian u64), then `stamp_magic`, then its external-reference count
+/// (a little-endian u64).
 ///
 /// V8 resolves each callback in a snapshot by its index in the embedder's
 /// external-reference table, so a blob restored against another build's table
 /// wires callbacks to whatever sits at those indices now, and V8 cannot tell.
 /// A January snapshot tracked in git was restored that way by every run from
 /// the repo root for nine months (docs/lessons/
-/// debugging-a-tracked-build-artifact-shadows-the-build.md). The count is a
-/// cheap proxy for "the same table": a build that adds or removes a callback
-/// changes it.
+/// debugging-a-tracked-build-artifact-shadows-the-build.md). The count was a
+/// proxy for "the same table": a build that adds or removes a callback
+/// changes it - but one that adds a callback in one interface and drops one
+/// in another does not, and moves every index after the first.
 ///
 /// The engine build's identity is what V8 itself does not check: it
 /// compares only its version string (src/snapshot/snapshot.cc
@@ -321,70 +330,194 @@ pub const SnapshotError = error{
 /// V8Initializer::LoadV8Snapshot reads snapshot_blob.bin from the
 /// executable's own directory (GetV8FilePath, DIR_ASSETS) - but a file
 /// beside a binary can still be another build's, so the stamp says whose it
-/// is and the loader refuses it before V8 sees it: a warning, and the
-/// process starts without a snapshot.
-pub const stamp_magic = "CRANESN2";
-/// The stamp before the engine build's identity (magic, then the count):
-/// refused - it cannot say which V8 made it.
+/// is and the loader refuses it before V8 sees it.
+///
+/// The tables (lane snapstamp1, GitHub #105): a blob names more than its
+/// callbacks by position, and two trees can differ in any of them with the
+/// same callback count. Window's exposed constructs are lazy data
+/// properties whose data is an index into interface_bindings.constructs
+/// (lazyConstructGetter -> makeConstruct(index)), so a blob made from a tree
+/// with one construct more builds, for every global after it, the next
+/// one's interface object; on 2026-12-03 a lane's blob left in a pool
+/// mirror's zig-out ran main's tests that way, accepted. Each table is
+/// digested (`Tables`), and a blob whose tables are not this build's is
+/// refused, naming the table.
+pub const stamp_magic = "CRANESN3";
+/// The first stamp: magic, then the count. Refused - it names no engine
+/// build and no table.
 pub const old_stamp_magic = "CRANESNP";
+/// The second: the engine build's identity, magic, then the count.
+/// Refused - it names no table.
+pub const v2_stamp_magic = "CRANESN2";
 pub const build_id_len = 32;
-pub const stamp_len = build_id_len + stamp_magic.len + 8;
+/// The tables' four little-endian u64s (`Tables`).
+const tables_len = 4 * 8;
+pub const stamp_len = build_id_len + tables_len + stamp_magic.len + 8;
+const v2_stamp_len = build_id_len + v2_stamp_magic.len + 8;
 
 /// This build's engine identity (engine_build.zig `engineBuildId`, given to
 /// the generator and to every program that restores a snapshot).
 pub const build_id: []const u8 = adapter_options.engine_build_id;
 
+/// What a blob addresses by position, beside its callbacks' count, as
+/// 64-bit FNV-1a digests of each table's content in order - functions of
+/// the source, never of the optimizer (docs/lessons/
+/// architecture-a-snapshot-s-external-reference-table-must-not-depend-on-the-optimizer.md):
+/// - `constructs`: interface_bindings.constructs, entry by entry - name,
+///   exposure, [SecureContext] (`constructsDigest`). The data of each of
+///   the global template's lazy construct properties is an index into it.
+/// - `templates`: the templates attached to the isolate snapshot, by their
+///   AddData index (interface_bindings.snapshot_templates, taken back by
+///   takeSnapshotTemplates), and what they hold - each one's generated
+///   member tables, which pair its members' names with their callbacks'
+///   indices - and the global's internal field count (`templatesDigest`).
+/// - `references`: the external-reference table's layout - who registered
+///   how many callbacks, in order (external_references.zig `Registration`);
+///   never the addresses, which differ between build modes.
+pub const Tables = struct {
+    constructs: u64,
+    /// How many entries `constructs` has: what the refusal names.
+    constructs_count: u64,
+    templates: u64,
+    references: u64,
+};
+
+/// This build's constructs digest, computed at compile time.
+pub const constructs_digest: u64 = constructsDigest(&interface_bindings.constructs);
+/// This build's templates digest, computed at compile time.
+pub const templates_digest: u64 = templatesDigest(&interface_bindings.snapshot_templates);
+
+/// This build's tables: the compile-time digests, and the layout of the
+/// external-reference table registered so far - registerAllExternalReferences
+/// runs before every generation and every load.
+pub fn tablesHere() Tables {
+    return .{
+        .constructs = constructs_digest,
+        .constructs_count = interface_bindings.constructs.len,
+        .templates = templates_digest,
+        .references = ext_refs.getLayoutDigest(),
+    };
+}
+
 pub const Stamped = struct {
     /// V8's bytes, without the stamp.
     blob: []const u8,
     reference_count: u64,
-    /// The engine build that made it; empty for an old stamp.
+    /// The engine build that made it; empty for an older stamp.
     build_id: []const u8 = "",
-    /// An old stamp, with no engine build identity.
+    /// The tables it was made from; zero for an older stamp.
+    tables: Tables = .{ .constructs = 0, .constructs_count = 0, .templates = 0, .references = 0 },
+    /// An older stamp (CRANESNP or CRANESN2), which names no table.
     old: bool = false,
 };
 
 /// Split a stamped blob, or null when it carries no stamp.
 pub fn splitStamp(data: []const u8) ?Stamped {
-    if (data.len >= old_stamp_magic.len + 8) {
-        const tail = data[data.len - old_stamp_magic.len - 8 ..];
-        if (std.mem.eql(u8, tail[0..old_stamp_magic.len], old_stamp_magic)) return .{
-            .blob = data[0 .. data.len - old_stamp_magic.len - 8],
-            .reference_count = std.mem.readInt(u64, tail[old_stamp_magic.len..][0..8], .little),
-            .old = true,
-        };
+    // Every stamp ends in its magic and the reference count.
+    if (data.len >= 16) {
+        const tail = data[data.len - 16 ..];
+        const count = std.mem.readInt(u64, tail[8..16], .little);
+        if (std.mem.eql(u8, tail[0..8], old_stamp_magic)) return .{ .blob = data[0 .. data.len - 16], .reference_count = count, .old = true };
+        if (std.mem.eql(u8, tail[0..8], v2_stamp_magic)) {
+            if (data.len < v2_stamp_len) return null;
+            return .{
+                .blob = data[0 .. data.len - v2_stamp_len],
+                .reference_count = count,
+                .build_id = std.mem.sliceTo(data[data.len - v2_stamp_len ..][0..build_id_len], 0),
+                .old = true,
+            };
+        }
     }
     if (data.len < stamp_len) return null;
     const tail = data[data.len - stamp_len ..];
-    const id_field = tail[0..build_id_len];
-    if (!std.mem.eql(u8, tail[build_id_len..][0..stamp_magic.len], stamp_magic)) return null;
+    if (!std.mem.eql(u8, tail[build_id_len + tables_len ..][0..stamp_magic.len], stamp_magic)) return null;
+    const tables = tail[build_id_len..][0..tables_len];
     return .{
         .blob = data[0 .. data.len - stamp_len],
-        .reference_count = std.mem.readInt(u64, tail[build_id_len + stamp_magic.len ..][0..8], .little),
-        .build_id = std.mem.sliceTo(id_field, 0),
+        .reference_count = std.mem.readInt(u64, tail[build_id_len + tables_len + stamp_magic.len ..][0..8], .little),
+        .build_id = std.mem.sliceTo(tail[0..build_id_len], 0),
+        .tables = .{
+            .constructs = std.mem.readInt(u64, tables[0..8], .little),
+            .constructs_count = std.mem.readInt(u64, tables[8..16], .little),
+            .templates = std.mem.readInt(u64, tables[16..24], .little),
+            .references = std.mem.readInt(u64, tables[24..32], .little),
+        },
     };
 }
 
 /// The stamp for a blob made with `reference_count` external references by
-/// the engine build `engine_build_id` (at most `build_id_len` bytes).
+/// the engine build `engine_build_id` (at most `build_id_len` bytes) from
+/// this build's tables (`tablesHere`).
 pub fn writeStamp(out: *[stamp_len]u8, reference_count: u64, engine_build_id: []const u8) void {
-    @memset(out[0..build_id_len], 0);
-    const n = @min(engine_build_id.len, build_id_len);
-    @memcpy(out[0..n], engine_build_id[0..n]);
-    @memcpy(out[build_id_len..][0..stamp_magic.len], stamp_magic);
-    std.mem.writeInt(u64, out[build_id_len + stamp_magic.len ..][0..8], reference_count, .little);
+    writeStampOf(out, .{ .reference_count = reference_count, .build_id = engine_build_id, .tables = tablesHere() });
 }
 
-/// Why a stamped blob cannot be restored here, or `.none`.
-pub const Mismatch = enum { none, old_stamp, other_engine_build, other_references };
+/// What a stamp says: a blob's identity.
+pub const Identity = struct {
+    reference_count: u64,
+    build_id: []const u8,
+    tables: Tables,
+};
+
+/// The stamp of a blob of `identity` - another tree's, in a test. The id may
+/// be the one `out` holds now (a blob restamped in place: splitStamp's
+/// build_id points into its stamp), so it is copied out first.
+pub fn writeStampOf(out: *[stamp_len]u8, identity: Identity) void {
+    var id: [build_id_len]u8 = @splat(0);
+    const n = @min(identity.build_id.len, build_id_len);
+    @memcpy(id[0..n], identity.build_id[0..n]);
+    out[0..build_id_len].* = id;
+    const tables = out[build_id_len..][0..tables_len];
+    std.mem.writeInt(u64, tables[0..8], identity.tables.constructs, .little);
+    std.mem.writeInt(u64, tables[8..16], identity.tables.constructs_count, .little);
+    std.mem.writeInt(u64, tables[16..24], identity.tables.templates, .little);
+    std.mem.writeInt(u64, tables[24..32], identity.tables.references, .little);
+    @memcpy(out[build_id_len + tables_len ..][0..stamp_magic.len], stamp_magic);
+    std.mem.writeInt(u64, out[build_id_len + tables_len + stamp_magic.len ..][0..8], identity.reference_count, .little);
+}
+
+/// Why a stamped blob cannot be restored here, or `.none`: the first of
+/// its differences, in this order.
+pub const Mismatch = enum {
+    none,
+    /// CRANESNP or CRANESN2: it cannot name its tables.
+    old_stamp,
+    other_engine_build,
+    /// interface_bindings.constructs differs: every construct after the
+    /// first difference would be built as another one.
+    other_constructs,
+    /// The snapshot templates or what they hold differ.
+    other_templates,
+    /// Another number of external references.
+    other_references,
+    /// As many external references, in another layout: every callback after
+    /// the first difference would be another one.
+    other_reference_layout,
+};
+
+/// This build's identity, with the reference count `runtime_count` and the
+/// engine build `runtime_build_id` (what the caller registered and is).
+pub fn identityHere(runtime_count: usize, runtime_build_id: []const u8) Identity {
+    return .{ .reference_count = runtime_count, .build_id = runtime_build_id, .tables = tablesHere() };
+}
 
 /// Whether a stamped blob was made by this engine build (`runtime_build_id`)
-/// against a table of `runtime_count`, and if not, why.
+/// against a table of `runtime_count` from this build's tables, and if not,
+/// why.
 pub fn mismatch(stamped: Stamped, runtime_count: usize, runtime_build_id: []const u8) Mismatch {
+    return mismatchWith(stamped, identityHere(runtime_count, runtime_build_id));
+}
+
+/// Whether a stamped blob is of identity `here`, and if not, the first
+/// difference (`Mismatch`).
+pub fn mismatchWith(stamped: Stamped, here: Identity) Mismatch {
     if (stamped.old) return .old_stamp;
-    const ours = runtime_build_id[0..@min(runtime_build_id.len, build_id_len)];
+    const ours = here.build_id[0..@min(here.build_id.len, build_id_len)];
     if (!std.mem.eql(u8, stamped.build_id, ours)) return .other_engine_build;
-    if (stamped.reference_count != runtime_count) return .other_references;
+    if (stamped.tables.constructs != here.tables.constructs or stamped.tables.constructs_count != here.tables.constructs_count) return .other_constructs;
+    if (stamped.tables.templates != here.tables.templates) return .other_templates;
+    if (stamped.reference_count != here.reference_count) return .other_references;
+    if (stamped.tables.references != here.tables.references) return .other_reference_layout;
     return .none;
 }
 
@@ -393,14 +526,128 @@ pub fn stampMatches(stamped: Stamped, runtime_count: usize, runtime_build_id: []
     return mismatch(stamped, runtime_count, runtime_build_id) == .none;
 }
 
-/// Warn why the blob is not used - each id named - and that the process
-/// starts without it (slower).
+/// Say why the blob is not used - the table that differs, with both
+/// counts and digests, or both engine builds - and that the process starts
+/// without it (slower). A test build's own snapshot refused fails its
+/// start instead (browser process.zig).
 pub fn warnRefused(stamped: Stamped, runtime_count: usize, runtime_build_id: []const u8) void {
-    switch (mismatch(stamped, runtime_count, runtime_build_id)) {
+    var buffer: [512]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buffer);
+    writeRefusal(&w, stamped, identityHere(runtime_count, runtime_build_id)) catch {};
+    if (w.end == 0) return;
+    std.log.warn("{s}; not using it - starting without a snapshot", .{w.buffered()});
+}
+
+/// Why `stamped` is refused here, in words: nothing when it is not.
+pub fn writeRefusal(w: *std.Io.Writer, stamped: Stamped, here: Identity) std.Io.Writer.Error!void {
+    switch (mismatchWith(stamped, here)) {
         .none => {},
-        .old_stamp => std.log.warn("the snapshot was made by an older Crane build (its stamp names no engine build); not using it - starting without a snapshot", .{}),
-        .other_engine_build => std.log.warn("the snapshot was made by another build of the engine (V8 archives {s}), not this one's ({s}); not using it - V8 would abort on it - starting without a snapshot", .{ if (stamped.build_id.len > 0) stamped.build_id else "unknown", runtime_build_id }),
-        .other_references => std.log.warn("the snapshot was made against {d} external references and this build has {d}; not using it - starting without a snapshot", .{ stamped.reference_count, runtime_count }),
+        .old_stamp => try w.writeAll("the snapshot was made by an older Crane build (its stamp names none of the tables it addresses by position)"),
+        .other_engine_build => try w.print("the snapshot was made by another build of the engine (V8 archives {s}), not this one's ({s}) - V8 would abort on it", .{ if (stamped.build_id.len > 0) stamped.build_id else "unknown", here.build_id }),
+        .other_constructs => try w.print("the snapshot was made from another constructs table (interface_bindings.constructs: {d} entries, digest {x:0>16}; this build: {d} entries, digest {x:0>16}) - its Window would build the wrong interface objects", .{ stamped.tables.constructs_count, stamped.tables.constructs, here.tables.constructs_count, here.tables.constructs }),
+        .other_templates => try w.print("the snapshot was made from other snapshot templates (EventTarget and Window's member tables or the global's internal fields: digest {x:0>16}; this build: {x:0>16})", .{ stamped.tables.templates, here.tables.templates }),
+        .other_references => try w.print("the snapshot was made against {d} external references and this build has {d}", .{ stamped.reference_count, here.reference_count }),
+        .other_reference_layout => try w.print("the snapshot was made against another layout of its {d} external references (digest {x:0>16}; this build: {x:0>16}) - its callbacks would be other functions", .{ stamped.reference_count, stamped.tables.references, here.tables.references }),
+    }
+}
+
+const Fnv = std.hash.Fnv1a_64;
+
+/// The digest of a constructs table (interface_bindings.Construct entries,
+/// or any with `name`, `exposure` and `secure`): its length, then each entry
+/// in order - its name, the globals that expose it by scope name, and
+/// whether only a secure context does. An entry added, removed, moved or
+/// exposed elsewhere changes it.
+pub fn constructsDigest(comptime table: anytype) u64 {
+    comptime {
+        @setEvalBranchQuota(50_000_000);
+        var h = foldInt(Fnv.init(), table.len);
+        for (table) |entry| {
+            h = foldBytes(h, entry.name);
+            for (std.enums.values(@TypeOf(entry.exposure).Key)) |scope| {
+                if (entry.exposure.contains(scope)) h = foldBytes(h, @tagName(scope));
+            }
+            h = foldTag(h, if (entry.secure) 's' else '-');
+        }
+        return h.final();
+    }
+}
+
+/// The digest of the templates attached to the isolate snapshot, named in
+/// AddData order: each name and its interface's generated member tables
+/// (`Meta`, folded by `foldValue`), then the global's internal field count.
+pub fn templatesDigest(comptime names: anytype) u64 {
+    comptime {
+        @setEvalBranchQuota(50_000_000);
+        var h = foldInt(Fnv.init(), names.len);
+        for (names) |name| {
+            h = foldBytes(h, name);
+            const Meta = @field(interfaces, name).Meta;
+            for (@typeInfo(Meta).@"struct".decl_names) |decl| h = foldValue(foldBytes(h, decl), @field(Meta, decl));
+        }
+        var out = foldInt(h, @intCast(interface_mod.GLOBAL_INTERNAL_FIELD_COUNT));
+        return out.final();
+    }
+}
+
+fn foldTag(h: Fnv, tag: u8) Fnv {
+    var out = h;
+    out.update(&.{tag});
+    return out;
+}
+
+fn foldInt(h: Fnv, n: u64) Fnv {
+    var out = h;
+    var bytes: [8]u8 = undefined;
+    std.mem.writeInt(u64, &bytes, n, .little);
+    out.update(&bytes);
+    return out;
+}
+
+fn foldBytes(h: Fnv, bytes: []const u8) Fnv {
+    var out = foldInt(h, bytes.len);
+    out.update(bytes);
+    return out;
+}
+
+/// Fold a comptime value of a generated member table - strings, numbers,
+/// booleans, enum literals, null, and tuples, structs and arrays of them -
+/// with its shape. A type folds as its kind only: a Meta names its parent's
+/// and its mixins' types, whose member tables are their own.
+fn foldValue(comptime h: Fnv, comptime value: anytype) Fnv {
+    const T = @TypeOf(value);
+    switch (@typeInfo(T)) {
+        .type => return foldTag(h, 't'),
+        .void, .null => return foldTag(h, 'n'),
+        .bool => return foldTag(h, if (value) 'T' else 'F'),
+        .int, .comptime_int, .float, .comptime_float => return foldBytes(foldTag(h, 'i'), std.fmt.comptimePrint("{d}", .{value})),
+        .enum_literal, .@"enum" => return foldBytes(foldTag(h, 'e'), @tagName(value)),
+        .optional => return if (value) |inner| foldValue(foldTag(h, 'o'), inner) else foldTag(h, 'n'),
+        .pointer => |p| {
+            if (p.size == .slice and p.child == u8) return foldBytes(foldTag(h, 'x'), value);
+            if (p.size == .slice) {
+                var out = foldInt(foldTag(h, 'l'), value.len);
+                for (value) |item| out = foldValue(out, item);
+                return out;
+            }
+            if (p.size == .one) {
+                if (@typeInfo(p.child) == .array and @typeInfo(p.child).array.child == u8) return foldBytes(foldTag(h, 'x'), value);
+                return foldValue(h, value.*);
+            }
+            return foldTag(h, 'p');
+        },
+        .array => {
+            var out = foldInt(foldTag(h, 'a'), value.len);
+            for (value) |item| out = foldValue(out, item);
+            return out;
+        },
+        .@"struct" => |s| {
+            var out = foldInt(foldTag(h, 'r'), s.field_names.len);
+            for (s.field_names) |field| out = foldValue(foldBytes(out, field), @field(value, field));
+            return out;
+        },
+        .@"fn" => return foldTag(h, 'f'),
+        else => return foldBytes(foldTag(h, '?'), @typeName(T)),
     }
 }
 

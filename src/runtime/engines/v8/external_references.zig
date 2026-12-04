@@ -78,7 +78,7 @@ pub const ExternalRef = struct {
 };
 
 /// The process's external reference table, null-terminated at
-/// `runtime_ref_count`: what V8 resolves a snapshot's callbacks against, by
+/// `runtime_registration.count`: what V8 resolves a snapshot's callbacks against, by
 /// index. Filled by `registerAllExternalReferences` - the engine's start
 /// (protocol_agents.initializeEngine, through usableSnapshot) or the snapshot
 /// generator - while no isolate exists, and only read after: every isolate
@@ -88,8 +88,50 @@ pub const ExternalRef = struct {
 /// terminator is now written with each registration.
 // process-wide: V8's external reference table - one per process, because the process's one snapshot names every callback by its index in it and every isolate restores against it; written only by the engine's start (or the snapshot generator) while no isolate exists, read-only while any isolate lives.
 var runtime_refs: [MAX_EXTERNAL_REFS]isize = @as([MAX_EXTERNAL_REFS]isize, @splat(0));
-// process-wide: the length of V8's external reference table (runtime_refs); written with it by the engine's start while no isolate exists, read-only after.
-var runtime_ref_count: usize = 0;
+// process-wide: the length of V8's external reference table (runtime_refs) and the digest of its layout; written with it by the engine's start while no isolate exists, read-only after.
+var runtime_registration: Registration = .{};
+
+/// How far the table is filled, and who filled it: its length, and a
+/// digest of its LAYOUT - each registrant's name and kind with the length
+/// at which it began (`setRegistrationContext`), never an address, which
+/// differs between build modes (identical functions merged). A snapshot is
+/// stamped with the layout it was made against and restored only against
+/// the same one (snapshot_loader.zig `Tables.references`): with the same
+/// length, an interface that registers one callback more and another one
+/// less moves every index between them, and V8 would wire each of those
+/// callbacks to its neighbour (lane snapstamp1, GitHub #105).
+pub const Registration = struct {
+    count: usize = 0,
+    /// FNV-1a 64 over the registrants so far (`layoutDigest` adds the
+    /// final length).
+    layout: u64 = layout_seed,
+
+    const layout_seed = std.hash.Fnv1a_64.init().value;
+
+    /// The layout's digest with the table's final length folded in.
+    pub fn layoutDigest(self: Registration) u64 {
+        var h: std.hash.Fnv1a_64 = .{ .value = self.layout };
+        foldCount(&h, self.count);
+        return h.final();
+    }
+
+    /// A registrant begins at the table's current length.
+    pub fn begin(self: *Registration, name: []const u8, kind: RegistrationContextType) void {
+        var h: std.hash.Fnv1a_64 = .{ .value = self.layout };
+        foldCount(&h, name.len);
+        h.update(name);
+        const kind_byte: u8 = @backingInt(kind);
+        h.update(&.{kind_byte});
+        foldCount(&h, self.count);
+        self.layout = h.final();
+    }
+
+    fn foldCount(h: *std.hash.Fnv1a_64, n: usize) void {
+        var bytes: [8]u8 = undefined;
+        std.mem.writeInt(u64, &bytes, n, .little);
+        h.update(&bytes);
+    }
+};
 
 /// Register a callback at runtime
 ///
@@ -118,13 +160,13 @@ pub fn registerPointer(ptr: usize) void {
     const ptr_value: isize = @intCast(ptr);
 
     // One slot stays for the terminator.
-    if (runtime_ref_count + 1 >= MAX_EXTERNAL_REFS) {
+    if (runtime_registration.count + 1 >= MAX_EXTERNAL_REFS) {
         std.debug.panic("Too many external references - increase MAX_EXTERNAL_REFS", .{});
     }
 
-    runtime_refs[runtime_ref_count] = ptr_value;
-    runtime_ref_count += 1;
-    runtime_refs[runtime_ref_count] = 0; // null-terminate
+    runtime_refs[runtime_registration.count] = ptr_value;
+    runtime_registration.count += 1;
+    runtime_refs[runtime_registration.count] = 0; // null-terminate
 }
 
 /// Register a callback at comptime
@@ -145,13 +187,13 @@ pub inline fn comptimeRegister(
 
 /// Get the current count of runtime-registered references
 pub fn getRuntimeCount() usize {
-    return runtime_ref_count;
+    return runtime_registration.count;
 }
 
 /// Get runtime external references array (null-terminated). Reads only:
 /// the table is terminated as it is filled.
 pub fn getRuntimeExternalReferences() []const isize {
-    return runtime_refs[0 .. runtime_ref_count + 1];
+    return runtime_refs[0 .. runtime_registration.count + 1];
 }
 
 /// Get a raw pointer to runtime external references (null-terminated).
@@ -163,14 +205,14 @@ pub fn getRuntimeExternalReferencesPtr() [*]const isize {
 /// Empty the table, before it is filled again (the engine's start, with no
 /// isolate alive).
 pub fn clearRuntimeReferences() void {
-    runtime_ref_count = 0;
+    runtime_registration = .{};
     runtime_refs[0] = 0;
 }
 
 /// Verify that a callback is registered at runtime
 pub fn isRegisteredRuntime(callback: v8.FunctionCallback) bool {
     const ptr_value: isize = @intCast(@intFromPtr(callback));
-    for (runtime_refs[0..runtime_ref_count]) |ref| {
+    for (runtime_refs[0..runtime_registration.count]) |ref| {
         if (ref == ptr_value) return true;
     }
     return false;
@@ -192,13 +234,20 @@ pub const RegistrationContextType = enum {
     interface_iterator,
     namespace_method,
     namespace_property_getter,
+    /// One of the fixed groups registerAllExternalReferences registers
+    /// before the interfaces (v8_wrapper.cpp's callbacks, the context
+    /// manager's, ...), named by its source.
+    group,
 };
 
-/// Set the current registration context for manifest/debugging purposes
-/// This is a no-op stub - can be expanded for debugging/manifest generation
-pub fn setRegistrationContext(_: []const u8, _: RegistrationContextType) void {
-    // No-op: This can be used for manifest generation or debugging
-    // The interface_name and context_type can be logged or recorded
+/// Say that the callbacks registered next are `name`'s, of `kind`: the
+/// table's layout (`Registration`) records each registrant with the length
+/// at which it began. Every interface's registration says so at its
+/// constructor and at each change of kind (interface.zig
+/// registerExternalReferences), and so do the namespaces and the fixed
+/// groups (`registerAllExternalReferences`).
+pub fn setRegistrationContext(name: []const u8, kind: RegistrationContextType) void {
+    runtime_registration.begin(name, kind);
 }
 
 // ============================================================================
@@ -276,29 +325,36 @@ pub fn registerAllExternalReferences() void {
 
     // Register C++ callbacks from v8_wrapper.cpp
     // These MUST be registered first and in a fixed order
+    setRegistrationContext("v8_wrapper.cpp", .group);
     registerCallbackRuntime(v8.v8_GetAsyncIteratorNextCallback());
     registerCallbackRuntime(v8.v8_GetAsyncIteratorReturnCallback());
     registerCallbackRuntime(v8.v8_GetAsyncIteratorSelfCallback());
 
     // Register Zig callbacks used by streams and promise handlers
     const zig_callbacks = @import("zig_callbacks.zig");
+    setRegistrationContext("zig_callbacks.zig", .group);
     registerCallbackRuntime(zig_callbacks.genericZigCallback);
 
     // Register window properties callbacks
     const window_properties = @import("window_properties.zig");
+    setRegistrationContext("window_properties.zig", .group);
     window_properties.registerExternalReferences();
 
     // Register context manager callbacks
     const context_manager = @import("context_manager.zig");
+    setRegistrationContext("context_manager.zig", .group);
     context_manager.registerExternalReferences();
     // The cross-origin access check and interceptors on the Window and
     // Location templates (cross_origin.zig).
+    setRegistrationContext("cross_origin.zig", .group);
     @import("cross_origin.zig").registerExternalReferences();
 
     // Register the legacy factory functions (Image, Audio, Option)
+    setRegistrationContext("legacy_factory_functions.zig", .group);
     @import("legacy_factory_functions.zig").registerExternalReferences();
     // The exposed constructs' lazy getter: the snapshot's Window template
     // carries one lazy data property per construct (lane tmpl1).
+    setRegistrationContext("global_constructor_handler.zig", .group);
     @import("global_constructor_handler.zig").registerExternalReferences();
 
     // Register all interface callbacks in deterministic order
@@ -322,15 +378,22 @@ fn registerAllNamespaceCallbacks() void {
         inline for (ns_decls) |decl| {
             const NamespaceType = @field(namespaces, decl.name);
             if (@typeInfo(NamespaceType) == .@"struct" and @hasDecl(NamespaceType, "Meta")) {
+                setRegistrationContext(decl.name, .namespace_method);
                 V8Namespace(NamespaceType).registerExternalReferences();
             }
         }
     }
 }
 
+/// The digest of the table's layout so far (`Registration.layoutDigest`):
+/// what a snapshot's stamp carries, without hashing the addresses.
+pub fn getLayoutDigest() u64 {
+    return runtime_registration.layoutDigest();
+}
+
 /// Get the count of registered external references
 pub fn getExternalReferenceCount() usize {
-    return runtime_ref_count;
+    return runtime_registration.count;
 }
 
 /// Compute a hash of the external reference array for determinism verification.
@@ -350,7 +413,7 @@ pub fn computeExternalReferenceHash() u64 {
     // This is fast, order-dependent, and provides good distribution
     var hash: u64 = 0xcbf29ce484222325; // FNV offset basis
 
-    for (runtime_refs[0..runtime_ref_count]) |ref| {
+    for (runtime_refs[0..runtime_registration.count]) |ref| {
         // FNV-1a: XOR then multiply
         const ref_bytes: [8]u8 = @bitCast(@as(i64, ref));
         for (ref_bytes) |byte| {
@@ -365,13 +428,18 @@ pub fn computeExternalReferenceHash() u64 {
 /// Get external reference statistics for debugging
 pub const ExternalRefStats = struct {
     count: usize,
+    /// Of the addresses: this binary's alone (`computeExternalReferenceHash`).
     hash: u64,
+    /// Of the layout: the same for every build of the same source
+    /// (`Registration.layoutDigest`), which a snapshot's stamp carries.
+    layout: u64,
 };
 
 pub fn getExternalReferenceStats() ExternalRefStats {
     return .{
-        .count = runtime_ref_count,
+        .count = runtime_registration.count,
         .hash = computeExternalReferenceHash(),
+        .layout = runtime_registration.layoutDigest(),
     };
 }
 
