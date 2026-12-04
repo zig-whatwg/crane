@@ -214,11 +214,36 @@ test "the same observer after a full collection alone still delivers its records
         const page = try Page.open(&queue, &leaked_heap_blocks);
         defer page.close();
         try page.expect(observe_unreferenced, "observing");
+        const element = try page.instance("d.documentElement");
         try page.fullGC();
+        if (!registeredObserverAlive(element)) std.debug.print("worlds2 #112 probe after a full collection alone: the registered observer was FREED\n", .{});
         try page.expect(mutate_and_read, "mutated");
         try engine.performMicrotaskCheckpoint(page.agent);
         try page.expect("seen.join()", "attributes:a");
         try page.expect("globalThis.d = null; 'dropped'", "dropped");
+    }
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}
+
+test "control: a MutationObserver script keeps delivers its records in this fixture, with no collection" {
+    var queue: DeferredTeardown = .init(std.heap.c_allocator);
+    defer queue.deinit();
+    var leaked_heap_blocks: usize = 0;
+    {
+        const page = try Page.open(&queue, &leaked_heap_blocks);
+        defer page.close();
+        try page.expect(
+            \\globalThis.seen = [];
+            \\globalThis.d = new Document();
+            \\d.appendChild(d.createElement('e'));
+            \\globalThis.mo = new MutationObserver((records) => { for (const r of records) seen.push(r.type + ':' + r.attributeName); });
+            \\mo.observe(d.documentElement, { attributes: true });
+            \\'observing'
+        , "observing");
+        try page.expect(mutate_and_read, "mutated");
+        try engine.performMicrotaskCheckpoint(page.agent);
+        try page.expect("seen.join()", "attributes:a");
+        try page.expect("mo.disconnect(); globalThis.mo = null; globalThis.d = null; 'dropped'", "dropped");
     }
     try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
 }
