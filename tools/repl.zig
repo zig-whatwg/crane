@@ -162,8 +162,8 @@ pub const usage =
     \\  --allow-unrestricted-paths    with --mcp: no path check while the client lists no roots
     \\  --blockedUrlPattern <p>...    with --mcp: block the URLs these URL patterns match
     \\  --allowedUrlPattern <p>...    with --mcp: allow only the URLs these patterns match
-    \\                                (repeatable; also kebab-case; one list or the other).
-    \\                                Requests from workers are not covered yet
+    \\                                (repeatable; also kebab-case; one list or the other);
+    \\                                pages' and their workers' requests alike
     \\  --headless                    accepted (Crane is headless); other Chrome switches are
     \\                                accepted and ignored with remote debugging
     \\

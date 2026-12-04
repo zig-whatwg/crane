@@ -1497,11 +1497,14 @@ pub fn webdriverRole(arena: Allocator, element: *Instance, options: Options) ![]
 /// WebDriver's Get Computed Label: `element`'s accessible name (AccName).
 /// chromedriver sends the CDP node's name, none for an ignored object or an
 /// element with no object, where Firefox and Safari compute AccName all the
-/// same (a <b>'s or a <wbr>'s title, a <video>'s aria-label:
-/// html-aam/accname-computation-by-element/phrasing-elements.html and
-/// section-and-grouping-elements.html, wpt.fyi Chrome 157 4786307730243584
-/// fails, Firefox 160 4877168468033536 and Safari 27.2 6479119966273536
-/// pass) - the majority's answer, for every element: AccName, roles by its
+/// same (a <b>'s or a <wbr>'s title: html-aam/accname-computation-by-element/
+/// phrasing-elements.html, wpt.fyi Chrome 158.0.8127.91 4859862148972544 and
+/// Chrome 160.0.8195.0 5166914964553728 fail 37 subtests of it, Firefox 161.0.1
+/// 5077831739244544 and Safari 27.2 4734480846422016 pass them). A <video>'s
+/// aria-label (section-and-grouping-elements.html) was Chrome's too: stable 158
+/// still fails all five of its video subtests, Chrome 160 experimental
+/// (5166914964553728, 2026-12-01) passes them, as Firefox and Safari do, so the
+/// browsers now agree there and Crane passes. Crane answers the majority's way for every element: AccName, roles by its
 /// own decision, in the tree the element's root roots (a detached subtree
 /// too). No accessibility tree is built for it: a page of label tests asks
 /// once per element. The string lives in `arena`.

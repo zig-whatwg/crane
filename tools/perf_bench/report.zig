@@ -869,6 +869,7 @@ pub const round_notes = [_]RoundNote{
     .{ .round = 10, .note = "A memory round, and a correction of one reading. Lanes nm2 and nm3, the node's layout: one rare block per node (NodeBase's and Element's together, which also holds Node's childNodes cache and the node's listener list), no first-child link on a leaf node, and a node's State no longer nests EventTarget's (a div's block 144 -> 112 B, a Text's 128 -> 96 B); lane wb1: every node lives in a block the runtime made (no change of size). Lane wrap2: a weak wrapper's cache record arms its handle with the wrapper's anchor as the parameter - no 48-byte callback record and no map node, 88 B less each - and the wrapper cache gives its slots back after a burst. Lane dm3: the DOM memory figure V8 sets its limit from counts what live non-node wrappers' objects hold, and a wrapper a young collection drops stays counted until the next full collection, as its object stays on Blink's heap (the user's ruling of 2026-11-15). Lane flk2: the window and worker event loops wait to a timer's exact deadline instead of turning without a wait through its last sub-millisecond. Lane idle1: a page idle for 200 ms gives the allocator's free memory back - on Linux; macOS 26 and later ignore the one public call, so this round, measured on macOS, shows none of it. Lane ab1, a correction of the reading, not new memory: V8's default in-sandbox allocator reused the pages of freed ArrayBuffers without recommitting them, and macOS left such pages out of the footprint though they were written again; Crane now gives V8 its own in-sandbox allocator, which recommits a page before it is used again, as Chrome's does, so these rows count what the process held all along. The fetch rows read after many ArrayBuffers were freed rose because what was under-counted is now counted, not because Crane holds more: fetch over loopback with a gzip body 103 -> 142 MB (round 9's build, run again in this window, reads 101 MB in 5 launches of 7 and 142 MB in 2 - the same bytes, counted or not; level against level 1.003x), the Brotli body's peak 130 -> 157 MB and the stream body's peak 101 -> 140 MB. Rounds 0 to 9 are low on these rows by what was reused, up to about 42 MB. Against round 9's build run again in this round's window (the drift control), over all 50 and 52 workloads, memory level against level: time 0.978x, instructions 0.979x, memory 0.956x, peak 0.962x. Memory fell by more than 5% on 21 of 52 workloads and rose by that much on none (the two peaks that rose are ab1's correction above): document.write 0.83x, DOMParser 0.84x, the five stream rows 0.85-0.87x, cloneNode and the Event constructor 0.89x, innerHTML of a large document 0.90x, the node rows (createElement, the getter, setter and method loops, the tree and innerHTML pages, textContent) 0.92-0.94x, load.docs 0.94x. Time fell by more than 5% on 9 of 50: the Event constructor 0.77x with 0.87x the instructions, the Event-dictionary constructor 0.90x, streams.reader, pipe-through-decoder and blob-stream 0.89-0.93x, Response.text 0.91x, CustomEvent 0.95x, and two that are not changes (below); instructions fell by that much on 7 of 46 (enqueue-read 0.86x, cloneNode 0.86x, the Event constructor 0.87x). A kept div 292 -> 256 B; a div in the document 224 -> 192 B; a div with two attributes 342 -> 306 B; a text node 274 -> 243 B; a parsed span 418 -> 386 B. Over the suite Crane holds 0.89x Lightpanda's memory (round 9: 0.94x). Stated as they are, not as noise: createElement reads 1.07x the time with 1.006x the instructions - 6 launches of 7 at 0.89-0.91 us against the control's 0.83-0.87 - a finding inside the 10% band, not yet explained; DOMParser retires 1.08x the instructions, lane nm2's cost accepted by the user's ruling of 2026-11-15, while it holds 0.84x the memory; setTimeout's batch reads 0.89x the control only because the control read 1.125x its own round-9 figure here, the one drift-control row outside its band (0.5625 against 0.5 us, a figure that moves in steps); getElementsByClassName's 0.91x is launch spread (both builds' launches read 1.25 to 1.59 us, with the same instructions); and the attribute and Event-dictionary rows read one of two levels again, 64.8 MB in 3 launches of 7 and 73.6 MB in 4, where the control read 73.0 MB in every launch." },
     .{ .round = 11, .note = "Lanes vm1 and gcp1, how a platform object is wrapped. Lane vm1: one call into the V8 adapter, with no Global made for the interface's template or prototype, and V8's Get and HasProperty borrow their operand (a stream reader makes 41 Globals where it made 52); the DOM memory figure V8 sets its limit from now counts text, attribute values, class names and attribute lists. Lane gcp1: an object made without NewTarget takes its realm's interface prototype from V8's own per-context copy of the template (Web IDL's \"internally create\", step 2.1), so wrapping runs no script and leaves no garbage of its own: young collections fall from 65 to 1 per 2 million divs, and a wrapper script let go of waits for a full collection, as in Chrome. Lane rc7b, refcount step 7b: a realm that ends frees only what the counts let go - a page navigated away from is freed when V8 collects its wrappers, not at the page's end. Lane ev2: the idle memory release waits 20 times as long as the last one took, at least 5 s, and the V8 adapter's own event loop waits to the next timer's exact deadline. Lanes mp1 and mp2: the operating system's memory pressure reaches Crane, and a critical level runs a full collection in the window and in every worker (no page of the suite reaches it). The others - impls8, impls9, build5, cfg1, nav4b2, locks1, bugs1 and the 0.1-blocker lanes blk1, blk2, blk3, gate1, net1, csp1, css1, dom1, net2 and css2 - are not about size or speed. Against round 10's build run again in this round's window (the drift control), over all 50 and 52 workloads, memory level against level: time 0.976x, instructions 0.983x, memory 1.047x, peak 1.044x. Time fell by more than 5% on 10 of 50 workloads and rose on none: createElement 0.67x with 0.76x the instructions and building a tree 0.77x with 0.83x (lane gcp1), streams.reader 0.89x and pipe-through-decoder 0.94x (lane vm1's Globals), MessageChannel 0.89x, a data: URL's text 0.93x, Response.text 0.94x, load.docs 0.88x, load.app 0.94x and fetch over loopback with a stream body 0.89x. Memory rose by more than 5% on 14 of 52 workloads and fell by that much on none, and each of the 14 is a cost the user accepted, read here as its lane read it: lane gcp1's GC pacing (the user's ruling of 2026-11-17) - a page that makes and drops wrappers holds what young collections used to free until a full collection comes: the getter, setter and method loops 1.31x (61.9 -> 81.3 MB), createElement 1.25x, the Event constructor 1.17x, the attribute and Event-dictionary rows 1.16x, the tree page's rows 1.16-1.17x and cloneNode 1.05x, each within 1% of lane gcp1's own reading; and lane vm1's DOMParser 1.07x and document.write 1.06x (peak 1.28x), which lane vm1 read the same with the allocator's deferred reclamation on and at 1.01x with it off. Stated as they are, not as noise: document.write retires 1.058x the instructions, work that moved there from DOMParser (0.92x) on the same page, accepted by the user's ruling of 2026-11-17; the getter loop retires 1.051x, where lane gcp1 measured 1.041x (accepted the same day); lane rc7b's load.app, accepted by the user's ruling of 2026-11-17 at 1.049x at the chain's last mark (1.006x after a forced collection), reads 0.97x here and peaks at 0.87x. The streams rows, fetch over loopback with a JSON body and the fetch page's own row land on one of two levels that depend on the build, not on its code - lane csp1 read two builds of the same main at 81 and 91 MB on the streams page after a collection - and the user accepted lanes csp1's and css2's readings of them as build-layout level shifts (2026-11-18 and 2026-11-19): read these rows level against level, never as a change; here both builds read one level (the streams rows 0.99-1.00x, the fetch page 1.00x, the JSON body 1.02x). Fetch over loopback with a stream body reads in two levels in both builds, about 98 and 141 MB, and its instructions go with them (about 700 and 640 million): its 1.09x the instructions is 4 launches of 7 on the low level against the control's 3, and its memory is 1.006x level against level - no change. A kept div 256 -> 251 B; a div with two attributes 306 -> 303 B; a text node 243 -> 236 B; a parsed span 386 -> 393 B. A div in the document, whose wrapper script let go, 192 -> 251 B, the same as a kept div: a consequence of lane gcp1's GC pacing, the trade the user accepted on 2026-11-17 - V8 may drop such a wrapper only in a young collection, and with young collections now rare the wrapper lives as long as its node, as in Chrome (850 B on this row). Measured in one window after this round's, five launches each, after a forced collection: main before lane gcp1 (d29206edf1d) 191 B, lane gcp1's merge (4f5a938c820) 252 B, this round's build 250 B. Over the suite Crane holds 0.94x Lightpanda's memory (round 10: 0.89x) and takes 3.00x Chrome's time (round 10: 3.11x)." },
     .{ .round = 12, .note = "Crane 0.1 (369e0c50b): Allocator Hardening Batches A, B1, B2 and C (lanes hard1-b, hard1-b2, hard1-c), selective style invalidation (lane stylevol1), and the first published round including official Ladybird Alpha 2026.47.8 (lane lad1, standing from its verified round 11 window, drift control 1.017 time / 1.000 memory). Crane now routes per-Browser allocations through four isolated partitions (.node, cage .satellite, .objects with lock-free per-agent caches and 512 KiB quarantine, and .bytes for string/codec buffers) with 200 ms idle bitmap decommit, moving V8 adapter records, satellites, ElementStyle, and Brotli/zlib buffers off system libc malloc. Lane stylevol1 tracks Blink-style AffectedByFocus/Hover/Active/Target singleton dependencies so cached styles invalidate only when their depended state flips. Against round 11's build run again in this window (drift control: time 1.018x, memory 1.000x, 0 outside band - within noise), Crane's steady memory fell from 30.8% to 19.7% of round 0's (a 36% drop): memory.idle-page fell from 25.2 to 14.0 MB (-44%), a parsed span fell from 393 to 148 B (-62%; 0.1x Chrome's 1,653 B, 0.2x Firefox's 633 B, 0.06x Ladybird's 2,316 B), while a kept div is 255 B, a div in the document 251 B, a div with two attributes 309 B, and a text node 239 B. On the suite's 20 pages / 61 workloads (gaining style.* and observers.* since round 11), style.focus-loop is 18.9x faster (0.053x), style.inner-text 12.3x faster (0.081x), style.computed-read-form 8.0x faster (0.125x), workers.start-stop 3.8x faster (0.260x), observers.intersection-construct 3.5x faster (0.288x), memory.page-growth 1.7x faster (0.575x), events.add-remove-listener 1.7x faster (0.579x), load.news 0.71x, startup.idle-page 0.79x, and load.app 0.80x. Over the headline workloads Crane uses 11% of Chrome's memory (round 11: 16%), 6% of Firefox's (10%), 22% of Safari's (34%), 60% of Lightpanda's (94%), and 19% of Ladybird's (29%), at 304% of Chrome's time, 262% Firefox's, 300% Safari's, 282% Lightpanda's, and 188% Ladybird's (ReleaseFast: 91% of ReleaseSafe's time at 102% memory)." },
+    .{ .round = 13, .note = "A round of method as well as of Crane, measured in one window on 2026-12-03 with every engine in it: main 1020309005 (106 merges since round 12, among them the allocator hardening's cost fixes (hardfix3), paced finalizers (finpace1), a wrapper map that shrinks (retain1), a real memory-pressure response (mempress1), a Document freed after its detached trees (docfree1) and fetch's network on its own thread (netthread1)), round 12's build again as the drift control, and every browser measured again: Chrome 158.0.8127.107, Firefox 161.0.1, Lightpanda's 2026-12-03 nightly and Ladybird Alpha 2026.49.0 had updated, and Safari 27.2 ran again too, because the method changed. The method: each timed workload now warms up for at least 200 ms as well as its 3 runs (GitHub #76), each engine runs 5 times, not 7, and the suite has 25 pages and 70 workloads, not 20 and 61. Two cells have no result: Safari's blob.html and Lightpanda's observers.mutation-deliver each hang to the 600 s limit in every launch, so this round leaves them out for that browser alone. The method alone moved Crane's figures: round 12's build, run again here, reads 0.977x its own round-12 time and 0.950x its memory (22 of 60 workloads outside their band), so this round's Crane-over-time points (time 41.4% -> 35.4%, memory 19.7% -> 16.7% of round 0's) carry that step; against round 12's build in this same window, with one method on both sides, Crane's own change is time 0.862x and memory 0.928x (over 67 and 69 workloads). Time fell most on fetch over loopback (0.07-0.25x: the small, JSON, stream, gzip and Brotli bodies), adopted style sheets (0.37-0.77x), load.news 0.85x, memory.page-growth 0.82x and start-up 0.89x; memory fell most on cloneNode (0.27x), querySelectorAll (0.32x), innerHTML of a large document (0.40x), document.write (0.52x), the observer construction pages (0.60-0.71x) and DOMParser (0.69x). Stated as they are, not as noise: setTimeout's batch reads 1.20x the time (a figure that moves in 62.5 ns steps) and MessageChannel 1.11x; Blob's text read takes 1.35x the time, and Blob's slice and structured clone hold 1.70x and 1.44x after the workload; IntersectionObserver construction holds 1.14x and peaks at 1.82x, its steady figure in two levels (46.1 and 61.9 MB in the ReleaseFast build); and a stream's enqueue-read peaks at 1.55x. A kept div 255 -> 257 B, a div in the document 251 -> 254 B, a div with two attributes 309 B, a text node 239 -> 240 B and a parsed span 148 B: flat. Over the 63 workloads every browser ran, Crane takes 288% of Chrome's time, 257% of Firefox's, 216% of Safari's, 350% of Lightpanda's and 196% of Ladybird's, and holds 8% of Chrome's memory, 5% of Firefox's, 12% of Safari's, 28% of Lightpanda's and 15% of Ladybird's; the browsers' own new versions and the new method move these against round 12 as much as Crane does." },
 };
 
 pub fn roundNote(round: u32) ?[]const u8 {
@@ -1516,6 +1517,11 @@ const style =
     \\  .perf .listing.gap tbody th { display: block; margin-bottom: 0.3rem; padding: 0; }
     \\  .perf .listing.gap tbody td { display: flex; align-items: baseline; gap: 0.45rem; padding: 0.12rem 0; }
     \\  .perf .listing.gap tbody td::before { content: attr(data-label); margin-right: auto; color: var(--ink-2); }
+    \\  .perf .versus-wrap { max-height: none; }
+    \\  .perf .listing.versus tbody tr { display: block; padding: 0.5rem 0.6rem; }
+    \\  .perf .listing.versus tbody th { display: block; margin-bottom: 0.3rem; padding: 0; }
+    \\  .perf .listing.versus tbody td { display: flex; align-items: baseline; gap: 0.45rem; padding: 0.12rem 0; text-align: right; }
+    \\  .perf .listing.versus tbody td::before { content: attr(data-label); margin-right: auto; color: var(--ink-2); }
     \\}
     \\.spark { width: 96px; height: 26px; }
     \\.spark .spark-line { stroke: var(--ink-2); stroke-width: 1.5; }
@@ -1597,17 +1603,19 @@ fn ratioClass(r: f64) []const u8 {
 fn writeHeadline(w: W, arena: Allocator, m: *const Model, vs: []const Versus, round: u32) !void {
     const common = try commonWorkloads(arena, m, round);
     try w.print("<section id=\"headline\"><h2>Crane against each browser</h2>\n<p>Crane&rsquo;s time and memory as a percentage of the browser&rsquo;s: the geometric mean of Crane&rsquo;s figure divided by the browser&rsquo;s, over the {d} workloads every browser ran, the same set for every row (a browser that ran fewer workloads sets the set; the counts below are those that also have the figure). Below 100% Crane uses less. Crane is the release build, ReleaseSafe, the production build; any other build of Crane has a section of its own and is never in these figures. Start-up and the harness&rsquo;s own floor are rows of their own below, not in these figures.</p>\n", .{common.len});
-    try w.writeAll("<div class=\"table-wrap\"><table class=\"listing\"><thead><tr><th scope=\"col\">Browser</th><th scope=\"col\">Version</th><th scope=\"col\" class=\"n\">Time</th><th scope=\"col\" class=\"n\">Workloads</th><th scope=\"col\" class=\"n\">Memory</th><th scope=\"col\" class=\"n\">Workloads</th></tr></thead><tbody>\n");
+    try w.writeAll("<div class=\"table-wrap versus-wrap\"><table class=\"listing versus\"><thead><tr><th scope=\"col\">Browser</th><th scope=\"col\">Version</th><th scope=\"col\" class=\"n\">Time</th><th scope=\"col\" class=\"n\">Workloads</th><th scope=\"col\" class=\"n\">Memory</th><th scope=\"col\" class=\"n\">Workloads</th></tr></thead><tbody>\n");
     for (vs) |v| {
-        try w.print("<tr><th scope=\"row\">{s}</th><td>", .{v.browser.label()});
+        // Each cell names its figure (data-label): at phone width the table's head is hidden and
+        // each figure is a line of its own with its label (the page's style, `.listing.versus`).
+        try w.print("<tr><th scope=\"row\">{s}</th><td data-label=\"Version\">", .{v.browser.label()});
         if (v.version) |ver| try html.text(w, ver) else try w.writeAll("not run");
         // A browser's rows from an earlier round (a Crane-only round).
         if (v.version != null) if (v.round) |r| if (r != round) try w.print(" (round {d})", .{r});
         try w.writeAll("</td>");
-        if (v.time_ratio) |r| try w.print("<td class=\"n {s}\">{d}%</td>", .{ ratioClass(r), percent(r) }) else try w.writeAll("<td class=\"n\">&ndash;</td>");
-        try w.print("<td class=\"n\">{d}</td>", .{v.time_n});
-        if (v.memory_ratio) |r| try w.print("<td class=\"n {s}\">{d}%</td>", .{ ratioClass(r), percent(r) }) else try w.writeAll("<td class=\"n\">&ndash;</td>");
-        try w.print("<td class=\"n\">{d}</td></tr>\n", .{v.memory_n});
+        if (v.time_ratio) |r| try w.print("<td class=\"n {s}\" data-label=\"Time\">{d}%</td>", .{ ratioClass(r), percent(r) }) else try w.writeAll("<td class=\"n\" data-label=\"Time\">&ndash;</td>");
+        try w.print("<td class=\"n\" data-label=\"Time, workloads\">{d}</td>", .{v.time_n});
+        if (v.memory_ratio) |r| try w.print("<td class=\"n {s}\" data-label=\"Memory\">{d}%</td>", .{ ratioClass(r), percent(r) }) else try w.writeAll("<td class=\"n\" data-label=\"Memory\">&ndash;</td>");
+        try w.print("<td class=\"n\" data-label=\"Memory, workloads\">{d}</td></tr>\n", .{v.memory_n});
     }
     try w.writeAll("</tbody></table></div></section>\n");
 }
@@ -1853,7 +1861,15 @@ fn writeDrift(w: W, arena: Allocator, m: *const Model) !void {
     try w.print(" of round {d}&rsquo;s (geometric means over {d} and {d} workloads): ", .{ earlier, d.time_n, d.memory_n });
     try w.writeAll(if (d.within) "<strong>within noise</strong>" else "<strong class=\"fail\">not within noise</strong>");
     try w.print(" (both means within {d:.0}% of 100%; {d} workload{s} outside {s} own band of 10% or three times the runs&rsquo; spread). ", .{ drift_limit * 100, d.outside, if (d.outside == 1) "" else "s", if (d.outside == 1) "its" else "their" });
-    try w.print("Only a control within noise lets this round&rsquo;s rows stand beside the browsers&rsquo; round-{d} rows.</p>\n", .{earlier});
+    // What the control decides depends on whether the browsers' rows are carried (`standingOf`):
+    // carried, it decides whether this round's Crane rows may stand beside them; measured in this
+    // window too (round 13), nothing is carried, and it measures how far the host and the method
+    // moved Crane's figures.
+    if (try standingOf(arena, m, round) == .measured_together) {
+        try w.print("Every browser ran in this round&rsquo;s own window, so no earlier round&rsquo;s rows stand beside this round&rsquo;s: the control shows how far the host and the method moved Crane&rsquo;s figures since round {d}, not whether these rows may stand.</p>\n", .{earlier});
+    } else {
+        try w.print("Only a control within noise lets this round&rsquo;s rows stand beside the browsers&rsquo; round-{d} rows.</p>\n", .{earlier});
+    }
     const ta = try targetAlone(arena, m, round);
     if (ta) |t| {
         try w.writeAll("<p>Crane base is the same source built for <code>");
@@ -2960,6 +2976,48 @@ test "the drift control: the binary an earlier round measured, against that roun
     try testing.expectEqual(Standing.measured_together, try standingOf(a, &(try build(a, &r0)), 0));
 }
 
+test "the drift control's last sentence follows the round's standing: carried rows, or every browser measured with Crane" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const carried_rule = "Only a control within noise lets this round&rsquo;s rows stand beside the browsers&rsquo; round-0 rows.";
+    // A Crane-only round: the browsers' round-0 rows stand, so the control decides.
+    const carried = try build(a, try roundOneRecords(a, 1.2, 1.0));
+    try testing.expectEqual(Standing.carried_drifted, try standingOf(a, &carried, 1));
+    const cp = (try render(a, &carried, .{})).index_html;
+    try testing.expect(std.mem.indexOf(u8, cp, carried_rule) != null);
+    // Round 13's shape: every browser ran in the round's own window, so no earlier round's rows
+    // stand beside it, and the control says how far the host and the method moved instead.
+    var together: std.ArrayList(journal.Record) = .empty;
+    try together.appendSlice(a, try roundOneRecords(a, 1.2, 1.0));
+    for ([_]u32{ 0, 1, 2 }) |run| {
+        try together.append(a, try timed(a, 1, .chrome, "158", "dom.a", run, 10, 500));
+        try together.append(a, try timed(a, 1, .chrome, "158", "dom.b", run, 5, 500));
+    }
+    const tm = try build(a, together.items);
+    try testing.expectEqual(Standing.measured_together, try standingOf(a, &tm, 1));
+    const tp = (try render(a, &tm, .{})).index_html;
+    const i = std.mem.indexOf(u8, tp, "id=\"drift\"").?;
+    const section = tp[i .. i + std.mem.indexOf(u8, tp[i..], "</section>").?];
+    try testing.expect(std.mem.indexOf(u8, section, "<strong class=\"fail\">not within noise</strong>") != null);
+    try testing.expect(std.mem.indexOf(u8, section, carried_rule) == null);
+    try testing.expect(std.mem.indexOf(u8, section, "Every browser ran in this round&rsquo;s own window, so no earlier round&rsquo;s rows stand beside this round&rsquo;s: the control shows how far the host and the method moved Crane&rsquo;s figures since round 0, not whether these rows may stand.") != null);
+}
+
+test "the headline table labels each figure, so a phone that hides the table's head still reads Time and Memory" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const records = [_]journal.Record{ try timed(a, 0, .crane, "abc", "dom.a", 0, 20, 100), try timed(a, 0, .chrome, "157", "dom.a", 0, 10, 400) };
+    const page = (try render(a, &(try build(a, &records)), .{})).index_html;
+    // The whole table shows at once, as the gap table does: no 32rem scroll box at phone width.
+    try testing.expect(std.mem.indexOf(u8, page, "<div class=\"table-wrap versus-wrap\"><table class=\"listing versus\">") != null);
+    try testing.expect(std.mem.indexOf(u8, page, ".perf .versus-wrap { max-height: none; }") != null);
+    try testing.expect(std.mem.indexOf(u8, page, "<tr><th scope=\"row\">Chrome</th><td data-label=\"Version\">157</td><td class=\"n ratio-bad\" data-label=\"Time\">200%</td><td class=\"n\" data-label=\"Time, workloads\">1</td><td class=\"n ratio-good\" data-label=\"Memory\">25%</td><td class=\"n\" data-label=\"Memory, workloads\">1</td></tr>") != null);
+    // At phone width each figure is a line of its own with its label (the page's own style).
+    try testing.expect(std.mem.indexOf(u8, page, ".perf .listing.versus tbody td::before { content: attr(data-label);") != null);
+}
+
 test "the CPU target alone: round 0's source built for the fixed target, against round 0's binary" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -3245,10 +3303,10 @@ test "every round has its note, in order" {
     }
     try testing.expect(roundNote(1) != null);
     try testing.expect(roundNote(2) != null);
-    // Every published round, through the latest (round 12): rounds 3-6 went
+    // Every published round, through the latest (round 13): rounds 3-6 went
     // out with no line, which the loop above cannot see - it holds only the
     // lines that exist.
-    for (3..13) |round| try testing.expect(roundNote(@intCast(round)) != null);
+    for (3..14) |round| try testing.expect(roundNote(@intCast(round)) != null);
     try testing.expect(roundNote(99) == null);
 }
 
@@ -3652,7 +3710,7 @@ test "Ladybird joins the headline, round tables, history, memory per element and
     const out = try render(a, &m, .{});
     try testing.expect(std.mem.indexOf(u8, out.index_html, "Chrome, Firefox, Safari, Lightpanda and Ladybird") != null);
     try testing.expect(std.mem.indexOf(u8, out.index_html, "Chrome's, Firefox's, Safari's, Lightpanda's and Ladybird's.") != null);
-    try testing.expect(std.mem.indexOf(u8, out.index_html, "<th scope=\"row\">Ladybird</th><td>2026.47.8</td>") != null);
+    try testing.expect(std.mem.indexOf(u8, out.index_html, "<th scope=\"row\">Ladybird</th><td data-label=\"Version\">2026.47.8</td>") != null);
     try testing.expect(std.mem.indexOf(u8, out.index_html, "<th scope=\"col\" class=\"n\">Ladybird</th><th scope=\"col\" class=\"n\">Crane / Ladybird</th>") != null);
     try testing.expect(std.mem.indexOf(u8, out.index_html, "Ladybird let no page ask for a collection") != null);
     try testing.expect(std.mem.indexOf(u8, out.index_html, "In the engines that render - Ladybird - a node in the document also gets a layout object") != null);
