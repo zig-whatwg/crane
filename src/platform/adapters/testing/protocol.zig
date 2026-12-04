@@ -404,8 +404,8 @@ pub const protocol = struct {
     /// Test control: platform.defaultLogDirectory's rule for an OS, a home
     /// and an $XDG_STATE_HOME given here rather than read from this
     /// process's environment (kit/posix/root.zig logDirectoryFor). OWNED.
-    pub fn logDirectoryFor(allocator: std.mem.Allocator, name: platform.DataDirectoryName, os: std.Target.Os.Tag, home: ?[]const u8, xdg_state_home: ?[]const u8) platform.Error!?[]u8 {
-        return posix.logDirectoryFor(allocator, name, os, home, xdg_state_home);
+    pub fn logDirectoryFor(allocator: std.mem.Allocator, directory: platform.DataDirectoryName, os: std.Target.Os.Tag, home: ?[]const u8, xdg_state_home: ?[]const u8) platform.Error!?[]u8 {
+        return posix.logDirectoryFor(allocator, directory, os, home, xdg_state_home);
     }
 
     /// Test control: the memory-pressure level the linux platform's observer

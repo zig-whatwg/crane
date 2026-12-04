@@ -97,8 +97,10 @@ test "conformance: the bound platform matches every operation" {
     // 262 since lane mcp-http1 added non-loopback listener and TLS server ops
     // (6.12: devtoolsListenAddress, devtoolsTlsServerNew, devtoolsTlsServerClose,
     // devtoolsTlsAccept, devtoolsTlsRead, devtoolsTlsWrite, devtoolsTlsClose);
-    // 263 since lane retain1 added initializeBeforeThreadCreation (6.1).
-    try testing.expectEqual(@as(usize, 263), count);
+    // 263 since lane retain1 added initializeBeforeThreadCreation (6.1);
+    // 265 since lane cli1 added defaultLogDirectory (6.1: the CLI's crash
+    // log, GitHub #113) and readFilePrivate (6.5: --mcp-token-file, #110).
+    try testing.expectEqual(@as(usize, 265), count);
 }
 
 test "address space (6.11): this platform reserves, commits, decommits and releases" {
