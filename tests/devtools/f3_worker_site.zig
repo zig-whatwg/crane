@@ -68,14 +68,38 @@ pub const shared_js =
     \\};
 ;
 
-/// A service worker: installed and active at once; each message is counted
-/// (a restarted worker starts counting again) and answered on its port.
+/// A service worker: installed and active at once; each message is answered
+/// on its port. `fetch|<url>` fetches the URL (`status <n> <body>`, or
+/// `ERR <name>`); `burst|<n>` fetches /data.json?b<i> n times at once
+/// (`burst done` once all settled); anything else is counted (a restarted
+/// worker starts counting again: `count <n>`). The event waits for its
+/// answer (waitUntil), so a request held for DevTools keeps it alive.
 pub const service_js =
     \\let count = 0;
     \\self.addEventListener('install', () => self.skipWaiting());
     \\self.addEventListener('activate', (e) => e.waitUntil(clients.claim()));
-    \\self.addEventListener('message', (e) => { count += 1; e.ports[0].postMessage('count ' + count); });
+    \\self.addEventListener('message', (e) => {
+    \\  const port = e.ports[0];
+    \\  const [op, arg] = String(e.data).split('|');
+    \\  if (op === 'fetch') {
+    \\    e.waitUntil(fetch(arg).then(async (r) => port.postMessage('status ' + r.status + ' ' + await r.text()), (x) => port.postMessage('ERR ' + x.name)));
+    \\  } else if (op === 'burst') {
+    \\    const all = [];
+    \\    for (let i = 0; i < Number(arg); i++) all.push(fetch('/data.json?b' + i).then((r) => r.text()));
+    \\    e.waitUntil(Promise.allSettled(all).then(() => port.postMessage('burst done')));
+    \\  } else {
+    \\    count += 1;
+    \\    port.postMessage('count ' + count);
+    \\  }
+    \\});
 ;
+
+/// A service worker whose script imports /import.js first (importScripts:
+/// a blocking fetch on the worker's thread), then is `service_js`.
+pub const service_import_js = "importScripts('/import.js');\n" ++ service_js;
+
+/// What /import.js runs in the importing worker.
+pub const import_js = "self.imported = true;";
 
 pub const page_html = "<!doctype html><title>f3</title><p>page";
 pub const json_body = "{\"ok\":true}";
@@ -238,6 +262,10 @@ pub const Site = struct {
             .{ .body = shared_js }
         else if (std.mem.eql(u8, path, "/sw.js"))
             .{ .body = service_js }
+        else if (std.mem.eql(u8, path, "/sw-import.js"))
+            .{ .body = service_import_js }
+        else if (std.mem.eql(u8, path, "/import.js"))
+            .{ .body = import_js }
         else if (std.mem.eql(u8, path, "/data.json") or std.mem.eql(u8, path, "/blocked.json"))
             .{ .content_type = "application/json", .body = json_body }
         else
