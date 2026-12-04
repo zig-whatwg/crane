@@ -6,9 +6,13 @@
 //! tool's own packager, reached through file:// URLs (the script's
 //! test-only CRANE_INSTALL_API, CRANE_INSTALL_FEED and CRANE_INSTALL_BASE).
 //! The machine is faked with `uname` and `sysctl` stubs first on PATH, so
-//! the script's own detection runs; HOME is the test's.
+//! the script's own detection runs; HOME is the test's. A `curl` stub there
+//! too runs the real curl, after writing its arguments to
+//! CRANE_TEST_CURL_LOG when that is set; with CRANE_TEST_CURL_FAIL_HEAD set
+//! it fails every HEAD request, as a signed asset URL may.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const testing = std.testing;
 const Io = std.Io;
 const package = @import("release_package");
@@ -34,6 +38,9 @@ const How = enum {
     bash_stdin,
     /// curl ... | sh
     sh_stdin,
+    /// sh install <args>, its stdout and stderr a terminal: `script`
+    /// runs it under a pseudo-terminal (its output: the terminal's).
+    file_terminal,
 };
 
 const Fixture = struct {
@@ -57,6 +64,19 @@ const Fixture = struct {
             \\#!/bin/sh
             \\[ "$*" = "-n sysctl.proc_translated" ] && { echo "$FAKE_TRANSLATED"; exit 0; }
             \\exit 1
+            \\
+        );
+        try f.stub("curl",
+            \\#!/bin/sh
+            \\if [ -n "${CRANE_TEST_CURL_LOG:-}" ]; then printf '%s\n' "$*" >>"$CRANE_TEST_CURL_LOG"; fi
+            \\if [ -n "${CRANE_TEST_CURL_FAIL_HEAD:-}" ]; then
+            \\  for a in "$@"; do
+            \\    case $a in --head) exit 22 ;; --*) ;; -*I*) exit 22 ;; esac
+            \\  done
+            \\fi
+            \\for c in /usr/bin/curl /bin/curl; do [ -x "$c" ] && exec "$c" "$@"; done
+            \\echo "curl stub: no curl" >&2
+            \\exit 127
             \\
         );
         return f;
@@ -179,6 +199,16 @@ const Fixture = struct {
                 try env.put("CRANE_TEST_SCRIPT", fixtures.install_script);
                 try argv.appendSlice(f.a, &.{ "/bin/sh", "-c", if (how == .bash_stdin) "cat \"$CRANE_TEST_SCRIPT\" | bash -s -- \"$@\"" else "cat \"$CRANE_TEST_SCRIPT\" | sh -s -- \"$@\"", "sh" });
             },
+            // script(1) differs by OS: BSD's takes the command after the
+            // typescript file, util-linux's takes it as one -c string.
+            .file_terminal => {
+                std.debug.assert(args.len == 0);
+                if (builtin.os.tag.isDarwin()) {
+                    try argv.appendSlice(f.a, &.{ "script", "-q", "/dev/null", "/bin/sh", fixtures.install_script });
+                } else {
+                    try argv.appendSlice(f.a, &.{ "script", "-qec", try std.fmt.allocPrint(f.a, "/bin/sh '{s}'", .{fixtures.install_script}), "/dev/null" });
+                }
+            },
         }
         try argv.appendSlice(f.a, args);
         const result = try std.process.run(f.a, testing.io, .{ .argv = argv.items, .environ_map = &env });
@@ -187,6 +217,35 @@ const Fixture = struct {
             else => 255,
         };
         return .{ .code = code, .stdout = result.stdout, .stderr = result.stderr };
+    }
+
+    /// The curl calls the script made (CRANE_TEST_CURL_LOG), one line of
+    /// arguments each.
+    fn curlCalls(f: Fixture) ![]const []const u8 {
+        const log = try f.tmp.dir.readFileAlloc(testing.io, "curl.log", f.a, .limited(1 << 20));
+        var calls: std.ArrayList([]const u8) = .empty;
+        var it = std.mem.splitScalar(u8, std.mem.trimEnd(u8, log, "\n"), '\n');
+        while (it.next()) |line| try calls.append(f.a, line);
+        return calls.items;
+    }
+
+    /// The curl call that downloaded `asset` into the script's temporary
+    /// directory (not a HEAD request for it).
+    fn downloadCall(f: Fixture, asset: []const u8) ![]const u8 {
+        const out = try std.fmt.allocPrint(f.a, "/{s} ", .{asset});
+        var found: ?[]const u8 = null;
+        for (try f.curlCalls()) |call| {
+            if (std.mem.indexOf(u8, call, " -o ") == null or std.mem.indexOf(u8, call, out) == null) continue;
+            if (found != null) return error.TwoDownloads;
+            found = call;
+        }
+        return found orelse error.NoDownload;
+    }
+
+    /// The size the installer names for a file of `bytes`.
+    fn sizeText(f: Fixture, bytes: u64) ![]const u8 {
+        if (bytes < 1 << 20) return std.fmt.allocPrint(f.a, "{d} KB", .{(bytes + 1023) / 1024});
+        return error.FixtureTooLarge;
     }
 
     /// Run `bin` (a path under the fixture) and answer its first line.
@@ -463,6 +522,78 @@ test "install: --help says what it does and touches nothing" {
     try testing.expect(!f.exists("home/.crane"));
     const unknown = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--frobnicate"}, &.{});
     try testing.expect(unknown.code != 0);
+}
+
+/// A fixture with one nightly for linux-x86_64; answers its archive's name
+/// and size.
+fn oneNightly(f: *Fixture) !struct { asset: []const u8, bytes: u64 } {
+    try f.listing(&.{"nightly-2026-12-03"});
+    try f.release("nightly-2026-12-03", &.{"linux-x86_64"}, "crane-nightly");
+    const asset = "crane-nightly-2026-12-03-linux-x86_64.tar.gz";
+    const st = try f.tmp.dir.statFile(testing.io, "releases/nightly-2026-12-03/" ++ asset, .{});
+    return .{ .asset = asset, .bytes = st.size };
+}
+
+test "install: the archive's download is named with its size first, and stays quiet when stderr is not a terminal" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    const nightly = try oneNightly(&f);
+    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{}, &.{.{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }});
+    try expectOk(r);
+    try expectContains(r.stdout, try std.fmt.allocPrint(f.a, "Downloading {s} ({s})\n", .{ nightly.asset, try f.sizeText(nightly.bytes) }));
+    // No progress bar: curl's meter would be on stderr.
+    try testing.expect(std.mem.indexOfScalar(u8, r.stderr, '#') == null);
+    try testing.expect(std.mem.indexOf(u8, r.stderr, "100.0%") == null);
+    const call = try f.downloadCall(nightly.asset);
+    try testing.expect(std.mem.indexOf(u8, call, "--progress-bar") == null);
+    try expectContains(call, "-fsSL");
+    try f.expectNoTemp();
+}
+
+test "install: with stderr a terminal (as under curl | bash) the archive's download shows curl's progress bar; the small fetches stay silent" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    const nightly = try oneNightly(&f);
+    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file_terminal, &.{}, &.{.{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }});
+    try expectOk(r);
+    // The terminal's output: the script's stdout and stderr together.
+    try expectContains(r.stdout, try std.fmt.allocPrint(f.a, "Downloading {s} ({s})", .{ nightly.asset, try f.sizeText(nightly.bytes) }));
+    const call = try f.downloadCall(nightly.asset);
+    try expectContains(call, "--progress-bar");
+    try testing.expect(std.mem.indexOf(u8, call, "-fsSL") == null);
+    // SHA256SUMS.txt and the release listing: silent as before.
+    for (try f.curlCalls()) |other| {
+        if (std.mem.eql(u8, other, call)) continue;
+        try testing.expect(std.mem.indexOf(u8, other, "--progress-bar") == null);
+        try expectContains(other, "-fsSL");
+    }
+    try testing.expect(f.exists("home/.crane/nightly/nightly-2026-12-03/bin/crane-nightly"));
+}
+
+test "install: a HEAD request that fails (a signed asset URL may refuse one) still installs; the line names the archive without a size" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    const nightly = try oneNightly(&f);
+    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{}, &.{ .{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }, .{ "CRANE_TEST_CURL_FAIL_HEAD", "1" } });
+    try expectOk(r);
+    try expectContains(r.stdout, try std.fmt.allocPrint(f.a, "Downloading {s}\n", .{nightly.asset}));
+    try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+    // The HEAD was asked, with a time limit, and failed.
+    var heads: usize = 0;
+    for (try f.curlCalls()) |call| {
+        if (std.mem.indexOf(u8, call, "-o ") != null) continue;
+        if (std.mem.indexOf(u8, call, nightly.asset) == null) continue;
+        heads += 1;
+        try expectContains(call, "--max-time");
+    }
+    try testing.expectEqual(@as(usize, 1), heads);
+    try f.expectNoTemp();
 }
 
 test "install: shellcheck finds nothing (when shellcheck is installed)" {
