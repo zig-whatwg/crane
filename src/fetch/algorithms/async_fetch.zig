@@ -277,6 +277,8 @@ pub const AsyncFetch = struct {
             return err;
         };
         errdefer job.destroy();
+        // Its hooks ask the agent's own observer first (AgentFetches.observer).
+        job.agent_observer = &fetches.observer;
 
         const self = allocator.create(AsyncFetch) catch return FetchError.OutOfMemory;
         errdefer allocator.destroy(self);
@@ -433,7 +435,7 @@ pub const AsyncFetch = struct {
         // response goes with it.
         if (self.held != null) {
             self.held = null;
-            if (network.observer.of(self.job.request)) |o| if (o.interception_dropped) |dropped| dropped(o.context, self.job.request.request_id);
+            if (self.job.observer()) |o| if (o.interception_dropped) |dropped| dropped(o.context, self.job.request.request_id);
         }
         self.endBodyRead();
         if (self.held_pipe) |pipe| pipe.release();
@@ -648,7 +650,7 @@ pub const AsyncFetch = struct {
     /// CORS-preflight request is no request of the page's: never held.
     fn holdRequest(self: *AsyncFetch, request: *const network.NetworkRequest) bool {
         if (self.job.isPreflight() or self.job.isRetry()) return false;
-        const o = network.observer.of(self.job.request) orelse return false;
+        const o = self.job.observer() orelse return false;
         const intercept = o.intercept_request orelse return false;
         self.held = .request;
         if (intercept(o.context, self.job.request, request, self.interceptionAt(.request))) return true;
@@ -660,7 +662,7 @@ pub const AsyncFetch = struct {
     fn holdResponse(self: *AsyncFetch, answer: network.observer.NetworkAnswer) bool {
         if (self.job.isPreflight()) return false;
         const request = self.job.pendingNetworkRequest() orelse return false;
-        const o = network.observer.of(self.job.request) orelse return false;
+        const o = self.job.observer() orelse return false;
         const intercept = o.intercept_response orelse return false;
         self.held = .response;
         if (intercept(o.context, self.job.request, request, answer, self.interceptionAt(.response))) return true;
@@ -671,7 +673,7 @@ pub const AsyncFetch = struct {
     /// The auth stage asked as the challenge arrives (`FetchJob.promptFor`):
     /// whether the observer answers it.
     fn holdAuthAtHead(self: *AsyncFetch, head: *const NetworkResponse) bool {
-        const o = network.observer.of(self.job.request) orelse return false;
+        const o = self.job.observer() orelse return false;
         const intercept = o.intercept_auth orelse return false;
         const owned = (self.job.promptFor(head) catch null) orelse return false;
         self.head_challenge = owned;
@@ -707,7 +709,7 @@ pub const AsyncFetch = struct {
 
     /// The auth stage: whether the observer answers the prompt.
     fn holdAuth(self: *AsyncFetch, challenge: *const network.observer.AuthChallenge) bool {
-        const o = network.observer.of(self.job.request) orelse return false;
+        const o = self.job.observer() orelse return false;
         const intercept = o.intercept_auth orelse return false;
         self.held = .auth;
         if (intercept(o.context, self.job.request, challenge, self.interceptionAt(.auth))) return true;
@@ -1273,7 +1275,7 @@ pub const AsyncFetch = struct {
                 // (Network.dataReceived for a response fromServiceWorker).
                 // A worker's response is never the HTTP cache's to store,
                 // so the source's observer slot is free.
-                if (network.observer.of(self.job.request)) |o| if (o.data_received != null) {
+                if (self.job.observer()) |o| if (o.data_received != null) {
                     source.observer = .{ .context = self, .data = relayData, .end = relayEnd };
                 };
                 break :blk .{ .response = r.response };
@@ -1395,6 +1397,14 @@ pub const AgentFetches = struct {
     /// (`readRelay`) - each drained into the pipe its realm reads, every
     /// turn (`drainRelayReaders`).
     relay_readers: std.ArrayListUnmanaged(*RelayReader) = .empty,
+    /// This agent's own fetch observer, if any: a worker's, its DevTools
+    /// relay's (devtools worker_fetch_observer.zig), which reports the
+    /// worker's requests to the worker's sessions. Set, read and cleared on
+    /// this agent's thread ONLY: no other thread reaches an agent's
+    /// fetches, so it needs no atomic (GH #114's rule, by construction). A
+    /// fetch asks it first, then the Browser's (network.observer.of), which
+    /// answers only on the Browser's thread. Null for a window agent's.
+    observer: ?network.observer.Observer = null,
 
     /// A body arriving through a relay another thread writes: what this
     /// agent's loop drains into its source each turn. The source's producer:
