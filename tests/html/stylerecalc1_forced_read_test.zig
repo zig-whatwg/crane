@@ -385,11 +385,24 @@ const exactness_fixture =
     \\  // slots are what light children assigned to a slot inherit through.
     \\  const shadow = rand(3) === 0;
     \\  const e = shadow ? pick(shadowTargets) : pick(targets);
-    \\  const k = rand(14);
+    \\  const k = rand(15);
     \\  if (k <= 8) { change(e, shadow ? ['a', 'b', 'c', 'd'] : names); return; }
     \\  // A change the invalidation does not model: the document's styles.
     \\  if (k === 9) { e.toggleAttribute(pick(['hidden', 'title', 'lang', 'dir'])); return; }
     \\  if (k === 10) { e.append('t'); return; }
+    \\  if (k === 14) {
+    \\    // A new element changed while out of the document, then inserted.
+    \\    const fresh = document.createElement(pick(['div', 'span', 'li']));
+    \\    fresh.dataset.n = String(n++);
+    \\    change(fresh);
+    \\    change(fresh);
+    \\    const into = pick(lightTargets);
+    \\    if (!into.isConnected) return;
+    \\    if (rand(2)) into.append(fresh); else into.before(fresh);
+    \\    lightTargets.push(fresh);
+    \\    targets.push(fresh);
+    \\    return;
+    \\  }
     \\  // The rest move an element of the document's own tree.
     \\  const m = pick(lightTargets);
     \\  const parent = m.parentNode;
@@ -518,6 +531,81 @@ fn checkPushed(seed: u32, step: usize, before: []const u8, scratch: []const u8, 
         }
     }
     if (failures != 0) return error.NotResolvedAtTheRead;
+}
+
+/// A frame's document's values, as `snapshot_script` gives the top's.
+const frame_snapshot_script =
+    \\(() => {
+    \\  const out = [];
+    \\  for (const e of fd.querySelectorAll('*')) {
+    \\    const s = fw.getComputedStyle(e);
+    \\    out.push((e.dataset.n || e.localName) + ':' + s.color + '|' + s.backgroundColor + '|' + s.display + '|' +
+    \\      s.borderTopColor + '|' + s.opacity + '|' + fw.getComputedStyle(e, '::before').content + '|' + fw.getComputedStyle(e, '::after').color);
+    \\  }
+    \\  return out.join('\n');
+    \\})()
+;
+
+fn frameDocumentChangedBeforeItsFirstRead() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\const f = document.createElement('iframe');
+        \\f.id = 'frame';
+        \\document.body.append(f);
+        \\globalThis.fd = f.contentDocument;
+        \\globalThis.fw = f.contentWindow;
+        \\fd.head.innerHTML = `<style>
+        \\  * { transition: outline-color 1s; }
+        \\  .a { color: rgb(1, 0, 0); }
+        \\  .a .b { color: rgb(2, 0, 0); }
+        \\  .b + .c { background-color: rgb(3, 0, 0); }
+        \\  .c ~ .d { opacity: 0.5; }
+        \\  [data-x] > span { border-top-color: rgb(4, 0, 0); }
+        \\  #i1 ~ div { color: rgb(5, 0, 0); }
+        \\  .g::before { content: attr(data-x); }
+        \\  div:has(> .e) { background-color: rgb(6, 0, 0); }
+        \\</style>`;
+        \\let html = '';
+        \\for (let i = 0; i < 30; i++) html += '<div data-n="' + (2 * i) + '"><span data-n="' + (2 * i + 1) + '">x</span></div>';
+        \\fd.body.innerHTML = html;
+        \\globalThis.frameTargets = Array.from(fd.querySelectorAll('body *'));
+        \\globalThis.seed = 7;
+        \\globalThis.rand = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % k; };
+        \\globalThis.frameChange = () => {
+        \\  const e = frameTargets[rand(frameTargets.length)];
+        \\  const k = rand(5);
+        \\  if (k <= 1) e.classList.toggle(['a', 'b', 'c', 'd', 'e', 'g'][rand(6)]);
+        \\  else if (k === 2) e.id = ['i1', 'x', ''][rand(3)];
+        \\  else if (k === 3) { if (rand(2)) e.setAttribute('data-x', String(rand(3))); else e.removeAttribute('data-x'); }
+        \\  else e.style.opacity = rand(2) ? '' : '0.25';
+        \\};
+        \\// Changes before any style of the frame's document is read.
+        \\for (let i = 0; i < 60; i++) frameChange();
+    );
+    const frame = try element(page, "frame");
+    const frame_document = (try interfaces.HTMLIFrameElement.get_contentDocument(frame)) orelse return error.NoFrameDocument;
+    const engine = dom.style.hooks.engineOf(frame_document) orelse return error.NoStyleEngine;
+    // Nothing read it yet: the changes took the early return.
+    try std.testing.expect(!engine.hasActiveSheets());
+    var round: usize = 0;
+    while (round < 12) : (round += 1) {
+        const cached = try page.evaluate(frame_snapshot_script);
+        defer std.testing.allocator.free(cached);
+        engine.environmentChanged();
+        const scratch = try page.evaluate(frame_snapshot_script);
+        defer std.testing.allocator.free(scratch);
+        if (!std.mem.eql(u8, cached, scratch)) {
+            std.debug.print("round {d}: a cached style of the frame differs from a resolution from scratch\n", .{round});
+            return error.StaleStyle;
+        }
+        // Read now: the next changes are handled one by one.
+        try page.run("for (let i = 0; i < 1 + rand(4); i++) { frameChange(); if (rand(2)) frameTargets[rand(frameTargets.length)].clientHeight; }");
+    }
+}
+
+test "changes in a document before its first style read, and after it, leave every style equal to one resolved from scratch" {
+    try helpers.onFreshThread(frameDocumentChangedBeforeItsFirstRead);
 }
 
 /// Seeds `first`..`last`: from each, 24 steps of one to three changes and
