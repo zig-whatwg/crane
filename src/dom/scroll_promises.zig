@@ -63,6 +63,10 @@ const SettlePayload = struct {
     pub const held_count = 1;
     /// [ruling codegen1-5]: Chrome's TaskType::kDOMManipulation.
     pub const task_source: runtime.EventLoopTask.Source = .dom_manipulation;
+    /// Queued given the element's relevant global: Chrome 157, the one
+    /// browser whose scrollIntoView() returns a promise, resolves it for an
+    /// element adopted into a frame that is then removed (lane queuetask1's
+    /// probe, 2026-12-04; [ruling queuetask1-6]: the one shipper's answer).
     pub const queued_given_relevant_global = true;
 
     capability: engine.PromiseCapability,

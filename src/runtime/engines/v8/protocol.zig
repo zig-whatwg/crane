@@ -1413,9 +1413,11 @@ pub const keepOpaqueRoot = @import("wrapper_cache.zig").keepOpaqueRoot;
 /// collection's atomic pause, deduplicated per collection in the agent's
 /// registry (node_wrappers.zig "The walk").
 pub const traceNodeWrapper = @import("node_wrappers.zig").traceNodeWrapper;
-/// engine.keepNodeWrapperInYoungCollections (refcount step 8): the node's
-/// slot made a reference young collections keep (node_wrappers.zig).
-pub const keepNodeWrapperInYoungCollections = @import("node_wrappers.zig").keepInYoungCollections;
+/// engine.keepWrapperInYoungCollections (refcount step 8; lane worlds2,
+/// GitHub #112): a node's slot (node_wrappers.zig), or any other object's
+/// wrapper cache records (wrapper_cache.zig), made references young
+/// collections keep.
+pub const keepWrapperInYoungCollections = @import("wrapper_cache.zig").keepWrapperInYoungCollections;
 pub const traceVisitOnce = @import("node_wrappers.zig").traceVisitOnce;
 
 // ============================================================================
