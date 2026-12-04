@@ -50,7 +50,7 @@ fn makeAgents(p: *ffi.Isolate) !void {
     page_context = test_agent.context.?;
 
     // The worker's agent, entered only to make its context.
-    const worker_agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null });
+    const worker_agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null, .allocator = std.heap.c_allocator });
     test_agent.endWith(.{ .agent = worker_agent });
     const w: *ffi.Isolate = @ptrCast(@alignCast(worker_agent));
     ffi.v8_Isolate_Enter(w);

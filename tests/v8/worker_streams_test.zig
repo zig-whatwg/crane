@@ -55,7 +55,7 @@ fn evalIn(realm: runtime.Context, source: []const u8) ![]u8 {
 
 test "a TextDecoderStream made in a worker realm has live readable and writable sides" {
     setup();
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const made = try v8.worker_realm.createWorkerRealm(agent, .{
         .agent_cluster_cross_origin_isolated = true,
@@ -108,7 +108,7 @@ test "a TextDecoderStream made in a worker realm has live readable and writable 
 
 test "a TextDecoderStream keeps its TransformStream through a collection" {
     setup();
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const made = try v8.worker_realm.createWorkerRealm(agent, .{
         .agent_cluster_cross_origin_isolated = true,

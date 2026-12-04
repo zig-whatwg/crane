@@ -320,7 +320,7 @@ const SnapshotAgent = struct {
         try test_process.startSnapshot(bytes);
         errdefer test_process.endSnapshot();
         dom.style.ua_sheet.build();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         if (!ffi.v8_Isolate_IsFromSnapshot(@ptrCast(@alignCast(agent)))) return error.AgentNotRestoredFromSnapshot;
         return .{ .bytes = bytes, .agent = agent };
@@ -342,7 +342,7 @@ test "every kind of Window realm restored from the snapshot has the interface ob
 test "every kind of Window realm made without the snapshot has the interface objects Window exposes, and only those" {
     test_process.start();
     dom.style.ua_sheet.build();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     try checkEveryRealmKind(agent, false);
 }
@@ -441,7 +441,7 @@ test "an isolate restored from the snapshot makes an interface's template when a
 test "an isolate made without the snapshot makes an interface's template when a realm first needs it" {
     test_process.start();
     dom.style.ua_sheet.build();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const page = try protocol.createWindowRealm(&.{
         .agent_cluster_cross_origin_isolated = true,
@@ -471,7 +471,7 @@ test "an isolate made without the snapshot makes an interface's template when a 
 // template; a secure realm has the [SecureContext] ones, an insecure one not.
 test "a dedicated worker's realm has the interface objects a dedicated worker exposes, and its isolate makes a template when the realm first needs it" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     {
         const made = try protocol.createWorkerRealm(agent, &.{ .agent_cluster_cross_origin_isolated = true, .global = .dedicated, .url = "https://tmpl1.test/worker.js", .allocator = std.heap.c_allocator, .timer = null, .event_loop = @import("inline_task_loop.zig").eventLoop() });

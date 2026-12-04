@@ -105,7 +105,7 @@ const Page = struct {
 
     fn open(hooks: *const protocol.HostHooks, host: ?*anyopaque) !Page {
         try setup();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = hooks, .host = host });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = hooks, .host = host, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         const realm = try protocol.createWindowRealm(&.{
             .agent_cluster_cross_origin_isolated = true,
