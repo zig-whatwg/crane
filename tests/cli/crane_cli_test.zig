@@ -3,6 +3,9 @@ const testing = std.testing;
 const crane = @import("crane");
 const browser_mod = @import("browser");
 const devtools = @import("devtools");
+const platform = @import("platform");
+const cli_fixtures = @import("cli_fixtures");
+const Channel = @import("crane_channel").Channel;
 const developer_console = browser_mod.Browser.developer_console;
 
 test "crane CLI: default options enable both CDP (9222) and MCP (9223)" {
@@ -346,4 +349,140 @@ test "the first window opens only a URL other than about:blank, in both front en
     const blank = try crane.parseOptions(&.{"about:blank"}, &bad);
     try testing.expect(blank.url_provided);
     try testing.expectEqualStrings("about:blank", blank.url);
+}
+
+test "crane CLI: the version line and the startup banner name the channel's binary" {
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try crane.writeStartupBanner(&out.writer, .{ .channel = .nightly, .version = "2026-12-03", .git_sha = "abc123def" });
+    try testing.expectStringStartsWith(out.written(), "crane-nightly 2026-12-03 (abc123def)\n");
+    out.clearRetainingCapacity();
+    try crane.writeStartupBanner(&out.writer, .{ .version = "0.1.0", .git_sha = "abc123def" });
+    try testing.expectStringStartsWith(out.written(), "crane 0.1.0 (abc123def)\n");
+    out.clearRetainingCapacity();
+    try Channel.nightly.writeVersionLine(&out.writer, "2026-12-03", "abc123def");
+    try testing.expectEqualStrings("crane-nightly 2026-12-03 (abc123def)\n", out.written());
+    // The binary this test is linked into was built for the default channel.
+    try testing.expectEqual(Channel.release, crane.channel);
+}
+
+test "crane CLI: each channel names its own binary, share/ directory and profile directory" {
+    try testing.expectEqualStrings("crane", Channel.release.binaryName());
+    try testing.expectEqualStrings("crane-nightly", Channel.nightly.binaryName());
+    try testing.expectEqualStrings("crane", Channel.release.shareDirName());
+    try testing.expectEqualStrings("crane-nightly", Channel.nightly.shareDirName());
+    try testing.expectEqual(Channel.nightly, Channel.fromName("nightly").?);
+    try testing.expectEqual(Channel.release, Channel.fromName("release").?);
+    try testing.expectEqual(@as(?Channel, null), Channel.fromName("canary"));
+}
+
+/// The platform's default profile root for `channel`, as a host would ask
+/// for it (OWNED; null where the OS has none to give).
+fn dataDirectory(channel: Channel) !?[]u8 {
+    const name = channel.dataDirectoryName();
+    return platform.defaultDataDirectory(testing.allocator, .{ .display = name.display, .id = name.id });
+}
+
+test "crane CLI: a nightly's default profile root is its own, never a release's (macOS Crane Nightly, XDG crane-nightly)" {
+    const release = (try dataDirectory(.release)) orelse return error.SkipZigTest;
+    defer testing.allocator.free(release);
+    const nightly = (try dataDirectory(.nightly)).?;
+    defer testing.allocator.free(nightly);
+    try testing.expect(!std.mem.eql(u8, release, nightly));
+    // Neither is inside the other: a nightly never opens or migrates a
+    // release profile, nor the reverse.
+    try testing.expect(!std.mem.startsWith(u8, nightly, release) or nightly[release.len] != '/');
+    switch (@import("builtin").os.tag) {
+        .macos => {
+            try testing.expectStringEndsWith(release, "/Library/Application Support/Crane");
+            try testing.expectStringEndsWith(nightly, "/Library/Application Support/Crane Nightly");
+        },
+        else => {
+            try testing.expectEqualStrings("crane", std.fs.path.basename(release));
+            try testing.expectEqualStrings("crane-nightly", std.fs.path.basename(nightly));
+            try testing.expectEqualStrings(std.fs.path.dirname(release).?, std.fs.path.dirname(nightly).?);
+        },
+    }
+}
+
+test "crane CLI: each channel keeps one crash log of its own (macOS ~/Library/Logs/Crane[ Nightly]/crashes.log, XDG state crane[-nightly]/crashes.log)" {
+    const release = (try crane.crashLogPath(testing.allocator, .release)) orelse return error.SkipZigTest;
+    defer testing.allocator.free(release);
+    const nightly = (try crane.crashLogPath(testing.allocator, .nightly)).?;
+    defer testing.allocator.free(nightly);
+    try testing.expect(!std.mem.eql(u8, release, nightly));
+    switch (@import("builtin").os.tag) {
+        .macos => {
+            try testing.expectStringEndsWith(release, "/Library/Logs/Crane/crashes.log");
+            try testing.expectStringEndsWith(nightly, "/Library/Logs/Crane Nightly/crashes.log");
+        },
+        else => {
+            try testing.expectStringEndsWith(release, "/crane/crashes.log");
+            try testing.expectStringEndsWith(nightly, "/crane-nightly/crashes.log");
+            // Logs are state, not data: never in the profile root's directory.
+            const data = (try dataDirectory(.release)).?;
+            defer testing.allocator.free(data);
+            try testing.expect(!std.mem.startsWith(u8, release, data));
+        },
+    }
+}
+
+/// Run the channel fixture - a binary that prints what crane_channel's
+/// snapshot lookup finds for the running executable - through `argv0`.
+fn lookUp(a: std.mem.Allocator, argv0: []const u8, channel: Channel) ![]const u8 {
+    const result = try std.process.run(a, testing.io, .{ .argv = &.{ argv0, @tagName(channel) } });
+    switch (result.term) {
+        .exited => |code| if (code != 0) {
+            std.debug.print("channel fixture exited {d}: {s}\n", .{ code, result.stderr });
+            return error.FixtureFailed;
+        },
+        else => return error.FixtureFailed,
+    }
+    return std.mem.trimEnd(u8, result.stdout, "\n");
+}
+
+test "crane CLI: run through a symlink on PATH, the snapshot is found beside the real binary or in its ../share/<channel>/" {
+    const io = testing.io;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // <tmp>/prefix/bin/crane-nightly, the binary; <tmp>/path/crane-nightly,
+    // a link to it in another directory, as an install links it onto PATH.
+    try tmp.dir.createDirPath(io, "prefix/bin");
+    try tmp.dir.createDirPath(io, "path");
+    const base = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const real = try std.fs.path.join(a, &.{ base, "prefix", "bin", "crane-nightly" });
+    try std.Io.Dir.cwd().copyFile(cli_fixtures.channel_fixture, std.Io.Dir.cwd(), real, io, .{});
+    {
+        var f = try std.Io.Dir.cwd().openFile(io, real, .{});
+        defer f.close(io);
+        try f.setPermissions(io, .fromMode(0o755));
+    }
+    const link = try std.fs.path.join(a, &.{ base, "path", "crane-nightly" });
+    try std.Io.Dir.cwd().symLink(io, real, link, .{});
+
+    // Nothing installed yet: neither channel finds a snapshot.
+    try testing.expectEqualStrings("none", try lookUp(a, link, .nightly));
+    try testing.expectEqualStrings("none", try lookUp(a, link, .release));
+
+    // A shared prefix's share/<channel>/ holds each channel's own snapshot.
+    try tmp.dir.createDirPath(io, "prefix/share/crane-nightly");
+    try tmp.dir.writeFile(io, .{ .sub_path = "prefix/share/crane-nightly/whatwg_snapshot.bin", .data = "n" });
+    const bin = try std.fs.path.join(a, &.{ base, "prefix", "bin" });
+    try testing.expectEqualStrings(try std.fs.path.join(a, &.{ bin, "..", "share", "crane-nightly", "whatwg_snapshot.bin" }), try lookUp(a, link, .nightly));
+    // A release never reads the nightly's.
+    try testing.expectEqualStrings("none", try lookUp(a, link, .release));
+    try tmp.dir.createDirPath(io, "prefix/share/crane");
+    try tmp.dir.writeFile(io, .{ .sub_path = "prefix/share/crane/whatwg_snapshot.bin", .data = "r" });
+    try testing.expectEqualStrings(try std.fs.path.join(a, &.{ bin, "..", "share", "crane", "whatwg_snapshot.bin" }), try lookUp(a, link, .release));
+
+    // Beside the binary (an extracted archive) comes first, for either channel.
+    try tmp.dir.writeFile(io, .{ .sub_path = "prefix/bin/whatwg_snapshot.bin", .data = "b" });
+    const beside = try std.fs.path.join(a, &.{ bin, "whatwg_snapshot.bin" });
+    try testing.expectEqualStrings(beside, try lookUp(a, link, .nightly));
+    try testing.expectEqualStrings(beside, try lookUp(a, link, .release));
+    // And the binary run by its own path finds the same.
+    try testing.expectEqualStrings(beside, try lookUp(a, real, .nightly));
 }

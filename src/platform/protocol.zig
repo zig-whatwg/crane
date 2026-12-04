@@ -575,11 +575,36 @@ pub inline fn deinitializePlatform() void {
     return impl.deinitializePlatform();
 }
 
-/// The CLI's profile root, OWNED (macOS ~/Library/Application Support/Crane;
-/// Linux $XDG_DATA_HOME/crane; null on iOS - the app passes its container).
-/// Any thread.
-pub inline fn defaultDataDirectory(allocator: std.mem.Allocator) Error!?[]u8 {
-    return impl.defaultDataDirectory(allocator);
+/// A host's names for its profile root (`defaultDataDirectory`): `display`,
+/// the folder macOS's Application Support takes ("Crane", "Crane Nightly"),
+/// and `id`, the XDG data directory's ("crane", "crane-nightly"). A
+/// host's release channel picks it (tools/crane_channel.zig), so a nightly
+/// never opens a release's profile - Chrome's "Google/Chrome" and
+/// "Google/Chrome Canary" (chrome/common/chrome_paths_mac.mm
+/// ProductDirName).
+pub const DataDirectoryName = struct {
+    display: []const u8,
+    id: []const u8,
+};
+
+/// A host's default profile root, OWNED (macOS ~/Library/Application
+/// Support/<directory.display>; elsewhere $XDG_DATA_HOME/<directory.id>, else
+/// ~/.local/share/<directory.id>; null on iOS - the app passes its container -
+/// or with no HOME). No host passes one by default yet: the CLI and the
+/// console run in memory unless --user-data-dir names a profile. Any thread.
+pub inline fn defaultDataDirectory(allocator: std.mem.Allocator, directory: DataDirectoryName) Error!?[]u8 {
+    return impl.defaultDataDirectory(allocator, directory);
+}
+
+/// A host's default directory for its own logs, OWNED, named per release
+/// channel as `defaultDataDirectory` is: macOS ~/Library/Logs/<directory.
+/// display> (where Console.app lists an app's logs); elsewhere
+/// $XDG_STATE_HOME/<directory.id>, else ~/.local/state/<directory.id> (the
+/// XDG Base Directory Specification: "state data ... logs, history" goes in
+/// $XDG_STATE_HOME; an empty value is unset); null on iOS or with no HOME.
+/// The CLI keeps its crash log there (GitHub #113). Any thread.
+pub inline fn defaultLogDirectory(allocator: std.mem.Allocator, directory: DataDirectoryName) Error!?[]u8 {
+    return impl.defaultLogDirectory(allocator, directory);
 }
 
 /// The OS's preferred languages (HTML 8.10.1.2), most preferred first. The
@@ -939,6 +964,32 @@ pub inline fn writeFileAtomic(path: Str, bytes: Bytes) Error!void {
 /// O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, mode 0o600).
 pub inline fn writeFilePrivate(path: Str, bytes: Bytes) Error!void {
     return impl.writeFilePrivate(path, bytes);
+}
+
+/// What `readFilePrivate` found: the file's bytes (OWNED), or that it was
+/// refused because other users may reach it.
+pub const PrivateFileRead = union(enum) {
+    bytes: []u8,
+    refused: PrivateFileRefusal,
+};
+
+/// Why `readFilePrivate` refused a file: its permission bits (`mode &
+/// 0o7777`) grant its group or other users access, or another user owns it.
+pub const PrivateFileRefusal = struct {
+    permissions: u32,
+    other_owner: bool,
+};
+
+/// Read a secret from `path` (symbolic links followed): its bytes, OWNED,
+/// only when the file it names is owned by this process's user and its
+/// permission bits grant no one else anything (`mode & 0o077 == 0`: the
+/// mode rule ssh applies to a private key, OpenSSH authfile.c
+/// sshkey_perm_ok) - else `.refused`, nothing read. The owner and mode come
+/// from the descriptor that is read (fstat), not from a second lookup of
+/// the name. `error.Io` past `limit` bytes or for something not a regular
+/// file. The MCP server's `--mcp-token-file` (GitHub #110).
+pub inline fn readFilePrivate(allocator: std.mem.Allocator, path: Str, limit: usize) Error!PrivateFileRead {
+    return impl.readFilePrivate(allocator, path, limit);
 }
 
 /// `path`'s canonical absolute form, every symbolic link and `.`/`..`

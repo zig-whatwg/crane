@@ -23,6 +23,7 @@ const kit_build = platform_build.kit;
 const zig_toolchain = @import("tools/zig_toolchain.zig");
 const configure_absence = @import("tools/configure_absence.zig");
 const thread_local_size_scope = @import("tools/thread_local_size_scope.zig");
+const crane_channel = @import("tools/crane_channel.zig");
 
 // Crane builds with a Zig from the 0.17.x branch pinned at 77c319a0f00a
 // (0.17.1-dev+77c319a0f0) until 0.17.1 ships, and refuses every other Zig by
@@ -2237,6 +2238,16 @@ fn graphModule(b: *std.Build, public: bool, name: []const u8, options: std.Build
 /// as a module of one graph. One per graph: a test executable that joins
 /// both front ends' tests (-Dtest-binaries=engine joins tests/cli and
 /// tests/repl) must see the file in one module, not in each front end's.
+/// tools/crane_channel.zig (std only): the release channel's names, for the
+/// CLI, the release tool and their tests.
+fn craneChannelModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("tools/crane_channel.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+}
+
 fn browserCliModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode, browser: *std.Build.Module, devtools: *std.Build.Module, platform: *std.Build.Module) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("tools/browser_cli.zig"),
@@ -2350,9 +2361,20 @@ pub fn build(b: *std.Build) void {
         "crane-git-sha",
         "Git commit SHA embedded in the crane CLI and crash reports (default: unknown)",
     ) orelse "unknown";
+    // -Dchannel: the release channel the crane CLI is built for
+    // (tools/crane_channel.zig). A nightly is `crane-nightly` - its binary,
+    // its dSYM, its share/ directory and its profile directory named apart
+    // from a release's, so the two install side by side (Chrome Canary's
+    // model). The nightly's tool passes it (tools/release/targets.zig).
+    const channel = b.option(
+        crane_channel.Channel,
+        "channel",
+        "Release channel of the crane CLI: release (bin/crane) or nightly (bin/crane-nightly, installed beside a release) (default: release)",
+    ) orelse .release;
     const crane_cli_options = b.addOptions();
     crane_cli_options.addOption([]const u8, "version", crane_version);
     crane_cli_options.addOption([]const u8, "git_sha", crane_git_sha);
+    crane_cli_options.addOption([]const u8, "channel", @tagName(channel));
     const crane_cli_options_mod = crane_cli_options.createModule();
 
     // ========================================================================
@@ -3042,17 +3064,28 @@ pub fn build(b: *std.Build) void {
     // tests/release/: the release tooling's own tests (tools/release/), std
     // only - what a release binary may load (linkage.zig).
     if (test_release) {
+        // One module per compilation: a file may belong to one module only.
+        const release_channel = craneChannelModule(b, target, optimize);
         const release_imports = [_]std.Build.Module.Import{
             .{ .name = "release_linkage", .module = b.createModule(.{ .root_source_file = b.path("tools/release/linkage.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = target, .optimize = optimize }) },
-            .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = target, .optimize = optimize }) },
-            .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "crane_channel", .module = release_channel }} }) },
+            .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "crane_channel", .module = release_channel }} }) },
             .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = target, .optimize = optimize, .link_libc = true }) },
             .{ .name = "release_workflows", .module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_pool_slot", .module = b.createModule(.{ .root_source_file = b.path("tools/release/pool_slot.zig"), .target = target, .optimize = optimize, .link_libc = true }) },
             .{ .name = "release_remote", .module = b.createModule(.{ .root_source_file = b.path("tools/release/remote.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_notes", .module = b.createModule(.{ .root_source_file = b.path("tools/release/notes.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "crane_channel", .module = release_channel },
+            // The one-line installer at the repository's root (`install`),
+            // which tests/release/install_test.zig runs: a path option, so
+            // a change to the script re-runs the tests.
+            .{ .name = "release_fixtures", .module = release_fixtures: {
+                const options = b.addOptions();
+                options.addOptionPath("install_script", b.path("install"));
+                break :release_fixtures options.createModule();
+            } },
         };
         addTestFilesFromDir(b, test_step, "tests/release", target, &release_imports, false, test_selection) catch |err| {
             std.debug.print("Warning: Failed to add release test files: {}\n", .{err});
@@ -4756,10 +4789,11 @@ pub fn build(b: *std.Build) void {
         .{ .name = "devtools", .module = crane_graph.devtools },
         .{ .name = "crash_handler", .module = crash_handler_mod },
         .{ .name = "crane_options", .module = crane_cli_options_mod },
+        .{ .name = "crane_channel", .module = craneChannelModule(b, target, optimize) },
         .{ .name = "browser_cli", .module = browserCliModule(b, target, optimize, crane_graph.browser, crane_graph.devtools, crane_graph.platform) },
     };
     const crane_exe = b.addExecutable(.{
-        .name = "crane",
+        .name = channel.binaryName(),
         .root_module = b.createModule(.{
             .root_source_file = b.path("tools/crane.zig"),
             .target = target,
@@ -4799,7 +4833,7 @@ pub fn build(b: *std.Build) void {
         .optimize = .ReleaseSafe,
     });
     const crane_release_exe = b.addExecutable(.{
-        .name = "crane",
+        .name = channel.binaryName(),
         .root_module = b.createModule(.{
             .root_source_file = b.path("tools/crane.zig"),
             .target = target,
@@ -4813,6 +4847,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "devtools", .module = production_graph.devtools },
                 .{ .name = "crash_handler", .module = crash_handler_release_mod },
                 .{ .name = "crane_options", .module = crane_cli_options_mod },
+                .{ .name = "crane_channel", .module = craneChannelModule(b, target, .ReleaseSafe) },
                 .{ .name = "browser_cli", .module = browserCliModule(b, target, .ReleaseSafe, production_graph.browser, production_graph.devtools, production_graph.platform) },
             },
         }),
@@ -4860,6 +4895,7 @@ pub fn build(b: *std.Build) void {
     // this machine: the systemd unit builds it from the checkout it releases
     // (tools/release/systemd/), and the nightly builds it on its other build host
     // from the same commit. std and libc only.
+    const release_tool_channel = craneChannelModule(b, b.graph.host, .ReleaseSafe);
     const release_tool = b.addExecutable(.{
         .name = "crane_release",
         .root_module = b.createModule(.{
@@ -4869,7 +4905,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
             .imports = &.{
                 .{ .name = "release_linkage", .module = b.createModule(.{ .root_source_file = b.path("tools/release/linkage.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
-                .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{.{ .name = "crane_channel", .module = release_tool_channel }} }) },
                 .{ .name = "release_pool_slot", .module = b.createModule(.{ .root_source_file = b.path("tools/release/pool_slot.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true }) },
                 .{ .name = "release_workflows", .module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_remote", .module = b.createModule(.{ .root_source_file = b.path("tools/release/remote.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
@@ -4877,7 +4913,8 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true }) },
-                .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{.{ .name = "crane_channel", .module = release_tool_channel }} }) },
+                .{ .name = "crane_channel", .module = release_tool_channel },
                 .{ .name = "window_common", .module = b.createModule(.{ .root_source_file = b.path("tools/window_common.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
             },
         }),
@@ -5093,6 +5130,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("tools/crash_handler.zig"),
             .target = target,
         });
+        const cli_channel = craneChannelModule(b, target, optimize);
         const crane_cli_test_mod = b.createModule(.{
             .root_source_file = b.path("tools/crane.zig"),
             .target = target,
@@ -5104,6 +5142,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "devtools", .module = testing_graph.devtools },
                 .{ .name = "crash_handler", .module = crash_handler_test_mod },
                 .{ .name = "crane_options", .module = crane_cli_options_mod },
+                .{ .name = "crane_channel", .module = cli_channel },
                 .{ .name = "browser_cli", .module = browser_cli_test_mod },
             },
         });
@@ -5125,8 +5164,22 @@ pub fn build(b: *std.Build) void {
                 },
             }),
         });
+        // The channel fixture: crane_channel's snapshot lookup in a binary of
+        // its own, which crane_cli_test.zig runs through a symlink.
+        const channel_fixture_exe = b.addExecutable(.{
+            .name = "cli_channel_fixture",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tests/cli/channel_fixture.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{
+                    .{ .name = "crane_channel", .module = cli_channel },
+                },
+            }),
+        });
         const cli_fixtures_options = b.addOptions();
         cli_fixtures_options.addOptionPath("crash_fixture", crash_fixture_exe.getEmittedBin());
+        cli_fixtures_options.addOptionPath("channel_fixture", channel_fixture_exe.getEmittedBin());
         const cli_test_imports = [_]std.Build.Module.Import{
             .{ .name = "crane", .module = crane_cli_test_mod },
             .{ .name = "browser", .module = testing_graph.browser },
@@ -5135,6 +5188,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "crash_handler", .module = crash_handler_test_mod },
             .{ .name = "cli_fixtures", .module = cli_fixtures_options.createModule() },
             .{ .name = "crane_options", .module = crane_cli_options_mod },
+            .{ .name = "crane_channel", .module = cli_channel },
         };
         addTestFilesFromDir(b, test_step, "tests/cli", target, &cli_test_imports, true, test_selection) catch |err| {
             std.debug.print("Warning: Failed to add cli test files: {}\n", .{err});

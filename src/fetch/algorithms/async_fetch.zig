@@ -344,6 +344,17 @@ pub const AsyncFetch = struct {
         self.client = client;
     }
 
+    /// Whether this fetch is one of the fetch group of the Window `global`:
+    /// its request's client is that Window - the global "populate request
+    /// from client" set as the request's traversable's Window
+    /// (dom.global_settings.requestClient). A kept fetch has let go of it.
+    pub fn belongsTo(self: *const AsyncFetch, global: *const anyopaque) bool {
+        return switch (self.job.request.traversable_for_user_prompts) {
+            .traversable => |t| if (t.window) |w| @as(*const anyopaque, w) == global else false,
+            else => false,
+        };
+    }
+
     /// Whether this fetch goes on without its client once the client is
     /// gone: its request's keepalive is true (Fetch 2.4 "terminated" step 1
     /// terminates only the others) and its response has not been handed
@@ -1575,6 +1586,60 @@ pub const AgentFetches = struct {
             break;
         }
         return progressed;
+    }
+
+    /// Fetch §2.4, the fetch group of the Window `global` is terminated,
+    /// while that Window's realm, document and browsing context still stand:
+    /// HTML "abort a document" step 2, "Cancel any instances of the fetch
+    /// algorithm in the context of document, discarding any tasks queued
+    /// for them, and discarding any further data received from the network
+    /// for them" (dom.document_fetches.abortAll runs it last, after each
+    /// fetch owner's own discard). Fetch §2.4: "When a fetch group
+    /// fetchGroup is terminated: 1. For each fetch record record of
+    /// fetchGroup's fetch records, if record's controller is non-null and
+    /// record's request's done flag is unset and keepalive is false,
+    /// terminate record's controller." - here each fetch of the agent whose
+    /// request's client is that Window (`belongsTo`). It ends reporting
+    /// nothing to its client (the document's tasks are discarded), its
+    /// network observer told while the Window still stands. A keepalive
+    /// fetch whose response has not come goes on (`keep`), cut loose from
+    /// the Window. Either way its client hears it is gone. (Step 2, the
+    /// deferred fetches, is the unloading document cleanup steps' -
+    /// dom.deferred_fetches.)
+    ///
+    /// Before it, the agent's `sweep` ended a fetch only once its realm had
+    /// gone, so a fetch no owner discarded outlived its Window; its end
+    /// then read the freed Window (GH #111: FetchJob.destroy's loading_failed
+    /// -> the DevTools observer's attribution). Returns whether any fetch was
+    /// terminated or kept.
+    pub fn terminateGroup(self: *AgentFetches, global: *const anyopaque) bool {
+        var changed = false;
+        var now_ms: ?i64 = null;
+        var i: usize = 0;
+        while (i < self.live.items.len) {
+            const f = self.live.items[i];
+            // A race's network side is its raced fetch's to end (`destroy`
+            // ends the race): terminated here, the raced fetch would keep
+            // pointing at it.
+            if (f.kept_since_ms != null or f.race_owner != null or !f.belongsTo(global)) {
+                i += 1;
+                continue;
+            }
+            const client = f.client;
+            changed = true;
+            if (f.outlivesClient()) {
+                const now = now_ms orelse platform.monotonicMillis();
+                now_ms = now;
+                f.keep(now);
+                client.gone(client.context);
+                // Still in `live`, kept: the check above passes it by.
+                continue;
+            }
+            f.reporting = false;
+            f.terminateWith(.{ .kind = .network });
+            client.gone(client.context);
+        }
+        return changed;
     }
 
     /// Terminate every fetch whose client is gone, and tell each client so -

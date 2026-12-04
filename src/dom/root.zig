@@ -237,6 +237,9 @@ pub const svg_values = @import("svg_values.zig");
 pub const svg_lengths = @import("svg_lengths.zig");
 /// SVG 2 4.5.4: the native list behind the SVG list interfaces.
 pub const svg_lists = @import("svg_lists.zig");
+/// SVG Animations 2 2.17: the values <animate> and <animateTransform> give
+/// typed SVG attributes, read by animVal.
+pub const svg_animation_values = @import("svg_animation_values.zig");
 /// An element's attribute list, ID, classes and qualified name, read in
 /// place by the tree's own algorithms (WebKit's ElementData).
 pub const element_data = @import("element_data.zig");

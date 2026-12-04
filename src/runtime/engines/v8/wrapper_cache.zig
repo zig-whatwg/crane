@@ -50,6 +50,9 @@ const engine = @import("engine");
 const realm_finalizers = @import("realm_finalizers.zig");
 const node_wrappers = @import("node_wrappers.zig");
 const platform_anchor = @import("platform_anchor.zig");
+/// Isolated worlds (protocol_worlds.wrapped). Named apart from the
+/// functions' own `protocol_worlds` imports, which it would shadow.
+const protocol_worlds_mod = @import("protocol_worlds.zig");
 const tombstones = @import("webidl").utils.tombstones;
 /// Every map keyed by an instance hashes it under a seed of its own
 /// (infra.address_map): this cache's end frees objects by walking `cache`,
@@ -2439,6 +2442,21 @@ pub const WrapperCache = struct {
     /// amortized (`prune_watermark`).
     const small_deferred_map = 64;
 
+    /// Whether an edge waits here for `instance`'s wrapper, holding its child
+    /// (an owner traced from before any realm wrapped it): a world that
+    /// wraps it has its wrapper here made, which draws them
+    /// (protocol_worlds.wrapped; lane worlds2). A reservation holds nothing,
+    /// and a dead owner's edges at a reissued address are not `instance`'s.
+    pub fn hasDeferredEdges(self: *Self, instance: *runtime.Instance) bool {
+        if (self.edges_before_wrap.count() == 0) return false;
+        const deferred = self.edges_before_wrap.getPtr(instance) orelse return false;
+        if (deferred.generation != runtime.SlabAllocator.generationOf(instance)) return false;
+        for (deferred.edges.items) |edge| {
+            if (edge.child != null) return true;
+        }
+        return false;
+    }
+
     /// The edges waiting for their owners' wrappers, in this cache.
     pub fn deferredEdgeCount(self: *const Self) usize {
         var total: usize = 0;
@@ -2952,6 +2970,14 @@ pub const WrapperCache = struct {
                 }
             }
         }
+        // In a Browser that made an isolated world: this wrapper and the
+        // object's wrappers in the other realms of its group keep each other,
+        // and a world's wrap of an object whose edges still wait in its own
+        // realm's cache gets them drawn on its wrapper there
+        // (protocol_worlds.wrapped; lane worlds2, queue 143 and 144). Before
+        // the record is armed: `wrapper`, the caller's box, holds the object
+        // strongly until then, across the allocations this makes.
+        if (protocol_worlds_mod.realmMayHaveWorlds(instance.ctx)) protocol_worlds_mod.wrapped(instance, wrapper, self);
         // (A holder of nodes was bound to its HolderAnchor with the wrapper -
         // platform_anchor.bind - so a collection that keeps this wrapper
         // keeps the wrappers of what it holds for script: the redesign's P6,

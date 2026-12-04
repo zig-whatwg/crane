@@ -284,7 +284,16 @@ const service_hooks: worker_host.ServiceHooks = .{
     .evaluated = evaluated,
     .import_script = importScript,
     .module_fetched = moduleFetched,
+    .devtools_attached = devtoolsAttached,
 };
+
+/// A DevTools session attached to the worker, or the last went (CDP worker
+/// targets, GH #87): from the worker's thread, to the manager
+/// (Manager.setDevToolsAttached; Chromium's ServiceWorkerVersion::
+/// SetDevToolsAttached).
+fn devtoolsAttached(manager: *anyopaque, worker_id: u64, attached: bool) void {
+    managerOf(manager).setDevToolsAttached(worker_id, attached);
+}
 
 /// A module service worker's graph fetched `url` (a good response): kept in
 /// the worker's script resource map while it is parsed or installing, for

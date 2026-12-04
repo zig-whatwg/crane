@@ -185,24 +185,63 @@ fn raiseDescriptorLimit(wanted: std.c.rlim_t) void {
 
 pub fn deinitializePlatform() void {}
 
-/// $HOME/<relative>, OWNED; null with no HOME.
-fn homeRelative(allocator: std.mem.Allocator, relative: []const u8) Error!?[]u8 {
-    const home = std.c.getenv("HOME") orelse return null;
-    return std.fs.path.join(allocator, &.{ std.mem.span(home), relative }) catch error.OutOfMemory;
-}
-
-/// macOS: ~/Library/Application Support/Crane; iOS: null (the app passes its
-/// container); elsewhere $XDG_DATA_HOME/crane, else ~/.local/share/crane.
-pub fn defaultDataDirectory(allocator: std.mem.Allocator) Error!?[]u8 {
+/// macOS: ~/Library/Application Support/<name.display>; iOS: null (the app
+/// passes its container); elsewhere $XDG_DATA_HOME/<name.id>, else
+/// ~/.local/share/<name.id> (the XDG Base Directory Specification: an
+/// empty $XDG_DATA_HOME is unset).
+pub fn defaultDataDirectory(allocator: std.mem.Allocator, name: platform.DataDirectoryName) Error!?[]u8 {
     switch (builtin.os.tag) {
         .ios, .tvos, .watchos, .visionos => return null,
-        .macos => return homeRelative(allocator, "Library/Application Support/Crane"),
+        .macos => {
+            const home = std.c.getenv("HOME") orelse return null;
+            return std.fs.path.join(allocator, &.{ std.mem.span(home), "Library", "Application Support", name.display }) catch error.OutOfMemory;
+        },
         else => {
             if (std.c.getenv("XDG_DATA_HOME")) |xdg| {
                 const base = std.mem.span(xdg);
-                if (base.len != 0) return std.fs.path.join(allocator, &.{ base, "crane" }) catch error.OutOfMemory;
+                if (base.len != 0) return std.fs.path.join(allocator, &.{ base, name.id }) catch error.OutOfMemory;
             }
-            return homeRelative(allocator, ".local/share/crane");
+            const home = std.c.getenv("HOME") orelse return null;
+            return std.fs.path.join(allocator, &.{ std.mem.span(home), ".local", "share", name.id }) catch error.OutOfMemory;
+        },
+    }
+}
+
+/// The directory for a host's logs (platform.defaultLogDirectory), read
+/// from this process's environment.
+pub fn defaultLogDirectory(allocator: std.mem.Allocator, name: platform.DataDirectoryName) Error!?[]u8 {
+    const home: ?[]const u8 = if (std.c.getenv("HOME")) |h| std.mem.span(h) else null;
+    const state: ?[]const u8 = if (std.c.getenv("XDG_STATE_HOME")) |x| std.mem.span(x) else null;
+    return logDirectoryFor(allocator, name, builtin.os.tag, home, state);
+}
+
+/// defaultLogDirectory's rule, pure: macOS <home>/Library/Logs/<name.
+/// display>; iOS null (an app's logs live in its container); elsewhere
+/// <xdg_state_home>/<name.id> when that is set and not empty (the XDG Base
+/// Directory Specification: an empty value is unset; it is also ignored
+/// unless absolute, as the specification says a relative one is invalid),
+/// else <home>/.local/state/<name.id>; null without a home. OWNED.
+pub fn logDirectoryFor(
+    allocator: std.mem.Allocator,
+    name: platform.DataDirectoryName,
+    os: std.Target.Os.Tag,
+    home: ?[]const u8,
+    xdg_state_home: ?[]const u8,
+) Error!?[]u8 {
+    switch (os) {
+        .ios, .tvos, .watchos, .visionos => return null,
+        .macos => {
+            const h = home orelse return null;
+            if (h.len == 0) return null;
+            return std.fs.path.join(allocator, &.{ h, "Library", "Logs", name.display }) catch error.OutOfMemory;
+        },
+        else => {
+            if (xdg_state_home) |base| {
+                if (base.len != 0 and base[0] == '/') return std.fs.path.join(allocator, &.{ base, name.id }) catch error.OutOfMemory;
+            }
+            const h = home orelse return null;
+            if (h.len == 0) return null;
+            return std.fs.path.join(allocator, &.{ h, ".local", "state", name.id }) catch error.OutOfMemory;
         },
     }
 }
@@ -590,6 +629,58 @@ pub fn writeFilePrivate(path: Str, bytes: Bytes) Error!void {
         }
         written += @intCast(n);
     }
+}
+
+/// The owner and permission bits of an open descriptor's file, and
+/// whether it is a regular file.
+const DescriptorOwner = struct { uid: u32, mode: u32, regular: bool };
+
+fn descriptorOwner(fd: std.c.fd_t) Error!DescriptorOwner {
+    switch (builtin.os.tag) {
+        .linux => {
+            // glibc and musl give fstat no stable symbol here (std.c.fstat is
+            // void on Linux): statx on the descriptor itself, AT_EMPTY_PATH.
+            var st: std.os.linux.Statx = undefined;
+            if (std.c.statx(fd, "", std.os.linux.AT.EMPTY_PATH, .{ .TYPE = true, .MODE = true, .UID = true }, &st) != 0) return errnoError(lastErrno());
+            return .{ .uid = st.uid, .mode = st.mode, .regular = st.mode & std.c.S.IFMT == std.c.S.IFREG };
+        },
+        else => {
+            var st: std.c.Stat = undefined;
+            if (std.c.fstat(fd, &st) != 0) return errnoError(lastErrno());
+            const mode: u32 = @intCast(st.mode);
+            return .{ .uid = @intCast(st.uid), .mode = mode, .regular = mode & std.c.S.IFMT == std.c.S.IFREG };
+        },
+    }
+}
+
+pub fn readFilePrivate(allocator: std.mem.Allocator, path: Str, limit: usize) Error!platform.PrivateFileRead {
+    var path_buffer: [std.fs.max_path_bytes + 1]u8 = undefined;
+    const z = try pathZ(&path_buffer, path.slice());
+    const fd = std.c.open(z, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, @as(c_uint, 0));
+    if (fd < 0) return errnoError(lastErrno());
+    defer _ = std.c.close(fd);
+    const owner = try descriptorOwner(fd);
+    if (!owner.regular) return error.Io;
+    const other_owner = owner.uid != std.c.geteuid();
+    if (other_owner or owner.mode & 0o077 != 0) {
+        return .{ .refused = .{ .permissions = owner.mode & 0o7777, .other_owner = other_owner } };
+    }
+    var bytes: std.ArrayList(u8) = .empty;
+    errdefer bytes.deinit(allocator);
+    var chunk: [4096]u8 = undefined;
+    while (true) {
+        const n = std.c.read(fd, &chunk, chunk.len);
+        if (n < 0) {
+            const e = lastErrno();
+            if (e == .INTR) continue;
+            return errnoError(e);
+        }
+        if (n == 0) break;
+        const got: usize = @intCast(n);
+        if (bytes.items.len + got > limit) return error.Io;
+        try bytes.appendSlice(allocator, chunk[0..got]);
+    }
+    return .{ .bytes = try bytes.toOwnedSlice(allocator) };
 }
 
 pub fn realPath(allocator: std.mem.Allocator, path: Str) Error![]u8 {

@@ -184,7 +184,7 @@ pub inline fn destroyBrowserPlatform(browser: *BrowserPlatform) void
 
 | Field | Meaning |
 |---|---|
-| `profile_dir: ?Str` | Where the Browser's stores live. Null: in memory, nothing written to disk (decision 12; docs/instances.md). The CLI passes `defaultDataDirectory()`. |
+| `profile_dir: ?Str` | Where the Browser's stores live. Null: in memory, nothing written to disk (decision 12; docs/instances.md). The CLI and the console pass `--user-data-dir` here, and null without it; `defaultDataDirectory(name)` is the per-channel default a host may choose. |
 | `user_agent: Str` | Empty: the platform's default (from `identity`). |
 | `preferred_languages: ?[]const Str` | Null: the platform's (OS) preference list. |
 | `proxy: ?ProxyConfig` | Explicit proxies only for 0.1 (docs/instances.md). |
@@ -346,7 +346,8 @@ today; a lane that implements the capability flips the constant.
 | `initializePlatform` | `(options: *const PlatformOptions) Error!void` | once, before any Browser | crane.Process calls it. Holds what is truly per process: curl_global_init, the process Io and its SIGIO/SIGPIPE dispositions (src/platform/host.zig:32-39). |
 | `deinitializePlatform` | `() void` | at process end | |
 | `identity` | `pub const identity: Identity` | - | comptime: `navigator_platform`, `ua_os_token`, `oscpu`, `native_line_ending` (File API), `path_separator`, `storage_engine`. HTML 8.10.1.1 Client identification. |
-| `defaultDataDirectory` | `(allocator) Error!?[]u8` | any | The CLI's profile root, OWNED (macOS ~/Library/Application Support/Crane; Linux $XDG_DATA_HOME/crane; null on iOS - the app passes its container). |
+| `defaultDataDirectory` | `(allocator, DataDirectoryName) Error!?[]u8` | any | A host's default profile root, OWNED, named per release channel so a nightly never opens a release's profile (tools/crane_channel.zig: macOS ~/Library/Application Support/Crane or Crane Nightly; Linux $XDG_DATA_HOME/crane or crane-nightly; null on iOS - the app passes its container). |
+| `defaultLogDirectory` | `(allocator, DataDirectoryName) Error!?[]u8` | any | A host's directory for its own logs, OWNED, per release channel: macOS ~/Library/Logs/Crane or Crane Nightly; elsewhere $XDG_STATE_HOME/crane or crane-nightly (an empty or relative value is unset), else ~/.local/state/...; null on iOS or with no HOME. The CLI's crash log (GitHub #113). |
 | `preferredLanguages` | `(allocator) Error![]Str` | any | The OS's preferred languages, OWNED. HTML 8.10.1.2. |
 | `defaultTimeZone` | `(allocator) Error![]u8` | any | IANA id for the engine adapter's Date/Intl. |
 | `localDateTime` | `(time: WallTime) LocalDateTime` | any | OS local calendar fields, including historical offsets. HTML `document.lastModified`. The queued PLATFORM fix for `defaultTimeZone`'s regular-file `/etc/localtime` fallback must align Date on those hosts. |
@@ -394,6 +395,7 @@ not platform policy.
 | `readFile` | `(allocator, path: Str, limit: usize) Error![]u8` | any | OWNED. The V8 snapshot, CLDR data, file: URLs [file_urls] (Fetch 4.3 scheme fetch "file"). |
 | `writeFileAtomic` | `(path: Str, bytes: Bytes) Error!void` | any | Write, then rename. |
 | `writeFilePrivate` | `(path: Str, bytes: Bytes) Error!void` | any | In place, created or truncated, mode 0600, never through a symbolic link at `path` (O_NOFOLLOW: `error.AccessDenied`). The MCP server's writes under its path policy (chrome-devtools-mcp's #writeFile). |
+| `readFilePrivate` | `(allocator, path: Str, limit: usize) Error!PrivateFileRead` | any | A secret's bytes (OWNED), only from a regular file this user owns whose mode grants no one else anything (`mode & 0o077 == 0`, OpenSSH's private-key rule), checked by fstat on the descriptor read; else `.refused` with its permission bits, nothing read. Links followed. The CLI's `--mcp-token-file` (GitHub #110). |
 | `realPath` | `(allocator, path: Str) Error![]u8` | any | OWNED. realpath(3): every link and `.`/`..` resolved. `error.NotFound` only for a missing component (ENOENT); a component that is a file is `error.Io`. |
 | `tempDirectory` | `(allocator) Error![]u8` | any | OWNED. Node's os.tmpdir() on POSIX: TMPDIR, TMP or TEMP, else /tmp, no trailing slash (on iOS the system's TMPDIR). |
 | `deleteFile`, `deleteTree` | `(path: Str) Error!void` | any | |

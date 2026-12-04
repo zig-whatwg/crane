@@ -12,7 +12,13 @@
 //!   agent, which is Chrome without site isolation;
 //! - a **session** is a client's attachment: the connection's own browser
 //!   session (no sessionId), browser sessions from attachToBrowserTarget,
-//!   and tab and page sessions, flat (every message names its sessionId).
+//!   and tab, page and worker sessions, flat (every message names its
+//!   sessionId);
+//! - a **worker** is a target of its own (GH #87): a dedicated worker under
+//!   its page (or its owner worker), shared and service workers under the
+//!   browser, each reached through its relay (worker_relay.zig) - Chrome's
+//!   WorkerDevToolsAgentHost, SharedWorkerDevToolsAgentHost and
+//!   ServiceWorkerDevToolsAgentHost.
 //! Everything here is the devtools thread's; nothing is locked.
 
 const std = @import("std");
@@ -24,11 +30,17 @@ const host_bridge = @import("host_bridge.zig");
 const protocol = @import("protocol/root.zig");
 const BrowserSide = @import("browser_side.zig").BrowserSide;
 const PageSession = @import("page_session.zig").PageSession;
+const worker_relay = @import("worker_relay.zig");
+const WorkerSession = @import("worker_session.zig").WorkerSession;
 
 pub const TargetType = enum {
     browser,
     tab,
     page,
+    /// A dedicated worker (Chrome's "worker").
+    worker,
+    shared_worker,
+    service_worker,
 
     pub fn name(self: TargetType) []const u8 {
         return @tagName(self);
@@ -46,6 +58,9 @@ pub const Context = struct {
     /// Target.createBrowserContext {disposeOnDetach}: disposed when this
     /// connection closes.
     dispose_with: ?u32 = null,
+    /// Its Browser's workers' door (worker_relay.zig): the context's
+    /// reference, closed when the context is retired.
+    door: *worker_relay.WorkerDoor,
     /// Browser.setDownloadBehavior for this context.
     download_behavior: DownloadBehavior = .default,
     /// OWNED copy of the download path.
@@ -99,6 +114,19 @@ pub const Target = struct {
     /// it (a page target's).
     dialog: ?host_bridge.DialogAnswer = null,
     attached_sessions: u32 = 0,
+    /// A worker target's relay: the target's reference, let go when it is
+    /// freed. Null for every other target.
+    relay: ?*worker_relay.WorkerRelay = null,
+    /// A nested dedicated worker's owner worker's target, while it exists.
+    parent_target: ?*Target = null,
+    /// A dedicated worker's TargetInfo.parentId - its page's target, or its
+    /// owner worker's - and parentFrameId, the frame that made the first
+    /// worker of its chain (Chrome 157, ruling cdpworker1-10).
+    parent_id: ?ids.Token = null,
+    parent_frame_id: ?ids.Token = null,
+    /// A worker's script is about to run or ran: it has its URL, and
+    /// sessions auto-attach to it.
+    started: bool = false,
 };
 
 /// Target.setAutoAttach's settings, per session.
@@ -156,7 +184,7 @@ pub const Filter = struct {
     }
 };
 
-pub const SessionKind = enum { browser, tab, page };
+pub const SessionKind = enum { browser, tab, page, worker };
 
 /// A client's attachment, on the devtools thread.
 pub const Session = struct {
@@ -174,6 +202,9 @@ pub const Session = struct {
     target: ?*Target = null,
     /// A page session's Browser-thread half.
     page: ?*PageSession = null,
+    /// A worker session's worker-thread half (the devtools thread's
+    /// reference).
+    worker: ?*WorkerSession = null,
     /// The session whose Target.* events announced this one (its
     /// attachedToTarget and detachedFromTarget go there).
     parent: ?*Session = null,
@@ -211,7 +242,9 @@ pub const Session = struct {
 /// is "" until the tab commits, then the document's title or, with none,
 /// the URL as Chrome displays it (WebContents::GetTitle's fallback,
 /// `displayUrl`); a page target names no parentId (Chrome sets it for a
-/// frame or worker target under a page, not for a tab's page).
+/// frame or worker target under a page, not for a tab's page). A dedicated
+/// worker names its parent and its parent frame (Chrome 157,
+/// tmp/probes/cdpworker1/result-chrome-1.txt).
 pub fn targetInfo(target: *const Target) protocol.Target.TargetInfo {
     return .{
         .targetId = target.id.slice(),
@@ -219,6 +252,8 @@ pub fn targetInfo(target: *const Target) protocol.Target.TargetInfo {
         .title = shownTitle(target),
         .url = target.url,
         .attached = target.attached_sessions != 0,
+        .parentId = if (target.parent_id) |*p| p.slice() else null,
+        .parentFrameId = if (target.parent_frame_id) |*p| p.slice() else null,
         .openerId = if (target.opener) |*o| o.slice() else null,
         .canAccessOpener = target.opener != null and target.opened_by_page,
         .browserContextId = target.context.id.slice(),

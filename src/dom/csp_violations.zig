@@ -903,13 +903,11 @@ fn queueViolationTask(global: *runtime.Instance, violation: *const Violation, po
 
     // 3. "Queue a task": on the global's event loop - a window's, or a
     // worker's own (every worker runs its own loop on its own thread).
-    if (global.ctx.getOptionalEventLoop()) |loop| {
-        // CSP "report a violation" step 3 queues a task but names no task source
-        // (specs/w3c/webappsec-csp.md:2088); HTML 8.1.7.5: "pick one of the generic task sources
-        // that sounds most applicable".
-        loop.queueTask(.{ .callback = ViolationTask.run, .context = task, .drop = ViolationTask.drop, .source = .dom_manipulation });
-        return;
-    }
+    // CSP "report a violation" step 3 queues a task but names no task source
+    // (specs/w3c/webappsec-csp.md:2088); HTML 8.1.7.5: "pick one of the generic task sources
+    // that sounds most applicable". A global task given the violation's global
+    // (runtime.global_tasks; lane queuetask1): a removed frame's is dropped.
+    if (runtime.global_tasks.queueGlobalTask(global, .dom_manipulation, ViolationTask.run, task, ViolationTask.drop)) |_| return else |_| {}
     // None (a bare realm, a unit test's): the realm is in its event loop's
     // step already, a task boundary - fire now.
     ViolationTask.run(task);

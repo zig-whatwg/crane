@@ -3990,8 +3990,13 @@ pub const TracedSlot = struct { name: []const u8 };
 /// then: a wrapper made here would be the collector's to free the owner
 /// with, and a constructor's `this` would replace it. An owner that can be
 /// freed without ever being wrapped ends such an edge in its teardown
-/// (`forgetTracedChild`). Tracing a new child into an occupied slot replaces
-/// the edge. Does nothing when `owner`'s realm has no engine realm left.
+/// (`forgetTracedChild`). An owner no realm of its group has wrapped is such
+/// an owner; one an isolated world has wrapped (section 4.2a) is not - a
+/// world's script holds it - and gets its wrapper in its relevant realm made
+/// for the edge, which every world's wrapper of it keeps and is kept by, as
+/// Blink keeps the object from every world's wrapper (lane worlds2, GitHub
+/// #108). Tracing a new child into an occupied slot replaces the edge. Does
+/// nothing when `owner`'s realm has no engine realm left.
 ///
 /// The edge keeps `child` only while `owner`'s wrapper lives, so that wrapper
 /// must live as long as `owner` does: true of a Window (its global object),
@@ -4109,8 +4114,9 @@ pub inline fn forgetTracedChild(owner: *Instance, slot: TracedSlot) void {
 /// per (owner, slot), a new one replacing the old. `tracedValue` reads it
 /// back and `forgetTracedChild` ends it. `value` is BORROWED, and may be any
 /// value - a platform object is kept as its wrapper in its relevant realm, a
-/// primitive as itself. As with `traceChild`: an owner script has not seen
-/// yet holds `value` strongly until its wrapper is made; the owner's wrapper
+/// primitive as itself. As with `traceChild`: an owner no realm of its group
+/// has wrapped yet holds `value` strongly until its wrapper is made (one an
+/// isolated world wrapped gets its relevant realm's made); the owner's wrapper
 /// must live as long as the owner; it must not be called while the
 /// collector runs; it does nothing when `owner`'s realm has no engine realm
 /// left. An engine that keeps no traced values does nothing, and its

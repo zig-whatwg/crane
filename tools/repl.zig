@@ -144,6 +144,9 @@ pub const usage =
     \\  --mcp-host=<addr>             bind address for --mcp-port (default 127.0.0.1;
     \\                                non-loopback always requires TLS)
     \\  --mcp-tls                     enable TLS on loopback too (ephemeral self-signed cert)
+    \\  --mcp-token-file=<path>       keep --mcp-port's bearer token in this file across
+    \\                                restarts (made, owner-only, when missing); or set
+    \\                                CRANE_MCP_TOKEN
     \\  --isolated                    in-memory Browser without a profile directory
     \\  --viewport=<WxH>              initial viewport size in CSS pixels (e.g. 1280x720)
     \\  --categoryNetworkMocks        with --mcp/--mcp-port: enable network mocking tools
@@ -162,8 +165,8 @@ pub const usage =
     \\  --allow-unrestricted-paths    with --mcp: no path check while the client lists no roots
     \\  --blockedUrlPattern <p>...    with --mcp: block the URLs these URL patterns match
     \\  --allowedUrlPattern <p>...    with --mcp: allow only the URLs these patterns match
-    \\                                (repeatable; also kebab-case; one list or the other).
-    \\                                Requests from workers are not covered yet
+    \\                                (repeatable; also kebab-case; one list or the other);
+    \\                                pages' and their workers' requests alike
     \\  --headless                    accepted (Crane is headless); other Chrome switches are
     \\                                accepted and ignored with remote debugging
     \\
@@ -260,7 +263,7 @@ fn mcpSignalHandler(_: std.posix.SIG) callconv(.c) void {
 /// Crane's built-in Streamable HTTP MCP server over TCP, with bearer-token auth,
 /// mandatory TLS on non-loopback, optional TLS on loopback, and clean
 /// SIGINT/SIGTERM/Browser.close shutdown.
-fn serveMcpHttp(allocator: std.mem.Allocator, options: Options, err_out: *std.Io.Writer) !u8 {
+fn serveMcpHttp(allocator: std.mem.Allocator, options: Options, mcp_token: browser_cli.McpToken, err_out: *std.Io.Writer) !u8 {
     const plat = @import("platform");
     if ((options.mcp_cert != null) != (options.mcp_key != null)) {
         try err_out.print("repl: --mcp-cert and --mcp-key must both be given\n", .{});
@@ -335,6 +338,7 @@ fn serveMcpHttp(allocator: std.mem.Allocator, options: Options, err_out: *std.Io
         .key_pem = key_pem,
         .allowed_origins = browser_cli.allowedOrigins(options, &origins_buffer),
         .mcp = options.mcpOptions(),
+        .bearer_token = mcp_token.token,
     }) catch |err| {
         try err_out.print("repl: --mcp-port: {t}\n", .{err});
         try err_out.flush();
@@ -344,7 +348,7 @@ fn serveMcpHttp(allocator: std.mem.Allocator, options: Options, err_out: *std.Io
 
     const scheme = if (http_srv.isTls()) "https" else "http";
     try err_out.print("MCP listening on {s}://{s}:{d}/mcp\n", .{ scheme, options.mcp_host, http_srv.boundPort() });
-    try err_out.print("MCP bearer token: {s}\n", .{http_srv.bearerToken()});
+    try browser_cli.writeMcpTokenLine(err_out, http_srv.bearerToken(), mcp_token.source, mcp_token.file);
     if (http_srv.certFingerprint()) |fp| {
         try err_out.print("MCP TLS SHA-256 fingerprint: {s}\n", .{fp});
     }
@@ -2120,8 +2124,24 @@ pub fn main(init: std.process.Init) !u8 {
         }
     }
 
+    // --mcp-port's bearer token: CRANE_MCP_TOKEN, --mcp-token-file, or a
+    // fresh one per start (GitHub #110), as the CLI resolves it.
+    var token_problem: browser_cli.McpTokenProblem = .{};
+    var mcp_token = browser_cli.resolveMcpToken(
+        allocator,
+        options,
+        init.environ_map.get(browser_cli.mcp_token_variable),
+        devtools.enabled and options.mcp_port != null,
+        &token_problem,
+    ) catch |err| {
+        try browser_cli.writeMcpTokenError(err_out, "repl", err, options, token_problem);
+        try err_out.flush();
+        return browser_cli.mcpTokenExitCode(err);
+    };
+    defer mcp_token.deinit(allocator);
+
     if (comptime devtools.enabled) {
-        if (options.mcp_port != null) return serveMcpHttp(allocator, options, err_out);
+        if (options.mcp_port != null) return serveMcpHttp(allocator, options, mcp_token, err_out);
         if (options.mcp) return browser_cli.serveMcpStdio(allocator, "repl", options, err_out);
         if (options.remoteDebugging()) return serveDevtools(allocator, options, err_out);
     }

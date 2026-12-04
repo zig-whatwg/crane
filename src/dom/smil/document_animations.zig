@@ -33,13 +33,18 @@
 //!   sample - and asks for the next frame while a timeline has a time to
 //!   come.
 //!
-//! - The animated values: each target attribute's value from the
-//!   highest-priority contributing <set> or <animate> (SMIL Animation 3.5,
-//!   the animation sandwich: later begin wins, then later in tree order; an
-//!   <animate>'s value from its animation function, animation_function.zig,
-//!   for the types attribute_types.zig names), read by the SVG DOM's animVal
-//!   (SVGAnimatedString, SVGAnimatedEnumeration). Computed again on read after any
-//!   change (`values_dirty`); the DOM attribute itself never changes.
+//! - The animated values: each target attribute's sandwich of contributing
+//!   <set>, <animate> and <animateTransform> elements, folded lowest
+//!   priority first over the attribute's base value (SMIL Animation 3.5:
+//!   later begin is higher, then later in tree order; "each additive
+//!   animation adds its effect to the result of all sandwich layers
+//!   below"), as the CSS property sandwich is (computedOverrideBlock). An
+//!   <animate>'s value comes from its animation function
+//!   (animation_function.zig) in the attribute's type (attribute_types.zig):
+//!   a string, enumeration or boolean discretely here, every typed attribute
+//!   through dom.svg_animation_values (lane svgtyped1, batch D). Read by the
+//!   SVG DOM's animVal; computed again on read after any change
+//!   (`values_dirty`); the DOM attribute itself never changes.
 //!
 //! Lifetimes. The per-element states are their impls' (SVGAnimationElement
 //! owns an `AnimationState`, SVGSVGElement a `Timeline`), reached through
@@ -80,6 +85,8 @@ const timed = @import("timed_element.zig");
 const animation_function = @import("animation_function.zig");
 const attribute_types = @import("attribute_types.zig");
 const css_values = @import("css_values.zig");
+const svg_animation_values = @import("../svg_animation_values.zig");
+const svg_lengths = @import("../svg_lengths.zig");
 const effect_stack = @import("../animations/effect_stack.zig");
 const TimeContainer = @import("time_container.zig").TimeContainer;
 
@@ -969,9 +976,11 @@ fn recomputeValues(document: *runtime.Instance, state: *DocumentState) void {
     state.styles.clearRetainingCapacity();
     state.computed.clearRetainingCapacity();
     state.values_dirty = false;
-    // The animation each entry of `state.values` took its value from.
-    var sources: std.ArrayListUnmanaged(*TimedElement) = .empty;
-    defer sources.deinit(allocator);
+    var attribute_candidates: std.ArrayListUnmanaged(AttributeCandidate) = .empty;
+    defer {
+        for (attribute_candidates.items) |candidate| if (candidate.namespace) |ns| allocator.free(ns);
+        attribute_candidates.deinit(allocator);
+    }
     var css_candidates: std.ArrayListUnmanaged(CssCandidate) = .empty;
     defer css_candidates.deinit(allocator);
     for (state.timelines.items) |link| {
@@ -986,15 +995,20 @@ fn recomputeValues(document: *runtime.Instance, state: *DocumentState) void {
             const target = targetElement(animation) orelse continue;
             const view = element_data.of(animation.element) orelse continue;
             const kind = kindOf(view.name.local_name) orelse continue;
-            if (kind != .set and kind != .animate) continue;
+            // TODO(animateMotion): no value of its own here yet.
+            if (kind == .animate_motion) continue;
             const attribute_name = view.findValue(null, "attributeName") orelse continue;
             // SVG Animations 2 2.6: "the implementation must first search
             // through the list of CSS properties for a matching property
             // name" - the properties an SVG element's presentation
             // attributes name (Blink SVGElement::CssPropertyIdForSVGAttributeName;
-            // Gecko SMILCSSProperty::IsPropertyAnimatable).
+            // Gecko SMILCSSProperty::IsPropertyAnimatable). <animateTransform>
+            // animates the transform list itself (2.16): its value is the
+            // attribute's, read by animVal; the computed transform style it
+            // gives in Chrome and Firefox (Safari reports none) is queue item
+            // 155.
             const target_name = svgName(target) orelse continue;
-            if (std.mem.indexOfScalar(u8, attribute_name, ':') == null and
+            if (kind != .animate_transform and std.mem.indexOfScalar(u8, attribute_name, ':') == null and
                 css.svg_presentation.lookup(svg_namespace, target_name, attribute_name) != null)
             {
                 var candidate: CssCandidate = .{ .target = target, .property = attribute_name, .value = "", .source = timed_element, .time = time };
@@ -1009,49 +1023,177 @@ fn recomputeValues(document: *runtime.Instance, state: *DocumentState) void {
                     else => unreachable,
                 }
                 css_candidates.append(allocator, candidate) catch continue;
+                // SVG 2's geometry properties are also SVG DOM lengths
+                // (SVGRectElement.x, SVGCircleElement.r, ...): their animVal
+                // is the animation's value in that type, units and all, as
+                // Blink's is (an SVGAnimatedLength whose value the
+                // presentation style maps: SVGAnimatedPropertyBase::
+                // HasPresentationAttributeMapping), so they get an attribute
+                // sandwich too, which only the SVG DOM reads.
+                if (geometryLength(attribute_name)) {
+                    attribute_candidates.append(allocator, .{
+                        .target = target,
+                        .target_name = target_name,
+                        .namespace = null,
+                        .local_name = attribute_name,
+                        .animation = animation.element,
+                        .kind = kind,
+                        .source = timed_element,
+                        .time = time,
+                    }) catch {};
+                }
                 continue;
             }
             const name = resolveAttributeName(allocator, animation.element, attribute_name) orelse continue;
-            var namespace = name.namespace;
-            defer if (namespace) |ns| allocator.free(ns);
-            const to = switch (kind) {
-                .set => view.findValue(null, "to") orelse continue,
-                .animate => animateAttributeValue(allocator, view, timed_element, time, target_name, namespace, name.local_name) orelse continue,
-                else => unreachable,
-            };
-            const existing: ?usize = for (state.values.items, 0..) |entry, i| {
-                if (entry.target.instance == target and optionalEql(entry.namespace, namespace) and std.mem.eql(u8, entry.local_name, name.local_name)) break i;
-            } else null;
-            if (existing) |i| {
-                // The sandwich: the higher-priority animation's value wins.
-                if (!timed_element.isHigherPriorityThan(sources.items[i], time)) continue;
-                const copy = allocator.dupe(u8, to) catch continue;
-                allocator.free(state.values.items[i].value);
-                state.values.items[i].value = copy;
-                sources.items[i] = timed_element;
-                continue;
-            }
-            const local_copy = allocator.dupe(u8, name.local_name) catch continue;
-            const value_copy = allocator.dupe(u8, to) catch {
-                allocator.free(local_copy);
+            attribute_candidates.append(allocator, .{
+                .target = target,
+                .target_name = target_name,
+                .namespace = name.namespace,
+                .local_name = name.local_name,
+                .animation = animation.element,
+                .kind = kind,
+                .source = timed_element,
+                .time = time,
+            }) catch {
+                if (name.namespace) |ns| allocator.free(ns);
                 continue;
             };
-            sources.append(allocator, timed_element) catch {
-                allocator.free(local_copy);
-                allocator.free(value_copy);
-                continue;
-            };
-            state.values.append(allocator, .{ .target = Link.to(target), .namespace = namespace, .local_name = local_copy, .value = value_copy }) catch {
-                _ = sources.pop();
-                allocator.free(local_copy);
-                allocator.free(value_copy);
-                continue;
-            };
-            namespace = null;
         }
     }
+    foldAttributes(allocator, state, attribute_candidates.items);
     const specified = splitComputed(allocator, state, css_candidates.items);
     buildStyles(document, state, specified);
+}
+
+/// SVG 2's geometry properties (geometry.html) that the SVG DOM reflects as
+/// lengths: x, y, width, height (rect, svg, image, foreignObject, use), cx,
+/// cy, r (circle, ellipse), rx, ry (rect, ellipse).
+fn geometryLength(name: []const u8) bool {
+    const names = [_][]const u8{ "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry" };
+    for (names) |n| if (std.mem.eql(u8, n, name)) return true;
+    return false;
+}
+
+/// One SVG attribute an animation sets, before the sandwiches are folded:
+/// its strings borrowed from the target's and the animation element's
+/// attributes (no attribute changes during recomputeValues), `namespace`
+/// OWNED.
+const AttributeCandidate = struct {
+    target: *runtime.Instance,
+    target_name: []const u8,
+    namespace: ?[]u8,
+    local_name: []const u8,
+    /// The <set>, <animate> or <animateTransform> element.
+    animation: *runtime.Instance,
+    kind: Kind,
+    source: *TimedElement,
+    time: Time,
+
+    fn sameAttribute(a: AttributeCandidate, b: AttributeCandidate) bool {
+        return a.target == b.target and optionalEql(a.namespace, b.namespace) and std.mem.eql(u8, a.local_name, b.local_name);
+    }
+};
+
+/// Each (target, attribute)'s sandwich (SMIL Animation 3.5), folded into
+/// `state.values`: grouped in place by a sort on target, attribute and then
+/// priority, ascending - the order splitComputed gives the CSS property
+/// layers.
+fn foldAttributes(allocator: Allocator, state: *DocumentState, candidates: []AttributeCandidate) void {
+    std.mem.sort(AttributeCandidate, candidates, {}, struct {
+        fn lessThan(_: void, a: AttributeCandidate, b: AttributeCandidate) bool {
+            if (a.target != b.target) return @intFromPtr(a.target) < @intFromPtr(b.target);
+            const by_namespace = std.mem.order(u8, a.namespace orelse "", b.namespace orelse "");
+            if (by_namespace != .eq) return by_namespace == .lt;
+            const by_name = std.mem.order(u8, a.local_name, b.local_name);
+            if (by_name != .eq) return by_name == .lt;
+            return b.source.isHigherPriorityThan(a.source, a.time);
+        }
+    }.lessThan);
+    var start: usize = 0;
+    while (start < candidates.len) {
+        var end = start + 1;
+        while (end < candidates.len and candidates[end].sameAttribute(candidates[start])) end += 1;
+        foldAttribute(allocator, state, candidates[start..end]) catch {};
+        start = end;
+    }
+}
+
+/// One attribute's sandwich, lowest priority first (SMIL Animation 3.5),
+/// over the attribute's base value - its text, or none when it is absent
+/// (Blink SVGAnimateElement::ResetAnimatedType reads the base value the
+/// same way): a <set> replaces the layers below with its value; an
+/// <animate> or <animateTransform> gives its value over them (to-, by- and
+/// additive animation combine with the layer below, 3.2.2 and 3.3.6); a
+/// layer with no effect leaves them. The top's value is the attribute's
+/// animated value.
+fn foldAttribute(allocator: Allocator, state: *DocumentState, layers: []const AttributeCandidate) Allocator.Error!void {
+    const first = layers[0];
+    const base: ?[]const u8 = blk: {
+        const data = element_data.of(first.target) orelse break :blk null;
+        const entry = element_data.getAttributeByNamespaceAndLocalName(data, first.namespace, first.local_name) orelse break :blk null;
+        break :blk entry.value;
+    };
+    var current: ?[]u8 = null;
+    defer if (current) |c| allocator.free(c);
+    for (layers) |layer| {
+        const below: ?[]const u8 = current orelse base;
+        const next = (try layerValue(allocator, layer, below)) orelse continue;
+        if (current) |c| allocator.free(c);
+        current = next;
+    }
+    const value = current orelse return;
+    const local_copy = try allocator.dupe(u8, first.local_name);
+    errdefer allocator.free(local_copy);
+    const namespace_copy: ?[]u8 = if (first.namespace) |ns| try allocator.dupe(u8, ns) else null;
+    errdefer if (namespace_copy) |ns| allocator.free(ns);
+    try state.values.append(allocator, .{ .target = Link.to(first.target), .namespace = namespace_copy, .local_name = local_copy, .value = value });
+    current = null;
+}
+
+/// One layer's value over `below` (the layer below's value, or the base
+/// value), OWNED; null when the layer has no effect.
+fn layerValue(allocator: Allocator, layer: AttributeCandidate, below: ?[]const u8) Allocator.Error!?[]u8 {
+    const view = element_data.of(layer.animation) orelse return null;
+    switch (layer.kind) {
+        // <set>: the value is its 'to' attribute (SVG Animations 2 2.14).
+        .set => return try allocator.dupe(u8, view.findValue(null, "to") orelse return null),
+        .animate => {
+            const value_type = attribute_types.ofAttribute(layer.target_name, layer.namespace, layer.local_name) orelse
+                (if (layer.namespace == null and geometryLength(layer.local_name)) attribute_types.Type.length else return null);
+            switch (value_type) {
+                .string, .enumeration, .boolean => {
+                    const value = animateAttributeValue(allocator, view, layer.source, layer.time, layer.target_name, layer.namespace, layer.local_name) orelse return null;
+                    return try allocator.dupe(u8, value);
+                },
+                else => {},
+            }
+            // A typed attribute (dom.svg_animation_values): its values
+            // parsed, combined and written in its own type, lengths in the
+            // target's context and the attribute's direction - Blink
+            // SVGAnimateElement::CalculateAnimationValue through each SVG
+            // property type's CalculateAnimatedValue (SVGLength::
+            // CalculateAnimatedValue: the "from" length in the "to" one's
+            // unit).
+            var function = animationFunction(allocator, view, layer.source, value_type.supportsAddition()) orelse return null;
+            defer function.deinit();
+            const progress = layer.source.calculateProgress(layer.time);
+            return svg_animation_values.animateValue(allocator, value_type, &function, progress.fraction, progress.repeat, below, .{
+                .element = layer.target,
+                .direction = svg_lengths.directionOf(layer.local_name),
+            });
+        },
+        .animate_transform => {
+            // <animateTransform> animates a transform list attribute only
+            // (2.16): transform, gradientTransform, patternTransform.
+            const value_type = attribute_types.ofAttribute(layer.target_name, layer.namespace, layer.local_name) orelse return null;
+            if (value_type != .transform_list) return null;
+            var function = animationFunction(allocator, view, layer.source, true) orelse return null;
+            defer function.deinit();
+            const progress = layer.source.calculateProgress(layer.time);
+            return svg_animation_values.animateTransformValue(allocator, view.findValue(null, "type"), &function, progress.fraction, progress.repeat, below);
+        },
+        .animate_motion => return null,
+    }
 }
 
 /// Every (target, property) with a computed layer moves its whole sandwich
@@ -1176,12 +1318,8 @@ fn animateAttributeValue(allocator: Allocator, view: anytype, timed_element: *co
     const value_type = attribute_types.ofAttribute(target_name, namespace, local_name) orelse return null;
     switch (value_type) {
         .string, .enumeration, .boolean => {},
-        // TODO(queue 133, typed SVG DOM): numbers, lengths, angles, lists,
-        // rects, points, preserveAspectRatio and the rest need their SVG DOM
-        // types to parse, interpolate and serialize (Blink
-        // SVGAnimateElement::CreatePropertyForAttributeAnimation); their
-        // SVGAnimated* animVal readers are not built yet, so no animated
-        // value is produced for them.
+        // Every typed attribute's value is dom.svg_animation_values'
+        // (layerValue).
         else => return null,
     }
     var function = animationFunction(allocator, view, timed_element, false) orelse return null;

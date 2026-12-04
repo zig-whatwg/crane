@@ -37,11 +37,15 @@ pub fn sawRan(output: []const u8) bool {
     return std.mem.indexOf(u8, output, "ran 42") != null;
 }
 
-/// The banner line `crane <version> (<sha>)` in `output`, or "".
+/// The banner line `<name> <version> (<sha>)` in `output` - `crane`, or a
+/// nightly's `crane-nightly` (tools/crane_channel.zig) - or "".
 pub fn bannerOf(output: []const u8) []const u8 {
     var lines = std.mem.splitScalar(u8, output, '\n');
     while (lines.next()) |line| {
-        if (std.mem.startsWith(u8, line, "crane ") and std.mem.endsWith(u8, line, ")")) return line;
+        if (!std.mem.endsWith(u8, line, ")")) continue;
+        for ([_][]const u8{ "crane ", "crane-nightly " }) |name| {
+            if (std.mem.startsWith(u8, line, name)) return line;
+        }
     }
     return "";
 }
