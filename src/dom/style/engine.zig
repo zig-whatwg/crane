@@ -377,13 +377,13 @@ pub const StyleEngine = struct {
     }
 
     /// A change the style invalidation handled (invalidation.zig): its tree
-    /// version move leaves the style tree version, and when it invalidated
-    /// a style the next step-16 update walks the marked paths. Unrecorded
-    /// when the record cannot be made: the move stands.
-    pub fn domChangeHandled(self: *StyleEngine, invalidated: bool) void {
+    /// version move leaves the style tree version, and the next step-16
+    /// update walks the marked paths. Unrecorded when the record cannot be
+    /// made: the move stands.
+    pub fn domChangeHandled(self: *StyleEngine) void {
         const rare = self.ensureRare() catch return;
         rare.invalidation.handled +%= 1;
-        if (invalidated) rare.invalidation.pending = true;
+        rare.invalidation.pending = true;
     }
 
     /// The names the active sheets' selectors - the user agent's, the

@@ -52,7 +52,9 @@
 //! attribute off the allowlist, a namespaced one, a name a selector reaches
 //! in a way not modelled, a selector it cannot read, an ancestor with no
 //! style state to mark, a change made while a style resolves, an element of
-//! a use element's shadow tree - returns without handling the change, and
+//! a use element's shadow tree - and every change with nothing to gain (an
+//! element out of the document, a document whose style was never read)
+//! returns without handling the change, and
 //! the tree version's move makes every style of the document stale, as it
 //! did before this file. So do every child-list and character data change
 //! (queue 211: Blink's ChildrenAffectedBy* flags, WebKit's
@@ -333,22 +335,24 @@ fn elementSibling(node: *NodeBase, comptime forward: bool) ?*NodeBase {
 /// and every style of the document is stale, as before.
 pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old: ?[]const u8, new: ?[]const u8, namespace: ?[]const u8) void {
     if (namespace != null) return;
-    if (modelled(local_name) == null) return;
     const node = instance_bridge.getNodeBase(element) orelse return;
+    // An element out of the document has no style to invalidate (Blink's
+    // ShouldSkipInvalidationFor: !InActiveDocument): the tree version's move
+    // stands, which the insertion that brings it back moves anyway. First,
+    // and before any lookup: script builds detached trees attribute by
+    // attribute (tests/perf's dom.setter-loop, dom.class-list).
+    if (!node.is_connected) return;
+    if (modelled(local_name) == null) return;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
     const engine = hooks.engineOf(document) orelse return;
+    // A document whose style was never read has none cached: the move
+    // costs nothing.
+    if (!engine.hasActiveSheets()) return;
     if (refcount.treeVersion(document) == null) return;
     // A change made while a style of the document resolves (an animated
     // attribute) is not modelled: Blink skips invalidation in style recalc
     // (StyleEngine::ShouldSkipInvalidationFor).
     if (engine.resolving) return;
-    // No style to invalidate: an element out of the document has none
-    // (Blink's ShouldSkipInvalidationFor: !InActiveDocument), and a document
-    // whose style was never read has none cached.
-    if (!node.is_connected or !engine.hasActiveSheets()) {
-        engine.domChangeHandled(false);
-        return;
-    }
     // An element of a use element's shadow tree matches another tree's
     // sheets (svg_use_shadow.ruleSourceOf): not modelled.
     if (inUseShadowTree(node)) return;
@@ -367,7 +371,7 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     } else if (relation.next_sibling) {
         if (elementSibling(node, true)) |sibling| if (!invalidate(sibling)) return;
     }
-    engine.domChangeHandled(true);
+    engine.domChangeHandled();
 }
 
 fn inUseShadowTree(node: *NodeBase) bool {
