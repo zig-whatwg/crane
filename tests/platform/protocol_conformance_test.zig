@@ -185,6 +185,56 @@ test "the platform's declarations: name, identity, browser options" {
     _ = options;
 }
 
+/// What systemTrustAnchors handed over (GitHub #132).
+const TrustAnchorTally = struct {
+    trusted: usize = 0,
+    denied: usize = 0,
+    /// Anything that is not one DER SEQUENCE.
+    malformed: usize = 0,
+    isrg_root_x1: bool = false,
+    globalsign_root_e46: bool = false,
+
+    /// SHA-256 of ISRG Root X1 (in macOS's system domain, /etc/ssl/cert.pem
+    /// and the Debian/Ubuntu bundle) and of GlobalSign Root E46 (in macOS's
+    /// system domain and Ubuntu's bundle, NOT in macOS's /etc/ssl/cert.pem).
+    const isrg_root_x1_sha256 = [32]u8{ 0x96, 0xbc, 0xec, 0x06, 0x26, 0x49, 0x76, 0xf3, 0x74, 0x60, 0x77, 0x9a, 0xcf, 0x28, 0xc5, 0xa7, 0xcf, 0xe8, 0xa3, 0xc0, 0xaa, 0xe1, 0x1a, 0x8f, 0xfc, 0xee, 0x05, 0xc0, 0xbd, 0xdf, 0x08, 0xc6 };
+    const globalsign_root_e46_sha256 = [32]u8{ 0xcb, 0xb9, 0xc4, 0x4d, 0x84, 0xb8, 0x04, 0x3e, 0x10, 0x50, 0xea, 0x31, 0xa6, 0x9f, 0x51, 0x49, 0x55, 0xd7, 0xbf, 0xd2, 0xe2, 0xc6, 0xb4, 0x93, 0x01, 0x01, 0x9a, 0xd6, 0x1d, 0x9f, 0x50, 0x58 };
+
+    fn add(context: ?*anyopaque, kind: platform.TrustAnchorKind, der: platform.Bytes) callconv(.c) void {
+        const self: *TrustAnchorTally = @ptrCast(@alignCast(context.?));
+        const bytes = der.slice();
+        // A DER certificate: one SEQUENCE with a long-form length covering
+        // the rest exactly.
+        if (bytes.len < 4 or bytes[0] != 0x30 or bytes[1] != 0x82 or (@as(usize, bytes[2]) << 8 | bytes[3]) + 4 != bytes.len) self.malformed += 1;
+        switch (kind) {
+            .trusted => self.trusted += 1,
+            .denied => self.denied += 1,
+        }
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+        if (kind == .trusted and std.mem.eql(u8, &digest, &isrg_root_x1_sha256)) self.isrg_root_x1 = true;
+        if (kind == .trusted and std.mem.eql(u8, &digest, &globalsign_root_e46_sha256)) self.globalsign_root_e46 = true;
+    }
+};
+
+test "systemTrustAnchors answers the platform's trust store: DER certificates, the public roots among them (GitHub #132)" {
+    var tally: TrustAnchorTally = .{};
+    platform.systemTrustAnchors(testing.allocator, null, .{ .context = &tally, .add = TrustAnchorTally.add });
+    try testing.expectEqual(@as(usize, 0), tally.malformed);
+    if (platform.capabilities.system_trust_store == .unsupported) {
+        // kit/headless: no platform anchors (iOS; darwin built for another OS).
+        try testing.expectEqual(@as(usize, 0), tally.trusted + tally.denied);
+        return;
+    }
+    // macOS's system domain holds 157 roots (macOS 27), Ubuntu 26.04's bundle
+    // 112, macOS's /etc/ssl/cert.pem 128.
+    try testing.expect(tally.trusted >= 50);
+    try testing.expect(tally.isrg_root_x1);
+    // darwin reads the trust settings domains, not /etc/ssl/cert.pem: it has
+    // a root the file lacks.
+    if (platform.capabilities.system_trust_store == .native) try testing.expect(tally.globalsign_root_e46);
+}
+
 test "general_memory policy: platform declares GeneralMemoryPolicy and general_memory" {
     try testing.expectEqual(platform.GeneralMemoryPolicy.crane_pools, platform.general_memory);
     try testing.expectEqual(platform.general_memory, platform.adapter.general_memory);
