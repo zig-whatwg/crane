@@ -137,11 +137,25 @@ pub fn tryInstall(slots: *OwnerSlots, owner: Owner) error{OwnerSlotsFull}!void {
 
 /// "Destroy a document": discard every request and its queued delivery in
 /// `realm`, firing nothing. Kept separate from the live document's abort.
+///
+/// HTML "abort a document" step 2: "Cancel any instances of the fetch
+/// algorithm in the context of document, discarding any tasks queued for
+/// them, and discarding any further data received from the network for
+/// them." Each fetch owner discards its own first; then the fetch group of
+/// the realm's Window is terminated (Fetch §2.4: every fetch record not
+/// done and not keepalive is terminated, a keepalive one goes on), so that
+/// no fetch of the document outlives its realm - one no owner discarded was
+/// swept only after the realm ended, and its end read the freed Window
+/// (GH #111). It runs while the realm still stands: "destroy a document"
+/// runs its abort (step 2) before the realm ends.
 pub fn abortAll(realm: runtime.Context) void {
     for (cancelers.read()) |slot| {
-        const owner = slot orelse return;
+        const owner = slot orelse break;
         owner.discard(realm);
     }
+    const fetches = @import("agent_fetches.zig").of(realm) orelse return;
+    const global = @import("global_settings.zig").liveGlobalOf(realm) orelse return;
+    _ = fetches.terminateGroup(global);
 }
 
 /// HTML "abort a document" step 2: abort this document's requests with their
