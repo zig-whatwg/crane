@@ -25,10 +25,11 @@ const BrowserHost = browser_mod.BrowserHost;
 const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true });
 
 /// Four workers, each fetching /data.json one request after another; each
-/// says `fetching` after its first answer, and its count when asked.
+/// says `fetching` after its first answer, and its count when asked. A blob
+/// worker's base URL is its blob URL, so the fetch names the page's origin.
 const start_workers =
     \\window.log = [];
-    \\const source = "let n = 0; const go = () => fetch('/data.json').then((r) => r.text()).then(() => { n += 1; if (n === 1) postMessage('fetching'); setTimeout(go, 1); }, () => setTimeout(go, 1)); onmessage = () => postMessage('count ' + n); go();";
+    \\const source = "let n = 0; const go = () => fetch('" + location.origin + "/data.json').then((r) => r.text()).then(() => { n += 1; if (n === 1) postMessage('fetching'); setTimeout(go, 1); }, () => setTimeout(go, 1)); onmessage = () => postMessage('count ' + n); go();";
     \\const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
     \\window.ws = [0, 1, 2, 3].map(() => { const w = new Worker(url); w.onmessage = (e) => log.push(e.data); return w; });
     \\0
