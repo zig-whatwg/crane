@@ -379,7 +379,8 @@ const RequestPayload = struct {
     /// keyed on its node document: Fullscreen runs these steps "in
     /// parallel" and names no task, and for an element adopted into a frame
     /// that is then removed Firefox 161 and Safari 27.0 still reject its
-    /// promise (Chrome 157 drops it) - lane queuetask1's probe, 2026-12-04.
+    /// promise (Chrome 157 drops it) - lane queuetask1's probe, 2026-12-04
+    /// ([ruling queuetask1-6]: golden rule 2, the majority by mechanism).
     pub const queued_given_relevant_global = true;
 
     capability: engine.PromiseCapability,
@@ -547,7 +548,8 @@ const ExitPayload = struct {
     /// keyed on its node document: Fullscreen runs these steps "in
     /// parallel" and names no task, and for an element adopted into a frame
     /// that is then removed Firefox 161 and Safari 27.0 still reject its
-    /// promise (Chrome 157 drops it) - lane queuetask1's probe, 2026-12-04.
+    /// promise (Chrome 157 drops it) - lane queuetask1's probe, 2026-12-04
+    /// ([ruling queuetask1-6]: golden rule 2, the majority by mechanism).
     pub const queued_given_relevant_global = true;
 
     capability: ?engine.PromiseCapability,
