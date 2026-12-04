@@ -193,7 +193,10 @@ fn interfaceCheck(comptime secure: bool) []const u8 {
         \\  if (Option.prototype !== HTMLOptionElement.prototype || Audio.prototype !== HTMLAudioElement.prototype) bad.push('Option/Audio');
         \\  const made = new Document().implementation.createHTMLDocument('t');
         \\  if (Object.getPrototypeOf(made.body) !== HTMLBodyElement.prototype) bad.push('a wrapper of a new document');
-        \\  if (exposed < 700) bad.push('only ' + exposed + ' exposed');
+        \\  // A floor against a broken table, not a count (each entry is checked above):
+        \\  // 681 on a secure Window once lane exposure1 (#30) left off the interface
+        \\  // objects no browser exposes; an insecure one has fewer.
+        \\  if (exposed < 500) bad.push('only ' + exposed + ' exposed');
         \\  return bad.slice(0, 12).join('; ') || 'ok';
         \\})()
     ;
@@ -226,7 +229,10 @@ fn workerInterfaceCheck(comptime secure: bool) []const u8 {
         \\  if (!(globalThis instanceof DedicatedWorkerGlobalScope)) bad.push('the global is no DedicatedWorkerGlobalScope');
         \\  if (!(globalThis instanceof WorkerGlobalScope)) bad.push('the global is no WorkerGlobalScope');
         \\  for (const n of ['Window', 'Document', 'HTMLDocument', 'Image', 'webkitURL']) if (n in globalThis) bad.push('present on a worker: ' + n);
-        \\  if (exposed < 200) bad.push('only ' + exposed + ' exposed');
+        \\  // A floor against a broken table, not a count (each entry is checked above):
+        \\  // 188 in a secure dedicated worker once lane exposure1 (#30) left off the
+        \\  // interface objects no browser exposes; the secure check holds it.
+        \\  if (SECURE && exposed < 150) bad.push('only ' + exposed + ' exposed');
         \\  return bad.slice(0, 12).join('; ') || 'ok';
         \\})()
     ;
