@@ -405,6 +405,28 @@ test "crane CLI: a nightly's default profile root is its own, never a release's 
     }
 }
 
+test "crane CLI: each channel keeps one crash log of its own (macOS ~/Library/Logs/Crane[ Nightly]/crashes.log, XDG state crane[-nightly]/crashes.log)" {
+    const release = (try crane.crashLogPath(testing.allocator, .release)) orelse return error.SkipZigTest;
+    defer testing.allocator.free(release);
+    const nightly = (try crane.crashLogPath(testing.allocator, .nightly)).?;
+    defer testing.allocator.free(nightly);
+    try testing.expect(!std.mem.eql(u8, release, nightly));
+    switch (@import("builtin").os.tag) {
+        .macos => {
+            try testing.expectStringEndsWith(release, "/Library/Logs/Crane/crashes.log");
+            try testing.expectStringEndsWith(nightly, "/Library/Logs/Crane Nightly/crashes.log");
+        },
+        else => {
+            try testing.expectStringEndsWith(release, "/crane/crashes.log");
+            try testing.expectStringEndsWith(nightly, "/crane-nightly/crashes.log");
+            // Logs are state, not data: never in the profile root's directory.
+            const data = (try dataDirectory(.release)).?;
+            defer testing.allocator.free(data);
+            try testing.expect(!std.mem.startsWith(u8, release, data));
+        },
+    }
+}
+
 /// Run the channel fixture - a binary that prints what crane_channel's
 /// snapshot lookup finds for the running executable - through `argv0`.
 fn lookUp(a: std.mem.Allocator, argv0: []const u8, channel: Channel) ![]const u8 {
