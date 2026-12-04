@@ -104,6 +104,9 @@ pub const Options = struct {
     mcp_tls: bool = false,
     mcp_cert: ?[]const u8 = null,
     mcp_key: ?[]const u8 = null,
+    /// `--mcp-token-file=<path>`: the HTTP MCP server's bearer token, kept
+    /// across restarts (`resolveMcpToken`).
+    mcp_token_file: ?[]const u8 = null,
     /// chrome-devtools-mcp's `--filesystemRoot` / `--workspace` (repeatable;
     /// also `--filesystem-root`): the directories MCP tools may read and
     /// write. None: the OS temp directory (devtools.mcp.paths).
@@ -787,6 +790,10 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
             options.mcp_key = value;
             continue;
         }
+        if (try takeFlagValue(args, &index, "--mcp-token-file")) |value| {
+            options.mcp_token_file = value;
+            continue;
+        }
         if (try takeFlagValue(args, &index, "--remote-allow-origins")) |value| {
             options.remote_allow_origins = value;
             continue;
@@ -886,6 +893,192 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
         if (!options.mcp_port_explicit) options.mcp_port = null;
     }
     return options;
+}
+
+// ============================================================================
+// The HTTP MCP server's bearer token (GitHub #110)
+// ============================================================================
+
+/// The environment variable that sets the HTTP MCP server's bearer token.
+pub const mcp_token_variable = "CRANE_MCP_TOKEN";
+/// A host's token is at least this long: 32 characters of a 64-symbol
+/// alphabet are 192 bits, 32 hex digits 128 (the generated token is 256).
+pub const min_mcp_token_len = 32;
+pub const max_mcp_token_len = 512;
+
+/// Whether `token` may be a bearer token: `min_mcp_token_len` to
+/// `max_mcp_token_len` characters of RFC 6750 2.1's b64token - ALPHA, DIGIT,
+/// "-", ".", "_", "~", "+", "/", then any "=" padding - so it travels in an
+/// Authorization header unchanged.
+pub fn isValidMcpToken(token: []const u8) bool {
+    if (token.len < min_mcp_token_len or token.len > max_mcp_token_len) return false;
+    var padding = false;
+    for (token) |c| {
+        if (c == '=') {
+            padding = true;
+            continue;
+        }
+        if (padding) return false;
+        const ok = std.ascii.isAlphanumeric(c) or c == '-' or c == '.' or c == '_' or c == '~' or c == '+' or c == '/';
+        if (!ok) return false;
+    }
+    return token[0] != '=';
+}
+
+/// Where the HTTP MCP server's token came from, for the startup banner.
+pub const McpTokenSource = enum {
+    /// None given: the server makes a fresh one each start (printed).
+    per_start,
+    /// `CRANE_MCP_TOKEN`.
+    variable,
+    /// `--mcp-token-file`, which held one.
+    file_read,
+    /// `--mcp-token-file`, which did not exist: a new one written there.
+    file_created,
+};
+
+/// The token a front end hands the HTTP MCP server.
+pub const McpToken = struct {
+    /// OWNED; null: the server's own fresh one.
+    token: ?[]u8 = null,
+    source: McpTokenSource = .per_start,
+    /// The token file (borrowed from the options).
+    file: ?[]const u8 = null,
+
+    pub fn deinit(self: *McpToken, allocator: std.mem.Allocator) void {
+        if (self.token) |t| {
+            std.crypto.secureZero(u8, t);
+            allocator.free(t);
+        }
+        self.token = null;
+    }
+};
+
+pub const McpTokenError = error{
+    /// Both `--mcp-token-file` and `CRANE_MCP_TOKEN`.
+    McpTokenTwice,
+    /// `--mcp-token-file` with no HTTP MCP server to use it.
+    McpTokenFileUnused,
+    /// `CRANE_MCP_TOKEN` is not a token `isValidMcpToken` accepts.
+    InvalidMcpTokenVariable,
+    /// The token file's content is not a token `isValidMcpToken` accepts.
+    InvalidMcpTokenFile,
+    /// The token file may be read or written by other users, or is not
+    /// this user's (`McpTokenProblem.refusal`).
+    McpTokenFileShared,
+    /// The token file could not be read or written
+    /// (`McpTokenProblem.platform_error`).
+    McpTokenFileFailed,
+    OutOfMemory,
+};
+
+/// What `writeMcpTokenError` says about a failure beyond its name.
+pub const McpTokenProblem = struct {
+    refusal: ?@import("platform").PrivateFileRefusal = null,
+    platform_error: ?anyerror = null,
+};
+
+/// The token for the HTTP MCP server: `CRANE_MCP_TOKEN` (`variable`, its
+/// value or null), or `--mcp-token-file` - read when the file exists (it
+/// must be this user's alone: platform.readFilePrivate), else a new
+/// 256-bit token (64 hex digits) written there, readable and writable by its
+/// owner only (platform.writeFilePrivate; its directory must exist) - or,
+/// with neither, none: the server's fresh one per start, as before. The
+/// file's trailing whitespace is not part of the token. `http`: whether this
+/// command line serves MCP over HTTP; the flag without it is an error, the
+/// variable without it is ignored (it may be set for every program).
+/// Never puts a token in an error.
+pub fn resolveMcpToken(allocator: std.mem.Allocator, options: Options, variable: ?[]const u8, http: bool, problem: *McpTokenProblem) McpTokenError!McpToken {
+    const platform = @import("platform");
+    problem.* = .{};
+    if (options.mcp_token_file != null and variable != null) return error.McpTokenTwice;
+    if (options.mcp_token_file != null and !http) return error.McpTokenFileUnused;
+    if (!http) return .{};
+    if (variable) |value| {
+        if (!isValidMcpToken(value)) return error.InvalidMcpTokenVariable;
+        return .{ .token = try allocator.dupe(u8, value), .source = .variable };
+    }
+    const path = options.mcp_token_file orelse return .{};
+    const read = platform.readFilePrivate(allocator, platform.Str.from(path), max_mcp_token_len + 64) catch |err| switch (err) {
+        error.NotFound => {
+            var random: [32]u8 = undefined;
+            platform.fillRandom(&random);
+            defer std.crypto.secureZero(u8, &random);
+            var hex = std.fmt.bytesToHex(random, .lower);
+            defer std.crypto.secureZero(u8, &hex);
+            var line: [hex.len + 1]u8 = undefined;
+            @memcpy(line[0..hex.len], &hex);
+            line[hex.len] = '\n';
+            defer std.crypto.secureZero(u8, &line);
+            platform.writeFilePrivate(platform.Str.from(path), platform.Bytes.from(&line)) catch |write_err| {
+                problem.platform_error = write_err;
+                return error.McpTokenFileFailed;
+            };
+            return .{ .token = try allocator.dupe(u8, &hex), .source = .file_created, .file = path };
+        },
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {
+            problem.platform_error = err;
+            return error.McpTokenFileFailed;
+        },
+    };
+    switch (read) {
+        .refused => |refusal| {
+            problem.refusal = refusal;
+            return error.McpTokenFileShared;
+        },
+        .bytes => |bytes| {
+            defer {
+                std.crypto.secureZero(u8, bytes);
+                allocator.free(bytes);
+            }
+            const token = std.mem.trimEnd(u8, bytes, " \t\r\n");
+            if (!isValidMcpToken(token)) return error.InvalidMcpTokenFile;
+            return .{ .token = try allocator.dupe(u8, token), .source = .file_read, .file = path };
+        },
+    }
+}
+
+/// What a front end prints for a `resolveMcpToken` failure. No token, read
+/// or given, is ever printed.
+pub fn writeMcpTokenError(w: *std.Io.Writer, program: []const u8, err: McpTokenError, options: Options, problem: McpTokenProblem) std.Io.Writer.Error!void {
+    const path = options.mcp_token_file orelse "";
+    switch (err) {
+        error.McpTokenTwice => try w.print("{s}: --mcp-token-file and {s} both set the MCP bearer token: use one\n", .{ program, mcp_token_variable }),
+        error.McpTokenFileUnused => try w.print("{s}: --mcp-token-file: no HTTP MCP server to use it (it needs --mcp-port; MCP over stdio takes no token)\n", .{program}),
+        error.InvalidMcpTokenVariable => try w.print("{s}: {s}: not a usable token: {d} to {d} characters of A-Z a-z 0-9 - . _ ~ + / (then = padding)\n", .{ program, mcp_token_variable, min_mcp_token_len, max_mcp_token_len }),
+        error.InvalidMcpTokenFile => try w.print("{s}: --mcp-token-file={s}: not a usable token: {d} to {d} characters of A-Z a-z 0-9 - . _ ~ + / (then = padding); delete the file for a new one\n", .{ program, path, min_mcp_token_len, max_mcp_token_len }),
+        error.McpTokenFileShared => {
+            const refusal = problem.refusal orelse @import("platform").PrivateFileRefusal{ .permissions = 0, .other_owner = false };
+            if (refusal.other_owner) {
+                try w.print("{s}: --mcp-token-file={s}: refused: another user owns it\n", .{ program, path });
+            } else {
+                try w.print("{s}: --mcp-token-file={s}: refused: other users may read or write it (mode {o:0>4}); run chmod 600 on it\n", .{ program, path, refusal.permissions });
+            }
+        },
+        error.McpTokenFileFailed => try w.print("{s}: --mcp-token-file={s}: {s}\n", .{ program, path, if (problem.platform_error) |e| @errorName(e) else "failed" }),
+        error.OutOfMemory => try w.print("{s}: out of memory\n", .{program}),
+    }
+}
+
+/// A command line `resolveMcpToken` refused exits with this: 2 for a
+/// command line that cannot work, 1 for a file that would not do.
+pub fn mcpTokenExitCode(err: McpTokenError) u8 {
+    return switch (err) {
+        error.McpTokenTwice, error.McpTokenFileUnused, error.InvalidMcpTokenVariable => 2,
+        else => 1,
+    };
+}
+
+/// The startup banner's token line: the token itself only when it is this
+/// start's own; a token from the file or the environment is never printed.
+pub fn writeMcpTokenLine(w: *std.Io.Writer, server_token: []const u8, source: McpTokenSource, file: ?[]const u8) std.Io.Writer.Error!void {
+    switch (source) {
+        .per_start => try w.print("MCP bearer token: {s}\n", .{server_token}),
+        .variable => try w.print("MCP bearer token: from {s}\n", .{mcp_token_variable}),
+        .file_read => try w.print("MCP bearer token: read from {s}\n", .{file orelse ""}),
+        .file_created => try w.print("MCP bearer token: new, written to {s}\n", .{file orelse ""}),
+    }
 }
 
 /// fetch.network.NetworkContext.ProxyRules, as BrowserConfig names it.
