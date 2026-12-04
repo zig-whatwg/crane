@@ -3854,7 +3854,9 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
 /// whole subtree of each element a handled change invalidated
 /// (`ElementStyle.walk.subtree`), found from `root` through the marks on
 /// their shadow-including ancestors (`walk.descendants`), which it clears as
-/// it passes. Returns whether any resolved style is volatile.
+/// it passes - and, through each slot in those subtrees, the elements
+/// assigned to it (`appendSlotted`). Returns whether any resolved style is
+/// volatile.
 fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
     var subtrees: std.ArrayList(*NodeBase) = .empty;
     defer subtrees.deinit(allocator);
@@ -3880,11 +3882,53 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
         if (node.is_shadow_host) if (@import("../tree_helpers.zig").shadowRootForHost(node)) |shadow| try stack.append(allocator, shadow);
     }
     var any_volatile = false;
-    for (subtrees.items) |node| {
+    var i: usize = 0;
+    while (i < subtrees.items.len) : (i += 1) {
+        const node = subtrees.items[i];
         if (!node.is_connected) continue;
         if (try updateSubtree(allocator, node)) any_volatile = true;
+        // Bounded: past it the rest resolve when read, or at the next full
+        // update.
+        if (subtrees.items.len < max_slotted_subtrees) try appendSlotted(allocator, &subtrees, node);
     }
     return any_volatile;
+}
+
+/// The most subtrees the update follows through slots (`appendSlotted`).
+const max_slotted_subtrees = 4096;
+
+/// The elements assigned to the slots of `root`'s shadow-including subtree
+/// that are not in it themselves: a slot's assigned nodes are its children
+/// in the flat tree (CSS Scoping 3 3.1, "flattening"), which inherit from
+/// it, but a host's light children - not the slot's descendants - so a
+/// change above a slot reaches them only through it. The browsers' style
+/// recalc walks the flat tree (Blink's Element::RecalcStyle through
+/// FlatTreeTraversal, WebKit's Style::TreeResolver over the composed tree).
+fn appendSlotted(allocator: Allocator, out: *std.ArrayList(*NodeBase), root: *NodeBase) Allocator.Error!void {
+    var walk = @import("../tree_helpers.zig").ShadowIncludingWalk.init(root);
+    while (walk.next()) |node| {
+        const state = slot_helpers.slotState(node) orelse continue;
+        for (state.assigned_nodes.items) |ref| {
+            const assigned = ref.get() orelse continue;
+            if (assigned.node_type != NodeBase.ELEMENT_NODE) continue;
+            if (shadowIncludingInclusiveAncestor(root, assigned)) continue;
+            try out.append(allocator, assigned);
+        }
+    }
+}
+
+/// Whether `ancestor` is `node` or one of its shadow-including ancestors.
+fn shadowIncludingInclusiveAncestor(ancestor: *NodeBase, node: *NodeBase) bool {
+    var at: ?*NodeBase = node;
+    while (at) |current| {
+        if (current == ancestor) return true;
+        at = current.parent_node orelse blk: {
+            if (!isShadowRoot(current)) break :blk null;
+            const host = interfaces.ShadowRoot.get_host(instanceOf(current) orelse break :blk null) catch break :blk null;
+            break :blk instance_bridge.getNodeBase(host);
+        };
+    }
+    return false;
 }
 
 /// Resolve every connected element of the shadow-including subtree of
