@@ -140,7 +140,7 @@ fn traceHolderNode(node: *NodeBase, tracer: *engine.Tracer) void {
 /// listener list was made, or an observer registered on it. The walk visits
 /// it for them from here (`traces_held.values`, never cleared), and its
 /// wrapper stays through young-generation collections from here
-/// (engine.keepNodeWrapperInYoungCollections): the walk enters held subtrees
+/// (engine.keepWrapperInYoungCollections): the walk enters held subtrees
 /// only, a wrapped node is held by its wrapper, and V8 drops an unmodified
 /// wrapper nothing reaches in a scavenge - the node would then not be
 /// visited, and what it keeps would go with the next full collection while
@@ -156,7 +156,7 @@ fn traceHolderNode(node: *NodeBase, tracer: *engine.Tracer) void {
 pub fn noteNodeHoldsValues(node: *runtime.Instance, base: *NodeBase) void {
     if (base.traces_held.values) return;
     base.traces_held.values = true;
-    engine.keepNodeWrapperInYoungCollections(node);
+    engine.keepWrapperInYoungCollections(node, true);
 }
 
 /// Refcount step 8 (decision D7; the trace-time design of 2026-11-23): what

@@ -140,6 +140,9 @@ pub const unloading_cleanup = @import("unloading_cleanup.zig");
 pub const editor_states = @import("editor_states.zig");
 pub const idle_periods = @import("idle_periods.zig");
 pub const document_activity = @import("document_activity.zig");
+/// HTML "queue an element task", given the relevant global of the element's
+/// node document (Chrome and Safari; [ruling queuetask1-3]).
+pub const element_tasks = @import("element_tasks.zig");
 pub const document_autofocus = @import("document_autofocus.zig");
 /// A Document's back/forward cache state: "make document unsalvageable", its
 /// bfcache blocking details, and building not restored reasons.
