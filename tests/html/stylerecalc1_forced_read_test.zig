@@ -139,6 +139,22 @@ fn classChangeResolvesItsSubtree() !void {
     try page.run(
         \\if (getComputedStyle($('card0')).opacity !== '0.5') throw new Error('card0 opacity: ' + getComputedStyle($('card0')).opacity);
     );
+    // data-*, aria-* and id: the same.
+    for ([_][]const u8{
+        "$('card0').dataset.state = 'open'; $('card20').clientHeight;",
+        "$('card0').setAttribute('aria-expanded', 'true'); $('card20').clientHeight;",
+        "$('card0').id = 'renamed'; $('card20').clientHeight;",
+    }) |change| {
+        const count = try resolutionsDuring(page, change);
+        if (count == 0 or count > 48) std.debug.print("{s} resolved {d} styles\n", .{ change, count });
+        try std.testing.expect(count > 0 and count <= 48);
+    }
+    // An attribute whose effects the invalidation does not model (here a
+    // title, which no pseudo-class reads - but `hidden`, `disabled` or
+    // `href` do, and a presentational hint may): every style of the
+    // document, as before. The allowlist's default is the safe answer.
+    const unmodelled = try resolutionsDuring(page, "$('card5').title = 'x'; $('card20').clientHeight;");
+    try std.testing.expect(unmodelled > 600);
 }
 
 test "a class change resolves the changed element's subtree at the next geometry read" {
@@ -209,14 +225,17 @@ test "a class change's transition starts at the geometry read that follows it" {
     try helpers.onFreshThread(classChangeStartsATransitionAtTheRead);
 }
 
-/// Every element's values, and its ::before's content, as one string.
+/// Every element's values - its own, its ::before's content and its
+/// ::after's color - labelled by its data-n, the document's and each shadow
+/// tree's in tree order, as one string.
 const snapshot_script =
     \\(() => {
     \\  const out = [];
     \\  const visit = (root) => {
     \\    for (const e of root.querySelectorAll('*')) {
     \\      const s = getComputedStyle(e);
-    \\      out.push(e.id + ':' + s.color + '|' + s.backgroundColor + '|' + s.display + '|' + s.borderTopColor + '|' + s.opacity + '|' + getComputedStyle(e, '::before').content);
+    \\      out.push((e.dataset.n || e.localName) + ':' + s.color + '|' + s.backgroundColor + '|' + s.display + '|' +
+    \\        s.borderTopColor + '|' + s.opacity + '|' + getComputedStyle(e, '::before').content + '|' + getComputedStyle(e, '::after').color);
     \\      if (e.shadowRoot) visit(e.shadowRoot);
     \\    }
     \\  };
@@ -225,83 +244,162 @@ const snapshot_script =
     \\})()
 ;
 
-fn randomChangesMatchAResolutionFromScratch() !void {
+/// The exactness proof's document: rules of every relation the
+/// invalidation tells apart - the element itself, its ancestors (descendant
+/// and child), the next sibling (a lone `+`, and `+` before a descendant
+/// combinator), the following siblings (`~`, sibling chains, :is(.x + .y)
+/// before a descendant combinator), any sibling (:nth-child(of S),
+/// :nth-last-child(of S)), :has() and @scope (the whole document), :not()
+/// and :where() arguments, attribute selectors on data-*, aria-*, class,
+/// id and style, attr() - and two shadow roots, one inside the other, whose
+/// :host(), ::slotted() and sibling rules see a slot assigned to a slot.
+const exactness_fixture =
+    \\document.head.innerHTML = `<style>
+    \\  * { transition: outline-color 1s; }
+    \\  .a { color: rgb(1, 0, 0); }
+    \\  .a .b { color: rgb(2, 0, 0); }
+    \\  .a > .c { background-color: rgb(3, 0, 0); }
+    \\  .b + .c { color: rgb(4, 0, 0); }
+    \\  .c ~ .d { background-color: rgb(5, 0, 0); }
+    \\  .d + .a .b { border-top-color: rgb(6, 0, 0); }
+    \\  :is(.a + .b) .d { color: rgb(7, 0, 0); }
+    \\  div:has(> .e) { background-color: rgb(8, 0, 0); }
+    \\  .c:has(+ .h) { border-top-color: rgb(26, 0, 0); }
+    \\  :not(.a) > .e { opacity: 0.5; }
+    \\  .e:not(.a .b) { border-top-color: rgb(27, 0, 0); }
+    \\  li:nth-child(odd of .f) { color: rgb(9, 0, 0); }
+    \\  li:nth-last-child(2 of .b) { background-color: rgb(28, 0, 0); }
+    \\  [data-x="1"] { display: inline; }
+    \\  [data-x] + * { border-top-color: rgb(10, 0, 0); }
+    \\  #i1 .b { color: rgb(11, 0, 0); }
+    \\  #i2 ~ li { background-color: rgb(12, 0, 0); }
+    \\  [id="i1"] + * { opacity: 0.4; }
+    \\  [aria-hidden="true"] { display: none; }
+    \\  [aria-label] .g::after { color: rgb(15, 0, 0); }
+    \\  .g::before { content: attr(data-x); }
+    \\  .h::before { content: "h"; }
+    \\  [style*="opacity"] ~ .a { color: rgb(13, 0, 0); }
+    \\  .h ~ .h { color: rgb(14, 0, 0); }
+    \\  .a + .b + .c { background-color: rgb(29, 0, 0); }
+    \\  [class~="f"] + [class~="g"] { opacity: 0.3; }
+    \\  :where(.f) > :is(.g, #i2) { border-top-color: rgb(30, 0, 0); }
+    \\  @scope (.s) to (.t) { .b { background-color: rgb(16, 0, 0); } }
+    \\</style>`;
+    \\let n = 0;
+    \\const tag = (name, extra) => '<' + name + ' data-n="' + (n++) + '"' + (extra || '') + '>';
+    \\let html = '';
+    \\for (let s = 0; s < 4; s++) {
+    \\  html += tag('div');
+    \\  for (let i = 0; i < 4; i++) html += tag('div') + tag('span') + '</span>' + tag('span') + tag('i') + 'x</i></span></div>';
+    \\  html += tag('ul');
+    \\  for (let i = 0; i < 6; i++) html += tag('li') + '</li>';
+    \\  html += '</ul></div>';
+    \\}
+    \\html += tag('div', ' id="host1"') + tag('span', ' slot="s"') + 'slotted</span>' + tag('span') + 'light</span>' + tag('em') + 'more</em></div>';
+    \\document.body.innerHTML = html;
+    \\const host1 = document.getElementById('host1');
+    \\const root1 = host1.attachShadow({ mode: 'open' });
+    \\root1.innerHTML = `<style>
+    \\  :host(.a) .in { color: rgb(20, 0, 0); }
+    \\  :host(.b) { background-color: rgb(23, 0, 0); }
+    \\  ::slotted(.b) { color: rgb(21, 0, 0); }
+    \\  ::slotted([data-x]) { border-top-color: rgb(24, 0, 0); }
+    \\  .in + .in2 { background-color: rgb(22, 0, 0); }
+    \\  .in.c ~ * { color: rgb(25, 0, 0); }
+    \\</style>` + tag('div', ' class="in"') + tag('slot', ' name="s"') + '</slot></div>' + tag('div', ' class="in2"') + '</div>' +
+    \\  tag('div', ' id="host2"') + tag('slot') + '</slot></div>';
+    \\const host2 = root1.getElementById('host2');
+    \\const root2 = host2.attachShadow({ mode: 'open' });
+    \\root2.innerHTML = `<style>
+    \\  :host(.c) .deep { color: rgb(31, 0, 0); }
+    \\  ::slotted(*) { opacity: 0.75; }
+    \\  ::slotted(.d) { background-color: rgb(32, 0, 0); }
+    \\  .deep + .deep2 { border-top-color: rgb(33, 0, 0); }
+    \\  .deep.a ~ .deep2 { color: rgb(34, 0, 0); }
+    \\</style>` + tag('div', ' class="deep"') + tag('slot') + '</slot></div>' + tag('div', ' class="deep2"') + '</div>';
+    \\globalThis.lightTargets = Array.from(document.querySelectorAll('body *'));
+    \\globalThis.targets = lightTargets.concat(Array.from(root1.querySelectorAll('*:not(style)')), Array.from(root2.querySelectorAll('*:not(style)')));
+    \\globalThis.other = document.implementation.createHTMLDocument('');
+    \\globalThis.seed = 1;
+    \\globalThis.rand = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % k; };
+    \\globalThis.pick = (list) => list[rand(list.length)];
+    \\const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 's', 't', 'in', 'deep'];
+    \\// One modelled attribute change: class, id, data-*, aria-*, style.
+    \\globalThis.change = (e) => {
+    \\  const k = rand(7);
+    \\  if (k <= 2) e.classList.toggle(pick(names));
+    \\  else if (k === 3) e.id = pick(['i1', 'i2', 'x' + rand(9), '']);
+    \\  else if (k === 4) { if (rand(2)) e.setAttribute('data-x', String(rand(3))); else e.removeAttribute('data-x'); }
+    \\  else if (k === 5) { if (rand(2)) e.setAttribute('aria-hidden', rand(2) ? 'true' : 'false'); else e.toggleAttribute('aria-label'); }
+    \\  else e.style.opacity = rand(2) ? '' : '0.25';
+    \\};
+    \\globalThis.mutate = () => {
+    \\  const e = pick(targets);
+    \\  const k = rand(14);
+    \\  if (k <= 8) { change(e); return; }
+    \\  // A change the invalidation does not model: the document's styles.
+    \\  if (k === 9) { e.toggleAttribute(pick(['hidden', 'title', 'lang', 'dir'])); return; }
+    \\  if (k === 10) { e.append('t'); return; }
+    \\  // The rest move an element of the document's own tree.
+    \\  const m = pick(lightTargets);
+    \\  const parent = m.parentNode;
+    \\  if (!parent || !m.isConnected) return;
+    \\  const next = m.nextSibling;
+    \\  if (k === 11) {
+    \\    // Changed while out of the document, then put back.
+    \\    m.remove();
+    \\    change(m);
+    \\    change(m);
+    \\    parent.insertBefore(m, next);
+    \\  } else if (k === 12) {
+    \\    // Moved into another document, changed there, adopted back.
+    \\    other.body.append(m);
+    \\    change(m);
+    \\    parent.insertBefore(m, next);
+    \\  } else {
+    \\    // Moved within the document.
+    \\    const into = pick(lightTargets);
+    \\    if (into === m || m.contains(into) || !into.isConnected) return;
+    \\    if (rand(2)) into.append(m); else into.before(m);
+    \\  }
+    \\};
+    \\globalThis.readSome = () => {
+    \\  const e = pick(targets);
+    \\  const k = rand(4);
+    \\  if (k === 0) e.clientHeight;
+    \\  else if (k === 1) e.getBoundingClientRect();
+    \\  else if (k === 2) getComputedStyle(e).color;
+    \\  else getComputedStyle(e, '::before').content;
+    \\};
+;
+
+/// Seeds `first`..`last`: from each, 24 steps of one to three changes and
+/// some reads, and every third step every style read as cached and then
+/// as resolved from scratch - which must agree.
+fn exactness(first: u32, last: u32) !void {
     const page = try helpers.Page.open();
     defer page.close();
-    try page.run(
-        \\document.head.innerHTML = `<style>
-        \\  * { transition: outline-color 1s; }
-        \\  .a { color: rgb(1, 0, 0); }
-        \\  .a .b { color: rgb(2, 0, 0); }
-        \\  .a > .c { background-color: rgb(3, 0, 0); }
-        \\  .b + .c { color: rgb(4, 0, 0); }
-        \\  .c ~ .d { background-color: rgb(5, 0, 0); }
-        \\  .d + .a .b { border-top-color: rgb(6, 0, 0); }
-        \\  :is(.a + .b) .d { color: rgb(7, 0, 0); }
-        \\  div:has(> .e) { background-color: rgb(8, 0, 0); }
-        \\  :not(.a) > .e { opacity: 0.5; }
-        \\  li:nth-child(odd of .f) { color: rgb(9, 0, 0); }
-        \\  [data-x="1"] { display: inline; }
-        \\  [data-x] + * { border-top-color: rgb(10, 0, 0); }
-        \\  #i1 .b { color: rgb(11, 0, 0); }
-        \\  #i2 ~ li { background-color: rgb(12, 0, 0); }
-        \\  [aria-hidden="true"] { display: none; }
-        \\  .g::before { content: attr(data-x); }
-        \\  [style*="opacity"] ~ .a { color: rgb(13, 0, 0); }
-        \\</style>`;
-        \\let html = '';
-        \\for (let s = 0; s < 4; s++) {
-        \\  html += '<div id="s' + s + '">';
-        \\  for (let i = 0; i < 4; i++) html += '<div id="d' + s + i + '"><span id="p' + s + i + '"></span><span id="q' + s + i + '"><i id="r' + s + i + '"></i></span></div>';
-        \\  html += '<ul id="u' + s + '">';
-        \\  for (let i = 0; i < 6; i++) html += '<li id="l' + s + i + '"></li>';
-        \\  html += '</ul></div>';
-        \\}
-        \\document.body.innerHTML = html + '<div id="host"><span id="slotted" slot="s"></span><span id="light"></span></div>';
-        \\const host = document.getElementById('host');
-        \\const root = host.attachShadow({ mode: 'open' });
-        \\root.innerHTML = `<style>
-        \\  :host(.a) .in { color: rgb(20, 0, 0); }
-        \\  ::slotted(.b) { color: rgb(21, 0, 0); }
-        \\  .in + .in2 { background-color: rgb(22, 0, 0); }
-        \\</style><div id="in" class="in"><slot name="s"></slot></div><div id="in2" class="in2"></div><slot></slot>`;
-        \\globalThis.targets = Array.from(document.querySelectorAll('body *')).concat(Array.from(root.querySelectorAll('div')));
-        \\globalThis.seed = 1;
-        \\globalThis.rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
-        \\globalThis.mutate = () => {
-        \\  const e = targets[rand(targets.length)];
-        \\  const k = rand(7);
-        \\  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
-        \\  if (k <= 2) e.classList.toggle(names[rand(names.length)]);
-        \\  else if (k === 3) { if (rand(2)) e.id = ['i1', 'i2', 'x' + rand(9)][rand(3)]; }
-        \\  else if (k === 4) { if (rand(2)) e.setAttribute('data-x', String(rand(3))); else e.removeAttribute('data-x'); }
-        \\  else if (k === 5) e.setAttribute('aria-hidden', rand(2) ? 'true' : 'false');
-        \\  else e.style.opacity = rand(2) ? '' : '0.25';
-        \\};
-        \\globalThis.readSome = () => {
-        \\  const e = targets[rand(targets.length)];
-        \\  if (rand(2)) e.clientHeight; else getComputedStyle(e).color;
-        \\};
-    );
+    try page.run(exactness_fixture);
     const document = documentOf(page);
     const engine = dom.style.hooks.engineOf(document) orelse return error.NoStyleEngine;
-    var seed: u32 = 1;
-    while (seed <= 6) : (seed += 1) {
+    var seed = first;
+    while (seed <= last) : (seed += 1) {
         var setup: [64]u8 = undefined;
         try page.run(try std.fmt.bufPrint(&setup, "seed = {d}; targets[0].clientHeight;", .{seed}));
         var step: usize = 0;
-        while (step < 40) : (step += 1) {
-            try page.run("for (let j = 0; j < 1 + rand(3); j++) mutate(); readSome(); if (rand(2)) targets[rand(targets.length)].clientHeight;");
-            const incremental = try page.evaluate(snapshot_script);
-            defer std.testing.allocator.free(incremental);
-            // Every cached style invalid: the generation each key carries
+        while (step < 24) : (step += 1) {
+            try page.run("for (let j = 0, c = 1 + rand(3); j < c; j++) { mutate(); if (rand(2)) readSome(); }");
+            if (step % 3 != 2) continue;
+            const cached = try page.evaluate(snapshot_script);
+            defer std.testing.allocator.free(cached);
+            // Every cached style stale: the generation each key carries
             // moves, as an environment change moves it.
             engine.environmentChanged();
             const scratch = try page.evaluate(snapshot_script);
             defer std.testing.allocator.free(scratch);
-            if (!std.mem.eql(u8, incremental, scratch)) {
+            if (!std.mem.eql(u8, cached, scratch)) {
                 std.debug.print("seed {d} step {d}: a cached style differs from a resolution from scratch\n", .{ seed, step });
-                var a = std.mem.splitScalar(u8, incremental, '\n');
+                var a = std.mem.splitScalar(u8, cached, '\n');
                 var b = std.mem.splitScalar(u8, scratch, '\n');
                 while (a.next()) |line_a| {
                     const line_b = b.next() orelse break;
@@ -313,6 +411,31 @@ fn randomChangesMatchAResolutionFromScratch() !void {
     }
 }
 
-test "seeded class, id, style and attribute changes leave every style equal to one resolved from scratch" {
-    try helpers.onFreshThread(randomChangesMatchAResolutionFromScratch);
+fn exactness1() !void {
+    try exactness(1, 8);
+}
+fn exactness2() !void {
+    try exactness(9, 16);
+}
+fn exactness3() !void {
+    try exactness(17, 24);
+}
+fn exactness4() !void {
+    try exactness(25, 32);
+}
+
+test "seeds 1-8: class, id, style, data-* and aria-* changes, moves and adoptions leave every style equal to one resolved from scratch" {
+    try helpers.onFreshThread(exactness1);
+}
+
+test "seeds 9-16: the same, from other seeds" {
+    try helpers.onFreshThread(exactness2);
+}
+
+test "seeds 17-24: the same, from other seeds" {
+    try helpers.onFreshThread(exactness3);
+}
+
+test "seeds 25-32: the same, from other seeds" {
+    try helpers.onFreshThread(exactness4);
 }
