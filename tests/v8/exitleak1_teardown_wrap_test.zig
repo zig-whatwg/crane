@@ -57,7 +57,7 @@ const Page = struct {
     fn open(kind: Kind) !Page {
         try setup();
         const no_hooks: protocol.HostHooks = .{};
-        const agent = try protocol.createAgent(.{ .can_block = kind == .worker, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = kind == .worker, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         const realm = switch (kind) {
             .window => try protocol.createWindowRealm(&.{

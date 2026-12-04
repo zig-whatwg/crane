@@ -35,7 +35,7 @@ const no_hooks: engine.HostHooks = .{};
 const Marker = struct { word: u64 align(64) = 0x7e57 };
 
 fn newAgent(can_block: bool, state: ?*Marker) !*engine.Agent {
-    return engine.createAgent(.{ .can_block = can_block, .from_snapshot = false, .hooks = &no_hooks, .host = null, .host_state = if (state) |s| @ptrCast(s) else null });
+    return engine.createAgent(.{ .can_block = can_block, .from_snapshot = false, .hooks = &no_hooks, .host = null, .host_state = if (state) |s| @ptrCast(s) else null, .allocator = std.heap.c_allocator });
 }
 
 fn isolateOf(agent: *engine.Agent) *v8.ffi.Isolate {

@@ -72,7 +72,7 @@ const Pair = struct {
     /// A pair whose agent has `hooks`, called with `hooks_host`.
     fn openWithHooks(host: *Host, hooks: *const protocol.HostHooks, hooks_host: ?*anyopaque) !Pair {
         try setup();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = hooks, .host = hooks_host });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = hooks, .host = hooks_host, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         const page = try protocol.createWindowRealm(&.{
             .agent_cluster_cross_origin_isolated = true,

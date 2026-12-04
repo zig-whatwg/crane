@@ -131,7 +131,7 @@ fn iterateInNewRealm(agent: *runtime.Agent, kind: Kind) !void {
 test "worker realms that iterate pair iterables leave no iterator prototype template behind" {
     setup();
     inline for (.{ Kind.dedicated, Kind.shared, Kind.service }) |kind| {
-        const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks });
+        const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks, .allocator = std.heap.c_allocator });
         defer protocol.destroyAgent(agent);
         const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
         const handle_bytes = oneHandleBytes(isolate);
@@ -152,7 +152,7 @@ test "worker realms that iterate pair iterables leave no iterator prototype temp
 // isolate and every later iterator reuses it, so nothing grows per call.
 test "iterating pair iterables many times in one worker realm keeps global handles flat" {
     setup();
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
     const handle_bytes = oneHandleBytes(isolate);

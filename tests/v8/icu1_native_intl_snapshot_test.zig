@@ -77,7 +77,7 @@ const SnapshotPage = struct {
 
         try test_process.startSnapshot(bytes);
         errdefer test_process.endSnapshot();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         // Restored, not made afresh (createAgent falls back to a fresh
         // isolate, with a warning, when the snapshot does not restore - which

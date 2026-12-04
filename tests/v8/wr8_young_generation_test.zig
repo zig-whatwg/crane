@@ -86,6 +86,7 @@ const Page = struct {
             .hooks = &test_process.no_hooks,
             .host = null,
             .deferred_teardown = queue,
+            .allocator = std.heap.c_allocator,
         });
         errdefer engine.destroyAgent(agent);
         const realm = try engine.createWindowRealm(&.{
