@@ -24,8 +24,10 @@ const loop_settle = @import("loop_settle.zig");
 const Browser = browser_mod.Browser;
 const page_url = "http://qt1-scripting.test/page.html";
 
-/// A frame with no policy.
+/// A frame with no policy, and one whose Content Security Policy blocks
+/// every script (script-src 'none').
 const plain_frame = "<iframe id=f srcdoc='<p>frame'></iframe>";
+const csp_frame = "<iframe id=f srcdoc=\"<meta http-equiv=Content-Security-Policy content=&quot;script-src 'none'&quot;><p>frame\"></iframe>";
 
 fn truthy(browser: *Browser, source: []const u8) !bool {
     const held = try browser.evaluateScript(source);
@@ -52,8 +54,13 @@ fn handlerRuns(comptime frame: []const u8, comptime steps: []const u8, remove: b
     defer browser.deinit();
     try browser.navigateWithOptions(page_url, .window, .{ .skip_load = true });
     const context = browser.current_context orelse return error.NoPage;
-    try context.loadHTML("<!doctype html><script>var hits = 0;</script>" ++ frame, .{ .base_url = page_url });
-    try waitFor(browser, "document.getElementById('f').contentDocument?.readyState === 'complete' && !!document.getElementById('f').contentDocument.body");
+    // The iframe's load event, as a page waits for its frame: until then its
+    // contentDocument is the initial about:blank, which `readyState ===
+    // "complete"` and a body describe already, and which the srcdoc document
+    // replaces - with every task and fetch the steps started in it (lane
+    // docclose1's finding).
+    try context.loadHTML("<!doctype html><script>var hits = 0; var frameLoaded = false;</script>" ++ frame ++ "<script>document.getElementById('f').addEventListener('load', () => { frameLoaded = true; }, { once: true });</script>", .{ .base_url = page_url });
+    try waitFor(browser, "frameLoaded && document.getElementById('f').contentDocument.URL === 'about:srcdoc'");
     const script = "{ const f = document.getElementById('f'); const d = f.contentDocument; const w = f.contentWindow; " ++ steps ++ " }";
     const ran = try browser.evaluateScript(script);
     ran.release();
@@ -95,6 +102,20 @@ test "control: an unhandledrejection task of a frame runs" {
     try testing.expectEqual(@as(u32, 1), try handlerRuns(plain_frame, unhandled_rejection, false));
 }
 
+// HostLoadImportedModule (HTML 8.1.6.7.3): import() fetches a single
+// imported module script, whose completion is a fetch task - a global task
+// on the networking task source given the settings object's global. All
+// three browsers drop a removed frame's and evaluate a kept frame's.
+const dynamic_import = "w.hit = () => { hits++; }; w.eval(\"import('data:text/javascript,hit()')\");";
+
+test "an import() of a removed frame never evaluates its module" {
+    try testing.expectEqual(@as(u32, 0), try handlerRuns(plain_frame, dynamic_import, true));
+}
+
+test "control: an import() of a frame evaluates its module" {
+    try testing.expectEqual(@as(u32, 1), try handlerRuns(plain_frame, dynamic_import, false));
+}
+
 // HTML 4.12.1.1 "prepare the script element" step 36, inline module: the
 // graph's completion marks the element ready from "an element task on the
 // networking task source given el".
@@ -121,6 +142,33 @@ test "a CSSStyleSheet.replace() of a removed frame still settles, as in Chrome, 
 
 test "control: a CSSStyleSheet.replace() of a frame settles" {
     try testing.expectEqual(@as(u32, 1), try handlerRuns(plain_frame, sheet_replace, false));
+}
+
+// HTML 13.2.7 "the end" step 11 after document.close() in a frame that has
+// already loaded: none of Chrome, Firefox and Safari fires that load, kept
+// or removed (the probe), so neither does this pin.
+const close_load = "d.open(); w.onload = () => { hits++; }; d.write('<p>written'); d.close();";
+
+test "document.close() in a loaded frame that is removed fires no load" {
+    try testing.expectEqual(@as(u32, 0), try handlerRuns(plain_frame, close_load, true));
+}
+
+test "document.close() in a loaded frame fires no load, as in Chrome, Firefox and Safari" {
+    try testing.expectEqual(@as(u32, 0), try handlerRuns(plain_frame, close_load, false));
+}
+
+// CSP 5.5 "report a violation" step 3: "queue a task" to fire
+// securitypolicyviolation - a global task given the violation's global - for
+// an inline script the frame's policy blocks. Chrome and Safari drop a
+// removed frame's; Firefox fires it; all three fire a kept frame's.
+const csp_violation = "d.addEventListener('securitypolicyviolation', () => { hits++; }); const s = d.createElement('script'); s.textContent = '1'; d.body.append(s);";
+
+test "a securitypolicyviolation task of a removed frame is dropped" {
+    try testing.expectEqual(@as(u32, 0), try handlerRuns(csp_frame, csp_violation, true));
+}
+
+test "control: a securitypolicyviolation task of a frame runs" {
+    try testing.expectEqual(@as(u32, 1), try handlerRuns(csp_frame, csp_violation, false));
 }
 
 // A worker's global task has no document: always runnable on its loop

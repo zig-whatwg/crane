@@ -253,8 +253,13 @@ test "an element task of a removed frame's element is dropped, never run" {
     const fixture = try Fixture.start(.{});
     defer fixture.stop();
     const browser = fixture.browser;
-    _ = try browser.evaluateScript("document.body.innerHTML = \"<iframe id=f srcdoc='<p>frame'></iframe>\"");
-    try waitFor(browser, "document.getElementById('f').contentDocument?.readyState === 'complete' && !!document.getElementById('f').contentDocument.body");
+    // The iframe's load event, as a page waits for its frame: until then its
+    // contentDocument is the initial about:blank, which the srcdoc document
+    // replaces (lane docclose1's finding). A srcdoc iframe fires no
+    // synchronous load for its initial about:blank, so the listener added in
+    // the same script cannot miss the first load.
+    _ = try browser.evaluateScript("var frameLoaded = false; document.body.innerHTML = \"<iframe id=f srcdoc='<p>frame'></iframe>\"; document.getElementById('f').addEventListener('load', () => { frameLoaded = true; }, { once: true });");
+    try waitFor(browser, "frameLoaded && document.getElementById('f').contentDocument.URL === 'about:srcdoc'");
     const element = try hostObject(browser, "globalThis.qt1Element = document.getElementById('f').contentDocument.body");
 
     var probe: Probe = .{};
@@ -270,8 +275,13 @@ test "an element task of a fully active frame's element runs" {
     const fixture = try Fixture.start(.{});
     defer fixture.stop();
     const browser = fixture.browser;
-    _ = try browser.evaluateScript("document.body.innerHTML = \"<iframe id=f srcdoc='<p>frame'></iframe>\"");
-    try waitFor(browser, "document.getElementById('f').contentDocument?.readyState === 'complete' && !!document.getElementById('f').contentDocument.body");
+    // The iframe's load event, as a page waits for its frame: until then its
+    // contentDocument is the initial about:blank, which the srcdoc document
+    // replaces (lane docclose1's finding). A srcdoc iframe fires no
+    // synchronous load for its initial about:blank, so the listener added in
+    // the same script cannot miss the first load.
+    _ = try browser.evaluateScript("var frameLoaded = false; document.body.innerHTML = \"<iframe id=f srcdoc='<p>frame'></iframe>\"; document.getElementById('f').addEventListener('load', () => { frameLoaded = true; }, { once: true });");
+    try waitFor(browser, "frameLoaded && document.getElementById('f').contentDocument.URL === 'about:srcdoc'");
     const element = try hostObject(browser, "globalThis.qt1Element = document.getElementById('f').contentDocument.body");
 
     var probe: Probe = .{};
@@ -304,8 +314,13 @@ test "relevantGlobal: a frame's element and a frame's document have the frame's 
     const fixture = try Fixture.start(.{});
     defer fixture.stop();
     const browser = fixture.browser;
-    _ = try browser.evaluateScript("document.body.innerHTML = \"<iframe id=f srcdoc='<p>frame'></iframe>\"");
-    try waitFor(browser, "document.getElementById('f').contentDocument?.readyState === 'complete' && !!document.getElementById('f').contentDocument.body");
+    // The iframe's load event, as a page waits for its frame: until then its
+    // contentDocument is the initial about:blank, which the srcdoc document
+    // replaces (lane docclose1's finding). A srcdoc iframe fires no
+    // synchronous load for its initial about:blank, so the listener added in
+    // the same script cannot miss the first load.
+    _ = try browser.evaluateScript("var frameLoaded = false; document.body.innerHTML = \"<iframe id=f srcdoc='<p>frame'></iframe>\"; document.getElementById('f').addEventListener('load', () => { frameLoaded = true; }, { once: true });");
+    try waitFor(browser, "frameLoaded && document.getElementById('f').contentDocument.URL === 'about:srcdoc'");
     const frame_window = try hostObject(browser, "globalThis.qt1Window = document.getElementById('f').contentWindow");
     const frame_document = try hostObject(browser, "globalThis.qt1Document = document.getElementById('f').contentDocument");
     const element = try hostObject(browser, "globalThis.qt1Element = qt1Document.body");
