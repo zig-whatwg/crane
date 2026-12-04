@@ -291,7 +291,10 @@ const snapshot_script =
 /// :nth-last-child(of S)), :has() and @scope (the whole document), :not()
 /// and :where() arguments, attribute selectors on data-*, aria-*, class,
 /// id and style, attr() - and two shadow roots, one inside the other, whose
-/// :host(), ::slotted() and sibling rules see a slot assigned to a slot.
+/// :host(), ::slotted() and sibling rules see a slot assigned to a slot, and
+/// whose class rules on the wrappers above the slots change what the light
+/// children assigned to them inherit (the gap b9bcabd0b had: they are no
+/// descendants of the element that changed).
 const exactness_fixture =
     \\document.head.innerHTML = `<style>
     \\  * { transition: outline-color 1s; }
@@ -345,6 +348,9 @@ const exactness_fixture =
     \\  ::slotted([data-x]) { border-top-color: rgb(24, 0, 0); }
     \\  .in + .in2 { background-color: rgb(22, 0, 0); }
     \\  .in.c ~ * { color: rgb(25, 0, 0); }
+    \\  .in.a { color: rgb(41, 0, 0); }
+    \\  .in.b > slot { color: rgb(42, 0, 0); }
+    \\  #host2.d { color: rgb(44, 0, 0); }
     \\</style>` + tag('div', ' class="in"') + tag('slot', ' name="s"') + '</slot></div>' + tag('div', ' class="in2"') + '</div>' +
     \\  tag('div', ' id="host2"') + tag('slot') + '</slot></div>';
     \\const host2 = root1.getElementById('host2');
@@ -355,9 +361,11 @@ const exactness_fixture =
     \\  ::slotted(.d) { background-color: rgb(32, 0, 0); }
     \\  .deep + .deep2 { border-top-color: rgb(33, 0, 0); }
     \\  .deep.a ~ .deep2 { color: rgb(34, 0, 0); }
+    \\  .deep.b { color: rgb(43, 0, 0); }
     \\</style>` + tag('div', ' class="deep"') + tag('slot') + '</slot></div>' + tag('div', ' class="deep2"') + '</div>';
     \\globalThis.lightTargets = Array.from(document.querySelectorAll('body *'));
-    \\globalThis.targets = lightTargets.concat(Array.from(root1.querySelectorAll('*:not(style)')), Array.from(root2.querySelectorAll('*:not(style)')));
+    \\globalThis.shadowTargets = Array.from(root1.querySelectorAll('*:not(style)')).concat(Array.from(root2.querySelectorAll('*:not(style)')));
+    \\globalThis.targets = lightTargets.concat(shadowTargets);
     \\globalThis.other = document.implementation.createHTMLDocument('');
     \\globalThis.seed = 1;
     \\globalThis.rand = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % k; };
@@ -373,7 +381,9 @@ const exactness_fixture =
     \\  else e.style.opacity = rand(2) ? '' : '0.25';
     \\};
     \\globalThis.mutate = () => {
-    \\  const e = pick(targets);
+    \\  // A third of the changes in the shadow trees: their wrappers and
+    \\  // slots are what light children assigned to a slot inherit through.
+    \\  const e = rand(3) === 0 ? pick(shadowTargets) : pick(targets);
     \\  const k = rand(14);
     \\  if (k <= 8) { change(e); return; }
     \\  // A change the invalidation does not model: the document's styles.
