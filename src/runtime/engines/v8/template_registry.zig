@@ -86,15 +86,9 @@ const isolate_templates = @import("isolate_templates.zig");
 /// process starts (src/process/hook.zig).
 pub const snapshot_mode = false;
 
-/// Dispose and remove `isolate`'s templates, before it is disposed, on its
-/// thread: its template storage ends (isolate_templates.cleanupTemplateStorage).
-/// No other isolate's entry is touched.
-pub fn clearForIsolate(isolate: *v8.Isolate) void {
-    isolate_templates.cleanupTemplateStorage(isolate, @import("protocol_agents.zig").allocatorOf(isolate));
-}
-
-/// clearForIsolate without disposing anything: for a test whose templates are
-/// synthetic pointers.
+/// End `isolate`'s template storage without disposing anything: for a test
+/// whose templates are synthetic pointers. An agent's own end disposes its
+/// templates (isolate_lifecycle: isolate_templates.cleanupTemplateStorage).
 pub fn forgetIsolateForTest(isolate: *v8.Isolate) void {
     isolate_templates.forgetTemplateStorage(isolate);
 }

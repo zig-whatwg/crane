@@ -101,7 +101,7 @@ const window_properties_source =
 
 test "2.1: a Window realm's global proxy and hidden global carry one GlobalAnchor naming its Window, and so does its WindowProperties" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
     const realm = try windowRealm(agent, .new_window_proxy);
@@ -120,7 +120,7 @@ test "2.1: a Window realm's global proxy and hidden global carry one GlobalAncho
 
 test "2.3: a navigation hands the WindowProxy on: the proxy carries the new Window's anchor, the old realm's WindowProperties keeps the old Window" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
     const keeper = try windowRealm(agent, .new_window_proxy);
@@ -157,7 +157,7 @@ test "2.3: an EventTarget member used contextually by a realm whose WindowProxy 
     // was read from `this`'s field 0 (operationReceiver's thisInstance), and `this` is the reused proxy, which
     // names the NEW Window: the old realm's listener landed on the new Window.
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const keeper = try windowRealm(agent, .new_window_proxy);
     defer protocol.destroyWindowRealm(keeper, .global_detached);
@@ -192,7 +192,7 @@ test "2.3: an EventTarget member used contextually by a realm whose WindowProxy 
 
 test "2.4: a realm's end clears its anchor: the proxy, the hidden global and WindowProperties name no Window" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
     const realm = try windowRealm(agent, .new_window_proxy);
@@ -219,7 +219,7 @@ test "2.2: a Window's traced edges live while its realm does: a full collection 
     // hang on the realm's retained store - which only the realm's GlobalAnchor traces. An anchor that did not
     // trace it would lose them in the first full collection, and each would be a new object after it.
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent, .new_window_proxy);
     defer protocol.destroyWindowRealm(realm, .global_detached);

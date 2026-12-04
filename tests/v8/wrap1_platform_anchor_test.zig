@@ -72,7 +72,7 @@ const Page = struct {
 
     fn open() !Page {
         test_process.start();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         return .{ .agent = agent, .realm = try windowRealm(agent) };
     }
@@ -383,7 +383,7 @@ test "a wrapper whose realm ended answers a TypeError, through a proxy too" {
     // WebIDL's "not a platform object that implements the interface" TypeError, never a read of the freed
     // instance.
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const here = try Page.windowRealm(agent);
     defer protocol.destroyWindowRealm(here, .global_detached);

@@ -77,7 +77,7 @@ const Counting = struct {
 test "a detached realm's Window collected during another realm's teardown waits for its own realm's end" {
     try setup();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
 

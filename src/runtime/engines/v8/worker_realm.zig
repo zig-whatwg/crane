@@ -7,7 +7,8 @@
 //! src/html (the worker host) and reaches the engine only through the Engine
 //! table. What is here is what only the engine can do:
 //!
-//! - an agent: a V8 isolate of the worker's own (createAgent, destroyAgent);
+//! - an agent: a V8 isolate of the worker's own (made by
+//!   protocol_agents.createAgent; destroyAgent disposes it);
 //! - a realm in it whose global object is a DedicatedWorkerGlobalScope, a
 //!   SharedWorkerGlobalScope or a ServiceWorkerGlobalScope platform object
 //!   (createWorkerRealm), and the
@@ -52,17 +53,14 @@ fn isolateOf(agent: *runtime.Agent) *ffi.Isolate {
 // Agents
 // ============================================================================
 
-/// Engine table `createAgent`: a new isolate. OWNED: `destroyAgent`.
-pub fn createAgent() EngineError!*runtime.Agent {
-    // The main browser context has normally initialized the platform already
-    // (with the runtime flag set); this is a no-op then.
-    ffi.v8_Platform_Initialize();
-    const isolate = ffi.v8_Isolate_New() orelse return EngineError.OperationFailed;
-    return @ptrCast(isolate);
-}
+// An agent is made by protocol_agents.createAgent, with the allocator its
+// owner gives (AgentOptions.allocator). The bare isolate this file made once
+// had no agent allocator: the adapter's first allocation for it took libc's
+// (lane alloc2, queue 169).
 
-/// Engine table `destroyAgent`: dispose the isolate. Every realm in it has
-/// been destroyed, and nothing the process keeps holds one of its handles.
+/// The last step of an agent's end (protocol.destroyAgent): dispose the
+/// isolate. Every realm in it has been destroyed, and nothing the process
+/// keeps holds one of its handles.
 pub fn destroyAgent(agent: *runtime.Agent) void {
     ffi.v8_Isolate_Dispose(isolateOf(agent));
 }

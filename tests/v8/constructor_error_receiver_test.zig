@@ -73,7 +73,7 @@ const Page = struct {
     /// interfaces are constructed in.
     fn openServiceWorker() !Page {
         try setup();
-        const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         const made = try protocol.createWorkerRealm(agent, &.{
             .agent_cluster_cross_origin_isolated = true,
@@ -88,7 +88,7 @@ const Page = struct {
 
     fn open() !Page {
         try setup();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         const realm = try protocol.createWindowRealm(&.{
             .agent_cluster_cross_origin_isolated = true,

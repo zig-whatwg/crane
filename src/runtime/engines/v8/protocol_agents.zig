@@ -480,11 +480,21 @@ pub fn fastRecordOf(isolate: *ffi.Isolate) ?*AgentRecord {
     return @ptrCast(@alignCast(record));
 }
 
-/// The agent's allocator (its Browser's heap general allocator), available
-/// through the agent's end; falls back to the isolate's registry or libc for
-/// raw V8 test isolates not created by `createAgent`.
-/// Hot path reads V8 embedder data slot 0 (`isolate_allocator`) directly in one
-/// call with no `GetCurrent` or mutex.
+/// The agent's allocator (AgentOptions.allocator: its Browser's or worker's
+/// heap general allocator), available through the agent's end. The hot path
+/// reads V8 embedder data slot 0 (`isolate_allocator`) directly, in one call
+/// with no `GetCurrent` or mutex; while the slot is empty (createAgent has
+/// not installed it yet, or installing it failed) the agent's record
+/// answers (`agentAllocatorOf`).
+///
+/// An isolate with neither - one createAgent did not make, or whose agent
+/// has ended - has no allocator to answer, and asking is a programming
+/// error: it panics, naming the isolate, in every build mode. It answered
+/// libc's allocator once, a path out of the hardened heap for anything
+/// that reached it (lane alloc2, queue 169): the snapshot generator's
+/// isolate did. An isolate the adapter allocates for without an agent - a
+/// test's own, the SnapshotCreator's - is given its allocator explicitly
+/// first (isolate_allocator.initIsolateAllocator).
 pub inline fn allocatorOf(isolate: *ffi.Isolate) std.mem.Allocator {
     if (isolate_allocator.getIsolateAllocator(isolate)) |a| return a;
     return allocatorOfSlow(isolate);
@@ -492,14 +502,26 @@ pub inline fn allocatorOf(isolate: *ffi.Isolate) std.mem.Allocator {
 
 fn allocatorOfSlow(isolate: *ffi.Isolate) std.mem.Allocator {
     @branchHint(.cold);
+    return agentAllocatorOf(isolate) orelse noAgentAllocator(isolate);
+}
+
+/// The allocator `isolate`'s adapter state is made with: the isolate's slot
+/// 0, else its agent's record (on the isolate's own storage for the thread
+/// that has it entered, else the registry). Null for an isolate createAgent
+/// did not make that was given none, and once its agent's record has gone -
+/// never libc's.
+pub fn agentAllocatorOf(isolate: *ffi.Isolate) ?std.mem.Allocator {
+    if (isolate_allocator.getIsolateAllocator(isolate)) |a| return a;
     if (fastRecordOf(isolate)) |r| return r.allocator;
-    {
-        std.Io.Threaded.mutexLockUncancelable(&agents_lock);
-        defer std.Io.Threaded.mutexUnlock(&agents_lock);
-        if (agents.get(isolate)) |r| return r.allocator;
-    }
-    // direct-allocator: fallback for raw V8 test isolates not created by createAgent
-    return std.heap.c_allocator;
+    std.Io.Threaded.mutexLockUncancelable(&agents_lock);
+    defer std.Io.Threaded.mutexUnlock(&agents_lock);
+    const record = agents.get(isolate) orelse return null;
+    return record.allocator;
+}
+
+fn noAgentAllocator(isolate: *ffi.Isolate) noreturn {
+    @branchHint(.cold);
+    std.debug.panic("protocol_agents.allocatorOf: isolate {*} has no agent allocator - createAgent did not make it, or its agent has ended. An isolate the adapter allocates for without an agent is given its allocator first (isolate_allocator.initIsolateAllocator); there is no libc fallback", .{isolate});
 }
 
 /// The stack of the agent's Window realms whose end is under way

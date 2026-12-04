@@ -148,7 +148,7 @@ fn frameEndsThroughItsOwnOperations() !void {
     current = &seen;
     defer current = null;
 
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const page = try protocol.createWindowRealm(&.{
         .agent_cluster_cross_origin_isolated = true,
@@ -193,7 +193,7 @@ fn twoAgentsKeepTheirOwnOperations() !void {
     current = &seen;
     defer current = null;
 
-    const first = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const first = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(first);
     const first_page = try protocol.createWindowRealm(&.{
         .agent_cluster_cross_origin_isolated = true,
@@ -209,7 +209,7 @@ fn twoAgentsKeepTheirOwnOperations() !void {
 
     // A second agent's page installs its operations after the first's, and
     // ends.
-    const second = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const second = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     // Every way out ends the second agent too, while `current` is set (this
     // defer runs before `current`'s): a failed step used to leave it alive.
     var second_ended = false;

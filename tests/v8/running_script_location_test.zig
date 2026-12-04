@@ -124,7 +124,7 @@ fn run(realm: runtime.Context, source: []const u8, url: []const u8) !void {
 test "runningScriptLocation: a classic script's URL, and the 1-based line and column of the call being made" {
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     host.agent = agent;
     const realm = try windowRealm(agent);
@@ -149,7 +149,7 @@ test "runningScriptLocation: a classic script's URL, and the 1-based line and co
 test "runningScriptLocation: eval and Function code name themselves with //# sourceURL" {
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     host.agent = agent;
     const realm = try windowRealm(agent);
@@ -178,7 +178,7 @@ test "runningScriptLocation: eval and Function code name themselves with //# sou
 test "runningScriptLocation: null when no script is running" {
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     host.agent = agent;
     const realm = try windowRealm(agent);
@@ -208,7 +208,7 @@ test "runningScriptLocation: null when no script is running" {
 test "runningScriptLocation: reading the location leaves no Global behind" {
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     host.agent = agent;
     host.rounds = 32;

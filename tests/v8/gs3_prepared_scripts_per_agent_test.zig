@@ -27,7 +27,7 @@ const WindowHost = struct {
 };
 
 fn newAgent() !*protocol.Agent {
-    return protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    return protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
 }
 
 fn windowRealmIn(agent: *protocol.Agent) !runtime.Context {

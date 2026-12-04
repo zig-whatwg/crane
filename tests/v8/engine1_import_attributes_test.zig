@@ -82,7 +82,7 @@ test "import() with an attribute key other than type rejects with a TypeError an
     try setup();
     var host: ImportHost = .{};
     const hooks: protocol.HostHooks = .{ .loadImportedModule = ImportHost.load };
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try protocol.createWindowRealm(&.{
         .agent_cluster_cross_origin_isolated = true,

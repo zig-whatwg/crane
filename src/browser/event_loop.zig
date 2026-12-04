@@ -2726,7 +2726,9 @@ const LateMicrotask = struct {
     fn body(self: *LateMicrotask) void {
         var counted: @import("root").poisoning.DebugAllocator(.{}) = .init;
         {
-            const agent = engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &.{} }) catch {
+            // The agent's allocator is the test's own leak-checking one: the
+            // agent's end frees what it made, too.
+            const agent = engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &.{}, .allocator = counted.allocator() }) catch {
                 self.failed = true;
                 return;
             };
