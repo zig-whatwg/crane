@@ -248,3 +248,102 @@ test "a disconnected MutationObserver no script names is freed by a full collect
     }
     try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
 }
+
+/// Whether `observer`, at `generation`, has been freed (its slot freed or
+/// reissued, or its teardown begun).
+fn freed(observer: *runtime.Instance, generation: u64) bool {
+    return runtime.SlabAllocator.generationOf(observer) != generation or runtime.instance_lifecycle.isCleanupStarted(observer);
+}
+
+// The keep lasts exactly as long as a registration: DOM 4.3 keeps an observer
+// while a node's registered observer list names it, and no longer. A keep
+// that outlived disconnect() kept every dropped observer's wrapper through
+// every scavenge until a full collection: perf_bench's
+// observers.mutation-construct (observe and disconnect, 20,000 times) peaked
+// at 4.3 times its base's memory.
+test "a disconnected MutationObserver script no longer names is freed by young-generation collections alone (the keep ends with its last registration)" {
+    var queue: DeferredTeardown = .init(std.heap.c_allocator);
+    defer queue.deinit();
+    var leaked_heap_blocks: usize = 0;
+    {
+        const page = try Page.open(&queue, &leaked_heap_blocks);
+        defer page.close();
+        try page.expect(
+            \\globalThis.d = new Document();
+            \\d.appendChild(d.createElement('e'));
+            \\globalThis.mo = new MutationObserver(() => {});
+            \\mo.observe(d.documentElement, { attributes: true });
+            \\'observing'
+        , "observing");
+        const observer = try page.instance("mo");
+        const generation = runtime.SlabAllocator.generationOf(observer);
+        try page.expect("mo.disconnect(); globalThis.mo = null; 'dropped'", "dropped");
+        try page.minorGC(4);
+        if (!freed(observer, generation)) std.debug.print("worlds2 #112: a disconnected observer no script names survived 4 scavenges\n", .{});
+        try testing.expect(freed(observer, generation));
+        try page.expect("globalThis.d = null; 'dropped'", "dropped");
+    }
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}
+
+test "an observer observed again after disconnect() is kept through scavenges again" {
+    var queue: DeferredTeardown = .init(std.heap.c_allocator);
+    defer queue.deinit();
+    var leaked_heap_blocks: usize = 0;
+    {
+        const page = try Page.open(&queue, &leaked_heap_blocks);
+        defer page.close();
+        try page.expect(
+            \\globalThis.d = new Document();
+            \\d.appendChild(d.createElement('e'));
+            \\(function () {
+            \\  const mo = new MutationObserver(() => {});
+            \\  mo.observe(d.documentElement, { attributes: true });
+            \\  mo.disconnect();
+            \\  mo.observe(d.documentElement, { attributes: true });
+            \\})();
+            \\'observing'
+        , "observing");
+        const element = try page.instance("d.documentElement");
+        try page.minorGC(4);
+        try testing.expect(registeredObserverAlive(element));
+        try page.fullGC();
+        try testing.expect(registeredObserverAlive(element));
+        try page.expect("globalThis.d = null; 'dropped'", "dropped");
+    }
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}
+
+// An observer with records waiting is kept by the agent's pending mutation
+// observers (a keep until it is notified: dom.mutation_observer_algorithms,
+// Blink's HasPendingActivity `!records_.empty()`), not by the young-collection
+// keep - and the release cannot come first: a record holds its target, so a
+// node the observer is registered on and has records for is not released, and
+// a transient registration (the removed nodes) keeps the keep until the
+// notify step takes it off. Here every script reference goes while a record
+// waits: the observer stays through scavenges and a full collection.
+test "an observer no script names with a record waiting stays alive through scavenges and a full collection until it is notified" {
+    var queue: DeferredTeardown = .init(std.heap.c_allocator);
+    defer queue.deinit();
+    var leaked_heap_blocks: usize = 0;
+    {
+        const page = try Page.open(&queue, &leaked_heap_blocks);
+        defer page.close();
+        try page.expect(
+            \\globalThis.e = new Document().createElement('e');
+            \\new MutationObserver(() => {}).observe(e, { attributes: true });
+            \\'observing'
+        , "observing");
+        const element = try page.instance("e");
+        var observers = dom.instance_bridge.getNodeBase(element).?.registeredObservers();
+        const registered = observers.next().?;
+        const observer: *runtime.Instance = @ptrCast(@alignCast(dom.handles.mutationObserverToAnyopaque(registered.observer).?));
+        const generation = registered.observer_generation;
+        try page.expect("e.setAttribute('a', '1'); globalThis.e = null; 'queued'", "queued");
+        try page.minorGC(4);
+        try testing.expect(!freed(observer, generation));
+        try page.fullGC();
+        try testing.expect(!freed(observer, generation));
+    }
+    try testing.expectEqual(@as(usize, 0), leaked_heap_blocks);
+}

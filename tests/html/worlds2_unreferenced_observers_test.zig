@@ -104,6 +104,25 @@ fn performanceObserver() !void {
     );
 }
 
+/// A record waits for an observer no script names, on a node no script names,
+/// while young churn and a full collection run in the same task: the agent's
+/// pending mutation observers keep it (dom.mutation_observer_algorithms), and
+/// the record keeps its target, so its callback runs at the task's microtask
+/// checkpoint.
+fn pendingRecordsDelivered() !void {
+    const page = try h.Page.open();
+    defer page.close();
+    try page.run("globalThis.calls = 0;\n(function () { const e = document.createElement('e'); new MutationObserver((records) => { calls += records.length; }).observe(e, { attributes: true }); e.setAttribute('a', '1'); })();\n" ++ churn ++ "\nTestUtils.gc(); TestUtils.gc();");
+    for (0..5) |_| _ = try page.browser.runEventLoopBlocking(20);
+    const ok = try holds(page, "calls === 1");
+    if (!ok) std.debug.print("worlds2 #112: an unreferenced MutationObserver's waiting record was not delivered\n", .{});
+    try testing.expect(ok);
+}
+
+test "an unreferenced MutationObserver's record, waiting through young churn and a full collection in the same task, is delivered at the checkpoint" {
+    try onFreshThread(pendingRecordsDelivered);
+}
+
 test "an unreferenced MutationObserver observing document.body delivers after young churn and a full collection" {
     try onFreshThread(mutationObserver);
 }
