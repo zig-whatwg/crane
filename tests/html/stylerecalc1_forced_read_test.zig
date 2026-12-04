@@ -412,9 +412,108 @@ const exactness_fixture =
     \\};
 ;
 
+/// One element's values in a snapshot (`snapshot_script`): its own, its
+/// ::before's and its ::after's. Slices of the snapshot's text.
+const Values = struct { element: []const u8, before: []const u8, after: []const u8 };
+
+/// A snapshot's lines by their data-n label (elements without one - html,
+/// head, body, style - are left out).
+fn parseSnapshot(text: []const u8) !std.StringHashMap(Values) {
+    var map = std.StringHashMap(Values).init(std.testing.allocator);
+    errdefer map.deinit();
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
+        const label = line[0..colon];
+        if (label.len == 0 or !std.ascii.isDigit(label[0])) continue;
+        const fields = line[colon + 1 ..];
+        // color|background|display|border|opacity|::before content|::after color
+        var bars: [6]usize = undefined;
+        var found: usize = 0;
+        for (fields, 0..) |c, i| if (c == '|' and found < bars.len) {
+            bars[found] = i;
+            found += 1;
+        };
+        if (found != bars.len) return error.BadSnapshot;
+        try map.put(label, .{ .element = fields[0..bars[4]], .before = fields[bars[4] + 1 .. bars[5]], .after = fields[bars[5] + 1 ..] });
+    }
+    return map;
+}
+
+/// The serials of each labelled element's cached style and of its ::before
+/// and ::after (0: none cached), the document's and every shadow tree's.
+const Serials = struct { element: u32, before: u32, after: u32 };
+
+fn serialsOf(document: *runtime.Instance) !std.StringHashMap(Serials) {
+    var map = std.StringHashMap(Serials).init(std.testing.allocator);
+    errdefer freeSerials(&map);
+    var walk = dom.tree_helpers.ShadowIncludingWalk.init(dom.instance_bridge.getNodeBase(document) orelse return error.NoDocument);
+    while (walk.next()) |node| {
+        if (node.node_type != dom.NodeBase.ELEMENT_NODE) continue;
+        const e = node.registeredInstance() orelse continue;
+        const data = dom.element_data.of(e) orelse continue;
+        const n = data.findAttribute(null, "data-n") orelse continue;
+        const state = dom.style.element_style.existingOf(e);
+        const serials: Serials = if (state) |st| .{
+            .element = if (st.cached) |c| c.serial else 0,
+            .before = if (st.pseudoCached("before")) |p| p.cached.serial else 0,
+            .after = if (st.pseudoCached("after")) |p| p.cached.serial else 0,
+        } else .{ .element = 0, .before = 0, .after = 0 };
+        const key = try std.testing.allocator.dupe(u8, n.value);
+        errdefer std.testing.allocator.free(key);
+        try map.put(key, serials);
+    }
+    return map;
+}
+
+fn freeSerials(map: *std.StringHashMap(Serials)) void {
+    var it = map.keyIterator();
+    while (it.next()) |key| std.testing.allocator.free(key.*);
+    map.deinit();
+}
+
+/// The push path's proof (main's condition for this lane): every element,
+/// ::before and ::after whose values a resolution from scratch changed
+/// since `before` was resolved again by the time the forced read returned -
+/// its serial moved between `serials_before` and `serials_after`, at a read
+/// during the changes or at the forced read itself: each resolution whose
+/// inputs moved is its style change event, so none is left for later.
+fn checkPushed(seed: u32, step: usize, before: []const u8, scratch: []const u8, serials_before: *const std.StringHashMap(Serials), serials_after: *const std.StringHashMap(Serials)) !void {
+    var old = try parseSnapshot(before);
+    defer old.deinit();
+    var new = try parseSnapshot(scratch);
+    defer new.deinit();
+    var failures: usize = 0;
+    var it = new.iterator();
+    while (it.next()) |entry| {
+        const label = entry.key_ptr.*;
+        const was = old.get(label) orelse continue;
+        const now = entry.value_ptr.*;
+        const s0 = serials_before.get(label) orelse continue;
+        const s1 = serials_after.get(label) orelse continue;
+        const parts = [_]struct { name: []const u8, was: []const u8, now: []const u8, s0: u32, s1: u32 }{
+            .{ .name = "element", .was = was.element, .now = now.element, .s0 = s0.element, .s1 = s1.element },
+            .{ .name = "::before", .was = was.before, .now = now.before, .s0 = s0.before, .s1 = s1.before },
+            .{ .name = "::after", .was = was.after, .now = now.after, .s0 = s0.after, .s1 = s1.after },
+        };
+        for (parts) |part| {
+            if (std.mem.eql(u8, part.was, part.now)) continue;
+            // Nothing was cached before (not in the flat tree then): no
+            // before-change style to keep.
+            if (part.s0 == 0) continue;
+            if (part.s1 != part.s0) continue;
+            std.debug.print("seed {d} step {d}: data-n={s} {s} changed ({s} -> {s}) but was not resolved by the forced read\n", .{ seed, step, label, part.name, part.was, part.now });
+            failures += 1;
+        }
+    }
+    if (failures != 0) return error.NotResolvedAtTheRead;
+}
+
 /// Seeds `first`..`last`: from each, 24 steps of one to three changes and
-/// some reads, and every third step every style read as cached and then
-/// as resolved from scratch - which must agree.
+/// some reads, and every third step two proofs. The pull path: every style
+/// read as cached equals one resolved from scratch. The push path
+/// (`checkPushed`): the step's changes, then a geometry read of the body -
+/// every style the changes moved was resolved by the time it returned.
 fn exactness(first: u32, last: u32) !void {
     const page = try helpers.Page.open();
     defer page.close();
@@ -427,8 +526,20 @@ fn exactness(first: u32, last: u32) !void {
         try page.run(try std.fmt.bufPrint(&setup, "seed = {d}; targets[0].clientHeight;", .{seed}));
         var step: usize = 0;
         while (step < 24) : (step += 1) {
-            try page.run("for (let j = 0, c = 1 + rand(3); j < c; j++) { mutate(); if (rand(2)) readSome(); }");
-            if (step % 3 != 2) continue;
+            const changes = "for (let j = 0, c = 1 + rand(3); j < c; j++) { mutate(); if (rand(2)) readSome(); }";
+            if (step % 3 != 2) {
+                try page.run(changes);
+                continue;
+            }
+            // Every style current, and the serials it was resolved with.
+            const before = try page.evaluate(snapshot_script);
+            defer std.testing.allocator.free(before);
+            var serials_before = try serialsOf(document);
+            defer freeSerials(&serials_before);
+            try page.run(changes);
+            try page.run("document.body.clientHeight;");
+            var serials_after = try serialsOf(document);
+            defer freeSerials(&serials_after);
             const cached = try page.evaluate(snapshot_script);
             defer std.testing.allocator.free(cached);
             // Every cached style stale: the generation each key carries
@@ -446,6 +557,7 @@ fn exactness(first: u32, last: u32) !void {
                 }
                 return error.StaleStyle;
             }
+            try checkPushed(seed, step, before, scratch, &serials_before, &serials_after);
         }
     }
 }
@@ -462,8 +574,14 @@ fn exactness3() !void {
 fn exactness4() !void {
     try exactness(25, 32);
 }
+fn exactness5() !void {
+    try exactness(33, 40);
+}
+fn exactness6() !void {
+    try exactness(41, 48);
+}
 
-test "seeds 1-8: class, id, style, data-* and aria-* changes, moves and adoptions leave every style equal to one resolved from scratch" {
+test "seeds 1-8: class, id, style, data-* and aria-* changes, moves and adoptions leave every style equal to one resolved from scratch, and resolved by the read that follows them" {
     try helpers.onFreshThread(exactness1);
 }
 
@@ -477,4 +595,12 @@ test "seeds 17-24: the same, from other seeds" {
 
 test "seeds 25-32: the same, from other seeds" {
     try helpers.onFreshThread(exactness4);
+}
+
+test "seeds 33-40: the same, from other seeds" {
+    try helpers.onFreshThread(exactness5);
+}
+
+test "seeds 41-48: the same, from other seeds" {
+    try helpers.onFreshThread(exactness6);
 }
