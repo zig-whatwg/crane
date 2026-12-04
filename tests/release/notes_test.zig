@@ -134,6 +134,6 @@ test "NOTES.md says how to install the nightly beside a release: the one-line in
     // Never the release's name for the nightly's binary, never "disable Gatekeeper".
     try testing.expect(std.mem.indexOf(u8, text, "bin/crane\"") == null);
     try testing.expect(std.mem.indexOf(u8, text, "bin/crane ") == null);
-    try testing.expect(std.ascii.indexOfIgnoreCase(text, "disable gatekeeper") == null);
+    try testing.expect(std.ascii.findIgnoreCase(text, "disable gatekeeper") == null);
     try expectClean(text);
 }
