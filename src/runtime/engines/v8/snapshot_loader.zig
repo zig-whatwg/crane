@@ -514,7 +514,10 @@ pub fn mismatchWith(stamped: Stamped, here: Identity) Mismatch {
     if (stamped.old) return .old_stamp;
     const ours = here.build_id[0..@min(here.build_id.len, build_id_len)];
     if (!std.mem.eql(u8, stamped.build_id, ours)) return .other_engine_build;
+    if (stamped.tables.constructs != here.tables.constructs or stamped.tables.constructs_count != here.tables.constructs_count) return .other_constructs;
+    if (stamped.tables.templates != here.tables.templates) return .other_templates;
     if (stamped.reference_count != here.reference_count) return .other_references;
+    if (stamped.tables.references != here.tables.references) return .other_reference_layout;
     return .none;
 }
 
