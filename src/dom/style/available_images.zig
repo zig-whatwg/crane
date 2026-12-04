@@ -213,6 +213,7 @@ pub const Cache = struct {
 };
 
 const runtime = @import("runtime");
+const element_tasks = @import("../element_tasks.zig");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
 const webidl = @import("webidl");
@@ -451,11 +452,11 @@ pub const Loader = struct {
     }
 
     fn queueOutcome(self: *Loader, image: ?*Image) void {
-        const loop = self.realm.getOptionalEventLoop() orelse {
+        if (self.realm.getOptionalEventLoop() == null) {
             if (image) |value| value.release();
             self.finishPending();
             return;
-        };
+        }
         const delivery = self.allocator.create(Delivery) catch {
             if (image) |value| value.release();
             self.finishPending();
@@ -466,14 +467,11 @@ pub const Loader = struct {
         // HTML image buttons: user interaction task source; SVG image / video
         // poster completion: networking task source.
         const source: runtime.EventLoopTask.Source = if (self.element.implements(interfaces.HTMLInputElement.State)) .user_interaction else .networking;
-        loop.queueTask(.{
-            .callback = Delivery.run,
-            .context = delivery,
-            .drop = Delivery.drop,
-            .document = self.document,
-            .document_generation = self.document_generation,
-            .source = source,
-        });
+        // HTML 4.10.5.1.19 image button: "queue an element task on the user
+        // interaction task source given the input element" - an element task
+        // (element_tasks, [ruling queuetask1-3]), as the SVG image's and the
+        // video poster's networking task given their element.
+        element_tasks.queueElementTask(self.element, source, Delivery.run, delivery, Delivery.drop) catch Delivery.drop(delivery);
     }
 
     const Delivery = struct {

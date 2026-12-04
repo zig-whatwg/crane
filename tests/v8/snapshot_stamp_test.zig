@@ -1,7 +1,9 @@
 //! Every snapshot blob the generator writes carries a build stamp - the
-//! identity of the V8 build that made it, a magic and its external-reference
-//! count - and the loader refuses a blob without one, from another engine
-//! build, or with another count, before V8 sees it.
+//! identity of the V8 build that made it, the digests of the tables it
+//! addresses by position, a magic and its external-reference count - and
+//! the loader refuses a blob without one, from another engine build, from
+//! other tables (snapstamp1_tables_test.zig) or with another count, before
+//! V8 sees it.
 //!
 //! V8 resolves each callback in a snapshot by its index in the embedder's
 //! external-reference table. A blob restored against another build's table
@@ -72,8 +74,10 @@ test "an old stamp, which names no engine build, is refused" {
 
 test "only the reference count the runtime registered is accepted" {
     const id = "0123456789abcdef0123456789abcdef";
-    try std.testing.expect(loader.stampMatches(.{ .blob = "", .reference_count = 11506, .build_id = id }, 11506, id));
-    try std.testing.expectEqual(loader.Mismatch.other_references, loader.mismatch(.{ .blob = "", .reference_count = 11168, .build_id = id }, 11506, id));
+    // This build's tables: only the count differs.
+    const tables = loader.tablesHere();
+    try std.testing.expect(loader.stampMatches(.{ .blob = "", .reference_count = 11506, .build_id = id, .tables = tables }, 11506, id));
+    try std.testing.expectEqual(loader.Mismatch.other_references, loader.mismatch(.{ .blob = "", .reference_count = 11168, .build_id = id, .tables = tables }, 11506, id));
 }
 
 test "this build has an engine identity, and its generator stamps with it" {

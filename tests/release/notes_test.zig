@@ -87,12 +87,12 @@ test "the V8 line keeps the tag and commit and drops the builder V8's PROVENANCE
 
 test "NOTES.md names the commit, the assets with their summaries and the build time, and no host" {
     const a = testing.allocator;
-    const text = try notes.releaseNotes(a, "abc123def", "abc123def0000000000000000000000000000000", &.{
+    const text = try notes.releaseNotes(a, "nightly-2026-12-01", "abc123def", "abc123def0000000000000000000000000000000", &.{
         .{ .asset = "crane-nightly-2026-12-01-linux-x86_64.tar.gz", .summary = "built; runs on glibc 2.31+; loads system libraries only; smoke-tested natively" },
         .{ .asset = "crane-nightly-2026-12-01-macos-x86_64.tar.gz", .summary = "cross-compiled; runs on macOS 13.0+; loads system libraries only; smoke-tested under emulation (Rosetta 2)" },
     }, "5:14 AM ET 2026-12-01");
     defer a.free(text);
-    try testing.expectEqualStrings(
+    try testing.expectStringStartsWith(text,
         \\Automated nightly build of `main` at `abc123def` (abc123def0000000000000000000000000000000). Not a release: Crane 0.1 is not tagged yet.
         \\
         \\Each asset was built, checked and smoke-tested before it was published:
@@ -102,6 +102,38 @@ test "NOTES.md names the commit, the assets with their summaries and the build t
         \\
         \\Built at 5:14 AM ET 2026-12-01. Verify with `sha256sum -c SHA256SUMS.txt` (macOS: `shasum -a 256 -c SHA256SUMS.txt`).
         \\
-    , text);
+    );
+    try expectClean(text);
+}
+
+test "NOTES.md says how to install the nightly beside a release: the one-line installer, by hand, and macOS's quarantine" {
+    const a = testing.allocator;
+    const text = try notes.releaseNotes(a, "nightly-2026-12-03", "abc123def", "abc123def0000000000000000000000000000000", &.{
+        .{ .asset = "crane-nightly-2026-12-03-linux-x86_64.tar.gz", .summary = "built" },
+    }, "5:14 AM ET 2026-12-03");
+    defer a.free(text);
+    for ([_][]const u8{
+        // The installer, pinned to this nightly.
+        "curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --version nightly-2026-12-03",
+        // By hand: the binary is crane-nightly, linked onto PATH.
+        "tar -xzf crane-nightly-2026-12-03-<target>.tar.gz",
+        "ln -sf \"$PWD/crane-nightly-2026-12-03-<target>/bin/crane-nightly\" ~/.local/bin/crane-nightly",
+        "crane-nightly --version",
+        // A release's crane is untouched.
+        "beside any release `crane`",
+        // macOS: not notarized; a browser download is quarantined.
+        "not notarized yet",
+        "xattr -dr com.apple.quarantine crane-nightly-2026-12-03-<target>",
+        "gh release download",
+    }) |needle| {
+        if (std.mem.indexOf(u8, text, needle) == null) {
+            std.debug.print("NOTES.md lacks '{s}':\n{s}\n", .{ needle, text });
+            return error.MissingInstallText;
+        }
+    }
+    // Never the release's name for the nightly's binary, never "disable Gatekeeper".
+    try testing.expect(std.mem.indexOf(u8, text, "bin/crane\"") == null);
+    try testing.expect(std.mem.indexOf(u8, text, "bin/crane ") == null);
+    try testing.expect(std.ascii.findIgnoreCase(text, "disable gatekeeper") == null);
     try expectClean(text);
 }

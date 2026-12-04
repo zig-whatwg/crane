@@ -1,0 +1,387 @@
+#!/bin/sh
+# Crane's one-line nightly installer:
+#
+#   curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash
+#
+# It installs the newest Crane nightly - or the one --version names - built
+# for this machine, as `crane-nightly`, beside any release `crane`, which it
+# never touches: the archive, checked against the nightly's SHA256SUMS.txt,
+# in ~/.crane/nightly/<tag>/ (CRANE_INSTALL_DIR), a `current` link to it, and
+# a `crane-nightly` link in ~/.local/bin (--bin-dir). The nightly before it
+# stays installed until the next one (--rollback).
+#
+# Why shell: it runs on a machine with nothing of Crane on it yet, and needs
+# only sh, curl, tar, uname and a SHA-256 tool (sha256sum or shasum). Crane's
+# tools are Zig; this is not one the build runs, and
+# tests/release/install_test.zig runs it against fixture releases.
+#
+# Test only: CRANE_INSTALL_API, CRANE_INSTALL_FEED and CRANE_INSTALL_BASE
+# replace GitHub's releases API, its releases feed and its download URL.
+
+set -eu
+
+repo=zig-whatwg/crane
+api=${CRANE_INSTALL_API:-https://api.github.com/repos/$repo/releases?per_page=100}
+feed=${CRANE_INSTALL_FEED:-https://github.com/$repo/releases.atom}
+base=${CRANE_INSTALL_BASE:-https://github.com/$repo/releases/download}
+from_source=https://github.com/$repo#building-from-source
+
+usage() {
+	cat <<EOF
+Install a Crane nightly as crane-nightly, beside any release crane.
+
+  curl -fsSL https://raw.githubusercontent.com/$repo/main/install | bash
+  curl -fsSL https://raw.githubusercontent.com/$repo/main/install | bash -s -- [options]
+
+Options:
+  --version <tag>   install this nightly (nightly-YYYY-MM-DD) instead of the newest
+  --bin-dir <dir>   where to link crane-nightly (default: ~/.local/bin; also CRANE_BIN_DIR)
+  --modify-path     add the bin directory to PATH in your shell's startup file
+                    (without it, the line to add is printed instead)
+  --list            list the installed nightlies
+  --rollback        switch back to the nightly installed before the current one
+  --uninstall       remove the installed nightlies and the crane-nightly link
+                    (a release's crane is never touched)
+  --help            show this
+
+Environment:
+  CRANE_INSTALL_DIR where nightlies are kept (default: ~/.crane/nightly)
+  GITHUB_TOKEN      if set, sent to GitHub's API (a higher rate limit)
+
+Nightlies are published for macOS and Linux on arm64 and x86_64. Elsewhere,
+build Crane from source: $from_source
+EOF
+}
+
+say() { printf '%s\n' "$*"; }
+err() { printf 'install: %s\n' "$*" >&2; }
+die() {
+	err "$*"
+	exit 1
+}
+
+absolute() {
+	case $1 in
+	/*) printf '%s\n' "$1" ;;
+	*) printf '%s/%s\n' "$(pwd)" "$1" ;;
+	esac
+}
+
+install_dir=$(absolute "${CRANE_INSTALL_DIR:-${HOME:?HOME is not set}/.crane/nightly}")
+bin_dir=${CRANE_BIN_DIR:-$HOME/.local/bin}
+version=""
+action=install
+modify_path=0
+while [ $# -gt 0 ]; do
+	case $1 in
+	--version)
+		[ $# -ge 2 ] || die "--version needs a nightly-YYYY-MM-DD tag"
+		version=$2
+		shift 2
+		;;
+	--version=*)
+		version=${1#--version=}
+		shift
+		;;
+	--bin-dir)
+		[ $# -ge 2 ] || die "--bin-dir needs a directory"
+		bin_dir=$2
+		shift 2
+		;;
+	--bin-dir=*)
+		bin_dir=${1#--bin-dir=}
+		shift
+		;;
+	--modify-path)
+		modify_path=1
+		shift
+		;;
+	--list)
+		action=list
+		shift
+		;;
+	--rollback)
+		action=rollback
+		shift
+		;;
+	--uninstall)
+		action=uninstall
+		shift
+		;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	*) die "unknown option: $1 (see --help)" ;;
+	esac
+done
+bin_dir=$(absolute "$bin_dir")
+link=$bin_dir/crane-nightly
+
+if [ -n "$version" ]; then
+	case $version in
+	nightly-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+	*) die "--version $version: a nightly's tag is nightly-YYYY-MM-DD" ;;
+	esac
+fi
+
+# What a link names (readlink is on every macOS and Linux), or nothing.
+target_of() {
+	if [ -L "$1" ]; then readlink "$1"; fi
+}
+
+# Point the link $2 at $1 in one step: a new link renamed over the old one
+# (GNU mv -T, BSD mv -h: never into the directory the old link names).
+switch_link() {
+	new=$2.new-$$
+	rm -f "$new"
+	ln -s "$1" "$new"
+	mv -T "$new" "$2" 2>/dev/null || mv -h "$new" "$2" 2>/dev/null || {
+		rm -f "$2"
+		mv "$new" "$2"
+	}
+}
+
+# The installed nightlies, current and previous marked.
+list_installed() {
+	current=$(target_of "$install_dir/current")
+	previous=$(target_of "$install_dir/previous")
+	found=0
+	for dir in "$install_dir"/nightly-*; do
+		[ -d "$dir" ] || continue
+		found=1
+		tag=${dir##*/}
+		if [ "$tag" = "$current" ]; then
+			say "$tag (current)"
+		elif [ "$tag" = "$previous" ]; then
+			say "$tag (previous)"
+		else
+			say "$tag"
+		fi
+	done
+	[ $found = 1 ] || say "no crane-nightly installed in $install_dir"
+}
+
+# Only what this script made: the nightlies, the current and previous
+# links, a leftover staging directory, then the directory if that empties
+# it; the crane-nightly link only if it points into the install directory.
+uninstall() {
+	if [ -L "$link" ]; then
+		case $(readlink "$link") in
+		"$install_dir"/*)
+			rm -f "$link"
+			say "removed $link"
+			;;
+		*) say "left $link: it does not point into $install_dir" ;;
+		esac
+	fi
+	if [ -d "$install_dir" ]; then
+		for entry in "$install_dir"/nightly-* "$install_dir"/.staging-*; do
+			if [ -e "$entry" ]; then rm -rf "$entry"; fi
+		done
+		rm -f "$install_dir/current" "$install_dir/previous"
+		if rmdir "$install_dir" 2>/dev/null; then say "removed $install_dir"; fi
+	else
+		say "no crane-nightly installed in $install_dir"
+	fi
+	if [ -z "${CRANE_INSTALL_DIR:-}" ]; then rmdir "$HOME/.crane" 2>/dev/null || true; fi
+}
+
+# crane-nightly in the bin directory, to the current nightly's binary: the
+# archive's bin/crane-nightly, or bin/crane in an archive made before the
+# nightly's binary was renamed.
+link_binary() {
+	if [ -e "$link" ] && [ ! -L "$link" ]; then
+		die "$link exists and is not a link: not replacing it"
+	fi
+	if [ -x "$install_dir/current/bin/crane-nightly" ]; then
+		exe=crane-nightly
+	elif [ -x "$install_dir/current/bin/crane" ]; then
+		exe=crane
+	else
+		die "$install_dir/current/bin holds no crane-nightly"
+	fi
+	mkdir -p "$bin_dir"
+	switch_link "$install_dir/current/bin/$exe" "$link"
+	say "linked $link -> $install_dir/current/bin/$exe"
+}
+
+# The startup file of the person's shell, and the line that puts the bin
+# directory on PATH in it.
+path_line() {
+	case ${SHELL##*/} in
+	fish) say "fish_add_path \"$bin_dir\"" ;;
+	*) say "export PATH=\"$bin_dir:\$PATH\"" ;;
+	esac
+}
+startup_file() {
+	case ${SHELL##*/} in
+	zsh) say "${ZDOTDIR:-$HOME}/.zshrc" ;;
+	bash) if [ "$(uname -s)" = Darwin ]; then say "$HOME/.bash_profile"; else say "$HOME/.bashrc"; fi ;;
+	fish) say "$HOME/.config/fish/config.fish" ;;
+	*) say "$HOME/.profile" ;;
+	esac
+}
+
+check_path() {
+	case :$PATH: in
+	*:"$bin_dir":*) return 0 ;;
+	esac
+	line=$(path_line)
+	if [ $modify_path = 1 ]; then
+		rc=$(startup_file)
+		if [ -f "$rc" ] && grep -qxF "$line" "$rc"; then
+			say "$rc already puts $bin_dir on PATH (open a new shell)"
+		else
+			mkdir -p "$(dirname "$rc")"
+			printf '\n# crane-nightly (https://github.com/%s)\n%s\n' "$repo" "$line" >>"$rc"
+			say "added to $rc: $line (open a new shell)"
+		fi
+	else
+		say "$bin_dir is not on your PATH; add this line to your shell's startup file (or run again with --modify-path):"
+		say "  $line"
+	fi
+}
+
+case $action in
+list)
+	list_installed
+	exit 0
+	;;
+uninstall)
+	uninstall
+	exit 0
+	;;
+rollback)
+	previous=$(target_of "$install_dir/previous")
+	if [ -z "$previous" ] || [ ! -d "$install_dir/$previous" ]; then
+		die "no previous nightly installed in $install_dir"
+	fi
+	current=$(target_of "$install_dir/current")
+	switch_link "$previous" "$install_dir/current"
+	if [ -n "$current" ]; then switch_link "$current" "$install_dir/previous"; fi
+	say "crane-nightly is $previous again (was $current)"
+	link_binary
+	exit 0
+	;;
+esac
+
+# This machine: macOS or Linux, arm64 or x86_64. An x86_64 shell under
+# Rosetta on Apple silicon gets the arm64 build.
+os=$(uname -s)
+arch=$(uname -m)
+unsupported() {
+	err "no Crane nightly for this machine: detected $os $arch$1"
+	err "nightlies are built for macOS and Linux on arm64 and x86_64; build Crane from source instead: $from_source"
+	exit 1
+}
+case $os in
+Darwin) target_os=macos ;;
+Linux) target_os=linux ;;
+*) unsupported "" ;;
+esac
+case $arch in
+arm64 | aarch64) target_arch=arm64 ;;
+x86_64 | amd64) target_arch=x86_64 ;;
+*) unsupported "" ;;
+esac
+if [ $target_os = macos ] && [ $target_arch = x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
+	target_arch=arm64
+fi
+target=$target_os-$target_arch
+
+command -v curl >/dev/null 2>&1 || die "curl is needed"
+command -v tar >/dev/null 2>&1 || die "tar is needed"
+if command -v sha256sum >/dev/null 2>&1; then
+	sha256() { sha256sum "$1" | cut -d ' ' -f 1; }
+elif command -v shasum >/dev/null 2>&1; then
+	sha256() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
+else
+	die "sha256sum or shasum is needed to check the download"
+fi
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/crane-install.XXXXXX")
+stage=""
+cleanup() {
+	rm -rf "$tmp"
+	if [ -n "$stage" ]; then rm -rf "$stage"; fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# The newest nightly-YYYY-MM-DD: GitHub's releases API (its "latest" skips
+# pre-releases, so the list), or, when the API does not answer - its limit
+# for a machine without a token is 60 requests an hour - the releases feed.
+newest() {
+	tags=""
+	if [ -n "${GITHUB_TOKEN:-}" ]; then
+		# The token through a file, never on a command line others can read.
+		(umask 077 && printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" >"$tmp/auth")
+		set -- -H "@$tmp/auth"
+	else
+		set --
+	fi
+	if curl -fsSL "$@" -o "$tmp/releases.json" "$api" 2>/dev/null; then
+		tags=$(grep -o '"tag_name": *"nightly-[0-9-]*"' "$tmp/releases.json" | grep -o 'nightly-[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}' || true)
+	fi
+	if [ -z "$tags" ] && curl -fsSL -o "$tmp/releases.atom" "$feed" 2>/dev/null; then
+		tags=$(grep -o 'releases/tag/nightly-[0-9-]*' "$tmp/releases.atom" | grep -o 'nightly-[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}' || true)
+	fi
+	[ -n "$tags" ] || die "could not find a Crane nightly at https://github.com/$repo/releases"
+	printf '%s\n' "$tags" | sort | tail -n 1
+}
+
+if [ -n "$version" ]; then tag=$version; else tag=$(newest); fi
+asset=crane-$tag-$target.tar.gz
+say "Crane $tag for $target"
+
+curl -fsSL -o "$tmp/SHA256SUMS.txt" "$base/$tag/SHA256SUMS.txt" ||
+	die "$tag: no such nightly, or GitHub did not answer (https://github.com/$repo/releases/tag/$tag)"
+expected=$(awk -v a="$asset" '$2 == a || $2 == "*" a { print $1 }' "$tmp/SHA256SUMS.txt")
+[ -n "$expected" ] || unsupported " ($tag has no $target build)"
+curl -fsSL -o "$tmp/$asset" "$base/$tag/$asset" || die "could not download $base/$tag/$asset"
+actual=$(sha256 "$tmp/$asset")
+[ "$actual" = "$expected" ] ||
+	die "$asset: its SHA-256 is $actual, not $expected as SHA256SUMS.txt says: refusing it"
+
+# Unpacked beside the nightlies, then renamed into place.
+mkdir -p "$install_dir"
+stage=$install_dir/.staging-$$
+rm -rf "$stage"
+mkdir "$stage"
+tar -xzf "$tmp/$asset" -C "$stage"
+[ -d "$stage/crane-$tag-$target/bin" ] || die "$asset does not hold crane-$tag-$target/bin"
+rm -rf "${install_dir:?}/$tag"
+mv "$stage/crane-$tag-$target" "$install_dir/$tag"
+rm -rf "$stage"
+stage=""
+
+# current -> this nightly; previous -> the one it replaces (kept, for
+# --rollback); every other nightly removed.
+current=$(target_of "$install_dir/current")
+if [ -n "$current" ] && [ "$current" != "$tag" ] && [ -d "$install_dir/$current" ]; then
+	switch_link "$current" "$install_dir/previous"
+fi
+switch_link "$tag" "$install_dir/current"
+previous=$(target_of "$install_dir/previous")
+if [ "$previous" = "$tag" ]; then
+	rm -f "$install_dir/previous"
+	previous=""
+fi
+for dir in "$install_dir"/nightly-*; do
+	[ -d "$dir" ] || continue
+	case ${dir##*/} in
+	"$tag" | "$previous") ;;
+	*) rm -rf "$dir" ;;
+	esac
+done
+say "installed $tag in $install_dir/$tag"
+link_binary
+
+if version_line=$("$link" --version 2>&1); then
+	say "$version_line"
+else
+	err "$link --version failed: $version_line"
+	err "this build needs macOS 13 or newer, or Linux with glibc 2.31 or newer"
+fi
+check_path

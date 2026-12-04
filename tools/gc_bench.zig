@@ -379,6 +379,16 @@ fn takeSample(cycle: usize) Sample {
 /// 0.16 removed `std.process.argsAlloc` - arguments are no longer process-global,
 /// they arrive on `std.process.Init`, which also carries the gpa and a
 /// process-lifetime arena.
+/// The whatwg_snapshot.bin beside this executable, OWNED by `allocator`, or
+/// null when there is none (Chromium's gin reads snapshot_blob.bin from the
+/// executable's own directory: GetV8FilePath, DIR_ASSETS).
+fn snapshotBesideExecutable(io: std.Io, allocator: std.mem.Allocator) ?[]const u8 {
+    const dir = std.process.executableDirPathAlloc(io, allocator) catch return null;
+    const path = std.fs.path.join(allocator, &.{ dir, "whatwg_snapshot.bin" }) catch return null;
+    std.Io.Dir.cwd().access(io, path, .{}) catch return null;
+    return path;
+}
+
 pub fn main(init: std.process.Init) !void {
     // The main thread's alternate signal stack, for the life of the process
     // (platform 6.4): std_options sets std's own off.
@@ -474,10 +484,18 @@ pub fn main(init: std.process.Init) !void {
         return error.ResidentSizeUnavailable;
     }
 
+    // The snapshot beside this executable - zig-out/bin/whatwg_snapshot.bin
+    // for a built gc_bench - as the console and the WPT runner restore
+    // theirs; never one found from the working directory, which the process
+    // no longer searches (browser process.zig, GitHub #105). Made with the
+    // arena: the counted allocator measures the Browser alone.
+    const snapshot = snapshotBesideExecutable(init.io, init.arena.allocator());
+    if (snapshot == null) std.debug.print("gc_bench: no whatwg_snapshot.bin beside this executable; starting without a snapshot\n", .{});
+
     // `Browser.deinit` destroys the Browser itself (Browser.zig:352), so the caller
     // must NOT also destroy it. The REPL's extra `destroy` is a latent double free
     // that its own exit path happens not to reach.
-    const browser = try Browser.init(allocator, .{});
+    const browser = try Browser.init(allocator, .{ .snapshot_path = snapshot orelse "" });
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
 

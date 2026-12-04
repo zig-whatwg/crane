@@ -26,6 +26,8 @@ const fetch_interception = @import("fetch_interception.zig");
 const held_commands = @import("held_commands.zig");
 const dom_events = @import("dom_events.zig");
 const fetch = @import("fetch");
+const worker_relay = @import("worker_relay.zig");
+const worker_inspection = @import("html").worker_inspection;
 
 const log = std.log.scoped(.devtools);
 
@@ -99,6 +101,11 @@ pub const BrowserSide = struct {
     /// Browser thread only: the sessions whose Accessibility domain is
     /// enabled, which the same probes reach (dom_events.zig; lane a11y1).
     ax_agents: dom_events.Agents = .{},
+    /// Its Browser's workers' door (worker_relay.zig), installed on the
+    /// Browser's scope with this side (html.worker_inspection.Slot). A
+    /// reference; the server gives it before the install (a side a test
+    /// makes has none, and its Browser's workers are no targets).
+    worker_door: ?*worker_relay.WorkerDoor = null,
     /// Browser thread only: 0-based (line, column) source start of parser-created
     /// `<style>` elements (keyed by `@intFromPtr(element)` with slab generation
     /// guard; cleared on `uninstall`/`destroy`).
@@ -140,6 +147,7 @@ pub const BrowserSide = struct {
         self.dom_agents.deinit(self.allocator);
         self.ax_agents.deinit(self.allocator);
         self.style_starts.deinit(self.allocator);
+        if (self.worker_door) |door| door.release();
         self.allocator.destroy(self);
     }
 
@@ -150,9 +158,11 @@ pub const BrowserSide = struct {
         self.listening = true;
         // The Browser's fetch observer: Network events, Fetch interception.
         const network = try browser.scope.of(fetch.network.NetworkContext);
-        network.observer = fetch_observer.observerFor(self);
+        network.setObserver(fetch_observer.observerFor(self));
         // The DOM's probes reach this Browser's DOM-enabled sessions.
         try dom_events.install(self, browser.scope);
+        // Its workers that start from now on are targets (GH #87).
+        if (self.worker_door) |door| (try browser.scope.of(worker_inspection.Slot)).install(door.htmlDoor());
         // The tabs that exist already (the console's first tab, a WebDriver
         // session's): the devtools thread hears of them as of new ones.
         const tabs = try host_bridge.listTabs(browser, self.allocator);
@@ -176,9 +186,10 @@ pub const BrowserSide = struct {
             if (self.browser) |b| {
                 host_bridge.removeListener(b, self.listener());
                 if (b.scope.of(fetch.network.NetworkContext)) |network| {
-                    network.observer = null;
+                    network.clearObserver();
                 } else |_| {}
                 dom_events.uninstall(b.scope);
+                if (b.scope.existing(worker_inspection.Slot)) |slot| slot.uninstall();
             }
             self.listening = false;
         }

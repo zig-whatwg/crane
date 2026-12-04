@@ -50,6 +50,9 @@ const engine = @import("engine");
 const realm_finalizers = @import("realm_finalizers.zig");
 const node_wrappers = @import("node_wrappers.zig");
 const platform_anchor = @import("platform_anchor.zig");
+/// Isolated worlds (protocol_worlds.wrapped). Named apart from the
+/// functions' own `protocol_worlds` imports, which it would shadow.
+const protocol_worlds_mod = @import("protocol_worlds.zig");
 const tombstones = @import("webidl").utils.tombstones;
 /// Every map keyed by an instance hashes it under a seed of its own
 /// (infra.address_map): this cache's end frees objects by walking `cache`,
@@ -793,6 +796,38 @@ fn cacheOf(instance: *runtime.Instance) ?*WrapperCache {
     const cache: *WrapperCache = @ptrCast(@alignCast(cache_storage));
     if (cache.is_tearing_down) return null;
     return cache;
+}
+
+/// engine.keepWrapperInYoungCollections (refcount step 8; lane worlds2, queue
+/// 180, GitHub #112): every wrapper `instance` has is kept by young-generation
+/// collections from here (`keep`), or no longer (`keep` false: an object
+/// that is no node, once nothing the walk traces names it). A node's slot,
+/// and its world wrappers, through node_wrappers.keepInYoungCollections - a
+/// node's keep is never ended. Any other object's record in its own realm's
+/// cache and in each other realm's of its group: a MutationObserver a node's
+/// registered observer list holds is reached only by the walk of a FULL
+/// collection (engine.traceWrapperOf), so an unmodified wrapper of one script
+/// no longer names - a droppable traced reference - was dropped by a
+/// scavenge, and the instance its wrapper owned freed under the node's
+/// registration. On the agent's thread, outside the collector. A realm with
+/// no engine left, a cache being torn down, an agent that ended: nothing (an
+/// object of a realm the Browser's final sweep reaches after its engine is
+/// gone). The isolate is entered for the call when it is not the current
+/// one (a teardown slice run with no script on the stack).
+pub fn keepWrapperInYoungCollections(instance: *runtime.Instance, keep: bool) void {
+    if (instance.vtable.counted != null) {
+        if (keep) node_wrappers.keepInYoungCollections(instance);
+        return;
+    }
+    if (instance.ctx.engine_ctx == null) return;
+    const own = cacheOf(instance) orelse return;
+    const isolate = own.isolate orelse return;
+    const current = v8.v8_Isolate_GetCurrent();
+    const enter = current != isolate;
+    if (enter) v8.v8_Isolate_Enter(isolate);
+    defer if (enter) v8.v8_Isolate_Exit(isolate);
+    own.keepEntryInYoungCollections(isolate, instance, keep);
+    if (protocol_worlds_mod.realmMayHaveWorlds(instance.ctx)) protocol_worlds_mod.keepWrappersInOtherWorldsInYoungCollections(instance, own, keep);
 }
 
 /// `instance`'s entry in its realm's cache, or null when it has no wrapper
@@ -2439,6 +2474,21 @@ pub const WrapperCache = struct {
     /// amortized (`prune_watermark`).
     const small_deferred_map = 64;
 
+    /// Whether an edge waits here for `instance`'s wrapper, holding its child
+    /// (an owner traced from before any realm wrapped it): a world that
+    /// wraps it has its wrapper here made, which draws them
+    /// (protocol_worlds.wrapped; lane worlds2). A reservation holds nothing,
+    /// and a dead owner's edges at a reissued address are not `instance`'s.
+    pub fn hasDeferredEdges(self: *Self, instance: *runtime.Instance) bool {
+        if (self.edges_before_wrap.count() == 0) return false;
+        const deferred = self.edges_before_wrap.getPtr(instance) orelse return false;
+        if (deferred.generation != runtime.SlabAllocator.generationOf(instance)) return false;
+        for (deferred.edges.items) |edge| {
+            if (edge.child != null) return true;
+        }
+        return false;
+    }
+
     /// The edges waiting for their owners' wrappers, in this cache.
     pub fn deferredEdgeCount(self: *const Self) usize {
         var total: usize = 0;
@@ -2926,7 +2976,7 @@ pub const WrapperCache = struct {
             // young-generation collections keep, as the main world's is
             // (node_wrappers.adopt): the walk traces those values only while
             // the node is held, and this wrapper may be its only hold.
-            if (world_node) |node| if (runtime.lifetime.keepsValues(node)) v8.v8_NodeWrapper_KeepInYoungCollections(isolate, @ptrCast(entry));
+            if (world_node) |node| if (runtime.lifetime.keepsValues(node)) v8.v8_NodeWrapper_KeepInYoungCollections(isolate, @ptrCast(entry), true);
         }
         if (entry.bits.boxed) entry.wrapper = @ptrCast(wrapper);
 
@@ -2952,6 +3002,14 @@ pub const WrapperCache = struct {
                 }
             }
         }
+        // In a Browser that made an isolated world: this wrapper and the
+        // object's wrappers in the other realms of its group keep each other,
+        // and a world's wrap of an object whose edges still wait in its own
+        // realm's cache gets them drawn on its wrapper there
+        // (protocol_worlds.wrapped; lane worlds2, queue 143 and 144). Before
+        // the record is armed: `wrapper`, the caller's box, holds the object
+        // strongly until then, across the allocations this makes.
+        if (protocol_worlds_mod.realmMayHaveWorlds(instance.ctx)) protocol_worlds_mod.wrapped(instance, wrapper, self);
         // (A holder of nodes was bound to its HolderAnchor with the wrapper -
         // platform_anchor.bind - so a collection that keeps this wrapper
         // keeps the wrappers of what it holds for script: the redesign's P6,
@@ -3159,21 +3217,25 @@ pub const WrapperCache = struct {
         v8.v8_NodeTracer_TraceSlot(visitor, @ptrCast(entry));
     }
 
-    /// engine.keepNodeWrapperInYoungCollections, a world's half
-    /// (protocol_worlds.keepNodeWrappersInYoungCollections): `instance`, a
-    /// node, keeps values for script from now on, so this world cache's
-    /// wrapper of it - its record's droppable traced reference - is made a
-    /// default one: a root in a young-generation collection, traced by the
-    /// walk in a full one as before (`traceWorldEntry`). The record's
-    /// address, the handle its borrowers hold, does not change. Nothing for
-    /// a node this world has not wrapped (`set` asks when it does), or for a
-    /// record with no traced reference.
-    pub fn keepWorldEntryInYoungCollections(self: *const Self, isolate: *v8.Isolate, instance: *runtime.Instance) void {
+    /// engine.keepWrapperInYoungCollections, one cache's record: this
+    /// cache's wrapper of `instance` - a world's node wrapper
+    /// (protocol_worlds.keepNodeWrappersInYoungCollections), or any realm's
+    /// wrapper of an object that is no node (`keepWrapperInYoungCollections`,
+    /// lane worlds2, GitHub #112) - has its record's droppable traced
+    /// reference made a default one (`keep`): a root in a young-generation
+    /// collection, traced by the walk in a full one as before
+    /// (`traceWorldEntry`); or, `keep` false, droppable again, as the record
+    /// was made. The record's address, the handle its borrowers hold, does
+    /// not change. Nothing for an object this cache has not wrapped (a
+    /// world's `set` asks for a node when it does), or for a record with no
+    /// traced reference: a boxed one, or a weak handle - a wrapper V8 never
+    /// drops in a scavenge (`heldByWeakHandle`).
+    pub fn keepEntryInYoungCollections(self: *const Self, isolate: *v8.Isolate, instance: *runtime.Instance, keep: bool) void {
         const entry = self.cache.get(instance) orelse return;
         const bits = entry.bits;
-        if (!bits.in_use or !bits.world_counted or bits.boxed or bits.weak_handle or bits.collected) return;
+        if (!bits.in_use or bits.boxed or bits.weak_handle or bits.collected) return;
         if (entry.wrapper == null) return;
-        v8.v8_NodeWrapper_KeepInYoungCollections(isolate, @ptrCast(entry));
+        v8.v8_NodeWrapper_KeepInYoungCollections(isolate, @ptrCast(entry), keep);
     }
 
     /// The canonical pending-activity keep count for `instance` on its own

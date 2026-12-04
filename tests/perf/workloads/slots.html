@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Slot assignment over many shadow hosts</title>
+<!-- One op: a shadow host built from a template with a named and a default slot, filled with a
+     slotted title, four paragraphs and a text node, attached; then a child moved between slots by
+     renaming it, a slot removed and re-inserted, and the host removed. Slot assignment runs on
+     each of those mutations, and the slotchange signals are delivered (a microtask) before the
+     sample ends. Moved from the timing-only subtest of the Crane WPT page
+     crane/sl-shadow-heavy-1000-hosts.html (lane perfmove1, GitHub #27). -->
+<script src="../harness.js"></script>
+<div id="root"></div>
+<script>
+perf.add('dom.slot-assignment', {
+  ops: 1000,
+  setup() {
+    if (typeof Element.prototype.attachShadow !== 'function') throw new perf.Unsupported('attachShadow');
+    this.root = document.getElementById('root');
+    this.template = document.createElement('template');
+    this.template.innerHTML = '<header><slot name="title"></slot></header><main><slot></slot></main><footer>f</footer>';
+  },
+  async run(n) {
+    const hosts = [];
+    for (let i = 0; i < n; i++) {
+      const host = document.createElement('div');
+      host.attachShadow({ mode: 'open' }).appendChild(this.template.content.cloneNode(true));
+      const title = document.createElement('h2');
+      title.slot = 'title';
+      title.textContent = 't' + i;
+      host.appendChild(title);
+      for (let j = 0; j < 4; j++) host.appendChild(document.createElement('p'));
+      host.appendChild(document.createTextNode('x'));
+      this.root.appendChild(host);
+      hosts.push(host);
+    }
+    for (const host of hosts) {
+      host.lastElementChild.slot = 'title';
+      const main = host.shadowRoot.querySelector('main');
+      const slot = main.firstChild;
+      slot.remove();
+      main.appendChild(slot);
+    }
+    for (const host of hosts) host.remove();
+    // The slotchange signals queued above are delivered in the microtask checkpoint before this.
+    await undefined;
+  },
+});
+</script>

@@ -615,6 +615,10 @@ fn endWorldRealm(worlds: *AgentWorlds, w: *WorldRealm) void {
     // Its promises for other worlds' promises are taken off them.
     dropMirrors(w);
 
+    // Its wrappers' links to other realms' wrappers of the same objects are
+    // cut (`cutWorldLinks`).
+    if (isLive(context)) cutWorldLinks(w);
+
     if (isLive(context)) {
         // The callbacks this realm's script registered on objects - the
         // page's nodes' listeners included - tagged with its key: kept from
@@ -1126,7 +1130,7 @@ pub fn traceWorldWrappers(worlds: *const AgentWorlds, instance: *engine.Instance
     }
 }
 
-/// engine.keepNodeWrapperInYoungCollections, the worlds' half
+/// engine.keepWrapperInYoungCollections for a node, the worlds' half
 /// (node_wrappers.keepInYoungCollections): `instance`, a node, keeps values
 /// for script from now on - its wrapper in each world realm of its relevant
 /// realm is kept by young-generation collections from here, as its main
@@ -1140,7 +1144,7 @@ pub fn keepNodeWrappersInYoungCollections(worlds: *const AgentWorlds, isolate: *
     for (list.items) |w| {
         const storage = w.realm.getV8WrapperCacheStorage() orelse continue;
         const cache: *const WrapperCache = @ptrCast(@alignCast(storage));
-        cache.keepWorldEntryInYoungCollections(isolate, instance);
+        cache.keepEntryInYoungCollections(isolate, instance, true);
     }
 }
 
@@ -1184,11 +1188,12 @@ fn isCache(cache: *const WrapperCache, other: ?*const WrapperCache) bool {
 
 /// Each wrapper `owner` has in its realm group - its main realm's and each
 /// of its world realms' - but the one `except` keeps, handed to `visit`
-/// BORROWED from its cache, until `visit` answers false. None for a Window:
-/// its sets hang on its main realm's retained store
-/// (protocol_realms.tracedEdgeHolderOfWindow), which outlives every world
-/// realm of it. None while its agent has made no world realm.
-fn eachOtherWrapper(owner: *engine.Instance, except: ?*const WrapperCache, context: anytype, comptime visit: fn (@TypeOf(context), *ffi.Object) bool) void {
+/// BORROWED from its cache with the world of that cache's realm, until
+/// `visit` answers false. None for a Window: its sets hang on its main
+/// realm's retained store (protocol_realms.tracedEdgeHolderOfWindow), which
+/// outlives every world realm of it. None while its agent has made no world
+/// realm.
+fn eachOtherWrapper(owner: *engine.Instance, except: ?*const WrapperCache, context: anytype, comptime visit: fn (@TypeOf(context), WorldId, *ffi.Object) bool) void {
     if (isOwnWindow(owner)) return;
     const worlds = worldsOfRealm(owner.ctx) orelse return;
     if (!worlds.active) return;
@@ -1196,7 +1201,7 @@ fn eachOtherWrapper(owner: *engine.Instance, except: ?*const WrapperCache, conte
     if (cacheOf(main)) |cache| {
         if (!isCache(cache, except) and !cache.is_tearing_down) {
             if (cache.get(owner)) |wrapper| {
-                if (!visit(context, wrapper)) return;
+                if (!visit(context, engine.main_world, wrapper)) return;
             }
         }
     }
@@ -1205,7 +1210,7 @@ fn eachOtherWrapper(owner: *engine.Instance, except: ?*const WrapperCache, conte
         const cache = cacheOf(w.realm) orelse continue;
         if (isCache(cache, except) or cache.is_tearing_down) continue;
         const wrapper = cache.get(owner) orelse continue;
-        if (!visit(context, wrapper)) return;
+        if (!visit(context, w.world, wrapper)) return;
     }
 }
 
@@ -1218,7 +1223,7 @@ pub fn hasWrapperInOtherWorld(instance: *engine.Instance) bool {
     const Found = struct {
         found: bool = false,
 
-        fn visit(self: *@This(), _: *ffi.Object) bool {
+        fn visit(self: *@This(), _: WorldId, _: *ffi.Object) bool {
             self.found = true;
             return false;
         }
@@ -1242,7 +1247,7 @@ pub fn setPrivateOnOtherWorldWrappers(owner: *engine.Instance, key: []const u8, 
         value: *ffi.Value,
         drawn: usize = 0,
 
-        fn visit(self: *@This(), borrowed: *ffi.Object) bool {
+        fn visit(self: *@This(), _: WorldId, borrowed: *ffi.Object) bool {
             const wrapper = ffi.v8_Global_Clone(@ptrCast(borrowed)) orelse return true;
             defer ffi.v8_Global_Dispose(wrapper);
             if (!ffi.v8_Value_IsObject(wrapper)) return true;
@@ -1254,6 +1259,188 @@ pub fn setPrivateOnOtherWorldWrappers(owner: *engine.Instance, key: []const u8, 
     var draw: Draw = .{ .key = key, .value = value };
     eachOtherWrapper(owner, cacheOf(owner.ctx), &draw, Draw.visit);
     return draw.drawn;
+}
+
+// ============================================================================
+// Every world's wrapper and the relevant realm's keep each other
+// ============================================================================
+//
+// Blink keeps every world's wrapper of an object for as long as the object
+// lives - the main world's inline in the ScriptWrappable, which
+// ScriptWrappable::Trace visits, every other world's in its DOMDataStore's
+// ephemeron map: "V8 wrapper will be kept alive as long as ScriptWrappable
+// is" - and any world's wrapper keeps the object, which traces its children
+// (third_party/blink/renderer/platform/bindings/dom_data_store.h,
+// dom_data_store.cc DOMDataStore::Trace, script_wrappable.cc
+// ScriptWrappable::Trace; chromium 58b238199b93, BSD-3: the design, read -
+// no code). So nothing waits for one world's wrapper, and a property a
+// world's script set on its wrapper lives as long as the object.
+//
+// Crane's stand-in for the object is its wrapper in its RELEVANT realm (R):
+// every edge it traces hangs there (protocol_tracing: an owner a world's
+// script holds gets R made for its edge, never a wait). A NODE's wrappers in
+// every world keep each other already - a world's node wrapper traces the
+// main world's slot (node_wrappers.traceHolder) and a reached main anchor
+// traces the world wrappers (traceWorldWrappersOfSlot) - so a tree lives
+// while any world's wrapper in it does. For any other object, R and each
+// other realm's wrapper of it (W) keep each other by two private
+// properties (lane worlds2, queue 143 and 144, GitHub #108 and #109): W's
+// `relevant_link_key` names R, and R's `worldLinkKey(W's world)` names W.
+// They are drawn when the second of a pair is made (`wrapped`, from
+// WrapperCache.set) and cut where a world realm ends (`cutWorldLinks`), so
+// an R that outlives the world - a main realm a navigation detached -
+// keeps nothing of it, as `dropMirrors` does for promise mirrors.
+
+/// The private key, on W, of the relevant realm's wrapper R of the same
+/// object.
+const relevant_link_key = "crane:world:relevant";
+
+/// The private key, on R, of the object's wrapper in a realm of `world`.
+fn worldLinkKey(buffer: *[48]u8, world: WorldId) []const u8 {
+    return std.fmt.bufPrint(buffer, "crane:world:wrapper:{d}", .{world}) catch unreachable;
+}
+
+/// `relevant` (R) and `other` (W, a wrapper in a realm of `world`) of one
+/// object keep each other. Both BORROWED; the caller holds each by a Global
+/// for the call (a private property's name allocates, and a collection then
+/// must not take either). The realm entered is any of the agent's.
+fn linkWrappers(relevant: *ffi.Object, other: *ffi.Object, world: WorldId) void {
+    var buffer: [48]u8 = undefined;
+    const key = worldLinkKey(&buffer, world);
+    ffi.v8_Object_SetPrivateRef(other, relevant_link_key.ptr, @intCast(relevant_link_key.len), @ptrCast(relevant));
+    ffi.v8_Object_SetPrivateRef(relevant, key.ptr, @intCast(key.len), @ptrCast(other));
+}
+
+/// WrapperCache.set took `wrapper` as `instance`'s wrapper in `cache`, in a
+/// Browser that made a world realm (the caller asked `realmMayHaveWorlds`).
+/// `wrapper` is the caller's box, held until set returns. A node's wrappers
+/// keep each other through the walk, and a realm's own Window is every world
+/// realm's global's: neither is linked.
+///
+/// - `cache` is `instance`'s own realm's: R was just made. Each wrapper
+///   another realm of the group has of it is linked to R.
+/// - `cache` is another realm's - an isolated world's: W was just made. If
+///   edges still wait for `instance` in its own realm's cache - traced
+///   before any world had wrapped it: a constructor's (ToggleEvent's
+///   source, CustomEvent's detail) or a parse's (a template's content) -
+///   R is made now, which draws them on it (WrapperCache.drawDeferredEdges)
+///   and, through its own set, links W. Otherwise, if R exists, W is linked
+///   to it.
+pub fn wrapped(instance: *engine.Instance, wrapper: *ffi.Object, cache: *WrapperCache) void {
+    if (isOwnWindow(instance)) return;
+    const own = cacheOf(instance.ctx) orelse return;
+    if (own.is_tearing_down) return;
+    const is_node = instance.vtable.counted != null;
+    if (own == cache) {
+        if (is_node) return;
+        const Link = struct {
+            relevant: *ffi.Object,
+
+            fn visit(self: *@This(), world: WorldId, borrowed: *ffi.Object) bool {
+                const other = ffi.v8_Global_Clone(@ptrCast(borrowed)) orelse return true;
+                defer ffi.v8_Global_Dispose(other);
+                if (!ffi.v8_Value_IsObject(other)) return true;
+                linkWrappers(self.relevant, @ptrCast(other), world);
+                return true;
+            }
+        };
+        var link: Link = .{ .relevant = wrapper };
+        eachOtherWrapper(instance, cache, &link, Link.visit);
+        return;
+    }
+    if (own.hasDeferredEdges(instance)) {
+        makeRelevantWrapper(instance);
+        return;
+    }
+    if (is_node) return;
+    const relevant_borrowed = own.get(instance) orelse return;
+    const relevant = ffi.v8_Global_Clone(@ptrCast(relevant_borrowed)) orelse return;
+    defer ffi.v8_Global_Dispose(relevant);
+    if (!ffi.v8_Value_IsObject(relevant)) return;
+    linkWrappers(@ptrCast(relevant), wrapper, worldOfContext(cache.context));
+}
+
+/// `instance`'s wrapper in its own realm, made (the caller saw edges wait
+/// for it there). A wrap that fails leaves the edges waiting, as before.
+fn makeRelevantWrapper(instance: *engine.Instance) void {
+    const isolate = isolateOf(instance.ctx) orelse return;
+    const made = @import("conversions.zig").instanceToV8InWorld(isolate, instance, engine.main_world) catch |err| {
+        log.debug("a world's wrap could not make its object's relevant-realm wrapper: {s}", .{@errorName(err)});
+        return;
+    };
+    // The cache's Global, BORROWED - or a new undefined, OWNED, when the
+    // object has no template (conversions.instanceToV8InWorld).
+    if (ffi.v8_Value_IsUndefined(made)) ffi.v8_Global_Dispose(made);
+}
+
+/// A world realm is ending (`endWorldRealm`, its context still live): every
+/// link between its wrappers and other realms' is cut. R's names of this
+/// realm's wrappers go, so an R that outlives the world keeps none of them
+/// (nor, through them, the world's context); and W's elsewhere that name an
+/// R of this realm - an object whose own realm is this world realm - let it
+/// go. The wrappers are read into Globals first and the properties deleted
+/// after: a deletion allocates, and the collection that may start must not
+/// run while the cache's map is walked.
+fn cutWorldLinks(w: *WorldRealm) void {
+    const cache = cacheOf(w.realm) orelse return;
+    const Cut = struct { holder: *ffi.Value, own_realm: bool };
+    var cuts: std.ArrayListUnmanaged(Cut) = .empty;
+    defer {
+        for (cuts.items) |cut| ffi.v8_Global_Dispose(cut.holder);
+        cuts.deinit(w.allocator);
+    }
+    const Collect = struct {
+        cuts: *std.ArrayListUnmanaged(Cut),
+        allocator: std.mem.Allocator,
+        failed: bool = false,
+
+        fn visit(self: *@This(), _: WorldId, borrowed: *ffi.Object) bool {
+            const other = ffi.v8_Global_Clone(@ptrCast(borrowed)) orelse return true;
+            self.cuts.append(self.allocator, .{ .holder = other, .own_realm = true }) catch {
+                ffi.v8_Global_Dispose(other);
+                self.failed = true;
+                return false;
+            };
+            return true;
+        }
+    };
+    var iter = cache.cache.iterator();
+    while (iter.next()) |kv| {
+        const instance = kv.key_ptr.*;
+        const entry = kv.value_ptr.*;
+        if (instance.vtable.counted != null) continue;
+        if (runtime.SlabAllocator.generationOf(instance) != entry.stamp.generation) continue;
+        if (entry.bits.instance_already_cleaned) continue;
+        if (isOwnWindow(instance)) continue;
+        const own = cacheOf(instance.ctx) orelse continue;
+        if (own.is_tearing_down) continue;
+        if (own == cache) {
+            // This realm holds R: each W elsewhere names it.
+            var collect: Collect = .{ .cuts = &cuts, .allocator = w.allocator };
+            eachOtherWrapper(instance, cache, &collect, Collect.visit);
+            if (collect.failed) break;
+            continue;
+        }
+        const relevant = own.get(instance) orelse continue;
+        const held = ffi.v8_Global_Clone(@ptrCast(relevant)) orelse continue;
+        cuts.append(w.allocator, .{ .holder = held, .own_realm = false }) catch {
+            ffi.v8_Global_Dispose(held);
+            break;
+        };
+    }
+    if (cuts.items.len == 0) return;
+    var buffer: [48]u8 = undefined;
+    const key = worldLinkKey(&buffer, w.world);
+    ffi.v8_Context_Enter(w.context);
+    defer ffi.v8_Context_Exit(w.context);
+    for (cuts.items) |cut| {
+        if (ffi.v8_Global_IsEmpty(cut.holder)) continue;
+        if (cut.own_realm) {
+            ffi.v8_Object_DeletePrivateRef(@ptrCast(cut.holder), relevant_link_key.ptr, @intCast(relevant_link_key.len));
+        } else {
+            ffi.v8_Object_DeletePrivateRef(@ptrCast(cut.holder), key.ptr, @intCast(key.len));
+        }
+    }
 }
 
 /// Apply `op` to every live WrapperCache in `instance`'s realm group other
@@ -1286,6 +1473,25 @@ fn forEachOtherWorldCache(instance: *engine.Instance, except: *const WrapperCach
 /// (protocol_realms.isRealmWindow; lane smallrt1).
 fn isOwnWindow(instance: *engine.Instance) bool {
     return @import("protocol_realms.zig").isRealmWindow(instance);
+}
+
+/// engine.keepWrapperInYoungCollections for an object that is no node, the
+/// other realms' half (wrapper_cache.keepWrapperInYoungCollections): its
+/// record in each realm of its group but its own - a world's - is kept by
+/// young-generation collections too, or no longer (`keep` false; lane
+/// worlds2, GitHub #112).
+pub fn keepWrappersInOtherWorldsInYoungCollections(instance: *engine.Instance, except: *const WrapperCache, keep: bool) void {
+    if (keep) forEachOtherWorldCache(instance, except, keepEntryInYoungCollections) else forEachOtherWorldCache(instance, except, dropEntryInYoungCollections);
+}
+
+fn keepEntryInYoungCollections(cache: *WrapperCache, instance: *engine.Instance) void {
+    const isolate = cache.isolate orelse return;
+    cache.keepEntryInYoungCollections(isolate, instance, true);
+}
+
+fn dropEntryInYoungCollections(cache: *WrapperCache, instance: *engine.Instance) void {
+    const isolate = cache.isolate orelse return;
+    cache.keepEntryInYoungCollections(isolate, instance, false);
 }
 
 /// engine.keepPlatformObjectAlive, the other worlds' half: hold every wrapper

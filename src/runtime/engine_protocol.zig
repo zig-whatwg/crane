@@ -3990,8 +3990,13 @@ pub const TracedSlot = struct { name: []const u8 };
 /// then: a wrapper made here would be the collector's to free the owner
 /// with, and a constructor's `this` would replace it. An owner that can be
 /// freed without ever being wrapped ends such an edge in its teardown
-/// (`forgetTracedChild`). Tracing a new child into an occupied slot replaces
-/// the edge. Does nothing when `owner`'s realm has no engine realm left.
+/// (`forgetTracedChild`). An owner no realm of its group has wrapped is such
+/// an owner; one an isolated world has wrapped (section 4.2a) is not - a
+/// world's script holds it - and gets its wrapper in its relevant realm made
+/// for the edge, which every world's wrapper of it keeps and is kept by, as
+/// Blink keeps the object from every world's wrapper (lane worlds2, GitHub
+/// #108). Tracing a new child into an occupied slot replaces the edge. Does
+/// nothing when `owner`'s realm has no engine realm left.
 ///
 /// The edge keeps `child` only while `owner`'s wrapper lives, so that wrapper
 /// must live as long as `owner` does: true of a Window (its global object),
@@ -4109,8 +4114,9 @@ pub inline fn forgetTracedChild(owner: *Instance, slot: TracedSlot) void {
 /// per (owner, slot), a new one replacing the old. `tracedValue` reads it
 /// back and `forgetTracedChild` ends it. `value` is BORROWED, and may be any
 /// value - a platform object is kept as its wrapper in its relevant realm, a
-/// primitive as itself. As with `traceChild`: an owner script has not seen
-/// yet holds `value` strongly until its wrapper is made; the owner's wrapper
+/// primitive as itself. As with `traceChild`: an owner no realm of its group
+/// has wrapped yet holds `value` strongly until its wrapper is made (one an
+/// isolated world wrapped gets its relevant realm's made); the owner's wrapper
 /// must live as long as the owner; it must not be called while the
 /// collector runs; it does nothing when `owner`'s realm has no engine realm
 /// left. An engine that keeps no traced values does nothing, and its
@@ -4213,27 +4219,43 @@ pub inline fn keepOpaqueRoot(owner: *Instance, member: *Instance, slot: TracedSl
 // read-only walk, dom.wrapper_tracing, reached through runtime.lifetime's
 // `traceTree` hook - and names each wrapper with the two operations below.
 
-/// `node` - a node's instance - keeps values for script that the walk traces
-/// from it from now on (refcount step 8: a listener's callback, a registered
-/// observer; dom.wrapper_tracing.noteNodeHoldsValues): its wrapper, if it
-/// has one, is kept by young-generation collections from here - in every
-/// world it is wrapped in (section 4.2a: a node only an isolated world
-/// wrapped is held by that world's wrapper alone) - still no root in a full
-/// collection, where the walk keeps it or nothing does. A node with no
-/// wrapper costs nothing: the engine asks runtime.lifetime's `keepsValues`
-/// where it makes a wrapper, in any world, and makes that kind then. Why:
-/// the walk visits a node only while it is held, a wrapped node is held by
-/// its wrapper, and an engine that drops a wrapper script cannot tell from a
-/// fresh one in a young collection would leave the node unvisited and take
-/// its listeners in the next full collection, while script can still reach
-/// the node through its tree. On the agent's thread, outside the collector;
-/// writes nothing on the wrapper. V8: the node's slot becomes a default
-/// TracedReference, not a droppable one (a root in a scavenge; Blink never
-/// needs this - its listeners die with the cppgc node, not with a wrapper).
+/// `keep` true: `instance` - a platform object - is kept for script from now
+/// on by something the collector reaches only in a FULL collection's
+/// marking: a node that keeps values the walk traces from it (refcount step
+/// 8: a listener's callback, a registered observer; dom.wrapper_tracing.
+/// noteNodeHoldsValues), or a MutationObserver a node's registered observer
+/// list holds (DOM 4.3; the walk's engine.traceWrapperOf). Each wrapper it
+/// has - in every world it is wrapped in (section 4.2a) - is kept by
+/// young-generation collections from here, and is still no root in a full
+/// collection, where the walk keeps it or nothing does. Why: an engine that
+/// drops in a young collection a wrapper script cannot tell from a fresh
+/// one would take the object with it when its wrapper owns it - a
+/// MutationObserver script no longer names was freed by a scavenge while
+/// the node it observed still listed it (lane worlds2, queue 180, GitHub
+/// #112) - or, for a node, leave it unvisited by the walk, whose next full
+/// collection would take its listeners while script can still reach the
+/// node. Blink needs none of this: its MutationObserver is a traced Member
+/// of the node's registration and its listeners die with the cppgc node,
+/// whatever their wrappers do. For a node with no wrapper it costs nothing:
+/// the engine asks runtime.lifetime's `keepsValues` where it makes a node's
+/// wrapper, in any world.
+///
+/// `keep` false ends it, for an object that is no node, once nothing the
+/// walk traces names it any more (a MutationObserver no node lists: after
+/// disconnect(), or once its nodes are gone): its wrappers are droppable in
+/// a young collection again, as they were made. A keep that outlived its
+/// registrations kept every dropped observer through every scavenge until a
+/// full collection (perf_bench observers.mutation-construct: 4.3 times its
+/// base's peak memory). A node's keep is never ended: its callers pass true
+/// only, and false does nothing for a node. On the agent's thread, outside
+/// the collector; nothing for an object whose realm has no engine left.
+/// Writes nothing on the wrapper. V8: the wrapper's traced reference - a
+/// node's slot, any other object's wrapper cache record - becomes a default
+/// TracedReference (a root in a scavenge), or droppable again.
 /// JavaScriptCore, QuickJS and the test adapter drop no wrapper in a young
 /// collection: nothing.
-pub inline fn keepNodeWrapperInYoungCollections(node: *Instance) void {
-    impl.keepNodeWrapperInYoungCollections(node);
+pub inline fn keepWrapperInYoungCollections(instance: *Instance, keep: bool) void {
+    impl.keepWrapperInYoungCollections(instance, keep);
 }
 
 /// Inside runtime.lifetime's `traceTree` hook only (`tracer` is the one the

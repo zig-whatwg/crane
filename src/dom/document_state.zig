@@ -149,6 +149,39 @@ pub const PendingLifecycleTasks = struct {
     }
 };
 
+/// A document's base URL parsed (`InternalState.parsed_base_url`), keyed by
+/// its serialization. The document base URL has several owners - the
+/// realm's record of the document's URL (navigation, history), the frozen
+/// base URL of the first base element, the clone's base URL override, the
+/// about base URL - so the parse is kept with the serialization it was made
+/// from, and a URL parsed relative to the document parses the base again
+/// only when that serialization differs: a change of any owner shows
+/// there, and nothing can go stale. Blink re-parses in
+/// Document::UpdateBaseURL, which each owner's setter calls; WebKit in
+/// Document::updateBaseURL.
+pub const ParsedBaseUrl = struct {
+    /// The base URL's serialization the record was parsed from. OWNED.
+    key: []u8,
+    /// The parse; null when `key` does not parse (no base, as before).
+    record: ?@import("api_parser").URLRecord,
+
+    pub fn create(allocator: std.mem.Allocator, base: []const u8) error{OutOfMemory}!*ParsedBaseUrl {
+        const key = try allocator.dupe(u8, base);
+        errdefer allocator.free(key);
+        var record = try @import("api_parser").parseBase(allocator, key);
+        errdefer if (record) |*r| r.deinit();
+        const parsed = try allocator.create(ParsedBaseUrl);
+        parsed.* = .{ .key = key, .record = record };
+        return parsed;
+    }
+
+    pub fn destroy(self: *ParsedBaseUrl, allocator: std.mem.Allocator) void {
+        if (self.record) |*record| record.deinit();
+        allocator.free(self.key);
+        allocator.destroy(self);
+    }
+};
+
 pub const InternalState = struct {
     allocator: std.mem.Allocator,
     /// Prepared at construction for the policy. The Document owns all
@@ -165,9 +198,12 @@ pub const InternalState = struct {
     /// src/dom/refcount.zig, through `countsOf`.
     refcounts: @import("refcount.zig").DocumentCounts = .{},
 
-    /// Document base URL (fallback: empty string for about:blank)
-    /// Stored as owned slice
-    base_uri: []const u8,
+    /// The document base URL, parsed, for "encoding-parse a URL"
+    /// (dom.encoding_parse): Blink's Document::base_url_ and WebKit's
+    /// Document::m_baseURL keep the same. OWNED; null until a URL is first
+    /// parsed relative to this document. It replaced `base_uri`, a string
+    /// nothing wrote.
+    parsed_base_url: ?*ParsedBaseUrl = null,
 
     // HTML's frozen base URL and the pragma-set default language are rare
     // data (`rare`): few documents have a base element or a
@@ -209,11 +245,15 @@ pub const InternalState = struct {
     last_modified_known: bool = false,
     /// HTML "page showing": set when pageshow fires at the end of loading.
     page_showing: bool = false,
-    /// The window's load event is under way: set as "the end" step 9.5 fires
-    /// load at the window, cleared when page showing becomes true (step 9.10)
-    /// or the document unloads. "Unload a document" step 10 reads it beside
-    /// page showing - a document unloaded inside its own load listeners
-    /// hears pagehide and visibilitychange, as in all three browsers.
+    /// The document's load event is under way: set as "the end" step 9.5
+    /// fires load at the window, cleared once pageshow has fired (step 9.11),
+    /// with the container's load event steps between - Blink's
+    /// kLoadEventInProgress and WebKit's m_processingLoadEvent - or when the
+    /// document unloads. "Unload a document" step 10 reads it beside page
+    /// showing - a document unloaded inside its own load listeners hears
+    /// pagehide and visibilitychange, as in all three browsers - and the
+    /// document open steps read it: a document opened inside its load event
+    /// fires no load when that open's parser ends (`load_aborted`).
     in_load_event: bool = false,
     /// HTML 7.4.6.3 "has been revealed": pagereveal fires once per
     /// activation - at the first rendering opportunity after the document is
@@ -236,7 +276,9 @@ pub const InternalState = struct {
     iframe_load_in_progress: bool = false,
     /// HTML "mute iframe load": the document was opened (document open steps
     /// step 14) while its iframe load was in progress, and the iframe load
-    /// event steps fire no load for it (step 3).
+    /// event steps fire no load for it (step 3). Each open assigns it, so it
+    /// lasts until the next open, as no browser keeps it (the step's stated
+    /// deviation).
     mute_iframe_load: bool = false,
     /// HTML "salvageable"; abort and unload may prevent bfcache storage
     /// without changing which document is currently active.
@@ -287,7 +329,10 @@ pub const InternalState = struct {
     /// A navigation aborted this document ("abort a document and its
     /// descendants", navigate step 24.3) before its load event fired: it never
     /// fires load or pageshow, and its container gets no load event for it
-    /// (Document's completeLoading).
+    /// (Document's completeLoading). The document open steps assign it too
+    /// (step 14's stated deviation): an open inside the document's own load
+    /// event (`in_load_event`) mutes the load of the parser it makes, and an
+    /// open outside it starts a load that fires its events.
     load_aborted: bool = false,
     /// Load-task tokens and shadow-tree scope serials share this sequence:
     /// monotonic per document, never zero and never reused.
@@ -570,7 +615,6 @@ pub const InternalState = struct {
     pub fn init(allocator: std.mem.Allocator) InternalState {
         return .{
             .allocator = allocator,
-            .base_uri = "",
             .content_type = runtime.DOMString.initEmpty(),
             .doc_type = .xml,
             .url = "",
@@ -663,8 +707,9 @@ pub const InternalState = struct {
         self.node_iterators.deinit(self.allocator);
 
         // Free owned strings
-        if (self.base_uri.len > 0) {
-            self.allocator.free(self.base_uri);
+        if (self.parsed_base_url) |parsed| {
+            self.parsed_base_url = null;
+            parsed.destroy(self.allocator);
         }
         if (self.about_base_url) |url| {
             self.allocator.free(url);

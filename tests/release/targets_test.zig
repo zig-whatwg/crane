@@ -4,6 +4,7 @@
 const std = @import("std");
 const testing = std.testing;
 const targets = @import("release_targets");
+const Channel = @import("crane_channel").Channel;
 
 test "four targets, each built where its SDK and runner are, each with its floor" {
     try testing.expectEqual(@as(usize, 4), targets.all.len);
@@ -41,16 +42,17 @@ test "every target names its OS version: none builds for the build machine's own
     }
 }
 
-test "the build arguments name the target, CPU, V8, the stamp and the generator's emulator" {
+test "the build arguments name the target, CPU, V8, the channel, the stamp and the generator's emulator" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const arm = try targets.zigArgs(a, targets.byName("linux-arm64").?, "/v8/linux-arm64-static", "nightly-2026-11-28", "abc123def");
+    const arm = try targets.zigArgs(a, targets.byName("linux-arm64").?, "/v8/linux-arm64-static", .nightly, "2026-11-28", "abc123def");
     const want = [_][]const u8{
         "-Dtarget=aarch64-linux-gnu.2.31",
         "-Dcpu=baseline",
         "-Dv8-dir=/v8/linux-arm64-static",
-        "-Dcrane-version=nightly-2026-11-28",
+        "-Dchannel=nightly",
+        "-Dcrane-version=2026-11-28",
         "-Dcrane-git-sha=abc123def",
         "-fqemu",
         "--libc-runtimes",
@@ -59,10 +61,12 @@ test "the build arguments name the target, CPU, V8, the stamp and the generator'
     try testing.expectEqual(want.len, arm.len);
     for (want, arm) |w, got| try testing.expectEqualStrings(w, got);
 
-    const mac = try targets.zigArgs(a, targets.byName("macos-x86_64").?, "/v8/macos-x86_64-static", "v", "s");
+    const mac = try targets.zigArgs(a, targets.byName("macos-x86_64").?, "/v8/macos-x86_64-static", .nightly, "v", "s");
     try testing.expectEqualStrings("-frosetta", mac[mac.len - 1]);
-    const native = try targets.zigArgs(a, targets.byName("macos-arm64").?, "/v8", "v", "s");
-    try testing.expectEqual(@as(usize, 5), native.len);
+    const native = try targets.zigArgs(a, targets.byName("macos-arm64").?, "/v8", .nightly, "v", "s");
+    try testing.expectEqual(@as(usize, 6), native.len);
+    const release = try targets.zigArgs(a, targets.byName("macos-arm64").?, "/v8", .release, "0.1.0", "s");
+    try testing.expectEqualStrings("-Dchannel=release", release[3]);
 
     var buffer: [256]u8 = undefined;
     try testing.expectEqualStrings("/r/v8/15.7.112.43/linux-x86_64-static", try targets.engineDir(&buffer, "/r/v8/15.7.112.43", targets.byName("linux-x86_64").?));
@@ -121,4 +125,10 @@ test "a lib directory `zig env` prints relative to its working directory is made
     try testing.expectEqualStrings("/opt/zig/lib/zig", try targets.absoluteLibDir(a, "/home/builder", "/opt/zig/lib/zig"));
     // The working directory itself ("" from zig's resolvePath).
     try testing.expectEqualStrings("/home/builder/zig/lib", try targets.absoluteLibDir(a, "/home/builder/zig/lib", ""));
+}
+
+test "a nightly's version is its tag's date: the binary's name says the channel (crane-nightly 2026-12-03)" {
+    try testing.expectEqualStrings("2026-12-03", targets.versionOf(.nightly, "nightly-2026-12-03"));
+    try testing.expectEqualStrings("v0.1.0", targets.versionOf(.release, "v0.1.0"));
+    try testing.expectEqualStrings("nightly", Channel.nightly.binaryName()["crane-".len..]);
 }

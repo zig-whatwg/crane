@@ -23,6 +23,7 @@ const kit_build = platform_build.kit;
 const zig_toolchain = @import("tools/zig_toolchain.zig");
 const configure_absence = @import("tools/configure_absence.zig");
 const thread_local_size_scope = @import("tools/thread_local_size_scope.zig");
+const crane_channel = @import("tools/crane_channel.zig");
 
 // Crane builds with a Zig from the 0.17.x branch pinned at 77c319a0f00a
 // (0.17.1-dev+77c319a0f0) until 0.17.1 ships, and refuses every other Zig by
@@ -905,6 +906,98 @@ fn checkNoEnvironmentCopies(b: *std.Build, check: *std.Build.Step) void {
         )).step);
         for (step.dependencies.items) |dependency| stack.append(b.allocator, dependency) catch @panic("OOM");
     }
+}
+
+/// Whether `run` runs an executable the engine was linked into - its
+/// producer (`addRunArtifact`) or an artifact on its command line (the test
+/// launcher runs a test executable that way) - by the build's own record of
+/// its links (`Engine.isLinkedInto`).
+fn runsEngine(run: *std.Build.Step.Run, engine: *const engine_build.Engine) bool {
+    if (run.producer) |exe| if (engine.isLinkedInto(exe.root_module)) return true;
+    for (run.argv.items) |arg| switch (arg) {
+        .artifact => |a| if (engine.isLinkedInto(a.artifact.root_module)) return true,
+        else => {},
+    };
+    return false;
+}
+
+/// Whether `a` and `b` name the same file a step generates.
+fn sameGeneratedPath(a: std.Build.LazyPath, b: std.Build.LazyPath) bool {
+    if (a != .generated or b != .generated) return false;
+    return a.generated.index == b.generated.index and a.generated.up == b.generated.up and
+        std.mem.eql(u8, a.generated.sub_path, b.generated.sub_path);
+}
+
+/// The Run steps every top-level step reaches that run an executable the
+/// engine was linked into and read its startup data `inputs` when it starts:
+/// all of them but the steps that MAKE that data (the snapshot generator's
+/// runs, and whatever those depend on) - which would otherwise depend on
+/// their own output.
+fn startupDataReaders(b: *std.Build, engine: *const engine_build.Engine, inputs: []const std.Build.LazyPath) std.ArrayList(*std.Build.Step.Run) {
+    var makers: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    var stack: std.ArrayList(*std.Build.Step) = .empty;
+    for (inputs) |input| if (input == .generated) {
+        stack.append(b.allocator, b.graph.generated_files.items[@backingInt(input.generated.index)]) catch @panic("OOM");
+    };
+    while (stack.pop()) |step| {
+        if ((makers.getOrPut(b.allocator, step) catch @panic("OOM")).found_existing) continue;
+        stack.appendSlice(b.allocator, step.dependencies.items) catch @panic("OOM");
+    }
+    var readers: std.ArrayList(*std.Build.Step.Run) = .empty;
+    var seen: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    for (b.top_level_steps.values()) |top| stack.append(b.allocator, &top.step) catch @panic("OOM");
+    while (stack.pop()) |step| {
+        if ((seen.getOrPut(b.allocator, step) catch @panic("OOM")).found_existing) continue;
+        if (step.cast(std.Build.Step.Run)) |run| {
+            if (!makers.contains(step) and runsEngine(run, engine)) readers.append(b.allocator, run) catch @panic("OOM");
+        }
+        stack.appendSlice(b.allocator, step.dependencies.items) catch @panic("OOM");
+    }
+    return readers;
+}
+
+/// Whether `run` declares `input` among its file inputs.
+fn declaresInput(run: *const std.Build.Step.Run, input: std.Build.LazyPath) bool {
+    for (run.file_inputs.items) |declared| if (sameGeneratedPath(declared, input)) return true;
+    return false;
+}
+
+/// Make each file of the engine's startup data (`inputs`, the adapter's
+/// `StartupRequest.inputs`) an input of every Run step that runs an
+/// executable the engine was linked into (`startupDataReaders`): the test
+/// launcher's run of a test executable, the WPT runner's, gc_bench's, the
+/// console's. Zig runs a step again when a declared input changes, so a
+/// changed snapshot - another tree's tables, another engine build - reruns
+/// every step that read the old one, instead of replaying its cached result
+/// (GitHub #105). Called once every step exists, at the end of `build`.
+fn declareStartupInputs(b: *std.Build, engine: *const engine_build.Engine, inputs: []const std.Build.LazyPath) void {
+    for (startupDataReaders(b, engine, inputs).items) |run| {
+        for (inputs) |input| if (!declaresInput(run, input)) run.addFileInput(input);
+    }
+}
+
+/// Fail `check` naming every Run step that runs an executable the engine
+/// was linked into and does not declare each file of the engine's startup
+/// data (`inputs`, the adapter's `StartupRequest.inputs`) as an input: Zig
+/// caches a Run step on its executable and its declared inputs, so such a
+/// step replays a result made with ANOTHER snapshot when only the snapshot
+/// changed - a test executable's run is cached on the executable's bytes
+/// (the launcher's "digest" seed). GitHub #105; the step
+/// check-startup-inputs, part of `test`.
+fn checkStartupInputs(b: *std.Build, engine: *const engine_build.Engine, inputs: []const std.Build.LazyPath, check: *std.Build.Step) void {
+    var missing: std.ArrayList(u8) = .empty;
+    var count: usize = 0;
+    for (startupDataReaders(b, engine, inputs).items) |run| {
+        for (inputs) |input| if (!declaresInput(run, input)) {
+            count += 1;
+            missing.print(b.allocator, "\n  {s}", .{run.step.name}) catch @panic("OOM");
+            break;
+        };
+    }
+    if (count > 0) check.dependOn(&b.addFail(b.fmt(
+        "{d} Run step(s) run an executable the engine was linked into without declaring the engine's startup data as an input, so a changed snapshot would replay their cached results (GitHub #105; build.zig declareStartupInputs):{s}",
+        .{ count, missing.items },
+    )).step);
 }
 
 fn useCraneTestRunner(b: *std.Build, test_exe: *std.Build.Step.Compile, engine: *const engine_build.Engine, name: []const u8, checks: StateChecks, standalone: StandaloneRuntime, members: []const SuiteGroup, many_browsers: bool, log_level: ?std.log.Level) bool {
@@ -2138,6 +2231,11 @@ fn withCapability(b: *std.Build, list: []const []const u8, capability: []const u
 
 /// What every module graph shares, decided once in build().
 const ModuleConfig = struct {
+    /// What the graph's browser module imports as "startup_data" (browser
+    /// process.zig): the tests' copy of the engine's startup data for the
+    /// test graph - an options module whose `path` is it - and an empty one
+    /// for a products' graph.
+    startup_data: *std.Build.Module,
     optimize: std.builtin.OptimizeMode,
     build_options: *std.Build.Step.Options,
     debug_options: *std.Build.Step.Options,
@@ -2237,6 +2335,16 @@ fn graphModule(b: *std.Build, public: bool, name: []const u8, options: std.Build
 /// as a module of one graph. One per graph: a test executable that joins
 /// both front ends' tests (-Dtest-binaries=engine joins tests/cli and
 /// tests/repl) must see the file in one module, not in each front end's.
+/// tools/crane_channel.zig (std only): the release channel's names, for the
+/// CLI, the release tool and their tests.
+fn craneChannelModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("tools/crane_channel.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+}
+
 fn browserCliModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode, browser: *std.Build.Module, devtools: *std.Build.Module, platform: *std.Build.Module) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = b.path("tools/browser_cli.zig"),
@@ -2350,9 +2458,20 @@ pub fn build(b: *std.Build) void {
         "crane-git-sha",
         "Git commit SHA embedded in the crane CLI and crash reports (default: unknown)",
     ) orelse "unknown";
+    // -Dchannel: the release channel the crane CLI is built for
+    // (tools/crane_channel.zig). A nightly is `crane-nightly` - its binary,
+    // its dSYM, its share/ directory and its profile directory named apart
+    // from a release's, so the two install side by side (Chrome Canary's
+    // model). The nightly's tool passes it (tools/release/targets.zig).
+    const channel = b.option(
+        crane_channel.Channel,
+        "channel",
+        "Release channel of the crane CLI: release (bin/crane) or nightly (bin/crane-nightly, installed beside a release) (default: release)",
+    ) orelse .release;
     const crane_cli_options = b.addOptions();
     crane_cli_options.addOption([]const u8, "version", crane_version);
     crane_cli_options.addOption([]const u8, "git_sha", crane_git_sha);
+    crane_cli_options.addOption([]const u8, "channel", @tagName(channel));
     const crane_cli_options_mod = crane_cli_options.createModule();
 
     // ========================================================================
@@ -2547,7 +2666,26 @@ pub fn build(b: *std.Build) void {
     // WPT runner, the one its build names (runnerGraph). docs/platform-
     // protocol.md 1.1.
     const target_platform: Platform = chosen_platform.platform;
+
+    // The engine's startup data for its own tests (its build file's
+    // `facts.startup`): THIS build's, made by the adapter where it makes the
+    // rest of its startup data (below, `addStartupData`) and passed by path,
+    // so the tests depend on it. Never a file found from the current
+    // directory: a stale one there made three snapshot tests fail and, where
+    // there was none, all of them skip (feature queue, 2026-11-01). The test
+    // graph's browser module takes the same path as its default
+    // ("startup_data": browser process.zig), so every test harness's Browser
+    // starts from the snapshot of the build graph it was built in - never a
+    // working directory's, which on 2026-12-03 was another tree's in a shared
+    // pool mirror (GitHub #105). The products' graphs take none: a product
+    // passes the snapshot beside its own executable.
+    const engine_startup_tests = engine.startupTestOptions(b);
+    const engine_startup_test_module: ?*std.Build.Module = if (engine_startup_tests) |startup_tests| startup_tests.createModule() else null;
+    const no_startup_data = b.addOptions().createModule();
+    const tests_startup_data = engine_startup_test_module orelse no_startup_data;
+
     const module_config: ModuleConfig = .{
+        .startup_data = if (target_platform == platform_build.tests_platform) tests_startup_data else no_startup_data,
         .optimize = optimize,
         .build_options = build_options,
         .dom_options = dom_options,
@@ -2565,7 +2703,11 @@ pub fn build(b: *std.Build) void {
         .impl_names = implModuleNames(b),
     };
     const crane_graph = addCraneModules(b, target, target_platform, module_config, true);
-    const testing_graph = if (target_platform == platform_build.tests_platform) crane_graph else addCraneModules(b, target, platform_build.tests_platform, module_config, false);
+    const testing_graph = if (target_platform == platform_build.tests_platform) crane_graph else testing: {
+        var testing_config = module_config;
+        testing_config.startup_data = tests_startup_data;
+        break :testing addCraneModules(b, target, platform_build.tests_platform, testing_config, false);
+    };
 
     // The WPT runner's two builds (tests/wpt_runner/build_mode.zig
     // `RunnerBuild`; the user, 2026-11-09: "I want our WPT to only ever run
@@ -2959,15 +3101,6 @@ pub fn build(b: *std.Build) void {
         b.top_level_steps.get("test-launcher").?.step.dependOn(&run_poisoning_tests.step);
     }
 
-    // The engine's startup data for its own tests (its build file's
-    // `facts.startup`): THIS build's, made by the adapter where it makes the
-    // rest of its startup data (below, `addStartupData`) and passed by path,
-    // so the tests depend on it. Never a file found from the current
-    // directory: a stale one there made three snapshot tests fail and, where
-    // there was none, all of them skip (feature queue, 2026-11-01).
-    const engine_startup_tests = engine.startupTestOptions(b);
-    const engine_startup_test_module: ?*std.Build.Module = if (engine_startup_tests) |startup_tests| startup_tests.createModule() else null;
-
     // What -Dtarget can build without running anything there: the artifacts
     // that link no engine are built (libwhatwg, the image codecs, the platform
     // conformance tests); those that link the engine (crane, wpt_runner) are
@@ -3042,17 +3175,28 @@ pub fn build(b: *std.Build) void {
     // tests/release/: the release tooling's own tests (tools/release/), std
     // only - what a release binary may load (linkage.zig).
     if (test_release) {
+        // One module per compilation: a file may belong to one module only.
+        const release_channel = craneChannelModule(b, target, optimize);
         const release_imports = [_]std.Build.Module.Import{
             .{ .name = "release_linkage", .module = b.createModule(.{ .root_source_file = b.path("tools/release/linkage.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = target, .optimize = optimize }) },
-            .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = target, .optimize = optimize }) },
-            .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "crane_channel", .module = release_channel }} }) },
+            .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "crane_channel", .module = release_channel }} }) },
             .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = target, .optimize = optimize, .link_libc = true }) },
             .{ .name = "release_workflows", .module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_pool_slot", .module = b.createModule(.{ .root_source_file = b.path("tools/release/pool_slot.zig"), .target = target, .optimize = optimize, .link_libc = true }) },
             .{ .name = "release_remote", .module = b.createModule(.{ .root_source_file = b.path("tools/release/remote.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_notes", .module = b.createModule(.{ .root_source_file = b.path("tools/release/notes.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "crane_channel", .module = release_channel },
+            // The one-line installer at the repository's root (`install`),
+            // which tests/release/install_test.zig runs: a path option, so
+            // a change to the script re-runs the tests.
+            .{ .name = "release_fixtures", .module = release_fixtures: {
+                const options = b.addOptions();
+                options.addOptionPath("install_script", b.path("install"));
+                break :release_fixtures options.createModule();
+            } },
         };
         addTestFilesFromDir(b, test_step, "tests/release", target, &release_imports, false, test_selection) catch |err| {
             std.debug.print("Warning: Failed to add release test files: {}\n", .{err});
@@ -4720,7 +4864,11 @@ pub fn build(b: *std.Build) void {
     // every engine-running program below waits for; null when the engine
     // has none. Its programs share the test executables' modules, so they
     // link the engine as the tests do, and under -Dsanitize-thread run with
-    // the tests' suppressions (useTsanSuppressions).
+    // the tests' suppressions (useTsanSuppressions). `engine_startup_inputs`
+    // collects every file of it a program reads when it starts, which each
+    // Run step of such a program declares as an input (`declareStartupInputs`,
+    // at the end of this function; GitHub #105).
+    var engine_startup_inputs: std.ArrayList(std.Build.LazyPath) = .empty;
     const engine_startup_install: ?*std.Build.Step = if (engine_startup_tests) |startup_tests| engine.addStartupData(b, .{
         .modules = &.{
             .{ .name = "runtime", .module = runtime_mod },
@@ -4730,6 +4878,7 @@ pub fn build(b: *std.Build) void {
         },
         .link = tests_engine_link,
         .test_options = startup_tests,
+        .inputs = &engine_startup_inputs,
         .prepare_run = if (sanitize_thread_option) &useTsanSuppressions else null,
         .run_environment = if (sanitize_thread_option) &tsan_suppressions_environment else &.{},
     }) else null;
@@ -4756,10 +4905,11 @@ pub fn build(b: *std.Build) void {
         .{ .name = "devtools", .module = crane_graph.devtools },
         .{ .name = "crash_handler", .module = crash_handler_mod },
         .{ .name = "crane_options", .module = crane_cli_options_mod },
+        .{ .name = "crane_channel", .module = craneChannelModule(b, target, optimize) },
         .{ .name = "browser_cli", .module = browserCliModule(b, target, optimize, crane_graph.browser, crane_graph.devtools, crane_graph.platform) },
     };
     const crane_exe = b.addExecutable(.{
-        .name = "crane",
+        .name = channel.binaryName(),
         .root_module = b.createModule(.{
             .root_source_file = b.path("tools/crane.zig"),
             .target = target,
@@ -4799,7 +4949,7 @@ pub fn build(b: *std.Build) void {
         .optimize = .ReleaseSafe,
     });
     const crane_release_exe = b.addExecutable(.{
-        .name = "crane",
+        .name = channel.binaryName(),
         .root_module = b.createModule(.{
             .root_source_file = b.path("tools/crane.zig"),
             .target = target,
@@ -4813,6 +4963,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "devtools", .module = production_graph.devtools },
                 .{ .name = "crash_handler", .module = crash_handler_release_mod },
                 .{ .name = "crane_options", .module = crane_cli_options_mod },
+                .{ .name = "crane_channel", .module = craneChannelModule(b, target, .ReleaseSafe) },
                 .{ .name = "browser_cli", .module = browserCliModule(b, target, .ReleaseSafe, production_graph.browser, production_graph.devtools, production_graph.platform) },
             },
         }),
@@ -4860,6 +5011,7 @@ pub fn build(b: *std.Build) void {
     // this machine: the systemd unit builds it from the checkout it releases
     // (tools/release/systemd/), and the nightly builds it on its other build host
     // from the same commit. std and libc only.
+    const release_tool_channel = craneChannelModule(b, b.graph.host, .ReleaseSafe);
     const release_tool = b.addExecutable(.{
         .name = "crane_release",
         .root_module = b.createModule(.{
@@ -4869,7 +5021,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
             .imports = &.{
                 .{ .name = "release_linkage", .module = b.createModule(.{ .root_source_file = b.path("tools/release/linkage.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
-                .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_package", .module = b.createModule(.{ .root_source_file = b.path("tools/release/package.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{.{ .name = "crane_channel", .module = release_tool_channel }} }) },
                 .{ .name = "release_pool_slot", .module = b.createModule(.{ .root_source_file = b.path("tools/release/pool_slot.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true }) },
                 .{ .name = "release_workflows", .module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_remote", .module = b.createModule(.{ .root_source_file = b.path("tools/release/remote.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
@@ -4877,7 +5029,8 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true }) },
-                .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{.{ .name = "crane_channel", .module = release_tool_channel }} }) },
+                .{ .name = "crane_channel", .module = release_tool_channel },
                 .{ .name = "window_common", .module = b.createModule(.{ .root_source_file = b.path("tools/window_common.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
             },
         }),
@@ -5093,6 +5246,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("tools/crash_handler.zig"),
             .target = target,
         });
+        const cli_channel = craneChannelModule(b, target, optimize);
         const crane_cli_test_mod = b.createModule(.{
             .root_source_file = b.path("tools/crane.zig"),
             .target = target,
@@ -5104,6 +5258,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "devtools", .module = testing_graph.devtools },
                 .{ .name = "crash_handler", .module = crash_handler_test_mod },
                 .{ .name = "crane_options", .module = crane_cli_options_mod },
+                .{ .name = "crane_channel", .module = cli_channel },
                 .{ .name = "browser_cli", .module = browser_cli_test_mod },
             },
         });
@@ -5125,8 +5280,22 @@ pub fn build(b: *std.Build) void {
                 },
             }),
         });
+        // The channel fixture: crane_channel's snapshot lookup in a binary of
+        // its own, which crane_cli_test.zig runs through a symlink.
+        const channel_fixture_exe = b.addExecutable(.{
+            .name = "cli_channel_fixture",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tests/cli/channel_fixture.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{
+                    .{ .name = "crane_channel", .module = cli_channel },
+                },
+            }),
+        });
         const cli_fixtures_options = b.addOptions();
         cli_fixtures_options.addOptionPath("crash_fixture", crash_fixture_exe.getEmittedBin());
+        cli_fixtures_options.addOptionPath("channel_fixture", channel_fixture_exe.getEmittedBin());
         const cli_test_imports = [_]std.Build.Module.Import{
             .{ .name = "crane", .module = crane_cli_test_mod },
             .{ .name = "browser", .module = testing_graph.browser },
@@ -5135,6 +5304,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "crash_handler", .module = crash_handler_test_mod },
             .{ .name = "cli_fixtures", .module = cli_fixtures_options.createModule() },
             .{ .name = "crane_options", .module = crane_cli_options_mod },
+            .{ .name = "crane_channel", .module = cli_channel },
         };
         addTestFilesFromDir(b, test_step, "tests/cli", target, &cli_test_imports, true, test_selection) catch |err| {
             std.debug.print("Warning: Failed to add cli test files: {}\n", .{err});
@@ -7375,6 +7545,14 @@ pub fn build(b: *std.Build) void {
         }
     }
 
+    // Every Run step of an executable the engine was linked into declares
+    // the engine's startup data as an input (checkStartupInputs), so a
+    // changed snapshot runs it again: part of the whole test run.
+    declareStartupInputs(b, &engine, engine_startup_inputs.items);
+    const startup_inputs_step = b.step("check-startup-inputs", "Check that every Run step of an executable that links the engine declares the engine's startup data as an input, so a changed snapshot never replays a cached result (nothing is compiled)");
+    checkStartupInputs(b, &engine, engine_startup_inputs.items, startup_inputs_step);
+    if ((spec_filter == null or std.mem.eql(u8, spec_filter.?, "all")) and test_selection.file == null) test_step.dependOn(startup_inputs_step);
+
     // No Run step replays the configure-time environment from a cached
     // configuration (checkNoEnvironmentCopies): part of check-configure-cache.
     checkNoEnvironmentCopies(b, configure_environment_step);
@@ -9102,6 +9280,10 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     // The Browser's Clear-Site-Data handler clears its service worker
     // registrations (src/browser/clear_site_data.zig).
     browser_mod.addImport("service_worker", service_worker_mod);
+    // A test graph's own engine startup data, which a Browser started with
+    // no snapshot path restores from; none in a products' graph
+    // (ModuleConfig.startup_data; GitHub #105).
+    browser_mod.addImport("startup_data", config.startup_data);
 
     // WebDriver module - W3C WebDriver protocol implementation for wptrunner
     const webdriver_mod = graphModule(b, public, "webdriver", .{

@@ -8184,6 +8184,55 @@
         }
       ],
       "structured_content": true
+    },
+    {
+      "name": "flags: --blockedUrlPattern and a worker's requests",
+      "about": "Lane cdpworker1 F3b (GH #87; CDP worker targets): the blocklist reaches a page's dedicated worker as Puppeteer's TargetManager sends it - Network.enable and Network.emulateNetworkConditionsByRule on the worker target's own session before Runtime.runIfWaitingForDebugger - so the worker's fetch of a blocked URL fails and its other fetch loads.",
+      "flags": [
+        "--blockedUrlPattern",
+        "*://*:*/blocked*"
+      ],
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => { const src = \"onmessage = async (e) => { try { const r = await fetch(self.location.origin + e.data); postMessage('status ' + r.status); } catch (x) { postMessage('ERR ' + x.name); } };\"; const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))); const ask = (p) => new Promise((r) => { w.onmessage = (e) => r(e.data); w.postMessage(p); }); const got = [await ask('/blocked.json'), await ask('/data.json')]; w.terminate(); return got.join(', '); }"
+          }
+        }
+      ]
+    },
+    {
+      "name": "structured: flags: --blockedUrlPattern and a worker's requests",
+      "about": "The same calls with --experimentalStructuredContent on both servers. Lane cdpworker1 F3b (GH #87; CDP worker targets): the blocklist reaches a page's dedicated worker as Puppeteer's TargetManager sends it - Network.enable and Network.emulateNetworkConditionsByRule on the worker target's own session before Runtime.runIfWaitingForDebugger - so the worker's fetch of a blocked URL fails and its other fetch loads.",
+      "structured_content": true,
+      "flags": [
+        "--blockedUrlPattern",
+        "*://*:*/blocked*"
+      ],
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/network.html"
+          }
+        },
+        {
+          "tool": "evaluate_script",
+          "args": {
+            "pageId": 1,
+            "function": "async () => { const src = \"onmessage = async (e) => { try { const r = await fetch(self.location.origin + e.data); postMessage('status ' + r.status); } catch (x) { postMessage('ERR ' + x.name); } };\"; const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))); const ask = (p) => new Promise((r) => { w.onmessage = (e) => r(e.data); w.postMessage(p); }); const got = [await ask('/blocked.json'), await ask('/data.json')]; w.terminate(); return got.join(', '); }"
+          }
+        }
+      ]
     }
   ],
   "expected": [

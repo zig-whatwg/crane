@@ -140,6 +140,9 @@ pub const unloading_cleanup = @import("unloading_cleanup.zig");
 pub const editor_states = @import("editor_states.zig");
 pub const idle_periods = @import("idle_periods.zig");
 pub const document_activity = @import("document_activity.zig");
+/// HTML "queue an element task", given the relevant global of the element's
+/// node document (Chrome and Safari; [ruling queuetask1-3]).
+pub const element_tasks = @import("element_tasks.zig");
 pub const document_autofocus = @import("document_autofocus.zig");
 /// A Document's back/forward cache state: "make document unsalvageable", its
 /// bfcache blocking details, and building not restored reasons.
@@ -237,6 +240,9 @@ pub const svg_values = @import("svg_values.zig");
 pub const svg_lengths = @import("svg_lengths.zig");
 /// SVG 2 4.5.4: the native list behind the SVG list interfaces.
 pub const svg_lists = @import("svg_lists.zig");
+/// SVG Animations 2 2.17: the values <animate> and <animateTransform> give
+/// typed SVG attributes, read by animVal.
+pub const svg_animation_values = @import("svg_animation_values.zig");
 /// An element's attribute list, ID, classes and qualified name, read in
 /// place by the tree's own algorithms (WebKit's ElementData).
 pub const element_data = @import("element_data.zig");

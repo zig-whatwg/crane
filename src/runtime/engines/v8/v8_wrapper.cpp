@@ -7032,7 +7032,7 @@ extern "C" void v8_NodeTracer_TraceSlot(cppgc::Visitor* visitor, void* slot) {
     visitor->Trace(*static_cast<const TracedReference<Object>*>(slot));
 }
 
-/// engine.keepNodeWrapperInYoungCollections on V8 (refcount step 8): the node
+/// engine.keepWrapperInYoungCollections on V8 (refcount step 8): the node
 /// whose non-empty slot `slot` is keeps values for script from now on - a
 /// listener's callback, a registered observer - which the walk traces only
 /// while the node is held, and a wrapped node may be held by its wrapper
@@ -7051,12 +7051,22 @@ extern "C" void v8_NodeTracer_TraceSlot(cppgc::Visitor* visitor, void* slot) {
 /// either heap (a TracedNode block is malloc). The new reference is made by
 /// assignment, so V8's marking barrier applies while a collection marks. On
 /// the isolate's thread, outside a collection.
-extern "C" void v8_NodeWrapper_KeepInYoungCollections(Isolate* isolate, void* slot) {
+///
+/// `keep` false undoes it (lane worlds2, GitHub #112): the reference is made
+/// droppable again, as v8_NodeWrapper_Attach / v8_WrapperCell_Attach made it
+/// - for a wrapper cache record whose object no longer needs young
+/// collections to keep it (a MutationObserver no node lists any more). The
+/// same word, the same steps.
+extern "C" void v8_NodeWrapper_KeepInYoungCollections(Isolate* isolate, void* slot, bool keep) {
     TracedReference<Object>* reference = static_cast<TracedReference<Object>*>(slot);
     if (reference->IsEmpty()) return;
     HandleScope scope(isolate);
     Local<Object> wrapper = reference->Get(isolate);
-    reference->Reset(isolate, wrapper);
+    if (keep) {
+        reference->Reset(isolate, wrapper);
+    } else {
+        reference->Reset(isolate, wrapper, TracedReference<Object>::IsDroppable{});
+    }
 }
 
 // ---- engine.TracedHold (refcount step 8: values traced from their owner at

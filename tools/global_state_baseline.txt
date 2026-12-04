@@ -34,6 +34,7 @@ src/dom/dialog.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/document_activity.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/document_browsing_context.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/document_fetches.zig cancelers 1 G H decl:393f9fe504cfc84f
+src/dom/document_internals.zig worker_fonts_getter 1 G H decl:c9546f24b1991a06
 src/dom/document_language.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/document_lifecycle.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/document_modules.zig implementation 1 G H decl:ff436fb405f84ffb
@@ -45,6 +46,7 @@ src/dom/drag_data_store.zig implementation 1 G H decl:3ff874087001da34
 src/dom/editor_states.zig steps 1 G H decl:b2503bead4c9677b
 src/dom/element_attributes.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/element_data.zig implementation 1 G H decl:ff436fb405f84ffb
+src/dom/element_references.zig internals_aria 1 G H decl:a6122e91f6852424
 src/dom/event_construction.zig event_steps 1 G H decl:a6c4867694b40595
 src/dom/event_construction.zig mouse_event_steps 1 G H decl:5bdab4e1fefa8263
 src/dom/event_construction.zig ui_event_steps 1 G H decl:809646f121ceb5ed
@@ -53,7 +55,7 @@ src/dom/event_handlers.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/event_handlers.zig raw_compiler 1 G H decl:cb883a0bcb7758e2
 src/dom/event_listener_changes.zig implementation 1 G H decl:4e36a001743de65f
 src/dom/event_listener_changes.zig steps 1 G H decl:3f633f23f42875ca
-src/dom/event_listener_types.zig implementation 1 G H decl:c5606999d98f8b8a
+src/dom/event_listener_types.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/extract_origin.zig implementations 1 G H decl:488366715d5be2b1
 src/dom/fetch_objects.zig request_steps 1 G H decl:6740d2e3e96e2e48
 src/dom/fetch_objects.zig response_steps 1 G H decl:7d618692e6522791
@@ -128,14 +130,21 @@ src/dom/shadow_hosts.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/slot_helpers.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/smil/document_animations.zig animation_steps 1 G H decl:2e606c3bfe010a7c
 src/dom/smil/document_animations.zig svg_steps 1 G H decl:8853db032546469f
+src/dom/streams_transform.zig generic_transform_getters 1 G H decl:b9fe4837d42aceb8
 src/dom/string_lists.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/style/hooks.zig hooks 1 G P-res decl:25197d739fa0326e
 src/dom/style/ua_sheet.zig built 1 G P-res decl:263246c0f5b6d40a
 src/dom/style_sheet_owners.zig load_delay 1 G H decl:fb27e847db40b1e6
 src/dom/style_sheet_owners.zig parser_steps 1 G H decl:7ac3a673700cfcf5
+src/dom/style_sheet_owners.zig sheet_record_getters 1 G H decl:b27515c97ebd808e
+src/dom/svg_lists.zig length_steps 1 G H decl:3ac21300c9950450
+src/dom/svg_lists.zig number_steps 1 G H decl:0b2f25fbe440c84c
+src/dom/svg_lists.zig point_steps 1 G H decl:c346e2f77d6909d3
+src/dom/svg_lists.zig transform_steps 1 G H decl:b7530165e4499190
 src/dom/target_element.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/teardown_sweeps.zig sweeps 1 G H decl:54a2454090fc9b3d
 src/dom/template_contents.zig hooks 1 G H decl:25197d739fa0326e
+src/dom/text_stream.zig decoder_stream_props 1 G H decl:eb1e6090d513e57d
 src/dom/token_lists.zig implementation 1 G H decl:ff436fb405f84ffb
 src/dom/top_layer.zig access 1 G H decl:c19d41e6a86b16fe
 src/dom/top_level_traversables.zig implementation 1 G H decl:ff436fb405f84ffb
@@ -174,8 +183,8 @@ src/runtime/browser_scope.zig live_scopes 1 G P-res decl:224489c067b5c8fe
 src/runtime/browser_scope.zig standalone_scope 1 G P-res decl:900c140c0fed34c8
 src/runtime/ce_reactions.zig hooks 1 G H decl:1fe1b0ac7507f38b
 src/runtime/cleanup_coordinator.zig active_coordinator 1 TL C decl:30416084c34bdb90
-src/runtime/engines/v8/external_references.zig runtime_ref_count 1 G P-const decl:3796f88280404836
 src/runtime/engines/v8/external_references.zig runtime_refs 1 G P-const decl:015c834d8ed6a3bf
+src/runtime/engines/v8/external_references.zig runtime_registration 1 G P-res decl:39a33348bd4d2e2e
 src/runtime/engines/v8/isolate_ownership.zig check_count 1 G D decl:224489c067b5c8fe
 src/runtime/engines/v8/isolate_ownership.zig violation_count 1 G D decl:224489c067b5c8fe
 src/runtime/engines/v8/protocol_agents.zig agents 1 G P-res decl:995683c5efe41adb

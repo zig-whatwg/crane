@@ -36,12 +36,35 @@ noinline fn triggerIll() noreturn {
     unreachable;
 }
 
+/// `--crash-log=<path>` anywhere after the mode: the crash log, as crane's
+/// main sets it up (tools/crane.zig setUpCrashLog).
+fn crashLogArgument(args: []const []const u8) ?[]const u8 {
+    for (args) |arg| {
+        if (std.mem.startsWith(u8, arg, "--crash-log=")) return arg["--crash-log=".len..];
+    }
+    return null;
+}
+
 pub fn main(init: std.process.Init) !void {
     crash_handler.installSignalHandlers(build_info);
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     crash_handler.recordCommandLine(args);
     if (args.len < 2) return;
-    if (std.mem.eql(u8, args[1], "panic")) {
+    if (crashLogArgument(args[2..])) |path| {
+        if (!crash_handler.setCrashLog(path)) return error.CrashLogPathRefused;
+    }
+    if (std.mem.eql(u8, args[1], "panic-stderr-closed")) {
+        // No stderr at all: descriptor 2 closed, as a client that went away
+        // leaves it.
+        _ = std.c.close(2);
+        triggerPanic();
+    } else if (std.mem.eql(u8, args[1], "panic-after-stdin")) {
+        // Panics once a byte (or the end) arrives on stdin, so a test can
+        // close the stderr pipe's reader first.
+        var byte: [1]u8 = undefined;
+        _ = std.c.read(0, &byte, 1);
+        triggerPanic();
+    } else if (std.mem.eql(u8, args[1], "panic")) {
         triggerPanic();
     } else if (std.mem.eql(u8, args[1], "abort")) {
         triggerAbort();

@@ -45,14 +45,18 @@ pub fn hasBrowsingContext(instance: *runtime.Instance) bool {
     const document = documentOf(instance) orelse return false;
     return (interfaces.Document.get_defaultView(document) catch null) != null;
 }
+/// HTML 4.8.11 "queue a media element task": "queue an element task on the
+/// media element event task source given the element" (and the text track
+/// tasks of 4.8.11.11.3) - dom.element_tasks, named by the element's node
+/// document's global ([ruling queuetask1-3], [ruling queuetask1-6]). These
+/// tasks also settle play() promises: for a media element adopted into a
+/// frame that is then removed, the browsers' answer is UNVERIFIED - without
+/// user activation play() rejects at once, with no task (Chrome 157 and
+/// Firefox 161: NotAllowedError; Safari 27.0 settles nothing), and resolving
+/// one needs a decoder, which the probe's hosts do not reach (lane
+/// queuetask1, 2026-12-04).
 pub fn queueTask(instance: *runtime.Instance, source: runtime.EventLoopTask.Source, callback: *const fn (?*anyopaque) void, context: *anyopaque, drop: *const fn (?*anyopaque) void) !void {
-    const loop = instance.ctx.getOptionalEventLoop() orelse return error.NotSupported;
-    var task: runtime.EventLoopTask = .{ .callback = callback, .context = context, .drop = drop, .source = source };
-    if (globalOf(instance.ctx)) |global| if (std.mem.eql(u8, global.vtable.name, "Window")) {
-        task.document = global;
-        task.document_generation = runtime.SlabAllocator.generationOf(global);
-    };
-    loop.queueTask(task);
+    dom.element_tasks.queueElementTask(instance, source, callback, context, drop) catch return error.NotSupported;
 }
 
 /// A fully initialized event, made BEFORE it is queued, with its target held

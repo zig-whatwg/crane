@@ -50,8 +50,20 @@ fn read(client: *anyopaque) http_fetch.UserAgentOverride {
     // worker's navigator.languages is the platform's list too, as Chrome's is
     // ([en-US, en] under acceptLanguage fr-FR,de; ruling smalls5-1,
     // impls/NavigatorLanguage.zig).
-    const snapshot = worker_host.userAgentOverrideOfRealm(global.ctx) orelse return .{};
-    return .{ .user_agent = snapshot.user_agent };
+    //
+    // Its own DevTools sessions' overrides (CDP worker targets, GH #87,
+    // batch F3b): a worker session's Network.setUserAgentOverride or
+    // Emulation.setUserAgentOverride replaces the user agent its requests
+    // send, and its extra headers and request rules apply, while its
+    // navigator keeps the copy (Chrome for Testing 157 raw-CDP probes,
+    // tmp/probes/cdpworker1/result-chrome-1.txt and result-chrome-3.txt;
+    // lane mcp4's tmp/probes/mcp4-workers/result-3.txt).
+    const overrides = worker_host.requestOverridesOfRealm(global.ctx) orelse return .{};
+    return .{
+        .user_agent = overrides.devtools.user_agent orelse overrides.creation.user_agent,
+        .extra_headers = overrides.devtools.extra_headers,
+        .network_rules = overrides.devtools.network_rules,
+    };
 }
 
 /// The override of the tab `navigable` is in - its top-level traversable's

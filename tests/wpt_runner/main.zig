@@ -828,7 +828,9 @@ pub fn executeTests(
     // before any Browser. It ends after the browser (defers run in reverse).
     // Its snapshot is the one beside this binary, as Crane's own browser
     // starts from (tools/repl.zig, main) - zig-out/bin/whatwg_snapshot.bin
-    // for a built or frozen runner - else the process's own search.
+    // for a built or frozen runner. With none there the path stays null, so
+    // the process starts without a snapshot and warns: it searches nowhere
+    // else (browser process.zig, GitHub #105).
     const exe_dir = std.process.executableDirPathAlloc(host.io(), allocator) catch null;
     defer if (exe_dir) |dir| allocator.free(dir);
     const snapshot = if (exe_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "whatwg_snapshot.bin" }) else null;

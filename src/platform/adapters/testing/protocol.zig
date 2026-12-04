@@ -367,6 +367,7 @@ pub const protocol = struct {
     pub const initializePlatform = posix.initializePlatform;
     pub const deinitializePlatform = posix.deinitializePlatform;
     pub const defaultDataDirectory = posix.defaultDataDirectory;
+    pub const defaultLogDirectory = posix.defaultLogDirectory;
     pub const preferredLanguages = posix.preferredLanguages;
     pub const defaultTimeZone = posix.defaultTimeZone;
     pub const localDateTime = posix.localDateTime;
@@ -398,6 +399,13 @@ pub const protocol = struct {
     pub fn postEvent(browser: *platform.BrowserPlatform, event: *const platform.PlatformEvent) void {
         const events = State.of(browser).events;
         events.post(events.context, event);
+    }
+
+    /// Test control: platform.defaultLogDirectory's rule for an OS, a home
+    /// and an $XDG_STATE_HOME given here rather than read from this
+    /// process's environment (kit/posix/root.zig logDirectoryFor). OWNED.
+    pub fn logDirectoryFor(allocator: std.mem.Allocator, directory: platform.DataDirectoryName, os: std.Target.Os.Tag, home: ?[]const u8, xdg_state_home: ?[]const u8) platform.Error!?[]u8 {
+        return posix.logDirectoryFor(allocator, directory, os, home, xdg_state_home);
     }
 
     /// Test control: the memory-pressure level the linux platform's observer
@@ -449,6 +457,7 @@ pub const protocol = struct {
     pub const readFile = posix.readFile;
     pub const writeFileAtomic = posix.writeFileAtomic;
     pub const writeFilePrivate = posix.writeFilePrivate;
+    pub const readFilePrivate = posix.readFilePrivate;
     pub const realPath = posix.realPath;
     pub const tempDirectory = posix.tempDirectory;
     pub const deleteFile = posix.deleteFile;

@@ -92,3 +92,21 @@ test "leaves the active cleanup coordinator set" {
     Left.coordinator = runtime.CleanupCoordinator.init(std.heap.page_allocator);
     runtime.cleanup_coordinator.setActiveCoordinator(&Left.coordinator);
 }
+
+// Not a state check: the runner's report of a failure. The error began on a
+// thread the test made and crossed back as a value, as a test that runs a
+// Browser on a thread of its own returns its body's error, so the test's
+// own error return trace starts at that return and names no error; the
+// runner must print the error's name itself (lane flakes9, queue 188).
+test "fails with an error its own thread returned" {
+    const Run = struct {
+        failure: ?anyerror = null,
+        fn thread(self: *@This()) void {
+            self.failure = error.ReturnedByItsOwnThread;
+        }
+    };
+    var run: Run = .{};
+    const thread = try std.Thread.spawn(.{}, Run.thread, .{&run});
+    thread.join();
+    if (run.failure) |err| return err;
+}
