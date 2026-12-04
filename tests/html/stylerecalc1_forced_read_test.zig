@@ -372,9 +372,9 @@ const exactness_fixture =
     \\globalThis.pick = (list) => list[rand(list.length)];
     \\const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 's', 't', 'in', 'deep'];
     \\// One modelled attribute change: class, id, data-*, aria-*, style.
-    \\globalThis.change = (e) => {
+    \\globalThis.change = (e, classes) => {
     \\  const k = rand(7);
-    \\  if (k <= 2) e.classList.toggle(pick(names));
+    \\  if (k <= 2) e.classList.toggle(pick(classes || names));
     \\  else if (k === 3) e.id = pick(['i1', 'i2', 'x' + rand(9), '']);
     \\  else if (k === 4) { if (rand(2)) e.setAttribute('data-x', String(rand(3))); else e.removeAttribute('data-x'); }
     \\  else if (k === 5) { if (rand(2)) e.setAttribute('aria-hidden', rand(2) ? 'true' : 'false'); else e.toggleAttribute('aria-label'); }
@@ -383,9 +383,10 @@ const exactness_fixture =
     \\globalThis.mutate = () => {
     \\  // A third of the changes in the shadow trees: their wrappers and
     \\  // slots are what light children assigned to a slot inherit through.
-    \\  const e = rand(3) === 0 ? pick(shadowTargets) : pick(targets);
+    \\  const shadow = rand(3) === 0;
+    \\  const e = shadow ? pick(shadowTargets) : pick(targets);
     \\  const k = rand(14);
-    \\  if (k <= 8) { change(e); return; }
+    \\  if (k <= 8) { change(e, shadow ? ['a', 'b', 'c', 'd'] : names); return; }
     \\  // A change the invalidation does not model: the document's styles.
     \\  if (k === 9) { e.toggleAttribute(pick(['hidden', 'title', 'lang', 'dir'])); return; }
     \\  if (k === 10) { e.append('t'); return; }
@@ -520,7 +521,7 @@ fn checkPushed(seed: u32, step: usize, before: []const u8, scratch: []const u8, 
 }
 
 /// Seeds `first`..`last`: from each, 24 steps of one to three changes and
-/// some reads, and every third step two proofs. The pull path: every style
+/// some reads, and every second step two proofs. The pull path: every style
 /// read as cached equals one resolved from scratch. The push path
 /// (`checkPushed`): the step's changes, then a geometry read of the body -
 /// every style the changes moved was resolved by the time it returned.
@@ -537,7 +538,7 @@ fn exactness(first: u32, last: u32) !void {
         var step: usize = 0;
         while (step < 24) : (step += 1) {
             const changes = "for (let j = 0, c = 1 + rand(3); j < c; j++) { mutate(); if (rand(2)) readSome(); }";
-            if (step % 3 != 2) {
+            if (step % 2 != 1) {
                 try page.run(changes);
                 continue;
             }
