@@ -83,6 +83,23 @@ pub const WorkerLink = struct {
     /// lock.
     registry_walk: u64 = 0,
 
+    /// Protects `terminate_listener`. Held while the listener runs, so a
+    /// `setTerminateListener` returns only once no call of the old one is
+    /// running; never held across a task or a script.
+    listener_lock: std.Io.Mutex = .init,
+    /// Who hears "terminate a worker" at once, on the terminating thread:
+    /// the worker's DevTools relay, which lets go of the requests its
+    /// sessions hold while the worker's thread waits in them - a blocking
+    /// fetch (importScripts) its thread would otherwise never return from.
+    /// Blink does the same: ThreadedMessagingProxyBase::TerminateGlobalScope
+    /// signals the worker's terminate_sync_load_event_ before it terminates
+    /// the worker thread, and the synchronous load in flight ends
+    /// (third_party/blink/renderer/core/workers/
+    /// threaded_messaging_proxy_base.cc, public/platform/
+    /// web_worker_fetch_context.h SetTerminateSyncLoadEvent; Chromium,
+    /// BSD-3: the design, not the code; lane cdpworker1 F3c2a).
+    terminate_listener: ?TerminateListener = null,
+
     /// Protects `thread`.
     thread_lock: std.Io.Mutex = .init,
     /// The worker's thread, until someone joins it (`join`): its owner, at
@@ -187,6 +204,11 @@ pub const WorkerLink = struct {
     /// moved the worker to closing (false: it was already closing or ended).
     pub fn terminate(self: *WorkerLink) bool {
         const moved = self.requestClose();
+        // What the worker's thread waits in outside its loop ends now
+        // (`terminate_listener`): on every call, the closing flag set first,
+        // so the listener refuses to hold anything more - a worker closing
+        // by its own close() may still be waiting in one.
+        self.callTerminateListener();
         // Only the call that moved the worker to closing aborts its script:
         // a worker already closing - close() in its own script, or an earlier
         // terminate - is past its last task, and an abort requested now would
@@ -200,6 +222,21 @@ pub const WorkerLink = struct {
         }
         self.wake();
         return moved;
+    }
+
+    /// Install `listener` (null: none) as the worker's terminate listener.
+    /// Any thread. Once this returns, no call of the listener it replaced is
+    /// running, and none will start: its context may go.
+    pub fn setTerminateListener(self: *WorkerLink, listener: ?TerminateListener) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.listener_lock);
+        defer std.Io.Threaded.mutexUnlock(&self.listener_lock);
+        self.terminate_listener = listener;
+    }
+
+    fn callTerminateListener(self: *WorkerLink) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.listener_lock);
+        defer std.Io.Threaded.mutexUnlock(&self.listener_lock);
+        if (self.terminate_listener) |l| l.call(l.context);
     }
 
     /// Set the closing flag (close() in the worker, or termination). Whether
@@ -287,3 +324,88 @@ pub const WorkerLink = struct {
         return self.thread != null;
     }
 };
+
+/// Who hears "terminate a worker" on the terminating thread
+/// (`WorkerLink.terminate_listener`).
+pub const TerminateListener = struct {
+    context: *anyopaque,
+    /// Any thread, with the link's listener lock held: it must not post to
+    /// the worker, take the link's other locks, run script or wait for the
+    /// worker's thread.
+    call: *const fn (context: *anyopaque) void,
+};
+
+test "terminate calls the worker's terminate listener on every call, after the closing flag is set, and not once it is cleared" {
+    const Heard = struct {
+        link: *WorkerLink,
+        calls: usize = 0,
+        closing_seen: bool = true,
+
+        fn call(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.calls += 1;
+            if (self.link.getState() != .closing) self.closing_seen = false;
+        }
+    };
+    const owner = try TaskSink.create(std.testing.allocator);
+    defer owner.release();
+    const link = try WorkerLink.create(std.testing.allocator, owner);
+    defer link.release();
+    var heard: Heard = .{ .link = link };
+    link.setTerminateListener(.{ .context = &heard, .call = Heard.call });
+    try std.testing.expect(link.terminate());
+    try std.testing.expect(!link.terminate());
+    try std.testing.expectEqual(@as(usize, 2), heard.calls);
+    try std.testing.expect(heard.closing_seen);
+    link.setTerminateListener(null);
+    _ = link.terminate();
+    try std.testing.expectEqual(@as(usize, 2), heard.calls);
+}
+
+test "a terminate listener cleared while other threads terminate the worker is never running once the clear returns - its context may go (TSan)" {
+    // The relay clears its listener at the worker's end, then may be freed,
+    // while the worker's owner, the Browser's end or DevTools' closeTarget
+    // calls terminate on other threads. Each round: a heap context, three
+    // threads terminating in a loop, the clear, then the context freed and
+    // `gone` set - a call still running after the clear would read freed
+    // memory (TSan, the testing allocator) or see `gone`.
+    const Context = struct {
+        gone: *std.atomic.Value(bool),
+        calls: std.atomic.Value(u32) = .init(0),
+
+        fn call(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            _ = self.calls.fetchAdd(1, .monotonic);
+            // Widen the window a call could still be running in.
+            var spin: u32 = 0;
+            while (spin < 200) : (spin += 1) std.atomic.spinLoopHint();
+            if (self.gone.load(.acquire)) @panic("terminate listener called after it was cleared");
+            _ = self.calls.fetchAdd(1, .monotonic);
+        }
+    };
+    const Terminator = struct {
+        fn run(link: *WorkerLink, stop: *std.atomic.Value(bool)) void {
+            while (!stop.load(.acquire)) _ = link.terminate();
+        }
+    };
+    const owner = try TaskSink.create(std.testing.allocator);
+    defer owner.release();
+    for (0..50) |_| {
+        const link = try WorkerLink.create(std.testing.allocator, owner);
+        defer link.release();
+        var gone: std.atomic.Value(bool) = .init(false);
+        var stop: std.atomic.Value(bool) = .init(false);
+        const context = try std.testing.allocator.create(Context);
+        context.* = .{ .gone = &gone };
+        link.setTerminateListener(.{ .context = context, .call = Context.call });
+        var threads: [3]std.Thread = undefined;
+        for (&threads) |*t| t.* = try std.Thread.spawn(.{}, Terminator.run, .{ link, &stop });
+        // Let some calls start.
+        while (context.calls.load(.acquire) < 4) std.atomic.spinLoopHint();
+        link.setTerminateListener(null);
+        gone.store(true, .release);
+        std.testing.allocator.destroy(context);
+        stop.store(true, .release);
+        for (threads) |t| t.join();
+    }
+}
