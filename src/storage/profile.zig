@@ -874,11 +874,12 @@ test "an area's first read still waits for the localStorage writes posted before
     try sequence.start();
     try writer_storage.attachProfile(browser, null, &sequence);
     try reader_storage.attachProfile(browser, null, &sequence);
+    // The writer's area is read before the sequence is held.
+    const map = (try standard.obtainLocalStorageBottleMap(&writer_storage, key, .localStorage)).?;
     // The sequence is held, and the writer's commit waits behind it.
     var held: Held = .{};
     sequence.post(&held.job);
     defer held.gate.set();
-    const map = (try standard.obtainLocalStorageBottleMap(&writer_storage, key, .localStorage)).?;
     try map.set("kept", "written first");
     writer_storage.flushProfile();
     var read: FirstRead = .{ .user_agent_storage = &reader_storage, .key = key };
