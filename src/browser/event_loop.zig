@@ -1059,6 +1059,15 @@ pub const EventLoop = struct {
     /// How long one idle turn decommits at most.
     const decommit_turn_ns: i64 = std.time.ns_per_ms;
 
+    /// The task a posted one becomes on this loop. A global task posted
+    /// from another thread names the Window it was queued given
+    /// (runtime.CrossThreadTask.global - captured on this thread, copied by
+    /// the poster): it becomes the task's document, so the drain classifies
+    /// it as any task queued here (runtime.global_tasks, lane queuetask1).
+    fn taskOfPosted(item: runtime.CrossThreadTask) Task {
+        return .{ .callback = item.run, .context = item.data, .drop = item.drop, .document = item.global, .document_generation = item.global_generation, .source = item.source };
+    }
+
     /// Move what other threads posted to the end of the task queue, in the
     /// order it was posted: each runs as a task of this loop. A task the
     /// queue cannot take is dropped.
@@ -1070,30 +1079,49 @@ pub const EventLoop = struct {
             std.log.err("event loop: out of memory taking posted tasks", .{});
             return;
         };
-        for (posted.items) |item| {
-            queueTask(self, .{ .callback = item.run, .context = item.data, .drop = item.drop, .source = item.source });
-        }
+        for (posted.items) |item| queueTask(self, taskOfPosted(item));
     }
 
     /// Run what other threads posted so far - a snapshot: what these tasks
-    /// post waits - each followed by a checkpoint. Whether any ran.
+    /// post waits - each followed by a checkpoint. Whether any ran or was
+    /// dropped.
     fn runPosted(self: *Self) bool {
+        return self.runPostedWith(classifyTask, checkpointAfterTask);
+    }
+
+    /// `runPosted`, its tasks classified as the drain classifies them (HTML
+    /// 8.1.7.3 step 2.3, "runnable"), in their place - a port's message
+    /// still runs ahead of the timers the task before it armed:
+    ///
+    /// - fully active, or no document (a post that is no global task): run
+    ///   now, as the drain runs a task (`runTask`: its time recorded for
+    ///   Long Animation Frames, then `after`);
+    /// - inactive: queued, so the drain keeps it - with the page's group
+    ///   while the back/forward cache holds the page - until its document is
+    ///   fully active again;
+    /// - gone: dropped, its `drop` freeing what it carries.
+    fn runPostedWith(self: *Self, classify: Classify, after: AfterTask) bool {
         var posted: std.ArrayListUnmanaged(runtime.CrossThreadTask) = .empty;
         defer posted.deinit(self.allocator);
         self.sink.takeAll(&posted, self.allocator) catch return false;
-        for (posted.items) |task| {
-            if (self.cpu_throttling_rate > 1.0) {
-                @branchHint(.unlikely);
-                const task_start = realMonotonicNs();
-                task.run(task.data);
-                self.endOfTask();
-                self.throttleAfterWork(realMonotonicNs() - task_start);
-            } else {
-                task.run(task.data);
-                self.endOfTask();
+        if (posted.items.len == 0) return false;
+        // As in a drain: a test's documents are no real ones.
+        const real = self.documents_are_real;
+        self.documents_are_real = classify == classifyTask;
+        defer self.documents_are_real = real;
+        for (posted.items) |item| {
+            const task = taskOfPosted(item);
+            if (task.document == null) {
+                self.runTask(task, after);
+                continue;
+            }
+            switch (classify(task)) {
+                .fully_active => self.runTask(task, after),
+                .inactive => queueTask(self, task),
+                .gone => if (task.drop) |drop| drop(task.context),
             }
         }
-        return posted.items.len > 0;
+        return true;
     }
 
     /// How long one turn frees collected trees at most, past its first slice:
