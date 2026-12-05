@@ -77,8 +77,8 @@ nav ul li a { padding: 1px; }
   }
   perf.add('style.geometry-read-toggle-300', toggled(300, 200));
   perf.add('style.geometry-read-toggle-3000', toggled(3000, 20));
-  // A text node appended between reads: a child-list change, which leaves the whole document's
-  // style to the next read (each element resolved, and the pseudo-elements a rule styles).
+  // A text node appended between reads: a child-list change no element's style reads (lane
+  // stylerecalc1 batch 3; before it, the whole document's style was left to the next read).
   perf.add('style.geometry-read-insert-3000', {
     ops: 20,
     setup() { this.cards = build(3000); this.cards[0].clientHeight; this.host = document.getElementById('host'); },
