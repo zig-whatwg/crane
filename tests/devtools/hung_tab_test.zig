@@ -571,3 +571,69 @@ test "hung tab 12: a tab's script that terminateExecution ended takes nothing of
     termed.deinit();
     try evaluateUntil(&fx, fx.page_session, "String(w.jobB) + ' ' + String(w.timerB)", "1 1", 3000);
 }
+
+test "hung tab 13: a listener that terminateExecution ends inside the rendering update leaves no script of its frame open - the frame ends, and the tab renders and runs script after" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+    // A visible document's tasks are timed as Long Animation Frames (record
+    // task start time step 1): its frames have a style and layout stack.
+    try evaluateUntil(&fx, fx.page_session, "document.visibilityState", "visible", 5000);
+
+    // A Web Animations finish listener runs inside the rendering update:
+    // "update animations and send events" (HTML update the rendering step
+    // 11) dispatches it after that step's microtask checkpoint, and nothing
+    // after it performs one before step 21 - unless the listener's own
+    // clean up after running script does. It would run 1.5 s, a long
+    // animation frame; the abort ends it 0.4 s in. (Without an abort, as at
+    // main, it runs its 1.5 s and the test passes the same way.)
+    const armed = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"document.documentElement.animate(null, 1).onfinish = () => { const e = Date.now() + 1500; while (Date.now() < e); }; 'armed'\",\"returnByValue\":true}", fx.page_session);
+    const armed_answer = try expectAnswer(&fx, armed, 5000, "the evaluate that arms the listener");
+    armed_answer.deinit();
+    sleepMs(400);
+    const term = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
+    const termed = try expectAnswer(&fx, term, 3000, "Runtime.terminateExecution");
+    termed.deinit();
+
+    // The frame the listener ran in ended, and the Browser goes on: the tab
+    // runs script, and a later frame runs its animation frame callback.
+    try evaluateUntil(&fx, fx.page_session, "String(4 + 4)", "8", 5000);
+    const asked = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"requestAnimationFrame(() => { window.framed = 1; }); 'asked'\",\"returnByValue\":true}", fx.page_session);
+    const asked_answer = try expectAnswer(&fx, asked, 5000, "the requestAnimationFrame evaluate");
+    asked_answer.deinit();
+    try evaluateUntil(&fx, fx.page_session, "String(window.framed)", "1", 5000);
+}
+
+test "hung tab 14: an abort that reaches a tab's event listener at its last interrupt check takes nothing of another tab's with it - neither the jobs queued meanwhile nor that tab's next script" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+    // B: a tab A opened, same-origin, on the same agent.
+    const opened = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"window.w = window.open('/page.html', 'b'); 'opened'\",\"returnByValue\":true,\"userGesture\":true}", fx.page_session);
+    const opened_answer = try expectAnswer(&fx, opened, 5000, "window.open");
+    opened_answer.deinit();
+    try evaluateUntil(&fx, fx.page_session, "String(w.document.readyState)", "complete", 5000);
+    const enabled = try fx.call("Page.enable", "{}", fx.page_session);
+    enabled.deinit();
+
+    // A's message listener - an event listener a task calls, as a crawled
+    // page's are - queues a promise job of B's and a timer of B's, pauses on
+    // an alert, which runs nothing meanwhile, and returns right after one
+    // more call: its last interrupt check, where the abort asked during the
+    // alert is decided. The termination that follows must end with A's
+    // listener: not discard B's job with the agent's queue at the checkpoint
+    // after the listener, nor end B's timer, the agent's next script.
+    const armed = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"addEventListener('message', () => { w.Promise.resolve().then(new w.Function('window.jobB = 1')); w.setTimeout(new w.Function('window.timerB = 1'), 0); alert('x'); (function () {})(); }); postMessage('go', '*'); 'armed'\",\"returnByValue\":true}", fx.page_session);
+    const armed_answer = try expectAnswer(&fx, armed, 5000, "the evaluate that arms the listener");
+    armed_answer.deinit();
+    const opening = (try eventWithin(&fx, "Page.javascriptDialogOpening", fx.page_session, null, 5000)) orelse return error.NoDialog;
+    opening.deinit();
+    const term = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
+    const handled = try fx.call("Page.handleJavaScriptDialog", "{\"accept\":true}", fx.page_session);
+    handled.deinit();
+    const termed = try expectAnswer(&fx, term, 3000, "Runtime.terminateExecution");
+    termed.deinit();
+    try evaluateUntil(&fx, fx.page_session, "String(w.jobB) + ' ' + String(w.timerB)", "1 1", 3000);
+}
