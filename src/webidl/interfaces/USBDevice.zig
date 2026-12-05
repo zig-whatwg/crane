@@ -39,6 +39,10 @@ pub const USBDevice = struct {
             .Window = true,
         };
 
+        /// Globals with no interface object for this interface (golden rule 2:
+        /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
+        pub const no_interface_object_in = .{ "SharedWorker", "ServiceWorker" };
+
         /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
         pub const properties = .{
             .{ "usbVersionMajor", "get_usbVersionMajor", null },

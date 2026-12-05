@@ -346,20 +346,14 @@ pub const ChunkedRead = struct {
     /// inside this call.
     pub fn next(self: *ChunkedRead) void {
         if (self.cancelled or self.done or self.queued) return;
-        const loop = self.realm.getOptionalEventLoop() orelse return;
+        if (self.realm.getOptionalEventLoop() == null) return;
         self.queued = true;
         self.refs += 1;
-        // A global task's document is its global's associated Document
-        // (HTML 8.1.7.1): dropped with it, and timed as its task.
-        const document = documentOf(self.realm);
-        loop.queueTask(.{
-            .callback = run,
-            .context = self,
-            .drop = drop,
-            .document = if (document) |d| @ptrCast(d) else null,
-            .document_generation = if (document) |d| runtime.SlabAllocator.generationOf(d) else 0,
-            .source = .file_reading,
-        });
+        // A global task given the realm's global (runtime.global_tasks): a
+        // Window's names the Window, whose associated Document when the task
+        // runs is its document (HTML 8.1.7.1) - dropped with it, and timed
+        // as its task.
+        runtime.global_tasks.queueRealmGlobalTask(self.realm, .file_reading, run, self, drop) catch drop(self);
     }
 
     fn run(data: ?*anyopaque) void {
@@ -453,12 +447,3 @@ pub const ChunkedRead = struct {
         self.client.failed(self.client.context, err);
     }
 };
-
-/// The associated Document of `realm`'s global when it is a Window, else
-/// null (a worker's realm).
-fn documentOf(realm: runtime.Context) ?*runtime.Instance {
-    const record = realm.getRealm() orelse return null;
-    const global: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return null));
-    if (global.stateAs(interfaces.Window.State) == null) return null;
-    return interfaces.Window.get_document(global) catch null;
-}

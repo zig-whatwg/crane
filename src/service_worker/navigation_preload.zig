@@ -152,8 +152,10 @@ const PreloadCall = struct {
         const self: *PreloadCall = @ptrCast(@alignCast(context));
         self.outcome = outcome;
         self.task_holds = true;
-        if (self.realm.getOptionalEventLoop()) |loop| {
-            loop.queueTask(.{ .callback = settle, .context = self, .drop = drop, .source = .networking });
+        if (self.realm.getOptionalEventLoop() != null) {
+            // Fetch "queue a fetch task": a global task given the service
+            // worker's global (runtime.global_tasks), which has no Document.
+            runtime.global_tasks.queueRealmGlobalTask(self.realm, .networking, settle, self, drop) catch drop(self);
             return;
         }
         settle(self);

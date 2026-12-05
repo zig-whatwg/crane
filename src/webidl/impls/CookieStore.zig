@@ -175,8 +175,10 @@ fn scheduleChangeEvent(instance: *runtime.Instance, internal: *InternalState) vo
     // (browser/Context.zig takes both from the Browser's loop; a frame
     // copies its parent's). So there is no timer to fall back to: the only
     // realm with timers and no loop is a shared worker's.
-    if (instance.ctx.getOptionalEventLoop()) |loop| {
-        loop.queueTask(.{ .callback = ChangeTask.run, .context = task, .drop = ChangeTask.drop, .source = .dom_manipulation });
+    if (instance.ctx.getOptionalEventLoop() != null) {
+        // Cookie Store 7.4 "process changes" step 1.4: "queue a global task on
+        // the DOM manipulation task source given window" (runtime.global_tasks).
+        runtime.global_tasks.queueRealmGlobalTask(instance.ctx, .dom_manipulation, ChangeTask.run, task, ChangeTask.drop) catch ChangeTask.drop(task);
         return;
     }
     // No loop to queue on (a realm built for tests): now.

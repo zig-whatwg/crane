@@ -319,19 +319,16 @@ const ErrorTask = struct {
     generation: u64,
 
     fn queue(notification: *runtime.Instance) void {
-        const loop = notification.ctx.getOptionalEventLoop() orelse return release(notification);
+        if (notification.ctx.getOptionalEventLoop() == null) return release(notification);
         const alloc = runtime.allocatorOf(notification);
         const self = alloc.create(ErrorTask) catch return release(notification);
         self.* = .{ .allocator = alloc, .notification = notification, .generation = runtime.SlabAllocator.generationOf(notification) };
         // Notifications constructor step 5 queues a task but names no task source; HTML 8.1.7.5
         // picks a generic one - DOM manipulation, the source its other steps use
         // (notifications.md:926, :1288).
-        var task: runtime.EventLoopTask = .{ .callback = &run, .context = self, .drop = &drop, .source = .dom_manipulation };
-        if (relevantGlobal(notification.ctx)) |global| if (global.stateAs(interfaces.Window.State) != null) {
-            task.document = global;
-            task.document_generation = runtime.SlabAllocator.generationOf(global);
-        };
-        loop.queueTask(task);
+        // A global task given the notification's relevant global
+        // (runtime.global_tasks).
+        runtime.global_tasks.queueRealmGlobalTask(notification.ctx, .dom_manipulation, &run, self, &drop) catch drop(self);
     }
 
     fn live(self: *const ErrorTask) ?*runtime.Instance {

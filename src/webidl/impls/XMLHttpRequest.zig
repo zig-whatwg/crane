@@ -1538,32 +1538,17 @@ const PendingFetch = struct {
     /// in a window it names its Window: the event loop holds it while the
     /// Window's document is not fully active - a page the back/forward cache
     /// keeps - and runs it once the page is shown again, as fetch()'s settle
-    /// task does (WindowOrWorkerGlobalScope FetchCall.taskWindow). Unnamed, it
+    /// task does (runtime.global_tasks: given the request's realm's global,
+    /// the Window, or a worker's global with no document). Unnamed, it
     /// was not held with the page: a request the page's pagehide listener
     /// sent, answered while the page was cached, fired no event at all once
     /// the page was shown again (lane flakes5; tests/html/
     /// nav4_inflight_fetch_bfcache_test.zig).
     fn queueTask(self: *PendingFetch) void {
         if (self.task_queued or self.cancelled) return;
-        const loop = self.context.getOptionalEventLoop() orelse return;
+        if (self.context.getOptionalEventLoop() == null) return;
         self.task_queued = true;
-        const window = self.taskWindow();
-        loop.queueTask(.{
-            .callback = run,
-            .context = self,
-            .drop = drop,
-            .document = window,
-            .document_generation = if (window) |w| runtime.SlabAllocator.generationOf(w) else 0,
-            .source = .networking,
-        });
-    }
-
-    /// The Window whose global task this request's fetch task is, or null in
-    /// a worker's realm, whose tasks have no document.
-    fn taskWindow(self: *const PendingFetch) ?*runtime.Instance {
-        if (!self.context.isWindow()) return null;
-        const record = self.context.getRealm() orelse return null;
-        return @ptrCast(@alignCast(record.global_object orelse return null));
+        runtime.global_tasks.queueRealmGlobalTask(self.context, .networking, run, self, drop) catch drop(self);
     }
 
     /// The task: send() steps 11.9 onwards - the response's headers once,
@@ -1704,6 +1689,10 @@ const PendingFetch = struct {
         self.abort_task_queued = true;
         const document = self.document.?;
         if (self.context.getOptionalEventLoop()) |loop| {
+            // The aborted DOCUMENT names this task, not its Window (lane
+            // queuetask1 states it): a Window reused for a new document (the
+            // initial about:blank replaced) must not hear an old document's
+            // abort, which a global task given the Window would let it.
             loop.queueTask(.{
                 .callback = runDocumentAbort,
                 .context = self,
@@ -1791,6 +1780,9 @@ const PendingFetch = struct {
             self.abort_delivery_pending = true;
             self.abort_delivers_network_error = true;
             self.abort_task_queued = true;
+            // The cached DOCUMENT names this task, not its Window, as the abort
+            // task above: it belongs to the document the back/forward cache
+            // keeps, and runs at that document's restore (lane queuetask1).
             loop.queueTask(.{
                 .callback = runDocumentAbort,
                 .context = self,

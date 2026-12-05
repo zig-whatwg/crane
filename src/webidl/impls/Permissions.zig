@@ -203,16 +203,9 @@ const QueryTask = struct {
 };
 
 fn enqueue(realm: runtime.Context, task: *QueryTask) void {
-    const loop = realm.getOptionalEventLoop() orelse return QueryTask.run(task);
-    // Existing task metadata makes an inactive Window's task droppable. It
-    // is a borrowed document identity plus generation, never a new holder.
-    const window = if (realm.isWindow()) relevantGlobal(realm) else null;
-    loop.queueTask(.{
-        .callback = QueryTask.run,
-        .context = task,
-        .drop = QueryTask.drop,
-        .document = window,
-        .document_generation = if (window) |w| runtime.SlabAllocator.generationOf(w) else 0,
-        .source = .permissions,
-    });
+    // Permissions query() step 8.4: "queue a global task on the permissions
+    // task source with this's relevant global object" (runtime.global_tasks:
+    // a Window's task is held with its page and dropped with it). No loop (a
+    // context built for tests): the steps run now.
+    runtime.global_tasks.queueRealmGlobalTask(realm, .permissions, QueryTask.run, task, QueryTask.drop) catch QueryTask.run(task);
 }

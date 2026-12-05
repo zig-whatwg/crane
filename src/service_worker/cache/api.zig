@@ -1124,7 +1124,8 @@ const InternalBodyRead = struct {
     fn end(self: *InternalBodyRead, closed: bool) void {
         self.closed = closed;
         self.pipe.consumer = null;
-        // A realm with no event loop (a bare test realm) hears it now.
+        // A realm with no event loop (a bare test realm) hears it now. No
+        // document, as the answer task above ([ruling queuetask1-7]).
         const loop = self.op.realm.getOptionalEventLoop() orelse return runTask(self);
         loop.queueTask(.{ .callback = runTask, .context = self, .drop = dropTask, .source = .internal });
     }
@@ -1568,6 +1569,14 @@ const Call = struct {
         self.outcome = self.perform() catch |err| .{ .failure = err };
         self.work.deinit(self.allocator);
         const loop = realm.getOptionalEventLoop() orelse return self.settleNow();
+        // No document, on purpose ([ruling queuetask1-7], golden rule 2 by
+        // mechanism): a removed frame's caches.open() is dropped by Chrome
+        // 157, rejected by Safari 27.0 and resolved by Firefox 161 (lane
+        // queuetask1's probe, 2026-12-04). That the task runs is the
+        // majority's; how it settles has no majority, so the spec decides -
+        // Service Workers 5.5.3 open() step 2.4, "Resolve promise with a new
+        // Cache object", with no removed-document case - and resolving is
+        // what this task does.
         loop.queueTask(.{ .callback = answerRun, .context = self, .drop = answerDrop, .source = .dom_manipulation });
     }
 

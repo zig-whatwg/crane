@@ -574,8 +574,10 @@ const ScopeFetch = struct {
 /// given `scope` to fetch a worklet script graph.
 fn queueFetch(operation: *AddModule, scope: *GlobalScope) void {
     const steps = ScopeFetch.create(operation, scope) orelse return;
-    const loop = scope.realm.getOptionalEventLoop() orelse return steps.destroy();
-    loop.queueTask(.{ .callback = runFetchTask, .context = steps, .drop = dropFetchTask, .source = .networking });
+    if (scope.realm.getOptionalEventLoop() == null) return steps.destroy();
+    // runtime.global_tasks: a worklet's global has no Document, so the task
+    // names none, as before.
+    runtime.global_tasks.queueRealmGlobalTask(scope.realm, .networking, runFetchTask, steps, dropFetchTask) catch dropFetchTask(steps);
 }
 
 fn dropFetchTask(data: ?*anyopaque) void {
@@ -726,8 +728,10 @@ fn queueSettle(operation: *AddModule, outcome: Outcome) void {
         return;
     };
     settle.* = .{ .operation = operation.retain(), .outcome = outcome };
-    const loop = operation.outside.getOptionalEventLoop() orelse return settle.destroy();
-    loop.queueTask(.{ .callback = runSettleTask, .context = settle, .drop = dropSettleTask, .source = .networking });
+    if (operation.outside.getOptionalEventLoop() == null) return settle.destroy();
+    // runtime.global_tasks: the Worklet's Window names the task, so a removed
+    // frame's addModule() settle is dropped and a cached page's waits.
+    runtime.global_tasks.queueRealmGlobalTask(operation.outside, .networking, runSettleTask, settle, dropSettleTask) catch dropSettleTask(settle);
 }
 
 fn dropSettleTask(data: ?*anyopaque) void {

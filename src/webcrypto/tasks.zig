@@ -143,7 +143,15 @@ const Task = struct {
     fn queue(self: *Task, callback: *const fn (?*anyopaque) void) void {
         // The realm's event loop - a window's, or a worker's own (every worker
         // runs its own loop on its own thread), whose end drops the task
-        // through `Task.drop`.
+        // through `Task.drop`. WebCrypto's "queue a global task on the crypto
+        // task source given realm's global object" would name the Window, so
+        // a removed frame's task would be dropped - but Chrome 157, Safari
+        // 27.0 and Firefox 161 all resolve a removed frame's digest() (lane
+        // queuetask1's probe, 2026-12-04; golden rule 2, the browsers agree,
+        // no newer spec), so this task stays document-less. Crane still does
+        // not settle it: a removed frame's realm ends at its removal, and
+        // `compute` finishes unsettled once the realm has no engine - a
+        // realm-lifetime gap, queue item 203.
         if (self.realm.getOptionalEventLoop()) |loop| {
             loop.queueTask(.{ .callback = callback, .context = self, .drop = Task.drop, .source = .crypto });
             return;
