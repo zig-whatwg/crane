@@ -905,7 +905,17 @@ const WriteJob = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const parts = self.cleanParts(arena.allocator()) catch |err| {
-            if (err == error.SanitizationFailed) return self.fail("NotAllowedError", "The image could not be read.");
+            // 7.3.3 step 3.3.4.2.4 says NotAllowedError for a sanitization
+            // that did not complete; a PNG that does not decode is DataError
+            // in Chrome and Firefox ([ruling clip1-4]; clipboard_promise.cc
+            // "Failed to read or decode ClipboardItemData", Gecko's image
+            // decode; wpt.fyi async-write-image-read-image.https.html "Verify
+            // write error on malformed data" at 2358bd4835: Chrome 157 run
+            // 4786307730243584 PASS, Firefox 160 run 4877168468033536 PASS,
+            // Safari 27.2 run 6479119966273536 NotAllowedError) - golden rule
+            // 2, the majority, for a DOMString payload too (Firefox alone
+            // type-checks that one first, with TypeError).
+            if (err == error.SanitizationFailed) return self.fail("DataError", "The image could not be decoded.");
             return self.fail("NotAllowedError", "Out of memory.");
         };
         // A Window gone since: the write still reaches its Browser's
@@ -946,7 +956,9 @@ const WriteJob = struct {
                 try sanitizedMarkupBytes(self.realm, arena, bytes)
             else if (std.mem.eql(u8, format, image_png))
                 // [ruling clip1-1] R6: all three decode a PNG at write and
-                // refuse one that does not decode; it is written transcoded
+                // refuse one that does not decode (DataError, as Chrome and
+                // Firefox; a DOMString for image/png is decoded like any
+                // bytes, as Chrome and Safari do); it is written transcoded
                 // (10.3).
                 try transcodePng(arena, bytes)
             else
