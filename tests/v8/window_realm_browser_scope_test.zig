@@ -40,7 +40,7 @@ test "a window realm's Browser is recorded before its Window is made, and a fram
     defer scope.deinit();
 
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
 
     var page_seen: Seen = .{};

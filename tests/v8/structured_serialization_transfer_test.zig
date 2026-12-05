@@ -198,7 +198,7 @@ const Pair = struct {
     fn open(mailbox: *Mailbox) !Pair {
         try setup();
         const no_hooks: protocol.HostHooks = .{};
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         const sender = try windowRealm(agent);
         const receiver = try windowRealm(agent);

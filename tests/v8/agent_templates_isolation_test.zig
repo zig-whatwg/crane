@@ -72,7 +72,7 @@ const OtherAgent = struct {
     fn steps(_: *OtherAgent) !void {
         var scope = runtime.BrowserScope.init(std.heap.c_allocator);
         defer scope.deinit();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         defer protocol.destroyAgent(agent);
         const realm = try protocol.createWindowRealm(&.{
             .agent_cluster_cross_origin_isolated = true,
@@ -103,7 +103,7 @@ const Page = struct {
     fn steps(_: *Page) !void {
         var scope = runtime.BrowserScope.init(std.heap.c_allocator);
         defer scope.deinit();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         defer protocol.destroyAgent(agent);
         const realm = try protocol.createWindowRealm(&.{
             .agent_cluster_cross_origin_isolated = true,

@@ -204,7 +204,7 @@ fn runRealm(readers: *Readers, agent: *protocol.Agent, run: Run) !void {
 test "a worker realm's end frees its global scope last: every teardown that reads the realm's global finds it alive" {
     try setup();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
 
     var readers: Readers = undefined;
@@ -222,7 +222,7 @@ test "a worker realm's end frees its global scope last: every teardown that read
 test "a run that fails once its readers exist ends its realm before it returns: the test fails by name, its process does not crash" {
     try setup();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
 
     var readers: Readers = undefined;

@@ -41,7 +41,7 @@ const Reports = struct {
 /// prototype chain), then the realm and the agent end.
 fn oneAgent(from_snapshot: bool) !void {
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = from_snapshot, .hooks = &no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = from_snapshot, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try protocol.createWindowRealm(&.{
         .agent_cluster_cross_origin_isolated = true,

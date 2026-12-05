@@ -75,7 +75,7 @@ const Page = struct {
         scope.heap_leak_count_out = leaked_heap_blocks;
         errdefer scope.deinit();
         const no_hooks: protocol.HostHooks = .{};
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         const realm = try protocol.createWindowRealm(&.{
             .agent_cluster_cross_origin_isolated = true,
