@@ -693,6 +693,10 @@ const JobTask = struct {
             .kind = kind,
             .allocator = allocator,
         };
+        // Document-less, a stated deviation ([ruling queuetask1-1]): a task
+        // named by the outgoing window would be dropped once its document is
+        // destroyed, and the apply would wait forever (History's
+        // queueApplyTask).
         if (history_traversal.queueTask(owner.navigables, bc, .{ .callback = &JobTask.run, .context = self, .drop = &JobTask.drop })) return true;
         allocator.destroy(self);
         return false;
@@ -1096,6 +1100,10 @@ const EntriesRemovedTask = struct {
         const allocator = navigables.allocator;
         const self = allocator.create(EntriesRemovedTask) catch return;
         self.* = .{ .navigables = navigables, .top_id = top.id, .allocator = allocator };
+        // Document-less (lane queuetask1): one task for every navigable of
+        // the traversable, each reached by id when it runs, which skips a
+        // gone one - naming the top's window would drop every other
+        // navigable's dispose with it.
         if (!history_traversal.queueTask(navigables, top, .{ .callback = &run, .context = self, .drop = &drop })) allocator.destroy(self);
     }
 
@@ -1281,6 +1289,9 @@ fn scheduleService(navigables: *Navigables, traversable_id: u64) bool {
     const allocator = navigables.allocator;
     const task = allocator.create(ServiceTask) catch return false;
     task.* = .{ .navigables = navigables, .traversable_id = traversable_id, .allocator = allocator };
+    // Document-less (lane queuetask1): the service task stands for the
+    // session history traversal queue, a parallel queue (HTML 7.4.1.3),
+    // not a global task; no document's state may hold it back.
     if (history_traversal.queueTask(navigables, top, .{ .callback = &ServiceTask.run, .context = task, .drop = &ServiceTask.drop })) return true;
     allocator.destroy(task);
     return false;
