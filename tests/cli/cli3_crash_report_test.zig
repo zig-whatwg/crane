@@ -299,7 +299,8 @@ test "platform.hostRequestBlocking: the status comes back; headers and body arri
 /// A crash log directory with entries and pending keys, for sendPending.
 const LogDir = struct {
     tmp: testing.TmpDir,
-    path: []u8,
+    /// realPathFileAlloc's: freed as the sentinel slice it is.
+    path: [:0]u8,
 
     fn init(log: []const u8, pending: []const u8) !LogDir {
         var tmp = testing.tmpDir(.{});
@@ -399,7 +400,8 @@ test "crash report: a refusal, a server error and a timeout leave the entry pend
 /// temporary directory.
 const Machine = struct {
     tmp: testing.TmpDir,
-    root: []u8,
+    /// realPathFileAlloc's: freed as the sentinel slice it is.
+    root: [:0]u8,
     home: []u8,
     state: []u8,
     config: []u8,
@@ -418,7 +420,8 @@ const Machine = struct {
     }
 
     fn deinit(m: *Machine) void {
-        for ([_][]u8{ m.root, m.home, m.state, m.config, m.log_dir }) |p| testing.allocator.free(p);
+        testing.allocator.free(m.root);
+        for ([_][]u8{ m.home, m.state, m.config, m.log_dir }) |p| testing.allocator.free(p);
         m.tmp.cleanup();
     }
 
