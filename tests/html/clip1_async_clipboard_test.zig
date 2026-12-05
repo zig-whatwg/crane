@@ -305,6 +305,46 @@ test "text/html loses its scripts and handlers on the way through the clipboard,
     , "true,false,false,true");
 }
 
+test "markup that mutates on a reparse is sanitized until it does not: no handler survives the page's own parse" {
+    // async-navigator-clipboard-read-sanitize.https.html's mutation XSS: the
+    // img is text inside <xmp> in the first parse and a real img with an
+    // onerror once its serialization is parsed again.
+    const browser = try open(secure_url);
+    defer browser.deinit();
+    activate(browser);
+    try expectSettled(browser,
+        \\navigator.clipboard.write([new ClipboardItem({'text/html':
+        \\    '<form><math><mtext></form><form><mglyph><xmp></math><img src=invalid onerror=fail()></xmp>'})])
+        \\  .then(() => navigator.clipboard.read()).then(items => items[0].getType('text/html')).then(b => b.text())
+        \\  .then(t => { const div = document.createElement('div'); div.innerHTML = t;
+        \\    globalThis.result = String(div.querySelector('[onerror]') === null); }, e => globalThis.result = e.name);
+    , "true");
+}
+
+test "markup that never settles gives back the empty string, as Blink's sanitizer loop does past its last iteration" {
+    // serialization.cc CreateStrictlyProcessedMarkupWithContext returns the
+    // empty string when the markup still changes at its last iteration
+    // (kMaxSanitizationIterations); the mutation-XSS markup changes on its
+    // first pass, so a loop of one iteration never sees it settle, while the
+    // full loop does.
+    const browser = try open(secure_url);
+    defer browser.deinit();
+    const realm = browser.current_context.?.document_instance.?.ctx;
+    const mutating = "<form><math><mtext></form><form><mglyph><xmp></math><img src=invalid onerror=fail()></xmp>";
+    const unsettled = try html.async_clipboard.strictlyProcessedMarkup(realm, testing.allocator, mutating, 1);
+    defer testing.allocator.free(unsettled);
+    try testing.expectEqualStrings("", unsettled);
+    const settled = try html.async_clipboard.strictlyProcessedMarkup(realm, testing.allocator, mutating, 16);
+    defer testing.allocator.free(settled);
+    try testing.expect(settled.len > 0);
+    try testing.expect(std.mem.indexOf(u8, settled, "onerror") == null);
+    // Markup whose serialization parses into the same tree settles on the
+    // second iteration (the first serializes the parsed document).
+    const plain = try html.async_clipboard.strictlyProcessedMarkup(realm, testing.allocator, "<p>plain</p>", 2);
+    defer testing.allocator.free(plain);
+    try testing.expectEqualStrings("<html><head></head><body><p>plain</p></body></html>", plain);
+}
+
 // ---------------------------------------------------------------------------
 // ClipboardItem
 // ---------------------------------------------------------------------------

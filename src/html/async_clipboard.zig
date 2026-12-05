@@ -915,7 +915,7 @@ const WriteJob = struct {
             // Safari 27.2 run 6479119966273536 NotAllowedError) - golden rule
             // 2, the majority, for a DOMString payload too (Firefox alone
             // type-checks that one first, with TypeError).
-            if (err == error.SanitizationFailed) return self.fail("DataError", "The image could not be decoded.");
+            if (err == error.ImageNotDecoded) return self.fail("DataError", "The image could not be decoded.");
             return self.fail("NotAllowedError", "Out of memory.");
         };
         // A Window gone since: the write still reaches its Browser's
@@ -1435,38 +1435,151 @@ fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
 // Sanitizing (10, and [ruling clip1-1] R6-R7)
 // ============================================================================
 
-/// `markup` with HTML 8.6's "remove unsafe" applied to a configuration that
-/// allows everything else (Safe's baseline: script, iframe, embed, object,
-/// frame, base, SVG script and use, event handler attributes and javascript:
-/// URLs gone) - the markup the browsers' clipboard sanitizers leave: Blink's
-/// CreateSanitizedMarkup, Gecko's nsIParserUtils::Sanitize and WebKit's
-/// sanitizeMarkup keep an img and its src, which the HTML Sanitizer's safe
-/// default would drop (all three pass async-navigator-clipboard-read-
-/// resource-load.https.html, which reads `<img src="https://example.com/oops">`
-/// back). Serialized as the whole document it parses into, as Gecko's
-/// sanitizer returns it. OWNED by `allocator`. Runs on the agent's thread (it
-/// builds a DOM in `realm`; the document is inert, so nothing loads).
+/// Blink's "strictly processed markup" (third_party/blink/renderer/core/
+/// editing/serializers/serialization.cc CreateStrictlyProcessedMarkupWithContext,
+/// Chromium c58e29b17d), which the Async Clipboard API's text/html read runs
+/// (modules/clipboard/clipboard_reader.cc ClipboardHtmlReader::OnRead):
+/// parse, sanitize and serialize again and again until the markup stops
+/// changing, at most `kMaxSanitizationIterations` (16) times, and give back
+/// the empty string when it never settles ("Sanitization succeeds only if the
+/// markup can stabilize"). The loop is what defeats mutation XSS - markup whose
+/// serialization parses into another tree (async-navigator-clipboard-read-
+/// sanitize.https.html's `<math><mtext></form><form><mglyph><xmp>...`): the
+/// markup a page parses is then a tree a pass sanitized. [ruling clip1-1] R7
+/// and the integrator's 2026-12-05 instruction: Gecko (parser/html/
+/// nsParserUtils.cpp SanitizeWith, nsTreeSanitizer at write) and WebKit
+/// (editing/markup.cpp sanitizeMarkup, serializePreservingVisualAppearance)
+/// each make one pass of a sanitizer of their own; the three differ, and
+/// Blink's is the one Crane can reproduce step by step - an allowlist or a
+/// layout-preserving serializer is a subsystem of its own. Blink's style
+/// sanitization (stylesheets turned into inline styles through layout,
+/// CreateMarkup's SetIsForMarkupSanitization) needs a renderer, so a <style>
+/// element is kept as it is (CSS runs no script). OWNED by `allocator`; the
+/// empty string when the markup never settled. Runs on the agent's thread (it
+/// builds DOM in `realm`, in inert documents: nothing loads or runs).
+pub fn strictlyProcessedMarkup(realm: runtime.Context, allocator: Allocator, raw_markup: []const u8, max_iterations: usize) ![]u8 {
+    if (raw_markup.len == 0) return allocator.dupe(u8, "");
+    // "Iterate on parsing, sanitization and serialization until the markup
+    // is stable, or if we have exceeded the maximum allowed number of
+    // iterations."
+    var last: ?[]u8 = null;
+    defer if (last) |held| allocator.free(held);
+    var markup = try allocator.dupe(u8, raw_markup);
+    var iteration: usize = 0;
+    while (iteration < max_iterations and (last == null or !std.mem.eql(u8, last.?, markup))) : (iteration += 1) {
+        if (last) |held| allocator.free(held);
+        last = markup;
+        markup = try strictlyProcessedPass(realm, allocator, last.?);
+    }
+    // "Sanitization succeeds only if the markup can stabilize."
+    if (last != null and std.mem.eql(u8, last.?, markup)) return markup;
+    allocator.free(markup);
+    return allocator.dupe(u8, "");
+}
+
+/// kMaxSanitizationIterations (serialization.cc, an anonymous-namespace
+/// constant).
+const max_sanitization_iterations = 16;
+
 fn sanitizedMarkupBytes(realm: runtime.Context, allocator: Allocator, markup: []const u8) ![]u8 {
+    return strictlyProcessedMarkup(realm, allocator, markup, max_sanitization_iterations);
+}
+
+/// One iteration of Blink's loop: the markup parsed with scripting and
+/// plugin content disallowed (CreateFragmentFromMarkupWithContext with
+/// kDisallowScriptingAndPluginContent: no script element - HTML or SVG - and
+/// no object, applet or embed is built (html_tree_builder.cc,
+/// PluginContentIsAllowed / ScriptingContentIsAllowed), and every scripting
+/// attribute is stripped (element.cc Element::StripScriptingAttributes:
+/// IsEventHandlerAttribute - an "on" name in no namespace -,
+/// IsJavaScriptURLAttribute, IsHTMLContentAttribute - srcdoc -, an SVG
+/// animation setting a javascript: URL); then StripBaseLinkAndMetaElements
+/// and StripSvgUseNonLocalHrefs; then serialized (CreateMarkup). The parse is
+/// Crane's inert document with the Sanitizer's filter holding those element
+/// and javascript: URL rules; the walk after it strips the rest. OWNED.
+fn strictlyProcessedPass(realm: runtime.Context, allocator: Allocator, markup: []const u8) ![]u8 {
     const realm_allocator = realm.allocator;
     var converted: sanitizer.Converted = .{ .arena = .init(realm_allocator), .value = .{ .dictionary = .{} } };
     defer converted.deinit();
+    const arena = converted.arena.allocator();
+    const html_names = [_][]const u8{ "script", "object", "applet", "embed", "base", "link", "meta" };
+    const removed = try arena.alloc(sanitizer.Name, html_names.len + 1);
+    for (html_names, removed[0..html_names.len]) |local, *name| name.* = .{ .local = local, .namespace = sanitizer.html_namespace };
+    removed[html_names.len] = .{ .local = "script", .namespace = svg_namespace };
+    converted.value = .{ .dictionary = .{ .remove_elements = removed, .comments = true, .javascript_urls = false } };
     var config = try sanitizer.Config.fromConverted(realm_allocator, realm, &converted, true);
     defer config.deinit();
-    _ = try config.removeUnsafe();
     const filter: sanitizer.ParseFilter = .{ .data = &config.data, .allocator = realm_allocator };
     const document = dom_parser.parseHTML(realm_allocator, realm, markup, .{ .parser_sanitizer = filter.parserSanitizer() }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => return error.SanitizationFailed,
+        else => return allocator.dupe(u8, ""),
     };
     defer dom.node_creation.destroyUninserted(document);
     try sanitizer.sanitize(document, &config, false);
+    try stripScriptingAttributesAndSvgUse(document);
     var serialized = try serialization.fragment(document, true);
     defer serialized.deinit(realm_allocator);
     return allocator.dupe(u8, serialized.asSlice());
 }
 
+const svg_namespace = "http://www.w3.org/2000/svg";
+const xlink_namespace = "http://www.w3.org/1999/xlink";
+
+/// What the Sanitizer's filter does not say of Blink's pass: every attribute
+/// whose name begins "on" in no namespace (Element::IsEventHandlerAttribute),
+/// srcdoc (IsHTMLContentAttribute), and an SVG <use> whose href is not a
+/// same-document reference or is a data: URL (StripSvgUseNonLocalHrefs:
+/// SVGURLReferenceResolver IsLocal / ProtocolIsData), through templates'
+/// contents too.
+fn stripScriptingAttributesAndSvgUse(parent: *Instance) !void {
+    const base = dom.instance_bridge.getNodeBase(parent) orelse return;
+    var child = base.firstChild();
+    while (child) |current| {
+        child = current.next_sibling;
+        if (current.node_type != 1) continue;
+        const element = dom.instance_bridge.getInstanceTyped(Instance, current) orelse continue;
+        const names = dom.node_creation.elementNames(element) orelse continue;
+        if (std.mem.eql(u8, names.local_name, "use") and names.namespace != null and std.mem.eql(u8, names.namespace.?, svg_namespace) and !useHrefIsLocal(element)) {
+            try dom.mutation.remove(current, false);
+            continue;
+        }
+        var index = dom.element_attributes.count(element);
+        while (index > 0) {
+            index -= 1;
+            const attribute = dom.element_attributes.at(element, index) orelse continue;
+            if (attribute.namespace != null) continue;
+            if (std.mem.startsWith(u8, attribute.local_name, "on") or std.mem.eql(u8, attribute.local_name, "srcdoc")) {
+                // The name is borrowed from the record the removal ends.
+                const name = try parent.ctx.allocator.dupe(u8, attribute.local_name);
+                defer parent.ctx.allocator.free(name);
+                dom.element_attributes.remove(element, null, name);
+            }
+        }
+        if (dom.template_contents.contentOf(element)) |contents| try stripScriptingAttributesAndSvgUse(contents);
+        try stripScriptingAttributesAndSvgUse(element);
+    }
+}
+
+/// Whether a <use>'s href (or xlink:href) names a fragment of its own
+/// document and is no data: URL - Blink's IsLocal for an href resolved
+/// against the staging document, whose own URL a fragment-only reference is.
+fn useHrefIsLocal(element: *Instance) bool {
+    var index: usize = 0;
+    const count = dom.element_attributes.count(element);
+    while (index < count) : (index += 1) {
+        const attribute = dom.element_attributes.at(element, index) orelse continue;
+        if (!std.mem.eql(u8, attribute.local_name, "href")) continue;
+        const in_xlink = attribute.namespace != null and std.mem.eql(u8, attribute.namespace.?, xlink_namespace);
+        if (attribute.namespace != null and !in_xlink) continue;
+        const value = std.mem.trim(u8, attribute.value, " \t\n\r\x0c");
+        if (std.ascii.startsWithIgnoreCase(value, "data:")) return false;
+        return value.len == 0 or value[0] == '#';
+    }
+    return true;
+}
+
 /// A PNG decoded and encoded again - "transcoded to produce a safe version"
-/// (10.3) - or SanitizationFailed when it does not decode whole (7.3.3 step
+/// (10.3) - or ImageNotDecoded when it does not decode whole (7.3.3 step
 /// 3.3.4.2.4: "If sanitization was attempted and was not successfully
 /// completed"). Without a decoder or an encoder nothing is attempted.
 fn transcodePng(allocator: Allocator, bytes: []const u8) ![]const u8 {
@@ -1481,14 +1594,14 @@ fn transcodeDecodablePng(allocator: Allocator, bytes: []const u8) ![]const u8 {
     const decoded = platform.decodeImage(allocator, platform.Str.from(image_png), platform.Bytes.from(bytes), .{
         .max_dimension = std.math.maxInt(u16),
         .max_pixels = 1 << 26,
-    }) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.SanitizationFailed;
+    }) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.ImageNotDecoded;
     defer allocator.free(decoded.pixels.slice());
-    if (decoded.status != .complete) return error.SanitizationFailed;
+    if (decoded.status != .complete) return error.ImageNotDecoded;
     const encoded = platform.encodeImage(allocator, platform.Str.from(image_png), .{
         .width = decoded.width,
         .height = decoded.height,
         .pixels = decoded.pixels,
-    }, -1) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.SanitizationFailed;
+    }, -1) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else error.ImageNotDecoded;
     return encoded.slice();
 }
 
