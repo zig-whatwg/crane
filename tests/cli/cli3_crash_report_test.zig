@@ -472,7 +472,7 @@ const Machine = struct {
     fn dump(m: *Machine, r: ?std.process.RunResult, server: *capture.Server) void {
         if (r) |result| std.debug.print("\nfixture term: {any}\nstdout:\n{s}\nstderr:\n{s}\n", .{ result.term, result.stdout, result.stderr });
         std.debug.print("server: received {d}, answered {d}\n", .{ server.received.load(.acquire), server.answered.load(.acquire) });
-        for ([_][]const u8{ "crashes.log", report.pending_file_name, report.sent_file_name, "reporter-ran" }) |name| {
+        for ([_][]const u8{ "crashes.log", report.pending_file_name, report.sent_file_name, "reporter-ran", "reporter-done" }) |name| {
             const bytes = m.read(name) catch continue;
             defer testing.allocator.free(bytes);
             std.debug.print("{s} ({d} bytes):\n{s}\n", .{ name, bytes.len, bytes });

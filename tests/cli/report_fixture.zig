@@ -91,7 +91,13 @@ pub fn main(init: std.process.Init) !u8 {
     if (std.mem.eql(u8, mode, crash_report.reporter_switch)) {
         const marker = try std.fs.path.join(a, &.{ log_dir, "reporter-ran" });
         try platform.writeFilePrivate(platform.Str.from(marker), platform.Bytes.from("ran\n"));
-        return crash_report.runReporter(a, log_dir, front);
+        const started = platform.monotonicNow().ns;
+        const code = crash_report.runReporter(a, log_dir, front);
+        // What became of it, for a failing test's dump.
+        const done = try std.fs.path.join(a, &.{ log_dir, "reporter-done" });
+        const text = try std.fmt.allocPrint(a, "exit {d} after {d} ms\n", .{ code, (platform.monotonicNow().ns - started) / std.time.ns_per_ms });
+        try platform.writeFilePrivate(platform.Str.from(done), platform.Bytes.from(text));
+        return code;
     }
 
     const log_path = try std.fs.path.join(a, &.{ log_dir, "crashes.log" });
