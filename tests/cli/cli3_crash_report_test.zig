@@ -467,6 +467,18 @@ const Machine = struct {
         return true;
     }
 
+    /// Print what a failed fixture test needs: the run's output, the server's
+    /// count, and the log directory's files.
+    fn dump(m: *Machine, r: ?std.process.RunResult, server: *capture.Server) void {
+        if (r) |run| std.debug.print("\nfixture term: {any}\nstdout:\n{s}\nstderr:\n{s}\n", .{ run.term, run.stdout, run.stderr });
+        std.debug.print("server: received {d}, answered {d}\n", .{ server.received.load(.acquire), server.answered.load(.acquire) });
+        for ([_][]const u8{ "crashes.log", report.pending_file_name, report.sent_file_name, "reporter-ran" }) |name| {
+            const bytes = m.read(name) catch continue;
+            defer testing.allocator.free(bytes);
+            std.debug.print("{s} ({d} bytes):\n{s}\n", .{ name, bytes.len, bytes });
+        }
+    }
+
     /// Wait until the sent record names a key.
     fn waitSent(m: *Machine, timeout_ms: u64) !bool {
         var waited: u64 = 0;
@@ -502,6 +514,7 @@ test "crash report: a crash with the setting on starts the reporter, whose event
 
     const r = try m.run("panic", &.{ .{ report.environment_variable, "1" }, .{ report.test_dsn_variable, dsn } });
     defer freeRun(r);
+    errdefer m.dump(r, server);
     try testing.expect(crashed(r));
     // Nothing of the reporter's on the crashed process's stdout (an MCP
     // client's), and the run ended - every pipe closed - while the server
@@ -555,6 +568,7 @@ test "crash report: the reporter starts even when a fork handler would block (as
     // would hang here. The reporter's start runs no fork handler.
     const r = try m.run("panic-atfork-blocked", &.{ .{ report.environment_variable, "1" }, .{ report.test_dsn_variable, dsn } });
     defer freeRun(r);
+    errdefer m.dump(r, server);
     try testing.expect(crashed(r));
     try testing.expect(server.waitReceived(1, 15_000));
     try testing.expect(try m.waitSent(15_000));
@@ -572,6 +586,7 @@ test "crash report: macOS - with every malloc zone locked (as fork() locks them)
     // A crash path that allocated would wait on the locked zone for ever.
     const r = try m.run("panic-malloc-locked", &.{ .{ report.environment_variable, "1" }, .{ report.test_dsn_variable, dsn } });
     defer freeRun(r);
+    errdefer m.dump(r, server);
     try testing.expect(crashed(r));
     try testing.expect(server.waitReceived(1, 15_000));
     try testing.expect(try m.waitSent(15_000));
@@ -588,6 +603,7 @@ test "crash report: a send that failed at the crash is made by the next start" {
 
     const crash = try m.run("panic", &env);
     defer freeRun(crash);
+    errdefer m.dump(crash, server);
     try testing.expect(crashed(crash));
     try testing.expect(server.waitReceived(1, 15_000));
     // Refused: still pending.
