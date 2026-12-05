@@ -643,10 +643,17 @@ pub fn agentCleanupList(realm: runtime.Context) ?*CleanupList {
 /// not touch an owned task after a successful call.
 pub fn queueDatabaseTask(realm: runtime.Context, task: runtime.EventLoopTask) !DatabaseTaskHandle {
     const loop = realm.getOptionalEventLoop() orelse return error.NoTaskQueue;
-    // IndexedDB queues its tasks on the database access task source.
-    var queued = task;
-    queued.source = .database_access;
-    loop.queueTask(queued);
+    // IndexedDB queues its tasks on the database access task source - a
+    // global task given the realm's global (runtime.global_tasks): a Window's
+    // waits while its page is cached and is dropped with a removed frame. A
+    // task with no `drop` can never be dropped, so it names no document.
+    const drop = task.drop orelse {
+        var queued = task;
+        queued.source = .database_access;
+        loop.queueTask(queued);
+        return .{};
+    };
+    runtime.global_tasks.queueRealmGlobalTask(realm, .database_access, task.callback, task.context, drop) catch return error.NoTaskQueue;
     return .{};
 }
 
