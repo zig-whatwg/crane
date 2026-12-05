@@ -153,3 +153,14 @@ pub fn setReceiving(easy: *anyopaque, receiving: bool) void {
 pub fn waitForMultiplexing(easy: *anyopaque) void {
     _ = curl_easy_setopt(easy, CURLOPT_PIPEWAIT, @as(c_long, 1));
 }
+
+/// Have `easy`, not yet added to a multi handle, open a connection of its own
+/// when none can take it now (CURLOPT_PIPEWAIT off): the end of
+/// `waitForMultiplexing`'s wait. Chromium holds a job for a server it
+/// believes speaks HTTP/2 at most kHTTP2ThrottleMs (300 ms,
+/// net/http/http_stream_factory_job.h), then lets it connect too
+/// (HttpStreamFactory::Job::ResumeInitConnection), so one slow handshake
+/// does not hold every request.
+pub fn stopWaitingForMultiplexing(easy: *anyopaque) void {
+    _ = curl_easy_setopt(easy, CURLOPT_PIPEWAIT, @as(c_long, 0));
+}

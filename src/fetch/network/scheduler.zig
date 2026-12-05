@@ -787,6 +787,15 @@ pub const Exchange = struct {
     /// Its destination was noted as speaking HTTP/2 (`noteVersion`): from
     /// its connection's handshake, or from its response.
     multiplex_noted: bool = false,
+    /// Added to curl waiting for a connection that carries it as one more
+    /// HTTP/2 stream (CURLOPT_PIPEWAIT), its destination known to speak
+    /// HTTP/2 - since `added_at_ns`. Its wait ends `session_wait_ns` later
+    /// (`NetworkThread.endThrottles`).
+    waits_for_session: bool = false,
+    added_at_ns: u64 = 0,
+    /// Its wait for a session ended (`NetworkThread.endThrottles`): added
+    /// again, it connects when no connection can take it.
+    throttle_over: bool = false,
     /// The receiving state last applied to the handle.
     receiving: bool = true,
     ended: ?c_uint = null,
@@ -935,6 +944,11 @@ pub const NetworkThread = struct {
     /// wakes it for its sockets and timers, and a hand-over or a request of
     /// an agent's wakes it (`wakeup`). An idle thread sleeps this long.
     const idle_wait_ms: c_int = std.math.maxInt(c_int);
+    /// How long a transfer to a destination known to speak HTTP/2 waits for
+    /// a session before it may connect on its own: Chromium's
+    /// kHTTP2ThrottleMs (net/http/http_stream_factory_job.h), 300 ms
+    /// (`endThrottles`).
+    const session_wait_ns: u64 = 300 * std.time.ns_per_ms;
 
     /// The thread's stack (2 MiB of address space; pages only as touched):
     /// curl's state machines and mbedTLS's handshakes run on it.
@@ -1015,6 +1029,7 @@ pub const NetworkThread = struct {
             while (again) {
                 again = false;
                 const now = nowNs();
+                if (self.endThrottles(now)) again = true;
                 if (self.attend(now)) again = true;
                 _ = self.multi.perform();
                 self.noteEnded();
@@ -1104,12 +1119,22 @@ pub const NetworkThread = struct {
                 // host (lane netpend1). A destination not known yet keeps
                 // opening up to six at once, as Chromium does for a server of
                 // unknown support.
-                if (ex.network) |context| if (context.multiplexes(ex.destination())) kit_curl.multi.waitForMultiplexing(t.handle);
+                ex.waits_for_session = false;
+                if (ex.throttle_over) {
+                    // Its wait for a session ended (`endThrottles`).
+                    kit_curl.multi.stopWaitingForMultiplexing(t.handle);
+                } else if (ex.network) |context| {
+                    if (context.multiplexes(ex.destination())) {
+                        kit_curl.multi.waitForMultiplexing(t.handle);
+                        ex.waits_for_session = true;
+                    }
+                }
                 if (!self.multi.add(t.handle)) {
                     ex.ended = kit_curl.multi.code_out_of_memory;
                     continue;
                 }
                 ex.in_multi = true;
+                ex.added_at_ns = now;
                 ex.receiving = true;
                 if (traced) log.debug("{d} added {x}", .{ now / std.time.ns_per_ms, @intFromPtr(ex) });
             }
@@ -1151,8 +1176,12 @@ pub const NetworkThread = struct {
             const ex = self.driving.items[i];
             const result = self.publish(ex);
             // Its destination speaks HTTP/2 from now on: its waiters start in
-            // this same turn.
-            if (result.multiplexed) freed = true;
+            // this same turn, and its transfers still connecting become
+            // streams of this connection (`joinSession`).
+            if (result.multiplexed) {
+                freed = true;
+                self.joinSession(ex);
+            }
             if (!result.over) {
                 if (result.news) ex.port.post(ex);
                 i += 1;
@@ -1172,6 +1201,99 @@ pub const NetworkThread = struct {
             ex.release();
         }
         return freed;
+    }
+
+    /// The connection `winner`'s request went out on chose HTTP/2 in its
+    /// handshake: every other transfer to its destination whose own
+    /// connection is still being made - in curl, its request not sent - is
+    /// taken off it, which closes that half-made connection, and the next
+    /// `attend` adds it again to wait for a connection that carries it as
+    /// one more stream (CURLOPT_PIPEWAIT, the destination now multiplexing).
+    ///
+    /// Chromium's design (BSD-3; reproduced, not copied): neither it nor
+    /// Firefox holds the connections to a server whose HTTP/2 support is not
+    /// known yet (net/http/http_stream_factory_job.cc
+    /// HttpStreamFactory::Job::ShouldThrottleConnectForSpdy asks
+    /// HttpServerProperties::GetSupportsSpdy; Gecko's
+    /// ConnectionEntry::RestrictConnections needs mUsingSpdy), so a first
+    /// contact starts up to six. When the first handshake chooses h2,
+    /// SpdySessionPool::InsertSession posts UpdatePendingRequests
+    /// (net/spdy/spdy_session_pool.cc), which hands the session to every
+    /// request waiting for that host, and each one's
+    /// HttpStreamFactory::Job::OnSpdySessionAvailable closes the connection
+    /// it was making ("No need for the connection any more ...
+    /// connection_->ResetAndCloseSocket()"). Measured with Chrome 157: six
+    /// TCP connections, one TLS handshake, every request of a burst on one
+    /// connection; Crane finished all six handshakes and spread the burst
+    /// over six (lane net2, queue 221). A transfer already added waiting
+    /// for a session is left (it will be one), and so is one whose request
+    /// went out: it has its connection.
+    fn joinSession(self: *NetworkThread, winner: *Exchange) void {
+        const destination = winner.destination();
+        for (self.driving.items) |ex| {
+            if (ex == winner or !ex.in_multi or ex.ended != null or ex.waits_for_session) continue;
+            if (ex.network != winner.network or !std.mem.eql(u8, ex.destination(), destination)) continue;
+            const t = ex.transfer orelse continue;
+            if (t.requestsSent() != 0) continue;
+            if (traced) log.debug("{d} joins the session {x}", .{ traceMs(), @intFromPtr(ex) });
+            self.multi.remove(t.handle);
+            ex.in_multi = false;
+        }
+    }
+
+    /// Chromium holds a job for a server it believes speaks HTTP/2 at most
+    /// kHTTP2ThrottleMs, 300 ms (net/http/http_stream_factory_job.h): then
+    /// HttpStreamFactory::Job::ResumeInitConnection lets it connect too, and
+    /// the socket pool keeps the host's connections within its six
+    /// (ClientSocketPool's per-group limit). So here: a transfer that has
+    /// waited `session_wait_ns` for a session, with no request out and no
+    /// connection of its destination yet carrying HTTP/2, is taken off curl
+    /// to connect on its own (`throttle_over`) - as many as keep the
+    /// destination within `max_connections_per_host` connections being
+    /// made; the rest wait on, for whichever connection answers first, and
+    /// `joinSession` then gathers what is still connecting. Without it every
+    /// request to a known HTTP/2 host waited for one slow handshake.
+    /// Whether any was taken off.
+    fn endThrottles(self: *NetworkThread, now: u64) bool {
+        var any = false;
+        for (self.driving.items) |ex| {
+            if (!ex.in_multi or !ex.waits_for_session or ex.throttle_over or ex.ended != null) continue;
+            if (now -| ex.added_at_ns < session_wait_ns) continue;
+            const t = ex.transfer orelse continue;
+            if (t.requestsSent() != 0) {
+                ex.throttle_over = true;
+                continue;
+            }
+            // Its destination's connections: one already carries HTTP/2 -
+            // the transfer waits for a stream of it, as Chromium queues
+            // streams past a session's limit (SpdySession::
+            // pending_create_stream_queues_) - or count those being made.
+            var connecting: usize = 1; // the one the waiters wait on
+            var carries_http2 = false;
+            for (self.driving.items) |other| {
+                if (other == ex or !other.in_multi or other.ended != null) continue;
+                if (other.network != ex.network or !std.mem.eql(u8, other.destination(), ex.destination())) continue;
+                const ot = other.transfer orelse continue;
+                if (ot.requestsSent() != 0 and ot.connectionSpeaksHttp2()) {
+                    carries_http2 = true;
+                    break;
+                }
+                if (ot.requestsSent() == 0 and !other.waits_for_session) connecting += 1;
+            }
+            // And those this pass already let go, which connect when added
+            // again.
+            for (self.driving.items) |other| {
+                if (other != ex and !other.in_multi and other.throttle_over and other.ended == null and other.transfer != null and
+                    other.network == ex.network and std.mem.eql(u8, other.destination(), ex.destination())) connecting += 1;
+            }
+            ex.throttle_over = true;
+            if (carries_http2 or connecting >= network_context.max_connections_per_host) continue;
+            if (traced) log.debug("{d} throttle over {x}", .{ now / std.time.ns_per_ms, @intFromPtr(ex) });
+            self.multi.remove(t.handle);
+            ex.in_multi = false;
+            any = true;
+        }
+        return any;
     }
 
     /// `ex`'s news, published (the caller posts it): whether there is any,
@@ -1295,6 +1417,11 @@ pub const NetworkThread = struct {
     fn waitMs(self: *NetworkThread, now: u64) c_int {
         var wait: u64 = std.math.maxInt(u64);
         for (self.driving.items) |ex| {
+            // A wait for a session ends at its throttle (`endThrottles`).
+            if (ex.in_multi and ex.waits_for_session and !ex.throttle_over and ex.ended == null) {
+                wait = @min(wait, (ex.added_at_ns + session_wait_ns) -| now);
+                continue;
+            }
             if (ex.in_multi or ex.ended != null or ex.slot_waiting.load(.acquire)) continue;
             if (ex.start_at_ns == 0) continue;
             wait = @min(wait, ex.start_at_ns -| now);
