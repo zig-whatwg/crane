@@ -400,6 +400,182 @@ test "a class change above a slot resolves the elements assigned to it at the ne
     try helpers.onFreshThread(slottedElementsFollowTheirSlot);
 }
 
+// ---------------------------------------------------------------------------
+// Child-list and text changes (queue 211): Blink's ContainerNode::
+// CheckForSiblingStyleChanges and Element::CheckForEmptyStyleChange, WebKit's
+// Style::ChildChangeInvalidation - a change resolves what its position can
+// change, not the document.
+// ---------------------------------------------------------------------------
+
+fn appendResolvesTheNewElement() !void {
+    const page = try openCards(250);
+    defer page.close();
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    // A new paragraph after the last card: it, and nothing the cards' rules
+    // relate to it (`.card.next + .card .title` reads a previous sibling,
+    // which the last card's is not).
+    const count = try resolutionsDuring(page, "const p = document.createElement('p'); p.textContent = 'x'; p.id = 'added'; $('section').append(p); $('card20').clientHeight;");
+    if (count == 0 or count > 10) std.debug.print("an append and a geometry read resolved {d} styles\n", .{count});
+    try std.testing.expect(count > 0 and count <= 10);
+    try std.testing.expect(serialOf(try element(page, "added")) != 0);
+    // Markup parsed into a card: the same.
+    const parsed = try resolutionsDuring(page, "$('card5').insertAdjacentHTML('beforeend', '<p class=\"meta\" id=\"parsed\">y</p>'); $('card20').clientHeight;");
+    if (parsed == 0 or parsed > 10) std.debug.print("insertAdjacentHTML and a geometry read resolved {d} styles\n", .{parsed});
+    try std.testing.expect(parsed > 0 and parsed <= 10);
+    try page.run(
+        \\if (getComputedStyle($('parsed'), '::after').content !== '" *"') throw new Error('parsed ::after: ' + getComputedStyle($('parsed'), '::after').content);
+    );
+    // A text node appended to a card: no element's style reads it.
+    const text = try resolutionsDuring(page, "$('card7').append('z'); $('card20').clientHeight;");
+    if (text > 2) std.debug.print("a text append resolved {d} styles\n", .{text});
+    try std.testing.expect(text <= 2);
+    // Removing a card: nothing relates to it but its next sibling (the
+    // `+` rule), and that sibling's subtree.
+    const removed = try resolutionsDuring(page, "$('card9').remove(); $('card20').clientHeight;");
+    if (removed > 40) std.debug.print("a removal resolved {d} styles\n", .{removed});
+    try std.testing.expect(removed <= 40);
+}
+
+test "an inserted element, markup, text or a removal resolves what its position can change, not the document" {
+    try helpers.onFreshThread(appendResolvesTheNewElement);
+}
+
+/// `cards` cards (openCards) and a list of 300 items of ten elements each
+/// (an item and its nine descendants), under `rules`.
+fn openList(cards: usize, rules: []const u8) !helpers.Page {
+    const page = try openCards(cards);
+    errdefer page.close();
+    var buffer: [512]u8 = undefined;
+    try page.run(try std.fmt.bufPrint(&buffer, "document.head.querySelector('style').textContent += '{s}';", .{rules}));
+    try page.run(
+        \\let items = '';
+        \\for (let i = 0; i < 300; i++) items += '<li id="item' + i + '"><a><b>x</b><i>y</i></a><p><span>a</span><span>b</span><em>c</em></p><u>z</u></li>';
+        \\const list = document.createElement('ul');
+        \\list.id = 'list';
+        \\list.innerHTML = items;
+        \\document.body.append(list);
+    );
+    return page;
+}
+
+fn prependResolvesTheItemsOnly() !void {
+    const page = try openList(100, "#list > li:first-child { color: rgb(1, 2, 3); }");
+    defer page.close();
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    const deep = try element(page, "item5");
+    const deep_b = (try interfaces.Element.call_querySelector(deep, runtime.DOMString.initInterned("b"))) orelse return error.NoElement;
+    const deep_serial = serialOf(deep_b);
+    try std.testing.expect(deep_serial != 0);
+    // An item before the first: every item's position moved (the cards'
+    // `.list > li:nth-child(2n)` read it), but only the first item's
+    // state (:first-child) changed its style - the others resolve again with
+    // their ::marker, compute the style they had, and keep their subtrees
+    // cached: about 600 of the document's 4,600 styles.
+    const count = try resolutionsDuring(page, "const li = document.createElement('li'); li.id = 'new'; li.innerHTML = '<a><b>n</b></a>'; $('list').prepend(li); $('card20').clientHeight;");
+    if (count < 300 or count > 700) std.debug.print("a prepend under :first-child resolved {d} styles\n", .{count});
+    try std.testing.expect(count >= 300 and count <= 700);
+    try std.testing.expectEqual(deep_serial, serialOf(deep_b));
+    try page.run(
+        \\if (getComputedStyle($('new')).color !== 'rgb(1, 2, 3)') throw new Error('new: ' + getComputedStyle($('new')).color);
+        \\if (getComputedStyle($('item0')).color === 'rgb(1, 2, 3)') throw new Error('item0 is still first');
+        \\if (getComputedStyle($('item0').querySelector('b')).color === 'rgb(1, 2, 3)') throw new Error('item0 b');
+    );
+    // The last item removed under :last-child: the new last item and its
+    // subtree (ten), nothing else.
+    try page.run("document.head.querySelector('style').textContent += '#list > li:last-child { color: rgb(4, 5, 6); }'; $('card3').clientHeight;");
+    const last = try resolutionsDuring(page, "$('item299').remove(); $('card20').clientHeight;");
+    if (last > 15) std.debug.print("removing the last item resolved {d} styles\n", .{last});
+    try std.testing.expect(last <= 15);
+    try page.run(
+        \\if (getComputedStyle($('item298').querySelector('em')).color !== 'rgb(4, 5, 6)') throw new Error('item298 em: ' + getComputedStyle($('item298').querySelector('em')).color);
+    );
+}
+
+test "an item put first in a list resolves the items, and only the ones whose position changed their style resolve their subtrees" {
+    try helpers.onFreshThread(prependResolvesTheItemsOnly);
+}
+
+fn nthChildPrependResolvesTheListOnly() !void {
+    const page = try openList(250, "#list > li:nth-child(odd) { background-color: rgb(1, 2, 3); }");
+    defer page.close();
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    // Every item's parity flips, and its background with it: the list
+    // resolves (its 3,000 elements and 300 ::marker), the cards (3,250
+    // elements and their pseudo-elements) do not.
+    const count = try resolutionsDuring(page, "const li = document.createElement('li'); li.id = 'new'; $('list').prepend(li); $('card20').clientHeight;");
+    if (count < 3000 or count > 3400) std.debug.print("a prepend under :nth-child(odd) resolved {d} styles\n", .{count});
+    try std.testing.expect(count >= 3000 and count <= 3400);
+    try page.run(
+        \\if (getComputedStyle($('item0')).backgroundColor === 'rgb(1, 2, 3)') throw new Error('item0 still odd');
+        \\if (getComputedStyle($('item1')).backgroundColor !== 'rgb(1, 2, 3)') throw new Error('item1 not odd');
+    );
+}
+
+test "an item put first in a list under :nth-child resolves the list, not the document" {
+    try helpers.onFreshThread(nthChildPrependResolvesTheListOnly);
+}
+
+fn textChangesResolveWhatReadsText() !void {
+    const page = try openCards(100);
+    defer page.close();
+    try page.run(
+        \\document.head.querySelector('style').textContent += 'textarea:placeholder-shown { color: rgb(4, 5, 6); } div.box:empty { color: rgb(7, 8, 9); }';
+        \\document.body.insertAdjacentHTML('beforeend', '<div dir="auto" id="auto"><span id="autospan">s</span>abc</div><textarea id="ta" placeholder="p"></textarea><div class="box" id="box"><span></span></div>');
+    );
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    // A title's text: nothing reads it.
+    const title = try resolutionsDuring(page, "$('title4').firstChild.firstChild.data = 'changed'; $('card20').clientHeight;");
+    if (title > 2) std.debug.print("a text change resolved {d} styles\n", .{title});
+    try std.testing.expect(title <= 2);
+    // A dir=auto element's text turns right-to-left: its direction, and its
+    // descendants' (:dir()).
+    const auto = try resolutionsDuring(page, "$('auto').lastChild.data = '\\u05d0\\u05d1'; $('card20').clientHeight;");
+    if (auto == 0 or auto > 6) std.debug.print("a dir=auto text change resolved {d} styles\n", .{auto});
+    try std.testing.expect(auto > 0 and auto <= 6);
+    try page.run(
+        \\if (getComputedStyle($('autospan')).direction !== 'rtl') throw new Error('autospan: ' + getComputedStyle($('autospan')).direction);
+    );
+    // A textarea's text: its value, so :placeholder-shown.
+    const textarea = try resolutionsDuring(page, "$('ta').append('typed'); $('card20').clientHeight;");
+    if (textarea == 0 or textarea > 4) std.debug.print("a textarea text change resolved {d} styles\n", .{textarea});
+    try std.testing.expect(textarea > 0 and textarea <= 4);
+    try page.run(
+        \\if (getComputedStyle($('ta')).color === 'rgb(4, 5, 6)') throw new Error('textarea still shows its placeholder');
+    );
+    // The box's only child removed: :empty.
+    const empty = try resolutionsDuring(page, "$('box').firstChild.remove(); $('card20').clientHeight;");
+    if (empty == 0 or empty > 3) std.debug.print("an :empty change resolved {d} styles\n", .{empty});
+    try std.testing.expect(empty > 0 and empty <= 3);
+    try page.run(
+        \\if (getComputedStyle($('box')).color !== 'rgb(7, 8, 9)') throw new Error('box: ' + getComputedStyle($('box')).color);
+    );
+}
+
+test "a text change resolves only what reads text: a dir=auto element's subtree, a textarea, an element :empty reads" {
+    try helpers.onFreshThread(textChangesResolveWhatReadsText);
+}
+
+fn insertedAnimationStartsAtTheRead() !void {
+    const page = try openCards(50);
+    defer page.close();
+    try page.run("document.head.querySelector('style').textContent += '@keyframes fade { from { opacity: 0; } to { opacity: 1; } } .spin { animation: fade 10s; }';");
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    // A new element whose rule runs a CSS animation: the update that
+    // follows its insertion resolves it - as a browser's frame does - so its
+    // animation runs with no read of its own.
+    try page.run(
+        \\const d = document.createElement('div');
+        \\d.className = 'spin';
+        \\$('card7').append(d);
+        \\$('card20').clientHeight;
+        \\if (document.getAnimations().length !== 1) throw new Error('animations: ' + document.getAnimations().length);
+    );
+}
+
+test "an inserted element's CSS animation starts at the geometry read that follows its insertion" {
+    try helpers.onFreshThread(insertedAnimationStartsAtTheRead);
+}
+
 /// Every element's values - its own, and its ::before's and ::after's
 /// content and color - labelled by its data-n, the document's and each
 /// shadow tree's in tree order, as one string.
@@ -442,8 +618,7 @@ const exactness_fixture =
     \\  .c ~ .d { background-color: rgb(5, 0, 0); }
     \\  .d + .a .b { border-top-color: rgb(6, 0, 0); }
     \\  :is(.a + .b) .d { color: rgb(7, 0, 0); }
-    \\  div:has(> .e) { background-color: rgb(8, 0, 0); }
-    \\  .c:has(+ .h) { border-top-color: rgb(26, 0, 0); }
+    \\  ${globalThis.includeHas ? 'div:has(> .e) { background-color: rgb(8, 0, 0); } .c:has(+ .h) { border-top-color: rgb(26, 0, 0); }' : ''}
     \\  :not(.a) > .e { opacity: 0.5; }
     \\  .e:not(.a .b) { border-top-color: rgb(27, 0, 0); }
     \\  li:nth-child(odd of .f) { color: rgb(9, 0, 0); }
@@ -474,6 +649,22 @@ const exactness_fixture =
     \\  .z2 .b { background-color: rgb(52, 0, 0); }
     \\  li:nth-child(even of .c) { border-top-color: rgb(53, 0, 0); }
     \\  .zz { visibility: visible; }
+    \\  li:first-child { color: rgb(60, 0, 0); }
+    \\  li:last-child { background-color: rgb(61, 0, 0); }
+    \\  em:only-child { color: rgb(62, 0, 0); }
+    \\  li:nth-child(3n+1) { border-top-color: rgb(63, 0, 0); }
+    \\  li:nth-last-child(2) { opacity: 0.65; }
+    \\  span:first-of-type { background-color: rgb(64, 0, 0); }
+    \\  span:last-of-type { border-top-color: rgb(65, 0, 0); }
+    \\  div:empty { opacity: 0.55; }
+    \\  span + span { color: rgb(66, 0, 0); }
+    \\  .x ~ span { background-color: rgb(67, 0, 0); }
+    \\  div:nth-child(2) i { color: rgb(68, 0, 0); }
+    \\  li { width: calc(sibling-index() * 1px); }
+    \\  :dir(rtl) { border-top-color: rgb(69, 0, 0); }
+    \\  textarea:placeholder-shown { color: rgb(70, 0, 0); }
+    \\  form:invalid { background-color: rgb(71, 0, 0); }
+    \\  :default { opacity: 0.45; }
     \\</style>`;
     \\let n = 0;
     \\const tag = (name, extra) => '<' + name + ' data-n="' + (n++) + '"' + (extra || '') + '>';
@@ -489,6 +680,13 @@ const exactness_fixture =
     \\// An SVG element: width and height are its presentation attributes (SVG 2
     \\// 6.6), whose changes stay document-wide.
     \\html += tag('svg') + tag('rect', ' width="1" height="1"') + '</rect>' + tag('rect') + '</rect></svg>';
+    \\// Text the styles read: a dir=auto element's direction (its :dir() and
+    \\// its descendants'), a textarea's value (:placeholder-shown), a form's
+    \\// validity and default button, and an element :empty reads.
+    \\html += tag('div', ' dir="auto"') + 'abc' + tag('span') + 'def</span></div>';
+    \\html += tag('textarea', ' placeholder="p"') + '</textarea>';
+    \\html += tag('form') + tag('input', ' required') + tag('button') + 'go</button></form>';
+    \\html += tag('div', ' class="e"') + '</div>';
     \\document.body.innerHTML = html;
     \\const host1 = document.getElementById('host1');
     \\const root1 = host1.attachShadow({ mode: 'open' });
@@ -524,7 +722,7 @@ const exactness_fixture =
     \\// 'inh' changes an inherited property of its element alone, 'z2' is an
     \\// ancestor-position class, 'zz' changes nothing (its element keeps its
     \\// serial and its subtree stays cached).
-    \\const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 's', 't', 'in', 'deep', 'inh', 'z2', 'zz'];
+    \\const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 's', 't', 'in', 'deep', 'inh', 'z2', 'zz', 'x'];
     \\// One modelled attribute change: class, id, data-*, aria-*, style.
     \\// The attributes the invalidation also handles (batch 2's allowlist), and
     \\// two it leaves document-wide (content; width and height off HTML).
@@ -543,8 +741,9 @@ const exactness_fixture =
     \\  // slots are what light children assigned to a slot inherit through.
     \\  const shadow = rand(3) === 0;
     \\  const e = shadow ? pick(shadowTargets) : pick(targets);
-    \\  const k = rand(15);
+    \\  const k = rand(24);
     \\  if (k <= 8) { change(e, shadow ? ['a', 'b', 'c', 'd', 'inh', 'zz'] : names); return; }
+    \\  if (k >= 15) { structural(k); return; }
     \\  // A change the invalidation does not model: the document's styles.
     \\  if (k === 9) { e.toggleAttribute(pick(['hidden', 'title', 'lang', 'dir'])); return; }
     \\  if (k === 10) { e.append('t'); return; }
@@ -583,6 +782,68 @@ const exactness_fixture =
     \\    if (into === m || m.contains(into) || !into.isConnected) return;
     \\    if (rand(2)) into.append(m); else into.before(m);
     \\  }
+    \\};
+    \\// The document's text nodes (the shadow trees' left out: their styles
+    \\// read no text), in tree order.
+    \\const texts = () => {
+    \\  const out = [];
+    \\  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    \\  while (walker.nextNode()) out.push(walker.currentNode);
+    \\  return out;
+    \\};
+    \\const data = ['', 'x', 'ab', '\u05d0', ' '];
+    \\// Child-list and text changes at every position: removals, insertions
+    \\// first, last and between, text edits (data, splitText, normalize) - in
+    \\// a dir=auto element, a textarea, a form - and a new element or text.
+    \\globalThis.structural = (k) => {
+    \\  const m = pick(lightTargets);
+    \\  if (!m.isConnected || m === document.body) return;
+    \\  if (k === 15) { m.remove(); return; }
+    \\  if (k === 16 || k === 17) {
+    \\    const list = texts();
+    \\    if (list.length === 0) return;
+    \\    const t = pick(list);
+    \\    if (k === 16) t.data = pick(data);
+    \\    else if (t.length > 0) t.splitText(rand(t.length + 1));
+    \\    return;
+    \\  }
+    \\  if (k === 18) { m.normalize(); return; }
+    \\  if (k === 19 || k === 20) {
+    \\    // A new element, made where its position decides its style.
+    \\    const fresh = document.createElement(pick(['div', 'span', 'li', 'em', 'i']));
+    \\    fresh.dataset.n = String(n++);
+    \\    if (rand(3) === 0) fresh.className = pick(names);
+    \\    if (rand(2)) fresh.append(pick(data));
+    \\    const at = rand(4);
+    \\    if (at === 0) m.prepend(fresh); else if (at === 1) m.append(fresh); else if (at === 2) m.before(fresh); else m.after(fresh);
+    \\    lightTargets.push(fresh);
+    \\    targets.push(fresh);
+    \\    return;
+    \\  }
+    \\  if (k === 21) {
+    \\    // A text node or a comment, where :empty and a textarea's value read it.
+    \\    const node = rand(4) === 0 ? document.createComment('c') : document.createTextNode(pick(data));
+    \\    const at = rand(3);
+    \\    if (at === 0) m.prepend(node); else if (at === 1) m.append(node); else m.after(node);
+    \\    return;
+    \\  }
+    \\  if (k === 22) {
+    \\    // The form: a control added or removed (its validity, its default button).
+    \\    const form = document.querySelector('form');
+    \\    if (!form) return;
+    \\    if (rand(2) && form.lastElementChild) { form.lastElementChild.remove(); return; }
+    \\    const control = document.createElement(rand(2) ? 'input' : 'button');
+    \\    control.dataset.n = String(n++);
+    \\    if (control.localName === 'input' && rand(2)) control.required = true;
+    \\    if (rand(2)) form.prepend(control); else form.append(control);
+    \\    lightTargets.push(control);
+    \\    targets.push(control);
+    \\    return;
+    \\  }
+    \\  // The textarea's text, or the dir=auto element's.
+    \\  const holder = document.querySelector(rand(2) ? 'textarea' : '[dir="auto"]');
+    \\  if (!holder) return;
+    \\  if (rand(2)) holder.append(pick(data)); else if (holder.firstChild) holder.firstChild.remove();
     \\};
     \\globalThis.readSome = () => {
     \\  const e = pick(targets);
@@ -787,6 +1048,10 @@ test "changes in a document before its first style read, and after it, leave eve
 fn exactness(first: u32, last: u32) !void {
     const page = try helpers.Page.open();
     defer page.close();
+    // Half the tests' sheets use :has(), which makes every child-list change
+    // the whole document's (until :has() invalidation); the other half's do
+    // not, so their changes take the invalidation's own paths.
+    try page.run(if ((first / 4) % 2 == 0) "globalThis.includeHas = true;" else "globalThis.includeHas = false;");
     try page.run(exactness_fixture);
     const document = documentOf(page);
     const engine = dom.style.hooks.engineOf(document) orelse return error.NoStyleEngine;
@@ -880,7 +1145,7 @@ fn exactness12() !void {
     try exactness(45, 48);
 }
 
-test "seeds 1-4: class, id, style, data-* and aria-* changes, moves, adoptions and new elements leave every style equal to one resolved from scratch, and resolved by the read that follows them" {
+test "seeds 1-4: class, id, style, data-* and aria-* changes, child-list and text changes at every position, moves, adoptions and new elements leave every style equal to one resolved from scratch, and resolved by the read that follows them" {
     try helpers.onFreshThread(exactness1);
 }
 
