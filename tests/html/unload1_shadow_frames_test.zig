@@ -17,6 +17,14 @@
 //! - a navigation away destroys its document ("destroy a document and its
 //!   descendants").
 //!
+//! It is a child navigable of its container document's navigable like any
+//! other, too: when that document's script-blocking style sheet loads, its
+//! parser, which waited on it (HTML 4.2.7), goes on; and an object element in
+//! a shadow tree that shows its content navigable is not showing its
+//! fallback content (4.8.7), so an embed inside it stays inactive (4.8.6).
+//! Only window.length and window[i] - "document-tree child navigables" -
+//! still leave shadow trees out.
+//!
 //! Blink's frame tree holds every subframe whatever tree its owner element is
 //! in, and its walks over a frame's children reach them all
 //! (ChildFrameDisconnector::CollectFrameOwners recurses into each element's
@@ -34,6 +42,7 @@ const engine = @import("engine");
 const dom = @import("dom");
 const html = @import("html");
 const browser_mod = @import("browser");
+const clock = @import("clock");
 const http = @import("module1_http_server.zig");
 
 const Browser = browser_mod.Browser;
@@ -87,6 +96,27 @@ const handler_top = "<!doctype html><title>top</title>" ++
     "<iframe src=/hd-holder.html></iframe>" ++
     shadowFrame("one", "/hd-shadow.html");
 
+/// A page whose style sheet - held by the server - is blocking scripts, with
+/// a frame in its shadow tree (made before the sheet's link is parsed) and a
+/// frame in its document tree.
+const blocking_top = "<!doctype html><title>blocking</title>" ++
+    shadowFrame("one", "/sb-shadow.html") ++
+    "<link rel=stylesheet href=/sb-slow.css>" ++
+    "<iframe src=/sb-light.html></iframe>";
+
+/// A frame whose parser stops at its script while its container document has
+/// a style sheet that is blocking scripts (HTML 4.2.7), and whose script asks
+/// for `ran` once it runs.
+fn blockedFrame(comptime ran: []const u8) []const u8 {
+    return "<!doctype html><title>frame</title><p id=before>before</p>" ++
+        "<script>fetch('" ++ ran ++ "').catch(() => {});</script><p id=after>after</p>";
+}
+
+/// A page with a frame in its document tree and one in its shadow tree.
+const window_length_top = "<!doctype html><title>length</title>" ++
+    "<iframe src=/kt-light.html></iframe>" ++
+    shadowFrame("one", "/kt-shadow.html");
+
 const routes = [_]http.Route{
     .{ .path = "/kt-top.html", .content_type = "text/html", .body = kept_top },
     .{ .path = "/kt-light.html", .content_type = "text/html", .body = keptFrame("") },
@@ -107,6 +137,16 @@ const routes = [_]http.Route{
     .{ .path = "/before-shadow", .content_type = "text/plain", .body = "b" },
     .{ .path = "/before-holder", .content_type = "text/plain", .body = "b" },
     .{ .path = "/before-held", .content_type = "text/plain", .body = "b" },
+    .{ .path = "/sb-top.html", .content_type = "text/html", .body = blocking_top },
+    .{ .path = "/sb-slow.css", .content_type = "text/css", .body = "p { color: green }", .held = true },
+    .{ .path = "/sb-light.html", .content_type = "text/html", .body = blockedFrame("/sb-ran-light") },
+    .{ .path = "/sb-shadow.html", .content_type = "text/html", .body = blockedFrame("/sb-ran-shadow") },
+    .{ .path = "/sb-ran-light", .content_type = "text/plain", .body = "r" },
+    .{ .path = "/sb-ran-shadow", .content_type = "text/plain", .body = "r" },
+    .{ .path = "/oc-frame.html", .content_type = "text/html", .body = "<!doctype html><title>object</title><p>object" },
+    .{ .path = "/oc-nested-light.html", .content_type = "text/html", .body = "<!doctype html><p>nested" },
+    .{ .path = "/oc-nested-shadow.html", .content_type = "text/html", .body = "<!doctype html><p>nested" },
+    .{ .path = "/wl-top.html", .content_type = "text/html", .body = window_length_top },
 };
 
 /// The kept page's frames, by path.
@@ -142,6 +182,14 @@ const Fixture = struct {
 
     fn turn(self: *Fixture, ms: u64) !void {
         _ = try self.browser.runEventLoopBlocking(ms);
+    }
+
+    /// Turn the event loop for `ms` milliseconds of real time, whether or
+    /// not the loop has work (runEventLoopBlocking returns early when it has
+    /// none).
+    fn turnFor(self: *Fixture, ms: i64) !void {
+        const end = clock.monotonicMillis() + ms;
+        while (clock.monotonicMillis() < end) try self.turn(5);
     }
 
     fn cached(self: *Fixture) usize {
@@ -230,6 +278,21 @@ fn frameRealm(bc: *html.BrowsingContext, path: []const u8) ?runtime.Context {
         if (frameRealm(child, path)) |found| return found;
     }
     return null;
+}
+
+/// How many navigables under `bc` (at any depth) show a document at `path`
+/// that has finished loading.
+fn loadedFrames(bc: *html.BrowsingContext, path: []const u8) !usize {
+    var n: usize = 0;
+    for (bc.children.items) |child| {
+        if (activeRealm(child)) |realm| {
+            if (realm.documentUrl()) |url| {
+                if (std.mem.endsWith(u8, url, path) and try isTrue(realm, "document.readyState === 'complete'")) n += 1;
+            }
+        }
+        n += try loadedFrames(child, path);
+    }
+    return n;
 }
 
 /// A frame document, held with its generation, and its path.
@@ -385,4 +448,94 @@ test "a navigation fires beforeunload in the frames in shadow trees, and destroy
     try testing.expectEqual(@as(usize, 1), fixture.browser.traversableCount());
     try testing.expect(!missed);
     try testing.expect(!undestroyed);
+}
+
+test "a frame in a shadow tree whose parser waits on its container document's script-blocking style sheet runs once the sheet loads" {
+    const fixture = try Fixture.start();
+    defer fixture.stop();
+    const bc = hostBrowsingContext(fixture.browser) orelse return error.NoPage;
+    try fixture.browser.navigateTraversable(bc.id, "http://unload1s.test/sb-top.html");
+    // Each frame's parser stops at its script: its container document's
+    // style sheet, which the server holds, is blocking scripts (HTML 4.2.7,
+    // "has a style sheet that is blocking scripts" step 4: the container
+    // document's set counts for a document whose node navigable has one).
+    var turns: usize = 0;
+    while (turns < 1000) : (turns += 1) {
+        var both = true;
+        for ([_][]const u8{ "/sb-light.html", "/sb-shadow.html" }) |path| {
+            const realm = frameRealm(bc, path) orelse {
+                both = false;
+                break;
+            };
+            if (!try isTrue(realm, "document.getElementById('before') !== null")) both = false;
+        }
+        if (both) break;
+        try fixture.turn(10);
+    }
+    try testing.expect(turns < 1000);
+    try fixture.turn(50);
+    try testing.expectEqual(@as(u32, 0), fixture.server.count("/sb-ran-light"));
+    try testing.expectEqual(@as(u32, 0), fixture.server.count("/sb-ran-shadow"));
+    try testing.expect(try isTrue(frameRealm(bc, "/sb-shadow.html").?, "document.getElementById('after') === null"));
+
+    // The sheet loads: both frames' scripts run - the one in the shadow tree
+    // as well as the one in the document tree.
+    fixture.server.release("/sb-slow.css");
+    try testing.expect(try fixture.waitForRequest("/sb-ran-light", 3000));
+    const shadow_ran = try fixture.waitForRequest("/sb-ran-shadow", 1000);
+    if (!shadow_ran) std.debug.print("unload1s: the shadow-tree frame's script never ran after its container document's style sheet loaded\n", .{});
+    try testing.expect(shadow_ran);
+}
+
+test "an object element in a shadow tree that shows its content navigable is not showing its fallback: an embed inside it stays inactive" {
+    const fixture = try Fixture.start();
+    defer fixture.stop();
+    const bc = hostBrowsingContext(fixture.browser) orelse return error.NoPage;
+    // One object in the document tree, one in a shadow tree, each showing a
+    // document in its content navigable.
+    const made = try fixture.browser.evaluateScript(
+        \\var light = Object.assign(document.createElement('object'), {data: '/oc-frame.html'});
+        \\document.body.append(light);
+        \\var host = document.body.appendChild(document.createElement('div'));
+        \\var shadow = Object.assign(document.createElement('object'), {data: '/oc-frame.html'});
+        \\host.attachShadow({mode: 'open'}).append(shadow);
+        \\1
+    );
+    made.release();
+    var turns: usize = 0;
+    while (turns < 1000 and try loadedFrames(bc, "/oc-frame.html") < 2) : (turns += 1) try fixture.turn(10);
+    try testing.expect(turns < 1000);
+
+    // HTML 4.8.6: an embed element is potentially active only when it has no
+    // ancestor object element that is not showing its fallback content - an
+    // object showing its content navigable, in either tree.
+    const nested = try fixture.browser.evaluateScript(
+        \\light.append(Object.assign(document.createElement('embed'), {src: '/oc-nested-light.html'}));
+        \\shadow.append(Object.assign(document.createElement('embed'), {src: '/oc-nested-shadow.html'}));
+        \\1
+    );
+    nested.release();
+    // Deliberately a fixed span of real time: nothing must be fetched.
+    try fixture.turnFor(300);
+    try testing.expectEqual(@as(u32, 0), fixture.server.count("/oc-nested-light.html"));
+    const shadow_fetched = fixture.server.count("/oc-nested-shadow.html");
+    if (shadow_fetched != 0) std.debug.print("unload1s: the embed inside the shadow-tree object was fetched {d} time(s)\n", .{shadow_fetched});
+    try testing.expectEqual(@as(u32, 0), shadow_fetched);
+}
+
+test "window.length and window[i] still count only document-tree frames, not the frames in shadow trees" {
+    const fixture = try Fixture.start();
+    defer fixture.stop();
+    const bc = hostBrowsingContext(fixture.browser) orelse return error.NoPage;
+    try fixture.browser.navigateTraversable(bc.id, "http://unload1s.test/wl-top.html");
+    try fixture.waitIn(bc, "location.pathname === '/wl-top.html' && document.readyState === 'complete'");
+    try fixture.waitForFrames(bc, &.{ "/kt-light.html", "/kt-shadow.html" }, "ticks > 0");
+    // HTML "document-tree child navigables": the shadow tree's frame is the
+    // tab's child navigable, but not one of its document-tree child
+    // navigables. Chrome 158, Firefox 161 and Safari 27.2 count only
+    // document-tree frames: shadow-dom/leaktests/window-frames.html passes
+    // 1/1 in all three (wpt.fyi stable aligned runs at 76f161bdd1,
+    // 2026-12-04).
+    try testing.expectEqual(@as(usize, 2), bc.children.items.len);
+    try testing.expect(try isTrue(activeRealm(bc).?, "window.length === 1 && frames.length === 1 && window[0].location.pathname === '/kt-light.html' && window[1] === undefined"));
 }
