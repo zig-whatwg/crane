@@ -395,9 +395,9 @@ pub const StyleEngine = struct {
         if (rare.invalidation.features) |features| return features;
         const active = if (self.active) |*a| a else return null;
         // A stale view of the sheets - one removed or edited since it was
-        // built, its old contents perhaps freed - is never read (ensureActive's
-        // own test): the next read rebuilds it and moves the generation, so
-        // until then every change is the whole document's.
+        // built, its old contents freed - is never read (ensureActive's own
+        // test): the next read rebuilds it and moves the generation, so until
+        // then every change is the whole document's.
         if (active.sheets_version != self.sheets_version or !active.contentsCurrent()) return null;
         const features = try self.allocator.create(invalidation.Features);
         features.* = .{ .allocator = self.allocator };

@@ -38,6 +38,7 @@ const document_lifecycle = @import("document_lifecycle.zig");
 const document_fetches = @import("document_fetches.zig");
 const window_documents = @import("window_documents.zig");
 const instance_bridge = @import("instance_bridge.zig");
+const tree_helpers = @import("tree_helpers.zig");
 const fire_event = @import("fire_event.zig");
 const webidl = @import("webidl");
 const dictionaries = @import("dictionaries");
@@ -826,6 +827,44 @@ pub fn documentTreeChildNavigables(navigable: *BrowsingContext, document: *runti
     return children;
 }
 
+/// `document`'s child navigables in every tree of it: HTML "descendant
+/// navigables" step 2's "all shadow-including descendants of document that
+/// are navigable containers, in shadow-including tree order", each with its
+/// content navigable's browsing context - matched, as `childNavigablesOf`
+/// matches, by the navigable's container among `document`'s navigable's
+/// children. A frame in a shadow tree is a child navigable of its container
+/// document's navigable like any other (its parent is the container's node
+/// navigable); only "document-tree child navigables" - window.length and
+/// window[i], `childNavigablesOf` - leave shadow trees out. Blink's frame
+/// tree holds every subframe whatever tree its owner is in, and its
+/// ChildFrameDisconnector::CollectFrameOwners recurses into each element's
+/// shadow root (third_party/blink/renderer/core/dom/child_frame_disconnector.cc);
+/// Gecko's docshell tree holds every child docshell (nsDocShell::DestroyChildren).
+/// None when `document` has no navigable (no window, or one a navigation
+/// replaced).
+pub fn childNavigablesInAllTreesOf(document: *runtime.Instance, allocator: std.mem.Allocator) std.ArrayListUnmanaged(ChildNavigable) {
+    var out: std.ArrayListUnmanaged(ChildNavigable) = .empty;
+    const window = (interfaces.Document.get_defaultView(document) catch null) orelse return out;
+    const navigable = @import("browser_state.zig").browsingContextOf(window) orelse return out;
+    const children = navigable.children.items.len;
+    if (children == 0) return out;
+    const root = instance_bridge.getNodeBase(document) orelse return out;
+    // A loop over the links (tree_helpers.ShadowIncludingWalk), no native
+    // frame per level; it ends once every child navigable is found.
+    var walk = tree_helpers.ShadowIncludingWalk.init(root);
+    while (walk.next()) |node| {
+        if (node.node_type != 1 or !isContainerName(node.nodeName())) continue;
+        const ptr = instance_bridge.getInstance(node) orelse continue;
+        for (navigable.children.items) |bc| {
+            if (bc.container != ptr) continue;
+            out.append(allocator, .{ .container = @ptrCast(@alignCast(ptr)), .browsing_context = bc }) catch return out;
+            break;
+        }
+        if (out.items.len == children) break;
+    }
+    return out;
+}
+
 fn collectContainers(navigable: *BrowsingContext, node: *NodeBase, out: *std.ArrayListUnmanaged(ChildNavigable), allocator: std.mem.Allocator, depth: usize) void {
     if (depth > 512) return;
     var child_walk = node.children();
@@ -856,13 +895,23 @@ pub const DocumentEntry = struct {
 /// first - HTML "inclusive descendant navigables" by their active documents.
 /// Each is held with its slab generation, since script runs between the
 /// collection and the use.
+///
+/// Shadow-including, as HTML's "descendant navigables" is: each document's
+/// child navigables in every tree of it (`childNavigablesInAllTreesOf`), so a
+/// frame in a shadow tree, and every frame inside one, is unloaded and
+/// destroyed with its page, kept and shown again with it by the back/forward
+/// cache, asked about beforeunload, aborted, found by name. The walk once
+/// used the document-tree child navigables, and a page's frames in shadow
+/// trees never heard pagehide or unload, came back from the cache with their
+/// timers cleared, and their documents were never destroyed (lane unload1,
+/// GitHub #121; tests/html/unload1_shadow_frames_test.zig).
 pub fn inclusiveDescendantDocuments(document: *runtime.Instance, allocator: std.mem.Allocator) std.ArrayListUnmanaged(DocumentEntry) {
     var out: std.ArrayListUnmanaged(DocumentEntry) = .empty;
     out.append(allocator, .{ .document = document, .generation = runtime.SlabAllocator.generationOf(document), .browsing_context = null }) catch return out;
     var index: usize = 0;
     while (index < out.items.len and out.items.len < 256) : (index += 1) {
         const parent = out.items[index].document;
-        var children = childNavigablesOf(parent, allocator);
+        var children = childNavigablesInAllTreesOf(parent, allocator);
         defer children.deinit(allocator);
         for (children.items) |child| {
             const child_document: *runtime.Instance = @ptrCast(@alignCast(child.browsing_context.getActiveDocument() orelse continue));
