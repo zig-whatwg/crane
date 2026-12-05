@@ -181,6 +181,13 @@ pub const protocol = struct {
         c.file_urls = .native;
         // The vendored nghttp2 (build.zig -Dhttp2, not with -Dsystem-curl).
         c.http2 = if (platform_options.http2) .native else .unsupported;
+        // The distribution's bundle file (kit/curl system_trust.zig), where
+        // update-ca-certificates and update-ca-trust put an administrator's
+        // roots and leave out the blocklisted ones. Deviations: no
+        // revocation, and no NSS database - Chrome on Linux also trusts the
+        // roots a user imported into ~/.pki/nssdb (trust_store_nss.cc), a
+        // store of Chrome's and NSS applications' own, not the system's.
+        c.system_trust_store = .emulated;
         // src/platform/memory.zig reads task_info / /proc/self/statm.
         c.resident_memory = .native;
         // Reserved address space for each Browser's heap (6.11): kit/posix.
@@ -299,6 +306,7 @@ pub const protocol = struct {
     pub const cancelTransfer = curl.cancelTransfer;
     pub const pauseTransfer = curl.pauseTransfer;
     pub const resumeTransfer = curl.resumeTransfer;
+    pub const systemTrustAnchors = curl.systemTrustAnchors;
     pub const openWebSocket = curl.openWebSocket;
     pub const pollWebSocketHandshake = curl.pollWebSocketHandshake;
     pub const receiveWebSocketFrame = curl.receiveWebSocketFrame;
