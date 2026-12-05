@@ -68,8 +68,8 @@ pub const HandleOptions = struct {
     verify_host: bool = true,
     /// A CA bundle trusted besides the system's (PEM).
     ca_bundle_path: ?[]const u8 = null,
-    /// The Browser's trust store (its network context's): the system roots
-    /// and `ca_bundle_path`, parsed once for the Browser. BORROWED for the
+    /// The Browser's trust store (its network context's): the platform's
+    /// trust store and `ca_bundle_path`, parsed once for the Browser. BORROWED for the
     /// handle's life. Null - a handle made outside a Browser - trusts the
     /// system bundle file, or `ca_bundle_path` alone, as curl's CA file.
     trust: ?*trust_store.Store = null,
@@ -91,14 +91,22 @@ pub fn apply(handle: *anyopaque, allocator: Allocator, options: HandleOptions) A
     _ = curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, @as(c_long, if (options.verify_host) 2 else 0));
     if (trust_store.enabled) {
         if (options.trust) |store| {
-            // The Browser's trust store (trust.zig): the system roots and its
-            // extra bundle, parsed once for the Browser, handed to the
-            // connection's mbedTLS configuration before its handshake - curl
-            // itself loads no CA file or directory (build.zig,
-            // "ca-bundle"/"ca-path" "none").
-            if (store.chainFor(options.ca_bundle_path)) |chain| {
-                _ = curl_easy_setopt(handle, CURLOPT_SSL_CTX_FUNCTION, @as(*const anyopaque, @ptrCast(&trust_store.attach)));
-                _ = curl_easy_setopt(handle, CURLOPT_SSL_CTX_DATA, @as(*anyopaque, @ptrCast(chain)));
+            // The Browser's trust store (trust.zig): the platform's trust
+            // store and its extra bundle, less what the platform denies,
+            // parsed once for the Browser, handed to the connection's mbedTLS
+            // configuration before its handshake - curl itself loads no CA
+            // file or directory (build.zig, "ca-bundle"/"ca-path" "none").
+            // Parsed at the Browser's first handshake (trust.zig `attach`),
+            // never here: a handle made for http: reads no trust store. A
+            // handle that does not verify (WebDriver's acceptInsecureCerts)
+            // needs no anchors at all. One that verifies the name too also
+            // checks the server's chain against what the platform denies
+            // (`attachVerifying`).
+            if (options.verify_peer) {
+                store.prepare(options.ca_bundle_path);
+                const callback = if (options.verify_host) &trust_store.attachVerifying else &trust_store.attach;
+                _ = curl_easy_setopt(handle, CURLOPT_SSL_CTX_FUNCTION, @as(*const anyopaque, @ptrCast(callback)));
+                _ = curl_easy_setopt(handle, CURLOPT_SSL_CTX_DATA, @as(*anyopaque, @ptrCast(store)));
             }
         } else if (options.ca_bundle_path orelse trust_store.systemBundle()) |path| {
             // No Browser: curl parses one CA file for the connection.

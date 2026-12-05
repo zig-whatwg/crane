@@ -607,6 +607,17 @@ pub inline fn defaultLogDirectory(allocator: std.mem.Allocator, directory: DataD
     return impl.defaultLogDirectory(allocator, directory);
 }
 
+/// A host's directory for its settings, OWNED: macOS ~/Library/Application
+/// Support/<directory.display> (the Application Support folder macOS apps
+/// keep their state in); elsewhere $XDG_CONFIG_HOME/<directory.id>, else
+/// ~/.config/<directory.id> (the XDG Base Directory Specification:
+/// "user-specific configuration files"; an empty or relative value is
+/// unset); null on iOS or with no HOME. The CLI's one settings file for
+/// every channel (opt-in crash reports, GitHub #129). Any thread.
+pub inline fn defaultConfigDirectory(allocator: std.mem.Allocator, directory: DataDirectoryName) Error!?[]u8 {
+    return impl.defaultConfigDirectory(allocator, directory);
+}
+
 /// The OS's preferred languages (HTML 8.10.1.2), most preferred first. The
 /// slice and every string in it are OWNED, allocated with `allocator`. Any
 /// thread.
@@ -1376,6 +1387,33 @@ pub const WebSocketChunk = extern struct {
     more_fragments: bool,
 };
 
+/// A request the host makes for itself (hostRequestBlocking): never a web
+/// fetch - no Browser, no cookies, no CORS, no cache; redirects are not
+/// followed.
+pub const HostRequest = struct {
+    method: []const u8 = "GET",
+    url: []const u8,
+    /// In order, as sent. BORROWED.
+    headers: []const Header = &.{},
+    /// BORROWED; empty: none.
+    body: []const u8 = "",
+    connect_timeout_ms: u32 = 10_000,
+    /// The whole exchange, the connection included.
+    total_timeout_ms: u32 = 30_000,
+};
+
+pub const HostRequestError = error{ OutOfMemory, DnsFailed, ConnectFailed, TlsFailed, TimedOut, NetworkError };
+
+/// Make `request` and wait for its answer, on the calling thread: the
+/// response's status (its body is dropped). The host's own requests - the
+/// CLI's opt-in crash reports (GitHub #129) - through the platform's
+/// network and its system trust store, separate from a Browser's fetch
+/// (`startTransfer`, which recipe step 2 brings and which may absorb it).
+/// Any thread.
+pub inline fn hostRequestBlocking(allocator: std.mem.Allocator, request: *const HostRequest) HostRequestError!u16 {
+    return impl.hostRequestBlocking(allocator, request);
+}
+
 /// One per event loop (the Browser's, each worker's), OWNED by it, bound to
 /// the Browser's network context. The agent's thread.
 pub inline fn createEventLoopPort(allocator: std.mem.Allocator, browser: *BrowserPlatform) Error!*EventLoopPort {
@@ -1458,6 +1496,49 @@ pub inline fn closeWebSocket(socket: *WebSocket, code: u16, reason: Str) void {
 
 pub inline fn releaseWebSocket(socket: *WebSocket) void {
     return impl.releaseWebSocket(socket);
+}
+
+/// How the platform's TLS trust store holds a certificate (systemTrustAnchors).
+pub const TrustAnchorKind = enum(u8) {
+    /// A trust anchor for TLS server authentication: a root the platform
+    /// trusts (macOS: a certificate whose trust settings make it one; Linux:
+    /// the distribution's bundle; Windows: the ROOT store).
+    trusted = 0,
+    /// Never trusted, wherever it appears on a path and whatever else trusts
+    /// it (macOS: trust settings that deny it - Keychain Access's "Never
+    /// Trust"; Windows: the Disallowed store), as Chrome's trust stores
+    /// report a distrusted certificate (net/cert/internal/trust_store_mac.cc
+    /// TrustStatus::DISTRUSTED, bssl::CertificateTrust::ForDistrusted).
+    denied = 1,
+};
+
+/// Where systemTrustAnchors hands each certificate.
+pub const TrustAnchorSink = extern struct {
+    context: ?*anyopaque,
+    /// One certificate, DER. The bytes are BORROWED for the call.
+    add: *const fn (context: ?*anyopaque, kind: TrustAnchorKind, der: Bytes) callconv(.c) void,
+};
+
+/// The platform's TLS server trust store [system_trust_store]: every
+/// certificate it trusts as a root for TLS server authentication and every
+/// certificate it denies, each handed to `sink` once, on the calling thread,
+/// before this returns, in no particular order. `browser` is the Browser whose
+/// connections will verify against them (a platform may keep per-Browser
+/// trust, as the testing platform's fake store); null for the host's own
+/// requests (hostRequestBlocking). kit/curl's trust store (trust.zig) reads
+/// it through the Browser's network context (fetch.network
+/// platformTrustSource) once per Browser, at the Browser's first TLS
+/// handshake, and builds the Browser's chain from it: the trusted, then the
+/// Browser's extra anchors, minus every denied certificate. Chrome's shape: a platform trust
+/// store beside its root store, whose distrust wins
+/// (net/cert/internal/system_trust_store.cc; bssl TrustStoreCollection).
+/// Any thread; may block on the OS (macOS reads its trust settings domains
+/// through Security.framework; Linux reads a bundle file). Where the
+/// capability is unsupported (iOS; -Dplatform-without=system_trust_store)
+/// nothing is handed: a Browser's connections trust its extra anchors alone.
+pub inline fn systemTrustAnchors(allocator: std.mem.Allocator, browser: ?*BrowserPlatform, sink: TrustAnchorSink) void {
+    if (comptime capabilities.system_trust_store == .unsupported) return;
+    return impl.systemTrustAnchors(allocator, browser, sink);
 }
 
 // ============================================================================

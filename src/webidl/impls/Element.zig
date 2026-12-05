@@ -1054,9 +1054,12 @@ fn handleAttributeChanges(
     // Used style resources are reconsidered at the next rendering turn.
     // Names are filtered before values; no style resolution occurs here.
     dom.style.engine.resource_loading.attributeChanged(instance, local_name, new_value, namespace);
-    // CSS Transitions: a style attribute that declares one opens its
-    // document's step-16 style update (one scan, style attributes only).
-    dom.style.engine.styleAttributeChanged(instance, local_name, new_value, namespace);
+    // The style invalidation (dom.style invalidation.zig): a class, id,
+    // style, data-* or aria-* change invalidates the styles it reaches and
+    // leaves the rest cached; any other keeps the tree version's move, which
+    // makes every style of the document stale. And CSS Transitions: a style
+    // attribute that declares one opens its document's step-16 style update.
+    dom.style.engine.attributeChanged(instance, local_name, old_value, new_value, namespace);
 
     // Step 1: "Queue a mutation record of "attributes" for element with
     // attribute's local name, attribute's namespace, oldValue, « », « »,

@@ -15,6 +15,16 @@ const platform = @import("platform");
 /// (`kit_curl_share`), which `fetch` imports.
 pub const share = @import("kit_curl_share");
 
+/// The platform trust store's shared rules (system_trust.zig): the bundle
+/// files Linux keeps and macOS's trust settings, evaluated the one way every
+/// platform - the testing one included - answers systemTrustAnchors with.
+pub const system_trust = @import("system_trust.zig");
+/// The distribution's bundle file: linux's systemTrustAnchors.
+pub fn systemTrustAnchors(allocator: std.mem.Allocator, browser: ?*platform.BrowserPlatform, sink: platform.TrustAnchorSink) void {
+    _ = browser;
+    system_trust.bundleTrustAnchors(allocator, sink);
+}
+
 const Port = struct {
     allocator: std.mem.Allocator,
     /// Bumped by every wake; a wait sleeps only while it is unchanged.
@@ -98,6 +108,10 @@ pub fn resumeTransfer(handle: *platform.EventLoopPort, transfer: *platform.Trans
 
 // The WebSocket pump owns and polls each transport through the facade. It uses
 // no event-loop port callbacks, so cancellation is synchronous with release.
+/// The host's own blocking requests (platform.hostRequestBlocking).
+pub const hostRequestBlocking = @import("host_request.zig").hostRequestBlocking;
+pub const hostTrustAnchorCount = @import("host_request.zig").hostTrustAnchorCount;
+
 const websocket = @import("websocket.zig");
 pub const openWebSocket = websocket.open;
 pub const pollWebSocketHandshake = websocket.pollHandshake;

@@ -504,6 +504,9 @@ fn queueStartRequest(allocator: std.mem.Allocator, scope: *runtime.BrowserScope,
         .scope = scope,
         .request_id = req.id,
     };
+    // Crane's own task for 6.5 "request a position" step 7's in-parallel
+    // steps (no spec task): it names the request's Document, kept as it was
+    // (lane queuetask1).
     loop.queueTask(.{
         .callback = StartTask.run,
         .context = task,
@@ -1111,8 +1114,6 @@ fn deliverSuccessForAcquisition(
     };
 
     const realm = req.realm;
-    const doc = req.document;
-    const doc_gen = req.document_generation;
     const geo = req.geolocation;
     const geo_gen = req.geolocation_generation;
     const is_high_accuracy = req.options.enable_high_accuracy;
@@ -1126,8 +1127,6 @@ fn deliverSuccessForAcquisition(
 
     queueSuccessCallback(
         realm,
-        doc,
-        doc_gen,
         geo,
         geo_gen,
         cb,
@@ -1325,6 +1324,9 @@ fn queueErrorCallback(
             return;
         };
     if (allow_inactive) {
+        // No document, on purpose (lane queuetask1 states it): 6.2/6.3 step 1
+        // calls back with an error for a document that is NOT fully active,
+        // and a task naming that document would never run.
         loop.queueTask(.{
             .callback = ErrorTask.run,
             .context = task,
@@ -1333,17 +1335,15 @@ fn queueErrorCallback(
             .document_generation = 0,
             .source = .geolocation,
         });
+    } else if (realm.getOptionalEventLoop() != null) {
+        // 6.7 "call back with error" step 3: "queue a task on the geolocation
+        // task source" - a global task given the Window (runtime.global_tasks),
+        // no longer the Document read through script's getter.
+        runtime.global_tasks.queueRealmGlobalTask(realm, .geolocation, ErrorTask.run, task, ErrorTask.drop) catch ErrorTask.drop(task);
     } else {
-        const window = user_activation.windowOfRealm(realm);
-        const doc = if (window) |w| (interfaces.Window.get_document(w) catch null) else null;
-        loop.queueTask(.{
-            .callback = ErrorTask.run,
-            .context = task,
-            .drop = ErrorTask.drop,
-            .document = if (doc) |d| @ptrCast(d) else null,
-            .document_generation = if (doc) |d| runtime.SlabAllocator.generationOf(d) else 0,
-            .source = .geolocation,
-        });
+        // The callback's realm's loop (a realm with none, a context built for
+        // tests): no document to name.
+        loop.queueTask(.{ .callback = ErrorTask.run, .context = task, .drop = ErrorTask.drop, .source = .geolocation });
     }
 }
 
@@ -1439,8 +1439,6 @@ const SuccessTask = struct {
 
 fn queueSuccessCallback(
     realm: runtime.Context,
-    document: *Instance,
-    document_generation: u64,
     geolocation: *Instance,
     geolocation_generation: u64,
     callback: engine.CallbackFunction,
@@ -1468,18 +1466,12 @@ fn queueSuccessCallback(
         .is_high_accuracy = is_high_accuracy,
         .update_cache = update_cache,
     };
-    const loop = realm.getOptionalEventLoop() orelse {
-        SuccessTask.run(task);
-        return;
-    };
-    loop.queueTask(.{
-        .callback = SuccessTask.run,
-        .context = task,
-        .drop = SuccessTask.drop,
-        .document = @ptrCast(document),
-        .document_generation = document_generation,
-        .source = .geolocation,
-    });
+    // Geolocation 6.6 "acquire a position" step 8 (and the cached position's
+    // steps): "queue a task on the geolocation task source" - a global task
+    // given the Window (runtime.global_tasks), no longer the request's
+    // Document of the moment: they differ only for a reused Window. No loop
+    // (a context built for tests): the callback runs now.
+    runtime.global_tasks.queueRealmGlobalTask(realm, .geolocation, SuccessTask.run, task, SuccessTask.drop) catch SuccessTask.run(task);
 }
 
 // ============================================================================

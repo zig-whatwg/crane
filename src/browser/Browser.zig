@@ -519,6 +519,7 @@ pub const Browser = struct {
         // WebSocket gate - every request of its realms carries it.
         try (try scope.of(@import("fetch").network.NetworkContext)).configure(.{
             .ca_bundle_path = config.ca_bundle_path,
+            .platform = if (scope.existing(@import("html").platform_state.PlatformState)) |state| state.browser else null,
             .user_agent = config.user_agent,
             .proxy = switch (config.proxy) {
                 .system => .system,

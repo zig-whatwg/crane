@@ -723,20 +723,10 @@ pub const UploadPump = struct {
         self.source = null;
         if (self.task_queued) return;
         const ctx = self.realm.ctx;
-        if (ctx.getOptionalEventLoop()) |loop| {
+        if (ctx.getOptionalEventLoop() != null) {
             self.task_queued = true;
-            const window: ?*runtime.Instance = if (ctx.isWindow()) blk: {
-                const record = ctx.getRealm() orelse break :blk null;
-                break :blk @ptrCast(@alignCast(record.global_object orelse break :blk null));
-            } else null;
-            loop.queueTask(.{
-                .callback = cancelTask,
-                .context = self,
-                .drop = cancelTaskDropped,
-                .document = window,
-                .document_generation = if (window) |w| runtime.SlabAllocator.generationOf(w) else 0,
-                .source = .internal,
-            });
+            // A global task given the realm's global (runtime.global_tasks).
+            runtime.global_tasks.queueRealmGlobalTask(ctx, .internal, cancelTask, self, cancelTaskDropped) catch cancelTaskDropped(self);
             return;
         }
         // A bare realm with no loop (a unit test's): in its turn now.
@@ -1557,29 +1547,15 @@ const PipeStream = struct {
         if (self.task_queued or self.detached) return;
         // The realm's event loop - a window's, or a worker's own. A bare
         // realm with none (a unit test's) hears nothing.
-        const loop = self.ctx.getOptionalEventLoop() orelse return;
+        if (self.ctx.getOptionalEventLoop() == null) return;
         self.task_queued = true;
         // A global task of the realm's Window, in a window's realm: it waits
         // while the Window's document is not fully active - a page the
         // back/forward cache keeps, whose body failed when it was stored
         // (WindowOrWorkerGlobalScope FetchCall.storeInCache) - and is
         // dropped once that document is gone. A worker's task has no
-        // document.
-        const window = taskWindow(self.ctx);
-        loop.queueTask(.{
-            .callback = runTask,
-            .context = self,
-            .drop = dropTask,
-            .document = window,
-            .document_generation = if (window) |w| runtime.SlabAllocator.generationOf(w) else 0,
-            .source = .networking,
-        });
-    }
-
-    fn taskWindow(ctx: runtime.Context) ?*runtime.Instance {
-        if (!ctx.isWindow()) return null;
-        const record = ctx.getRealm() orelse return null;
-        return @ptrCast(@alignCast(record.global_object orelse return null));
+        // document (runtime.global_tasks).
+        runtime.global_tasks.queueRealmGlobalTask(self.ctx, .networking, runTask, self, dropTask) catch dropTask(self);
     }
 
     fn runTask(context: ?*anyopaque) void {

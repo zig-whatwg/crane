@@ -356,19 +356,13 @@ const BfcacheClose = struct {
     generation: u64,
 
     fn queue(socket: *runtime.Instance) void {
-        const loop = socket.ctx.getOptionalEventLoop() orelse return dropHold(socket);
+        if (socket.ctx.getOptionalEventLoop() == null) return dropHold(socket);
         const window = relevantGlobal(socket) orelse return dropHold(socket);
         const alloc = runtime.allocatorOf(socket);
         const self = alloc.create(BfcacheClose) catch return dropHold(socket);
         self.* = .{ .allocator = alloc, .socket = socket, .generation = runtime.SlabAllocator.generationOf(socket) };
-        loop.queueTask(.{
-            .callback = &run,
-            .context = self,
-            .drop = &drop,
-            .document = window,
-            .document_generation = runtime.SlabAllocator.generationOf(window),
-            .source = .websocket,
-        });
+        // A global task given the socket's relevant global (runtime.global_tasks).
+        runtime.global_tasks.queueGlobalTask(window, .websocket, &run, self, &drop) catch drop(self);
     }
 
     fn live(self: *const BfcacheClose) ?*runtime.Instance {
