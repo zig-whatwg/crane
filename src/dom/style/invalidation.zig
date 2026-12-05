@@ -1,0 +1,452 @@
+//! Style invalidation for an attribute change: which cached styles one
+//! change can make stale, instead of all of them.
+//!
+//! Every cached style is keyed on its document's DOM tree version
+//! (element_style.Key), which every mutation moves, so one class change made
+//! every style of the document stale - and the next geometry read, HTML
+//! update the rendering 16.2.1's "recalculate styles" (engine.updateStyleForRead),
+//! resolved every element and its ::before and ::after again (GitHub #131).
+//! The browsers invalidate by the change: Blink's StyleEngine::
+//! ClassChangedForElement, IdChangedForElement and AttributeChangedForElement
+//! (core/css/style_engine.cc) collect the invalidation sets RuleInvalidationData
+//! keeps for the changed class, id or attribute name and schedule them on the
+//! element; WebKit's Style::ClassChangeInvalidation (style/
+//! ClassChangeInvalidation.cpp) and its id and attribute siblings invalidate
+//! by each name's MatchElement relation, which RuleFeatureSet computes per
+//! compound selector (style/RuleFeature.cpp, computeNextRelation and
+//! computeSubSelectorMatchElement): Subject, Parent and Ancestor; a
+//! direct or indirect sibling; AnySibling for :nth-child(of S); a :has()
+//! relation. Both mark the dirty elements and their ancestors (WebKit
+//! Node::invalidateStyle -> markAncestorsForInvalidatedStyle), and the
+//! next update walks only the marked paths (WebKit Document::updateStyleIfNeeded
+//! returns when !needsStyleRecalc(); Blink's Document::
+//! UpdateStyleAndLayoutTreeForElement when NeedsLayoutTreeUpdateForNode is
+//! false, core/dom/document.cc).
+//!
+//! Crane's relations, from those (`Relation`):
+//! - the element itself: always. A resolution of an element moves its
+//!   serial, so each flat-tree descendant - whose cached style names its
+//!   parent's serial - resolves again when next read, and so do its
+//!   pseudo-elements: WebKit's Subject, Parent and Ancestor in one, and
+//!   attr() (Blink's HasAttributeDependentStyle) with them.
+//! - its next element sibling, when a selector reaches the name through a
+//!   lone `+` (WebKit DirectSibling, and AncestorSibling through `+`);
+//! - its following element siblings, through `~` or a chain of sibling
+//!   combinators (IndirectSibling, AncestorSibling);
+//! - all its element siblings, through :nth-child(An+B of S) (AnySibling);
+//! - the whole document - the tree version's move stands, as before - when
+//!   a selector reaches the name inside :has() or an @scope boundary
+//!   (Blink and WebKit invalidate those through :has() traversal this does
+//!   not have yet), and for any attribute but class, id, style, data-* and
+//!   aria-*, whose effects on matching are not all in selectors (a
+//!   pseudo-class an attribute sets - :disabled, :checked, :link, :dir(),
+//!   :lang() - or a presentational hint: Blink's per-element
+//!   PseudoStateChanged and IsPresentationAttribute paths). A safe default:
+//!   an allowlist.
+//!
+//! What the change did not invalidate keeps its cached style: the change
+//! is HANDLED, and the document's style tree version - its DOM tree version
+//! less the changes handled (StyleEngine.styleTreeVersion) - does not move.
+//!
+//! THE DEFAULT IS DOCUMENT-WIDE. Every check here that is not sure - an
+//! attribute off the allowlist, a namespaced one, a name a selector reaches
+//! in a way not modelled, a selector it cannot read, an ancestor with no
+//! style state to mark, a change made while a style resolves, an element of
+//! a use element's shadow tree, a realm whose style serials are not
+//! counted (no animation registry) - and every change with nothing to gain (an
+//! element out of the document, a document whose style was never read)
+//! returns without handling the change, and
+//! the tree version's move makes every style of the document stale, as it
+//! did before this file. So do every child-list and character data change
+//! (queue 211: Blink's ChildrenAffectedBy* flags, WebKit's
+//! ChildChangeInvalidation), which never reach here.
+//!
+//! Read at chromium main 91009201191a and WebKit main c26fd40a5545
+//! (2026-12-04); the algorithm only, no code.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const runtime = @import("runtime");
+const interfaces = @import("interfaces");
+const selector = @import("selector");
+const NodeBase = @import("../node_base.zig").NodeBase;
+const instance_bridge = @import("../instance_bridge.zig");
+const element_data = @import("../element_data.zig");
+const refcount = @import("../refcount.zig");
+const element_style = @import("element_style.zig");
+const hooks = @import("hooks.zig");
+const sheet_mod = @import("sheet.zig");
+
+/// Which elements besides the changed one a name's selectors can reach.
+pub const Relation = packed struct(u8) {
+    next_sibling: bool = false,
+    following_siblings: bool = false,
+    any_siblings: bool = false,
+    /// Not modelled: every style of the document is stale.
+    document: bool = false,
+    /// A compound left of a descendant or child combinator, or a :host()
+    /// argument, names it: the element's descendants match on it (WebKit's
+    /// Parent and Ancestor relations), so their caches cannot outlive its
+    /// change even when its own style is unchanged.
+    ancestor: bool = false,
+    _: u3 = 0,
+
+    /// Whether the name reaches nothing but the element itself as a subject
+    /// (and, through inheritance, its descendants): the condition for an
+    /// invalidated element to keep its serial ([ruling stylerecalc1-2]).
+    fn subjectOnly(self: Relation) bool {
+        return !(self.ancestor or self.next_sibling or self.following_siblings or self.any_siblings or self.document);
+    }
+
+    fn merge(a: Relation, b: Relation) Relation {
+        return @bitCast(@as(u8, @bitCast(a)) | @as(u8, @bitCast(b)));
+    }
+};
+
+/// The kind of a name a selector matches on.
+const Kind = enum(u8) {
+    class = 'c',
+    id = 'i',
+    attribute = 'a',
+};
+
+/// The names some selector of a document's sheets reaches through a sibling
+/// combinator, :nth-child(of S), :has() or an @scope boundary, with the
+/// relation (Blink's RuleInvalidationData, WebKit's RuleFeatureSet, reduced
+/// to what Crane's invalidation tells apart). A name not here relates to
+/// the changed element and its descendants only. Keys: the kind's letter, a
+/// colon, the ASCII-lowercased name (a superset in a case-sensitive
+/// document). Built from the active sheets when first asked after they were
+/// built; freed with them (StyleEngine.Rare.invalidation).
+pub const Features = struct {
+    allocator: Allocator,
+    names: std.StringHashMapUnmanaged(Relation) = .empty,
+    /// A selector this does not read (an unresolved `&`): every change is
+    /// the whole document's.
+    opaque_selector: bool = false,
+
+    pub fn deinit(self: *Features) void {
+        var it = self.names.keyIterator();
+        while (it.next()) |key| self.allocator.free(key.*);
+        self.names.deinit(self.allocator);
+    }
+
+    /// Every rule of `contents`, and its @scope boundaries.
+    pub fn addContents(self: *Features, contents: *const sheet_mod.Contents) Allocator.Error!void {
+        for (contents.rules.items) |*rule| try self.addComplex(rule.complex, .self, false);
+        for (contents.scopes.items) |scope| {
+            if (scope.start) |list| try self.addList(list, .self, true);
+            if (scope.end) |list| try self.addList(list, .self, true);
+        }
+    }
+
+    fn addList(self: *Features, list: *const selector.SelectorList, outer: Outer, in_has: bool) Allocator.Error!void {
+        for (list.selectors) |*complex| try self.addComplex(complex, outer, in_has);
+    }
+
+    /// The relation of a compound to the subject of the whole selector it is
+    /// in, for a change on the element it matches (WebKit's
+    /// computeNextRelation, reduced).
+    const Outer = enum { self, ancestor, next, following, any };
+
+    /// `complex`, whose subject relates to the whole selector's subject by
+    /// `outer`. `combinators[i]` joins compound i+1 (its `compound`, on the
+    /// left) to compound i (the subject for i = 0).
+    fn addComplex(self: *Features, complex: *const selector.ComplexSelector, outer: Outer, in_has: bool) Allocator.Error!void {
+        try self.addCompound(&complex.compound, outer, in_has);
+        const pairs = complex.combinators;
+        for (pairs, 0..) |*pair, i| {
+            // The compound left of combinator i; what joins it to the
+            // compound on its right.
+            const relation: Outer = switch (pair.combinator) {
+                .Descendant, .Child => .ancestor,
+                .NextSibling, .SubsequentSibling => blk: {
+                    const lone_next = pair.combinator == .NextSibling;
+                    if (i == 0) {
+                        // Its right is this selector's subject.
+                        if (outer == .any) break :blk .any;
+                        break :blk if (lone_next and (outer == .self or outer == .ancestor)) .next else .following;
+                    }
+                    // Its right reaches the subject through a descendant
+                    // or child combinator: only that sibling's subtree.
+                    const after = pairs[i - 1].combinator;
+                    break :blk if (lone_next and (after == .Descendant or after == .Child)) .next else .following;
+                },
+            };
+            try self.addCompound(&pair.compound, relation, in_has);
+        }
+    }
+
+    fn addCompound(self: *Features, compound: *const selector.CompoundSelector, relation: Outer, in_has: bool) Allocator.Error!void {
+        for (compound.simple_selectors) |*simple| switch (simple.*) {
+            .Class => |class| try self.note(.class, class.class_name, relation, in_has),
+            .Id => |id| try self.note(.id, id.id, relation, in_has),
+            .Attribute => |attribute| try self.note(.attribute, attribute.lower_name, relation, in_has),
+            .NamespacedAttribute => |namespaced| try self.note(.attribute, namespaced.attribute.lower_name, relation, in_has),
+            .Nesting => self.opaque_selector = true,
+            .PseudoClass => |pseudo| switch (pseudo.kind) {
+                .Not, .Is, .Where => |list| try self.addList(list, relation, in_has),
+                .Has => |list| try self.addList(list, relation, true),
+                // WebKit computeSubSelectorMatchElement: AnySibling.
+                .NthChild, .NthLastChild => |pattern| if (pattern.of) |list| try self.addList(list, .any, in_has),
+                // A :host() argument: the host's shadow tree matches on it.
+                .Host => |maybe| if (maybe) |list| try self.addList(list, .ancestor, in_has),
+                else => {},
+            },
+            .PseudoElement => |pseudo| if (pseudo.argument) |list| try self.addList(list, relation, in_has),
+            .Universal, .Type, .NamespaceURI => {},
+        };
+    }
+
+    fn note(self: *Features, kind: Kind, name: []const u8, relation: Outer, in_has: bool) Allocator.Error!void {
+        const add: Relation = if (in_has) .{ .document = true } else switch (relation) {
+            .self => return,
+            .ancestor => .{ .ancestor = true },
+            .next => .{ .next_sibling = true },
+            .following => .{ .following_siblings = true },
+            .any => .{ .any_siblings = true },
+        };
+        var buffer: [key_capacity]u8 = undefined;
+        const key = keyOf(&buffer, kind, name) orelse {
+            // Too long to key: every change of its kind is the document's.
+            self.opaque_selector = true;
+            return;
+        };
+        if (self.names.getPtr(key)) |existing| {
+            existing.* = existing.merge(add);
+            return;
+        }
+        const owned = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(owned);
+        try self.names.put(self.allocator, owned, add);
+    }
+
+    fn lookup(self: *const Features, kind: Kind, name: []const u8) Relation {
+        var buffer: [key_capacity]u8 = undefined;
+        const key = keyOf(&buffer, kind, name) orelse return .{ .document = true };
+        return self.names.get(key) orelse .{};
+    }
+};
+
+const key_capacity = 256;
+
+fn keyOf(buffer: *[key_capacity]u8, kind: Kind, name: []const u8) ?[]const u8 {
+    if (name.len + 2 > buffer.len) return null;
+    buffer[0] = @backingInt(kind);
+    buffer[1] = ':';
+    _ = std.ascii.lowerString(buffer[2..][0..name.len], name);
+    return buffer[0 .. name.len + 2];
+}
+
+/// The attributes whose every effect on a style is through selectors that
+/// name them, attr(), or the element's own declarations or presentational
+/// hint - an allowlist, whose default (null) is document-wide:
+/// - class and id (whose matching, Selectors 4 6.6 and 6.7, reads them) and
+///   the style attribute;
+/// - the author's data-* (HTML 3.2.6.6: "intended to store custom data ...
+///   no more appropriate attributes or elements") and aria-* (no
+///   pseudo-class or hint reads them);
+/// - [ruling stylerecalc1-2], each reviewed against the pseudo-classes
+///   (selector_matching.zig, html_pseudo_classes.zig, focus_matching.zig),
+///   the hints (html-hints.css, resource_loading, font_hints, svg_hints) and
+///   the UA rules (in `Features`): title, role, alt, src, srcset, sizes,
+///   nonce, loading, decoding, crossorigin, referrerpolicy, integrity,
+///   async, defer and http-equiv read by none of them - a style or link's
+///   title, a stylesheet link's crossorigin or integrity and a media src
+///   move the sheets or the media state by their owners' own paths; and
+///   width and height of an HTML element, whose only other effect is its own
+///   presentational hint (Blink's IsPresentationAttribute maps them onto the
+///   element's own style).
+/// Not: `content` (a meta element's color-scheme, which the next read pulls
+/// and which moves the generation mid-update), width and height of an SVG
+/// or MathML element (SVG presentation attributes, which a use element's
+/// instance follows), and every attribute not listed.
+const Modelled = enum { class, id, style, other };
+
+fn modelled(local_name: []const u8, element_namespace: ?[]const u8) ?Modelled {
+    if (std.mem.eql(u8, local_name, "class")) return .class;
+    if (std.mem.eql(u8, local_name, "id")) return .id;
+    if (std.mem.eql(u8, local_name, "style")) return .style;
+    if (std.mem.startsWith(u8, local_name, "data-") or std.mem.startsWith(u8, local_name, "aria-")) return .other;
+    for (inert_attributes) |name| if (std.mem.eql(u8, local_name, name)) return .other;
+    if (std.mem.eql(u8, local_name, "width") or std.mem.eql(u8, local_name, "height")) {
+        const ns = element_namespace orelse return null;
+        if (std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml")) return .other;
+    }
+    return null;
+}
+
+const inert_attributes = [_][]const u8{
+    "title", "role",    "alt",        "src",         "srcset",         "sizes",
+    "nonce", "loading", "decoding",   "crossorigin", "referrerpolicy", "integrity",
+    "async", "defer",   "http-equiv",
+};
+
+/// What a change of `local_name` from `old` to `new` reaches, by the
+/// selectors of `features`.
+fn relationOf(features: *const Features, which: Modelled, local_name: []const u8, old: ?[]const u8, new: ?[]const u8) Relation {
+    var relation = features.lookup(.attribute, local_name);
+    switch (which) {
+        // Each class in one list and not the other (Blink's
+        // ClassChangedForElement(old_classes, new_classes); WebKit's
+        // computeClassChanges).
+        .class => {
+            const before = old orelse "";
+            const after = new orelse "";
+            var added = std.mem.tokenizeAny(u8, after, ascii_whitespace);
+            while (added.next()) |name| if (!hasToken(before, name)) {
+                relation = relation.merge(features.lookup(.class, name));
+            };
+            var removed = std.mem.tokenizeAny(u8, before, ascii_whitespace);
+            while (removed.next()) |name| if (!hasToken(after, name)) {
+                relation = relation.merge(features.lookup(.class, name));
+            };
+        },
+        // The old id and the new (Blink's IdChangedForElement).
+        .id => {
+            const before = old orelse "";
+            const after = new orelse "";
+            if (!std.mem.eql(u8, before, after)) {
+                if (before.len != 0) relation = relation.merge(features.lookup(.id, before));
+                if (after.len != 0) relation = relation.merge(features.lookup(.id, after));
+            }
+        },
+        .style, .other => {},
+    }
+    return relation;
+}
+
+const ascii_whitespace = " \t\n\x0c\r";
+
+fn hasToken(list: []const u8, token: []const u8) bool {
+    var it = std.mem.tokenizeAny(u8, list, ascii_whitespace);
+    while (it.next()) |candidate| if (std.mem.eql(u8, candidate, token)) return true;
+    return false;
+}
+
+/// Invalidate `node`'s cached style: its next read resolves it again (and,
+/// through its serial, its descendants and pseudo-elements), and the next
+/// step-16 update walks its subtree. Marks its shadow-including ancestors
+/// for that walk up to the first already marked (WebKit
+/// markAncestorsForInvalidatedStyle). False when an ancestor has no style
+/// state to mark: the caller leaves the document's styles stale instead.
+fn invalidate(node: *NodeBase, subject_only: bool) bool {
+    const element = node.registeredInstance() orelse return false;
+    const state = element_style.existingOf(element) orelse return true;
+    // Nothing cached: the next read resolves it anyway, and no update since
+    // the last one that resolved everything has (see engine.recalculateStyles).
+    const cached = if (state.cached) |*c| c else return true;
+    // Its serial may be kept only while every change that invalidated it
+    // reached it as a subject alone (Cached.keep_serial).
+    cached.keep_serial = if (cached.invalidated) cached.keep_serial and subject_only else subject_only;
+    cached.invalidated = true;
+    // Its pseudo-elements' styles too: a rule like `.a::before`, or an
+    // attr() in one, depends on its classes and attributes even when its own
+    // style does not, and they would otherwise stay valid under a kept serial.
+    for (state.pseudo.items) |*p| p.cached.invalidated = true;
+    state.walk.subtree = true;
+    var at = node;
+    while (shadowIncludingParentElement(at)) |parent| {
+        const parent_element = parent.registeredInstance() orelse return false;
+        const parent_state = element_style.existingOf(parent_element) orelse return false;
+        if (parent_state.walk.descendants) break;
+        parent_state.walk.descendants = true;
+        at = parent;
+    }
+    return true;
+}
+
+/// The parent element in the shadow-including tree: a shadow root's host
+/// for the elements at the top of its tree; null at the document.
+fn shadowIncludingParentElement(node: *NodeBase) ?*NodeBase {
+    const parent = node.parent_node orelse return null;
+    switch (parent.node_type) {
+        NodeBase.ELEMENT_NODE => return parent,
+        NodeBase.DOCUMENT_FRAGMENT_NODE => {
+            const root = parent.registeredInstance() orelse return null;
+            if (root.vtable != &interfaces.ShadowRoot.vtable) return null;
+            const host = interfaces.ShadowRoot.get_host(root) catch return null;
+            return instance_bridge.getNodeBase(host);
+        },
+        else => return null,
+    }
+}
+
+fn elementSibling(node: *NodeBase, comptime forward: bool) ?*NodeBase {
+    var at = if (forward) node.next_sibling else node.previousSibling();
+    while (at) |sibling| : (at = if (forward) sibling.next_sibling else sibling.previousSibling()) {
+        if (sibling.node_type == NodeBase.ELEMENT_NODE) return sibling;
+    }
+    return null;
+}
+
+/// DOM "handle attribute changes" for `element`, after its node document's
+/// tree version moved for the change (refcount.attributeChanged): the
+/// change's cached styles invalidated, and the change handled - unless it
+/// reaches what this does not model, when the tree version's move stands
+/// and every style of the document is stale, as before.
+pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old: ?[]const u8, new: ?[]const u8, namespace: ?[]const u8) void {
+    if (namespace != null) return;
+    const node = instance_bridge.getNodeBase(element) orelse return;
+    // An element out of the document has no style to invalidate (Blink's
+    // ShouldSkipInvalidationFor: !InActiveDocument): the tree version's move
+    // stands, which the insertion that brings it back moves anyway. First,
+    // and before any lookup: script builds detached trees attribute by
+    // attribute (tests/perf's dom.setter-loop, dom.class-list).
+    if (!node.is_connected) return;
+    const which = modelled(local_name, if (element_data.of(element)) |data| data.namespaceSlice() else null) orelse return;
+    const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
+    const engine = hooks.engineOf(document) orelse return;
+    // A document whose style was never read has none cached: the move
+    // costs nothing.
+    if (!engine.hasActiveSheets()) return;
+    if (refcount.treeVersion(document) == null) return;
+    // A change made while a style of the document resolves (an animated
+    // attribute) is not modelled: Blink skips invalidation in style recalc
+    // (StyleEngine::ShouldSkipInvalidationFor).
+    if (engine.resolving) return;
+    // An invalidated element's descendants and pseudo-elements follow it
+    // through the serial chain: each cached style records its parent's
+    // serial (Cached.parent_serial), and a parent resolved again takes a new
+    // one. The serials are counted on the realm's animation registry
+    // (effect_stack.nextStyleSerial: one counter per event loop, kept there
+    // so the StyleEngine embedded in Document's state does not grow; made
+    // first for an animated parent resolved alone, H-R3-ENGINE-KEY). Every
+    // window realm of a Browser's tab has a registry - the tab's frame
+    // clock's (browser/rendering.zig `framesOf`, made on first use) - so a
+    // document with no browsing context in such a realm (DOMParser's,
+    // createHTMLDocument's, a template's contents) is handled too. A realm
+    // no event loop runs has none: tests/v8's standalone harness (and a
+    // worker's realm, which has no styled document). There every serial is
+    // 0, the chain never moves, and a parent resolved again would leave its
+    // children cached - so every change stays document-wide, as before.
+    if (@import("../animations/registry.zig").of(document.ctx) == null) return;
+    // An element of a use element's shadow tree matches another tree's
+    // sheets (svg_use_shadow.ruleSourceOf): not modelled.
+    if (inUseShadowTree(node)) return;
+    const features = (engine.invalidationFeatures() catch return) orelse return;
+    if (features.opaque_selector) return;
+    const relation = relationOf(features, which, local_name, old, new);
+    if (relation.document) return;
+    // A shadow host's shadow tree may read its attributes beyond selectors
+    // (a ::part rule's attr() reads the host: engine.attributeOrigin), so
+    // its descendants never keep their caches across its change.
+    if (!invalidate(node, relation.subjectOnly() and !node.is_shadow_host)) return;
+    if (relation.any_siblings) {
+        var at = elementSibling(node, false);
+        while (at) |sibling| : (at = elementSibling(sibling, false)) if (!invalidate(sibling, false)) return;
+    }
+    if (relation.any_siblings or relation.following_siblings) {
+        var at = elementSibling(node, true);
+        while (at) |sibling| : (at = elementSibling(sibling, true)) if (!invalidate(sibling, false)) return;
+    } else if (relation.next_sibling) {
+        if (elementSibling(node, true)) |sibling| if (!invalidate(sibling, false)) return;
+    }
+    engine.domChangeHandled();
+}
+
+fn inUseShadowTree(node: *NodeBase) bool {
+    var root = node;
+    while (root.parent_node) |parent| root = parent;
+    return @import("../svg_use_shadow.zig").ruleSourceOf(root) != null;
+}

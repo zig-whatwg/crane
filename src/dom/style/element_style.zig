@@ -25,7 +25,9 @@ const DeclarationBlock = css.declarations.DeclarationBlock;
 
 /// The inputs a cached computed style was resolved under (design 5.1).
 pub const Key = struct {
-    /// The node document's DOM tree version.
+    /// The node document's style tree version: its DOM tree version less
+    /// the changes the style invalidation handled by invalidating the
+    /// styles they reach (StyleEngine.styleTreeVersion, invalidation.zig).
     tree_version: u64,
     /// The engine's active-sheet generation (sheets, their contents, the
     /// media environment).
@@ -80,6 +82,24 @@ pub const Cached = struct {
     /// invalidation hook (or inherited from one that did): resolved again on
     /// every read (design 5.3).
     @"volatile": bool,
+    /// A change since it was resolved made it stale though its key still
+    /// holds: a class, id, style, data-* or aria-* attribute change the
+    /// style invalidation handled (invalidation.zig; WebKit's
+    /// IsComputedStyleInvalidFlag). Resolved again when next read.
+    invalidated: bool = false,
+    /// Every change that invalidated it reached it only as a subject: no
+    /// selector names the changed class, ID or attribute in an ancestor
+    /// position (a descendant, child or sibling combinator, :has(),
+    /// :nth-child(of S), a :host() argument). Its re-resolution then keeps
+    /// its serial when the style it computes is the one it had, so its
+    /// descendants stay cached (engine.resolvedStyle; Blink's
+    /// StyleRecalcChange recalcs children only on a change).
+    keep_serial: bool = false,
+    /// The pseudo-elements that make a box of their own and that a rule of
+    /// the element's sheets can match (Blink's
+    /// ComputedStyle::HasPseudoElementStyle): the ones the step-16 update
+    /// resolves with no read (engine.addGeneratedPseudos).
+    generated: Generated = .{},
     /// Document singleton dependencies recorded while matching this style.
     deps: SingletonDeps = .{},
     /// The element was being rendered when this style was resolved: no
@@ -110,6 +130,7 @@ pub const Cached = struct {
     /// invalidate only when this style depended on that singleton (or this
     /// element's own focus state flipped).
     pub fn validFor(self: *const Cached, key: Key, is_focused_now: bool) bool {
+        if (self.invalidated) return false;
         if (self.key.tree_version != key.tree_version or
             self.key.generation != key.generation or
             self.key.slot_version != key.slot_version) return false;
@@ -133,6 +154,23 @@ pub const Cached = struct {
     fn release(self: Cached) void {
         self.style.release();
         if (self.base) |base| base.release();
+    }
+};
+
+/// ::before, ::after and ::marker, by whether a rule can match them.
+pub const Generated = packed struct(u8) {
+    before: bool = false,
+    after: bool = false,
+    marker: bool = false,
+    _: u5 = 0,
+
+    pub const all: Generated = .{ .before = true, .after = true, .marker = true };
+
+    pub fn has(self: Generated, name: []const u8) bool {
+        if (std.mem.eql(u8, name, "before")) return self.before;
+        if (std.mem.eql(u8, name, "after")) return self.after;
+        if (std.mem.eql(u8, name, "marker")) return self.marker;
+        return false;
     }
 };
 
@@ -220,6 +258,12 @@ pub const ElementStyle = struct {
     /// existing alignment padding next to `updating` (`@sizeOf(ElementStyle)`
     /// stays pinned at 272 bytes).
     in_satellite: bool = false,
+    /// Where HTML update the rendering 16.2.1's next style update walks
+    /// after changes the style invalidation handled (invalidation.zig,
+    /// engine.recalculateStyles): WebKit's needsStyleRecalc and
+    /// childNeedsStyleRecalc flags, Blink's NeedsStyleRecalc and
+    /// ChildNeedsStyleRecalc. In existing alignment padding.
+    walk: Walk = .{},
     sibling_counts: ?*SiblingCounts = null,
     cached: ?Cached = null,
     /// Typed OM §5.3 method identity. Wrapper edges keep this map live; this
@@ -236,6 +280,20 @@ pub const ElementStyle = struct {
     /// first of either. One pointer for both, so ElementStyle does not grow.
     /// Holds no engine handle: borrowed links and values.
     animations: ?*StyleAnimations = null,
+
+    pub const Walk = packed struct(u8) {
+        /// The element's style was invalidated: the update resolves its
+        /// whole shadow-including subtree.
+        subtree: bool = false,
+        /// A shadow-including descendant's was: the update descends here.
+        descendants: bool = false,
+        /// A read resolved the element since `subtree` was set: its
+        /// descendants may hold the serial it had before that resolution,
+        /// so the update walks its whole subtree even when its own
+        /// re-resolution keeps its serial (engine.updateInvalidated).
+        resolved: bool = false,
+        _: u5 = 0,
+    };
 
     pub const InlineState = enum {
         /// Parse the attribute's value on the next read.

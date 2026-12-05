@@ -1,0 +1,113 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Style: geometry reads, with and without a class change between them</title>
+<script src="../harness.js"></script>
+<style>
+body { font: 14px sans-serif; }
+.section { margin: 0; }
+.section .card:first-child { margin-top: 0; }
+.card { margin: 4px; padding: 2px; border: 1px solid rgb(200, 200, 200); transition: opacity 0.2s; }
+.card.active { border-color: rgb(0, 0, 200); }
+.card.active .title { color: rgb(200, 0, 0); }
+.card .title { font-weight: bold; color: rgb(10, 20, 30); }
+.card .title::before { content: "> "; }
+.card .meta { color: rgb(100, 100, 100); }
+.card .meta::after { content: " *"; color: rgb(120, 120, 120); }
+.card .meta time { font-style: italic; }
+[data-kind="promo"] .title { color: rgb(0, 128, 0); }
+.list > li { list-style: none; padding: 1px; }
+.list > li:nth-child(2n) { background: rgb(240, 240, 240); }
+.list > li + li { border-top: 1px solid rgb(230, 230, 230); }
+.btn { display: inline-block; padding: 0 2px; }
+.btn::before { content: ""; display: inline-block; width: 4px; }
+.btn:hover { text-decoration: underline; }
+nav ul li a { padding: 1px; }
+.hidden { display: none; }
+</style>
+<body>
+<div id="host"></div>
+<script>
+// A news page's shape: cards of 12 elements each (a heading with a link, a byline, a list of
+// three buttons), with class, attribute, child, sibling and structural rules, ::before and
+// ::after rules, and a transition - so the document declares one and every geometry read is a
+// style update first (CSSOM View; Blink's Element::OffsetHeight starts with
+// Document::UpdateStyleAndLayoutForNode). Each workload builds its own tree in setup and removes
+// it in teardown: `-300` and `-3000` are the same reads over 300 and 3,000 elements, so a read
+// whose cost grows with the tree shows as the two rows' ratio (GitHub #131: a news page's
+// forEach over clientHeight ran for minutes).
+(function () {
+  function card(i) {
+    return '<div class="card" data-kind="' + (i % 7 === 0 ? 'promo' : 'news') + '">' +
+      '<h3 class="title"><a href="#a' + i + '">Headline ' + i + '</a></h3>' +
+      '<p class="meta"><span>by someone</span> <time>today</time></p>' +
+      '<ul class="list"><li><a class="btn">a</a></li><li><a class="btn">b</a></li><li><a class="btn">c</a></li></ul>' +
+      '</div>';
+  }
+  function build(elements) {
+    const host = document.getElementById('host');
+    let html = '<div class="section">';
+    for (let i = 0; i < elements / 12; i++) html += card(i);
+    host.innerHTML = html + '</div>';
+    return Array.from(host.querySelectorAll('.card'));
+  }
+  function clear() { document.getElementById('host').textContent = ''; }
+  // clientHeight with nothing changed since the last read.
+  perf.add('style.geometry-read', {
+    ops: 20000,
+    setup() { this.cards = build(3000); this.cards[0].clientHeight; },
+    run(n) { const cards = this.cards; let k = 0; for (let i = 0; i < n; i++) k += cards[i % cards.length].clientHeight; this.sink = k; },
+    teardown() { clear(); },
+  });
+  // A class toggled on one card, then clientHeight of another: the read updates style first.
+  function toggled(elements, ops) {
+    return {
+      ops,
+      setup() { this.cards = build(elements); this.cards[0].clientHeight; },
+      run(n) {
+        const cards = this.cards;
+        let k = 0;
+        for (let i = 0; i < n; i++) {
+          cards[0].classList.toggle('active');
+          k += cards[(i * 7) % cards.length].clientHeight;
+        }
+        this.sink = k;
+      },
+      teardown() { clear(); },
+    };
+  }
+  perf.add('style.geometry-read-toggle-300', toggled(300, 200));
+  perf.add('style.geometry-read-toggle-3000', toggled(3000, 20));
+  // A text node appended between reads: a child-list change, which leaves the whole document's
+  // style to the next read (each element resolved, and the pseudo-elements a rule styles).
+  perf.add('style.geometry-read-insert-3000', {
+    ops: 20,
+    setup() { this.cards = build(3000); this.cards[0].clientHeight; this.host = document.getElementById('host'); },
+    run(n) {
+      const cards = this.cards;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        this.host.append('');
+        k += cards[(i * 7) % cards.length].clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
+  // The same change, then getComputedStyle(...).display of another card: the read resolves
+  // that card's lineage only.
+  perf.add('style.computed-read-toggle', {
+    ops: 2000,
+    setup() { this.cards = build(3000); getComputedStyle(this.cards[1]).display; },
+    run(n) {
+      const cards = this.cards;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        cards[0].classList.toggle('active');
+        k += getComputedStyle(cards[1 + (i % (cards.length - 1))]).display.length;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
+})();
+</script>
