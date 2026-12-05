@@ -384,7 +384,10 @@ fn queueStorageEvent(window: *runtime.Instance, kind: WebStorageType, key: ?[]co
     // document left (unloaded, or into the back/forward cache) fires no
     // event later (whatwg/storage issue 119: no storage event for a page
     // after it is restored). With the document named, the loop would keep
-    // the task for a cached document and run it at the restore.
+    // the task for a cached document and run it at the restore. So this
+    // HTML "queue a global task" (12.2.1 broadcast step 4) stays
+    // document-less, a stated deviation from runtime.global_tasks
+    // ([ruling queuetask1-2]; whatwg/storage#119).
     //
     // The loop's end drops a task that never runs (`StorageTask.drop`): a
     // storage change just before the remote window's Browser ended leaked

@@ -1,0 +1,18 @@
+// Lane exposure1: interfaces src/webidl/codegen/interface_object_removals.zig
+// names - CSSRGB in every global, USB in SharedWorker and ServiceWorker - and
+// one it does not.
+
+[Exposed=(Window, Worker, PaintWorklet, LayoutWorklet)]
+interface CSSRGB {
+  attribute double alpha;
+};
+
+[Exposed=(Worker,Window), SecureContext]
+interface USB {
+  attribute long count;
+};
+
+[Exposed=Window]
+interface Exposure1Kept {
+  attribute long value;
+};

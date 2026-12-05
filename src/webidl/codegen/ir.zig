@@ -11,6 +11,7 @@ const member_overrides = @import("member_overrides.zig");
 const member_removals = @import("member_removals.zig");
 const include_removals = @import("include_removals.zig");
 const alias_removals = @import("alias_removals.zig");
+const interface_object_removals = @import("interface_object_removals.zig");
 const type_registry_mod = @import("type_registry.zig");
 
 // Re-export TypeRegistry and TypeKind from type_registry module for backward compatibility
@@ -751,6 +752,39 @@ pub const IR = struct {
                 // Printed, not logged: the caller reports the error.
                 std.debug.print("  error: alias_removals.zig lists {s} on {s}, whose [LegacyWindowAlias] does not name it: delete the entry\n", .{ entry.alias, entry.interface });
                 return error.StaleAliasRemoval;
+            }
+        }
+    }
+
+    /// After finish(): each interface_object_removals.zig entry must fit
+    /// the interface it names - every global it lists covered by the
+    /// interface's [Exposed], and the interface not [LegacyNoInterfaceObject]
+    /// already - or it is stale: the snapshot update that changed the
+    /// interface changes the entry too. Sources without the interface (a
+    /// test's own IDL) say nothing.
+    pub fn checkInterfaceObjectRemovals(self: *const IR, entries: []const interface_object_removals.Removal) !void {
+        for (entries) |entry| {
+            const iface = self.interfaces.get(entry.interface) orelse continue;
+            var exposed: []const []const u8 = &.{};
+            var single: [1][]const u8 = undefined;
+            var no_interface_object = false;
+            for (iface.extAttrs.items) |attr| {
+                if (std.mem.eql(u8, attr.name, "LegacyNoInterfaceObject")) no_interface_object = true;
+                if (!std.mem.eql(u8, attr.name, "Exposed")) continue;
+                const rhs = attr.rhs orelse continue;
+                switch (rhs) {
+                    .identifier => |name| {
+                        single[0] = name;
+                        exposed = &single;
+                    },
+                    .identifierList => |names| exposed = names,
+                    else => {},
+                }
+            }
+            if (interface_object_removals.problem(entry, exposed, no_interface_object)) |why| {
+                // Printed, not logged: the caller reports the error.
+                std.debug.print("  error: interface_object_removals.zig lists {s}, but {s}: fix or delete the entry\n", .{ entry.interface, why });
+                return error.StaleInterfaceObjectRemoval;
             }
         }
     }

@@ -278,11 +278,12 @@ fn enqueue(keyboard: *runtime.Instance, kind: Kind, capability: ?engine.PromiseC
         .realm = engine.currentRealm() orelse keyboard.ctx,
         .codes = codes,
     };
-    const loop = keyboard.ctx.getOptionalEventLoop() orelse return Step.run(step);
+    if (keyboard.ctx.getOptionalEventLoop() == null) return Step.run(step);
     // Keyboard Lock enqueues lock() and unlock() to its keyboard lock task queue, a parallel queue,
     // and names no task source (WICG keyboard-lock 2.2.1-2.2.2, read 2026-11-27); HTML 8.1.7.5
-    // picks a generic one.
-    loop.queueTask(.{ .callback = Step.run, .context = step, .drop = Step.drop, .source = .dom_manipulation });
+    // picks a generic one. The way back to the realm is HTML 2.1.1's global task given the
+    // keyboard's relevant global (runtime.global_tasks).
+    runtime.global_tasks.queueRealmGlobalTask(keyboard.ctx, .dom_manipulation, Step.run, step, Step.drop) catch Step.drop(step);
 }
 
 fn rejectWith(capability: *engine.PromiseCapability, realm: runtime.Context, name: []const u8, message: []const u8) void {
