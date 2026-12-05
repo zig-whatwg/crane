@@ -15,20 +15,27 @@
 //! `!isContextStopped() && hasPendingActivity()`, and Worker::stop
 //! terminates.
 //!
-//! What each test counts - live slab slots of the interface, read from the
-//! slab, so an object whose teardown never ran still counts; and a release
-//! of a keep that no longer exists, which is an error log (decision D9),
-//! fatal in a unit test:
-//! - a frame's Worker whose message is in flight when the frame is removed:
-//!   live Worker after gc (main: 1 - its keep waited for an outside queue
-//!   that no task would ever empty);
-//! - a frame's Worker whose start failed, the failure's task dropped with the
-//!   frame: live Worker after gc (main: 1 - the dropped task's run was the
-//!   only release);
-//! - guards that pass at main and pin the conversion: a SharedWorker of a
-//!   removed frame, a port message to a removed frame, a worker's error
-//!   report to a removed owner, and a worker posting while its frame goes
-//!   (the last under -Dsanitize-thread by the verify step).
+//! What each test counts: live slab slots of the interface after gc, read
+//! from the slab, so an object whose teardown never ran still counts (and a
+//! release of a keep that no longer exists is an error log, decision D9,
+//! fatal in a unit test). The REDs hold the removed frame's Window, so its
+//! realm lives on: at main a keep that ended only after the frame's realm
+//! was detached left its object retained from the detached global
+//! (wrapper_cache syncEntry: a detached cache keeps what it held strongly,
+//! and a later release does not let go) - live 1 where 0 is right:
+//! - a Worker whose message was in flight (its keep waited for its worker's
+//!   end and an outside queue no task would empty);
+//! - a Worker whose start failure's task was dropped with the frame (that
+//!   task's run was the only release);
+//! - a SharedWorker whose start was reported while its frame went (released
+//!   by that report, after the detach);
+//! - a Worker whose error report reached a removed owner (released at its
+//!   worker's end, after the detach).
+//! The GUARDs pass at main and pin the conversion: a Worker of a removed
+//! frame nobody holds (no unmatched release when its realm goes), a
+//! SharedWorker removed before its connect ran, a port message to a removed
+//! frame, and a worker posting while its frame goes (under
+//! -Dsanitize-thread by the verify step).
 //!
 //! Each test runs on a thread of its own (a Browser's agent belongs to the
 //! thread that made it) and on std.testing.allocator. tests/html is one
@@ -139,7 +146,7 @@ test "kd1 RED: a removed frame's Worker whose message is in flight is collected 
     }.f);
 }
 
-test "kd1 RED: a removed frame's Worker whose message is in flight is collected with no unmatched release - live Worker 0 after gc" {
+test "kd1 GUARD: a removed frame's Worker whose message is in flight is collected with no unmatched release - live Worker 0 after gc" {
     try helpers.onFreshThread(struct {
         fn f() !void {
             try workerMessageInFlight(false);
@@ -167,7 +174,7 @@ fn workerStartFailureDropped() !void {
     try testing.expectEqual(@as(usize, 0), liveOf(browser, "Worker"));
 }
 
-test "kd1 RED: a removed frame's Worker whose start failure was dropped with the frame is collected - live Worker 0 after gc" {
+test "kd1 RED: a removed frame's Worker whose start failure was dropped with the frame is collected - live Worker 0 after gc, the frame's Window held" {
     try helpers.onFreshThread(workerStartFailureDropped);
 }
 
@@ -204,7 +211,7 @@ test "kd1 GUARD: a SharedWorker of a frame removed before its connect ran is col
     }.f);
 }
 
-test "kd1 GUARD: a SharedWorker of a frame removed while its start is reported is collected - live SharedWorker 0 after gc" {
+test "kd1 RED: a SharedWorker of a frame removed while its start is reported is collected - live SharedWorker 0 after gc, the frame's Window held" {
     try helpers.onFreshThread(struct {
         fn f() !void {
             try sharedWorkerOfRemovedFrame(true);
@@ -248,7 +255,7 @@ fn errorReportToRemovedOwner() !void {
     try testing.expectEqual(@as(usize, 0), liveOf(browser, "Worker"));
 }
 
-test "kd1 GUARD: a worker's error report to a removed owner fires nothing, and the Worker is collected - live Worker 0 after gc" {
+test "kd1 RED: a worker's error report to a removed owner fires nothing, and the Worker is collected - live Worker 0 after gc, the frame's Window held" {
     try helpers.onFreshThread(errorReportToRemovedOwner);
 }
 
