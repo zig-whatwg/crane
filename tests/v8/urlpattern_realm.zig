@@ -50,7 +50,7 @@ pub const Page = struct {
 
     pub fn open() !Page {
         try setup();
-        const agent = try engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        const agent = try engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer engine.destroyAgent(agent);
         const realm = try engine.createWindowRealm(&.{
             .agent_cluster_cross_origin_isolated = true,

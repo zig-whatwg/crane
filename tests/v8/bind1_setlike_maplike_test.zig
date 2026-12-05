@@ -99,17 +99,53 @@ const TestRealm = struct {
     }
 };
 
+/// The setlike and maplike interfaces with no interface object on a Window
+/// (lane exposure1, #30: golden rule 2's
+/// src/webidl/codegen/interface_object_removals.zig - no browser has a
+/// global for any of them). Each is checked absent from the global, and its
+/// descriptors are checked on an instance's prototype: one made natively and
+/// put on the global as `__hidden_<name>`, or, for CSSFontFeatureValuesMap,
+/// a rule's map, which Chrome hands out with no global too.
+const hidden_names = .{
+    "FontFaceVariations",           "XRMeshSet",                  "AttributionAggregationServices", "BluetoothManufacturerDataFilter",
+    "BluetoothManufacturerDataMap", "BluetoothServiceDataFilter", "BluetoothServiceDataMap",        "NamedFlowMap",
+};
+
 fn testAllIdlharnessDescriptors() !void {
     var tr: TestRealm = .{};
     try tr.open();
     defer tr.close();
 
+    inline for (hidden_names) |name| {
+        const instance = try @field(interfaces, name).init(a, tr.realm);
+        try tr.exposeInstance("__hidden_" ++ name, instance);
+    }
+
     try tr.evalOk(
         \\(() => {
-        \\  function checkSetlike(name, readonly) {
+        \\  const hidden = new Set(['FontFaceVariations', 'XRMeshSet', 'AttributionAggregationServices', 'BluetoothManufacturerDataFilter',
+        \\    'BluetoothManufacturerDataMap', 'BluetoothServiceDataFilter', 'BluetoothServiceDataMap', 'NamedFlowMap', 'CSSFontFeatureValuesMap']);
+        \\  let rule;
+        \\  {
+        \\    const d = new Document().implementation.createHTMLDocument('b7');
+        \\    const style = d.createElement('style');
+        \\    style.textContent = '@font-feature-values Example { @styleset { a: 1; } }';
+        \\    d.head.appendChild(style);
+        \\    rule = style.sheet.cssRules[0];
+        \\  }
+        \\  // The prototype to check, or a failure: a hidden one has no global.
+        \\  function protoOf(name) {
+        \\    if (hidden.has(name)) {
+        \\      if (Object.prototype.hasOwnProperty.call(globalThis, name)) return name + ':present';
+        \\      const instance = name === 'CSSFontFeatureValuesMap' ? rule.styleset : globalThis['__hidden_' + name];
+        \\      return instance ? Object.getPrototypeOf(instance) : name + ':missing';
+        \\    }
         \\    const iface = globalThis[name];
-        \\    if (!iface) return name + ':missing';
-        \\    const proto = iface.prototype;
+        \\    return iface ? iface.prototype : name + ':missing';
+        \\  }
+        \\  function checkSetlike(name, readonly) {
+        \\    const proto = protoOf(name);
+        \\    if (typeof proto === 'string') return proto;
         \\    const methods = [['entries', 0], ['keys', 0], ['values', 0], ['forEach', 1], ['has', 1]];
         \\    if (!readonly) methods.push(['add', 1], ['delete', 1], ['clear', 0]);
         \\    for (const [m, len] of methods) {
@@ -132,9 +168,8 @@ fn testAllIdlharnessDescriptors() !void {
         \\  }
         \\
         \\  function checkMaplike(name, readonly) {
-        \\    const iface = globalThis[name];
-        \\    if (!iface) return name + ':missing';
-        \\    const proto = iface.prototype;
+        \\    const proto = protoOf(name);
+        \\    if (typeof proto === 'string') return proto;
         \\    const methods = [['entries', 0], ['keys', 0], ['values', 0], ['forEach', 1], ['get', 1], ['has', 1]];
         \\    if (!readonly) methods.push(['set', 2], ['delete', 1], ['clear', 0]);
         \\    for (const [m, len] of methods) {
@@ -198,7 +233,7 @@ fn testAllIdlharnessDescriptors() !void {
     );
 }
 
-test "all 10 setlike and 14 maplike interfaces expose WebIDL 3.7.11/3.7.12 prototype descriptors" {
+test "all 10 setlike and 14 maplike interfaces have WebIDL 3.7.11/3.7.12 prototype descriptors, those no browser exposes reached through an instance with no global" {
     try onThread(testAllIdlharnessDescriptors);
 }
 

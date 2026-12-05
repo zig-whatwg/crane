@@ -88,7 +88,7 @@ const Pair = struct {
     /// The pair, made as `scope`'s realms (null: of no Browser).
     fn openIn(host: *Host, scope: ?*runtime.BrowserScope) !Pair {
         test_process.start();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &.{}, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &.{}, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         const page = try protocol.createWindowRealm(&.{
             .agent_cluster_cross_origin_isolated = true,

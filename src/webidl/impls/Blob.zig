@@ -446,15 +446,6 @@ fn readErrorMessage(err: file.FileReadError) []const u8 {
     };
 }
 
-/// The associated Document of `realm`'s global, when that is a Window: the
-/// document of a global task given it (HTML 8.1.7.1). Null for a worker's.
-fn blobDocumentOf(realm: runtime.Context) ?*runtime.Instance {
-    const record = realm.getRealm() orelse return null;
-    const global: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return null));
-    if (global.stateAs(interfaces.Window.State) == null) return null;
-    return interfaces.Window.get_document(global) catch null;
-}
-
 /// What text(), bytes() and arrayBuffer() make of the bytes "read all
 /// bytes" gives (each method's step 4, "transforming promise").
 const ReadAs = enum { text, bytes, array_buffer };
@@ -600,26 +591,19 @@ const ReadTask = struct {
 
     fn enqueue(self: *ReadTask) void {
         // A realm with no event loop (an engine-less test's) reads now.
-        const loop = self.blob_realm.getOptionalEventLoop() orelse return run(self);
+        if (self.blob_realm.getOptionalEventLoop() == null) return run(self);
         // Get stream step 3.1.2: "queue a global task on the file reading
         // task source given blob's relevant global object" - the one task
         // here stands for every chunk's, and for the stream's close, after
         // which read all bytes' promise jobs resolve (the reader's reads).
-        // A global task's document is that global's associated Document
-        // (HTML 8.1.7.1), so the read is the blob's document's task: a
-        // removed frame's text() called on the page's blob still reads, as
-        // in Chrome, Firefox and Safari (FileAPI/Blob-methods-from-
-        // detached-frame.html, 5/5 in each at wpt.fyi 67903cd58b) - the
+        // A global task given the blob's relevant global (runtime.global_tasks:
+        // a Window's names the Window, whose associated Document when the task
+        // runs is its document - HTML 8.1.7.1), so the read is the blob's
+        // page's task: a removed frame's text() called on the page's blob
+        // still reads, as in Chrome, Firefox and Safari (FileAPI/Blob-methods-
+        // from-detached-frame.html, 5/5 in each at wpt.fyi 67903cd58b) - the
         // current realm, the frame's, only owns the promise.
-        const document = blobDocumentOf(self.blob_realm);
-        loop.queueTask(.{
-            .callback = run,
-            .context = self,
-            .drop = drop,
-            .document = if (document) |d| @ptrCast(d) else null,
-            .document_generation = if (document) |d| runtime.SlabAllocator.generationOf(d) else 0,
-            .source = .file_reading,
-        });
+        runtime.global_tasks.queueRealmGlobalTask(self.blob_realm, .file_reading, run, self, drop) catch drop(self);
     }
 
     fn run(data: ?*anyopaque) void {

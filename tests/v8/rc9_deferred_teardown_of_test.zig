@@ -32,7 +32,7 @@ test "an agent made with a deferred teardown queue answers it; one made without 
     defer queue.deinit();
     var host: ForeignHost = .{};
 
-    const with_queue = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = &host, .deferred_teardown = &queue });
+    const with_queue = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = &host, .deferred_teardown = &queue, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(with_queue);
     try testing.expectEqual(@as(?*runtime.gc.DeferredTeardown, &queue), protocol.deferredTeardownOf(with_queue));
     // The host is handed back as given, and is not the queue's owner.
@@ -42,7 +42,7 @@ test "an agent made with a deferred teardown queue answers it; one made without 
     // own queue (lane wr1 batch 2, the wrapper redesign's P2: the adapter
     // frees no node, so every agent needs a queue for its counts' garbage) -
     // never the host pointer cast, and not the other agent's.
-    const without = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = &host });
+    const without = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(without);
     const own = protocol.deferredTeardownOf(without) orelse return error.TestExpectedOwnQueue;
     try testing.expect(@intFromPtr(own) != @intFromPtr(&host));

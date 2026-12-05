@@ -85,10 +85,15 @@ const printer = @import("console").printer;
 const developer_console = Browser.developer_console;
 /// Chrome's remote debugging (src/devtools; -Dcdp).
 const devtools = @import("devtools");
-/// The command line, the first window, the Browser's configuration and the
-/// stdio MCP server: the CLI's (tools/crane.zig) and the console's, one
-/// copy (tools/browser_cli.zig).
+/// The command line, the first window, the Browser's configuration, the
+/// stdio MCP server and the crash log's setup: the CLI's (tools/crane.zig)
+/// and the console's, one copy (tools/browser_cli.zig).
 const browser_cli = @import("browser_cli");
+/// The CLI's crash handler (GitHub #113): the banner on stderr, and first an
+/// entry in the channel's crash log, which the console keeps too (lane cli2).
+const crash_handler = @import("crash_handler");
+const crane_options = @import("crane_options");
+const crane_channel = @import("crane_channel");
 
 /// No debug log lines in a Debug build of the console: the console's output
 /// is what the user reads (tools/gc_bench.zig does the same).
@@ -99,6 +104,44 @@ const browser_cli = @import("browser_cli");
 /// (platform.attachSignalStack, src/platform/kit/posix/signal_stack.zig);
 /// build.zig's thread-local block check (tools/thread_local_size.zig) holds it.
 pub const std_options: std.Options = .{ .log_level = .warn, .signal_stack_size = null };
+
+// ============================================================================
+// The crash report (GitHub #113)
+// ============================================================================
+
+/// The release channel this build is for (-Dchannel, the CLI's): whose
+/// crash log the console appends to.
+pub const channel: crane_channel.Channel = crane_channel.Channel.fromName(crane_options.channel) orelse
+    @compileError("crane_options.channel names no channel: " ++ crane_options.channel);
+
+/// What a crash of the console reports: the console, with the build's
+/// version and commit (the CLI's -Dcrane-version and -Dcrane-git-sha).
+pub const build_info: crash_handler.BuildInfo = .{
+    .name = "repl",
+    .version = crane_options.version,
+    .git_sha = crane_options.git_sha,
+};
+
+/// A panic, and std's segfault hook, report through the crash handler, as
+/// the CLI's do (tools/crane.zig).
+pub const panic = crash_handler.PanicHandler(build_info);
+
+pub const debug = struct {
+    pub const handleSegfault = crash_handler.handleSegfault;
+};
+
+/// The console's crash log: its channel's, the file the CLI of that channel
+/// appends to (browser_cli.crashLogPath). OWNED; null where the OS gives no
+/// log directory.
+pub fn crashLogPath(allocator: std.mem.Allocator) !?[]u8 {
+    return browser_cli.crashLogPath(allocator, logDirectoryName());
+}
+
+/// The platform's names of this channel's log directory.
+fn logDirectoryName() @import("platform").DataDirectoryName {
+    const name = channel.dataDirectoryName();
+    return .{ .display = name.display, .id = name.id };
+}
 
 // ============================================================================
 // The command line
@@ -128,6 +171,8 @@ pub const usage =
     \\                           (CRANE_LEAK_TRACES=1 adds each one's stack trace)
     \\  --memory-map             print the per-interface byte table and 4-partition
     \\                           Browser heap summary before exiting
+    \\  --smoke-crash            crash on purpose: the crash banner, and an entry in the
+    \\                           crash log (README "Crash reports")
     \\
     \\Remote debugging (Chrome's switches; the console then reads no input and runs
     \\until Browser.close, the pipe's end, or a signal):
@@ -2033,6 +2078,9 @@ pub fn main(init: std.process.Init) !u8 {
     // The main thread's alternate signal stack, for the life of the process
     // (platform 6.4): std_options sets std's own off.
     _ = @import("platform").attachSignalStack();
+    // Then the crash handler, on that stack, before anything can crash: the
+    // CLI's order (tools/crane.zig main).
+    crash_handler.installSignalHandlers(build_info);
     // The platform's part of the process start before any thread: what a
     // thread takes when it first runs - glibc's one shared malloc arena -
     // before the engine's step below starts the engine's workers
@@ -2048,6 +2096,9 @@ pub fn main(init: std.process.Init) !u8 {
     const err_out = &stderr.interface;
 
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    // The command line a crash report prints, kept now: a crash cannot
+    // allocate.
+    crash_handler.recordCommandLine(args);
     var bad: []const u8 = "";
     const rest = try init.arena.allocator().alloc([]const u8, if (args.len > 0) args.len - 1 else 0);
     for (rest, 0..) |*arg, i| arg.* = args[i + 1];
@@ -2061,6 +2112,13 @@ pub fn main(init: std.process.Init) !u8 {
     if (try browser_cli.writeUrlPatternError(init.arena.allocator(), err_out, "repl", &options)) {
         try err_out.flush();
         return 2;
+    }
+    // The crash log, set up as the CLI sets it up (browser_cli): its
+    // directory made and the file trimmed now, so a crash appends to a path
+    // it already holds.
+    browser_cli.setUpCrashLog(init.arena.allocator(), logDirectoryName());
+    if (options.smoke_crash) {
+        @panic("repl --smoke-crash test panic");
     }
     if (options.help) {
         try err_out.writeAll(usage);

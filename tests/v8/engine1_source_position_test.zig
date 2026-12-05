@@ -134,7 +134,7 @@ const Page = struct {
 
     fn open(host: *Host) !Page {
         try setup();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = host });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = host, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         host.agent = agent;
         return .{ .agent = agent, .realm = try windowRealm(agent) };

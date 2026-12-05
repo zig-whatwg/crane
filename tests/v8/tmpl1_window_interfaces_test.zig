@@ -109,9 +109,28 @@ fn hasExtendedAttribute(comptime T: type, comptime attribute: []const u8) bool {
     }
 }
 
+/// Whether `T` has an interface object on a `scope` global: exposed there
+/// ([Exposed]), not [LegacyNoInterfaceObject] (WebIDL 3.4.5), and not left
+/// off that global by golden rule 2 (`Meta.no_interface_object_in`, which
+/// src/webidl/codegen/interface_object_removals.zig has codegen write; "*"
+/// is every global) - lane exposure1, #30.
+fn hasInterfaceObjectIn(comptime T: type, comptime scope: helpers.GlobalScope) bool {
+    comptime {
+        if (!helpers.isExposedIn(T, scope)) return false;
+        if (hasExtendedAttribute(T, "LegacyNoInterfaceObject")) return false;
+        // hasdecl: T is a generated interface; codegen writes Meta.no_interface_object_in as `pub const`.
+        if (@hasDecl(T.Meta, "no_interface_object_in")) {
+            for (T.Meta.no_interface_object_in) |global| {
+                if (std.mem.eql(u8, global, "*") or scope.matchesExposure(global)) return false;
+            }
+        }
+        return true;
+    }
+}
+
 /// Every interface the generated bindings define, as the JS array literal
 /// `[[name, parent name or null, is a callback interface, is [SecureContext],
-/// is exposed on Window, is exposed in a dedicated worker], ...]`.
+/// has an interface object on Window, has one in a dedicated worker], ...]`.
 const interface_table = blk: {
     @setEvalBranchQuota(50_000_000);
     var out: []const u8 = "[";
@@ -132,8 +151,8 @@ const interface_table = blk: {
             "null";
         out = out ++ "['" ++ name ++ "'," ++ parent ++ "," ++ (if (callback) "1" else "0") ++ "," ++
             (if (isSecureContextOnly(T)) "1" else "0") ++ "," ++
-            (if (helpers.isExposedIn(T, .Window)) "1" else "0") ++ "," ++
-            (if (helpers.isExposedIn(T, .DedicatedWorker)) "1" else "0") ++ "],";
+            (if (hasInterfaceObjectIn(T, .Window)) "1" else "0") ++ "," ++
+            (if (hasInterfaceObjectIn(T, .DedicatedWorker)) "1" else "0") ++ "],";
     }
     break :blk out ++ "]";
 };
@@ -174,7 +193,10 @@ fn interfaceCheck(comptime secure: bool) []const u8 {
         \\  if (Option.prototype !== HTMLOptionElement.prototype || Audio.prototype !== HTMLAudioElement.prototype) bad.push('Option/Audio');
         \\  const made = new Document().implementation.createHTMLDocument('t');
         \\  if (Object.getPrototypeOf(made.body) !== HTMLBodyElement.prototype) bad.push('a wrapper of a new document');
-        \\  if (exposed < 700) bad.push('only ' + exposed + ' exposed');
+        \\  // A floor against a broken table, not a count (each entry is checked above):
+        \\  // 681 on a secure Window once lane exposure1 (#30) left off the interface
+        \\  // objects no browser exposes; an insecure one has fewer.
+        \\  if (exposed < 500) bad.push('only ' + exposed + ' exposed');
         \\  return bad.slice(0, 12).join('; ') || 'ok';
         \\})()
     ;
@@ -207,7 +229,10 @@ fn workerInterfaceCheck(comptime secure: bool) []const u8 {
         \\  if (!(globalThis instanceof DedicatedWorkerGlobalScope)) bad.push('the global is no DedicatedWorkerGlobalScope');
         \\  if (!(globalThis instanceof WorkerGlobalScope)) bad.push('the global is no WorkerGlobalScope');
         \\  for (const n of ['Window', 'Document', 'HTMLDocument', 'Image', 'webkitURL']) if (n in globalThis) bad.push('present on a worker: ' + n);
-        \\  if (exposed < 200) bad.push('only ' + exposed + ' exposed');
+        \\  // A floor against a broken table, not a count (each entry is checked above):
+        \\  // 188 in a secure dedicated worker once lane exposure1 (#30) left off the
+        \\  // interface objects no browser exposes; the secure check holds it.
+        \\  if (SECURE && exposed < 150) bad.push('only ' + exposed + ' exposed');
         \\  return bad.slice(0, 12).join('; ') || 'ok';
         \\})()
     ;
@@ -320,7 +345,7 @@ const SnapshotAgent = struct {
         try test_process.startSnapshot(bytes);
         errdefer test_process.endSnapshot();
         dom.style.ua_sheet.build();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         if (!ffi.v8_Isolate_IsFromSnapshot(@ptrCast(@alignCast(agent)))) return error.AgentNotRestoredFromSnapshot;
         return .{ .bytes = bytes, .agent = agent };
@@ -342,7 +367,7 @@ test "every kind of Window realm restored from the snapshot has the interface ob
 test "every kind of Window realm made without the snapshot has the interface objects Window exposes, and only those" {
     test_process.start();
     dom.style.ua_sheet.build();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     try checkEveryRealmKind(agent, false);
 }
@@ -356,9 +381,13 @@ test "every kind of Window realm made without the snapshot has the interface obj
 test "an isolate gives each interface it registers its registration order as an index, kept through a re-registration" {
     test_process.start();
     const isolate = ffi.v8_Isolate_New() orelse return error.IsolateCreationFailed;
+    defer ffi.v8_Isolate_Dispose(isolate);
+    // A bare isolate's template storage is made with the allocator it is
+    // given: there is no libc fallback (lane alloc2).
+    try v8.isolate_allocator.initIsolateAllocator(isolate, testing.allocator, false);
     defer {
         v8.template_registry.forgetIsolateForTest(isolate);
-        ffi.v8_Isolate_Dispose(isolate);
+        v8.isolate_allocator.deinitIsolateAllocator(isolate);
     }
     const registry = v8.template_registry;
     registry.register("Element", @ptrFromInt(0x1110), isolate);
@@ -437,7 +466,7 @@ test "an isolate restored from the snapshot makes an interface's template when a
 test "an isolate made without the snapshot makes an interface's template when a realm first needs it" {
     test_process.start();
     dom.style.ua_sheet.build();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const page = try protocol.createWindowRealm(&.{
         .agent_cluster_cross_origin_isolated = true,
@@ -467,7 +496,7 @@ test "an isolate made without the snapshot makes an interface's template when a 
 // template; a secure realm has the [SecureContext] ones, an insecure one not.
 test "a dedicated worker's realm has the interface objects a dedicated worker exposes, and its isolate makes a template when the realm first needs it" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     {
         const made = try protocol.createWorkerRealm(agent, &.{ .agent_cluster_cross_origin_isolated = true, .global = .dedicated, .url = "https://tmpl1.test/worker.js", .allocator = std.heap.c_allocator, .timer = null, .event_loop = @import("inline_task_loop.zig").eventLoop() });

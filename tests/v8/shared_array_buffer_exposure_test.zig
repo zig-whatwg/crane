@@ -142,7 +142,7 @@ fn workerRealm(worker_agent: *runtime.Agent, global: runtime.WorkerRealmOptions.
 
 test "a worker realm takes its agent cluster's mode: deleted when none, kept when isolated" {
     test_process.start();
-    const worker_agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks });
+    const worker_agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &test_process.no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(worker_agent);
     inline for (.{ .dedicated, .shared, .service }) |global| {
         {

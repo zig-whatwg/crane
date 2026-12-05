@@ -89,7 +89,7 @@ fn expectOk(r: runtime.Context, source: []const u8) !void {
 
 test "a DOMException a binding throws in a realm whose WindowProxy went on is that realm's, with a stack" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     // The page that keeps the old realm's function, as a parent keeps a frame's.
     const keeper = try windowRealm(agent, .new_window_proxy);
@@ -160,7 +160,7 @@ const SnapshotPage = struct {
         _ = try file.readPositionalAll(io, bytes, 0);
         try test_process.startSnapshot(bytes);
         errdefer test_process.endSnapshot();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         if (!ffi.v8_Isolate_IsFromSnapshot(@ptrCast(@alignCast(agent)))) return error.AgentNotRestoredFromSnapshot;
         const realm = try protocol.createWindowRealm(&.{

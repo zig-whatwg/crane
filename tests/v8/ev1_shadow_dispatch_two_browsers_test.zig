@@ -89,7 +89,7 @@ const Side = struct {
         const allocator = self.gpa.allocator();
         var scope = runtime.BrowserScope.init(allocator);
         defer scope.deinit();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         defer protocol.destroyAgent(agent);
         const realm = try protocol.createWindowRealm(&.{
             .agent_cluster_cross_origin_isolated = true,

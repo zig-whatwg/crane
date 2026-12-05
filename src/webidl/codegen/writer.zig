@@ -648,6 +648,21 @@ pub fn writeMetadata(
         }
     }
 
+    // Golden rule 2: the globals with no property for this interface's
+    // interface object (interface_object_removals.zig). The bindings
+    // subtract them; the interface stays exposed, its members with it.
+    if (@import("interface_object_removals.zig").find(&@import("interface_object_removals.zig").table, interface_name)) |removal| {
+        try writer.writeAll("\n        /// Globals with no interface object for this interface (golden rule 2:\n");
+        try writer.writeAll("        /// src/webidl/codegen/interface_object_removals.zig); \"*\" is every global.\n");
+        if (removal.globals) |globals| {
+            try writer.writeAll("        pub const no_interface_object_in = .{");
+            for (globals, 0..) |global, i| try writer.print("{s}\"{s}\"", .{ if (i == 0) " " else ", ", global });
+            try writer.writeAll(" };\n");
+        } else {
+            try writer.writeAll("        pub const no_interface_object_in = .{\"*\"};\n");
+        }
+    }
+
     // Generate property hints for V8 bindings (avoids comptime reflection loops) - ONLY own properties
     try writer.writeAll("        \n");
     try writer.writeAll("        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties\n");

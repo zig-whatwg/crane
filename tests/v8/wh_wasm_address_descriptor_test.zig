@@ -145,7 +145,7 @@ test "snapshot realm: a Window realm restored from Crane's snapshot takes addres
     // the engine's snapshot, for this test alone.
     try test_process.startSnapshot(bytes);
     defer test_process.endSnapshot();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     // Restored, not made afresh (createAgent falls back to a fresh isolate,
     // with a warning, when the snapshot does not restore).
@@ -158,7 +158,7 @@ test "snapshot realm: a Window realm restored from Crane's snapshot takes addres
 
 test "window realm: Table and Memory take address i64 with BigInt limits" {
     try setup();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent, false);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -167,7 +167,7 @@ test "window realm: Table and Memory take address i64 with BigInt limits" {
 
 test "window realm: the address member is converted as an AddressType, in the browsers' order" {
     try setup();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent, false);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -220,7 +220,7 @@ test "window realm: the address member is converted as an AddressType, in the br
 
 test "window realm: the interface objects keep their identity, attributes, prototypes and new.target" {
     try setup();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent, false);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -279,7 +279,7 @@ test "window realm: the interface objects keep their identity, attributes, proto
 
 test "frame and worker realms: Table and Memory take address i64" {
     try setup();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const parent = try windowRealm(agent, false);
     defer protocol.destroyWindowRealm(parent, .global_detached);
@@ -292,7 +292,7 @@ test "frame and worker realms: Table and Memory take address i64" {
     // Each realm has its own interface objects and prototypes.
     try expectEval(frame, "WebAssembly.Memory.prototype.constructor === WebAssembly.Memory", "true");
 
-    const worker_agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks });
+    const worker_agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(worker_agent);
     const worker = try protocol.createWorkerRealm(worker_agent, &.{
         .agent_cluster_cross_origin_isolated = true,
@@ -312,7 +312,7 @@ test "window realm: a module declaring an i64 memory or table compiles" {
         std.log.warn("skipping: V8 was started in this process before this test, with flags this file did not choose; run it in a process of its own (tests-v8 runs at batch 1; -Dlaunch-batch=1 or -Dtest-file=)", .{});
         return error.SkipZigTest;
     }
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent, false);
     defer protocol.destroyWindowRealm(realm, .global_detached);

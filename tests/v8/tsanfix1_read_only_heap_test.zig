@@ -103,7 +103,7 @@ const Window = struct {
         errdefer std.heap.page_allocator.destroy(scope);
         scope.* = runtime.BrowserScope.init(std.heap.c_allocator);
         errdefer scope.deinit();
-        const agent = try engine.createAgent(.{ .can_block = false, .from_snapshot = from_snapshot, .hooks = &no_hooks, .host = null });
+        const agent = try engine.createAgent(.{ .can_block = false, .from_snapshot = from_snapshot, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer engine.destroyAgent(agent);
         // Its realms come from the snapshot only when the agent did.
         const realm = try engine.createWindowRealm(&.{
@@ -158,7 +158,7 @@ const Worker = struct {
     }
 
     fn body(self: *Worker) !void {
-        const agent = try engine.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        const agent = try engine.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         defer engine.destroyAgent(agent);
         try testing.expect(!engine.agentRestoredFromSnapshot(agent));
         const made = try engine.createWorkerRealm(agent, &.{ .agent_cluster_cross_origin_isolated = true, .global = .dedicated, .url = "https://read-only-heap.test/worker.js", .allocator = std.heap.c_allocator, .timer = null, .event_loop = @import("inline_task_loop.zig").eventLoop() });

@@ -97,8 +97,11 @@ test "Q190 native CSSHSL retains its routed default" {
     try run(interfaces.CSSHSL, null);
 }
 
-test "Q190 direct CSSHWB retains its routed default" {
-    try constructed("new CSSHWB(CSS.deg(0), CSS.percent(0), CSS.percent(0))");
+test "Q190 native CSSHWB retains its routed default" {
+    // No interface object to construct it from script: no browser exposes
+    // the css-typed-om color classes (lane exposure1, #30).
+    try run(interfaces.CSSStyleValue, "(() => { if ('CSSHWB' in globalThis) throw new Error('CSSHWB is a global'); return 'ok'; })()");
+    try run(interfaces.CSSHWB, null);
 }
 
 test "Q190 native CSSLab retains its routed default" {
@@ -121,8 +124,11 @@ test "Q190 native CSSOKLCH retains its routed default" {
     try run(interfaces.CSSOKLCH, null);
 }
 
-test "Q190 direct CSSColor retains its routed default" {
-    try constructed("new CSSColor('srgb', [0, 0, 0])");
+test "Q190 native CSSColor retains its routed default" {
+    // No interface object to construct it from script: no browser exposes
+    // the css-typed-om color classes (lane exposure1, #30).
+    try run(interfaces.CSSStyleValue, "(() => { if ('CSSColor' in globalThis) throw new Error('CSSColor is a global'); return 'ok'; })()");
+    try run(interfaces.CSSColor, null);
 }
 
 test "Q190 a native transform payload keeps its owning serializer" {

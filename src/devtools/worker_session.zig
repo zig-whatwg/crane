@@ -168,7 +168,9 @@ pub const Handlers = struct {
     pub const Runtime = RuntimeDomain;
     pub const Network = worker_network;
     pub const Emulation = worker_network.Emulation;
-    pub const Fetch = worker_network.Fetch;
+    // No Fetch: a shared or service worker's is the devtools thread's
+    // (domains/fetch.zig WorkerHandlers), and a dedicated worker's session
+    // has none - "'Fetch.x' wasn't found" here (ruling cdpworker1-9).
 };
 
 /// Runtime on a worker session. Runtime.enable's execution context and

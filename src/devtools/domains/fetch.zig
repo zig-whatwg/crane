@@ -12,6 +12,15 @@
 //! (`DevtoolsThread`, dispatched by server.zig), so a page blocked in a
 //! synchronous fetch is still answered, as Chrome answers one while its
 //! renderer waits.
+//!
+//! On a shared or service worker's session every Fetch command runs on the
+//! devtools thread (`WorkerHandlers`, lane cdpworker1 F3c2a): the session's
+//! patterns are kept in its worker's holds (worker_fetch_observer.zig),
+//! which the worker's thread reads as it holds a request - so a detach or
+//! Fetch.disable takes effect while that thread is blocked in a held
+//! importScripts, as Chrome's FetchHandler, browser-side for every target,
+//! does. A dedicated worker's session has no Fetch domain (its worker
+//! answers "'Fetch.x' wasn't found": ruling cdpworker1-9, amended).
 
 const std = @import("std");
 const fetch = @import("fetch");
@@ -20,6 +29,9 @@ const protocol = @import("../protocol/root.zig");
 const fetch_interception = @import("../fetch_interception.zig");
 const targets = @import("../targets.zig");
 const dispatch = @import("../dispatch.zig");
+const worker_fetch_observer = @import("../worker_fetch_observer.zig");
+const WorkerSession = @import("../worker_session.zig").WorkerSession;
+const BrowserSide = @import("../browser_side.zig").BrowserSide;
 const Reply = dispatch.Reply;
 
 const F = protocol.Fetch;
@@ -52,28 +64,46 @@ fn clearPatterns(session: *PageSession) void {
     session.fetch_enabled.store(false, .release);
 }
 
-/// FetchHandler::Enable (ToInterceptionPatterns): no patterns is "*" at
-/// the request stage; an empty list with handleAuthRequests is refused.
-pub fn enable(session: *PageSession, params: F.enable.Params) !F.enable.Result {
-    const handle_auth = params.handleAuthRequests orelse false;
-    if (params.patterns) |given| if (given.len == 0 and handle_auth) {
-        return session.failWithCode(.invalid_params, "Can't specify empty patterns with handleAuth set");
-    };
-    clearPatterns(session);
-    const state = &session.states.Fetch;
-    const given = params.patterns orelse &[_]F.RequestPattern{.{}};
-    errdefer clearPatterns(session);
-    for (given) |p| {
-        const url = try session.allocator.dupe(u8, p.urlPattern orelse "*");
-        errdefer session.allocator.free(url);
+/// FetchHandler::Enable's patterns (ToInterceptionPatterns): none given is
+/// "*" at the request stage. OWNED by `allocator` (`freePatterns`).
+pub fn parsePatterns(allocator: std.mem.Allocator, given: ?[]const F.RequestPattern) std.mem.Allocator.Error![]Pattern {
+    const list = given orelse &[_]F.RequestPattern{.{}};
+    const out = try allocator.alloc(Pattern, list.len);
+    var made: usize = 0;
+    errdefer freePatterns(allocator, out[0..made]);
+    for (list, out) |p, *pattern| {
         const stage: PatternStage = if (p.requestStage) |s| switch (s) {
             .Request => .request,
             .Response => .response,
         } else .request;
-        try state.patterns.append(session.allocator, .{ .url_pattern = url, .resource_type = p.resourceType, .stage = stage });
+        pattern.* = .{ .url_pattern = try allocator.dupe(u8, p.urlPattern orelse "*"), .resource_type = p.resourceType, .stage = stage };
+        made += 1;
     }
+    return out;
+}
+
+pub fn freePatterns(allocator: std.mem.Allocator, patterns: []Pattern) void {
+    for (patterns) |p| allocator.free(p.url_pattern);
+    allocator.free(patterns);
+}
+
+/// FetchHandler::Enable's refusal: an empty list with handleAuthRequests.
+fn emptyWithAuth(params: F.enable.Params) bool {
+    const given = params.patterns orelse return false;
+    return given.len == 0 and (params.handleAuthRequests orelse false);
+}
+
+const empty_with_auth = "Can't specify empty patterns with handleAuth set";
+
+/// FetchHandler::Enable (ToInterceptionPatterns): no patterns is "*" at
+/// the request stage; an empty list with handleAuthRequests is refused.
+pub fn enable(session: *PageSession, params: F.enable.Params) !F.enable.Result {
+    if (emptyWithAuth(params)) return session.failWithCode(.invalid_params, empty_with_auth);
+    clearPatterns(session);
+    const state = &session.states.Fetch;
+    state.patterns = .fromOwnedSlice(try parsePatterns(session.allocator, params.patterns));
     state.enabled = true;
-    state.handle_auth = handle_auth;
+    state.handle_auth = params.handleAuthRequests orelse false;
     session.fetch_enabled.store(true, .release);
     return .{};
 }
@@ -91,15 +121,39 @@ pub fn sessionEnded(session: *PageSession) void {
     clearPatterns(session);
 }
 
-/// The commands the devtools thread answers, on the target's session
-/// (targets.Session: its `page` is the holder the table names).
-pub const DevtoolsThread = struct {
-    fn sideAndPage(session: *targets.Session) ?struct { side: *@import("../browser_side.zig").BrowserSide, page: *PageSession } {
+/// Who holds a session's requests: a page (its Browser's table) or a shared
+/// or service worker (its relay's holds).
+const Holder = union(enum) {
+    page: struct { side: *BrowserSide, page: *PageSession },
+    worker: *WorkerSession,
+
+    fn of(session: *targets.Session) ?Holder {
+        if (session.worker) |half| return .{ .worker = half };
         const page = session.page orelse return null;
         const target = session.target orelse return null;
-        return .{ .side = target.context.side, .page = page };
+        return .{ .page = .{ .side = target.context.side, .page = page } };
     }
 
+    fn decide(self: Holder, id: []const u8, decision: observer.Decision, intercept_response: ?bool) fetch_interception.Outcome {
+        return switch (self) {
+            .page => |p| fetch_interception.decide(p.side, p.page, id, decision, intercept_response),
+            .worker => |w| worker_fetch_observer.decide(w, id, decision, intercept_response),
+        };
+    }
+
+    fn getResponseBody(self: Holder, id: []const u8, reply: Reply(F.getResponseBody)) void {
+        switch (self) {
+            .page => |p| fetch_interception.getResponseBody(p.side, p.page, id, reply),
+            .worker => |w| worker_fetch_observer.getResponseBody(w, id, reply),
+        }
+    }
+};
+
+/// The commands the devtools thread answers, on the target's session: a
+/// page's (its `page` is the holder its Browser's table names) or a shared
+/// or service worker's (its worker half is the holder its relay's holds
+/// name).
+pub const DevtoolsThread = struct {
     fn answer(session: *targets.Session, outcome: fetch_interception.Outcome) !void {
         switch (outcome) {
             .ok => {},
@@ -137,7 +191,7 @@ pub const DevtoolsThread = struct {
     }
 
     pub fn continueRequest(session: *targets.Session, params: F.continueRequest.Params) !F.continueRequest.Result {
-        const held = sideAndPage(session) orelse return session.fail("Fetch domain is not enabled");
+        const held = Holder.of(session) orelse return session.fail(fetch_interception.not_enabled);
         const arena = session.arena.?;
         var overrides: observer.Overrides = .{ .url = params.url, .method = params.method };
         if (params.postData) |data| overrides.body = try decodeBase64(session, data);
@@ -149,18 +203,18 @@ pub const DevtoolsThread = struct {
             }
             overrides.headers = list;
         }
-        try answer(session, fetch_interception.decide(held.side, held.page, params.requestId, .{ .@"continue" = overrides }, params.interceptResponse));
+        try answer(session, held.decide(params.requestId, .{ .@"continue" = overrides }, params.interceptResponse));
         return .{};
     }
 
     /// FetchHandler::FulfillRequest: the phrase given or the code's
     /// standard one; one of responseHeaders and binaryResponseHeaders.
     pub fn fulfillRequest(session: *targets.Session, params: F.fulfillRequest.Params) !F.fulfillRequest.Result {
-        const held = sideAndPage(session) orelse return session.fail("Fetch domain is not enabled");
+        const held = Holder.of(session) orelse return session.fail(fetch_interception.not_enabled);
         const fulfillment = try fulfillmentOf(session, params.responseCode, params.responsePhrase, params.responseHeaders, params.binaryResponseHeaders);
         var with_body = fulfillment;
         with_body.body = if (params.body) |b| try decodeBase64(session, b) else null;
-        try answer(session, fetch_interception.decide(held.side, held.page, params.requestId, .{ .fulfill = with_body }, null));
+        try answer(session, held.decide(params.requestId, .{ .fulfill = with_body }, null));
         return .{};
     }
 
@@ -188,7 +242,7 @@ pub const DevtoolsThread = struct {
     }
 
     pub fn failRequest(session: *targets.Session, params: F.failRequest.Params) !F.failRequest.Result {
-        const held = sideAndPage(session) orelse return session.fail("Fetch domain is not enabled");
+        const held = Holder.of(session) orelse return session.fail(fetch_interception.not_enabled);
         const reason: observer.FailReason = switch (params.errorReason) {
             .Failed => .failed,
             .Aborted => .aborted,
@@ -205,7 +259,7 @@ pub const DevtoolsThread = struct {
             .BlockedByClient => .blocked_by_client,
             .BlockedByResponse => .blocked_by_response,
         };
-        try answer(session, fetch_interception.decide(held.side, held.page, params.requestId, .{ .fail = reason }, null));
+        try answer(session, held.decide(params.requestId, .{ .fail = reason }, null));
         return .{};
     }
 
@@ -213,15 +267,15 @@ pub const DevtoolsThread = struct {
     /// keeping the original body; nothing changed is a plain continue;
     /// anything else is refused.
     pub fn continueResponse(session: *targets.Session, params: F.continueResponse.Params) !F.continueResponse.Result {
-        const held = sideAndPage(session) orelse return session.fail("Fetch domain is not enabled");
+        const held = Holder.of(session) orelse return session.fail(fetch_interception.not_enabled);
         const has_headers = params.responseHeaders != null or params.binaryResponseHeaders != null;
         if (params.responseCode != null and has_headers) {
             const fulfillment = try fulfillmentOf(session, params.responseCode.?, params.responsePhrase, params.responseHeaders, params.binaryResponseHeaders);
-            try answer(session, fetch_interception.decide(held.side, held.page, params.requestId, .{ .fulfill = fulfillment }, null));
+            try answer(session, held.decide(params.requestId, .{ .fulfill = fulfillment }, null));
             return .{};
         }
         if (params.responseCode == null and params.responsePhrase == null and !has_headers) {
-            try answer(session, fetch_interception.decide(held.side, held.page, params.requestId, .{ .@"continue" = .{} }, null));
+            try answer(session, held.decide(params.requestId, .{ .@"continue" = .{} }, null));
             return .{};
         }
         return session.fail("Cannot override only status or headers, both should be provided");
@@ -229,21 +283,56 @@ pub const DevtoolsThread = struct {
 
     /// The answer to a Fetch.authRequired.
     pub fn continueWithAuth(session: *targets.Session, params: F.continueWithAuth.Params) !F.continueWithAuth.Result {
-        const held = sideAndPage(session) orelse return session.fail("Fetch domain is not enabled");
+        const held = Holder.of(session) orelse return session.fail(fetch_interception.not_enabled);
         const response = params.authChallengeResponse;
         const auth: observer.AuthAnswer = switch (response.response) {
             .Default => .default,
             .CancelAuth => .cancel,
             .ProvideCredentials => .{ .provide = .{ .username = response.username orelse "", .password = response.password orelse "" } },
         };
-        try answer(session, fetch_interception.decide(held.side, held.page, params.requestId, .{ .auth = auth }, null));
+        try answer(session, held.decide(params.requestId, .{ .auth = auth }, null));
         return .{};
     }
 
     pub fn getResponseBody(session: *targets.Session, params: F.getResponseBody.Params, reply: Reply(F.getResponseBody)) !void {
-        const held = sideAndPage(session) orelse return session.fail("Fetch domain is not enabled");
-        fetch_interception.getResponseBody(held.side, held.page, params.requestId, reply);
+        const held = Holder.of(session) orelse return session.fail(fetch_interception.not_enabled);
+        held.getResponseBody(params.requestId, reply);
     }
+};
+
+/// Fetch on a shared or service worker's session: every command on the
+/// devtools thread (server.zig). Fetch.enable and Fetch.disable set the
+/// session's patterns in its worker's holds (worker_fetch_observer.zig),
+/// which only a service worker's requests are held against - a shared
+/// worker's pause on the browser session in Chrome (result-chrome-6.txt;
+/// queue 202); the decisions are the page's commands, on the worker's
+/// holds.
+pub const WorkerHandlers = struct {
+    pub const Fetch = struct {
+        pub fn enable(session: *targets.Session, params: F.enable.Params) !F.enable.Result {
+            const half = session.worker orelse return session.fail("Target is closing");
+            if (emptyWithAuth(params)) return session.failWithCode(.invalid_params, empty_with_auth);
+            const patterns = try parsePatterns(half.allocator, params.patterns);
+            // Taken whatever happens (freed when the worker has ended).
+            worker_fetch_observer.enable(half, patterns, params.handleAuthRequests orelse false);
+            return .{};
+        }
+
+        /// Fetch.disable: what the session holds goes on as it was (the
+        /// interceptor's Detach), its patterns go.
+        pub fn disable(session: *targets.Session, _: F.disable.Params) !F.disable.Result {
+            const half = session.worker orelse return session.fail("Target is closing");
+            worker_fetch_observer.disable(half);
+            return .{};
+        }
+
+        pub const continueRequest = DevtoolsThread.continueRequest;
+        pub const fulfillRequest = DevtoolsThread.fulfillRequest;
+        pub const failRequest = DevtoolsThread.failRequest;
+        pub const continueResponse = DevtoolsThread.continueResponse;
+        pub const continueWithAuth = DevtoolsThread.continueWithAuth;
+        pub const getResponseBody = DevtoolsThread.getResponseBody;
+    };
 };
 
 test "a header's name is a token and its value has no CR, LF or NUL" {

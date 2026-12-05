@@ -77,7 +77,7 @@ const Reports = struct {
 test "after the process start, the engine's worker threads have made no glibc arenas beyond the cap" {
     if (comptime !glibc or builtin.sanitize_thread) return error.SkipZigTest;
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try protocol.createWindowRealm(&.{
         .agent_cluster_cross_origin_isolated = true,

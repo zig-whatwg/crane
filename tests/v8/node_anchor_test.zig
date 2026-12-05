@@ -91,6 +91,7 @@ const Page = struct {
             .hooks = &test_process.no_hooks,
             .host = null,
             .deferred_teardown = queue,
+            .allocator = std.heap.c_allocator,
         });
         errdefer engine.destroyAgent(agent);
         const realm = try engine.createWindowRealm(&realmOptions(agent, false));
@@ -120,6 +121,7 @@ const Page = struct {
             .hooks = &test_process.no_hooks,
             .host = null,
             .deferred_teardown = queue,
+            .allocator = std.heap.c_allocator,
         });
         errdefer engine.destroyAgent(agent);
         if (!ffi.v8_Isolate_IsFromSnapshot(@ptrCast(@alignCast(agent)))) return error.AgentNotRestoredFromSnapshot;

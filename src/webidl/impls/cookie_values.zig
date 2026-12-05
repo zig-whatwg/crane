@@ -152,11 +152,13 @@ pub fn settledInTask(realm: runtime.Context, outcome: Outcome) engine.Error!JSVa
         return error.OutOfMemory;
     };
     task.* = .{ .realm = realm, .capability = capability, .outcome = outcome };
-    if (realm.getOptionalEventLoop()) |loop| {
+    if (realm.getOptionalEventLoop() != null) {
         // Cookie Store settles its promise from in-parallel steps and names no task source; HTML
         // 8.1.7.5 picks a generic one - DOM manipulation, the change event's own (cookie-
-        // store.md:1577).
-        loop.queueTask(.{ .callback = SettleTask.run, .context = task, .drop = SettleTask.drop, .source = .dom_manipulation });
+        // store.md:1577). The way back is HTML 2.1.1's global task given the store's relevant
+        // global (runtime.global_tasks): a removed frame's get() stays pending, as Chrome 157 and
+        // Firefox 161 leave it (Safari 27.0 resolves it; lane queuetask1's probe, 2026-12-04).
+        runtime.global_tasks.queueRealmGlobalTask(realm, .dom_manipulation, SettleTask.run, task, SettleTask.drop) catch SettleTask.drop(task);
         return p.take();
     }
     SettleTask.run(task);

@@ -79,6 +79,7 @@ const Fixture = struct {
             .hooks = &no_hooks,
             .host = null,
             .deferred_teardown = queue,
+            .allocator = std.heap.c_allocator,
         });
         errdefer engine.destroyAgent(agent);
         const page = try engine.createWindowRealm(&.{
