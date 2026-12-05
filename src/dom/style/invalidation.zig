@@ -474,6 +474,12 @@ fn elementSibling(node: *NodeBase, comptime forward: bool) ?*NodeBase {
 pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old: ?[]const u8, new: ?[]const u8, namespace: ?[]const u8) void {
     if (namespace != null) return;
     const node = instance_bridge.getNodeBase(element) orelse return;
+    // A document whose style was never read has none cached: the move
+    // costs nothing, and nothing here is looked up (NodeBase.DocumentBits.
+    // styles_read; tests/perf's dom.setter-loop, dom.class-list).
+    if (node.getNodeDocument()) |document_base| {
+        if (!document_base.documentBits().styles_read) return;
+    } else return;
     // An element out of the document has no style a read uses (Blink's
     // ShouldSkipInvalidationFor: !InActiveDocument), and the insertion that
     // brings it back invalidates it (markInserted): handled with nothing to
@@ -562,6 +568,8 @@ fn styledDocument(node: *NodeBase) ?struct { engine: *engine_mod.StyleEngine, fe
 /// cheap checks alone, no features.
 fn readEngine(node: *NodeBase) ?*engine_mod.StyleEngine {
     const document_base = node.getNodeDocument() orelse return null;
+    // A document whose style was never read: no call at all.
+    if (!document_base.documentBits().styles_read) return null;
     const document = document_base.registeredInstance() orelse return null;
     const engine = hooks.engineOf(document) orelse return null;
     if (!engine.hasActiveSheets()) return null;

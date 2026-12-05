@@ -394,6 +394,11 @@ pub const StyleEngine = struct {
         const rare = try self.ensureRare();
         if (rare.invalidation.features) |features| return features;
         const active = if (self.active) |*a| a else return null;
+        // A stale view of the sheets - one removed or edited since it was
+        // built, its old contents perhaps freed - is never read (ensureActive's
+        // own test): the next read rebuilds it and moves the generation, so
+        // until then every change is the whole document's.
+        if (active.sheets_version != self.sheets_version or !active.contentsCurrent()) return null;
         const features = try self.allocator.create(invalidation.Features);
         features.* = .{ .allocator = self.allocator };
         errdefer {
@@ -846,6 +851,11 @@ pub const StyleEngine = struct {
         errdefer built.deinit(self.allocator);
         try self.buildActive(document, &built);
         self.active = built;
+        // From here a style of the document can be cached: the mutation
+        // hooks' cheap test (NodeBase.DocumentBits.styles_read).
+        if (instance_bridge.getNodeBase(document)) |base| if (base.node_type == NodeBase.DOCUMENT_NODE) {
+            base.documentBits().styles_read = true;
+        };
         self.generation +%= 1;
         // The net for sheets that join without addOwner (adopted and
         // constructed sheets): an active sheet that declares a transition or
@@ -3952,11 +3962,14 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
     engine.observeEnvironment(hooks.environmentRevision(document)) catch {};
     engine.observeTopLayer(@import("../top_layer.zig").revisionOf(document)) catch {};
     engine.observeFocusVisible(@import("../focus_matching.zig").focusVisibleRevision(document)) catch {};
-    // The active sheets first, as Blink's Document::UpdateStyleAndLayoutTree
-    // updates the active style before it recalculates (StyleEngine::
-    // UpdateActiveStyle): a build moves the generation, and inputs read
-    // before it would make the next update a full walk again for nothing.
-    _ = engine.ensureActive(document) catch {};
+    // The active sheets first when they are missing or behind the sheets,
+    // as Blink's Document::UpdateStyleAndLayoutTree updates the active
+    // style before it recalculates (StyleEngine::UpdateActiveStyle): a build
+    // moves the generation, and inputs read before it would make the next
+    // update a full walk again for nothing. Only then: every forced read
+    // comes here, and the clean ones must stay a few loads
+    // (tests/perf's style.geometry-read).
+    if (if (engine.active) |*a| a.sheets_version != engine.sheets_version else true) _ = engine.ensureActive(document) catch {};
     const inputs: AnimationGate.Inputs = .{
         .key = .{ .tree_version = engine.styleTreeVersion(document), .generation = engine.generation, .slot_version = engine.slotVersion(), .singletons = singletonKey(document) },
         .sheets_version = engine.sheets_version,

@@ -402,6 +402,35 @@ pub const StateReads = struct {
     any_target: bool = false,
 };
 
+/// What a style match's pseudo-class `kind` on `node` read beyond the
+/// element itself. Out of line: a query passes no StateReads, and its
+/// matching loop keeps the code it had (tests/perf's dom.query-selector-all).
+noinline fn recordPseudoClassRead(reads: *StateReads, node: *NodeBase, kind: PseudoClassKind) void {
+    switch (kind) {
+        .Focus, .FocusWithin, .FocusVisible => reads.any_focus = true,
+        .Hover => reads.any_hover = true,
+        .Active => reads.any_active = true,
+        .Target => reads.any_target = true,
+        // The tree reads (Blink's SelectorChecker::CheckPseudoClass:
+        // SetChildrenAffectedByFirstChildRules and the rest on the parent,
+        // SetStyleAffectedByEmpty on the element).
+        .FirstChild => recordStructure(node, .first_child),
+        .LastChild => recordStructure(node, .last_child),
+        .OnlyChild => {
+            recordStructure(node, .first_child);
+            recordStructure(node, .last_child);
+        },
+        .FirstOfType, .NthChild, .NthOfType => recordStructure(node, .forward),
+        .LastOfType, .NthLastChild, .NthLastOfType => recordStructure(node, .backward),
+        .OnlyOfType => {
+            recordStructure(node, .forward);
+            recordStructure(node, .backward);
+        },
+        .Empty => recordStructure(node, .empty),
+        else => {},
+    }
+}
+
 /// A read of the tree's structure by a style match (element_style.
 /// ElementStyle.Structure).
 const StructureRead = enum { first_child, last_child, forward, backward, direct_adjacent, indirect_adjacent, empty };
@@ -413,7 +442,7 @@ const StructureRead = enum { first_child, last_child, forward, backward, direct_
 /// when none can be made the flag is lost, and the child-list invalidation
 /// leaves every change under an element with no style state to the whole
 /// document (invalidation.childListChanged).
-fn recordStructure(node: *NodeBase, read: StructureRead) void {
+noinline fn recordStructure(node: *NodeBase, read: StructureRead) void {
     const target = if (read == .empty) node else node.parent_node orelse return;
     // A Document's or a shadow root's children: the invalidation never
     // handles changes there.
@@ -1108,14 +1137,14 @@ const Matcher = struct {
     fn relatedElement(self: *const Matcher, combinator: Combinator, from: Subject) ?Subject {
         return switch (combinator) {
             .Child, .Descendant => self.parentElement(from),
-            .NextSibling, .SubsequentSibling => {
-                if (from.featureless) return null;
+            .NextSibling, .SubsequentSibling => blk: {
                 // A style match reads the element's earlier siblings: its
                 // parent's children are affected by adjacent rules (Blink's
                 // SelectorChecker: SetChildrenAffectedByDirectAdjacentRules,
-                // SetChildrenAffectedByIndirectAdjacentRules).
+                // SetChildrenAffectedByIndirectAdjacentRules). Out of line,
+                // so a query's loop keeps its code.
                 if (self.state_reads != null) recordStructure(from.node, if (combinator == .NextSibling) .direct_adjacent else .indirect_adjacent);
-                return if (previousElementSibling(from.node)) |s| Subject{ .node = s } else null;
+                break :blk if (from.featureless) null else if (previousElementSibling(from.node)) |s| Subject{ .node = s } else null;
             },
         };
     }
@@ -1390,31 +1419,7 @@ const Matcher = struct {
     /// singletons were consulted so unaffected elements stay cached across
     /// focus/hover/active/target moves (Blink's AffectedBy* flags).
     fn matchesPseudoClassRead(self: *const Matcher, node: *NodeBase, data: ElementData, kind: PseudoClassKind) bool {
-        if (self.state_reads) |reads| {
-            switch (kind) {
-                .Focus, .FocusWithin, .FocusVisible => reads.any_focus = true,
-                .Hover => reads.any_hover = true,
-                .Active => reads.any_active = true,
-                .Target => reads.any_target = true,
-                // The tree reads (Blink's SelectorChecker::CheckPseudoClass:
-                // SetChildrenAffectedByFirstChildRules and the rest on the
-                // parent, SetStyleAffectedByEmpty on the element).
-                .FirstChild => recordStructure(node, .first_child),
-                .LastChild => recordStructure(node, .last_child),
-                .OnlyChild => {
-                    recordStructure(node, .first_child);
-                    recordStructure(node, .last_child);
-                },
-                .FirstOfType, .NthChild, .NthOfType => recordStructure(node, .forward),
-                .LastOfType, .NthLastChild, .NthLastOfType => recordStructure(node, .backward),
-                .OnlyOfType => {
-                    recordStructure(node, .forward);
-                    recordStructure(node, .backward);
-                },
-                .Empty => recordStructure(node, .empty),
-                else => {},
-            }
-        }
+        if (self.state_reads) |reads| recordPseudoClassRead(reads, node, kind);
         return self.matchesPseudoClass(node, data, kind);
     }
 
