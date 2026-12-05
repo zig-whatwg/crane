@@ -556,17 +556,18 @@ test "hung tab 12: a tab's script that terminateExecution ended takes nothing of
     opened_answer.deinit();
     try evaluateUntil(&fx, fx.page_session, "String(w.document.readyState)", "complete", 5000);
 
-    // A queues a promise job of B's and a timer of B's, then never returns.
-    // Its termination must end with A's script: not discard B's job with the
-    // agent's queue at the checkpoint after it, nor end B's timer, the
-    // agent's next script.
-    const loop = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"w.Promise.resolve().then(new w.Function('window.jobB = 1')); w.setTimeout(new w.Function('window.timerB = 1'), 0); while (true) {}\"}", fx.page_session);
+    // A's timer - a task of the page's own, which the host runs as a script
+    // (prepare, call, clean up and its checkpoint), as a crawled page's
+    // scripts are - queues a promise job of B's and a timer of B's, then
+    // never returns. Its termination must end with A's script: not discard
+    // B's job with the agent's queue at the clean up's checkpoint, nor end
+    // B's timer, the agent's next script.
+    const armed = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"setTimeout(() => { w.Promise.resolve().then(new w.Function('window.jobB = 1')); w.setTimeout(new w.Function('window.timerB = 1'), 0); while (true) {} }, 0); 'armed'\",\"returnByValue\":true}", fx.page_session);
+    const armed_answer = try expectAnswer(&fx, armed, 5000, "A's evaluate");
+    armed_answer.deinit();
     sleepMs(300);
     const term = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
     const termed = try expectAnswer(&fx, term, 1000, "Runtime.terminateExecution");
     termed.deinit();
-    const looped = try expectAnswer(&fx, loop, 2000, "the looping evaluate");
-    defer looped.deinit();
-    try expectServerError(looped.value, "Execution was terminated");
     try evaluateUntil(&fx, fx.page_session, "String(w.jobB) + ' ' + String(w.timerB)", "1 1", 3000);
 }

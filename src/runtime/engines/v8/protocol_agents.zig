@@ -1733,10 +1733,11 @@ pub fn abortInterruptedScript(agent: *Agent) void {
 /// context stack (protocol_scripts.cleanUpAfterRunningScript), before its
 /// checkpoint: the script an interrupt's abort was made in is over. Its
 /// caller has read how it ended; a termination still pending - one that never
-/// reached the script, or one rethrown out of the call that the
-/// microtask-suppressing scope kept from call depth zero - is withdrawn now,
-/// so neither the checkpoint (which a pending termination ends at once,
-/// deleting every realm's queued jobs) nor the next script sees it.
+/// reached the script, which returned before its next stack check - is
+/// withdrawn now, so neither the checkpoint (which a termination in force
+/// ends at once, deleting every realm's queued jobs) nor the next script
+/// sees it. One that did reach the script V8 has ended as before (hung tab
+/// 12 passes without this too); withdrawing it again here is a no-op.
 pub fn endInterruptedAbortAtCleanUp(record: *AgentRecord, isolate: *ffi.Isolate) void {
     if (record.interrupted_abort != .call) return;
     record.interrupted_abort = .none;
