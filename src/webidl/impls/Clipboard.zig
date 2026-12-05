@@ -48,7 +48,7 @@ pub fn call_read(instance: *runtime.Instance, formats: webidl.Opt(dictionaries.C
 }
 
 /// Operation: write
-pub fn call_write(instance: *runtime.Instance, data: typedefs.ClipboardItems) anyerror!runtime.JSValue {
+pub fn call_write(instance: *runtime.Instance, data: runtime.JSValue) anyerror!runtime.JSValue {
     _ = instance;
     _ = data;
     return error.NotImplemented;
