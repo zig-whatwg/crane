@@ -1,0 +1,16 @@
+# Architecture: A style cache keyed on the document's tree version makes every forced read after a change resolve the whole document
+
+**Date**: 2026-12-04
+**Lesson**: A cache whose key is a document-wide version is invalidated wholesale by any mutation; where a forced update walks the document (a geometry read, a rendering opportunity), one class change costs a resolution of every element, so a loop that writes and reads is N times the tree. Key what one change can reach, by the relations the selectors give it, and walk only the marked paths.
+
+**Why**: Crane's cached styles were valid while the node document's DOM tree version held (element_style.Key), and every mutation moves it. The pull path (getComputedStyle) re-resolved only the element's lineage, so it looked cheap. But HTML's update the rendering "recalculate styles" - run at every geometry read in a document that declares a transition (lesson spec-compliance-a-geometry-read-is-a-style-flush) - is document-wide: with every key stale it resolved every element, and ::before, ::after and ::marker of every element once any rule styles one of them.
+
+**What Happened**: GitHub #131. A news page's forEach over clientHeight pinned the browser thread for minutes (a stack sample: all 2,853 samples in recalculateStyles -> updateSubtree -> resolvedStyle/pseudoStyle -> selector matching). Lane stylerecalc1 measured the release console at three sizes: a clean read 0-1.3 us at any size; a classList.toggle then a read 1.2 / 5.0 / 12.5 ms at 334 / 1,309 / 3,259 elements - linear, about 3.8 us per element - and a class no rule names cost the same. getComputedStyle after the same toggle was 6-12 us: the pull path hid it.
+
+**Fix** (src/dom/style/invalidation.zig, the way Blink's StyleEngine::ClassChangedForElement and WebKit's Style::ClassChangeInvalidation do it):
+1. From the active sheets, the names (class, id, attribute) some selector reaches OTHER elements through, with WebKit's MatchElement relation reduced to what the cache tells apart: next sibling, following siblings, any sibling (:nth-child(of S)), and document-wide (:has(), @scope boundaries). The element and its descendants need no entry: re-resolving an element re-resolves its flat-tree descendants through the parent-serial chain.
+2. A class/id/style/data-*/aria-* change invalidates the element and the siblings its names reach, marks the ancestors (WebKit markAncestorsForInvalidatedStyle), and is subtracted from the style key's tree version, so every other cached style stays valid. Everything else - other attributes (pseudo-classes and presentational hints read them outside selectors), child-list and text changes - keeps the document-wide move: an allowlist whose default is the old behaviour.
+3. The forced update walks only the marked paths when no document-wide input moved; nothing when nothing is marked.
+4. A seeded differential test proves exactness: random changes over rules of every relation, then every element's values as cached against a resolution from scratch.
+
+**Takeaway**: **A document-wide version in a cache key is a full invalidation on every write: measure the forced update at three sizes, then key each change by the selector relations it can reach and walk only what it marked - with an allowlist that keeps the old document-wide answer for whatever is not modelled.**

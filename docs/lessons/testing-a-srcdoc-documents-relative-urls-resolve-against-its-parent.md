@@ -10,3 +10,5 @@
 **Fix**: Pass absolute URLs (`'about:srcdoc#p1'`) in tests that push from a srcdoc frame, or make the frame an about:blank document first.
 
 **Takeaway**: **In a test that changes a srcdoc frame's URL, write the URL absolute: a relative one resolves against the parent document.**
+
+**Recurred**: 2026-12-04, lane queuetask1 batch 4. `navigation.navigate('#a')` in a srcdoc frame, meant as a same-document step before a `traverseTo()` case, was a cross-document navigation to the parent's URL plus `#a`, and the next read of `.navigation` threw a cross-origin SecurityError. The same mistake sat in the three-browser probe page, so its "traversal" row measured the wrong thing too. A fragment-only URL is relative as well: check the probe page and the test, and write `about:srcdoc#a`.
