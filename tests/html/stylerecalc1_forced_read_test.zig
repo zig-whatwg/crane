@@ -190,6 +190,47 @@ test "a title, role, alt, src, width or other allowlisted attribute change resol
     try helpers.onFreshThread(allowlistedAttributesResolveTheirElement);
 }
 
+fn subjectOnlyChangeKeepsTheSubtreeCached() !void {
+    const page = try openCards(250);
+    defer page.close();
+    // `.quiet` names its element alone and computes what the section
+    // already has; `.loud` names its element alone and changes an inherited
+    // property.
+    try page.run("document.head.querySelector('style').textContent += '.quiet { visibility: visible; } .loud { color: rgb(9, 8, 7); }';");
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    // `.quiet` on the root of a 3,250-element subtree: the section is
+    // resolved again, computes the style it had and keeps its serial, so its
+    // subtree stays cached and the update walks none of it (Blink's
+    // StyleRecalcChange recalculates the children only when the parent's
+    // style changed).
+    const quiet = try resolutionsDuring(page, "$('section').classList.add('quiet'); $('card20').clientHeight;");
+    if (quiet >= 10) std.debug.print("a subject-only class that changes nothing resolved {d} styles\n", .{quiet});
+    try std.testing.expect(quiet > 0 and quiet < 10);
+    // Removing it again: the same.
+    const back = try resolutionsDuring(page, "$('section').classList.remove('quiet'); $('card20').clientHeight;");
+    try std.testing.expect(back > 0 and back < 10);
+    // `.loud` changes an inherited property: the subtree inherits it and is
+    // resolved.
+    const loud = try resolutionsDuring(page, "$('section').classList.add('loud'); $('card20').clientHeight;");
+    try std.testing.expect(loud > 3000);
+    try page.run(
+        \\if (getComputedStyle($('section')).color !== 'rgb(9, 8, 7)') throw new Error('section: ' + getComputedStyle($('section')).color);
+        \\const time = $('card40').querySelector('time');
+        \\if (getComputedStyle(time).color !== 'rgb(9, 8, 7)') throw new Error('time: ' + getComputedStyle(time).color);
+    );
+    // `.active` also names an ancestor (`.card.active .title`): the card's
+    // subtree is resolved, and the title follows.
+    const ancestor = try resolutionsDuring(page, "$('card40').classList.add('active'); $('card20').clientHeight;");
+    try std.testing.expect(ancestor > 1);
+    try page.run(
+        \\if (getComputedStyle($('title40')).color !== 'rgb(200, 0, 0)') throw new Error('title40: ' + getComputedStyle($('title40')).color);
+    );
+}
+
+test "a subject-only class change that changes nothing keeps its element's subtree cached" {
+    try helpers.onFreshThread(subjectOnlyChangeKeepsTheSubtreeCached);
+}
+
 fn fullWalkResolvesPseudosOnlyWhereARuleCanMatch() !void {
     const page = try openCards(50);
     defer page.close();
@@ -418,6 +459,10 @@ const exactness_fixture =
     \\  .f::after { content: "f"; color: rgb(38, 0, 0); }
     \\  [loading] .d::before { content: "l"; }
     \\  rect { color: rgb(39, 0, 0); }
+    \\  .inh { color: rgb(51, 0, 0); }
+    \\  .z2 .b { background-color: rgb(52, 0, 0); }
+    \\  li:nth-child(even of .c) { border-top-color: rgb(53, 0, 0); }
+    \\  .zz { visibility: visible; }
     \\</style>`;
     \\let n = 0;
     \\const tag = (name, extra) => '<' + name + ' data-n="' + (n++) + '"' + (extra || '') + '>';
@@ -465,7 +510,10 @@ const exactness_fixture =
     \\globalThis.seed = 1;
     \\globalThis.rand = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % k; };
     \\globalThis.pick = (list) => list[rand(list.length)];
-    \\const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 's', 't', 'in', 'deep'];
+    \\// 'inh' changes an inherited property of its element alone, 'z2' is an
+    \\// ancestor-position class, 'zz' changes nothing (its element keeps its
+    \\// serial and its subtree stays cached).
+    \\const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 's', 't', 'in', 'deep', 'inh', 'z2', 'zz'];
     \\// One modelled attribute change: class, id, data-*, aria-*, style.
     \\// The attributes the invalidation also handles (batch 2's allowlist), and
     \\// two it leaves document-wide (content; width and height off HTML).
@@ -485,7 +533,7 @@ const exactness_fixture =
     \\  const shadow = rand(3) === 0;
     \\  const e = shadow ? pick(shadowTargets) : pick(targets);
     \\  const k = rand(15);
-    \\  if (k <= 8) { change(e, shadow ? ['a', 'b', 'c', 'd'] : names); return; }
+    \\  if (k <= 8) { change(e, shadow ? ['a', 'b', 'c', 'd', 'inh', 'zz'] : names); return; }
     \\  // A change the invalidation does not model: the document's styles.
     \\  if (k === 9) { e.toggleAttribute(pick(['hidden', 'title', 'lang', 'dir'])); return; }
     \\  if (k === 10) { e.append('t'); return; }
