@@ -1445,13 +1445,20 @@ fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
 /// markup can stabilize"). The loop is what defeats mutation XSS - markup whose
 /// serialization parses into another tree (async-navigator-clipboard-read-
 /// sanitize.https.html's `<math><mtext></form><form><mglyph><xmp>...`): the
-/// markup a page parses is then a tree a pass sanitized. [ruling clip1-1] R7
-/// and the integrator's 2026-12-05 instruction: Gecko (parser/html/
-/// nsParserUtils.cpp SanitizeWith, nsTreeSanitizer at write) and WebKit
-/// (editing/markup.cpp sanitizeMarkup, serializePreservingVisualAppearance)
-/// each make one pass of a sanitizer of their own; the three differ, and
-/// Blink's is the one Crane can reproduce step by step - an allowlist or a
-/// layout-preserving serializer is a subsystem of its own. Blink's style
+/// markup a page parses is then a tree a pass sanitized.
+///
+/// Golden rule 2, [ruling clip1-1] R7 and [ruling clip1-6]: the three
+/// browsers differ. Gecko (parser/html/nsParserUtils.cpp SanitizeWith,
+/// nsTreeSanitizer, from dom/events/Clipboard.cpp SanitizeNativeEntry at
+/// write) and WebKit (editing/markup.cpp sanitizeMarkup,
+/// sanitizedMarkupForFragmentInDocument) make one pass, Blink loops: the
+/// pass count has a majority (one pass), but what a pass removes has none -
+/// an allowlist tree sanitizer, a visual-appearance serializer and Blink's
+/// scripting strip - so the per-mechanism majorities add up to no one
+/// browser's behaviour. The spec leaves sanitization to the user agent
+/// (specs/w3c/clipboard-apis.md 6.6 and the write steps' "MAY sanitize
+/// cleanData"). Blink's is the only mechanism that settles mutation XSS, so
+/// Crane follows it with its constants. Deviation: Blink's style
 /// sanitization (stylesheets turned into inline styles through layout,
 /// CreateMarkup's SetIsForMarkupSanitization) needs a renderer, so a <style>
 /// element is kept as it is (CSS runs no script). OWNED by `allocator`; the
