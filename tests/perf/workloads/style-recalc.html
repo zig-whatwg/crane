@@ -93,6 +93,46 @@ nav ul li a { padding: 1px; }
     },
     teardown() { clear(); },
   });
+  // A text node's data changed between reads: no style reads the text of a byline (lane
+  // stylerecalc1 batch 3; Blink's CharacterData::DidModifyData reaches the style only through
+  // :empty and dir=auto).
+  perf.add('style.geometry-read-text-3000', {
+    ops: 2000,
+    setup() { this.cards = build(3000); this.cards[0].clientHeight; this.text = this.cards[5].querySelector('time').firstChild; },
+    run(n) {
+      const cards = this.cards;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        this.text.data = (i & 1) ? 'today' : 'now';
+        k += cards[(i * 7) % cards.length].clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
+  // A card put first in the section, read, removed again, read: the first card's
+  // `:first-child` state moves twice per op (Blink's ContainerNode::CheckForSiblingStyleChanges).
+  perf.add('style.geometry-read-prepend-3000', {
+    ops: 200,
+    setup() {
+      this.cards = build(3000);
+      this.cards[0].clientHeight;
+      this.section = this.cards[0].parentNode;
+      this.spare = this.cards[this.cards.length - 1].cloneNode(true);
+    },
+    run(n) {
+      const cards = this.cards;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        this.section.prepend(this.spare);
+        k += cards[(i * 7) % cards.length].clientHeight;
+        this.spare.remove();
+        k += cards[(i * 11) % cards.length].clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
   // The same change, then getComputedStyle(...).display of another card: the read resolves
   // that card's lineage only.
   perf.add('style.computed-read-toggle', {

@@ -164,6 +164,8 @@ has to end right before the samples.)
 | `style.geometry-read-toggle-300` | `classList.toggle` on one card, then `clientHeight` of another, over 300 elements: the style update after one class change | |
 | `style.geometry-read-toggle-3000` | the same over 3,000 elements: beside the 300 row, a cost that grows with the tree shows as the ratio | |
 | `style.geometry-read-insert-3000` | an empty text node appended to the tree, then `clientHeight` of a card, over 3,000 elements: a child-list change leaves the whole document's style to the read (every element, and the pseudo-elements a rule styles; lane stylerecalc1 batch 2) | |
+| `style.geometry-read-text-3000` | a byline's text changed, then `clientHeight` of a card, over 3,000 elements: no style reads that text (lane stylerecalc1 batch 3) | |
+| `style.geometry-read-prepend-3000` | a card put first in the section and removed again, each followed by `clientHeight`, over 3,000 elements: the first card's `:first-child` state moves twice (lane stylerecalc1 batch 3) | |
 | `style.computed-read-toggle` | the same class change, then `getComputedStyle(card).display` of another card over 3,000 elements: one lineage resolved | |
 | `style.adopted-set` | `document.adoptedStyleSheets =` one of two 4-sheet arrays, in turn: the observable array attribute's setter (the sequence conversion, then set the length to 0 and the set steps per sheet; lanes hleakcss1 and oarray2, 2026-11-29) | |
 | `style.adopted-push-pop` | `push` then `pop` of a sheet on a 4-sheet adoptedStyleSheets: the array's set, deleteProperty and get traps | |
