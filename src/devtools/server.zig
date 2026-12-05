@@ -441,7 +441,11 @@ pub const Server = struct {
     /// (host_bridge.abortTabScript). Renew it every `abort_renew_ms` while
     /// the Browser's thread keeps it undecided: the interrupt that finds a
     /// checkpoint running waits instead of discarding every tab's queued
-    /// jobs, and cannot ask for itself again ([ruling cdpworker1-27]).
+    /// jobs ([ruling cdpworker1-27]), and cannot ask for itself again: V8
+    /// runs the interrupts queued while it runs them
+    /// (Isolate::InvokeApiInterruptCallbacks pops until its queue is
+    /// empty), so an interrupt that re-requests itself spins there and the
+    /// script never moves on - the renewal has to come from another thread.
     pub fn watchAbort(self: *Server, context: *targets.Context, tab: host_bridge.TabId) void {
         const now = platform.monotonicMillis();
         for (self.abort_watches.items) |*w| {

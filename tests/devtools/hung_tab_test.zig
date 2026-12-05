@@ -544,3 +544,29 @@ test "hung tab 11: a microtask chain that never ends is stopped once the checkpo
     }
     if (try answerWithin(&fx, hung, 100)) |answer| answer.deinit();
 }
+
+test "hung tab 12: a tab's script that terminateExecution ended takes nothing of another tab's with it - neither the jobs queued meanwhile nor that tab's next script" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+    // B: a tab A opened, same-origin, on the same agent.
+    const opened = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"window.w = window.open('/page.html', 'b'); 'opened'\",\"returnByValue\":true,\"userGesture\":true}", fx.page_session);
+    const opened_answer = try expectAnswer(&fx, opened, 5000, "window.open");
+    opened_answer.deinit();
+    try evaluateUntil(&fx, fx.page_session, "String(w.document.readyState)", "complete", 5000);
+
+    // A queues a promise job of B's and a timer of B's, then never returns.
+    // Its termination must end with A's script: not discard B's job with the
+    // agent's queue at the checkpoint after it, nor end B's timer, the
+    // agent's next script.
+    const loop = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"w.Promise.resolve().then(new w.Function('window.jobB = 1')); w.setTimeout(new w.Function('window.timerB = 1'), 0); while (true) {}\"}", fx.page_session);
+    sleepMs(300);
+    const term = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
+    const termed = try expectAnswer(&fx, term, 1000, "Runtime.terminateExecution");
+    termed.deinit();
+    const looped = try expectAnswer(&fx, loop, 2000, "the looping evaluate");
+    defer looped.deinit();
+    try expectServerError(looped.value, "Execution was terminated");
+    try evaluateUntil(&fx, fx.page_session, "String(w.jobB) + ' ' + String(w.timerB)", "1 1", 3000);
+}
