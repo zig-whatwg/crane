@@ -295,7 +295,7 @@ system state (defaults allowed), console output.
 |---|---|---|---|---|
 | `persistent_storage` | native | native | native | stores in memory; StorageManager.persisted() false (Storage 5) |
 | `file_urls` | native on macOS, unsupported on iOS (sandbox) | native | native | Fetch 4.3 scheme fetch "file": network error |
-| `system_trust_store` | native (SecTrust, decision 6) | emulated (distro CA bundle: no revocation, no enterprise roots) | as its host OS | only `extra_trust_anchors_pem` trusted |
+| `system_trust_store` | native on macOS: the trust settings domains' anchors and denials through Security.framework, read as Chrome and Firefox read them (not SecTrust: [ruling tls1-5], 6.7); unsupported on iOS, which has no trust settings API (decision 6 open there) | emulated (the distribution's CA bundle, which carries update-ca-certificates' and update-ca-trust's local roots: no revocation, no NSS database) | emulated (the host's bundle, or a test's fake trust settings per Browser: `platform.adapter.setTrustStore`) | only `extra_trust_anchors_pem` trusted |
 | `http2` / `http3` | native when built with nghttp2 / unsupported | same | same | HTTP-network fetch step 8.3: an HTTP/2-only request is a network error / HTTP/1.1 and 2 only |
 | `brotli` | native (vendored Google Brotli) | native (same) | native (same) | CompressionStream/DecompressionStream reject "brotli"; the static HTTP backend does not advertise or decode br |
 | `deflate_decoding` | native (the zlib build.zig.zon pins, linked by the bundled libcurl); unsupported with -Dsystem-curl | same | same | Fetch's gzip and deflate content codings decode with Zig's std.compress.flate (slower: 1.317x the instructions on a 1 MB body) |
@@ -482,6 +482,7 @@ them behind the port; only curl's multi calls are the kit's so far.
 | `sendWebSocketFrame` | `(socket, kind, bytes: Bytes) WebSocketError!usize` | agent | Partial writes: returns accepted payload bytes; WouldBlock accepted nothing. The existing API queue accounts for bufferedAmount. |
 | `receiveWebSocketFrame` | `(socket, buffer: []u8) WebSocketError!WebSocketChunk` | agent | Borrowed bytes in caller's buffer, frame kind, bytes left and fragmentation. WouldBlock/ConnectionLost are distinct. |
 | `closeWebSocket`, `releaseWebSocket` | `(socket, code, reason: Str) void`, `(socket) void` | agent | |
+| `systemTrustAnchors` [system_trust_store] | `(allocator, browser: ?*BrowserPlatform, sink: TrustAnchorSink) void` | ANY | Every certificate the platform's TLS trust store trusts as a root for server authentication (`TrustAnchorKind.trusted`) and every one it denies (`.denied`), DER, BORROWED for the `sink.add` call, all before return. `browser` null: the host's own requests. kit/curl's trust store reads it through the Browser's network context (`fetch.network.platformTrustSource`) once per Browser, at the Browser's first TLS handshake, and builds the Browser's chain: the trusted, then `extra_trust_anchors_pem`, less every denied one; a denied certificate anywhere on a server's chain fails it. darwin: the user, admin and system trust settings domains (Security.framework); linux: the distribution's bundle; Windows (a future platform): the ROOT and Disallowed stores. Unsupported: nothing handed. |
 
 WebSockets use the existing owned-timer pump, independently of the not-yet-migrated fetch/event-loop port. Releasing the transport cancels synchronously and cannot deliver a late callback. HTTP/1.1 uses curl's GET/101 handshake and RFC6455 frames. RFC8441 is not implemented yet: browser-equivalent selection needs access to fetch's existing HTTP/2 sessions and their CONNECT settings, which curl's public WebSocket API does not expose. A future HTTP/2 transport returns its real 2xx status, never a synthetic 101.
 
@@ -490,9 +491,16 @@ preference, timeouts, `require_http2`. `HttpResponseHead`: status, status messag
 order (1xx blocks apart), header byte count, remote address, connection reused, and the Resource Timing
 marks (DNS, connect, TLS, request start, first byte). `HttpError` keeps the native cause an allowlisted
 retry needs (docs/lessons/spec-compliance-a-network-error-may-need-a-native-cause.md). TLS verification
-is the platform's: the system trust store where `system_trust_store` is native (darwin: SecTrust over
-the chain through mbedTLS's verify callback, Security.framework linked - decision 6), plus
-`extra_trust_anchors_pem`.
+is kit/curl's (mbedTLS) against the platform's trust anchors (`systemTrustAnchors`) plus
+`extra_trust_anchors_pem`, less what the platform denies - Chrome's shape: its own verifier over a
+platform trust store beside its root store, whose distrust wins (net/cert/internal/trust_store_mac.cc,
+system_trust_store.cc). On macOS the anchors are the trust settings domains' (GitHub #132: a root a
+TLS-inspecting agent, antivirus or a developer proxy installs in the Keychain is trusted; one marked
+"Never Trust" is refused, even a public one), as Chrome and Firefox (EnterpriseRoots.cpp) read them.
+Decision 6 named SecTrust over the chain in mbedTLS's verify callback; macOS takes the anchors instead
+([ruling tls1-5], 2026-12-04): SecTrustEvaluate can block on AIA and OCSP fetches inside the network
+thread curl drives every transfer of the Browser from. iOS has no trust settings API, so decision 6
+stays open there until iOS resumes.
 
 #### 6.7.1 Incremental Brotli [brotli]
 
@@ -913,7 +921,7 @@ clipboard-write, geolocation, and the rest.
 
 **darwin** (macOS and iOS), following its link plan (10.1): libSystem's clocks, entropy and threads
 (`mach_absolute_time`, `arc4random_buf`, pthreads with QoS); kit/curl with mbedTLS for the transport
-(decision 5) and SecTrust for trust (decision 6); the system SQLite for storage on both macOS and iOS
+(decision 5) and, for trust, macOS's trust settings domains (`systemTrustAnchors`; decision 6's SecTrust set aside on macOS, open for iOS); the system SQLite for storage on both macOS and iOS
 (today's macOS LevelDB comes from Homebrew, not the system, and cannot ship); the system zlib;
 CommonCrypto and SecKey where they cover an algorithm, kit/crypto for the rest; the clipboard, built in
 today (kit/memory_clipboard per Browser, D2) and the system pasteboard if the adapter links out later;
@@ -1069,7 +1077,7 @@ line, `-- --update` is refused, and so is `tools/build_neutral_baseline.txt` if 
 | Item | System library | Available | Acceptable? | Static fallback | Default |
 |---|---|---|---|---|---|
 | clocks, entropy, threads, files, memory pressure, QoS | libSystem (`mach_absolute_time`, `arc4random_buf`, pthreads, `pthread_set_qos_class_self_np`, libdispatch memory-pressure sources) | both | yes - the OS itself; Apple requires libSystem dynamically | none | dynamic |
-| TLS trust | Security.framework SecTrust (`SecTrustCreateWithCertificates`, `SecTrustEvaluateWithError` - in both SDKs) | both | yes - the system roots and MDM-installed roots (decision 6) | kit/curl's anchor-file verification | dynamic |
+| TLS trust | Security.framework trust settings (`SecTrustSettingsCopyCertificates`, `SecTrustSettingsCopyTrustSettings`, `SecCertificateCopyData` - macOS only) | macOS | yes - the system roots and the locally installed and MDM-installed ones, and their denials (`systemTrustAnchors`; SecTrust in the verify callback, decision 6, set aside on macOS by [ruling tls1-5]; iOS open) | kit/curl's anchor-file verification (`extra_trust_anchors_pem`) | dynamic |
 | TLS protocol | libboringssl.tbd (both SDKs, no public headers); Network.framework (both) | both | no for 0.1 - boringssl is private; Network.framework/URLSession do not expose what Fetch needs (raw header order, 1xx, HTTP/2-only refusal, transport timing) - decision 5 | mbedTLS (kit/curl) | static |
 | HTTP client | /usr/lib/libcurl.4.dylib, 8.7.1 (macOS SDK's curlver.h) | macOS only (no libcurl in the iOS SDK) | no - macOS's build has no WebSockets (`curl -V` lists no ws/wss), uses the deprecated SecureTransport/LibreSSL 3.3.6, and is pinned old | kit/curl | static |
 | HTTP/2 framing | nghttp2 (inside macOS's libcurl only; no libnghttp2 in either SDK) | - | no public library | static nghttp2 (build.zig `enable_http2`) | static |
@@ -1124,7 +1132,7 @@ RHEL and Arch are UNVERIFIED.
 |---|---|---|---|---|---|
 | clocks, entropy, threads, files | glibc (`clock_gettime`, `getrandom`, pthreads) | every glibc distro | yes | none (a musl build is fully static: `-Dplatform-static=all`) | dynamic |
 | TLS protocol and trust | OpenSSL 3: libssl3 3.0.22 (bookworm), libssl3t64 3.5.7 (trixie); 3.0.2 (22.04), 3.0.13 (24.04) | Debian, Ubuntu | yes - complete and trusted; kit/curl's ALPN read and verify hook are mbedTLS-specific today (src/fetch/network/curl_backend.zig:1131-1143), so this waits for kit/curl's OpenSSL backend | mbedTLS (kit/curl) | static until kit/curl supports OpenSSL, then dynamic |
-| CA certificates | the distro bundle file (/etc/ssl/certs/ca-certificates.crt on Debian and Ubuntu; Fedora and RHEL paths UNVERIFIED) | - | data, not a library | `extra_trust_anchors_pem` | - |
+| CA certificates | the distro bundle file (/etc/ssl/certs/ca-certificates.crt on Debian and Ubuntu; Fedora and RHEL paths UNVERIFIED), read by `systemTrustAnchors`. Chrome on Linux reads NSS's ~/.pki/nssdb beside its root store and never the bundle (net/cert/internal/trust_store_nss.cc); Crane reads the bundle, the system's store, which carries update-ca-certificates' local roots - NSS's database holds what was imported into Chrome or NSS applications | - | data, not a library | `extra_trust_anchors_pem` | - |
 | HTTP client | libcurl4 7.88.1 (bookworm), libcurl4t64 8.14.1 (trixie); 7.81.0 (22.04), 8.5.0 (24.04), 8.18.0 (26.04) | all | no by default - WebSockets became official only in curl 8.11.0 (curl's 8.11.0 changelog), so bookworm, 22.04 and 24.04 lack it; whether trixie's and 26.04's builds enable WebSockets is UNVERIFIED. A build-time choice on distros that have it | kit/curl | static |
 | HTTP/2 framing | libnghttp2-14 1.52.0 (bookworm), 1.64.0 (trixie) | Debian (Ubuntu UNVERIFIED) | yes | static nghttp2 | dynamic |
 | zlib | zlib1g 1.2.13 (bookworm), 1.3.1 (trixie) | all | yes | static zlib | dynamic |
