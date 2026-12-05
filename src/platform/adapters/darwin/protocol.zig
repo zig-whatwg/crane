@@ -57,6 +57,14 @@ const font_decoding = builtin.os.tag.isDarwin() and for (platform_options.platfo
 } else true;
 const fonts = if (font_decoding) @import("fonts.zig") else headless;
 
+/// macOS's TLS trust store: its trust settings domains through
+/// Security.framework (trust_anchors.zig, GitHub #132). Not on iOS, which
+/// has no trust settings API (kit/headless: no platform anchors, as before),
+/// nor when this platform is built for another OS, as the conformance test
+/// builds every platform on its host.
+const trust_settings = builtin.os.tag == .macos;
+const trust_anchors = if (trust_settings) @import("trust_anchors.zig") else headless;
+
 /// kit/image_decoding's built-in decoders - PNG, BMP and GIF in Zig, JPEG and
 /// SVG through kit/image_codecs (D1, the user 2026-11-09) - unless
 /// image_decoding is compiled out: then kit/headless's answers, every image
@@ -211,6 +219,9 @@ pub const protocol = struct {
         if (media_decoding_built_in) c.media_decoding = .native;
         // CoreText, after kit/sfnt's sanitizing (fonts.zig).
         if (font_decoding) c.font_decoding = .native;
+        // The trust settings domains' anchors and denials on macOS
+        // (trust_anchors.zig), Chrome's and Firefox's reading of them.
+        if (trust_settings) c.system_trust_store = .native;
         // HTML's PDF viewer supported (the user, 2026-11-14: on in Crane's
         // default platforms, as in Chrome, Firefox and Safari): a PDF in a
         // navigable is the inline PDF viewer document Crane makes; drawing it
@@ -301,6 +312,7 @@ pub const protocol = struct {
     pub const cancelTransfer = curl.cancelTransfer;
     pub const pauseTransfer = curl.pauseTransfer;
     pub const resumeTransfer = curl.resumeTransfer;
+    pub const systemTrustAnchors = trust_anchors.systemTrustAnchors;
     pub const openWebSocket = curl.openWebSocket;
     pub const pollWebSocketHandshake = curl.pollWebSocketHandshake;
     pub const receiveWebSocketFrame = curl.receiveWebSocketFrame;
