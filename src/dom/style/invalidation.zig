@@ -355,10 +355,20 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // (StyleEngine::ShouldSkipInvalidationFor).
     if (engine.resolving) return;
     // An invalidated element's descendants and pseudo-elements follow it
-    // through the serial chain (Cached.parent_serial), and the serials are
-    // counted by the realm's animation registry: a realm no event loop runs
-    // has none, every serial is 0, and a parent resolved again would leave
-    // its children cached. There, every change stays document-wide.
+    // through the serial chain: each cached style records its parent's
+    // serial (Cached.parent_serial), and a parent resolved again takes a new
+    // one. The serials are counted on the realm's animation registry
+    // (effect_stack.nextStyleSerial: one counter per event loop, kept there
+    // so the StyleEngine embedded in Document's state does not grow; made
+    // first for an animated parent resolved alone, H-R3-ENGINE-KEY). Every
+    // window realm of a Browser's tab has a registry - the tab's frame
+    // clock's (browser/rendering.zig `framesOf`, made on first use) - so a
+    // document with no browsing context in such a realm (DOMParser's,
+    // createHTMLDocument's, a template's contents) is handled too. A realm
+    // no event loop runs has none: tests/v8's standalone harness (and a
+    // worker's realm, which has no styled document). There every serial is
+    // 0, the chain never moves, and a parent resolved again would leave its
+    // children cached - so every change stays document-wide, as before.
     if (@import("../animations/registry.zig").of(document.ctx) == null) return;
     // An element of a use element's shadow tree matches another tree's
     // sheets (svg_use_shadow.ruleSourceOf): not modelled.
