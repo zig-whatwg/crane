@@ -699,6 +699,8 @@ const exactness_fixture =
     \\  u + u i { color: rgb(82, 0, 0); }
     \\  .x + b { border-top-color: rgb(83, 0, 0); }
     \\  b + u + b i { color: rgb(84, 0, 0); }
+    \\  s + q + s i { color: rgb(85, 0, 0); }
+    \\  s + q { background-color: rgb(86, 0, 0); }
     \\</style>`;
     \\let n = 0;
     \\const tag = (name, extra) => '<' + name + ' data-n="' + (n++) + '"' + (extra || '') + '>';
@@ -723,6 +725,10 @@ const exactness_fixture =
     \\html += tag('div', ' class="e"') + '</div>';
     \\// Siblings only `+` and `~` relate (no positional rule reads a b or a u,
     \\// and nothing else is put in it): the adjacency invalidation alone.
+    \\// Siblings only `+` rules relate, one a run of two: no `~` reads them,
+    \\// so the next element and the one its run reaches are all the
+    \\// invalidation has.
+    \\html += tag('p', ' id="chain"') + tag('s') + '</s>' + tag('q') + '</q>' + tag('s') + tag('i') + 'i</i></s>' + tag('q') + '</q>' + tag('s') + tag('i') + 'i</i></s></p>';
     \\html += tag('p', ' id="adjacent"') + tag('b') + '</b>' + tag('u') + tag('i') + 'i</i></u>' + tag('b') + tag('i') + 'i</i></b>' + tag('u') + '</u>' + tag('b') + tag('i') + 'i</i></b></p>';
     \\document.body.innerHTML = html;
     \\const host1 = document.getElementById('host1');
@@ -749,7 +755,7 @@ const exactness_fixture =
     \\  .deep.a ~ .deep2 { color: rgb(34, 0, 0); }
     \\  .deep.b { color: rgb(43, 0, 0); }
     \\</style>` + tag('div', ' class="deep"') + tag('slot') + '</slot></div>' + tag('div', ' class="deep2"') + '</div>';
-    \\globalThis.lightTargets = Array.from(document.querySelectorAll('body *:not(#adjacent, #adjacent *)'));
+    \\globalThis.lightTargets = Array.from(document.querySelectorAll('body *:not(#adjacent, #adjacent *, #chain, #chain *)'));
     \\globalThis.shadowTargets = Array.from(root1.querySelectorAll('*:not(style)')).concat(Array.from(root2.querySelectorAll('*:not(style)')));
     \\globalThis.targets = lightTargets.concat(shadowTargets);
     \\globalThis.other = document.implementation.createHTMLDocument('');
@@ -778,7 +784,7 @@ const exactness_fixture =
     \\  // slots are what light children assigned to a slot inherit through.
     \\  const shadow = rand(3) === 0;
     \\  const e = shadow ? pick(shadowTargets) : pick(targets);
-    \\  const k = rand(27);
+    \\  const k = rand(31);
     \\  if (k <= 8) { change(e, shadow ? ['a', 'b', 'c', 'd', 'inh', 'zz'] : names); return; }
     \\  if (k >= 15) { structural(k); return; }
     \\  // A change the invalidation does not model: the document's styles.
@@ -884,15 +890,27 @@ const exactness_fixture =
     \\    targets.push(control);
     \\    return;
     \\  }
-    \\  if (k === 25 || k === 26) {
-    \\    // The b and u siblings: one inserted at any position (with an i in
-    \\    // it, or classed), removed, or its class toggled.
-    \\    const holder = document.getElementById('adjacent');
+    \\  if (k === 29 || k === 30) {
+    \\    // The dir=auto element's first text: its first strong character
+    \\    // decides its direction, and its descendants' :dir().
+    \\    const auto = document.querySelector('[dir="auto"]');
+    \\    if (!auto) return;
+    \\    const first = auto.firstChild;
+    \\    if (first && first.nodeType === 3 && rand(3)) first.data = pick(['abc', '\u05d0', '', '1']);
+    \\    else if (rand(2)) auto.prepend(pick(['abc', '\u05d0'])); else if (first) first.remove();
+    \\    return;
+    \\  }
+    \\  if (k >= 25 && k <= 28) {
+    \\    // The b and u siblings (`+` and `~`), or the s and q siblings (`+`
+    \\    // alone): one inserted at any position (with an i in it, or
+    \\    // classed), removed, or its class toggled.
+    \\    const chain = k >= 27;
+    \\    const holder = document.getElementById(chain ? 'chain' : 'adjacent');
     \\    const kids = Array.from(holder.children);
     \\    const op = rand(4);
     \\    if (op === 0 && kids.length) { pick(kids).remove(); return; }
     \\    if (op === 1 && kids.length) { pick(kids).classList.toggle('x'); return; }
-    \\    const fresh = document.createElement(rand(2) ? 'b' : 'u');
+    \\    const fresh = document.createElement(chain ? (rand(2) ? 's' : 'q') : (rand(2) ? 'b' : 'u'));
     \\    fresh.dataset.n = String(n++);
     \\    if (rand(2)) { const i = document.createElement('i'); i.dataset.n = String(n++); fresh.append(i); }
     \\    if (rand(3) === 0) fresh.className = 'x';
