@@ -52,7 +52,8 @@
 //! attribute off the allowlist, a namespaced one, a name a selector reaches
 //! in a way not modelled, a selector it cannot read, an ancestor with no
 //! style state to mark, a change made while a style resolves, an element of
-//! a use element's shadow tree - and every change with nothing to gain (an
+//! a use element's shadow tree, a realm whose style serials are not
+//! counted (no animation registry) - and every change with nothing to gain (an
 //! element out of the document, a document whose style was never read)
 //! returns without handling the change, and
 //! the tree version's move makes every style of the document stale, as it
@@ -353,6 +354,12 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // attribute) is not modelled: Blink skips invalidation in style recalc
     // (StyleEngine::ShouldSkipInvalidationFor).
     if (engine.resolving) return;
+    // An invalidated element's descendants and pseudo-elements follow it
+    // through the serial chain (Cached.parent_serial), and the serials are
+    // counted by the realm's animation registry: a realm no event loop runs
+    // has none, every serial is 0, and a parent resolved again would leave
+    // its children cached. There, every change stays document-wide.
+    if (@import("../animations/registry.zig").of(document.ctx) == null) return;
     // An element of a use element's shadow tree matches another tree's
     // sheets (svg_use_shadow.ruleSourceOf): not modelled.
     if (inUseShadowTree(node)) return;
