@@ -62,11 +62,18 @@ fn keptFrame(comptime body: []const u8) []const u8 {
 }
 
 /// A frame whose unload sends a keepalive fetch of `bye` and whose
-/// beforeunload sends one of `before`.
+/// beforeunload records `before` in localStorage, which the same-origin page
+/// that replaces the frames' page reads. Not a fetch: a navigation's "abort a
+/// document" (navigate step 24.3) runs right after the beforeunload walk, and
+/// Crane cancels a fetch() call still on its way then, keepalive or not, so
+/// a beforeunload keepalive request reached the server only when it had left
+/// first (the walk's last frame lost the race twice in ~30 runs). That is a
+/// question of keepalive's lifetime, not of who hears beforeunload; unload's
+/// request is sent after the abort and never races.
 fn handlerFrame(comptime bye: []const u8, comptime before: []const u8, comptime body: []const u8) []const u8 {
     return "<!doctype html><title>frame</title>" ++ body ++ "<script>" ++
         "addEventListener('unload', () => fetch('" ++ bye ++ "', {keepalive: true}).catch(() => {}));" ++
-        "addEventListener('beforeunload', () => fetch('" ++ before ++ "', {keepalive: true}).catch(() => {}));" ++
+        "addEventListener('beforeunload', () => localStorage.setItem('" ++ before ++ "', '1'));" ++
         "</script>";
 }
 
@@ -133,10 +140,6 @@ const routes = [_]http.Route{
     .{ .path = "/bye-shadow", .content_type = "text/plain", .body = "b" },
     .{ .path = "/bye-holder", .content_type = "text/plain", .body = "b" },
     .{ .path = "/bye-held", .content_type = "text/plain", .body = "b" },
-    .{ .path = "/before-light", .content_type = "text/plain", .body = "b" },
-    .{ .path = "/before-shadow", .content_type = "text/plain", .body = "b" },
-    .{ .path = "/before-holder", .content_type = "text/plain", .body = "b" },
-    .{ .path = "/before-held", .content_type = "text/plain", .body = "b" },
     .{ .path = "/sb-top.html", .content_type = "text/html", .body = blocking_top },
     .{ .path = "/sb-slow.css", .content_type = "text/css", .body = "p { color: green }", .held = true },
     .{ .path = "/sb-light.html", .content_type = "text/html", .body = blockedFrame("/sb-ran-light") },
@@ -434,7 +437,16 @@ test "a navigation fires beforeunload in the frames in shadow trees, and destroy
     // Every frame heard beforeunload and unload: in the document tree, in a
     // shadow tree, in a frame's shadow tree.
     var missed = false;
-    for ([_][]const u8{ "/before-light", "/before-holder", "/before-held", "/before-shadow", "/bye-light", "/bye-holder", "/bye-held", "/bye-shadow" }) |path| {
+    const page = activeRealm(bc) orelse return error.NoRealm;
+    for ([_][]const u8{ "/before-light", "/before-holder", "/before-held", "/before-shadow" }) |key| {
+        const answer = try evaluateIn(page, "String(localStorage.getItem('" ++ key ++ "'))");
+        defer testing.allocator.free(answer);
+        if (!std.mem.eql(u8, answer, "1")) {
+            std.debug.print("unload1s: no beforeunload record {s}\n", .{key});
+            missed = true;
+        }
+    }
+    for ([_][]const u8{ "/bye-light", "/bye-holder", "/bye-held", "/bye-shadow" }) |path| {
         if (!try fixture.waitForRequest(path, 3000)) {
             std.debug.print("unload1s: no request {s}\n", .{path});
             missed = true;
