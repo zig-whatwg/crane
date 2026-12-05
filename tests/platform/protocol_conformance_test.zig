@@ -561,6 +561,77 @@ test "the in-memory clipboard is per Browser: two Browsers do not share it" {
     }
 }
 
+/// A read's provenance (lane clip1, [ruling clip1-1] R11): the origin that
+/// wrote the contents and the clipboard change count.
+const Provenance = struct {
+    origin: [64]u8 = undefined,
+    origin_len: usize = 0,
+    change_count: u64 = 0,
+    outcome: u8 = 0,
+
+    fn deliver(context: *anyopaque, items: *const platform.ClipboardItems) callconv(.c) void {
+        const self: *Provenance = @ptrCast(@alignCast(context));
+        self.outcome = 1;
+        const origin = items.origin.slice();
+        self.origin_len = @min(origin.len, self.origin.len);
+        @memcpy(self.origin[0..self.origin_len], origin[0..self.origin_len]);
+        self.change_count = items.change_count;
+    }
+
+    fn drop(context: *anyopaque) callconv(.c) void {
+        const self: *Provenance = @ptrCast(@alignCast(context));
+        self.outcome = 2;
+    }
+
+    fn of(browser: *platform.BrowserPlatform) !Provenance {
+        var back: Provenance = .{};
+        platform.readClipboard(browser, &clipboard_requester, &.{}, .{ .context = &back, .deliver = deliver, .drop = drop });
+        try testing.expectEqual(@as(u8, 1), back.outcome);
+        return back;
+    }
+};
+
+// Clipboard API 4 "the system clipboard has a clipboard change count, which
+// changes each time the system clipboard data is modified" (getType's stale
+// check, 7.2.3 step 8.1.1), and the origin a read is told so it can tell
+// same-origin data from another's - Gecko's data principal
+// (widget/nsBaseClipboard.cpp GetDataSnapshot), WebKit's
+// PasteboardCustomData origin (UIProcess/mac/WebViewImpl.mm
+// requestDOMPasteAccess).
+test "a clipboard read names the origin that wrote the contents and a change count every write moves" {
+    if (platform.capabilities.clipboard == .unsupported) {
+        try testing.expect(comptime compiledOut("clipboard"));
+    } else {
+        const allocator = testing.allocator;
+        const browser = try platform.createBrowserPlatform(allocator, &.{}, no_events);
+        defer platform.destroyBrowserPlatform(browser);
+        const empty = try Provenance.of(browser);
+        try testing.expectEqual(@as(usize, 0), empty.origin_len);
+
+        const representations = [_]platform.ClipboardRepresentation{.{ .mime_type = platform.Str.from("text/plain"), .data = platform.Bytes.from("a") }};
+        const item = [_]platform.ClipboardEntry{.{ .ptr = &representations, .len = 1 }};
+        var writer = clipboard_requester;
+        writer.origin = platform.Str.from("https://writer.test");
+        var written: u8 = 0;
+        platform.writeClipboard(browser, &writer, &.{ .ptr = &item, .len = 1 }, .{ .context = &written, .deliver = keepUnit, .drop = dropped });
+        try testing.expectEqual(@as(u8, 1), written);
+        const first = try Provenance.of(browser);
+        try testing.expectEqualStrings("https://writer.test", first.origin[0..first.origin_len]);
+        try testing.expect(first.change_count != empty.change_count);
+        // A read changes nothing.
+        try testing.expectEqual(first.change_count, (try Provenance.of(browser)).change_count);
+
+        // Another write, from another origin, moves the count again.
+        writer.origin = platform.Str.from("https://other.test");
+        written = 0;
+        platform.writeClipboard(browser, &writer, &.{ .ptr = &item, .len = 1 }, .{ .context = &written, .deliver = keepUnit, .drop = dropped });
+        try testing.expectEqual(@as(u8, 1), written);
+        const second = try Provenance.of(browser);
+        try testing.expectEqualStrings("https://other.test", second.origin[0..second.origin_len]);
+        try testing.expect(second.change_count != first.change_count);
+    }
+}
+
 // The user's ruling D1 (2026-11-09), and the architecture of 21:09 UTC: "our
 // default platform for running wpt should get its own implementation of these
 // things ... The platform itself that is compiled in will decide if these
