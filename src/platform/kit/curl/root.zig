@@ -110,6 +110,7 @@ pub fn resumeTransfer(handle: *platform.EventLoopPort, transfer: *platform.Trans
 // no event-loop port callbacks, so cancellation is synchronous with release.
 /// The host's own blocking requests (platform.hostRequestBlocking).
 pub const hostRequestBlocking = @import("host_request.zig").hostRequestBlocking;
+pub const hostTrustAnchorCount = @import("host_request.zig").hostTrustAnchorCount;
 
 const websocket = @import("websocket.zig");
 pub const openWebSocket = websocket.open;

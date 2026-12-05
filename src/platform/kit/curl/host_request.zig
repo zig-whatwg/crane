@@ -2,8 +2,10 @@
 //! host makes for itself - today the opt-in crash reports (GitHub #129) -
 //! never a web fetch. One blocking libcurl easy transfer on the calling
 //! thread, with the options every handle of the kit takes (options.apply)
-//! and the system trust chain (trust.zig's Store with no extra anchors), so
-//! it reaches the same servers a page's fetch would, through the same TLS.
+//! and the platform's trust store (platform.systemTrustAnchors for no
+//! Browser, GitHub #132: macOS's Keychain roots and "Never Trust", a
+//! TLS-inspecting proxy's root), so a crash report trusts what the browser
+//! trusts and reaches the servers a page's fetch would.
 //! The fetch port that recipe step 2 brings (startTransfer) may absorb it.
 
 const std = @import("std");
@@ -19,6 +21,36 @@ const c = @import("curl_c");
 fn discard(data: [*c]u8, size: usize, count: usize, context: ?*anyopaque) callconv(.c) usize {
     _ = .{ data, context };
     return size * count;
+}
+
+/// Where the host's requests take their trust anchors: the platform's trust
+/// store for no Browser (lane tls1's wiring; kit/curl cannot import fetch).
+pub const host_trust_source: trust.Source = .{ .context = null, .read = readPlatformTrustAnchors };
+
+fn readPlatformTrustAnchors(context: ?*anyopaque, allocator: std.mem.Allocator, collector: *trust.Collector) void {
+    _ = context;
+    platform.systemTrustAnchors(allocator, null, .{ .context = collector, .add = addPlatformTrustAnchor });
+}
+
+fn addPlatformTrustAnchor(context: ?*anyopaque, kind: platform.TrustAnchorKind, der: platform.Bytes) callconv(.c) void {
+    const collector: *trust.Collector = @ptrCast(@alignCast(context.?));
+    collector.add(switch (kind) {
+        .trusted => .trusted,
+        .denied => .denied,
+    }, der.slice());
+}
+
+/// How many trusted certificates the host's requests read from the
+/// platform (`host_trust_source`): a test's view of the wiring.
+pub fn hostTrustAnchorCount(allocator: std.mem.Allocator) usize {
+    var collector: trust.Collector = .{ .allocator = allocator };
+    host_trust_source.read(null, allocator, &collector);
+    defer {
+        for (collector.trusted.items) |certificate| allocator.free(certificate);
+        collector.trusted.deinit(allocator);
+        collector.denied.deinit(allocator);
+    }
+    return collector.trusted.items.len;
 }
 
 pub fn hostRequestBlocking(allocator: std.mem.Allocator, request: *const platform.HostRequest) platform.HostRequestError!u16 {
@@ -39,8 +71,10 @@ pub fn hostRequestBlocking(allocator: std.mem.Allocator, request: *const platfor
         list = c.curl_slist_append(list, line.ptr) orelse return error.OutOfMemory;
     }
 
-    // The system's roots, as a handle made without a Browser trusts them.
+    // The platform's trust store, as a Browser's connections read it
+    // (fetch.network.network_context.platformTrustSource), for no Browser.
     var store = trust.Store.init(allocator);
+    store.source = host_trust_source;
     defer store.deinit();
     try options.apply(easy, allocator, .{ .trust = &store });
 

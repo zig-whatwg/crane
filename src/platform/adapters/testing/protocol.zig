@@ -535,6 +535,13 @@ pub const protocol = struct {
         return posix.logDirectoryFor(allocator, directory, os, home, xdg_state_home);
     }
 
+    /// Test control: how many trusted certificates the host's own requests
+    /// (hostRequestBlocking) read from systemTrustAnchors for no Browser
+    /// (kit/curl host_request.zig).
+    pub fn hostTrustAnchorCount(allocator: std.mem.Allocator) usize {
+        return curl.hostTrustAnchorCount(allocator);
+    }
+
     /// Test control: platform.defaultConfigDirectory's rule for an OS, a
     /// home and an $XDG_CONFIG_HOME, not this process's environment
     /// (kit/posix/root.zig configDirectoryFor). OWNED.
