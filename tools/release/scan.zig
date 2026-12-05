@@ -25,13 +25,23 @@ const Allocator = std.mem.Allocator;
 /// pinned toolchain (crane-toolchains/) and Zig's global cache in a home
 /// (.cache/zig, .cache/zig-017). Host names are not listed: "server1"
 /// matches inside V8's symbols ("...Observer1...").
+///
+/// Each is a path component - "/" before it - so that a name a build
+/// machine's directory shares with a shipped string is not taken for a
+/// path: the crash reporter's client string is "crane-nightly/<version>"
+/// (tools/crane.zig: `.client = build_info.name ++ "/" ++
+/// build_info.version`, sent as tools/crash_report.zig's sentry_client), and
+/// the nightly of 2026-12-05 failed every asset on it (queue 242). A
+/// compiler records absolute directories (DW_AT_comp_dir, __FILE__, a debug
+/// map's objects), and a builder path under the home is found by the home
+/// itself.
 pub const layout_names = [_][]const u8{
-    "crane-work/",
-    "crane-caches/",
-    "crane-release-assets/",
-    "crane-nightly/",
-    "crane-toolchains/",
-    ".cache/zig",
+    "/crane-work/",
+    "/crane-caches/",
+    "/crane-release-assets/",
+    "/crane-nightly/",
+    "/crane-toolchains/",
+    "/.cache/zig",
 };
 
 /// A user name shorter than this is not searched for on its own: a two- or
