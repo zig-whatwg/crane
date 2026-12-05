@@ -637,3 +637,37 @@ test "hung tab 14: an abort that reaches a tab's event listener at its last inte
     termed.deinit();
     try evaluateUntil(&fx, fx.page_session, "String(w.jobB) + ' ' + String(w.timerB)", "1 1", 3000);
 }
+
+test "hung tab 15: a ResizeObserver callback that terminateExecution ends inside the rendering update leaves no script of its frame open - the frame ends, and the tab renders and runs script after" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+    try evaluateUntil(&fx, fx.page_session, "document.visibilityState", "visible", 5000);
+
+    // The crawl's own shape (the post-mortem of the crash: a user callback
+    // the abort ended after the style step): a ResizeObserver's callback
+    // runs inside the rendering update, where step 16 broadcasts the active
+    // resize observations after the style step, and nothing after it
+    // performs a checkpoint before step 21 - unless the callback's own clean
+    // up after running script does. A target's first observation is always
+    // active (its last reported size starts at -1 x -1, as in Chrome). The
+    // callback would run 1.5 s, a long animation frame; the abort ends it
+    // 0.4 s in. The animation frame request makes the rendering update come;
+    // its callback runs in step 14, before the observer's.
+    const armed = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"new ResizeObserver(() => { const e = Date.now() + 1500; while (Date.now() < e); }).observe(document.body); requestAnimationFrame(() => {}); 'armed'\",\"returnByValue\":true}", fx.page_session);
+    const armed_answer = try expectAnswer(&fx, armed, 5000, "the evaluate that arms the observer");
+    armed_answer.deinit();
+    sleepMs(400);
+    const term = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
+    const termed = try expectAnswer(&fx, term, 3000, "Runtime.terminateExecution");
+    termed.deinit();
+
+    // The frame the callback ran in ended, and the Browser goes on: the tab
+    // runs script, and a later frame runs its animation frame callback.
+    try evaluateUntil(&fx, fx.page_session, "String(5 + 5)", "10", 5000);
+    const asked = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"requestAnimationFrame(() => { window.framed = 1; }); 'asked'\",\"returnByValue\":true}", fx.page_session);
+    const asked_answer = try expectAnswer(&fx, asked, 5000, "the requestAnimationFrame evaluate");
+    asked_answer.deinit();
+    try evaluateUntil(&fx, fx.page_session, "String(window.framed)", "1", 5000);
+}
