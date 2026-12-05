@@ -470,7 +470,7 @@ const Machine = struct {
     /// Print what a failed fixture test needs: the run's output, the server's
     /// count, and the log directory's files.
     fn dump(m: *Machine, r: ?std.process.RunResult, server: *capture.Server) void {
-        if (r) |run| std.debug.print("\nfixture term: {any}\nstdout:\n{s}\nstderr:\n{s}\n", .{ run.term, run.stdout, run.stderr });
+        if (r) |result| std.debug.print("\nfixture term: {any}\nstdout:\n{s}\nstderr:\n{s}\n", .{ result.term, result.stdout, result.stderr });
         std.debug.print("server: received {d}, answered {d}\n", .{ server.received.load(.acquire), server.answered.load(.acquire) });
         for ([_][]const u8{ "crashes.log", report.pending_file_name, report.sent_file_name, "reporter-ran" }) |name| {
             const bytes = m.read(name) catch continue;
