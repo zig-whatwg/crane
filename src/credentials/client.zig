@@ -308,10 +308,6 @@ pub const Ceremony = struct {
     realm: runtime.Context,
     kind: Kind,
     capability: engine.PromiseCapability,
-    /// The document the settle task is for (HTML 8.1.7.1: a task whose
-    /// document is not fully active waits; one that is gone is dropped).
-    document: ?*Instance = null,
-    document_generation: u64 = 0,
     signal: ?*Instance = null,
     signal_generation: u64 = 0,
     timer: ?runtime.TimerInterface = null,
@@ -389,7 +385,7 @@ pub const Ceremony = struct {
     /// and the task owns its promise and its memory.
     fn settle(self: *Ceremony, outcome: Outcome) void {
         self.detach();
-        const loop = self.realm.getOptionalEventLoop();
+        const has_loop = self.realm.getOptionalEventLoop() != null;
         const task = self.registry.allocator.create(SettleTask) catch {
             outcome.release();
             engine.releasePromiseCapability(&self.capability);
@@ -397,15 +393,12 @@ pub const Ceremony = struct {
             return;
         };
         task.* = .{ .ceremony = self, .outcome = outcome };
-        if (loop) |l| {
-            l.queueTask(.{
-                .callback = SettleTask.run,
-                .context = task,
-                .drop = SettleTask.dropped,
-                .document = self.document,
-                .document_generation = self.document_generation,
-                .source = .dom_manipulation,
-            });
+        // Credential Management 2.5.1 (and 2.5.3, 2.5.4 steps 4.2/4.4) "queue
+        // a task on global's DOM manipulation task source" - a global task
+        // given the Window (runtime.global_tasks), no longer the Document of
+        // the moment: they differ only for a Window reused for a new document.
+        if (has_loop) {
+            runtime.global_tasks.queueRealmGlobalTask(self.realm, .dom_manipulation, SettleTask.run, task, SettleTask.dropped) catch SettleTask.dropped(task);
         } else SettleTask.run(task);
     }
 
@@ -1091,8 +1084,6 @@ pub fn create(container: *Instance, options: dictionaries.CredentialCreationOpti
     if (registry.active(realm)) return rejected(realm, domFailure("NotAllowedError", "A request is already pending."));
     // 16-17. Active; p.
     const ceremony = try Ceremony.create(registry, realm, .create);
-    ceremony.document = window.document;
-    ceremony.document_generation = runtime.SlabAllocator.generationOf(window.document);
     const promise = engine.retainValue(realm, ceremony.capability.promiseValue().?) catch |err| {
         ceremony.drop();
         return err;
@@ -1331,8 +1322,6 @@ pub fn get(container: *Instance, options: dictionaries.CredentialRequestOptions)
     }
     // 15-16.
     const ceremony = try Ceremony.create(registry, realm, .get);
-    ceremony.document = window.document;
-    ceremony.document_generation = runtime.SlabAllocator.generationOf(window.document);
     const promise = engine.retainValue(realm, ceremony.capability.promiseValue().?) catch |err| {
         ceremony.drop();
         return err;
@@ -1453,8 +1442,6 @@ pub fn store(container: *Instance, credential: *Instance) !JSValue {
     if (registry.active(realm)) return rejected(realm, domFailure("NotAllowedError", "A request is already pending."));
     // 6, 8.
     const ceremony = try Ceremony.create(registry, realm, .store);
-    ceremony.document = window.document;
-    ceremony.document_generation = runtime.SlabAllocator.generationOf(window.document);
     const promise = engine.retainValue(realm, ceremony.capability.promiseValue().?) catch |err| {
         ceremony.drop();
         return err;
