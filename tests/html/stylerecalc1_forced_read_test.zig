@@ -694,6 +694,11 @@ const exactness_fixture =
     \\  textarea:placeholder-shown { color: rgb(70, 0, 0); }
     \\  form:invalid { background-color: rgb(71, 0, 0); }
     \\  :default { opacity: 0.45; }
+    \\  b + u { color: rgb(80, 0, 0); }
+    \\  u ~ b { background-color: rgb(81, 0, 0); }
+    \\  u + u i { color: rgb(82, 0, 0); }
+    \\  .x + b { border-top-color: rgb(83, 0, 0); }
+    \\  b + u + b i { color: rgb(84, 0, 0); }
     \\</style>`;
     \\let n = 0;
     \\const tag = (name, extra) => '<' + name + ' data-n="' + (n++) + '"' + (extra || '') + '>';
@@ -716,6 +721,9 @@ const exactness_fixture =
     \\html += tag('textarea', ' placeholder="p"') + '</textarea>';
     \\html += tag('form') + tag('input', ' required') + tag('button') + 'go</button></form>';
     \\html += tag('div', ' class="e"') + '</div>';
+    \\// Siblings only `+` and `~` relate (no positional rule reads a b or a u,
+    \\// and nothing else is put in it): the adjacency invalidation alone.
+    \\html += tag('p', ' id="adjacent"') + tag('b') + '</b>' + tag('u') + tag('i') + 'i</i></u>' + tag('b') + tag('i') + 'i</i></b>' + tag('u') + '</u>' + tag('b') + tag('i') + 'i</i></b></p>';
     \\document.body.innerHTML = html;
     \\const host1 = document.getElementById('host1');
     \\const root1 = host1.attachShadow({ mode: 'open' });
@@ -741,7 +749,7 @@ const exactness_fixture =
     \\  .deep.a ~ .deep2 { color: rgb(34, 0, 0); }
     \\  .deep.b { color: rgb(43, 0, 0); }
     \\</style>` + tag('div', ' class="deep"') + tag('slot') + '</slot></div>' + tag('div', ' class="deep2"') + '</div>';
-    \\globalThis.lightTargets = Array.from(document.querySelectorAll('body *'));
+    \\globalThis.lightTargets = Array.from(document.querySelectorAll('body *:not(#adjacent, #adjacent *)'));
     \\globalThis.shadowTargets = Array.from(root1.querySelectorAll('*:not(style)')).concat(Array.from(root2.querySelectorAll('*:not(style)')));
     \\globalThis.targets = lightTargets.concat(shadowTargets);
     \\globalThis.other = document.implementation.createHTMLDocument('');
@@ -770,7 +778,7 @@ const exactness_fixture =
     \\  // slots are what light children assigned to a slot inherit through.
     \\  const shadow = rand(3) === 0;
     \\  const e = shadow ? pick(shadowTargets) : pick(targets);
-    \\  const k = rand(25);
+    \\  const k = rand(27);
     \\  if (k <= 8) { change(e, shadow ? ['a', 'b', 'c', 'd', 'inh', 'zz'] : names); return; }
     \\  if (k >= 15) { structural(k); return; }
     \\  // A change the invalidation does not model: the document's styles.
@@ -874,6 +882,22 @@ const exactness_fixture =
     \\    if (rand(2)) form.prepend(control); else form.append(control);
     \\    lightTargets.push(control);
     \\    targets.push(control);
+    \\    return;
+    \\  }
+    \\  if (k === 25 || k === 26) {
+    \\    // The b and u siblings: one inserted at any position (with an i in
+    \\    // it, or classed), removed, or its class toggled.
+    \\    const holder = document.getElementById('adjacent');
+    \\    const kids = Array.from(holder.children);
+    \\    const op = rand(4);
+    \\    if (op === 0 && kids.length) { pick(kids).remove(); return; }
+    \\    if (op === 1 && kids.length) { pick(kids).classList.toggle('x'); return; }
+    \\    const fresh = document.createElement(rand(2) ? 'b' : 'u');
+    \\    fresh.dataset.n = String(n++);
+    \\    if (rand(2)) { const i = document.createElement('i'); i.dataset.n = String(n++); fresh.append(i); }
+    \\    if (rand(3) === 0) fresh.className = 'x';
+    \\    const ref = kids.length ? pick(kids.concat([null])) : null;
+    \\    holder.insertBefore(fresh, ref);
     \\    return;
     \\  }
     \\  if (k === 24) {

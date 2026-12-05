@@ -150,10 +150,6 @@ pub const Features = struct {
     /// changed may keep its serial (C1); `ancestor` when its descendants
     /// match on it; a sibling relation when its later siblings do.
     structural: Structural = .{},
-    /// The longest run of `+` combinators in one selector (Blink's
-    /// MaxDirectAdjacentSelectors): how many elements after a change a
-    /// direct-adjacent match can reach.
-    max_direct_adjacent: u8 = 0,
 
     pub const Structural = struct {
         first_child: Relation = .{},
@@ -196,20 +192,17 @@ pub const Features = struct {
     fn addComplex(self: *Features, complex: *const selector.ComplexSelector, outer: Outer, in_has: bool) Allocator.Error!void {
         try self.addCompound(&complex.compound, outer, in_has);
         const pairs = complex.combinators;
-        // The relation of the compound right of combinator i (compound i),
-        // and the run of `+` combinators ending at it.
+        // The relation of the compound right of combinator i (compound i):
+        // for a sibling combinator, of the element whose earlier siblings it
+        // reads. A run of `+` reaches further through it - in `.a + .b +
+        // .c`, `.b`'s relation is `next` - so the elements a run of length n
+        // reaches after a change are the first and the n - 1 its relation
+        // names (Blink bounds the same walk by MaxDirectAdjacentSelectors).
         var right: Outer = outer;
-        var direct_run: u8 = 0;
         for (pairs, 0..) |*pair, i| {
             switch (pair.combinator) {
-                .NextSibling, .SubsequentSibling => {
-                    self.structural.adjacent = self.structural.adjacent.merge(structuralRelation(right, in_has));
-                    if (pair.combinator == .NextSibling) {
-                        direct_run +|= 1;
-                        self.max_direct_adjacent = @max(self.max_direct_adjacent, direct_run);
-                    } else direct_run = 0;
-                },
-                .Descendant, .Child => direct_run = 0,
+                .NextSibling, .SubsequentSibling => self.structural.adjacent = self.structural.adjacent.merge(structuralRelation(right, in_has)),
+                .Descendant, .Child => {},
             }
             // The compound left of combinator i; what joins it to the
             // compound on its right.
@@ -872,11 +865,13 @@ fn childListInvalidation(features: *const Features, parent: *NodeBase, node: *No
     // StyleEngine::ScheduleNthPseudoInvalidations; WebKit's
     // invalidateForForward/BackwardPositionalRules walk one side).
     if ((flags.forward and after != null) or (flags.backward and before != null)) {
+        // Every child: a sibling relation of the reads adds no element.
         const relation = features.structural.forward.merge(features.structural.backward);
+        if (relation.document) return false;
         var child = parent.firstChild();
         while (child) |c| : (child = c.next_sibling) {
             if (c == node or c.node_type != NodeBase.ELEMENT_NODE) continue;
-            if (!invalidateStructural(c, relation)) return false;
+            if (!invalidate(c, relation.subjectOnly() and !c.is_shadow_host)) return false;
         }
     }
     // :first-child: the element after it was first before an insertion,
@@ -887,19 +882,21 @@ fn childListInvalidation(features: *const Features, parent: *NodeBase, node: *No
     if (flags.last_child and after == null) if (before) |last| {
         if (!invalidateStructural(last, features.structural.last_child)) return false;
     };
-    // `+` and `~`: the elements after it read their earlier siblings - the
-    // next ones up to the longest run of `+`, or all of them for `~`
+    // `+` and `~`: the elements after it read their earlier siblings
     // (Blink's ScheduleInvalidationsForInsertedSibling and
-    // ScheduleInvalidationsForRemovedSibling, reduced to the flags).
-    if (flags.direct_adjacent or flags.indirect_adjacent) {
-        var reach: usize = if (flags.indirect_adjacent) std.math.maxInt(usize) else @max(features.max_direct_adjacent, 1);
+    // ScheduleInvalidationsForRemovedSibling, reduced to the flags). `~`:
+    // every following element. `+`: the next one, and the ones a longer
+    // run of `+` reaches from it (its relation's sibling bits).
+    if (flags.indirect_adjacent) {
+        const relation = features.structural.adjacent;
+        if (relation.document) return false;
         var at = after;
         while (at) |sibling| : (at = elementSibling(sibling, true)) {
-            if (reach == 0) break;
-            reach -= 1;
-            if (!invalidateStructural(sibling, features.structural.adjacent)) return false;
+            if (!invalidate(sibling, relation.subjectOnly() and !sibling.is_shadow_host)) return false;
         }
-    }
+    } else if (flags.direct_adjacent) if (after) |next_element| {
+        if (!invalidateStructural(next_element, features.structural.adjacent)) return false;
+    };
     return true;
 }
 
