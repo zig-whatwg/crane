@@ -230,6 +230,10 @@ pub fn processFiles(
     try ir.finish();
     // The legacy window aliases golden rule 2 leaves out (alias_removals.zig).
     try ir.removeWindowAliases(&@import("alias_removals.zig").table);
+    // The interface objects golden rule 2 leaves off some globals
+    // (interface_object_removals.zig; writer.zig writes them): a stale entry
+    // stops codegen.
+    try ir.checkInterfaceObjectRemovals(&@import("interface_object_removals.zig").table);
 
     std.debug.print("  ✓ Parsed {d} IDL files\n", .{parsed_files.items.len});
 
