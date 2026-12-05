@@ -577,8 +577,58 @@ pub const Contents = struct {
         focus: std.ArrayList(u32) = .empty,
         root: std.ArrayList(u32) = .empty,
         link: std.ArrayList(u32) = .empty,
+        /// The ::before, ::after and ::marker rules (also in `pseudo`),
+        /// filed by their subject compound's ID, class, attribute name or
+        /// type as an element's rules are: a request for one of those
+        /// pseudo-elements, and the question whether a rule can match one
+        /// at all, read only the rules the element's own keys select
+        /// (Blink's RuleSet buckets a pseudo-element rule by its subject
+        /// compound, rule_set.cc ExtractBestSelectorValues).
+        generated: Keyed = .{},
+
+        /// Rules filed by a key of their subject compound.
+        pub const Keyed = struct {
+            id: std.StringHashMapUnmanaged(std.ArrayList(u32)) = .empty,
+            class: std.StringHashMapUnmanaged(std.ArrayList(u32)) = .empty,
+            tag: std.StringHashMapUnmanaged(std.ArrayList(u32)) = .empty,
+            attribute: std.StringHashMapUnmanaged(std.ArrayList(u32)) = .empty,
+            universal: std.ArrayList(u32) = .empty,
+
+            fn deinit(self: *Keyed, allocator: Allocator) void {
+                inline for (.{ &self.id, &self.class, &self.tag, &self.attribute }) |map| {
+                    var it = map.valueIterator();
+                    while (it.next()) |list| list.deinit(allocator);
+                    map.deinit(allocator);
+                }
+                self.universal.deinit(allocator);
+            }
+
+            /// Every rule a key of `element` selects, the universal ones
+            /// first; in quirks mode every ID and class rule, which match
+            /// ASCII case-insensitively.
+            pub fn collect(self: *const Keyed, element: ElementKeys, quirks: bool, out: *std.ArrayList(u32), allocator: Allocator) Allocator.Error!void {
+                try out.appendSlice(allocator, self.universal.items);
+                if (quirks) {
+                    inline for (.{ &self.id, &self.class }) |map| {
+                        var it = map.valueIterator();
+                        while (it.next()) |list| try out.appendSlice(allocator, list.items);
+                    }
+                } else {
+                    if (element.id.len != 0) if (self.id.get(element.id)) |list| try out.appendSlice(allocator, list.items);
+                    var classes = std.mem.tokenizeAny(u8, element.class_name, " \t\n\r\x0c");
+                    while (classes.next()) |class| {
+                        if (self.class.get(class)) |list| try out.appendSlice(allocator, list.items);
+                    }
+                }
+                if (self.tag.get(element.local_name_lower)) |list| try out.appendSlice(allocator, list.items);
+                for (element.attribute_names) |name| {
+                    if (self.attribute.get(name)) |list| try out.appendSlice(allocator, list.items);
+                }
+            }
+        };
 
         fn deinit(self: *Buckets, allocator: Allocator) void {
+            self.generated.deinit(allocator);
             inline for (.{ &self.id, &self.class, &self.tag, &self.attribute }) |map| {
                 var it = map.valueIterator();
                 while (it.next()) |list| list.deinit(allocator);
@@ -683,8 +733,11 @@ pub const Contents = struct {
     /// under the most selective simple selector of its subject compound).
     /// In quirks mode ids and classes match case-insensitively, so every id
     /// and class rule is a candidate.
-    pub fn collectCandidates(self: *const Contents, element: ElementKeys, pseudo: bool, quirks: bool, out: *std.ArrayList(u32), allocator: Allocator) Allocator.Error!void {
-        if (pseudo) return out.appendSlice(allocator, self.buckets.pseudo.items);
+    pub fn collectCandidates(self: *const Contents, element: ElementKeys, pseudo: ?[]const u8, quirks: bool, out: *std.ArrayList(u32), allocator: Allocator) Allocator.Error!void {
+        if (pseudo) |name| {
+            if (isGenerated(name)) return self.buckets.generated.collect(element, quirks, out, allocator);
+            return out.appendSlice(allocator, self.buckets.pseudo.items);
+        }
         try out.appendSlice(allocator, self.buckets.universal.items);
         // Dedicated pseudo-class buckets (Blink RuleSet::AddRule): :autofill
         // only on an element the autofill predicate matches (HTML 4.16.3,
@@ -911,7 +964,30 @@ const Compiler = struct {
         if (pseudoElementOf(&complex.compound)) |name| {
             if (std.mem.eql(u8, name, "slotted")) return b.slotted.append(a, index);
             if (std.mem.eql(u8, name, "part")) return b.part.append(a, index);
-            return b.pseudo.append(a, index);
+            try b.pseudo.append(a, index);
+            if (!isGenerated(name)) return;
+            // The subject compound's most selective key, in the element
+            // rules' order: ID, class, attribute name, type.
+            var id: ?[]const u8 = null;
+            var class: ?[]const u8 = null;
+            var attribute: ?[]const u8 = null;
+            var tag: ?[]const u8 = null;
+            for (complex.compound.simple_selectors) |*simple| switch (simple.*) {
+                .Id => |sel| id = id orelse sel.id,
+                .Class => |sel| class = class orelse sel.class_name,
+                .Attribute => |sel| if (sel.namespace == .none) {
+                    attribute = attribute orelse sel.lower_name;
+                },
+                .Type => |sel| tag = tag orelse sel.lower_name,
+                else => {},
+            };
+            const g = &b.generated;
+            const key: ?struct { map: *std.StringHashMapUnmanaged(std.ArrayList(u32)), value: []const u8 } =
+                if (id) |k| .{ .map = &g.id, .value = k } else if (class) |k| .{ .map = &g.class, .value = k } else if (attribute) |k| .{ .map = &g.attribute, .value = k } else if (tag) |k| .{ .map = &g.tag, .value = k } else null;
+            const found = key orelse return g.universal.append(a, index);
+            const slot = try found.map.getOrPut(a, found.value);
+            if (!slot.found_existing) slot.value_ptr.* = .empty;
+            return slot.value_ptr.append(a, index);
         }
         var id: ?[]const u8 = null;
         var class: ?[]const u8 = null;
@@ -949,6 +1025,12 @@ const Compiler = struct {
         try slot.value_ptr.append(a, index);
     }
 };
+
+/// ::before, ::after and ::marker: the pseudo-elements that make a box of
+/// their own wherever a rule gives them one (CSS Pseudo 4).
+pub fn isGenerated(name: []const u8) bool {
+    return std.mem.eql(u8, name, "before") or std.mem.eql(u8, name, "after") or std.mem.eql(u8, name, "marker");
+}
 
 fn pseudoElementOf(compound: *const selector.CompoundSelector) ?[]const u8 {
     for (compound.simple_selectors) |*simple| switch (simple.*) {
@@ -1013,6 +1095,40 @@ test "compiling: rules bucketed by their subject, invalid selectors dropped, con
     try testing.expect(contents.conditionHolds(span.condition, &.{ .media_type = .print }));
 }
 
+test "::before, ::after and ::marker rules are filed by their subject's key; other pseudo-elements stay in one list" {
+    const contents = try Contents.parse(testing.allocator,
+        \\.a::before { content: "a" }
+        \\#x::after { content: "x" }
+        \\li::marker { color: red }
+        \\::before { content: "" }
+        \\input::placeholder { color: red }
+        \\[data-k]::after { content: "k" }
+    , .{});
+    defer contents.destroy();
+    try testing.expectEqual(@as(usize, 6), contents.buckets.pseudo.items.len);
+    var out: std.ArrayList(u32) = .empty;
+    defer out.deinit(testing.allocator);
+    // An element with class a: the universal rule and .a's.
+    try contents.collectCandidates(.{ .id = "", .class_name = "b a", .local_name_lower = "div", .attribute_names = &.{} }, "before", false, &out, testing.allocator);
+    try testing.expectEqualSlices(u32, &.{ 3, 0 }, out.items);
+    // An element with none of the keys: the universal rule alone.
+    out.clearRetainingCapacity();
+    try contents.collectCandidates(.{ .id = "y", .class_name = "", .local_name_lower = "span", .attribute_names = &.{} }, "after", false, &out, testing.allocator);
+    try testing.expectEqualSlices(u32, &.{3}, out.items);
+    // ID, type and attribute keys.
+    out.clearRetainingCapacity();
+    try contents.collectCandidates(.{ .id = "x", .class_name = "", .local_name_lower = "li", .attribute_names = &.{"data-k"} }, "after", false, &out, testing.allocator);
+    try testing.expectEqualSlices(u32, &.{ 3, 1, 2, 5 }, out.items);
+    // Quirks mode: every ID and class rule (they match case-insensitively).
+    out.clearRetainingCapacity();
+    try contents.collectCandidates(.{ .id = "", .class_name = "A", .local_name_lower = "div", .attribute_names = &.{} }, "before", true, &out, testing.allocator);
+    try testing.expect(std.mem.indexOfScalar(u32, out.items, 0) != null);
+    // Any other pseudo-element: the whole list.
+    out.clearRetainingCapacity();
+    try contents.collectCandidates(.{ .id = "", .class_name = "", .local_name_lower = "input", .attribute_names = &.{} }, "placeholder", false, &out, testing.allocator);
+    try testing.expectEqual(@as(usize, 6), out.items.len);
+}
+
 test "::slotted() and ::part() rules are filed apart, with the pseudo-element they style" {
     const contents = try Contents.parse(testing.allocator,
         \\slot::slotted(span) { color: red }
@@ -1053,23 +1169,23 @@ test "dedicated pseudo-class buckets keep :autofill, :focus/:focus-visible, :roo
     // An ordinary unfocused non-root non-link input gets only universal (1 rule).
     var out: std.ArrayList(u32) = .empty;
     defer out.deinit(testing.allocator);
-    try contents.collectCandidates(.{ .id = "", .class_name = "field", .local_name_lower = "input", .attribute_names = &.{} }, false, false, &out, testing.allocator);
+    try contents.collectCandidates(.{ .id = "", .class_name = "field", .local_name_lower = "input", .attribute_names = &.{} }, null, false, &out, testing.allocator);
     try testing.expectEqual(@as(usize, 1), out.items.len);
     // Focusing it adds the 2 focus bucket rules.
     out.clearRetainingCapacity();
-    try contents.collectCandidates(.{ .id = "", .class_name = "field", .local_name_lower = "input", .attribute_names = &.{}, .is_focused = true }, false, false, &out, testing.allocator);
+    try contents.collectCandidates(.{ .id = "", .class_name = "field", .local_name_lower = "input", .attribute_names = &.{}, .is_focused = true }, null, false, &out, testing.allocator);
     try testing.expectEqual(@as(usize, 3), out.items.len);
     // Root element gets root bucket; link element gets link bucket.
     out.clearRetainingCapacity();
-    try contents.collectCandidates(.{ .id = "", .class_name = "", .local_name_lower = "html", .attribute_names = &.{}, .is_root = true }, false, false, &out, testing.allocator);
+    try contents.collectCandidates(.{ .id = "", .class_name = "", .local_name_lower = "html", .attribute_names = &.{}, .is_root = true }, null, false, &out, testing.allocator);
     try testing.expectEqual(@as(usize, 2), out.items.len);
     out.clearRetainingCapacity();
-    try contents.collectCandidates(.{ .id = "", .class_name = "", .local_name_lower = "a", .attribute_names = &.{"href"}, .is_link = true }, false, false, &out, testing.allocator);
+    try contents.collectCandidates(.{ .id = "", .class_name = "", .local_name_lower = "a", .attribute_names = &.{"href"}, .is_link = true }, null, false, &out, testing.allocator);
     try testing.expectEqual(@as(usize, 3), out.items.len);
     // An autofilled input gets the 2 autofill bucket rules (lane smalls3
     // item 1c: the bucket was filled and never read).
     out.clearRetainingCapacity();
-    try contents.collectCandidates(.{ .id = "", .class_name = "field", .local_name_lower = "input", .attribute_names = &.{}, .is_autofilled = true }, false, false, &out, testing.allocator);
+    try contents.collectCandidates(.{ .id = "", .class_name = "field", .local_name_lower = "input", .attribute_names = &.{}, .is_autofilled = true }, null, false, &out, testing.allocator);
     try testing.expectEqual(@as(usize, 3), out.items.len);
 }
 

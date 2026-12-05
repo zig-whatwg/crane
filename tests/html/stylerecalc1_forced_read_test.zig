@@ -149,16 +149,152 @@ fn classChangeResolvesItsSubtree() !void {
         if (count == 0 or count > 48) std.debug.print("{s} resolved {d} styles\n", .{ change, count });
         try std.testing.expect(count > 0 and count <= 48);
     }
-    // An attribute whose effects the invalidation does not model (here a
-    // title, which no pseudo-class reads - but `hidden`, `disabled` or
-    // `href` do, and a presentational hint may): every style of the
-    // document, as before. The allowlist's default is the safe answer.
-    const unmodelled = try resolutionsDuring(page, "$('card5').title = 'x'; $('card20').clientHeight;");
+    // An attribute whose effects the invalidation does not model (here
+    // lang, which :lang() and the inherited language read; `hidden`,
+    // `disabled` and `href` are others, and a presentational hint may be):
+    // every style of the document, as before. The allowlist's default is
+    // the safe answer.
+    const unmodelled = try resolutionsDuring(page, "$('card5').lang = 'fr'; $('card20').clientHeight;");
     try std.testing.expect(unmodelled > 600);
 }
 
 test "a class change resolves the changed element's subtree at the next geometry read" {
     try helpers.onFreshThread(classChangeResolvesItsSubtree);
+}
+
+fn allowlistedAttributesResolveTheirElement() !void {
+    const page = try openCards(50);
+    defer page.close();
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    // Attributes whose every effect on a style is through selectors that name
+    // them, attr() or (width and height of an HTML element) its own
+    // presentational hint: the element's subtree only, as a class.
+    for ([_][]const u8{ "title", "role", "alt", "src", "srcset", "sizes", "width", "height", "nonce", "loading", "decoding", "crossorigin", "referrerpolicy", "integrity", "async", "defer", "http-equiv" }) |name| {
+        var buffer: [200]u8 = undefined;
+        const script = try std.fmt.bufPrint(&buffer, "globalThis.k = (globalThis.k || 0) + 1; $('card0').setAttribute('{s}', 'v' + k); $('card20').clientHeight;", .{name});
+        const count = try resolutionsDuring(page, script);
+        if (count == 0 or count > 48) std.debug.print("{s}: a change resolved {d} styles\n", .{ name, count });
+        try std.testing.expect(count > 0 and count <= 48);
+    }
+    // Not those: a meta element's content is its color-scheme (pulled by the
+    // next read, which moves the generation), and an SVG element's width is
+    // a presentation attribute that a use element's instance may follow.
+    // Every style of the document, as before.
+    const content = try resolutionsDuring(page, "$('card0').setAttribute('content', 'x'); $('card20').clientHeight;");
+    try std.testing.expect(content > 600);
+    try page.run("$('section').insertAdjacentHTML('beforeend', '<svg><rect id=\"rect\" width=\"1\" height=\"1\"></rect></svg>'); $('card20').clientHeight;");
+    const svg_width = try resolutionsDuring(page, "$('rect').setAttribute('width', '2'); $('card20').clientHeight;");
+    try std.testing.expect(svg_width > 600);
+}
+
+test "a title, role, alt, src, width or other allowlisted attribute change resolves its element's subtree only" {
+    try helpers.onFreshThread(allowlistedAttributesResolveTheirElement);
+}
+
+fn subjectOnlyChangeKeepsTheSubtreeCached() !void {
+    const page = try openCards(250);
+    defer page.close();
+    // `.quiet` names its element alone and computes what the section
+    // already has; `.loud` names its element alone and changes an inherited
+    // property.
+    try page.run("document.head.querySelector('style').textContent += '.quiet { visibility: visible; } .loud { color: rgb(9, 8, 7); }';");
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    // `.quiet` on the root of a 3,250-element subtree: the section is
+    // resolved again, computes the style it had and keeps its serial, so its
+    // subtree stays cached and the update walks none of it (Blink's
+    // StyleRecalcChange recalculates the children only when the parent's
+    // style changed).
+    const quiet = try resolutionsDuring(page, "$('section').classList.add('quiet'); $('card20').clientHeight;");
+    if (quiet >= 10) std.debug.print("a subject-only class that changes nothing resolved {d} styles\n", .{quiet});
+    try std.testing.expect(quiet > 0 and quiet < 10);
+    // Removing it again: the same.
+    const back = try resolutionsDuring(page, "$('section').classList.remove('quiet'); $('card20').clientHeight;");
+    try std.testing.expect(back > 0 and back < 10);
+    // `.loud` changes an inherited property: the subtree inherits it and is
+    // resolved.
+    const loud = try resolutionsDuring(page, "$('section').classList.add('loud'); $('card20').clientHeight;");
+    try std.testing.expect(loud > 3000);
+    try page.run(
+        \\if (getComputedStyle($('section')).color !== 'rgb(9, 8, 7)') throw new Error('section: ' + getComputedStyle($('section')).color);
+        \\const time = $('card40').querySelector('time');
+        \\if (getComputedStyle(time).color !== 'rgb(9, 8, 7)') throw new Error('time: ' + getComputedStyle(time).color);
+    );
+    // `.active` also names an ancestor (`.card.active .title`): the card's
+    // subtree is resolved, and the title follows.
+    const ancestor = try resolutionsDuring(page, "$('card40').classList.add('active'); $('card20').clientHeight;");
+    try std.testing.expect(ancestor > 1);
+    try page.run(
+        \\if (getComputedStyle($('title40')).color !== 'rgb(200, 0, 0)') throw new Error('title40: ' + getComputedStyle($('title40')).color);
+    );
+}
+
+test "a subject-only class change that changes nothing keeps its element's subtree cached" {
+    try helpers.onFreshThread(subjectOnlyChangeKeepsTheSubtreeCached);
+}
+
+fn fullWalkResolvesPseudosOnlyWhereARuleCanMatch() !void {
+    const page = try openCards(50);
+    defer page.close();
+    // A ::before rule with no content: it styles a ::before a read asks
+    // for, and makes none.
+    try page.run("document.head.querySelector('style').textContent += '.card::before { color: rgb(1, 2, 3); }';");
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    // A text node: a change the invalidation leaves document-wide, so the
+    // next read walks every element - 605 here - and the pseudo-elements a
+    // rule can match: ::before of the 50 titles and 150 buttons, ::after of
+    // the 50 bylines, ::marker of the 150 list items (about 1,005). Not
+    // ::before and ::after of every element (about 1,960): a browser makes
+    // a ::before or ::after only where a rule with content matched the
+    // element (Blink ElementRuleCollector::DidMatchRule ->
+    // SetHasPseudoElementStyle, Element::CanGeneratePseudoElement).
+    const count = try resolutionsDuring(page, "document.body.append(''); $('card20').clientHeight;");
+    if (count > 1040) std.debug.print("a full walk resolved {d} styles\n", .{count});
+    try std.testing.expect(count <= 1040);
+    const card3 = dom.style.element_style.existingOf(try element(page, "card3")) orelse return error.NoStyleState;
+    try std.testing.expect(card3.pseudoCached("before") == null);
+    try std.testing.expect(card3.pseudoCached("after") == null);
+    const title3 = dom.style.element_style.existingOf(try element(page, "title3")) orelse return error.NoStyleState;
+    try std.testing.expect(title3.pseudoCached("before") != null);
+    // A read of one still resolves it, wherever it is.
+    try page.run("if (getComputedStyle($('card3'), '::before').color !== 'rgb(1, 2, 3)') throw new Error('card3 ::before: ' + getComputedStyle($('card3'), '::before').color);");
+    // A ::before and ::after rule without content - `*, *::before, *::after
+    // { box-sizing: border-box }`, on most sites - gives no element either.
+    try page.run("document.head.querySelector('style').textContent += '*, *::before, *::after { box-sizing: border-box; }'; $('card3').clientHeight;");
+    const universal = try resolutionsDuring(page, "document.body.append(''); $('card20').clientHeight;");
+    if (universal > 1040) std.debug.print("a full walk under *::before resolved {d} styles\n", .{universal});
+    try std.testing.expect(universal <= 1040);
+    try page.run("if (getComputedStyle($('card3'), '::after').boxSizing !== 'border-box') throw new Error('card3 ::after');");
+}
+
+test "a full style walk resolves ::before, ::after and ::marker only where a rule can match the element" {
+    try helpers.onFreshThread(fullWalkResolvesPseudosOnlyWhereARuleCanMatch);
+}
+
+fn pseudoTransitionStartsAtTheRead() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\document.head.innerHTML = `<style>
+        \\  .x::before { content: ""; color: rgb(255, 0, 0); transition: color 10s linear; }
+        \\  .x.on::before { color: rgb(0, 0, 255); }
+        \\</style>`;
+        \\document.body.innerHTML = '<div id="x" class="x"></div><p id="other"></p>';
+        \\globalThis.$ = (id) => document.getElementById(id);
+        \\$('other').clientHeight;
+    );
+    const x = dom.style.element_style.existingOf(try element(page, "x")) orelse return error.NoStyleState;
+    const before = (x.pseudoCached("before") orelse return error.NoPseudoStyle).cached.serial;
+    // The class change, then a read of another element: the update resolves
+    // x and its ::before, whose transition starts there.
+    try page.run("$('x').classList.add('on'); $('other').clientHeight;");
+    try std.testing.expect((x.pseudoCached("before") orelse return error.NoPseudoStyle).cached.serial != before);
+    try page.run(
+        \\if (document.getAnimations().length !== 1) throw new Error('animations: ' + document.getAnimations().length);
+    );
+}
+
+test "a class change's ::before transition starts at the geometry read that follows it" {
+    try helpers.onFreshThread(pseudoTransitionStartsAtTheRead);
 }
 
 fn siblingRuleResolvesTheNextSibling() !void {
@@ -264,17 +400,18 @@ test "a class change above a slot resolves the elements assigned to it at the ne
     try helpers.onFreshThread(slottedElementsFollowTheirSlot);
 }
 
-/// Every element's values - its own, its ::before's content and its
-/// ::after's color - labelled by its data-n, the document's and each shadow
-/// tree's in tree order, as one string.
+/// Every element's values - its own, and its ::before's and ::after's
+/// content and color - labelled by its data-n, the document's and each
+/// shadow tree's in tree order, as one string.
 const snapshot_script =
     \\(() => {
     \\  const out = [];
     \\  const visit = (root) => {
     \\    for (const e of root.querySelectorAll('*')) {
     \\      const s = getComputedStyle(e);
+    \\      const b = getComputedStyle(e, '::before'), a = getComputedStyle(e, '::after');
     \\      out.push((e.dataset.n || e.localName) + ':' + s.color + '|' + s.backgroundColor + '|' + s.display + '|' +
-    \\        s.borderTopColor + '|' + s.opacity + '|' + getComputedStyle(e, '::before').content + '|' + getComputedStyle(e, '::after').color);
+    \\        s.borderTopColor + '|' + s.opacity + '|' + s.width + '|' + b.content + ';' + b.color + '|' + a.content + ';' + a.color);
     \\      if (e.shadowRoot) visit(e.shadowRoot);
     \\    }
     \\  };
@@ -326,6 +463,17 @@ const exactness_fixture =
     \\  [class~="f"] + [class~="g"] { opacity: 0.3; }
     \\  :where(.f) > :is(.g, #i2) { border-top-color: rgb(30, 0, 0); }
     \\  @scope (.s) to (.t) { .b { background-color: rgb(16, 0, 0); } }
+    \\  [title] + .a { color: rgb(35, 0, 0); }
+    \\  [role="1"] .b { background-color: rgb(36, 0, 0); }
+    \\  [alt] ~ .c { opacity: 0.6; }
+    \\  [width="2"] { border-top-color: rgb(37, 0, 0); }
+    \\  .f::after { content: "f"; color: rgb(38, 0, 0); }
+    \\  [loading] .d::before { content: "l"; }
+    \\  rect { color: rgb(39, 0, 0); }
+    \\  .inh { color: rgb(51, 0, 0); }
+    \\  .z2 .b { background-color: rgb(52, 0, 0); }
+    \\  li:nth-child(even of .c) { border-top-color: rgb(53, 0, 0); }
+    \\  .zz { visibility: visible; }
     \\</style>`;
     \\let n = 0;
     \\const tag = (name, extra) => '<' + name + ' data-n="' + (n++) + '"' + (extra || '') + '>';
@@ -338,6 +486,9 @@ const exactness_fixture =
     \\  html += '</ul></div>';
     \\}
     \\html += tag('div', ' id="host1"') + tag('span', ' slot="s"') + 'slotted</span>' + tag('span') + 'light</span>' + tag('em') + 'more</em></div>';
+    \\// An SVG element: width and height are its presentation attributes (SVG 2
+    \\// 6.6), whose changes stay document-wide.
+    \\html += tag('svg') + tag('rect', ' width="1" height="1"') + '</rect>' + tag('rect') + '</rect></svg>';
     \\document.body.innerHTML = html;
     \\const host1 = document.getElementById('host1');
     \\const root1 = host1.attachShadow({ mode: 'open' });
@@ -370,10 +521,17 @@ const exactness_fixture =
     \\globalThis.seed = 1;
     \\globalThis.rand = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % k; };
     \\globalThis.pick = (list) => list[rand(list.length)];
-    \\const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 's', 't', 'in', 'deep'];
+    \\// 'inh' changes an inherited property of its element alone, 'z2' is an
+    \\// ancestor-position class, 'zz' changes nothing (its element keeps its
+    \\// serial and its subtree stays cached).
+    \\const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 's', 't', 'in', 'deep', 'inh', 'z2', 'zz'];
     \\// One modelled attribute change: class, id, data-*, aria-*, style.
+    \\// The attributes the invalidation also handles (batch 2's allowlist), and
+    \\// two it leaves document-wide (content; width and height off HTML).
+    \\const attributes = ['title', 'role', 'alt', 'src', 'srcset', 'sizes', 'width', 'height', 'nonce', 'loading', 'decoding', 'crossorigin', 'referrerpolicy', 'integrity', 'async', 'defer', 'http-equiv', 'content'];
     \\globalThis.change = (e, classes) => {
-    \\  const k = rand(7);
+    \\  const k = rand(8);
+    \\  if (k === 7) { if (rand(2)) e.setAttribute(pick(attributes), String(rand(3))); else e.removeAttribute(pick(attributes)); return; }
     \\  if (k <= 2) e.classList.toggle(pick(classes || names));
     \\  else if (k === 3) e.id = pick(['i1', 'i2', 'x' + rand(9), '']);
     \\  else if (k === 4) { if (rand(2)) e.setAttribute('data-x', String(rand(3))); else e.removeAttribute('data-x'); }
@@ -386,7 +544,7 @@ const exactness_fixture =
     \\  const shadow = rand(3) === 0;
     \\  const e = shadow ? pick(shadowTargets) : pick(targets);
     \\  const k = rand(15);
-    \\  if (k <= 8) { change(e, shadow ? ['a', 'b', 'c', 'd'] : names); return; }
+    \\  if (k <= 8) { change(e, shadow ? ['a', 'b', 'c', 'd', 'inh', 'zz'] : names); return; }
     \\  // A change the invalidation does not model: the document's styles.
     \\  if (k === 9) { e.toggleAttribute(pick(['hidden', 'title', 'lang', 'dir'])); return; }
     \\  if (k === 10) { e.append('t'); return; }
@@ -451,15 +609,15 @@ fn parseSnapshot(text: []const u8) !std.StringHashMap(Values) {
         const label = line[0..colon];
         if (label.len == 0 or !std.ascii.isDigit(label[0])) continue;
         const fields = line[colon + 1 ..];
-        // color|background|display|border|opacity|::before content|::after color
-        var bars: [6]usize = undefined;
+        // color|background|display|border|opacity|width|::before content;color|::after content;color
+        var bars: [7]usize = undefined;
         var found: usize = 0;
         for (fields, 0..) |c, i| if (c == '|' and found < bars.len) {
             bars[found] = i;
             found += 1;
         };
         if (found != bars.len) return error.BadSnapshot;
-        try map.put(label, .{ .element = fields[0..bars[4]], .before = fields[bars[4] + 1 .. bars[5]], .after = fields[bars[5] + 1 ..] });
+        try map.put(label, .{ .element = fields[0..bars[5]], .before = fields[bars[5] + 1 .. bars[6]], .after = fields[bars[6] + 1 ..] });
     }
     return map;
 }
@@ -520,8 +678,14 @@ fn checkPushed(seed: u32, step: usize, before: []const u8, scratch: []const u8, 
             .{ .name = "::before", .was = was.before, .now = now.before, .s0 = s0.before, .s1 = s1.before },
             .{ .name = "::after", .was = was.after, .now = now.after, .s0 = s0.after, .s1 = s1.after },
         };
-        for (parts) |part| {
+        for (parts, 0..) |part, index| {
             if (std.mem.eql(u8, part.was, part.now)) continue;
+            // A pseudo-element with no box before or after the change (its
+            // content normal or none: no rule gives it one) has no animation
+            // to start or end, and a browser resolves no style for it
+            // (Blink's Element::CanGeneratePseudoElement); one that had a box
+            // was resolved before, so the update resolves it again.
+            if (index != 0 and !generatesBox(part.was) and !generatesBox(part.now)) continue;
             // Nothing was cached before (not in the flat tree then): no
             // before-change style to keep.
             if (part.s0 == 0) continue;
@@ -533,14 +697,21 @@ fn checkPushed(seed: u32, step: usize, before: []const u8, scratch: []const u8, 
     if (failures != 0) return error.NotResolvedAtTheRead;
 }
 
+/// Whether a pseudo-element's snapshot (`content;color`) is one that
+/// generates a box: content neither normal nor none.
+fn generatesBox(values: []const u8) bool {
+    return !(std.mem.startsWith(u8, values, "normal;") or std.mem.startsWith(u8, values, "none;"));
+}
+
 /// A frame's document's values, as `snapshot_script` gives the top's.
 const frame_snapshot_script =
     \\(() => {
     \\  const out = [];
     \\  for (const e of fd.querySelectorAll('*')) {
     \\    const s = fw.getComputedStyle(e);
+    \\    const b = fw.getComputedStyle(e, '::before'), a = fw.getComputedStyle(e, '::after');
     \\    out.push((e.dataset.n || e.localName) + ':' + s.color + '|' + s.backgroundColor + '|' + s.display + '|' +
-    \\      s.borderTopColor + '|' + s.opacity + '|' + fw.getComputedStyle(e, '::before').content + '|' + fw.getComputedStyle(e, '::after').color);
+    \\      s.borderTopColor + '|' + s.opacity + '|' + s.width + '|' + b.content + ';' + b.color + '|' + a.content + ';' + a.color);
     \\  }
     \\  return out.join('\n');
     \\})()
