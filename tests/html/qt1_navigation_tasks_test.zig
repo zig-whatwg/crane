@@ -6,6 +6,14 @@
 //! browsers' answer from a probe of the same steps (Chrome 157, Safari 27.0,
 //! Firefox 161; 2026-12-04): C/S/F for the removed frame.
 //!
+//! The javascript: URL case is a guard, not a red: it passes at main too
+//! (red run at c9f87251e), where the frame's navigation ticket goes stale
+//! as well; the global task makes the drop the spec's. A
+//! traverseTo() case was dropped as a test bug - navigate('#a') in a srcdoc
+//! frame resolves against the parent's URL, so it was a cross-document
+//! navigation, not a same-document traversal. The other navigation tasks
+//! are guarded by the WPT navigation and history directories.
+//!
 //! tests/html is one executable: the engine may already be started.
 const std = @import("std");
 const testing = std.testing;
@@ -46,7 +54,7 @@ fn start(frame: []const u8) !*Browser {
     return browser;
 }
 
-// HTML 7.4.2.2 navigate step 20 (a javascript: URL): "queue a global task on
+// HTML 7.4.2.2 navigate step 21.2 (a javascript: URL): "queue a global task on
 // the navigation and traversal task source given navigable's active window"
 // to run the URL. A frame with no src (its initial about:blank: a srcdoc
 // frame would ignore src) removed in the same task: none / none / none.
@@ -66,27 +74,4 @@ test "a javascript: URL navigation of a removed frame never runs" {
 
 test "control: a javascript: URL navigation of a frame runs" {
     try testing.expect(try javascriptUrlRuns(false));
-}
-
-// The navigation API's same-document traverseTo() in a frame removed right
-// after: its committed and finished promises resolve / reject (AbortError) /
-// resolve - Chrome and Firefox resolve both.
-fn traversalSettles(remove: bool) !bool {
-    const browser = try start("<!doctype html><script>var hits = 0; var frameLoaded = false; const hit = () => { hits++; };</script><iframe id=f srcdoc='<p>frame'></iframe><script>document.getElementById('f').addEventListener('load', () => { frameLoaded = true; }, { once: true });</script>");
-    defer browser.deinit();
-    try waitFor(browser, "frameLoaded && document.getElementById('f').contentDocument.URL === 'about:srcdoc'");
-    try run(browser, "document.getElementById('f').contentWindow.navigation.navigate('#a');");
-    try waitFor(browser, "document.getElementById('f').contentWindow.navigation.entries().length === 2");
-    try run(browser, "{ const w = document.getElementById('f').contentWindow; const r = w.navigation.traverseTo(w.navigation.entries()[0].key); r.committed.then(hit, hit); r.finished.then(hit, hit); }");
-    if (remove) try run(browser, "document.getElementById('f').remove()");
-    try loop_settle.settle(browser);
-    return truthy(browser, "hits === 2");
-}
-
-test "a removed frame's same-document traverseTo() still settles committed and finished, as in Chrome and Firefox" {
-    try testing.expect(try traversalSettles(true));
-}
-
-test "control: a frame's same-document traverseTo() settles committed and finished" {
-    try testing.expect(try traversalSettles(false));
 }
