@@ -469,6 +469,56 @@ test "a query over :nth-child, :first-child, :empty, + and ~ records no structur
     try helpers.onFreshThread(queriesRecordNoStructure);
 }
 
+fn adoptionIntoANeverReadDocument() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\document.head.innerHTML = '<style>.k { color: rgb(1, 2, 3); } .k.on { color: rgb(4, 5, 6); } p + p { background-color: rgb(7, 8, 9); }</style>';
+        \\document.body.innerHTML = '<div id="host"><p id="a" class="k">a</p><p id="b">b</p></div>';
+        \\globalThis.$ = (id) => document.getElementById(id);
+        \\globalThis.a = $('a');
+        \\if (getComputedStyle($('b')).backgroundColor !== 'rgb(7, 8, 9)') throw new Error('b: ' + getComputedStyle($('b')).backgroundColor);
+    );
+    const a = try element(page, "a");
+    const first = dom.instance_bridge.getNodeBase(a).?.getNodeDocument().?;
+    try std.testing.expect(first.documentBits().styles_read);
+    // A document whose style was never read: the element adopted into it
+    // and changed there, where every hook returns at the clear bit.
+    try page.run(
+        \\globalThis.other = document.implementation.createHTMLDocument('');
+        \\other.head.innerHTML = '<style>.k { color: rgb(10, 11, 12); } .k.on { color: rgb(13, 14, 15); }</style>';
+        \\other.body.append(a);
+        \\a.classList.add('on');
+        \\a.append('more');
+        \\a.id = 'moved';
+    );
+    const second = dom.instance_bridge.getNodeBase(a).?.getNodeDocument().?;
+    try std.testing.expect(second != first);
+    try std.testing.expect(!second.documentBits().styles_read);
+    try page.run(
+        \\// Read in the first document: the adoption removed a, so b is the
+        \\// first p, and `p + p` no longer matches it.
+        \\if (getComputedStyle($('b')).backgroundColor !== 'rgba(0, 0, 0, 0)') throw new Error('b after: ' + getComputedStyle($('b')).backgroundColor);
+        \\// Read in the second, which has no browsing context: CSSOM's
+        \\// getComputedStyle gives no declarations there.
+        \\if (getComputedStyle(a).color !== '') throw new Error('a in the other document: ' + getComputedStyle(a).color);
+        \\// Back into the first document and changed again: exact there.
+        \\$('host').prepend(a);
+        \\a.classList.remove('on');
+        \\document.body.clientHeight;
+        \\if (getComputedStyle(a).color !== 'rgb(1, 2, 3)') throw new Error('a back: ' + getComputedStyle(a).color);
+        \\if (getComputedStyle($('b')).backgroundColor !== 'rgb(7, 8, 9)') throw new Error('b back: ' + getComputedStyle($('b')).backgroundColor);
+    );
+    // The bit is the document's own: adoption carried nothing into the
+    // second, and left the first's set.
+    try std.testing.expect(!second.documentBits().styles_read);
+    try std.testing.expect(first.documentBits().styles_read);
+}
+
+test "an element adopted from a read document into a never-read one, changed there and adopted back, reads exact styles in both" {
+    try helpers.onFreshThread(adoptionIntoANeverReadDocument);
+}
+
 /// `cards` cards (openCards) and a list of 300 items of nine elements each
 /// (an item and its eight descendants), under `rules`.
 fn openList(cards: usize, rules: []const u8) !helpers.Page {
