@@ -527,6 +527,10 @@ fn queueDelivery(entry: Destination, serialized: []const u8, shared_memory: ?*ru
     // A closed sink - its loop has ended - drops the task.
     // Step 9: "queue a global task on the DOM manipulation task source given
     // destination's relevant global object" (HTML 9.6).
+    // Names no Window (runtime.CrossThreadTask.global; lane queuetask1): a
+    // message to a page the back/forward cache keeps evicts the page
+    // (`Delivery.run`, Chromium's "broadcastchannel-message"), where a global
+    // task naming the Window would wait with it.
     _ = entry.sink.post(.{ .run = Delivery.run, .drop = Delivery.drop, .data = task, .source = .dom_manipulation });
 }
 

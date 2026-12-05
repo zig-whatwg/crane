@@ -46,6 +46,28 @@ pub const CrossThreadTask = struct {
     /// The task source of the task it becomes on the receiving loop
     /// (`Task.source`).
     source: TaskSource,
+    /// For HTML's "queue a global task" across threads: the RECEIVING
+    /// thread's Window the task is queued given, or null (no global task, a
+    /// worker's global - which has no Document - or a context built for
+    /// tests). The receiving window event loop makes it the task's document
+    /// (`Task.document`), so the task runs only while that Window's Document
+    /// is fully active, waits while the back/forward cache keeps the page,
+    /// and is dropped once it can never be fully active again - as a task
+    /// queued on that thread is (runtime.global_tasks, lane queuetask1).
+    ///
+    /// The cross-thread contract: it is CAPTURED ON THE RECEIVING THREAD,
+    /// where the endpoint the poster uses was made or bound
+    /// (runtime.global_tasks.crossThreadGlobal), together with
+    /// `global_generation`; the poster COPIES both and NEVER DEREFERENCES
+    /// them - a Window is thread-affine and may be freed meanwhile; only the
+    /// receiving loop reads them, on its own thread, comparing the slab
+    /// generation first (dom.document_activity.activity), so a freed Window
+    /// is gone, never read. A `drop` stays any-thread either way.
+    global: ?*anyopaque = null,
+    /// `global`'s slab generation when it was captured, on the receiving
+    /// thread (runtime.SlabAllocator.generationOf): a Window freed since,
+    /// its slot reissued, compares unequal and its task is dropped.
+    global_generation: u64 = 0,
 };
 
 /// What a test build counts, for the tests that pin how a loop waits
