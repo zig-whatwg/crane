@@ -440,8 +440,37 @@ test "an inserted element, markup, text or a removal resolves what its position 
     try helpers.onFreshThread(appendResolvesTheNewElement);
 }
 
-/// `cards` cards (openCards) and a list of 300 items of ten elements each
-/// (an item and its nine descendants), under `rules`.
+fn queriesRecordNoStructure() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\document.head.innerHTML = '<style>li { color: rgb(1, 2, 3); }</style>';
+        \\document.body.innerHTML = '<ul id="q"><li id="q1"></li><li id="q2">x</li><li id="q3"><b></b></li></ul>';
+        \\document.getElementById('q2').clientHeight;
+    );
+    // Selectors run by a query read the same structure as a style's - and
+    // record none of it: only style matching sets the flags the child-list
+    // invalidation reads (Blink's SelectorChecker sets them in its
+    // kResolvingStyle mode alone).
+    try page.run(
+        \\const found = document.querySelectorAll(':nth-child(2), :first-child, :last-child, :only-child, li + li, li ~ li, :empty, :nth-last-child(1), :first-of-type, :last-of-type, :only-of-type, :nth-of-type(2), :nth-last-of-type(1)');
+        \\if (found.length === 0) throw new Error('the query matched nothing');
+        \\document.getElementById('q').matches(':first-child');
+        \\document.getElementById('q3').closest('ul:nth-child(1)');
+    );
+    for ([_][]const u8{ "q", "q1", "q2", "q3" }) |id| {
+        const state = dom.style.element_style.existingOf(try element(page, id)) orelse continue;
+        if (state.structure.any()) std.debug.print("{s}: a query recorded {any}\n", .{ id, state.structure });
+        try std.testing.expect(!state.structure.any());
+    }
+}
+
+test "a query over :nth-child, :first-child, :empty, + and ~ records no structural flag" {
+    try helpers.onFreshThread(queriesRecordNoStructure);
+}
+
+/// `cards` cards (openCards) and a list of 300 items of nine elements each
+/// (an item and its eight descendants), under `rules`.
 fn openList(cards: usize, rules: []const u8) !helpers.Page {
     const page = try openCards(cards);
     errdefer page.close();
@@ -481,7 +510,7 @@ fn prependResolvesTheItemsOnly() !void {
         \\if (getComputedStyle($('item0').querySelector('b')).color === 'rgb(1, 2, 3)') throw new Error('item0 b');
     );
     // The last item removed under :last-child: the new last item and its
-    // subtree (ten), nothing else.
+    // subtree (nine), nothing else.
     try page.run("document.head.querySelector('style').textContent += '#list > li:last-child { color: rgb(4, 5, 6); }'; $('card3').clientHeight;");
     const last = try resolutionsDuring(page, "$('item299').remove(); $('card20').clientHeight;");
     if (last > 15) std.debug.print("removing the last item resolved {d} styles\n", .{last});
@@ -500,11 +529,11 @@ fn nthChildPrependResolvesTheListOnly() !void {
     defer page.close();
     _ = try resolutionsDuring(page, "$('card3').clientHeight;");
     // Every item's parity flips, and its background with it: the list
-    // resolves (its 3,000 elements and 300 ::marker), the cards (3,250
-    // elements and their pseudo-elements) do not.
+    // resolves (its 2,700 elements), the cards (3,250 elements and their
+    // pseudo-elements) do not.
     const count = try resolutionsDuring(page, "const li = document.createElement('li'); li.id = 'new'; $('list').prepend(li); $('card20').clientHeight;");
-    if (count < 3000 or count > 3400) std.debug.print("a prepend under :nth-child(odd) resolved {d} styles\n", .{count});
-    try std.testing.expect(count >= 3000 and count <= 3400);
+    if (count < 2700 or count > 3100) std.debug.print("a prepend under :nth-child(odd) resolved {d} styles\n", .{count});
+    try std.testing.expect(count >= 2700 and count <= 3100);
     try page.run(
         \\if (getComputedStyle($('item0')).backgroundColor === 'rgb(1, 2, 3)') throw new Error('item0 still odd');
         \\if (getComputedStyle($('item1')).backgroundColor !== 'rgb(1, 2, 3)') throw new Error('item1 not odd');
@@ -520,7 +549,7 @@ fn textChangesResolveWhatReadsText() !void {
     defer page.close();
     try page.run(
         \\document.head.querySelector('style').textContent += 'textarea:placeholder-shown { color: rgb(4, 5, 6); } div.box:empty { color: rgb(7, 8, 9); }';
-        \\document.body.insertAdjacentHTML('beforeend', '<div dir="auto" id="auto"><span id="autospan">s</span>abc</div><textarea id="ta" placeholder="p"></textarea><div class="box" id="box"><span></span></div>');
+        \\document.body.insertAdjacentHTML('beforeend', '<div dir="auto" id="auto">abc<span id="autospan">s</span></div><textarea id="ta" placeholder="p"></textarea><div class="box" id="box"><span></span></div>');
     );
     _ = try resolutionsDuring(page, "$('card3').clientHeight;");
     // A title's text: nothing reads it.
@@ -529,7 +558,7 @@ fn textChangesResolveWhatReadsText() !void {
     try std.testing.expect(title <= 2);
     // A dir=auto element's text turns right-to-left: its direction, and its
     // descendants' (:dir()).
-    const auto = try resolutionsDuring(page, "$('auto').lastChild.data = '\\u05d0\\u05d1'; $('card20').clientHeight;");
+    const auto = try resolutionsDuring(page, "$('auto').firstChild.data = '\\u05d0\\u05d1'; $('card20').clientHeight;");
     if (auto == 0 or auto > 6) std.debug.print("a dir=auto text change resolved {d} styles\n", .{auto});
     try std.testing.expect(auto > 0 and auto <= 6);
     try page.run(
@@ -741,7 +770,7 @@ const exactness_fixture =
     \\  // slots are what light children assigned to a slot inherit through.
     \\  const shadow = rand(3) === 0;
     \\  const e = shadow ? pick(shadowTargets) : pick(targets);
-    \\  const k = rand(24);
+    \\  const k = rand(25);
     \\  if (k <= 8) { change(e, shadow ? ['a', 'b', 'c', 'd', 'inh', 'zz'] : names); return; }
     \\  if (k >= 15) { structural(k); return; }
     \\  // A change the invalidation does not model: the document's styles.
@@ -766,11 +795,18 @@ const exactness_fixture =
     \\  if (!parent || !m.isConnected) return;
     \\  const next = m.nextSibling;
     \\  if (k === 11) {
-    \\    // Changed while out of the document, then put back.
+    \\    // Styled, removed, changed while out of the document (its class,
+    \\    // id, attributes - read or not in between), then put back, where it
+    \\    // was or elsewhere: its old style must not survive, and the
+    \\    // siblings a `+` or `~` rule relates to it follow it.
+    \\    getComputedStyle(m).color;
     \\    m.remove();
     \\    change(m);
+    \\    if (rand(2)) document.body.clientHeight;
     \\    change(m);
-    \\    parent.insertBefore(m, next);
+    \\    const into = rand(2) ? null : pick(lightTargets);
+    \\    if (into && into.isConnected && into !== m && !m.contains(into)) into.before(m);
+    \\    else parent.insertBefore(m, next && next.parentNode === parent ? next : null);
     \\  } else if (k === 12) {
     \\    // Moved into another document, changed there, adopted back.
     \\    other.body.append(m);
@@ -838,6 +874,24 @@ const exactness_fixture =
     \\    if (rand(2)) form.prepend(control); else form.append(control);
     \\    lightTargets.push(control);
     \\    targets.push(control);
+    \\    return;
+    \\  }
+    \\  if (k === 24) {
+    \\    // A fragment of a few elements, their classes, ids and attributes
+    \\    // changed while detached - siblings to each other, under `+`, `~`
+    \\    // and :nth-child rules - then inserted at once.
+    \\    const fragment = document.createDocumentFragment();
+    \\    for (let c = 1 + rand(4); c > 0; c--) {
+    \\      const fresh = document.createElement(pick(['div', 'span', 'li', 'em']));
+    \\      fresh.dataset.n = String(n++);
+    \\      fragment.append(fresh);
+    \\      if (rand(2)) fragment.append(pick(data));
+    \\      lightTargets.push(fresh);
+    \\      targets.push(fresh);
+    \\    }
+    \\    for (const child of fragment.children) { change(child); if (rand(2)) change(child); }
+    \\    const at = rand(3);
+    \\    if (at === 0) m.prepend(fragment); else if (at === 1) m.after(fragment); else m.before(fragment);
     \\    return;
     \\  }
     \\  // The textarea's text, or the dir=auto element's.

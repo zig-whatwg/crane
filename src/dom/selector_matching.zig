@@ -36,6 +36,7 @@ const html_pseudo_classes = @import("html_pseudo_classes.zig");
 const focus_matching = @import("focus_matching.zig");
 const custom_elements = @import("custom_elements.zig");
 const target_element = @import("target_element.zig");
+const element_style = @import("style/element_style.zig");
 const document_internals = @import("document_internals.zig");
 
 const SelectorList = selector.SelectorList;
@@ -400,6 +401,35 @@ pub const StateReads = struct {
     any_active: bool = false,
     any_target: bool = false,
 };
+
+/// A read of the tree's structure by a style match (element_style.
+/// ElementStyle.Structure).
+const StructureRead = enum { first_child, last_child, forward, backward, direct_adjacent, indirect_adjacent, empty };
+
+/// Record on `node`'s parent - or, for :empty, on `node` - that a style
+/// match read its children's structure, as Blink's SelectorChecker sets its
+/// dynamic restyle flags during style matching only (a query passes no
+/// StateReads, and records nothing). A parent with no style state gets one;
+/// when none can be made the flag is lost, and the child-list invalidation
+/// leaves every change under an element with no style state to the whole
+/// document (invalidation.childListChanged).
+fn recordStructure(node: *NodeBase, read: StructureRead) void {
+    const target = if (read == .empty) node else node.parent_node orelse return;
+    // A Document's or a shadow root's children: the invalidation never
+    // handles changes there.
+    if (target.node_type != ELEMENT_NODE) return;
+    const element = instanceOf(target) orelse return;
+    const state = element_style.of(element) orelse return;
+    switch (read) {
+        .first_child => state.structure.first_child = true,
+        .last_child => state.structure.last_child = true,
+        .forward => state.structure.forward = true,
+        .backward => state.structure.backward = true,
+        .direct_adjacent => state.structure.direct_adjacent = true,
+        .indirect_adjacent => state.structure.indirect_adjacent = true,
+        .empty => state.structure.empty = true,
+    }
+}
 
 /// Matching a style rule's selectors against one element (Selectors 4 17.3
 /// "match a selector against an element", with no scoping root: `:scope`
@@ -1078,7 +1108,15 @@ const Matcher = struct {
     fn relatedElement(self: *const Matcher, combinator: Combinator, from: Subject) ?Subject {
         return switch (combinator) {
             .Child, .Descendant => self.parentElement(from),
-            .NextSibling, .SubsequentSibling => if (from.featureless) null else if (previousElementSibling(from.node)) |s| Subject{ .node = s } else null,
+            .NextSibling, .SubsequentSibling => {
+                if (from.featureless) return null;
+                // A style match reads the element's earlier siblings: its
+                // parent's children are affected by adjacent rules (Blink's
+                // SelectorChecker: SetChildrenAffectedByDirectAdjacentRules,
+                // SetChildrenAffectedByIndirectAdjacentRules).
+                if (self.state_reads != null) recordStructure(from.node, if (combinator == .NextSibling) .direct_adjacent else .indirect_adjacent);
+                return if (previousElementSibling(from.node)) |s| Subject{ .node = s } else null;
+            },
         };
     }
 
@@ -1358,6 +1396,22 @@ const Matcher = struct {
                 .Hover => reads.any_hover = true,
                 .Active => reads.any_active = true,
                 .Target => reads.any_target = true,
+                // The tree reads (Blink's SelectorChecker::CheckPseudoClass:
+                // SetChildrenAffectedByFirstChildRules and the rest on the
+                // parent, SetStyleAffectedByEmpty on the element).
+                .FirstChild => recordStructure(node, .first_child),
+                .LastChild => recordStructure(node, .last_child),
+                .OnlyChild => {
+                    recordStructure(node, .first_child);
+                    recordStructure(node, .last_child);
+                },
+                .FirstOfType, .NthChild, .NthOfType => recordStructure(node, .forward),
+                .LastOfType, .NthLastChild, .NthLastOfType => recordStructure(node, .backward),
+                .OnlyOfType => {
+                    recordStructure(node, .forward);
+                    recordStructure(node, .backward);
+                },
+                .Empty => recordStructure(node, .empty),
                 else => {},
             }
         }
