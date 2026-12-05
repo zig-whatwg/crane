@@ -166,7 +166,7 @@ test "once a server is known to speak HTTP/2, a burst after its connections clos
     server.hold();
     var outcomes: [50]Outcome = @splat(.{});
     for (&outcomes) |*outcome| _ = try scheduler.start(testing.allocator, &request, Outcome.record, outcome);
-    var wait: Wait = .{ .server = server, .requests = before.requests + outcomes.len, .outcomes = &outcomes };
+    var wait: Wait = .{ .server = server, .requests = before.requests + @as(u32, @intCast(outcomes.len)), .outcomes = &outcomes };
     const arrived = pumpUntil(&scheduler, 10_000, Wait.requestsArrived, &wait);
     const after = server.counts();
     std.debug.print("known: {d} TCP, {d} TLS, {d} requests on {d} connection(s)\n", .{ after.accepted - before.accepted, after.handshakes - before.handshakes, after.requests - before.requests, after.used - before.used });
