@@ -209,6 +209,8 @@ pub const in_scope_categories: []const TestCategory = &.{
     .{ .name = "compression", .description = "Compression Streams" },
     .{ .name = "permissions", .description = "Permissions API" },
     .{ .name = "geolocation", .description = "W3C Geolocation API" },
+    // Lane clip1 (GitHub #125, [ruling clip1-1]): the Clipboard API and events.
+    .{ .name = "clipboard-apis", .description = "Clipboard API and events" },
     // The user, 2026-10-29: Web Animations joins the 0.1 worklist.
     .{ .name = "web-animations", .description = "Web Animations" },
     // Approved worklist expansion (the user, 2026-10-22). These categories
