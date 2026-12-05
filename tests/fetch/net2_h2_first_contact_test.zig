@@ -102,7 +102,8 @@ fn expectAllOk(outcomes: []const Outcome) !void {
     }
 }
 
-/// A Browser that trusts the test server's root.
+/// A Browser that trusts the test server's root (its requests carry
+/// `certOptions()`, as fetch's buildNetworkRequest gives them).
 fn browserContext() !network.NetworkContext {
     var context = network.NetworkContext.init(testing.allocator);
     errdefer context.deinit();
@@ -124,6 +125,7 @@ test "a burst to an HTTP/2 server met for the first time rides one connection, a
     var url_buf: [128]u8 = undefined;
     var request = get(try server.url(&url_buf, "/image"));
     request.network = &context;
+    request.cert_options = context.certOptions();
     server.hold();
     var outcomes: [50]Outcome = @splat(.{});
     for (&outcomes) |*outcome| _ = try scheduler.start(testing.allocator, &request, Outcome.record, outcome);
@@ -154,6 +156,7 @@ test "once a server is known to speak HTTP/2, a burst after its connections clos
     var url_buf: [128]u8 = undefined;
     var request = get(try server.url(&url_buf, "/image"));
     request.network = &context;
+    request.cert_options = context.certOptions();
     // Learn it: one request.
     var first: [1]Outcome = @splat(.{});
     _ = try scheduler.start(testing.allocator, &request, Outcome.record, &first[0]);
@@ -192,6 +195,7 @@ test "an HTTP/1.1 server met for the first time still gets six connections at on
     var url_buf: [128]u8 = undefined;
     var request = get(try server.url(&url_buf, "/image"));
     request.network = &context;
+    request.cert_options = context.certOptions();
     server.hold();
     var outcomes: [8]Outcome = @splat(.{});
     for (&outcomes) |*outcome| _ = try scheduler.start(testing.allocator, &request, Outcome.record, outcome);
@@ -220,6 +224,7 @@ test "a slow first handshake to a server known to speak HTTP/2 holds the other r
     var url_buf: [128]u8 = undefined;
     var request = get(try server.url(&url_buf, "/image"));
     request.network = &context;
+    request.cert_options = context.certOptions();
     // Known from before (a handshake or a response of an earlier visit).
     var destination_buf: [network.network_context.max_host_key]u8 = undefined;
     try context.noteMultiplexed(network.network_context.destinationOf(&destination_buf, request.url).?);
