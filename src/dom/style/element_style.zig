@@ -87,6 +87,19 @@ pub const Cached = struct {
     /// style invalidation handled (invalidation.zig; WebKit's
     /// IsComputedStyleInvalidFlag). Resolved again when next read.
     invalidated: bool = false,
+    /// Every change that invalidated it reached it only as a subject: no
+    /// selector names the changed class, ID or attribute in an ancestor
+    /// position (a descendant, child or sibling combinator, :has(),
+    /// :nth-child(of S), a :host() argument). Its re-resolution then keeps
+    /// its serial when the style it computes is the one it had, so its
+    /// descendants stay cached (engine.resolvedStyle; Blink's
+    /// StyleRecalcChange recalcs children only on a change).
+    keep_serial: bool = false,
+    /// The pseudo-elements that make a box of their own and that a rule of
+    /// the element's sheets can match (Blink's
+    /// ComputedStyle::HasPseudoElementStyle): the ones the step-16 update
+    /// resolves with no read (engine.addGeneratedPseudos).
+    generated: Generated = .{},
     /// Document singleton dependencies recorded while matching this style.
     deps: SingletonDeps = .{},
     /// The element was being rendered when this style was resolved: no
@@ -141,6 +154,23 @@ pub const Cached = struct {
     fn release(self: Cached) void {
         self.style.release();
         if (self.base) |base| base.release();
+    }
+};
+
+/// ::before, ::after and ::marker, by whether a rule can match them.
+pub const Generated = packed struct(u8) {
+    before: bool = false,
+    after: bool = false,
+    marker: bool = false,
+    _: u5 = 0,
+
+    pub const all: Generated = .{ .before = true, .after = true, .marker = true };
+
+    pub fn has(self: Generated, name: []const u8) bool {
+        if (std.mem.eql(u8, name, "before")) return self.before;
+        if (std.mem.eql(u8, name, "after")) return self.after;
+        if (std.mem.eql(u8, name, "marker")) return self.marker;
+        return false;
     }
 };
 
@@ -257,7 +287,12 @@ pub const ElementStyle = struct {
         subtree: bool = false,
         /// A shadow-including descendant's was: the update descends here.
         descendants: bool = false,
-        _: u6 = 0,
+        /// A read resolved the element since `subtree` was set: its
+        /// descendants may hold the serial it had before that resolution,
+        /// so the update walks its whole subtree even when its own
+        /// re-resolution keeps its serial (engine.updateInvalidated).
+        resolved: bool = false,
+        _: u5 = 0,
     };
 
     pub const InlineState = enum {
