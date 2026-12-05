@@ -692,6 +692,23 @@ pub fn main(init: std.process.Init) !u8 {
     const rest = try init.arena.allocator().alloc([]const u8, if (args.len > 0) args.len - 1 else 0);
     for (rest, 0..) |*arg, i| arg.* = args[i + 1];
 
+    // Opt-in crash reports (GitHub #129): this build's DSN, channel and
+    // environment, for the setting, the reporter and the command.
+    const reports: browser_cli.CrashReports = .{
+        .dsn = crane_options.crash_report_dsn,
+        .channel = @tagName(channel),
+        .client = build_info.name ++ "/" ++ build_info.version,
+        .environ = init.environ_map,
+        .io = io,
+    };
+    // `crane crash-reports on|off|status|show`.
+    if (rest.len > 0 and std.mem.eql(u8, rest[0], "crash-reports")) {
+        const code = try browser_cli.crashReportsCommand(init.arena.allocator(), std_out, err_out, "crane", logDirectoryName(channel), reports, rest[1..]);
+        try std_out.flush();
+        try err_out.flush();
+        return code;
+    }
+
     var bad: []const u8 = "";
     const options = parseOptions(rest, &bad) catch |err| {
         try browser_cli.writeOptionsError(err_out, "crane", err, bad, usage);
@@ -706,7 +723,12 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     // The crash log, set up as the console sets it up (browser_cli).
-    browser_cli.setUpCrashLog(init.arena.allocator(), logDirectoryName(channel));
+    // The crash reporter's process (started by a crash, or by a start that
+    // found a crash still pending): it sends and exits, before anything else
+    // starts - and before the log is armed, so it never starts itself.
+    if (options.send_crash_report) return browser_cli.runCrashReporter(init.arena.allocator(), logDirectoryName(channel), reports);
+
+    browser_cli.setUpCrashLog(init.arena.allocator(), logDirectoryName(channel), reports);
 
     if (options.smoke_crash) {
         @panic("crane --smoke-crash test panic");

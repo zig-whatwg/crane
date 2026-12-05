@@ -51,6 +51,11 @@
 //! (tools/release/smoke.zig) where the binary can run, then the asset and
 //! its record in `--out`, and the scan of every file of the asset for this
 //! machine's paths. The root is CRANE_RELEASE_ROOT, default /opt/crane.
+//! The binary is built with the DSN its opt-in crash reports go to
+//! (-Dcrash-report-dsn, GitHub #129), which is never in the tree: from
+//! CRANE_SENTRY_DSN, else the owner-only file ~/crane-release-assets/
+//! sentry-dsn on the host that builds (each release build host keeps
+//! one); with neither, the build never sends, and the log says so.
 //!
 //! `package-check`: crane-lib as a downstream project gets it - fetched by
 //! URL and hash, not by path. The source tarball (what `git archive` of the
@@ -522,6 +527,20 @@ fn buildOnMac(c: *Context, t: targets.Target, tag: []const u8, full_sha: []const
     try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", c.mac_host, try remote_shell.bashCommand(c.arena, "rm -f \"$HOME/crane-release-assets/dist/\"crane-*") });
 }
 
+/// The DSN the published builds' opt-in crash reports go to (GitHub #129):
+/// CRANE_SENTRY_DSN, else ~/crane-release-assets/sentry-dsn (its first line);
+/// empty when neither is there.
+fn crashReportDsn(c: *Context) ![]const u8 {
+    if (c.env.get("CRANE_SENTRY_DSN")) |value| return std.mem.trim(u8, value, " \t\r\n");
+    const path = try std.fs.path.join(c.arena, &.{ c.paths.assets, "sentry-dsn" });
+    const bytes = Io.Dir.cwd().readFileAlloc(c.io, path, c.arena, .limited(4096)) catch |err| switch (err) {
+        error.FileNotFound => return "",
+        else => return err,
+    };
+    const line = bytes[0 .. std.mem.indexOfScalar(u8, bytes, '\n') orelse bytes.len];
+    return std.mem.trim(u8, line, " \t\r");
+}
+
 /// The size of everything under `path`, in bytes (0 when it is absent).
 fn treeSize(arena: Allocator, io: Io, path: []const u8) !u64 {
     var dir = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |err| switch (err) {
@@ -688,6 +707,8 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     // comment): a nightly's binary is crane-nightly (tools/crane_channel.zig).
     const channel: Channel = .nightly;
     const zig_args = try targets.zigArgs(a, t, engine_dir, channel, targets.versionOf(channel, tag), short_sha);
+    const dsn = try crashReportDsn(c);
+    if (dsn.len == 0) c.log.line("{s}: no crash-report DSN (CRANE_SENTRY_DSN or {s}/sentry-dsn): this build never sends crash reports", .{ t.name, c.paths.assets });
     for ([_][]const u8{ "crane-release", "crane-lib-release" }) |step| {
         var argv: std.ArrayList([]const u8) = .empty;
         // Under qemu-user the target's C library comes from QEMU_LD_PREFIX:
@@ -701,6 +722,7 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
         if (t.run == .qemu) try argv.append(a, try std.fmt.allocPrint(a, "QEMU_LD_PREFIX={s}", .{try t.qemuLdPrefix(a)}));
         try argv.appendSlice(a, &.{ c.zig, "build", step, "-j2", "--cache-dir", cache });
         try argv.appendSlice(a, zig_args);
+        if (dsn.len != 0) try argv.append(a, try std.fmt.allocPrint(a, "-Dcrash-report-dsn={s}", .{dsn}));
         try c.exec(repo, argv.items);
     }
 

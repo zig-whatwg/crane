@@ -163,6 +163,7 @@ has to end right before the samples.)
 | `style.geometry-read` | `clientHeight` of 250 news cards in turn (3,000 elements with class, sibling, structural, `::before` and `::after` rules and a transition), nothing changed between reads: each geometry read updates style first (from lane stylerecalc1, 2026-12-04, GitHub #131) | |
 | `style.geometry-read-toggle-300` | `classList.toggle` on one card, then `clientHeight` of another, over 300 elements: the style update after one class change | |
 | `style.geometry-read-toggle-3000` | the same over 3,000 elements: beside the 300 row, a cost that grows with the tree shows as the ratio | |
+| `style.geometry-read-insert-3000` | an empty text node appended to the tree, then `clientHeight` of a card, over 3,000 elements: a child-list change leaves the whole document's style to the read (every element, and the pseudo-elements a rule styles; lane stylerecalc1 batch 2) | |
 | `style.computed-read-toggle` | the same class change, then `getComputedStyle(card).display` of another card over 3,000 elements: one lineage resolved | |
 | `style.adopted-set` | `document.adoptedStyleSheets =` one of two 4-sheet arrays, in turn: the observable array attribute's setter (the sequence conversion, then set the length to 0 and the set steps per sheet; lanes hleakcss1 and oarray2, 2026-11-29) | |
 | `style.adopted-push-pop` | `push` then `pop` of a sheet on a 4-sheet adoptedStyleSheets: the array's set, deleteProperty and get traps | |
