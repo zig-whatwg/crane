@@ -438,7 +438,7 @@ test "a navigation fires beforeunload in the frames in shadow trees, and destroy
     // shadow tree, in a frame's shadow tree.
     var missed = false;
     const page = activeRealm(bc) orelse return error.NoRealm;
-    for ([_][]const u8{ "/before-light", "/before-holder", "/before-held", "/before-shadow" }) |key| {
+    inline for ([_][]const u8{ "/before-light", "/before-holder", "/before-held", "/before-shadow" }) |key| {
         const answer = try evaluateIn(page, "String(localStorage.getItem('" ++ key ++ "'))");
         defer testing.allocator.free(answer);
         if (!std.mem.eql(u8, answer, "1")) {
