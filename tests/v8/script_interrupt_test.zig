@@ -224,7 +224,7 @@ const RunLog = struct {
 
 test "an abort made in an interrupt inside a microtask checkpoint stops a job that never ends; the host's own microtasks the checkpoint discarded run at the next one, in order, and none leaks" {
     test_process.start();
-    var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
+    var debug_allocator: @import("root").poisoning.DebugAllocator(.{}) = .init;
     defer testing.expect(debug_allocator.deinit() == .ok) catch @panic("leak");
     const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .allocator = debug_allocator.allocator() });
     defer protocol.destroyAgent(agent);
