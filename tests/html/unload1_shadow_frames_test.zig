@@ -231,12 +231,17 @@ const Fixture = struct {
     }
 
     /// Turn the event loop until the server has answered `path` at least
-    /// once, or `ms` of turns have passed.
-    fn waitForRequest(self: *Fixture, path: []const u8, ms: usize) !bool {
-        var turned: usize = 0;
-        while (turned < ms) : (turned += 10) {
+    /// once, or `ms` milliseconds of real time have passed. Bounded by the
+    /// clock, not by turns: runEventLoopBlocking returns at once when the
+    /// loop is idle, so a count of turns can end in microseconds while a
+    /// keepalive request is still on its way - under a loaded host's
+    /// scheduling the beforeunload request of /hd-held.html arrived after
+    /// such a wait gave up (FLAKY once in a full macOS suite run).
+    fn waitForRequest(self: *Fixture, path: []const u8, ms: i64) !bool {
+        const end = clock.monotonicMillis() + ms;
+        while (clock.monotonicMillis() < end) {
             if (self.server.count(path) > 0) return true;
-            try self.turn(10);
+            try self.turn(5);
         }
         return self.server.count(path) > 0;
     }
@@ -398,7 +403,7 @@ test "removing an iframe unloads the frames in its shadow tree and destroys thei
     // The removed frame's unload ran, and so did the unload of the frame in
     // its shadow tree.
     try testing.expect(try fixture.waitForRequest("/bye-holder", 3000));
-    const held_unloaded = try fixture.waitForRequest("/bye-held", 1000);
+    const held_unloaded = try fixture.waitForRequest("/bye-held", 3000);
     if (!held_unloaded) std.debug.print("unload1s: no unload request /bye-held\n", .{});
     var undestroyed = false;
     for (documents.items) |entry| {
@@ -430,7 +435,7 @@ test "a navigation fires beforeunload in the frames in shadow trees, and destroy
     // shadow tree, in a frame's shadow tree.
     var missed = false;
     for ([_][]const u8{ "/before-light", "/before-holder", "/before-held", "/before-shadow", "/bye-light", "/bye-holder", "/bye-held", "/bye-shadow" }) |path| {
-        if (!try fixture.waitForRequest(path, 1000)) {
+        if (!try fixture.waitForRequest(path, 3000)) {
             std.debug.print("unload1s: no request {s}\n", .{path});
             missed = true;
         }
@@ -482,7 +487,7 @@ test "a frame in a shadow tree whose parser waits on its container document's sc
     // as well as the one in the document tree.
     fixture.server.release("/sb-slow.css");
     try testing.expect(try fixture.waitForRequest("/sb-ran-light", 3000));
-    const shadow_ran = try fixture.waitForRequest("/sb-ran-shadow", 1000);
+    const shadow_ran = try fixture.waitForRequest("/sb-ran-shadow", 3000);
     if (!shadow_ran) std.debug.print("unload1s: the shadow-tree frame's script never ran after its container document's style sheet loaded\n", .{});
     try testing.expect(shadow_ran);
 }
