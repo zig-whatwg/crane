@@ -109,6 +109,27 @@ const NetworkContext = network_context.NetworkContext;
 
 const log = std.log.scoped(.network_scheduler);
 
+/// Each transfer's way through the scheduler and the network thread, one
+/// line per step on the `network_scheduler` scope at debug level (lane
+/// netpend1, GitHub #119): queued (with a connection slot or waiting for
+/// one), handed a slot, added to curl, curl's end, head read, over, and what
+/// the agent took when - with the monotonic time in ms, the transfer's
+/// address as its name and its destination. A build
+/// that enables the scope at debug (`std_options.log_scope_levels`) prints
+/// it; every other build compiles the lines out, arguments included: each
+/// call stands behind `traced`.
+const traced = std.log.logEnabled(.debug, .network_scheduler);
+
+fn traceMs() u64 {
+    return platform.monotonicNow().ns / std.time.ns_per_ms;
+}
+
+/// The transfer's URL, cut short, for a trace line.
+fn traceUrl(ex: *const Exchange) []const u8 {
+    const t = ex.transfer orelse return "?";
+    return t.url[0..@min(t.url.len, 160)];
+}
+
 fn lock(mutex: *std.Io.Mutex) void {
     std.Io.Threaded.mutexLockUncancelable(mutex);
 }
@@ -337,10 +358,12 @@ pub const NetworkScheduler = struct {
         // 4.1 sets the domain lookup start time when the lookup starts).
         // Asked here, on the agent's thread, so that the transfer's place
         // among its destination's waiters is its start's.
-        if (!ex.takeSlot()) {
+        const has_slot = ex.takeSlot();
+        if (!has_slot) {
             ex.slot_wait_since_ns = now;
             ex.slot_waiting.store(true, .release);
         }
+        if (traced) log.debug("{d} queued {x} slot={s} {s} {s}", .{ now / std.time.ns_per_ms, @intFromPtr(ex), if (has_slot) "yes" else "waits", ex.destination(), traceUrl(ex) });
         ex.job = job;
         thread.submit(ex.retain()) catch {
             ex.releaseSlot();
@@ -357,6 +380,7 @@ pub const NetworkScheduler = struct {
     pub fn cancel(self: *NetworkScheduler, job: *Job) void {
         if (self.indexOf(job) == null) return;
         const ex = job.exchange;
+        if (traced) log.debug("{d} cancelled {x}", .{ traceMs(), @intFromPtr(ex) });
         lock(&ex.mutex);
         ex.cancelled = true;
         unlock(&ex.mutex);
@@ -480,6 +504,7 @@ pub const NetworkScheduler = struct {
                     ex.head = null;
                     unlock(&ex.mutex);
                     job.head_delivered = true;
+                    if (traced) log.debug("{d} agent took head {x}", .{ traceMs(), @intFromPtr(ex) });
                     client.head(client.context, head);
                     return true;
                 }
@@ -513,6 +538,7 @@ pub const NetworkScheduler = struct {
                     const encoded = ex.encoded;
                     unlock(&ex.mutex);
                     self.finalize(job);
+                    if (traced) log.debug("{d} agent took end {x}", .{ traceMs(), @intFromPtr(ex) });
                     if (client.encoded) |report| report(client.context, encoded);
                     if (client.ended) |report| report(client.context, .{ .at_ns = end.at_ns, .requests_sent = end.requests_sent });
                     client.end(client.context, end.result.stream);
@@ -529,6 +555,7 @@ pub const NetworkScheduler = struct {
                 };
                 ex.end = null;
                 unlock(&ex.mutex);
+                if (traced) log.debug("{d} agent took end {x}", .{ traceMs(), @intFromPtr(ex) });
                 self.finalize(job);
                 client.callback(client.context, end.result.complete);
                 return true;
@@ -757,6 +784,9 @@ pub const Exchange = struct {
     transfer: ?*Transfer,
     in_multi: bool = false,
     head_published: bool = false,
+    /// Its destination was noted as speaking HTTP/2 (`noteVersion`): from
+    /// its connection's handshake, or from its response.
+    multiplex_noted: bool = false,
     /// The receiving state last applied to the handle.
     receiving: bool = true,
     ended: ?c_uint = null,
@@ -869,13 +899,17 @@ pub const Exchange = struct {
         if (self.network) |context| context.releaseConnectionSlot(self);
     }
 
-    /// The response came over `version`: an HTTP/2 destination shares one
-    /// connection among all its requests, so they take no slots from now on
-    /// (Chromium's HttpStreamFactory hands an existing SPDY session's streams
-    /// out without a socket).
+    /// The transfer's connection speaks `version`: an HTTP/2 destination
+    /// shares one connection among all its requests, so they take no slots
+    /// from now on, and its waiters start (Chromium's HttpStreamFactory hands
+    /// an existing SPDY session's streams out without a socket). Known as the
+    /// request goes out on a connection whose handshake chose h2
+    /// (`NetworkThread.publish`), and again from the response's head.
     fn noteVersion(self: *Exchange, version: backend.HttpVersion) void {
-        if (version != .http_2) return;
+        if (version != .http_2 or self.multiplex_noted) return;
+        self.multiplex_noted = true;
         const context = self.network orelse return;
+        if (traced) log.debug("{d} multiplexes {x} {s}", .{ traceMs(), @intFromPtr(self), self.destination() });
         context.noteMultiplexed(self.destination()) catch {};
     }
 };
@@ -1033,6 +1067,7 @@ pub const NetworkThread = struct {
             const want_receiving = !(ex.reader_paused or ex.buffer_full);
             unlock(&ex.mutex);
             if (cancelled) {
+                if (traced) log.debug("{d} dropped {x} in_curl={} waited_for_slot={}", .{ now / std.time.ns_per_ms, @intFromPtr(ex), ex.in_multi, ex.slot_waiting.load(.acquire) });
                 _ = self.driving.orderedRemove(i);
                 if (ex.network != null and !ex.slot_waiting.load(.acquire)) freed = true;
                 self.drop(ex);
@@ -1046,6 +1081,7 @@ pub const NetworkThread = struct {
             if (ex.slot_waiting.load(.acquire)) {
                 if (!ex.takeSlot()) continue;
                 ex.slot_waiting.store(false, .release);
+                if (traced) log.debug("{d} slot {x} after {d} ms", .{ now / std.time.ns_per_ms, @intFromPtr(ex), (now -| ex.slot_wait_since_ns) / std.time.ns_per_ms });
                 // Its wait goes with its measurements (Transfer.queue_wait_ms):
                 // Resource Timing shows it before domainLookupStart.
                 if (ex.transfer) |t| t.queue_wait_ms = @as(f64, @floatFromInt(now -| ex.slot_wait_since_ns)) / std.time.ns_per_ms;
@@ -1053,12 +1089,29 @@ pub const NetworkThread = struct {
             if (!ex.in_multi) {
                 if (ex.start_at_ns > now) continue;
                 const t = ex.transfer.?;
+                // A destination known to speak HTTP/2: the transfer waits for
+                // a connection that can carry it as one more stream - one
+                // still being made, or one that frees a stream - rather than
+                // open its own (kit_curl.multi.waitForMultiplexing). Chromium
+                // lets one job connect to a server it believes speaks HTTP/2
+                // and holds the others for that session
+                // (HttpStreamFactory::Job::ShouldThrottleConnectForSpdy), and
+                // queues streams past the session's limit
+                // (SpdySession::pending_create_stream_queues_). Without it
+                // curl opened a connection for every transfer added while the
+                // destination's connection was full or another was still
+                // connecting: 102 TLS connections for 300 images from one
+                // host (lane netpend1). A destination not known yet keeps
+                // opening up to six at once, as Chromium does for a server of
+                // unknown support.
+                if (ex.network) |context| if (context.multiplexes(ex.destination())) kit_curl.multi.waitForMultiplexing(t.handle);
                 if (!self.multi.add(t.handle)) {
                     ex.ended = kit_curl.multi.code_out_of_memory;
                     continue;
                 }
                 ex.in_multi = true;
                 ex.receiving = true;
+                if (traced) log.debug("{d} added {x}", .{ now / std.time.ns_per_ms, @intFromPtr(ex) });
             }
             if (want_receiving != ex.receiving) {
                 kit_curl.multi.setReceiving(ex.transfer.?.handle, want_receiving);
@@ -1081,6 +1134,7 @@ pub const NetworkThread = struct {
             const ex = for (self.driving.items) |e| {
                 if (e.in_multi and e.transfer != null and @as(*anyopaque, e.transfer.?.handle) == done.easy) break e;
             } else continue;
+            if (traced) log.debug("{d} curl ended {x} code={d}", .{ traceMs(), @intFromPtr(ex), done.result });
             self.multi.remove(done.easy);
             ex.in_multi = false;
             ex.ended = done.result;
@@ -1096,12 +1150,16 @@ pub const NetworkThread = struct {
         while (i < self.driving.items.len) {
             const ex = self.driving.items[i];
             const result = self.publish(ex);
+            // Its destination speaks HTTP/2 from now on: its waiters start in
+            // this same turn.
+            if (result.multiplexed) freed = true;
             if (!result.over) {
                 if (result.news) ex.port.post(ex);
                 i += 1;
                 continue;
             }
             _ = self.driving.orderedRemove(i);
+            if (traced) log.debug("{d} over {x}", .{ traceMs(), @intFromPtr(ex) });
             if (ex.network != null) freed = true;
             // Its connection slot goes back before its agent hears the end,
             // as a browser's socket returns to its pool before the loader
@@ -1118,11 +1176,26 @@ pub const NetworkThread = struct {
 
     /// `ex`'s news, published (the caller posts it): whether there is any,
     /// and whether the transfer is over.
-    fn publish(self: *NetworkThread, ex: *Exchange) struct { news: bool, over: bool } {
+    fn publish(self: *NetworkThread, ex: *Exchange) struct { news: bool, over: bool, multiplexed: bool = false } {
         _ = self;
         const t = ex.transfer orelse return .{ .news = false, .over = false };
         var news = false;
         var over = false;
+        // The request went out on a connection whose handshake chose h2: the
+        // destination speaks HTTP/2 from this moment - before any response,
+        // as Chromium's session exists from the handshake (HttpStreamFactory::
+        // Job builds it from the socket, CreateAvailableSessionFromSocketHandle,
+        // and SpdySessionPool::InsertSession hands it to every request waiting
+        // for that host, UpdatePendingRequests). Its waiters start in this
+        // same turn. From the response's head alone, six requests that had not
+        // been answered - a long poll, a slow server - held the destination's
+        // six slots and every other request to it waited for one of them to
+        // end (lane netpend1, GitHub #119).
+        var multiplexed = false;
+        if (!ex.multiplex_noted and t.connectionSpeaksHttp2()) {
+            ex.noteVersion(.http_2);
+            multiplexed = ex.network != null;
+        }
         if (ex.streamed) {
             if (!ex.head_published and (t.headersComplete() or ex.ended != null)) {
                 // A transfer that ended cleanly mid-header-block: the
@@ -1132,6 +1205,7 @@ pub const NetworkThread = struct {
                 const closed_cleanly = if (ex.ended) |result| result == kit_curl.multi.code_ok else false;
                 if (t.headersComplete() or (closed_cleanly and t.endHeadersAtClose())) {
                     ex.head_published = true;
+                    if (traced) log.debug("{d} head {x}", .{ traceMs(), @intFromPtr(ex) });
                     const head = t.head();
                     if (head) |h| ex.noteVersion(h.http_version) else |_| {}
                     lock(&ex.mutex);
@@ -1213,7 +1287,7 @@ pub const NetworkThread = struct {
             over = true;
             news = true;
         }
-        return .{ .news = news, .over = over };
+        return .{ .news = news, .over = over, .multiplexed = multiplexed };
     }
 
     /// How long the next wait may last: until the next emulated latency
