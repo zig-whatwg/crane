@@ -110,9 +110,14 @@ fn fontRuleObjects() !void {
         \\const sheet = style.sheet, rule = sheet.cssRules[0];
         \\if (!(rule instanceof CSSFontFeatureValuesRule) || rule.type !== 14) return 'rule class';
         \\if (rule.fontFamily !== 'Foo' || rule.parentStyleSheet !== sheet) return 'rule metadata';
+        \\// No global CSSFontFeatureValuesMap: Chrome, the maps' one shipper, hands
+        \\// them out with none (lane exposure1, #30); the maps share one prototype.
+        \\if ('CSSFontFeatureValuesMap' in globalThis) return 'CSSFontFeatureValuesMap is a global';
+        \\const mapPrototype = Object.getPrototypeOf(rule.swash);
+        \\if (mapPrototype.constructor.name !== 'CSSFontFeatureValuesMap' || mapPrototype[Symbol.toStringTag] !== 'CSSFontFeatureValuesMap') return 'map prototype';
         \\for (const name of ['swash', 'stylistic', 'ornaments', 'annotation', 'characterVariant', 'styleset']) {
         \\  const map = rule[name];
-        \\  if (!(map instanceof CSSFontFeatureValuesMap) || map !== rule[name]) return name + ':map identity';
+        \\  if (!(map instanceof mapPrototype.constructor) || map !== rule[name]) return name + ':map identity';
         \\}
         \\if (rule.swash === rule.styleset) return 'distinct blocks aliased';
         \\const swash = rule.swash;

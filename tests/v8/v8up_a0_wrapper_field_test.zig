@@ -103,7 +103,7 @@ const checks =
 
 test "a receiver of another interface is a TypeError for an accessor, a method and a constructor's result" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -151,7 +151,7 @@ test "a receiver of another interface is a TypeError for an accessor, a method a
 
 test "another realm's accessor and method take this realm's object of their interface and throw their own realm's TypeError for another" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const here = try windowRealm(agent);
     defer protocol.destroyWindowRealm(here, .global_detached);
@@ -197,7 +197,7 @@ test "another realm's accessor and method take this realm's object of their inte
 
 test "a platform object's wrapper has no internal field: its anchor reaches the instance, a node's or not" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -259,7 +259,7 @@ test "a kept wrapper Crane made costs one cppgc object: its anchor" {
     // No wrapper has a field now: a non-node's one cppgc object is its PlatformAnchor, 24 B with its
     // header (lane wrap1 b2), a node's its NodeAnchor, 32 B (lane wr1's P4; tests/v8/node_anchor_test.zig).
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);

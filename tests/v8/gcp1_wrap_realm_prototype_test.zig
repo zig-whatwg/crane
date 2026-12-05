@@ -78,7 +78,7 @@ const checks_prelude =
 
 test "a platform object made with no NewTarget gets its realm's interface prototype whatever the global property holds, and the wrap runs no script" {
     test_process.start();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try protocol.createWindowRealm(&.{
         .agent_cluster_cross_origin_isolated = true,
@@ -147,7 +147,7 @@ const SnapshotPage = struct {
         _ = try file.readPositionalAll(io, bytes, 0);
         try test_process.startSnapshot(bytes);
         errdefer test_process.endSnapshot();
-        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null });
+        const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(agent);
         if (!ffi.v8_Isolate_IsFromSnapshot(@ptrCast(@alignCast(agent)))) return error.AgentNotRestoredFromSnapshot;
         const realm = try protocol.createWindowRealm(&.{

@@ -259,7 +259,7 @@ test "an agent restored from the snapshot is held to its young generation too" {
 
     try test_process.startSnapshot(bytes);
     defer test_process.endSnapshot();
-    const agent = try makeAgent(.{ .given = 24 * mb }, .{ .can_block = false, .from_snapshot = true, .hooks = &hooks, .host = null });
+    const agent = try makeAgent(.{ .given = 24 * mb }, .{ .can_block = false, .from_snapshot = true, .hooks = &hooks, .host = null, .allocator = std.heap.c_allocator });
     defer engine.destroyAgent(agent);
     // Restored, not made afresh (createAgent falls back to a fresh isolate,
     // with a warning, when the snapshot does not restore - which would make

@@ -56,7 +56,7 @@ fn sameRealm(a: ?runtime.Context, b: ?runtime.Context) bool {
 test "a host tab's realm is entered per call: outside script no realm is entered" {
     test_process.start();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
 
     const tab = try tabRealm(agent, false);
@@ -71,7 +71,7 @@ test "a host tab's realm is entered per call: outside script no realm is entered
 test "two host tabs end in creation order beside a first page entered for its life" {
     test_process.start();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
 
     // The Browser's first page: entered for its life, as before.
@@ -100,7 +100,7 @@ test "two host tabs end in creation order beside a first page entered for its li
 test "host tabs alone, with no page entered for its life, make and end in any order" {
     test_process.start();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
 
     var tabs: [4]runtime.Context = undefined;

@@ -159,14 +159,14 @@ test "webassembly streaming: an agent with the hook has compileStreaming and ins
     if (comptime !api) return error.WebAssemblyStreamingIsNotInTheProtocol;
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &hooked, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &hooked, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);
     try expectEval(realm, "typeof WebAssembly.compileStreaming + ' ' + typeof WebAssembly.instantiateStreaming", "function function");
     try expectEval(realm, "WebAssembly.compileStreaming.length + ' ' + WebAssembly.instantiateStreaming.length", "1 1");
 
-    const plain = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &unhooked });
+    const plain = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &unhooked, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(plain);
     const plain_realm = try windowRealm(plain);
     defer protocol.destroyWindowRealm(plain_realm, .global_detached);
@@ -385,7 +385,7 @@ test "webassembly streaming: the host's end after its realm ended only frees the
 test "JSPI: a realm has WebAssembly.Suspending and WebAssembly.promising" {
     if (comptime !api) return error.WebAssemblyStreamingIsNotInTheProtocol;
     try setup();
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &unhooked });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &unhooked, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);

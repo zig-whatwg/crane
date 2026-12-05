@@ -66,6 +66,7 @@ const Tab = struct {
             .host = null,
             .deferred_teardown = queue,
             .external_memory = memory,
+            .allocator = std.heap.c_allocator,
         });
         errdefer protocol.destroyAgent(agent);
         return .{ .agent = agent, .realm = try windowRealm(agent, .new_window_proxy) };

@@ -853,6 +853,13 @@ pub const ServiceWorkerFetchOptions = struct {
     /// worker's own policy (service_worker/run.zig). The job thread's fetches
     /// pass none: they carry no CSP list (run.zig FetchClient).
     csp_violation_reporter: ?fetch.internal.CspViolationReporter = null,
+    /// A service worker's importScripts(): its agent's own fetch observer
+    /// slot (AgentFetches.observer, BORROWED for the fetch) - the worker's
+    /// DevTools sessions hear of the import and may hold it, as Chrome
+    /// reports and pauses it on the worker's session (lane cdpworker1
+    /// F3c2a; tmp/probes/cdpworker1/result-chrome-5e-held-fixed.txt). The
+    /// job thread's fetches have no agent: null.
+    agent_observer: ?*const ?fetch.network.observer.Observer = null,
 };
 
 /// What a service worker script fetch got: the facts of the response the
@@ -955,7 +962,7 @@ pub fn serviceWorkerScriptRequest(allocator: Allocator, url: []const u8, options
 pub fn fetchServiceWorkerResource(allocator: Allocator, url: []const u8, options: ServiceWorkerFetchOptions) error{ NetworkError, OutOfMemory }!ServiceWorkerResource {
     const request = try serviceWorkerScriptRequest(allocator, url, options);
     defer request.deinit();
-    var result = fetch.algorithms.fetch(allocator, request, .{}) catch |err| return switch (err) {
+    var result = fetch.algorithms.fetch(allocator, request, .{ .agent_observer = options.agent_observer }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.NetworkError,
     };
