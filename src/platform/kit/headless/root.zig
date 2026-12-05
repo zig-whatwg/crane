@@ -60,6 +60,12 @@ pub fn screenInfo(browser: *BrowserPlatform) platform.ScreenInfo {
     return default_screen;
 }
 
+/// No platform trust store (`system_trust_store` unsupported): a Browser's
+/// connections trust its extra anchors alone.
+pub fn systemTrustAnchors(allocator: std.mem.Allocator, browser: ?*BrowserPlatform, sink: platform.TrustAnchorSink) void {
+    _ = .{ allocator, browser, sink };
+}
+
 pub fn isOnline(browser: *BrowserPlatform) bool {
     _ = browser;
     return true;
