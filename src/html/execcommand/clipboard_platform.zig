@@ -284,3 +284,30 @@ pub fn write(realm: runtime.Context, allocator: std.mem.Allocator, transient_act
     }
     return true;
 }
+
+/// Empty the clipboard of the Browser `scope` belongs to, as an embedder
+/// would: the platform's writeClipboard with no items, from no document (an
+/// empty origin). The WPT runner's reset at each file's start ([ruling
+/// clip1-5]), as Chromium's web-test runner resets its clipboard after every
+/// test (content/web_test/browser/web_test_control_host.cc
+/// WebTestControlHost::ResetBrowserAfterWebTest -> ResetMockClipboardHosts,
+/// beside ResetPermissions). False when there is no clipboard to empty or no
+/// memory to ask.
+pub fn emptyClipboard(scope: *runtime.BrowserScope) bool {
+    if (comptime platform.capabilities.clipboard == .unsupported) return false;
+    const state = scope.existing(platform_state.PlatformState) orelse return false;
+    const browser = state.browser orelse return false;
+    const request = WriteRequest.create(state.allocator, &.{}) catch return false;
+    const requester: platform.Requester = .{
+        .request_id = state.last_request_id.fetchAdd(1, .monotonic) + 1,
+        .tab = 0,
+        .frame = 0,
+        .origin = .{},
+        .top_level_origin = .{},
+        .secure_context = true,
+        .transient_activation = false,
+    };
+    // The platform owns the request from here: its deliver or drop frees it.
+    platform.writeClipboard(browser, &requester, &request.items, request.reply());
+    return true;
+}
