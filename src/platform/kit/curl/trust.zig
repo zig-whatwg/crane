@@ -37,6 +37,13 @@
 //! trusted chain while it verifies (x509_crt_verify_chain), so one chain
 //! serves every concurrent handshake of the Browser, on any of its threads.
 //!
+//! These anchors are only the trusted end of a path. The certificates a
+//! server sends after its leaf are a pool of candidate issuers in any order,
+//! as every browser builds them (RFC 8446 4.4.2; GitHub #135): mbedTLS's own
+//! chain building looked only after each certificate in the server's list,
+//! so the copy of library/x509_crt.c Crane compiles (kit/curl/mbedtls/
+//! x509_crt.c, Mbed-TLS/mbedtls#11121) also searches the whole list.
+//!
 //! A system libcurl (-Dsystem-curl) keeps its own CA loading: there the
 //! Browser's extra bundle goes to CURLOPT_CAINFO (options.zig), as before.
 
