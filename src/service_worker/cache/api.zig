@@ -1609,6 +1609,11 @@ const Call = struct {
     fn postAnswer(self: *Call) void {
         // A realm with no loop: its caller settles after `barrier`.
         const sink = self.sink orelse return;
+        // Names no Window (runtime.CrossThreadTask.global) [ruling
+        // queuetask1-7]: a removed frame's call still settles (Service
+        // Workers 5.5.3's steps resolve it), which a global task of a gone
+        // Window would not; a cached page's answer waits on the realm's
+        // thread (`answerRun`).
         _ = sink.post(.{ .run = answerRun, .drop = answerDrop, .data = self, .source = .dom_manipulation });
     }
 
