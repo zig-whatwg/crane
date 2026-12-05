@@ -41,6 +41,7 @@ const html = @import("html");
 const inspection = html.worker_inspection;
 const WorkerSession = @import("worker_session.zig").WorkerSession;
 const worker_fetch_observer = @import("worker_fetch_observer.zig");
+const ids = @import("ids.zig");
 const AgentFetches = @import("fetch").algorithms.AgentFetches;
 
 const log = std.log.scoped(.devtools);
@@ -252,6 +253,10 @@ pub const WorkerDoor = struct {
             relay.fetches = fetches;
             fetches.observer = worker_fetch_observer.observerFor(relay);
         }
+        // "Terminate a worker", on whatever thread, lets go of what the
+        // worker's thread waits in for its sessions (F3c2a): cleared at the
+        // relay's end, or as it is freed - before the relay can go.
+        opening.link.setTerminateListener(.{ .context = relay, .call = worker_fetch_observer.workerTerminated });
         // The event's reference, which the target keeps.
         _ = self.postLocked(.{ .created = relay.retain() });
         return relay.htmlRelay();
@@ -293,6 +298,15 @@ pub const WorkerRelay = struct {
     /// Emulation commands write it (domains/worker_network.zig). The
     /// worker's thread only.
     overrides: ?inspection.Overrides,
+    /// Its target's id (the frameId of its held requests' Fetch.requestPaused,
+    /// as Chrome sends: result-chrome-5.txt). Written once by the devtools
+    /// thread as it makes the target (Server.addWorker), before any session
+    /// can enable Fetch on it; read by the worker's thread under the holds'
+    /// lock, after a session's Fetch.enable took that lock.
+    target_id: ?ids.Token = null,
+    /// Its sessions' Fetch patterns and held requests (F3c2a): any thread,
+    /// under its table's lock (worker_fetch_observer.zig).
+    holds: worker_fetch_observer.Holds = .{},
 
     // The worker's thread only.
 
@@ -352,8 +366,13 @@ pub const WorkerRelay = struct {
         self.sessions.deinit(self.allocator);
         // Emptied at `ending`; a relay that never reached it made no request.
         self.net.deinit(self.allocator);
+        self.holds.deinit(self.allocator);
         self.channel.release();
-        if (self.link) |link| link.release();
+        if (self.link) |link| {
+            // A relay that never reached `ending`: its listener goes with it.
+            link.setTerminateListener(null);
+            link.release();
+        }
         self.allocator.free(self.script_url);
         const door = self.door;
         self.allocator.destroy(self);
@@ -517,6 +536,9 @@ pub const WorkerRelay = struct {
         if (self.fetches) |fetches| fetches.observer = null;
         self.fetches = null;
         self.net.deinit(self.allocator);
+        // Nothing more is held, and what was held goes undecided: its
+        // fetches end with the worker's agent (F3c2a).
+        worker_fetch_observer.workerEnded(self);
         // Inspector.targetCrashed after Target.closeTarget is the devtools
         // thread's, to every session it reported attached, once it hears
         // `destroyed` below: the answers written here come first.
@@ -529,7 +551,12 @@ pub const WorkerRelay = struct {
         const link = self.link;
         self.link = null;
         std.Io.Threaded.mutexUnlock(&self.link_lock);
-        if (link) |l| l.release();
+        if (link) |l| {
+            // Once this returns no terminate is calling the listener, and
+            // none will (WorkerLink.setTerminateListener): the relay may go.
+            l.setTerminateListener(null);
+            l.release();
+        }
     }
 
     /// The worker's thread: run what the channel holds now, in order.
@@ -596,4 +623,66 @@ test "a door that is closed opens no relay and holds nothing" {
     door.close();
     try std.testing.expect(door.htmlDoor().vtable.open(door, .{ .kind = .dedicated, .script_url = "https://a.test/w.js", .tab = 7, .parent = 0, .link = link }) == null);
     try std.testing.expectEqual(@as(usize, 3), sink.posts);
+}
+
+test "terminating a worker - on another thread, as its owner or the Browser's end does - fails the request a blocking fetch waits in, so the worker's thread returns, and nothing is held after (F3c2a)" {
+    const observer = @import("fetch").network.observer;
+    const Sink = struct {
+        fn post(_: *anyopaque, event: WorkerEvent) void {
+            event.drop(std.testing.allocator);
+        }
+    };
+    // A blocking fetch's hold, as BlockingHold makes it: its thread waits
+    // for the decision, which may come from any thread.
+    const Waiter = struct {
+        decided: std.atomic.Value(u32) = .init(0),
+        aborted: bool = false,
+
+        fn resumed(context: *anyopaque, decision: *const observer.Decision) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.aborted = switch (decision.*) {
+                .fail => |reason| reason == .aborted,
+                else => false,
+            };
+            self.decided.store(1, .release);
+            futexIo().futexWake(u32, &self.decided.raw, 1);
+        }
+
+        fn wait(self: *@This()) void {
+            while (self.decided.load(.acquire) == 0) futexIo().futexWaitTimeout(u32, &self.decided.raw, 0, .none) catch {};
+        }
+
+        fn futexIo() std.Io {
+            return std.Io.Threaded.global_single_threaded.io();
+        }
+    };
+    var sink: u8 = 0;
+    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post });
+    defer door.release();
+    const owner = try runtime.TaskSink.create(std.testing.allocator);
+    defer owner.release();
+    const link = try html.WorkerLink.create(std.testing.allocator, owner);
+    defer link.release();
+    const opened = door.htmlDoor().vtable.open(door, .{ .kind = .service, .script_url = "https://a.test/sw.js", .tab = 0, .parent = 0, .link = link }).?;
+    const relay: *WorkerRelay = @ptrCast(@alignCast(opened.ptr));
+
+    var waiter: Waiter = .{};
+    relay.holds.table.lock();
+    try std.testing.expect(relay.holds.table.putLocked(relay.allocator, 1, .{
+        .interception = .{ .context = &waiter, .resume_fn = Waiter.resumed, .request_id = 7, .any_thread = true },
+        .holder = relay,
+        .hop = 0,
+        .response_stage_requested = false,
+    }));
+    relay.holds.table.unlock();
+    const worker_thread = try std.Thread.spawn(.{}, Waiter.wait, .{&waiter});
+    // Not the devtools thread: nothing of DevTools asked for this.
+    _ = link.terminate();
+    worker_thread.join();
+    try std.testing.expect(waiter.aborted);
+    try std.testing.expect(relay.holds.closed);
+    try std.testing.expectEqual(@as(usize, 0), relay.holds.table.paused.count());
+
+    opened.ending();
+    opened.release();
 }

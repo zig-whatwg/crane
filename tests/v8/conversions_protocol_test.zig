@@ -278,9 +278,9 @@ test "agentHost: the host pointer the agent was made with, and null once it is d
     test_process.start();
     const no_hooks: protocol.HostHooks = .{};
     var marker: u32 = 7;
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = &marker });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .host = &marker, .allocator = std.heap.c_allocator });
     try std.testing.expectEqual(@as(?*anyopaque, @ptrCast(&marker)), protocol.agentHost(agent));
-    const without = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks });
+    const without = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     try std.testing.expectEqual(@as(?*anyopaque, null), protocol.agentHost(without));
     protocol.destroyAgent(without);
     protocol.destroyAgent(agent);

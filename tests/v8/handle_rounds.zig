@@ -59,7 +59,7 @@ pub const Page = struct {
         interfaces.process_hooks.startHooksForTest();
         self.scope = runtime.BrowserScope.init(std.heap.c_allocator);
         errdefer self.scope.deinit();
-        self.agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+        self.agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
         errdefer protocol.destroyAgent(self.agent);
         self.realm = try self.newRealm(origin);
     }

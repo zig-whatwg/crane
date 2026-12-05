@@ -124,7 +124,7 @@ const Kept = struct {
 fn expectSevered(how: protocol.WindowRealmEnd) !void {
     try setup();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
 
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
@@ -171,7 +171,7 @@ test "a realm's end with its navigable destroyed severs the proxy and WindowProp
 test "a realm's end marks its Window's teardown" {
     try setup();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
 
     const realm = try windowRealm(agent, null);
@@ -196,7 +196,7 @@ test "while a holder kind is unsafe, a realm's end keeps its Window's slot" {
     if (runtime.window_holders.reusable) return error.SkipZigTest;
     try setup();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent, null);
     const window = try windowOf(realm);
@@ -208,7 +208,7 @@ test "while a holder kind is unsafe, a realm's end keeps its Window's slot" {
 test "releaseSevered returns a torn-down instance's storage now, or after the teardown under way" {
     try setup();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent, null);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -259,7 +259,7 @@ test "once every holder kind is safe, a realm's end gives its Window's slot back
     if (!runtime.window_holders.reusable) return error.SkipZigTest;
     try setup();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent, null);
     const window = try windowOf(realm);

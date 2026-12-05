@@ -149,7 +149,7 @@ fn compilesWithoutAsking(realm: runtime.Context) !bool {
 test "code generation checks: a hooked agent's Window realm asks the host before eval and the Function constructors compile" {
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -189,7 +189,7 @@ test "code generation checks: a hooked agent's Window realm asks the host before
 test "code generation checks: an eval of an object compiles HostGetCodeForEval's code, or returns the object unchecked" {
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -214,7 +214,7 @@ test "code generation checks: an eval of an object compiles HostGetCodeForEval's
 test "code generation checks: WebAssembly compilation asks the host; false is a CompileError" {
     try setup();
     var host: Host = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);
@@ -255,7 +255,7 @@ const FrameRealm = struct {
 test "code generation checks: a frame's realm and a worker's realm of a hooked agent ask too" {
     try setup();
     var host: Host = .{ .verdict = .blocked };
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &Host.hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const parent = try windowRealm(agent);
     defer protocol.destroyWindowRealm(parent, .global_detached);
@@ -270,7 +270,7 @@ test "code generation checks: a frame's realm and a worker's realm of a hooked a
 
     // A worker's agent, hooked the same way, and its realm.
     var worker_host: Host = .{ .verdict = .blocked };
-    const worker_agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &Host.hooks, .host = &worker_host });
+    const worker_agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &Host.hooks, .host = &worker_host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(worker_agent);
     const worker = try protocol.createWorkerRealm(worker_agent, &.{
         .agent_cluster_cross_origin_isolated = true,
@@ -289,7 +289,7 @@ test "code generation checks: a frame's realm and a worker's realm of a hooked a
 test "code generation checks: an agent without the hooks compiles everything, and its realms never ask" {
     try setup();
     const no_hooks: protocol.HostHooks = .{};
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const realm = try windowRealm(agent);
     defer protocol.destroyWindowRealm(realm, .global_detached);

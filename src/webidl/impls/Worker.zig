@@ -750,11 +750,11 @@ const ErrorFire = struct {
 fn startFailed(worker: *runtime.Instance) void {
     const internal = getInternal(worker) orelse return;
     if (internal.terminated) return;
-    const loop = worker.ctx.getOptionalEventLoop() orelse return fireStartFailure(worker);
+    if (worker.ctx.getOptionalEventLoop() == null) return fireStartFailure(worker);
     const task = internal.allocator.create(ErrorEventTask) catch return fireStartFailure(worker);
     task.* = .{ .worker = worker, .generation = runtime.SlabAllocator.generationOf(worker), .allocator = internal.allocator };
     internal.error_queued = true;
-    queueGlobalTask(worker, loop, .{ .callback = ErrorEventTask.run, .context = task, .drop = ErrorEventTask.drop, .source = .dom_manipulation });
+    runtime.global_tasks.queueRealmGlobalTask(worker.ctx, .dom_manipulation, ErrorEventTask.run, task, ErrorEventTask.drop) catch ErrorEventTask.drop(task);
 }
 
 /// Fire the start failure's `error` at the worker now (a plain Event, not
@@ -835,31 +835,17 @@ fn releaseWhenIdle(worker: *runtime.Instance) void {
 /// first (securitypolicyviolation before `error`, as the worker-src tests
 /// count). A bare realm with none (a unit test's) fires nothing.
 fn queueStartFailure(instance: *runtime.Instance) void {
-    const loop = instance.ctx.getOptionalEventLoop() orelse return releasePendingActivity(instance);
+    if (instance.ctx.getOptionalEventLoop() == null) return releasePendingActivity(instance);
     const task = instance.ctx.allocator.create(StartFailure) catch return releasePendingActivity(instance);
     task.* = .{
         .instance = instance,
         .generation = runtime.SlabAllocator.generationOf(instance),
         .allocator = instance.ctx.allocator,
     };
-    queueGlobalTask(instance, loop, .{ .callback = StartFailure.run, .context = task, .drop = StartFailure.drop, .source = .dom_manipulation });
-}
-
-/// HTML "queue a global task" given `instance`'s relevant global, on `loop`
-/// (its realm's): a Window's names the Window as the task's document, so the
-/// window loop runs it only while the Window's Document is fully active -
-/// it waits while the back/forward cache keeps the page and is dropped
-/// with it. A worker's realm has no Document: its loop runs every task.
-fn queueGlobalTask(instance: *runtime.Instance, loop: runtime.EventLoop, task: runtime.EventLoopTask) void {
-    var global_task = task;
-    if (instance.ctx.isWindow()) {
-        if (instance.ctx.getRealm()) |record| if (record.global_object) |object| {
-            const global: *runtime.Instance = @ptrCast(@alignCast(object));
-            global_task.document = global;
-            global_task.document_generation = runtime.SlabAllocator.generationOf(global);
-        };
-    }
-    loop.queueTask(global_task);
+    // "Queue a global task ... given worker's relevant global object"
+    // (runtime.global_tasks): a Window's waits while the back/forward cache
+    // keeps the page and is dropped with it; a worker's names no document.
+    runtime.global_tasks.queueRealmGlobalTask(instance.ctx, .dom_manipulation, StartFailure.run, task, StartFailure.drop) catch StartFailure.drop(task);
 }
 
 const StartFailure = struct {

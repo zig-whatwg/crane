@@ -1547,7 +1547,7 @@ test "protocol: a top-level realm's successor takes over its isolate entry" {
     const file_isolate = test_isolate.?;
     // An agent of its own, not entered: its first top-level realm enters its
     // isolate for the realm's life.
-    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &window_agent_hooks, .host = null });
+    const agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &window_agent_hooks, .host = null, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
     var host_old: WindowHost = .{};
@@ -3622,7 +3622,7 @@ test "protocol: an agent ended while another isolate is entered leaves that isol
     const no_hooks: protocol.HostHooks = .{};
     // Made with its per-isolate state (templates, allocator, ShadowRealm
     // support), and a realm made and ended in it.
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     {
         const in_agent = try AgentRealm.make(agent);
         defer in_agent.end();
@@ -3642,7 +3642,7 @@ test "protocol: an agent made inside another's realm and ended with no isolate e
     const no_hooks: protocol.HostHooks = .{};
     // Made while the test's isolate is entered: as a worker's agent is made,
     // by its owner's script.
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     {
         const in_agent = try AgentRealm.make(agent);
         defer in_agent.end();
@@ -3678,10 +3678,10 @@ test "protocol: an agent's [[CanBlock]] decides whether Atomics.wait may block" 
     defer test_agent.close();
     _ = try realm();
     const no_hooks: protocol.HostHooks = .{};
-    const blocking = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks });
+    const blocking = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(blocking);
     // No snapshot was given the engine: the agent is made without one.
-    const window_agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks });
+    const window_agent = try protocol.createAgent(.{ .can_block = false, .from_snapshot = true, .hooks = &no_hooks, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(window_agent);
     // Neither is left entered.
     try std.testing.expectEqual(test_isolate, ffi.v8_Isolate_GetCurrent());
@@ -3735,7 +3735,7 @@ test "protocol: an agent's host hears of rejections, their handling, and each mi
         .promiseRejectionTracker = AgentHost.tracker,
         .afterMicrotaskCheckpoint = AgentHost.afterCheckpoint,
     };
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const in_agent = try AgentRealm.make(agent);
     defer in_agent.end();
@@ -3977,7 +3977,7 @@ test "protocol: import() reaches the agent's host with its referrer, and finishe
     _ = try realm();
     var host: ImportHost = .{};
     const hooks: protocol.HostHooks = .{ .loadImportedModule = ImportHost.load, .importMetaUrl = ImportHost.metaUrl };
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const in_agent = try AgentRealm.make(agent);
     defer in_agent.end();
@@ -4067,7 +4067,7 @@ test "protocol: import.meta.resolve is a builtin that asks the host with the mod
     _ = try realm();
     var host: ResolveHost = .{};
     const hooks: protocol.HostHooks = .{ .importMetaUrl = ImportHost.metaUrl, .importMetaResolve = ResolveHost.resolve };
-    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &hooks, .host = &host });
+    const agent = try protocol.createAgent(.{ .can_block = true, .from_snapshot = false, .hooks = &hooks, .host = &host, .allocator = std.heap.c_allocator });
     defer protocol.destroyAgent(agent);
     const in_agent = try AgentRealm.make(agent);
     defer in_agent.end();

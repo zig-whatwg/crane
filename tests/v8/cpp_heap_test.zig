@@ -180,8 +180,8 @@ test "cpp_heap_used_bytes reports the current agent's C++ objects" {
 }
 
 /// A worker's agent, made as html.worker_host makes it - [[CanBlock]] true,
-/// never restored from the snapshot - on a thread of its own, and the bare
-/// isolate worker_realm.createAgent makes; each probed on that thread.
+/// never restored from the snapshot - on a thread of its own, and a bare
+/// isolate (ffi.v8_Isolate_New); each probed on that thread.
 const WorkerSide = struct {
     agent_has_heap: bool = false,
     bare_has_heap: bool = false,
