@@ -518,6 +518,18 @@ pub const Storage = struct {
     pub fn purgeEarlierBrowsers(self: *Storage, browser: *platform.BrowserPlatform) Error!void {
         self.lock();
         defer self.unlock();
+        // A profile with no Cache Storage has nothing to purge, and its store
+        // is not made here - the first operation makes it. Chrome deletes the
+        // caches no index names when it loads the index, at the first Cache
+        // Storage operation (legacy_cache_storage.cc, SimpleCacheLoader::
+        // LoadIndex), not at start; making the store here - a file, its WAL
+        // and its table, each synced - ran 11.6-13.2 s on the storage
+        // sequence under write load, ahead of every job behind it (queue 195).
+        const existing = platform.openStore(browser, platform.Str.from(store_name), .{ .create = false }) catch |err| switch (err) {
+            error.NotFound => return,
+            else => return storeError(err),
+        };
+        platform.closeStore(existing);
         var txn = try Txn.begin(browser, .write, self.allocator);
         errdefer txn.abort();
         var marked: std.ArrayListUnmanaged(u64) = .empty;
