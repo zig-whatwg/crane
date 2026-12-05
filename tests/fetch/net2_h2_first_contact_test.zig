@@ -96,7 +96,7 @@ fn pumpUntil(scheduler: *NetworkScheduler, limit_ms: i64, done: *const fn (*anyo
 
 fn expectAllOk(outcomes: []const Outcome) !void {
     for (outcomes) |o| {
-        if (o.err) |err| std.debug.print("transfer failed: {}\n", .{err});
+        if (o.err) |err| std.debug.print("transfer failed: {s}\n", .{@errorName(err)});
         try testing.expectEqual(@as(usize, 1), o.calls);
         try testing.expectEqual(@as(u16, 200), o.status);
     }
@@ -130,7 +130,7 @@ test "a burst to an HTTP/2 server met for the first time rides one connection, a
     var wait: Wait = .{ .server = server, .requests = outcomes.len, .outcomes = &outcomes };
     const arrived = pumpUntil(&scheduler, 10_000, Wait.requestsArrived, &wait);
     const counts = server.counts();
-    std.debug.print("first contact: {d} TCP, {d} TLS, {d} requests on {d} connection(s)\n", .{ counts.accepted, counts.handshakes, counts.requests, counts.used });
+    std.debug.print("first contact: {d} TCP, {d} TLS, {d} requests on {d} connection(s); last handshake error -0x{x}\n", .{ counts.accepted, counts.handshakes, counts.requests, counts.used, -counts.last_error });
     try testing.expect(arrived);
     // Chrome 157: every request on the one connection whose handshake chose
     // h2 first; the others' connections closed.

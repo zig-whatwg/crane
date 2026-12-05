@@ -31,6 +31,8 @@ pub const Counts = struct {
     handshakes: u32,
     used: u32,
     requests: u32,
+    /// The last failed handshake's mbedTLS error, or 0.
+    last_error: i32 = 0,
 };
 
 const max_connections = 128;
@@ -59,6 +61,9 @@ pub const Server = struct {
     used: std.atomic.Value(u32) = .init(0),
     requests: std.atomic.Value(u32) = .init(0),
     live: std.atomic.Value(u32) = .init(0),
+    /// The last failed handshake's mbedTLS error (0: none), for a test's
+    /// message.
+    last_error: std.atomic.Value(i32) = .init(0),
     thread: ?platform.Thread = null,
 
     pub const Options = struct {
@@ -113,6 +118,7 @@ pub const Server = struct {
             .handshakes = self.handshakes.load(.acquire),
             .used = self.used.load(.acquire),
             .requests = self.requests.load(.acquire),
+            .last_error = self.last_error.load(.acquire),
         };
     }
 
@@ -208,7 +214,10 @@ const Connection = struct {
         while (true) {
             const r = mbedtls.mbedtls_ssl_handshake(&self.ssl);
             if (r == 0) break;
-            if (r != mbedtls.MBEDTLS_ERR_SSL_WANT_READ and r != mbedtls.MBEDTLS_ERR_SSL_WANT_WRITE) return;
+            if (r != mbedtls.MBEDTLS_ERR_SSL_WANT_READ and r != mbedtls.MBEDTLS_ERR_SSL_WANT_WRITE) {
+                self.server.last_error.store(r, .release);
+                return;
+            }
         }
         _ = self.server.handshakes.fetchAdd(1, .acq_rel);
         const alpn = mbedtls.mbedtls_ssl_get_alpn_protocol(&self.ssl);
