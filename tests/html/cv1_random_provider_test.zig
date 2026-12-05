@@ -24,7 +24,10 @@ fn stability() !void {
         \\target.style.left = 'random(fixed .5,0px,100px)';
         \\if (getComputedStyle(target).left !== '50px') throw Error('fixed draw');
     );
-    try testing.expect(engine.rare == null);
+    // No seed drawn for a fixed value. (The engine's Rare may exist: the style
+    // attribute change above is one the style invalidation counts there -
+    // dom/style/invalidation.zig, lane stylerecalc1.)
+    try testing.expect(engine.rare == null or engine.rare.?.random_seed == null);
     try page.run(
         \\target.style.left = 'random(element-scoped,0px,1000000px)';
         \\globalThis.original = getComputedStyle(target).left;
@@ -59,8 +62,14 @@ fn allocationFailure() !void {
     defer page.close();
     try page.run(
         \\document.body.innerHTML = '<div id="random-oom"></div>';
-        \\getComputedStyle(document.getElementById('random-oom')).left;
-        \\document.getElementById('random-oom').style.left = 'random(1px,10px)';
+        \\const target = document.getElementById('random-oom');
+        \\getComputedStyle(target).left;
+        \\// Set while out of the document: a change the style invalidation
+        \\// does not count (dom/style/invalidation.zig, lane stylerecalc1),
+        \\// so nothing makes the engine's Rare before the failing read.
+        \\target.remove();
+        \\target.style.left = 'random(1px,10px)';
+        \\document.body.append(target);
     );
     const document = page.browser.current_context.?.document_instance.?;
     const engine = dom.style.hooks.engineOf(document).?;

@@ -803,6 +803,14 @@ fn initiatorOf(window: ?*runtime.Instance, bc: *BrowsingContext) ?apply_history_
 /// window's, a window's in its own tree, and only then any window's of the
 /// same Browser, whose window realms share one agent loop (integrator,
 /// conditions 3 and its 2026-10-28 refinement). Never inline.
+///
+/// A stated deviation, document-less on purpose ([ruling queuetask1-1],
+/// lane queuetask1): the spec names the navigable's active window, but
+/// "apply the history step" (HTML 7.4.6) waits on these tasks across the
+/// outgoing document's unload and destruction - a task named by that
+/// window would be dropped the moment its document goes, and the
+/// traversal would never finish. Each task reaches its navigable by id
+/// when it runs instead. Naming the window waits on its own risk item.
 fn queueApplyTask(navigables: *Navigables, navigable: *BrowsingContext, task: @import("dom").history_traversal.Task) bool {
     const loop = loopOfContext(navigable) orelse serviceLoopOf(navigables, navigable.getTop()) orelse return false;
     loop.queueTask(.{ .callback = task.callback, .context = task.context, .drop = task.drop, .source = .navigation_and_traversal });
@@ -989,11 +997,11 @@ fn queueHashChange(window: *runtime.Instance, old_url: []const u8, new_url: []co
     };
     // A task, never run in the caller: a window no event loop runs gets no
     // hashchange (lane life1; it ran inline for test-built contexts).
-    const loop = window.ctx.getOptionalEventLoop() orelse return task.destroy();
+    if (window.ctx.getOptionalEventLoop() == null) return task.destroy();
     // "Queue a global task on the DOM manipulation task source given
     // document's relevant global object" (HTML "update document for history
-    // step application").
-    loop.queueTask(.{ .callback = &runHashChange, .context = task, .drop = &dropHashChange, .source = .dom_manipulation });
+    // step application"; runtime.global_tasks).
+    runtime.global_tasks.queueGlobalTask(window, .dom_manipulation, &runHashChange, task, &dropHashChange) catch dropHashChange(task);
 }
 
 fn dropHashChange(context: ?*anyopaque) void {

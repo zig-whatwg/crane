@@ -25,7 +25,9 @@ const DeclarationBlock = css.declarations.DeclarationBlock;
 
 /// The inputs a cached computed style was resolved under (design 5.1).
 pub const Key = struct {
-    /// The node document's DOM tree version.
+    /// The node document's style tree version: its DOM tree version less
+    /// the changes the style invalidation handled by invalidating the
+    /// styles they reach (StyleEngine.styleTreeVersion, invalidation.zig).
     tree_version: u64,
     /// The engine's active-sheet generation (sheets, their contents, the
     /// media environment).
@@ -80,6 +82,11 @@ pub const Cached = struct {
     /// invalidation hook (or inherited from one that did): resolved again on
     /// every read (design 5.3).
     @"volatile": bool,
+    /// A change since it was resolved made it stale though its key still
+    /// holds: a class, id, style, data-* or aria-* attribute change the
+    /// style invalidation handled (invalidation.zig; WebKit's
+    /// IsComputedStyleInvalidFlag). Resolved again when next read.
+    invalidated: bool = false,
     /// Document singleton dependencies recorded while matching this style.
     deps: SingletonDeps = .{},
     /// The element was being rendered when this style was resolved: no
@@ -110,6 +117,7 @@ pub const Cached = struct {
     /// invalidate only when this style depended on that singleton (or this
     /// element's own focus state flipped).
     pub fn validFor(self: *const Cached, key: Key, is_focused_now: bool) bool {
+        if (self.invalidated) return false;
         if (self.key.tree_version != key.tree_version or
             self.key.generation != key.generation or
             self.key.slot_version != key.slot_version) return false;
@@ -220,6 +228,12 @@ pub const ElementStyle = struct {
     /// existing alignment padding next to `updating` (`@sizeOf(ElementStyle)`
     /// stays pinned at 272 bytes).
     in_satellite: bool = false,
+    /// Where HTML update the rendering 16.2.1's next style update walks
+    /// after changes the style invalidation handled (invalidation.zig,
+    /// engine.recalculateStyles): WebKit's needsStyleRecalc and
+    /// childNeedsStyleRecalc flags, Blink's NeedsStyleRecalc and
+    /// ChildNeedsStyleRecalc. In existing alignment padding.
+    walk: Walk = .{},
     sibling_counts: ?*SiblingCounts = null,
     cached: ?Cached = null,
     /// Typed OM §5.3 method identity. Wrapper edges keep this map live; this
@@ -236,6 +250,15 @@ pub const ElementStyle = struct {
     /// first of either. One pointer for both, so ElementStyle does not grow.
     /// Holds no engine handle: borrowed links and values.
     animations: ?*StyleAnimations = null,
+
+    pub const Walk = packed struct(u8) {
+        /// The element's style was invalidated: the update resolves its
+        /// whole shadow-including subtree.
+        subtree: bool = false,
+        /// A shadow-including descendant's was: the update descends here.
+        descendants: bool = false,
+        _: u6 = 0,
+    };
 
     pub const InlineState = enum {
         /// Parse the attribute's value on the next read.
