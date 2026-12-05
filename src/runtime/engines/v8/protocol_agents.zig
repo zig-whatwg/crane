@@ -1711,11 +1711,14 @@ pub fn interruptedInMicrotask(agent: *Agent) bool {
 /// end whatever script runs next. Inside a microtask checkpoint, the moment is
 /// the checkpoint's end (`endInterruptedAbortAfterCheckpoint`). Elsewhere it
 /// is the outermost "clean up after running script"
-/// (`endInterruptedAbortAtCleanUp`): every script the host runs is called
-/// inside a SuppressMicrotaskExecutionScope (v8_RunWithMicrotasksSuppressed),
-/// which raises V8's call depth itself (api.cc), so the call-completed
-/// callback V8's inspector waits for never comes for it - that callback
-/// (`endInterruptedAbort`) ends only an abort made in a call outside one.
+/// (`endInterruptedAbortAtCleanUp`), a script's or a callback's: every script
+/// the host runs is called inside a SuppressMicrotaskExecutionScope
+/// (v8_RunWithMicrotasksSuppressed), and every callback it invokes too (the
+/// call-catching helpers protocol_callbacks calls, whose clean up is
+/// cleanUpAfterCallbackCall), which raises V8's call depth itself (api.cc),
+/// so the call-completed callback V8's inspector waits for never comes for
+/// them - that callback (`endInterruptedAbort`) ends only an abort made in a
+/// call outside those.
 pub fn abortInterruptedScript(agent: *Agent) void {
     const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
     const record = callbackRecordOf(isolate);
@@ -1730,7 +1733,8 @@ pub fn abortInterruptedScript(agent: *Agent) void {
 }
 
 /// HTML "clean up after running script" emptied the agent's execution
-/// context stack (protocol_scripts.cleanUpAfterRunningScript), before its
+/// context stack (protocol_scripts.cleanUpAfterRunningScript, and a
+/// callback's: protocol_callbacks.cleanUpAfterCallbackCall), before its
 /// checkpoint: the script an interrupt's abort was made in is over. Its
 /// caller has read how it ended; a termination still pending - one that never
 /// reached the script, which returned before its next stack check - is
@@ -1759,7 +1763,9 @@ pub fn endInterruptedAbortAfterDispatch(isolate: *ffi.Isolate) void {
     endInterruptedAbortAtCleanUp(record, isolate);
 }
 
-/// The outermost call an interrupt's abort was made in has returned. A
+/// The outermost call an interrupt's abort was made in has returned - a
+/// call outside the host's scripts, callbacks and dispatches, whose clean
+/// ups end theirs (`abortInterruptedScript`). A
 /// termination that reached the script is unwinding still - the caller's
 /// TryCatch reads it (HasTerminated) and V8 ends it as that TryCatch goes
 /// at call depth zero, as for any abort - so it is left alone: cancelling it

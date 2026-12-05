@@ -20612,8 +20612,19 @@ Global<Value>* v8_Function_CallCatchingWithSite(
 
     TryCatch try_catch(isolate);
     try_catch.SetCaptureMessage(true);
-    MaybeLocal<Value> maybe_result = fn_value.As<Function>()->Call(
-        ctx, this_val, argc, local_argv.empty() ? nullptr : local_argv.data());
+    MaybeLocal<Value> maybe_result;
+    {
+        // The call depth held above zero for the call: V8's kAuto policy
+        // performs no microtask checkpoint as it returns. The host performs
+        // "clean up after running script"'s itself after it
+        // (protocol_callbacks.cleanUpAfterCallbackCall), which a termination
+        // cannot skip and an interrupt's abort is withdrawn before. The
+        // TryCatch outlives the scope, so it still ends a termination at call
+        // depth zero (TryCatch::~TryCatch, Reset).
+        Isolate::SuppressMicrotaskExecutionScope hold_call_depth(isolate);
+        maybe_result = fn_value.As<Function>()->Call(
+            ctx, this_val, argc, local_argv.empty() ? nullptr : local_argv.data());
+    }
 
     if (try_catch.HasCaught()) {
         if (!try_catch.CanContinue()) return nullptr;
@@ -20701,8 +20712,19 @@ Global<Value>* v8_Function_ConstructCatchingWithSite(
     try_catch.SetCaptureMessage(true);
     // A constructor is callable (IsConstructor implies IsCallable), so it is
     // a Function to V8 - a callable Proxy included.
-    MaybeLocal<Object> maybe_result = fn_value.As<Function>()->NewInstance(
-        ctx, argc, local_argv.empty() ? nullptr : local_argv.data());
+    MaybeLocal<Object> maybe_result;
+    {
+        // The call depth held above zero for the call: V8's kAuto policy
+        // performs no microtask checkpoint as it returns. The host performs
+        // "clean up after running script"'s itself after it
+        // (protocol_callbacks.cleanUpAfterCallbackCall), which a termination
+        // cannot skip and an interrupt's abort is withdrawn before. The
+        // TryCatch outlives the scope, so it still ends a termination at call
+        // depth zero (TryCatch::~TryCatch, Reset).
+        Isolate::SuppressMicrotaskExecutionScope hold_call_depth(isolate);
+        maybe_result = fn_value.As<Function>()->NewInstance(
+            ctx, argc, local_argv.empty() ? nullptr : local_argv.data());
+    }
 
     if (try_catch.HasCaught()) {
         if (!try_catch.CanContinue()) return nullptr;
@@ -20742,7 +20764,18 @@ Global<Value>* v8_Object_GetCatchingWithSite(
 
     TryCatch try_catch(isolate);
     try_catch.SetCaptureMessage(true);
-    MaybeLocal<Value> maybe_value = obj_value.As<Object>()->Get(ctx, name);
+    MaybeLocal<Value> maybe_value;
+    {
+        // The call depth held above zero for the call: V8's kAuto policy
+        // performs no microtask checkpoint as it returns. The host performs
+        // "clean up after running script"'s itself after it
+        // (protocol_callbacks.cleanUpAfterCallbackCall), which a termination
+        // cannot skip and an interrupt's abort is withdrawn before. The
+        // TryCatch outlives the scope, so it still ends a termination at call
+        // depth zero (TryCatch::~TryCatch, Reset).
+        Isolate::SuppressMicrotaskExecutionScope hold_call_depth(isolate);
+        maybe_value = obj_value.As<Object>()->Get(ctx, name);
+    }
     if (try_catch.HasCaught()) {
         if (!try_catch.CanContinue()) return nullptr;
         Global<Value>* thrown = trackHandle(new Global<Value>(isolate, try_catch.Exception()));
