@@ -231,11 +231,20 @@ pub fn linkArtifact(module: *std.Build.Module, target: std.Build.ResolvedTarget)
 
 /// What darwin's implementation links when a graph binds it: its fonts are
 /// CoreText's (decision 20), linked dynamically as the system frameworks they
-/// are, on a darwin target; compiled out, nothing is linked.
+/// are, on a darwin target (compiled out, nothing is linked); its TLS trust
+/// store is Security.framework's trust settings, on macOS.
 pub fn bind(impl: *std.Build.Module, target: std.Build.ResolvedTarget, request: platform_build.BindRequest) void {
     if (target.result.os.tag.isDarwin() and request.font_decoding) {
         if (prepareC(target)) |prepare| prepare.module(impl);
         impl.linkFramework("CoreText", .{});
+        impl.linkFramework("CoreFoundation", .{});
+    }
+    // The TLS trust store on macOS: its trust settings domains through
+    // Security.framework (trust_anchors.zig, GitHub #132), linked
+    // dynamically as the system framework it is. iOS has no trust settings
+    // API and links nothing for it.
+    if (target.result.os.tag == .macos) {
+        impl.linkFramework("Security", .{});
         impl.linkFramework("CoreFoundation", .{});
     }
 }

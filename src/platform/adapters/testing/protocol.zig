@@ -31,6 +31,8 @@ const brotli = @import("kit_brotli");
 const inflate = @import("kit_inflate");
 const memory_store = @import("kit_memory_store");
 const curl = @import("kit_curl");
+/// The platform trust store's shared rules (kit/curl/system_trust.zig).
+const system_trust = curl.system_trust;
 /// The bundled libcurl is in the link, and with it the zlib build.zig.zon
 /// pins (kit/curl/trust.zig `enabled`: the bundled libcurl and its mbedTLS).
 const bundled_zlib = curl.share.trust.enabled;
@@ -194,6 +196,71 @@ const GeolocationSource = struct {
     }
 };
 
+/// A Browser's fake platform trust store (`setTrustStore`): certificates as
+/// macOS's trust settings domains hold them, judged by the kit's rules - the
+/// same code darwin runs over Security.framework's answers
+/// (kit/curl/system_trust.zig) - so a test installs a root the way an
+/// administrator or a TLS-inspecting agent does, or denies one, without
+/// touching the machine's own store. Unset, the Browser's platform trust
+/// store is the host's bundle file, as linux's.
+const FakeTrustStore = struct {
+    allocator: std.mem.Allocator,
+    /// Set by `setTrustStore` (a test's control, before the Browser's first
+    /// connection); OWNED.
+    certificates: ?[]system_trust.CertificateTrust = null,
+    /// How many times the platform was asked (systemTrustAnchors).
+    calls: std.atomic.Value(u32) = .init(0),
+
+    fn init(allocator: std.mem.Allocator) FakeTrustStore {
+        return .{ .allocator = allocator };
+    }
+
+    fn set(self: *FakeTrustStore, entries: []const FakeTrustEntry) error{OutOfMemory}!void {
+        self.clear();
+        var certificates: std.ArrayList(system_trust.CertificateTrust) = .empty;
+        errdefer {
+            for (certificates.items) |*certificate| freeCertificate(self.allocator, certificate);
+            certificates.deinit(self.allocator);
+        }
+        for (entries) |entry| {
+            const index = for (certificates.items, 0..) |certificate, i| {
+                if (std.mem.eql(u8, certificate.der, entry.der)) break i;
+            } else blk: {
+                const der = try self.allocator.dupe(u8, entry.der);
+                errdefer self.allocator.free(der);
+                try certificates.append(self.allocator, .{ .der = der, .self_issued = system_trust.selfIssued(der) orelse false });
+                break :blk certificates.items.len - 1;
+            };
+            const slot = &certificates.items[index].settings[@backingInt(entry.domain)];
+            if (slot.*) |old| self.allocator.free(old);
+            slot.* = try self.allocator.dupe(system_trust.TrustSetting, entry.settings);
+        }
+        self.certificates = try certificates.toOwnedSlice(self.allocator);
+    }
+
+    fn freeCertificate(allocator: std.mem.Allocator, certificate: *system_trust.CertificateTrust) void {
+        allocator.free(certificate.der);
+        for (certificate.settings) |maybe| if (maybe) |settings| allocator.free(settings);
+    }
+
+    fn clear(self: *FakeTrustStore) void {
+        const certificates = self.certificates orelse return;
+        for (certificates) |*certificate| freeCertificate(self.allocator, certificate);
+        self.allocator.free(certificates);
+        self.certificates = null;
+    }
+};
+
+/// One certificate's trust settings in one domain of a fake trust store
+/// (`setTrustStore`). Empty settings are "always trust" - Keychain Access's
+/// "Always Trust" on a root (SecTrustSettingsCopyTrustSettings' empty array).
+pub const FakeTrustEntry = struct {
+    /// DER.
+    der: []const u8,
+    domain: system_trust.Domain = .user,
+    settings: []const system_trust.TrustSetting = &.{},
+};
+
 /// Per-Browser test state: fresh for every Browser, so nothing one test does
 /// reaches the next (WebKitTestRunner's process-global mocks need a reset).
 const Extra = struct {
@@ -213,6 +280,8 @@ const Extra = struct {
     random: SeededRandom,
     /// Scripted per-Browser geolocation source and permission state.
     geolocation: GeolocationSource,
+    /// The Browser's fake platform trust store, when a test set one.
+    trust_store: FakeTrustStore,
 
     pub fn init(allocator: std.mem.Allocator, options: *const platform.BrowserOptions) error{OutOfMemory}!Extra {
         return .{
@@ -222,10 +291,12 @@ const Extra = struct {
             .clock = .init(&options.platform),
             .random = .init(options.platform.random_seed),
             .geolocation = .init(allocator),
+            .trust_store = .init(allocator),
         };
     }
 
     pub fn deinit(self: *Extra) void {
+        self.trust_store.clear();
         self.geolocation.deinit();
         self.clipboard.deinit();
         self.user_files.deinit();
@@ -267,6 +338,18 @@ fn clipboardRead(browser: *platform.BrowserPlatform, requester: *const platform.
 fn clipboardWrite(browser: *platform.BrowserPlatform, requester: *const platform.Requester, items: *const platform.ClipboardItems, reply: platform.Reply(platform.Unit)) void {
     _ = requester;
     State.of(browser).extra.clipboard.write(items, reply);
+}
+
+/// systemTrustAnchors: the Browser's fake trust store when a test set one
+/// (`setTrustStore`), judged by the kit's rules as darwin judges macOS's;
+/// otherwise the host's bundle file, as linux answers.
+fn trustAnchors(allocator: std.mem.Allocator, browser: ?*platform.BrowserPlatform, sink: platform.TrustAnchorSink) void {
+    if (browser) |b| {
+        const store = &State.of(b).extra.trust_store;
+        _ = store.calls.fetchAdd(1, .monotonic);
+        if (store.certificates) |certificates| return system_trust.anchorsOf(certificates, sink);
+    }
+    system_trust.bundleTrustAnchors(allocator, sink);
 }
 
 pub const protocol = struct {
@@ -313,6 +396,9 @@ pub const protocol = struct {
         c.file_urls = .native;
         c.http2 = if (platform_options.http2) .native else .unsupported;
         c.resident_memory = .native;
+        // The host's bundle file, or a test's fake trust settings per
+        // Browser (`setTrustStore`), judged as darwin judges macOS's.
+        c.system_trust_store = .emulated;
         // Reserved address space for each Browser's heap (6.11): kit/posix.
         c.address_space = .native;
         // The remote debugging transport (6.12): kit/posix's loopback
@@ -368,6 +454,7 @@ pub const protocol = struct {
     pub const deinitializePlatform = posix.deinitializePlatform;
     pub const defaultDataDirectory = posix.defaultDataDirectory;
     pub const defaultLogDirectory = posix.defaultLogDirectory;
+    pub const defaultConfigDirectory = posix.defaultConfigDirectory;
     pub const preferredLanguages = posix.preferredLanguages;
     pub const defaultTimeZone = posix.defaultTimeZone;
     pub const localDateTime = posix.localDateTime;
@@ -396,6 +483,46 @@ pub const protocol = struct {
     /// thread, as a platform's observer does (docs/platform-protocol.md 7).
     /// The testing platform has no OS observer of its own - no machine's
     /// state reaches a test - so a test that wants an event posts it.
+    /// The kit's trust settings rules (kit/curl/system_trust.zig), which
+    /// darwin and the fake trust store judge certificates with.
+    pub const TrustSetting = system_trust.TrustSetting;
+    pub const TrustResult = system_trust.Result;
+    pub const TrustStatus = system_trust.Status;
+    pub const TrustDomain = system_trust.Domain;
+    pub const CertificateTrust = system_trust.CertificateTrust;
+    pub const TrustEntry = FakeTrustEntry;
+    pub const trust_key_use_signature = system_trust.key_use_signature;
+    pub const trust_key_use_sign_cert = system_trust.key_use_sign_cert;
+    pub const trust_key_use_any = system_trust.key_use_any;
+
+    /// What a certificate's trust settings in one domain make it.
+    pub fn trustSettingsStatus(settings: []const TrustSetting, self_issued: bool) TrustStatus {
+        return system_trust.statusOf(settings, self_issued);
+    }
+
+    /// What its settings across the domains make it (user, admin, system).
+    pub fn trustStatusAcrossDomains(certificate: CertificateTrust) TrustStatus {
+        return system_trust.statusAcrossDomains(certificate);
+    }
+
+    /// Whether the certificate `der` is self-issued (null: not a certificate).
+    pub fn certificateSelfIssued(der: []const u8) ?bool {
+        return system_trust.selfIssued(der);
+    }
+
+    /// Install `entries` as the Browser's platform trust store, in place of
+    /// the host's bundle - before the Browser's first connection, which
+    /// reads it (its trust store parses once).
+    pub fn setTrustStore(browser: *platform.BrowserPlatform, entries: []const TrustEntry) error{OutOfMemory}!void {
+        try State.of(browser).extra.trust_store.set(entries);
+    }
+
+    /// How many times the Browser's platform trust store was asked for its
+    /// anchors (systemTrustAnchors).
+    pub fn trustAnchorCalls(browser: *platform.BrowserPlatform) u32 {
+        return State.of(browser).extra.trust_store.calls.load(.monotonic);
+    }
+
     pub fn postEvent(browser: *platform.BrowserPlatform, event: *const platform.PlatformEvent) void {
         const events = State.of(browser).events;
         events.post(events.context, event);
@@ -406,6 +533,20 @@ pub const protocol = struct {
     /// process's environment (kit/posix/root.zig logDirectoryFor). OWNED.
     pub fn logDirectoryFor(allocator: std.mem.Allocator, directory: platform.DataDirectoryName, os: std.Target.Os.Tag, home: ?[]const u8, xdg_state_home: ?[]const u8) platform.Error!?[]u8 {
         return posix.logDirectoryFor(allocator, directory, os, home, xdg_state_home);
+    }
+
+    /// Test control: how many trusted certificates the host's own requests
+    /// (hostRequestBlocking) read from systemTrustAnchors for no Browser
+    /// (kit/curl host_request.zig).
+    pub fn hostTrustAnchorCount(allocator: std.mem.Allocator) usize {
+        return curl.hostTrustAnchorCount(allocator);
+    }
+
+    /// Test control: platform.defaultConfigDirectory's rule for an OS, a
+    /// home and an $XDG_CONFIG_HOME, not this process's environment
+    /// (kit/posix/root.zig configDirectoryFor). OWNED.
+    pub fn configDirectoryFor(allocator: std.mem.Allocator, directory: platform.DataDirectoryName, os: std.Target.Os.Tag, home: ?[]const u8, xdg_config_home: ?[]const u8) platform.Error!?[]u8 {
+        return posix.configDirectoryFor(allocator, directory, os, home, xdg_config_home);
     }
 
     /// Test control: the memory-pressure level the linux platform's observer
@@ -479,6 +620,13 @@ pub const protocol = struct {
     pub const cursorNext = State.cursorNext;
     pub const closeCursor = State.closeCursor;
     pub const storeSize = State.storeSize;
+    /// The host's own requests reach loopback servers only: a test's own
+    /// server answers them (tests/cli/cli3_crash_report_test.zig), and no
+    /// unit test touches the network. Anything else fails as unreachable.
+    pub fn hostRequestBlocking(allocator: std.mem.Allocator, request: *const platform.HostRequest) platform.HostRequestError!u16 {
+        if (!isLoopbackUrl(request.url)) return error.ConnectFailed;
+        return curl.hostRequestBlocking(allocator, request);
+    }
     pub const createEventLoopPort = curl.createEventLoopPort;
     pub const destroyEventLoopPort = curl.destroyEventLoopPort;
     pub const pollEventLoopPort = curl.pollEventLoopPort;
@@ -488,6 +636,7 @@ pub const protocol = struct {
     pub const cancelTransfer = curl.cancelTransfer;
     pub const pauseTransfer = curl.pauseTransfer;
     pub const resumeTransfer = curl.resumeTransfer;
+    pub const systemTrustAnchors = trustAnchors;
     pub const openWebSocket = curl.openWebSocket;
     pub const pollWebSocketHandshake = curl.pollWebSocketHandshake;
     pub const receiveWebSocketFrame = curl.receiveWebSocketFrame;
@@ -777,4 +926,18 @@ pub const protocol = struct {
 // Zig collects a file's test blocks only when something analyzes its import.
 test {
     _ = @import("seeded_random.zig");
+}
+
+/// Whether `url` names a loopback host: http(s)://127.0.0.1, [::1] or
+/// localhost, with any port and path.
+fn isLoopbackUrl(url: []const u8) bool {
+    const scheme_end = std.mem.indexOf(u8, url, "://") orelse return false;
+    const rest = url[scheme_end + 3 ..];
+    const authority = rest[0 .. std.mem.indexOfAny(u8, rest, "/?#") orelse rest.len];
+    const host_port = if (std.mem.lastIndexOfScalar(u8, authority, '@')) |at| authority[at + 1 ..] else authority;
+    for ([_][]const u8{ "127.0.0.1", "[::1]", "localhost" }) |host| {
+        if (std.mem.eql(u8, host_port, host)) return true;
+        if (host_port.len > host.len and std.mem.startsWith(u8, host_port, host) and host_port[host.len] == ':') return true;
+    }
+    return false;
 }

@@ -38,6 +38,10 @@ Options:
   --bin-dir <dir>   where to link crane-nightly (default: ~/.local/bin; also CRANE_BIN_DIR)
   --modify-path     add the bin directory to PATH in your shell's startup file
                     (without it, the line to add is printed instead)
+  --crash-reports=on|off
+                    send crash reports to the Crane developers, or not, without
+                    being asked (otherwise asked once, on a terminal; the default
+                    is off)
   --list            list the installed nightlies
   --rollback        switch back to the nightly installed before the current one
   --uninstall       remove the installed nightlies and the crane-nightly link
@@ -72,6 +76,7 @@ bin_dir=${CRANE_BIN_DIR:-$HOME/.local/bin}
 version=""
 action=install
 modify_path=0
+crash_reports=""
 while [ $# -gt 0 ]; do
 	case $1 in
 	--version)
@@ -96,6 +101,15 @@ while [ $# -gt 0 ]; do
 		modify_path=1
 		shift
 		;;
+	--crash-reports)
+		[ $# -ge 2 ] || die "--crash-reports needs on or off"
+		crash_reports=$2
+		shift 2
+		;;
+	--crash-reports=*)
+		crash_reports=${1#--crash-reports=}
+		shift
+		;;
 	--list)
 		action=list
 		shift
@@ -117,6 +131,10 @@ while [ $# -gt 0 ]; do
 done
 bin_dir=$(absolute "$bin_dir")
 link=$bin_dir/crane-nightly
+case $crash_reports in
+'' | on | off) ;;
+*) die "--crash-reports=$crash_reports: on or off" ;;
+esac
 
 if [ -n "$version" ]; then
 	case $version in
@@ -309,6 +327,60 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
+# Crash reports (GitHub #129): opt-in, asked once. --crash-reports=on|off
+# answers without asking. Otherwise, when a person is at a terminal -
+# stderr is one, and /dev/tty opens (under `curl ... | bash` stdin is the
+# script) - the question, answered on /dev/tty; with no terminal nothing is
+# asked, and the answer is no. The answer goes in the one settings file of
+# every channel, where crane reads it (platform.defaultConfigDirectory).
+settings_dir() {
+	if [ $target_os = macos ]; then
+		printf '%s\n' "$HOME/Library/Application Support/Crane"
+	else
+		case ${XDG_CONFIG_HOME:-} in
+		/*) printf '%s\n' "$XDG_CONFIG_HOME/crane" ;;
+		*) printf '%s\n' "$HOME/.config/crane" ;;
+		esac
+	fi
+}
+
+# The settings file's answer (on or off), or nothing.
+crash_reports_setting() {
+	file="$(settings_dir)/settings"
+	[ -f "$file" ] || return 0
+	awk -F= '/^[[:space:]]*crash-reports[[:space:]]*=/ { v = $2; gsub(/[[:space:]]/, "", v) } END { print v }' "$file"
+}
+
+set_crash_reports() {
+	dir=$(settings_dir)
+	mkdir -p "$dir"
+	next=$(mktemp "$dir/.settings.XXXXXX")
+	if [ -f "$dir/settings" ]; then
+		grep -v '^[[:space:]]*crash-reports[[:space:]]*=' "$dir/settings" >"$next" || true
+	fi
+	printf 'crash-reports=%s\n' "$1" >>"$next"
+	chmod 600 "$next"
+	mv "$next" "$dir/settings"
+	say "crash reports: $1 (crane-nightly crash-reports on|off changes it)"
+}
+
+ask_crash_reports() {
+	if [ -n "$crash_reports" ]; then
+		set_crash_reports "$crash_reports"
+		return 0
+	fi
+	[ -z "$(crash_reports_setting)" ] || return 0
+	[ -t 2 ] || return 0
+	(: </dev/tty) 2>/dev/null || return 0
+	printf 'Send crash reports to the Crane developers? [y/N] ' >&2
+	answer=""
+	read -r answer </dev/tty || answer=""
+	case $answer in
+	[yY] | [yY][eE][sS]) set_crash_reports on ;;
+	*) set_crash_reports off ;;
+	esac
+}
+
 # The newest nightly-YYYY-MM-DD: GitHub's releases API (its "latest" skips
 # pre-releases, so the list), or, when the API does not answer - its limit
 # for a machine without a token is 60 requests an hour - the releases feed.
@@ -410,6 +482,8 @@ for dir in "$install_dir"/nightly-*; do
 done
 say "installed $tag in $install_dir/$tag"
 link_binary
+
+ask_crash_reports
 
 if version_line=$("$link" --version 2>&1); then
 	say "$version_line"

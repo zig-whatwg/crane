@@ -47,6 +47,27 @@ pub const Error = error{
     NoEventLoop,
 };
 
+/// What a cross-thread poster copies into runtime.CrossThreadTask.global
+/// and .global_generation: a Window and its slab generation, or none.
+pub const CrossThreadGlobal = struct {
+    global: ?*anyopaque = null,
+    generation: u64 = 0,
+
+    pub const none: CrossThreadGlobal = .{};
+};
+
+/// For an endpoint another thread will post global tasks through - a port's
+/// owner, a worker's owner, a lock manager's target - `object`'s relevant
+/// global when it is a Window, with its slab generation; none for a worker's
+/// or worklet's global (no Document) or a realm with no global. Called ON
+/// `object`'s OWN THREAD, when the endpoint is made or bound: the poster
+/// only copies the answer (runtime.CrossThreadTask.global's contract).
+pub fn crossThreadGlobal(object: *Instance) CrossThreadGlobal {
+    if (!object.ctx.isWindow()) return .none;
+    const global = relevantGlobal(object) orelse return .none;
+    return .{ .global = global, .generation = SlabAllocator.generationOf(global) };
+}
+
 /// The global object of `realm`; null for a realm with none (a context
 /// built for tests).
 pub fn realmGlobal(realm: Context) ?*Instance {

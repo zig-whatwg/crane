@@ -144,33 +144,25 @@ pub fn buildStaticLibcurl(
     //
     // allyourcodebase/curl at c59c65cd - its newest commit; no newer pin exists -
     // pins mbedTLS 3.6.4 and zlib 1.3.1 in its own build.zig.zon and links them
-    // with `linkLibrary(dependency.artifact("mbedtls"))` and `("z")`. mbedTLS
-    // 3.6.5 and 3.6.6 are security releases. Zig 0.16's package manager cannot
-    // override a transitive pin from build.zig.zon (`zig build --fork=<path>` is a
-    // command-line override with a local checkout, not a pin), so the override
-    // happens here, in the build graph: root's own `.mbedtls` and `.zlib` are
-    // built with the arguments curl passes, and libcurl's link entries for curl's
-    // copies are pointed at them. Nothing else reaches curl's copies: they are
-    // fetched (curl's build asks for them) but never compiled or linked.
+    // with `linkLibrary(dependency.artifact("mbedtls"))` and `("z")`. Zig's
+    // package manager cannot override a transitive pin from build.zig.zon (the
+    // build runner's `--fork=<path>` is a command-line override with a local
+    // checkout, not a pin), so the override happens here, in the build graph:
+    // root's own mbedTLS (buildMbedtls, from the upstream release root pins) and
+    // `.zlib` (built with the arguments curl passes) take the place of libcurl's
+    // link entries for curl's copies. Nothing else reaches curl's copies: they
+    // are fetched (curl's build asks for them) but never compiled or linked.
     // Root's are recipes too: this call compiles its own of each, in its mode
-    // and with its sanitizer (copyCLibrary), and never writes to the
-    // dependency's artifact, which every graph in this mode is given.
+    // and with its sanitizer (buildMbedtls, copyCLibrary), and never writes to
+    // a dependency's artifact, which every graph in this mode is given.
     // tests/linked_libraries/versions_test.zig asks the linked code which versions it
     // is, and replaceLinkedLibrary fails the build if a curl bump links either
     // library some other way.
-    //
-    // `.threading = true` is what curl requests (`!(single_threaded orelse
-    // false)`, and Crane never sets single-threaded); see MBEDTLS_THREADING_C below.
-    const mbedtls_dep = b.lazyDependency("mbedtls", .{
-        .target = target,
-        .optimize = optimize,
-        .threading = true,
-    }) orelse return null;
     const zlib_dep = b.lazyDependency("zlib", .{
         .target = target,
         .optimize = optimize,
     }) orelse return null;
-    const mbedtls = copyCLibrary(b, mbedtls_dep.artifact("mbedtls"), optimize, sanitize_c);
+    const mbedtls = buildMbedtls(b, target, optimize, sanitize_c) orelse return null;
     const zlib = copyCLibrary(b, zlib_dep.artifact("z"), optimize, sanitize_c);
     replaceLinkedLibrary(libcurl, "mbedtls", mbedtls);
     replaceLinkedLibrary(libcurl, "z", zlib);
@@ -222,10 +214,10 @@ pub fn buildStaticLibcurl(
         libcurl.root_module.linkLibrary(codec.decoder);
     }
 
-    // The mbedTLS package compiles the LIBRARY with these two macros (its
-    // build.zig:30-33, under the `threading` option passed above; the same lines
-    // in the 3.6.4 and 3.6.6 packages) but does not propagate them to anything
-    // that includes the installed headers. MBEDTLS_THREADING_C appends a
+    // buildMbedtls compiles the LIBRARY with these two macros (as the
+    // allyourcodebase/mbedtls package did, its build.zig:30-33 under its
+    // `threading` option, in the 3.6.4 and 3.6.6 packages) but they do not
+    // reach anything that includes the installed headers. MBEDTLS_THREADING_C appends a
     // `mbedtls_threading_mutex_t mutex` to mbedtls_entropy_context and
     // mbedtls_ctr_drbg_context, so the two translation units disagree (aarch64
     // macOS, measured on 3.6.4 and again on 3.6.6 - identical):
@@ -475,4 +467,82 @@ const nghttp2_sources = [_][]const u8{
     "nghttp2_mem.c",           "nghttp2_http.c",            "nghttp2_rcbuf.c",
     "nghttp2_extpri.c",        "nghttp2_ratelim.c",         "nghttp2_time.c",
     "nghttp2_debug.c",         "sfparse.c",
+};
+
+/// mbedTLS, compiled from the upstream release build.zig.zon pins
+/// (Mbed-TLS/mbedtls, tag mbedtls-3.6.8 at 82e69999f911; Apache-2.0, which
+/// Crane takes of its "Apache-2.0 OR GPL-2.0-or-later"), in `optimize` with
+/// `sanitize_c`: the sources of its library/ (`mbedtls_sources`) over its
+/// include/, and the two threading macros curl asks for (allyourcodebase/curl's
+/// build.zig requests `.threading = !(single_threaded orelse false)`, and Crane
+/// never builds single-threaded; see MBEDTLS_THREADING_C in
+/// buildStaticLibcurl). Its installed headers are mbedtls/ and psa/, which the
+/// kit's @cImports of mbedTLS read (kit_build.zig).
+///
+/// This is the recipe of the allyourcodebase/mbedtls package, which root
+/// pinned until 3.6.6 (its build.zig at 55f2af148634: the same 109 sources,
+/// include path and macros; MIT): that package has no release past 3.6.6
+/// (ruling tls1-1, 2026-12-04: pin upstream and compile it here). 3.6.6 was
+/// the release whose TLS 1.2 client refused a ServerKeyExchange signed with an
+/// rsa_pss_rsae_* scheme it had offered (MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER,
+/// -0x6600; GitHub #122, Mbed-TLS/mbedtls#10668), fixed upstream by #10672,
+/// the 3.6 backport #10674, released in 3.6.7. The list is upstream's
+/// library/*.c at the pinned tag (3.6.8 has the same 109 files as 3.6.6);
+/// compare it with library/CMakeLists.txt when the pin moves.
+fn buildMbedtls(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, sanitize_c: ?std.zig.SanitizeC) ?*std.Build.Step.Compile {
+    const upstream = b.lazyDependency("mbedtls", .{}) orelse return null;
+    const lib = b.addLibrary(.{
+        .name = "mbedtls",
+        .linkage = .static,
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .sanitize_c = sanitize_c }),
+    });
+    lib.root_module.addIncludePath(upstream.path("include"));
+    lib.root_module.addCSourceFiles(.{ .root = upstream.path("library"), .files = &mbedtls_sources });
+    lib.root_module.addCMacro("MBEDTLS_THREADING_C", "");
+    lib.root_module.addCMacro("MBEDTLS_THREADING_PTHREAD", "");
+    // explicit_bzero is declared only with __BSD_VISIBLE there (the package's).
+    if (target.result.os.tag == .freebsd) lib.root_module.addCMacro("__BSD_VISIBLE", "1");
+    lib.installHeadersDirectory(upstream.path("include/mbedtls"), "mbedtls", .{});
+    lib.installHeadersDirectory(upstream.path("include/psa"), "psa", .{});
+    return lib;
+}
+
+const mbedtls_sources = [_][]const u8{
+    "aes.c",                         "aesce.c",               "aesni.c",
+    "aria.c",                        "asn1parse.c",           "asn1write.c",
+    "base64.c",                      "bignum_core.c",         "bignum_mod_raw.c",
+    "bignum_mod.c",                  "bignum.c",              "block_cipher.c",
+    "camellia.c",                    "ccm.c",                 "chacha20.c",
+    "chachapoly.c",                  "cipher_wrap.c",         "cipher.c",
+    "cmac.c",                        "constant_time.c",       "ctr_drbg.c",
+    "debug.c",                       "des.c",                 "dhm.c",
+    "ecdh.c",                        "ecdsa.c",               "ecjpake.c",
+    "ecp_curves_new.c",              "ecp_curves.c",          "ecp.c",
+    "entropy_poll.c",                "entropy.c",             "error.c",
+    "gcm.c",                         "hkdf.c",                "hmac_drbg.c",
+    "lmots.c",                       "lms.c",                 "md.c",
+    "md5.c",                         "memory_buffer_alloc.c", "mps_reader.c",
+    "mps_trace.c",                   "net_sockets.c",         "nist_kw.c",
+    "oid.c",                         "padlock.c",             "pem.c",
+    "pk_ecc.c",                      "pk_wrap.c",             "pk.c",
+    "pkcs12.c",                      "pkcs5.c",               "pkcs7.c",
+    "pkparse.c",                     "pkwrite.c",             "platform_util.c",
+    "platform.c",                    "poly1305.c",            "psa_crypto_aead.c",
+    "psa_crypto_cipher.c",           "psa_crypto_client.c",   "psa_crypto_driver_wrappers_no_static.c",
+    "psa_crypto_ecp.c",              "psa_crypto_ffdh.c",     "psa_crypto_hash.c",
+    "psa_crypto_mac.c",              "psa_crypto_pake.c",     "psa_crypto_random.c",
+    "psa_crypto_rsa.c",              "psa_crypto_se.c",       "psa_crypto_slot_management.c",
+    "psa_crypto_storage.c",          "psa_crypto.c",          "psa_its_file.c",
+    "psa_util.c",                    "ripemd160.c",           "rsa_alt_helpers.c",
+    "rsa.c",                         "sha1.c",                "sha256.c",
+    "sha3.c",                        "sha512.c",              "ssl_cache.c",
+    "ssl_ciphersuites.c",            "ssl_client.c",          "ssl_cookie.c",
+    "ssl_debug_helpers_generated.c", "ssl_msg.c",             "ssl_ticket.c",
+    "ssl_tls.c",                     "ssl_tls12_client.c",    "ssl_tls12_server.c",
+    "ssl_tls13_client.c",            "ssl_tls13_generic.c",   "ssl_tls13_keys.c",
+    "ssl_tls13_server.c",            "threading.c",           "timing.c",
+    "version_features.c",            "version.c",             "x509_create.c",
+    "x509_crl.c",                    "x509_crt.c",            "x509_csr.c",
+    "x509.c",                        "x509write_crt.c",       "x509write_csr.c",
+    "x509write.c",
 };

@@ -2356,6 +2356,24 @@ fn browserCliModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: ?
             .{ .name = "devtools", .module = devtools },
             .{ .name = "platform", .module = platform },
             .{ .name = "crash_handler", .module = crash_handler },
+            // Opt-in crash reports (lane cli3), reached through browser_cli
+            // (`browser_cli.crash_report`), so one module of it per compile.
+            .{ .name = "crash_report", .module = crashReportModule(b, target, optimize, platform, crash_handler) },
+        },
+    });
+}
+
+/// tools/crash_report.zig: the opt-in crash reports (GitHub #129) - the
+/// setting, the allowlist, Sentry's envelope and the send - over the
+/// platform and the front end's crash handler.
+fn crashReportModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode, platform: *std.Build.Module, crash_handler: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("tools/crash_report.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "platform", .module = platform },
+            .{ .name = "crash_handler", .module = crash_handler },
         },
     });
 }
@@ -2474,6 +2492,16 @@ pub fn build(b: *std.Build) void {
     crane_cli_options.addOption([]const u8, "version", crane_version);
     crane_cli_options.addOption([]const u8, "git_sha", crane_git_sha);
     crane_cli_options.addOption([]const u8, "channel", @tagName(channel));
+    // -Dcrash-report-dsn: where the opt-in crash reports go (GitHub #129), a
+    // Sentry DSN. The published builds pass it (tools/release/targets.zig);
+    // it is never in the tree. Empty, the default: the build never sends,
+    // and `crane crash-reports status` says so.
+    const crash_report_dsn = b.option(
+        []const u8,
+        "crash-report-dsn",
+        "Sentry DSN the opt-in crash reports are sent to (default: none - the build never sends)",
+    ) orelse "";
+    crane_cli_options.addOption([]const u8, "crash_report_dsn", crash_report_dsn);
     const crane_cli_options_mod = crane_cli_options.createModule();
 
     // ========================================================================
@@ -5312,8 +5340,32 @@ pub fn build(b: *std.Build) void {
                 },
             }),
         });
+        // The report fixture (lane cli3): the crash handler, the crash log
+        // and the opt-in reporter wired as the front ends wire them, on the
+        // testing platform, whose host requests reach loopback servers only.
+        const report_fixture_handler_mod = b.createModule(.{
+            .root_source_file = b.path("tools/crash_handler.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        const report_fixture_exe = b.addExecutable(.{
+            .name = "cli_report_fixture",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tests/cli/report_fixture.zig"),
+                .target = target,
+                .optimize = optimize,
+                .strip = false,
+                .link_libc = true,
+                .imports = &.{
+                    .{ .name = "crash_handler", .module = report_fixture_handler_mod },
+                    .{ .name = "crash_report", .module = crashReportModule(b, target, optimize, testing_graph.platform, report_fixture_handler_mod) },
+                    .{ .name = "platform", .module = testing_graph.platform },
+                },
+            }),
+        });
         const cli_fixtures_options = b.addOptions();
         cli_fixtures_options.addOptionPath("crash_fixture", crash_fixture_exe.getEmittedBin());
+        cli_fixtures_options.addOptionPath("report_fixture", report_fixture_exe.getEmittedBin());
         cli_fixtures_options.addOptionPath("channel_fixture", channel_fixture_exe.getEmittedBin());
         const cli_test_imports = [_]std.Build.Module.Import{
             .{ .name = "crane", .module = crane_cli_test_mod },

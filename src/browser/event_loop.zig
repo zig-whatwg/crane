@@ -783,6 +783,11 @@ pub const EventLoop = struct {
         // other threads posted, taken into the queue now.
         self.takePosted();
         if (self.runQueuedTasks()) did_work = true;
+        // Step 2a: a refresh moment the drain passed has its rendering
+        // opportunity now, its task queued where the drain marked the moment
+        // (`render_mark`, this turn's), not when the frame clock's timer of
+        // whole milliseconds gets to run (rendering.deliverPassedOpportunities).
+        rendering.deliverPassedOpportunities(self);
 
         // Step 2b: the tasks the engine has posted for itself (a bounded
         // batch, each followed by a microtask checkpoint, since it may have
@@ -1054,6 +1059,15 @@ pub const EventLoop = struct {
     /// How long one idle turn decommits at most.
     const decommit_turn_ns: i64 = std.time.ns_per_ms;
 
+    /// The task a posted one becomes on this loop. A global task posted
+    /// from another thread names the Window it was queued given
+    /// (runtime.CrossThreadTask.global - captured on this thread, copied by
+    /// the poster): it becomes the task's document, so the drain classifies
+    /// it as any task queued here (runtime.global_tasks, lane queuetask1).
+    fn taskOfPosted(item: runtime.CrossThreadTask) Task {
+        return .{ .callback = item.run, .context = item.data, .drop = item.drop, .document = item.global, .document_generation = item.global_generation, .source = item.source };
+    }
+
     /// Move what other threads posted to the end of the task queue, in the
     /// order it was posted: each runs as a task of this loop. A task the
     /// queue cannot take is dropped.
@@ -1065,30 +1079,49 @@ pub const EventLoop = struct {
             std.log.err("event loop: out of memory taking posted tasks", .{});
             return;
         };
-        for (posted.items) |item| {
-            queueTask(self, .{ .callback = item.run, .context = item.data, .drop = item.drop, .source = item.source });
-        }
+        for (posted.items) |item| queueTask(self, taskOfPosted(item));
     }
 
     /// Run what other threads posted so far - a snapshot: what these tasks
-    /// post waits - each followed by a checkpoint. Whether any ran.
+    /// post waits - each followed by a checkpoint. Whether any ran or was
+    /// dropped.
     fn runPosted(self: *Self) bool {
+        return self.runPostedWith(classifyTask, checkpointAfterTask);
+    }
+
+    /// `runPosted`, its tasks classified as the drain classifies them (HTML
+    /// 8.1.7.3 step 2.3, "runnable"), in their place - a port's message
+    /// still runs ahead of the timers the task before it armed:
+    ///
+    /// - fully active, or no document (a post that is no global task): run
+    ///   now, as the drain runs a task (`runTask`: its time recorded for
+    ///   Long Animation Frames, then `after`);
+    /// - inactive: queued, so the drain keeps it - with the page's group
+    ///   while the back/forward cache holds the page - until its document is
+    ///   fully active again;
+    /// - gone: dropped, its `drop` freeing what it carries.
+    fn runPostedWith(self: *Self, classify: Classify, after: AfterTask) bool {
         var posted: std.ArrayListUnmanaged(runtime.CrossThreadTask) = .empty;
         defer posted.deinit(self.allocator);
         self.sink.takeAll(&posted, self.allocator) catch return false;
-        for (posted.items) |task| {
-            if (self.cpu_throttling_rate > 1.0) {
-                @branchHint(.unlikely);
-                const task_start = realMonotonicNs();
-                task.run(task.data);
-                self.endOfTask();
-                self.throttleAfterWork(realMonotonicNs() - task_start);
-            } else {
-                task.run(task.data);
-                self.endOfTask();
+        if (posted.items.len == 0) return false;
+        // As in a drain: a test's documents are no real ones.
+        const real = self.documents_are_real;
+        self.documents_are_real = classify == classifyTask;
+        defer self.documents_are_real = real;
+        for (posted.items) |item| {
+            const task = taskOfPosted(item);
+            if (task.document == null) {
+                self.runTask(task, after);
+                continue;
+            }
+            switch (classify(task)) {
+                .fully_active => self.runTask(task, after),
+                .inactive => queueTask(self, task),
+                .gone => if (task.drop) |drop| drop(task.context),
             }
         }
-        return posted.items.len > 0;
+        return true;
     }
 
     /// How long one turn frees collected trees at most, past its first slice:
@@ -2691,6 +2724,64 @@ test "a task another thread posted joins the task queue at the next turn" {
     task.callback(task.context);
     try testing.expectEqual(@as(u32, 1), tally.ran);
     try testing.expect(!loop.hasPendingWork());
+}
+
+/// A posted task naming `document` as its global (runtime.CrossThreadTask
+/// .global), from the drain tests' documents.
+fn postNaming(loop: *EventLoop, ordered: *Ordered, document: ?*TestDocument) !void {
+    try testing.expect(loop.taskSink().post(.{ .run = &Ordered.run, .drop = &Ordered.drop, .data = ordered, .source = .internal, .global = document, .global_generation = 0 }));
+}
+
+test "a posted global task names its Window as the task's document when it is taken" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var document: TestDocument = .{ .activity = .inactive };
+    var a: Ordered = .{ .log = &log, .name = 'a' };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    try postNaming(&loop, &a, &document);
+    try postNaming(&loop, &b, null);
+    loop.takePosted();
+    try testing.expectEqual(@as(usize, 2), loop.tasks.items.len);
+    try testing.expectEqual(@as(?*anyopaque, &document), loop.tasks.items[0].document);
+    try testing.expectEqual(@as(?*anyopaque, null), loop.tasks.items[1].document);
+    // The drain classifies it as any task: kept while inactive, the
+    // global-less one runs.
+    _ = loop.drainTasks(TestDocument.classify, noCheckpoint);
+    try testing.expectEqualStrings("b", log.items);
+    document.activity = .fully_active;
+    _ = loop.drainTasks(TestDocument.classify, noCheckpoint);
+    try testing.expectEqualStrings("ba", log.items);
+}
+
+test "runPosted runs a fully active posted task in its place, keeps an inactive one queued and drops a gone one" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var active: TestDocument = .{};
+    var cached: TestDocument = .{ .activity = .inactive };
+    var gone: TestDocument = .{ .activity = .gone };
+    var a: Ordered = .{ .log = &log, .name = 'a' };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    var c: Ordered = .{ .log = &log, .name = 'c' };
+    var d: Ordered = .{ .log = &log, .name = 'd' };
+    try postNaming(&loop, &a, &active);
+    try postNaming(&loop, &b, &cached);
+    try postNaming(&loop, &c, &gone);
+    try postNaming(&loop, &d, null);
+    try testing.expect(loop.runPostedWith(TestDocument.classify, noCheckpoint));
+    // In posting order, the inactive one left out and the gone one dropped.
+    try testing.expectEqualStrings("ad", log.items);
+    try testing.expect(c.dropped);
+    try testing.expect(!b.dropped);
+    // The inactive one waits in the task queue, naming its document.
+    try testing.expectEqual(@as(usize, 1), loop.tasks.items.len);
+    try testing.expectEqual(@as(?*anyopaque, &cached), loop.tasks.items[0].document);
+    cached.activity = .fully_active;
+    _ = loop.drainTasks(TestDocument.classify, noCheckpoint);
+    try testing.expectEqualStrings("adb", log.items);
 }
 
 test "a loop that owns a running worker is not idle, and its end drops what was posted" {

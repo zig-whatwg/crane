@@ -1452,7 +1452,11 @@ const Ticket = struct {
         return named;
     }
 
-    /// A task's `drop`: its loop ended with the task still queued.
+    /// A task's `drop`: its loop ended with the task still queued, or the
+    /// Window a global task was queued given is gone (lane queuetask1). It
+    /// frees only the ticket: the record it named ends with its other
+    /// holders - the navigation that replaces it as ongoing, or its
+    /// integration's abandon - never outliving its integration.
     fn dropTask(context: ?*anyopaque) void {
         _ = redeem(context);
     }
@@ -2066,7 +2070,7 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
 
     // Step 20: a javascript: URL runs in a task, not the caller.
     if (navigate_steps.isJavascript(url)) {
-        queueNavigationTask(integration, id, &runJavascriptNavigation);
+        queueNavigationGlobalTask(integration, id, &runJavascriptNavigation);
         return;
     }
     // Not a spec step (golden rule 2, all three browsers): a cross-document
@@ -2331,6 +2335,24 @@ fn queueNavigationTask(integration: *IFrameIntegration, id: u64, callback: *cons
     loop.queueTask(.{ .callback = callback, .context = ticket, .drop = &Ticket.dropTask, .source = .navigation_and_traversal });
 }
 
+/// Navigate steps 21.2 (a javascript: URL; "step 20" at its caller, an
+/// older numbering) and 24.3 (abort the active document, a browser-
+/// initiated navigation's): "queue a global task on the navigation and
+/// traversal task source given navigable's active window" - named by that
+/// Window (runtime.global_tasks), so a removed frame's is dropped and a
+/// cached page's waits (lane queuetask1). The navigate algorithm's other tasks
+/// stand for parallel-queue and fetch steps, and stay document-less
+/// (`queueNavigationTask`). A navigable with no active window yet queues
+/// them as before.
+fn queueNavigationGlobalTask(integration: *IFrameIntegration, id: u64, callback: *const fn (?*anyopaque) void) void {
+    const browsing_context = integration.browsing_context orelse return queueNavigationTask(integration, id, callback);
+    const window: *runtime.Instance = @ptrCast(@alignCast(browsing_context.getActiveWindow() orelse return queueNavigationTask(integration, id, callback)));
+    if (window.ctx.getOptionalEventLoop() == null) return queueNavigationTask(integration, id, callback);
+    const list = integration.navigables orelse return;
+    const ticket = Ticket.create(list, id) orelse return;
+    runtime.global_tasks.queueGlobalTask(window, .navigation_and_traversal, callback, ticket, &Ticket.dropTask) catch Ticket.dropTask(ticket);
+}
+
 /// Whether navigation `id` is still `integration`'s ongoing navigation.
 fn isOngoing(integration: *IFrameIntegration, id: u64) bool {
     return switch (integration.ongoing_navigation) {
@@ -2436,7 +2458,7 @@ fn runBeforeUnload(list: *Navigables, id: u64) void {
         // browser-initiated NavigationRequest leaves the old document
         // loading until the new one commits.
         if (again.browser_initiated) {
-            queueNavigationTask(again.integration, id, &abortActiveDocumentTask);
+            queueNavigationGlobalTask(again.integration, id, &abortActiveDocumentTask);
         } else for (documents.items) |entry| {
             if (runtime.SlabAllocator.generationOf(entry.document) != entry.generation) continue;
             // The explicit provisional path preserves live XHR loaders;
@@ -6382,8 +6404,10 @@ fn queueHashChange(integration: *IFrameIntegration, old_url: []const u8, new_url
     };
     // A task, never run in the caller: a window no event loop runs gets no
     // hashchange (lane life1; it ran inline for test-built contexts).
-    const loop = window.ctx.getOptionalEventLoop() orelse return task.destroy();
-    loop.queueTask(.{ .callback = &runHashChange, .context = task, .drop = &dropHashChange, .source = .dom_manipulation });
+    if (window.ctx.getOptionalEventLoop() == null) return task.destroy();
+    // "Queue a global task on the DOM manipulation task source given
+    // document's relevant global object" (runtime.global_tasks).
+    runtime.global_tasks.queueGlobalTask(window, .dom_manipulation, &runHashChange, task, &dropHashChange) catch dropHashChange(task);
 }
 
 fn dropHashChange(context: ?*anyopaque) void {

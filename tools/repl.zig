@@ -2116,7 +2116,18 @@ pub fn main(init: std.process.Init) !u8 {
     // The crash log, set up as the CLI sets it up (browser_cli): its
     // directory made and the file trimmed now, so a crash appends to a path
     // it already holds.
-    browser_cli.setUpCrashLog(init.arena.allocator(), logDirectoryName());
+    // Opt-in crash reports (GitHub #129), as the CLI has them: the reporter's
+    // process sends and exits before anything starts; any other start arms
+    // the reporter when the user opted in.
+    const reports: browser_cli.CrashReports = .{
+        .dsn = crane_options.crash_report_dsn,
+        .channel = @tagName(channel),
+        .client = build_info.name ++ "/" ++ build_info.version,
+        .environ = init.environ_map,
+        .io = init.io,
+    };
+    if (options.send_crash_report) return browser_cli.runCrashReporter(init.arena.allocator(), logDirectoryName(), reports);
+    browser_cli.setUpCrashLog(init.arena.allocator(), logDirectoryName(), reports);
     if (options.smoke_crash) {
         @panic("repl --smoke-crash test panic");
     }

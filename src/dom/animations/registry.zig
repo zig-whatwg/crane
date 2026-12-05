@@ -454,10 +454,23 @@ pub fn updateAnimationsAndSendEvents(document: *runtime.Instance, frame: update_
     // 1. "Update the current time of all timelines associated with doc
     // passing now as the timestamp": a document timeline's current time is
     // the document's time less its origin time. Monotonic: never earlier
-    // than a time already read (4.3.1).
+    // than a time already read (4.3.1). And never before the document's time
+    // origin: a frame stamped before the document was made - its refresh
+    // moment passed, then the document came, then the frame ran - gives a
+    // negative `now`, which the spec's "now - origin" would report. Golden
+    // rule 2 (no newer spec; the browsers never report a negative document
+    // timeline time): Blink takes the document's zero time when the
+    // animation clock is behind it (core/animation/document_timeline.cc
+    // CurrentAnimationTime, chromium 495ad8aa6df8), Gecko its navigation
+    // start (dom/animation/DocumentTimeline.cpp EnsureValidTimestamp, firefox
+    // 4158417dea79), and WebKit's timestamp is each document's now, frozen
+    // when the rendering update starts, never before its origin
+    // (page/Page.cpp Page::updateRendering freezeNowTimestamp,
+    // animation/AnimationTimelinesController.cpp, WebKit fe29e6680e61). The
+    // first read clamps the same way (`documentTime`).
     {
         const entry = registry.ensureEntry(document) catch return;
-        entry.time = if (entry.time) |previous| @max(previous, now) else now;
+        entry.time = @max(entry.time orelse 0, now);
     }
     // ... which updates every animation associated with them: the pending
     // tasks of an animation that is now ready, its finished state, and the
