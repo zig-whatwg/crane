@@ -57,8 +57,10 @@ const Outcome = struct {
     }
 };
 
+/// A GET as fetch makes one: HTTP/2 where the handshake's ALPN chooses it
+/// (CURL_HTTP_VERSION_2TLS; NetworkRequest's own default is HTTP/1.1).
 fn get(url: []const u8) NetworkRequest {
-    return .{ .url = url, .method = "GET", .headers = &.{}, .body = null };
+    return .{ .url = url, .method = "GET", .headers = &.{}, .body = null, .http_version = .http_2 };
 }
 
 const Wait = struct {
