@@ -459,9 +459,9 @@ const Machine = struct {
 
     /// Wait until `name` exists in the log directory.
     fn waitFor(m: *Machine, name: []const u8, timeout_ms: u64) bool {
-        var waited: u64 = 0;
-        while (!m.exists(name)) : (waited += 20) {
-            if (waited >= timeout_ms) return false;
+        const until = platform.monotonicNow().ns + timeout_ms * std.time.ns_per_ms;
+        while (!m.exists(name)) {
+            if (platform.monotonicNow().ns >= until) return false;
             platform.sleepThread(20 * std.time.ns_per_ms);
         }
         return true;
@@ -483,8 +483,8 @@ const Machine = struct {
 
     /// Wait until the sent record names a key.
     fn waitSent(m: *Machine, timeout_ms: u64) !bool {
-        var waited: u64 = 0;
-        while (waited < timeout_ms) : (waited += 20) {
+        const until = platform.monotonicNow().ns + timeout_ms * std.time.ns_per_ms;
+        while (platform.monotonicNow().ns < until) {
             const sent = try m.read(report.sent_file_name);
             defer testing.allocator.free(sent);
             if (std.mem.indexOf(u8, sent, " pid=") != null) return true;

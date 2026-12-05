@@ -88,9 +88,9 @@ pub const Server = struct {
 
     /// Wait until `count` requests were read, or `timeout_ms` passed.
     pub fn waitReceived(self: *Server, count: u32, timeout_ms: u64) bool {
-        var waited: u64 = 0;
-        while (self.received.load(.acquire) < count) : (waited += 10) {
-            if (waited >= timeout_ms) return false;
+        const until = platform.monotonicNow().ns + timeout_ms * std.time.ns_per_ms;
+        while (self.received.load(.acquire) < count) {
+            if (platform.monotonicNow().ns >= until) return false;
             platform.sleepThread(10 * std.time.ns_per_ms);
         }
         return true;
@@ -169,8 +169,10 @@ pub const Server = struct {
                 try self.stalled.append(self.allocator, conn);
             },
             .hold => {
-                var waited: u64 = 0;
-                while (waited < self.hold_ms and !self.stop.load(.acquire)) : (waited += 10) platform.sleepThread(10 * std.time.ns_per_ms);
+                // Measured on the clock: a sleep can last far longer than asked
+                // (a pool host's macOS utility QoS stretches them).
+                const until = platform.monotonicNow().ns + self.hold_ms * std.time.ns_per_ms;
+                while (platform.monotonicNow().ns < until and !self.stop.load(.acquire)) platform.sleepThread(10 * std.time.ns_per_ms);
                 self.answer(conn, "200 OK");
             },
         }
