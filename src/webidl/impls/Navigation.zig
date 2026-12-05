@@ -865,8 +865,10 @@ const ActiveTargetCheck = struct {
     fn rejectLater(context: *anyopaque) void {
         const self: *ActiveTargetCheck = @ptrCast(@alignCast(context));
         if (runtime.SlabAllocator.generationOf(self.navigation) != self.generation) return self.allocator.destroy(self);
-        const loop = self.navigation.ctx.getOptionalEventLoop() orelse return run(self);
-        loop.queueTask(.{ .callback = &ActiveTargetCheck.run, .context = self, .drop = &ActiveTargetCheck.drop, .source = .navigation_and_traversal });
+        // "Queue a global task on the navigation and traversal task source
+        // given navigation's relevant global object" (runtime.global_tasks).
+        // No loop (a context built for tests): now.
+        runtime.global_tasks.queueRealmGlobalTask(self.navigation.ctx, .navigation_and_traversal, &ActiveTargetCheck.run, self, &ActiveTargetCheck.drop) catch run(self);
     }
 
     /// dom.history_traversal.ApiTraversal.drop.
@@ -887,8 +889,11 @@ fn queueTraversalCheck(navigation: *runtime.Instance, window: *runtime.Instance,
         .kind = kind,
     };
     // With no loop (a context built for tests) the traversal ran in the call.
-    const loop = window.ctx.getOptionalEventLoop() orelse return ActiveTargetCheck.run(check);
-    loop.queueTask(.{ .callback = &ActiveTargetCheck.run, .context = check, .drop = &ActiveTargetCheck.drop, .source = .navigation_and_traversal });
+    // "Perform a navigation API traversal" steps 12.2-12.3 and 12.6: "queue
+    // a global task on the navigation and traversal task source given
+    // navigation's relevant global object" - `window` (runtime.global_tasks).
+    if (window.ctx.getOptionalEventLoop() == null) return ActiveTargetCheck.run(check);
+    runtime.global_tasks.queueGlobalTask(window, .navigation_and_traversal, &ActiveTargetCheck.run, check, &ActiveTargetCheck.drop) catch ActiveTargetCheck.drop(check);
 }
 
 /// dom.history_traversal is History's: a window that has not made its
@@ -2471,8 +2476,8 @@ fn reactivateHook(window: *runtime.Instance) void {
     // each disposed entry.
     const task = internal.allocator.create(ReactivationDispose) catch return;
     task.* = .{ .navigation = instance, .generation = runtime.SlabAllocator.generationOf(instance), .allocator = internal.allocator };
-    const loop = window.ctx.getOptionalEventLoop() orelse return ReactivationDispose.run(task);
-    loop.queueTask(.{ .callback = &ReactivationDispose.run, .context = task, .drop = &ReactivationDispose.drop, .source = .navigation_and_traversal });
+    if (window.ctx.getOptionalEventLoop() == null) return ReactivationDispose.run(task);
+    runtime.global_tasks.queueGlobalTask(window, .navigation_and_traversal, &ReactivationDispose.run, task, &ReactivationDispose.drop) catch ReactivationDispose.drop(task);
 }
 
 /// "Update the navigation API entries for reactivation" step 7's task: the

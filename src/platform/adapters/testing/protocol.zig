@@ -454,6 +454,7 @@ pub const protocol = struct {
     pub const deinitializePlatform = posix.deinitializePlatform;
     pub const defaultDataDirectory = posix.defaultDataDirectory;
     pub const defaultLogDirectory = posix.defaultLogDirectory;
+    pub const defaultConfigDirectory = posix.defaultConfigDirectory;
     pub const preferredLanguages = posix.preferredLanguages;
     pub const defaultTimeZone = posix.defaultTimeZone;
     pub const localDateTime = posix.localDateTime;
@@ -534,6 +535,20 @@ pub const protocol = struct {
         return posix.logDirectoryFor(allocator, directory, os, home, xdg_state_home);
     }
 
+    /// Test control: how many trusted certificates the host's own requests
+    /// (hostRequestBlocking) read from systemTrustAnchors for no Browser
+    /// (kit/curl host_request.zig).
+    pub fn hostTrustAnchorCount(allocator: std.mem.Allocator) usize {
+        return curl.hostTrustAnchorCount(allocator);
+    }
+
+    /// Test control: platform.defaultConfigDirectory's rule for an OS, a
+    /// home and an $XDG_CONFIG_HOME, not this process's environment
+    /// (kit/posix/root.zig configDirectoryFor). OWNED.
+    pub fn configDirectoryFor(allocator: std.mem.Allocator, directory: platform.DataDirectoryName, os: std.Target.Os.Tag, home: ?[]const u8, xdg_config_home: ?[]const u8) platform.Error!?[]u8 {
+        return posix.configDirectoryFor(allocator, directory, os, home, xdg_config_home);
+    }
+
     /// Test control: the memory-pressure level the linux platform's observer
     /// reads from a /proc/meminfo with this text (kit/posix/meminfo.zig), or
     /// null when the text does not say. The rule is a pure function, the
@@ -605,6 +620,13 @@ pub const protocol = struct {
     pub const cursorNext = State.cursorNext;
     pub const closeCursor = State.closeCursor;
     pub const storeSize = State.storeSize;
+    /// The host's own requests reach loopback servers only: a test's own
+    /// server answers them (tests/cli/cli3_crash_report_test.zig), and no
+    /// unit test touches the network. Anything else fails as unreachable.
+    pub fn hostRequestBlocking(allocator: std.mem.Allocator, request: *const platform.HostRequest) platform.HostRequestError!u16 {
+        if (!isLoopbackUrl(request.url)) return error.ConnectFailed;
+        return curl.hostRequestBlocking(allocator, request);
+    }
     pub const createEventLoopPort = curl.createEventLoopPort;
     pub const destroyEventLoopPort = curl.destroyEventLoopPort;
     pub const pollEventLoopPort = curl.pollEventLoopPort;
@@ -904,4 +926,18 @@ pub const protocol = struct {
 // Zig collects a file's test blocks only when something analyzes its import.
 test {
     _ = @import("seeded_random.zig");
+}
+
+/// Whether `url` names a loopback host: http(s)://127.0.0.1, [::1] or
+/// localhost, with any port and path.
+fn isLoopbackUrl(url: []const u8) bool {
+    const scheme_end = std.mem.indexOf(u8, url, "://") orelse return false;
+    const rest = url[scheme_end + 3 ..];
+    const authority = rest[0 .. std.mem.indexOfAny(u8, rest, "/?#") orelse rest.len];
+    const host_port = if (std.mem.lastIndexOfScalar(u8, authority, '@')) |at| authority[at + 1 ..] else authority;
+    for ([_][]const u8{ "127.0.0.1", "[::1]", "localhost" }) |host| {
+        if (std.mem.eql(u8, host_port, host)) return true;
+        if (host_port.len > host.len and std.mem.startsWith(u8, host_port, host) and host_port[host.len] == ':') return true;
+    }
+    return false;
 }
