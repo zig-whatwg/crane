@@ -40,6 +40,8 @@ pub const Server = struct {
     received: std.atomic.Value(u32) = .init(0),
     /// Answers sent so far.
     answered: std.atomic.Value(u32) = .init(0),
+    /// Answers whose every byte was written.
+    answered_whole: std.atomic.Value(u32) = .init(0),
     thread: ?platform.Thread = null,
     /// Written by the server's thread only, into capacity reserved before it
     /// starts (so its buffer never moves); read once `received` counts a
@@ -142,7 +144,7 @@ pub const Server = struct {
         };
         const head = buffer.items[0..head_end];
         if (std.ascii.findIgnoreCase(head, "expect: 100-continue") != null) {
-            writeAll(conn, "HTTP/1.1 100 Continue\r\n\r\n");
+            _ = writeAll(conn, "HTTP/1.1 100 Continue\r\n\r\n");
         }
         const length = contentLength(head) orelse 0;
         while (buffer.items.len < head_end + length) {
@@ -177,7 +179,7 @@ pub const Server = struct {
     fn answer(self: *Server, conn: c.fd_t, status: []const u8) void {
         var head: [256]u8 = undefined;
         const text = std.fmt.bufPrint(&head, "HTTP/1.1 {s}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}", .{status}) catch return;
-        writeAll(conn, text);
+        if (writeAll(conn, text)) _ = self.answered_whole.fetchAdd(1, .release);
         _ = self.answered.fetchAdd(1, .release);
     }
 };
@@ -197,13 +199,15 @@ fn readable(fd: c.fd_t, timeout_ms: c_int) bool {
     return c.poll(&fds, 1, timeout_ms) > 0;
 }
 
-fn writeAll(fd: c.fd_t, bytes: []const u8) void {
+/// Whether every byte was written.
+fn writeAll(fd: c.fd_t, bytes: []const u8) bool {
     var rest = bytes;
     while (rest.len > 0) {
         const n = c.write(fd, rest.ptr, rest.len);
-        if (n <= 0) return;
+        if (n <= 0) return false;
         rest = rest[@intCast(n)..];
     }
+    return true;
 }
 
 /// A loopback port nothing listens on: bound, then closed.

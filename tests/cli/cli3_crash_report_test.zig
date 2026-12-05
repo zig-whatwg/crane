@@ -471,7 +471,9 @@ const Machine = struct {
     /// count, and the log directory's files.
     fn dump(m: *Machine, r: ?std.process.RunResult, server: *capture.Server) void {
         if (r) |result| std.debug.print("\nfixture term: {any}\nstdout:\n{s}\nstderr:\n{s}\n", .{ result.term, result.stdout, result.stderr });
-        std.debug.print("server: received {d}, answered {d}\n", .{ server.received.load(.acquire), server.answered.load(.acquire) });
+        const received = server.received.load(.acquire);
+        std.debug.print("server: received {d}, answered {d} ({d} whole)\n", .{ received, server.answered.load(.acquire), server.answered_whole.load(.acquire) });
+        for (0..received) |i| std.debug.print("request {d} head:\n{s}\n", .{ i, server.request(i).head });
         for ([_][]const u8{ "crashes.log", report.pending_file_name, report.sent_file_name, "reporter-ran", "reporter-done" }) |name| {
             const bytes = m.read(name) catch continue;
             defer testing.allocator.free(bytes);
