@@ -233,6 +233,11 @@ pub const LibcurlBackend = struct {
         /// Send the request only on an HTTP/2 connection
         /// (`NetworkRequest.require_http2`; `beforeEachRequest`).
         require_http2: bool = false,
+        /// The connection the request last went out on negotiated HTTP/2
+        /// (ALPN "h2"), read as it went out (`beforeEachRequest`): the
+        /// network thread knows from it that the destination multiplexes
+        /// before any response has come (Transfer.connectionSpeaksHttp2).
+        connection_http2: bool = false,
         /// How many times curl has sent the request on this transfer: its
         /// pre-request callback runs before each (`beforeEachRequest`). More
         /// than one when libcurl itself resent it - a REUSED connection's
@@ -755,6 +760,14 @@ pub const Transfer = struct {
     /// nothing (`CallbackContext.requests_sent`).
     pub fn requestsSent(self: *const Transfer) u32 {
         return self.ctx.requests_sent;
+    }
+
+    /// Whether the connection the request went out on negotiated HTTP/2
+    /// (ALPN), known as soon as it went out - before any response
+    /// (`CallbackContext.connection_http2`). Read on the thread that drives
+    /// the transfer, between curl calls.
+    pub fn connectionSpeaksHttp2(self: *const Transfer) bool {
+        return self.ctx.connection_http2;
     }
 
     /// Release the handle and everything the transfer still holds. A
@@ -1423,14 +1436,16 @@ test "the reason-phrase is the status line after its code, whatever it holds" {
 }
 
 /// CURLOPT_PREREQFUNCTION, before each time curl sends a transfer's request:
-/// a request that must go out on HTTP/2 (`NetworkRequest.require_http2`)
-/// goes on only when the connection negotiated h2; one that goes out is
-/// counted (`CallbackContext.requests_sent`). `clientp` is the transfer's
-/// callback context, whose `easy` is its handle (both set by
+/// whether its connection negotiated h2 is recorded
+/// (`CallbackContext.connection_http2`); a request that must go out on
+/// HTTP/2 (`NetworkRequest.require_http2`) goes on only when it did; one that
+/// goes out is counted (`CallbackContext.requests_sent`). `clientp` is the
+/// transfer's callback context, whose `easy` is its handle (both set by
 /// `Transfer.create` before the request is configured).
 fn beforeEachRequest(clientp: ?*anyopaque, _: [*c]u8, _: [*c]u8, _: c_int, _: c_int) callconv(.c) c_int {
     const ctx: *LibcurlBackend.CallbackContext = @ptrCast(@alignCast(clientp.?));
-    const goes = !ctx.require_http2 or negotiatedHttp2(@ptrCast(ctx.easy.?));
+    ctx.connection_http2 = negotiatedHttp2(@ptrCast(ctx.easy.?));
+    const goes = !ctx.require_http2 or ctx.connection_http2;
     if (goes) ctx.requests_sent +|= 1;
     return if (goes) curl.c.CURL_PREREQFUNC_OK else curl.c.CURL_PREREQFUNC_ABORT;
 }
