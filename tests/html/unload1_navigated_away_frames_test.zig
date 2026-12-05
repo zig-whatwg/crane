@@ -28,6 +28,7 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const html = @import("html");
 const browser_mod = @import("browser");
+const dom = @import("dom");
 const clock = @import("clock");
 const http = @import("module1_http_server.zig");
 
@@ -35,32 +36,50 @@ const Browser = browser_mod.Browser;
 
 const host_url = "http://unload1.test/host.html";
 
-/// A frame document that fetches `tick` every 5 ms and, at its unload, sends
-/// a keepalive fetch of `bye`.
+/// A frame document that fetches `tick` every 20 ms - from an interval, and
+/// from a loop that starts its next round 20 ms after each fetch settles,
+/// whether it failed or not, as a page's reconnect loop does - and, at its
+/// unload, sends a keepalive fetch of `bye`.
 fn framePage(comptime tick: []const u8, comptime bye: []const u8) []const u8 {
-    return "<!doctype html><title>frame</title><script>" ++
-        "setInterval(() => fetch('" ++ tick ++ "').catch(() => {}), 5);" ++
+    return framePageWith(tick, bye, "");
+}
+
+fn framePageWith(comptime tick: []const u8, comptime bye: []const u8, comptime body: []const u8) []const u8 {
+    return "<!doctype html><title>frame</title>" ++ body ++ "<script>" ++
+        "setInterval(() => fetch('" ++ tick ++ "').catch(() => {}), 20);" ++
+        "(function again() { fetch('" ++ tick ++ "').catch(() => {}).finally(() => setTimeout(again, 20)); })();" ++
         "addEventListener('unload', () => fetch('" ++ bye ++ "', {keepalive: true}).catch(() => {}));" ++
         "</script>";
 }
 
+/// A script that puts a frame of `src` in a new shadow tree of the element
+/// with id `host`.
+fn shadowFrame(comptime host: []const u8, comptime src: []const u8) []const u8 {
+    return "<div id=" ++ host ++ "></div><script>" ++
+        "document.getElementById('" ++ host ++ "').attachShadow({mode: 'closed'})" ++
+        ".append(Object.assign(document.createElement('iframe'), {src: '" ++ src ++ "'}));" ++
+        "</script>";
+}
+
 /// The page that navigates away: a frame in its document tree, a frame in a
-/// shadow tree, a frame with a frame inside it, a cross-origin frame, and a
+/// shadow tree and a frame inside that one, a frame with a frame inside it,
+/// a frame whose own shadow tree has a frame, a cross-origin frame, and a
 /// frame that navigates itself over and over.
 const top_page = "<!doctype html><title>top</title>" ++
     "<iframe src=/light.html></iframe>" ++
-    "<div id=shadowhost></div>" ++
     "<iframe src=/outer.html></iframe>" ++
+    "<iframe src=/shadow-holder.html></iframe>" ++
     "<iframe src=http://other.unload1.test/xo.html></iframe>" ++
     "<iframe src=/hop-a.html></iframe>" ++
-    "<script>" ++
-    "const root = document.getElementById('shadowhost').attachShadow({mode: 'open'});" ++
-    "const f = document.createElement('iframe'); f.src = '/shadow.html'; root.append(f);" ++
-    "</script>";
+    shadowFrame("one", "/shadow.html") ++
+    shadowFrame("two", "/shadow-outer.html");
 
 /// A frame whose own frame runs the inner page.
-const outer_page = "<!doctype html><title>outer</title><iframe src=/inner.html></iframe>" ++
-    "<script>setInterval(() => fetch('/tick-outer').catch(() => {}), 5);</script>";
+const outer_page = framePageWith("/tick-outer", "/bye-outer", "<iframe src=/inner.html></iframe>");
+/// A frame in a shadow tree whose own frame runs the inner page.
+const shadow_outer_page = framePageWith("/tick-shadow-outer", "/bye-shadow-outer", "<iframe src=/shadow-inner.html></iframe>");
+/// A frame whose own shadow tree holds a frame.
+const shadow_holder_page = framePageWith("/tick-holder", "/bye-holder", shadowFrame("in", "/held.html"));
 
 /// Two pages that navigate to each other 5 ms after each load.
 const hop_a = "<!doctype html><title>hop</title><script>setTimeout(() => location.href = '/hop-b.html', 5);</script>";
@@ -70,27 +89,40 @@ const routes = [_]http.Route{
     .{ .path = "/top.html", .content_type = "text/html", .body = top_page },
     .{ .path = "/b.html", .content_type = "text/html", .body = "<!doctype html><title>b</title><p>b" },
     .{ .path = "/light.html", .content_type = "text/html", .body = framePage("/tick-light", "/bye-light") },
-    .{ .path = "/shadow.html", .content_type = "text/html", .body = framePage("/tick-shadow", "/bye-shadow") },
     .{ .path = "/outer.html", .content_type = "text/html", .body = outer_page },
     .{ .path = "/inner.html", .content_type = "text/html", .body = framePage("/tick-inner", "/bye-inner") },
+    .{ .path = "/shadow.html", .content_type = "text/html", .body = framePage("/tick-shadow", "/bye-shadow") },
+    .{ .path = "/shadow-outer.html", .content_type = "text/html", .body = shadow_outer_page },
+    .{ .path = "/shadow-inner.html", .content_type = "text/html", .body = framePage("/tick-shadow-inner", "/bye-shadow-inner") },
+    .{ .path = "/shadow-holder.html", .content_type = "text/html", .body = shadow_holder_page },
+    .{ .path = "/held.html", .content_type = "text/html", .body = framePage("/tick-held", "/bye-held") },
     .{ .path = "/xo.html", .content_type = "text/html", .body = framePage("/tick-xo", "/bye-xo") },
     .{ .path = "/hop-a.html", .content_type = "text/html", .body = hop_a },
     .{ .path = "/hop-b.html", .content_type = "text/html", .body = hop_b },
     .{ .path = "/tick-light", .content_type = "text/plain", .body = "t" },
-    .{ .path = "/tick-shadow", .content_type = "text/plain", .body = "t" },
     .{ .path = "/tick-outer", .content_type = "text/plain", .body = "t" },
     .{ .path = "/tick-inner", .content_type = "text/plain", .body = "t" },
+    .{ .path = "/tick-shadow", .content_type = "text/plain", .body = "t" },
+    .{ .path = "/tick-shadow-outer", .content_type = "text/plain", .body = "t" },
+    .{ .path = "/tick-shadow-inner", .content_type = "text/plain", .body = "t" },
+    .{ .path = "/tick-holder", .content_type = "text/plain", .body = "t" },
+    .{ .path = "/tick-held", .content_type = "text/plain", .body = "t" },
     .{ .path = "/tick-xo", .content_type = "text/plain", .body = "t" },
     .{ .path = "/bye-light", .content_type = "text/plain", .body = "b" },
-    .{ .path = "/bye-shadow", .content_type = "text/plain", .body = "b" },
+    .{ .path = "/bye-outer", .content_type = "text/plain", .body = "b" },
     .{ .path = "/bye-inner", .content_type = "text/plain", .body = "b" },
+    .{ .path = "/bye-shadow", .content_type = "text/plain", .body = "b" },
+    .{ .path = "/bye-shadow-outer", .content_type = "text/plain", .body = "b" },
+    .{ .path = "/bye-shadow-inner", .content_type = "text/plain", .body = "b" },
+    .{ .path = "/bye-holder", .content_type = "text/plain", .body = "b" },
+    .{ .path = "/bye-held", .content_type = "text/plain", .body = "b" },
     .{ .path = "/bye-xo", .content_type = "text/plain", .body = "b" },
 };
 
 /// The paths whose request counts must stop rising once the page is gone.
-const activity = [_][]const u8{ "/tick-light", "/tick-shadow", "/tick-outer", "/tick-inner", "/tick-xo", "/hop-a.html", "/hop-b.html" };
+const activity = [_][]const u8{ "/tick-light", "/tick-outer", "/tick-inner", "/tick-shadow", "/tick-shadow-outer", "/tick-shadow-inner", "/tick-holder", "/tick-held", "/tick-xo", "/hop-a.html", "/hop-b.html" };
 /// The frames whose unload must have run.
-const goodbyes = [_][]const u8{ "/bye-light", "/bye-shadow", "/bye-inner", "/bye-xo" };
+const goodbyes = [_][]const u8{ "/bye-light", "/bye-outer", "/bye-inner", "/bye-shadow", "/bye-shadow-outer", "/bye-shadow-inner", "/bye-holder", "/bye-held", "/bye-xo" };
 
 const Fixture = struct {
     server: *http.Server,
@@ -194,6 +226,43 @@ const Fixture = struct {
         try testing.expect(!missed);
     }
 
+    /// Every activity count stays where it is for `ms` of event-loop turns:
+    /// the page's frames are suspended (a page the back/forward cache keeps
+    /// is not unloaded: no unload request is expected).
+    fn expectFramesSuspended(self: *Fixture, ms: i64) !void {
+        try self.turnFor(50);
+        const before = self.counts();
+        try self.turnFor(ms);
+        const after = self.counts();
+        var moved = false;
+        for (activity, before, after) |path, b, a| {
+            if (a != b) {
+                std.debug.print("unload1: {s} still requested while the page is cached: {d} -> {d}\n", .{ path, b, a });
+                moved = true;
+            }
+        }
+        try testing.expect(!moved);
+    }
+
+    fn cached(self: *Fixture) usize {
+        const c = self.browser.scope.existing(browser_mod.back_forward_cache.BackForwardCache) orelse return 0;
+        return c.count();
+    }
+
+    /// The noopener popup's browsing context: the top-level one that is not
+    /// the tab's.
+    fn popup(self: *Fixture) ?*html.BrowsingContext {
+        const realm = self.browser.getRealm() orelse return null;
+        const navigables = dom.browser_state.navigablesOf(realm) orelse return null;
+        const host_bc = hostBrowsingContext(self.browser);
+        for (navigables.contexts()) |bc| {
+            if (bc.parent != null or bc.orphaned or bc.is_closed) continue;
+            if (host_bc != null and bc == host_bc.?) continue;
+            return bc;
+        }
+        return null;
+    }
+
     /// The Browser's live Document and Window instances.
     fn live(self: *Fixture, name: []const u8) !usize {
         var report = try browser_mod.memory_map.collect(self.browser.scope, testing.allocator);
@@ -258,6 +327,23 @@ test "a popup that may not be kept navigates away: its frames unload and stop" {
     }
     try testing.expect(turns < 1000);
     try fixture.expectFramesGone(300);
+}
+
+test "a popup the back/forward cache keeps navigates away: none of its frames runs while it is cached" {
+    const fixture = try Fixture.start();
+    defer fixture.stop();
+    // A noopener popup: alone in its browsing context group, so its page
+    // may be kept (HTMLIFrameElement mayKeepInBfcache).
+    const opened = try fixture.browser.evaluateScript("window.open('http://unload1.test/top.html', '_blank', 'noopener'); 1");
+    opened.release();
+    try fixture.waitForFrames();
+    const bc = fixture.popup() orelse return error.NoPopup;
+    const realm = activeRealm(bc) orelse return error.NoRealm;
+    const ran = try evaluateIn(realm, "location.href = '/b.html'; 1");
+    testing.allocator.free(ran);
+    try fixture.waitIn(bc, "location.pathname === '/b.html' && document.readyState === 'complete'");
+    try testing.expectEqual(@as(usize, 1), fixture.cached());
+    try fixture.expectFramesSuspended(300);
 }
 
 test "the tab's page navigates away: its frames' documents and windows are freed" {
