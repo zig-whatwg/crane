@@ -1909,8 +1909,9 @@ pub const WorkerHost = struct {
             log.debug("out of memory reporting a worker's error to its owner; dropped", .{});
             return;
         };
-        // A closed sink - the owner's loop has ended - drops it.
-        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report, .source = .dom_manipulation });
+        // A closed sink - the owner's loop has ended - drops it; so does the
+        // owner's loop once the Worker's Window is gone (`ErrorReport.run`).
+        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report, .source = .dom_manipulation, .global = owner.global.global, .global_generation = owner.global.generation });
     }
 
     // ------------------------------------------------------------------
@@ -2314,7 +2315,9 @@ pub const SharedScope = struct {
 pub const SharedWorkerRequest = struct {
     /// The SharedWorker - "worker". It has pending activity until the
     /// manager's steps end - or, when they run a worker, until that worker
-    /// has started or failed to - so an `error` event can still reach it.
+    /// has started or failed to - so an `error` event can still reach it:
+    /// a keep its constructor took before the call, which `steps` end
+    /// (OwnerSteps.release_keep, .started, .start_failed).
     worker: *runtime.Instance,
     /// What the worker's tasks do at `worker`, on its thread (the
     /// SharedWorker impl's steps).
@@ -2383,6 +2386,9 @@ pub fn connectSharedWorker(request: SharedWorkerRequest) !void {
         .worker = request.worker,
         .generation = runtime.SlabAllocator.generationOf(request.worker),
         .steps = request.steps,
+        // Captured here, on the SharedWorker's thread: the worker's reports
+        // name its Window.
+        .global = runtime.global_tasks.crossThreadGlobal(request.worker),
         .owner_realm = request.owner_realm,
         .url = url,
         .origin = origin,
@@ -2396,22 +2402,17 @@ pub fn connectSharedWorker(request: SharedWorkerRequest) !void {
         .blob_entry = request.blob_entry,
         .allocator = allocator,
     };
-    // Pending activity until the steps end: whatever script holds, the
-    // SharedWorker is there for its `error` event. Taken before the task is
-    // queued, with nothing fallible after it: a loop can drop the task before
-    // queueTask returns (it cannot allocate the entry), and the drop's
-    // `finish` releases this hold - taken after, it was never released. A
-    // keep its realm could not record fails the connect here, before the
-    // task is queued (the errdefers above free what was made): left to
-    // `finish`, the release ended a keep nobody took (lane traceerr1).
-    try engine.keepPlatformObjectAliveChecked(request.worker);
+    // The SharedWorker has pending activity until the steps end - whatever
+    // script holds, it is there for its `error` event - which its
+    // constructor took before enqueuing them (SharedWorkerRequest.worker),
+    // and which its own steps end once: `finish` (through
+    // OwnerSteps.release_keep) unless the steps passed it on, the worker's
+    // start's outcome when they did, or the SharedWorker's global's end.
     // A loop that will not run the task drops it: `drop` frees it. It is a
     // global task of the constructor's Window: a page the back/forward
     // cache keeps before it runs connects once it is shown again - its
     // Document joins the owner set fully active - or never (dropped with the
-    // page).
-    // (runtime.global_tasks; lane queuetask1. Its drop ends the
-    // SharedWorker's pending activity: SharedConnect.finish.)
+    // page). (runtime.global_tasks; lane queuetask1.)
     runtime.global_tasks.queueRealmGlobalTask(request.owner_realm, .internal, SharedConnect.run, task, SharedConnect.drop) catch SharedConnect.drop(task);
 }
 
@@ -2680,6 +2681,9 @@ const SharedConnect = struct {
     worker: *runtime.Instance,
     generation: u64,
     steps: *const OwnerSteps,
+    /// `worker`'s Window, captured when the steps were enqueued, on its
+    /// thread (OwnerWorker.global).
+    global: runtime.global_tasks.CrossThreadGlobal,
     owner_realm: runtime.Context,
     url: []const u8,
     origin: []const u8,
@@ -2714,11 +2718,12 @@ const SharedConnect = struct {
     }
 
     /// The steps' end: the inside end, unless a worker's loop took it, and
-    /// the SharedWorker's pending activity.
+    /// the SharedWorker's pending activity, unless it passed on - ended by
+    /// the SharedWorker's own steps, which end it once.
     fn finish(self: *SharedConnect) void {
         if (self.inside_end) |end| message_ports.discard(end);
         if (!self.hold_passed and runtime.SlabAllocator.generationOf(self.worker) == self.generation) {
-            engine.releasePlatformObject(self.worker);
+            if (self.steps.release_keep) |release| release(self.worker);
         }
         if (self.blob_entry) |*entry| entry.deinit();
         self.allocator.free(self.url);
@@ -2729,7 +2734,7 @@ const SharedConnect = struct {
     }
 
     fn ownerWorker(self: *const SharedConnect) OwnerWorker {
-        return .{ .instance = self.worker, .generation = self.generation, .steps = self.steps };
+        return .{ .instance = self.worker, .generation = self.generation, .steps = self.steps, .global = self.global };
     }
 
     fn connect(self: *SharedConnect) void {
@@ -2885,16 +2890,17 @@ const SharedConnect = struct {
     /// (the manager's step 4.1; onComplete 1.1) - on the loop's own task
     /// queue, behind the CSP violation a blocked fetch reported there.
     fn fireError(self: *SharedConnect) void {
-        const loop = self.owner_realm.getOptionalEventLoop() orelse return;
         const report = ErrorReport.startFailed(self.allocator, self.ownerWorker()) catch return;
-        // Queued naming no document, a stated deviation [ruling
-        // queuetask1-10]: as a global task it would be dropped once the
-        // SharedWorker's page is gone, and its steps release the
-        // SharedWorker's engine keep (`ErrorReport.run` says why it asks
-        // itself instead; queue 231).
-        loop.queueTask(.{ .callback = ErrorReport.run, .context = report, .drop = ErrorReport.drop, .source = .dom_manipulation });
+        // A global task of the SharedWorker's relevant global: dropped once
+        // its page is gone, when the SharedWorker's global's end has ended
+        // its pending activity (`ErrorReport.run`). A realm with no loop
+        // fires nothing, and `finish` ends the hold.
+        runtime.global_tasks.queueRealmGlobalTask(self.owner_realm, .dom_manipulation, ErrorReport.run, report, ErrorReport.drop) catch {
+            ErrorReport.drop(report);
+            return;
+        };
         // The SharedWorker's pending activity is the error task's now: it
-        // ends when the event has fired. (A hold is a flag, not a count.)
+        // ends when the event has fired.
         self.hold_passed = true;
     }
 };
@@ -3635,6 +3641,14 @@ pub const OwnerWorker = struct {
     instance: *runtime.Instance,
     generation: u64,
     steps: *const OwnerSteps,
+    /// The worker object's relevant global when it is a Window, captured on
+    /// the object's own thread when this was made
+    /// (runtime.global_tasks.crossThreadGlobal); none for a worker's realm.
+    /// The reports the worker posts for the object name it
+    /// (runtime.CrossThreadTask.global): global tasks of the object's
+    /// relevant global, kept while its page is cached, dropped once it is
+    /// gone. Copied by the worker's thread, never dereferenced there.
+    global: runtime.global_tasks.CrossThreadGlobal = .none,
 
     /// The Worker, if it is still the object this was made for. Owner's
     /// thread only.
@@ -3942,6 +3956,12 @@ pub const OwnerSteps = struct {
     started: ?*const fn (worker: *runtime.Instance) void = null,
     /// The worker has ended: its thread is joined, its link unregistered.
     ended: *const fn (worker: *runtime.Instance) void,
+    /// The manager's steps ended without passing the object's pending
+    /// activity on (SharedConnect.finish): end it. Null for an object whose
+    /// steps never hold it (a Worker). The object's own steps end it once,
+    /// whichever of this, its start's outcome or its global's end comes
+    /// first.
+    release_keep: ?*const fn (worker: *runtime.Instance) void = null,
 };
 
 /// A task of the worker object's loop, posted by its worker: an error it
@@ -3996,25 +4016,18 @@ pub const ErrorReport = struct {
 
     /// On the owner's thread. The steps fire events at the worker object -
     /// "queue a global task ... given worker's relevant global object" - so
-    /// they wait while that global's Document is not fully active: a report
-    /// the worker posted just before its page entered the back/forward cache
-    /// (its suspension takes effect at its next task boundary) runs once the
-    /// page is restored, or is dropped with it.
-    ///
-    /// Posted naming no Window (runtime.CrossThreadTask.global), a stated
-    /// deviation [ruling queuetask1-10]: the window event loop would drop a
-    /// task naming a gone page's Window, but these steps are where a
-    /// SharedWorker's engine keep is released (SharedWorker started and
-    /// startFailed: engine.releasePlatformObject, its pending activity from
-    /// its construction), and a drop, which may run on any thread, cannot
-    /// release it - dropped, it would wait for the realm's end. So the steps
-    /// ask here, on the owner's thread (queuedUntilFullyActive: kept with a
-    /// cached page), until an owner-thread drop that releases keeps exists
-    /// (queue 231).
+    /// the task names that global (OwnerWorker.global) and the window event
+    /// loop runs it only while the global's Document is fully active: a
+    /// report the worker posted just before its page entered the
+    /// back/forward cache (its suspension takes effect at its next task
+    /// boundary) waits with the page and runs once it is restored, or is
+    /// dropped with it - as one whose page is gone is (`drop`). What the
+    /// steps release - a SharedWorker's pending activity (SharedWorker
+    /// started and startFailed) - ends with the object's global otherwise
+    /// (lane keepdrop1, GitHub #136).
     fn run(data: ?*anyopaque) void {
         const self: *ErrorReport = @ptrCast(@alignCast(data.?));
         const worker = self.owner.live() orelse return destroy(self);
-        if (@import("dom").document_activity.queuedUntilFullyActive(worker, .dom_manipulation, run, drop, self)) return;
         defer destroy(self);
         switch (self.kind) {
             .exception => self.owner.steps.error_reported(worker, &self.info),
@@ -4023,7 +4036,11 @@ pub const ErrorReport = struct {
         }
     }
 
-    /// Never run: its owner's loop has ended. Any thread.
+    /// Never run - its owner's loop has ended, or its owner's Window is
+    /// gone - on any thread: its bytes go, and nothing of the owner is
+    /// touched. A SharedWorker's pending activity, which the steps would
+    /// have ended, ended with its global (SharedWorker's global teardown
+    /// step) or goes with its realm.
     fn drop(data: ?*anyopaque) void {
         destroy(@ptrCast(@alignCast(data.?)));
     }
@@ -4680,17 +4697,21 @@ const ThreadHost = struct {
 
     /// Post "run a worker" onComplete 1.1 to the worker object's loop.
     fn reportStartFailure(self: *ThreadHost, link: *WorkerLink) void {
-        const report = ErrorReport.startFailed(self.allocator, self.start.owner_worker) catch return;
-        // A closed sink - the owner's loop has ended - drops it.
-        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report, .source = .dom_manipulation });
+        const owner = self.start.owner_worker;
+        const report = ErrorReport.startFailed(self.allocator, owner) catch return;
+        // A closed sink - the owner's loop has ended - drops it; so does the
+        // owner's loop once the object's Window is gone.
+        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report, .source = .dom_manipulation, .global = owner.global.global, .global_generation = owner.global.generation });
     }
 
     /// Post the worker's start - its script has run - to the worker object's
     /// loop.
     fn reportStarted(self: *ThreadHost, link: *WorkerLink) void {
-        const report = ErrorReport.started(self.allocator, self.start.owner_worker) catch return;
-        // A closed sink - the owner's loop has ended - drops it.
-        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report, .source = .internal });
+        const owner = self.start.owner_worker;
+        const report = ErrorReport.started(self.allocator, owner) catch return;
+        // A closed sink - the owner's loop has ended - drops it; so does the
+        // owner's loop once the object's Window is gone.
+        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report, .source = .internal, .global = owner.global.global, .global_generation = owner.global.generation });
     }
 
     /// The realm's end, with the agent alive and the loop's tasks dropped

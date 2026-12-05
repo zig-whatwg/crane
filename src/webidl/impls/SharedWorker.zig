@@ -68,6 +68,12 @@ pub const InternalState = struct {
     /// SharedWorker::Trace.
     port_edge: same_object.Traced = .{ .slot = .{ .name = "port" } },
     allocator: std.mem.Allocator,
+    /// The constructor's pending-activity keep is held (Blink's
+    /// SharedWorker::HasPendingActivity: is_being_connected_): ended once,
+    /// by whichever comes first - the manager's steps' end, the worker's
+    /// start or its failure to start (`owner_steps`), or this object's
+    /// global's end (`endKeepsIn`).
+    kept: bool = false,
 };
 
 /// Initialize instance (creates the instance)
@@ -98,14 +104,54 @@ pub fn installHooks() void {
     // (stable, 2026-11-15/16).
     @import("dom").bfcache.installStoreStep(&worker_host.sharedWorkerOwnerStored);
     @import("dom").bfcache.installRestoreStep(&worker_host.sharedWorkerOwnerRestored);
+    // A discarded global's SharedWorkers hold nothing for their start any
+    // more (`endKeepsIn`).
+    @import("dom").unloading_cleanup.installGlobalTeardown(&endKeepsIn);
+}
+
+/// A global teardown step (dom.unloading_cleanup): `realm`'s global is
+/// discarded - its document destroyed, its Window not reused - so its
+/// SharedWorkers' pending activity ends now, not when their start's outcome
+/// would have reached them: that task is a global task of the gone Window,
+/// which the event loop drops unrun (worker_host.ErrorReport; lane
+/// keepdrop1, GitHub #136). Blink keeps no wrapper of a destroyed context
+/// whatever its pending activity (active_script_wrappable_manager.cc
+/// ScriptWrappableIsActive: IsContextDestroyed), and a SharedWorker's
+/// is_being_connected_ never clears once its client holder's receivers are
+/// cleared with the context (shared_worker_client_holder.cc); WebKit's
+/// wrappers ask `!isContextStopped()` before hasPendingActivity().
+fn endKeepsIn(realm: runtime.Context) void {
+    const objects = realm.objects(.shared_workers);
+    var i = objects.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (i >= objects.items.len) continue;
+        endKeep(@ptrCast(@alignCast(objects.items[i])));
+    }
+}
+
+/// End the constructor's keep, if it is still held (once).
+fn endKeep(worker: *runtime.Instance) void {
+    const internal = getInternal(worker) orelse return;
+    if (!internal.kept) return;
+    internal.kept = false;
+    engine.releasePlatformObject(worker);
+}
+
+fn getInternal(instance: *runtime.Instance) ?*InternalState {
+    const state = instance.stateAs(State) orelse return null;
+    return state.own._internal;
 }
 
 /// Deinitialize instance
 pub fn deinit(instance: *runtime.Instance) void {
-    // No pending-activity keep is left to release: its start's outcome
-    // (started, start_failed) or the connect steps' end released it, and a
-    // kept wrapper is not collected (the keep is counted - a release here
-    // ended nothing of its own).
+    instance.ctx.forgetObject(.shared_workers, instance);
+    // Releases nothing: the teardown runs only once the wrapper the keep
+    // was counted on is gone - its start's outcome, the connect steps' end
+    // or its global's end released it, or it went with its realm (in a
+    // detached realm the keep is an edge from the global, which the
+    // collector took too) - and a release then ends a keep that no longer
+    // exists.
     const state = instance.getState(State);
     if (state.own._internal) |internal| {
         internal.port_edge.release(instance);
@@ -168,6 +214,8 @@ pub fn call_constructor(instance: *runtime.Instance, scriptURL: typedefs.Trusted
     internal.* = .{ .port = outside_port, .allocator = allocator };
     instance.getState(State).own._internal = internal;
     outside_port_owned = false;
+    // Its global's end reaches it (`endKeepsIn`); deinit takes it off.
+    try ctx.addObject(.shared_workers, instance);
     // A failed edge fails the construction (lane traceerr1); the port is
     // the instance's already, and its teardown frees it.
     try internal.port_edge.hold(instance, outside_port);
@@ -203,6 +251,15 @@ pub fn call_constructor(instance: *runtime.Instance, scriptURL: typedefs.Trusted
     inside_end_owned = false;
     const entry_for_steps = blob_entry;
     blob_entry = null;
+    // Pending activity until the manager's steps end, or the worker they run
+    // has started or failed to: whatever script holds, the object is there
+    // for its `error` event. Taken before the steps are enqueued, as a loop
+    // can drop them before the call returns - their end releases it then
+    // (`releaseKeep`). A keep its realm could not record fails the
+    // construction here (lane traceerr1).
+    try engine.keepPlatformObjectAliveChecked(instance);
+    internal.kept = true;
+    errdefer endKeep(instance);
     try worker_host.connectSharedWorker(.{
         .worker = instance,
         .steps = &owner_steps,
@@ -230,6 +287,7 @@ const owner_steps: worker_host.OwnerSteps = .{
     .start_failed = startFailed,
     .started = started,
     .ended = ended,
+    .release_keep = endKeep,
 };
 
 /// A shared worker's errors stay in it ("report an exception" step 7 is a
@@ -241,7 +299,7 @@ fn errorReported(_: *runtime.Instance, _: *const worker_host.ErrorReport.Info) v
 /// global object to fire an event named error at worker" - a plain Event,
 /// not cancelable. Then the object's pending activity ends.
 fn startFailed(worker: *runtime.Instance) void {
-    defer engine.releasePlatformObject(worker);
+    defer endKeep(worker);
     engine.runTaskInRealm(worker.ctx, fireErrorSteps, worker) catch {};
 }
 
@@ -260,7 +318,7 @@ fn fireErrorSteps(data: ?*anyopaque) void {
 /// The worker this object ran has started: no `error` can come from its
 /// start any more, and its pending activity ends.
 fn started(worker: *runtime.Instance) void {
-    engine.releasePlatformObject(worker);
+    endKeep(worker);
 }
 
 /// A shared worker's end tells its SharedWorkers nothing.
