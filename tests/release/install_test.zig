@@ -39,7 +39,10 @@ const How = enum {
     /// curl ... | sh
     sh_stdin,
     /// sh install <args>, its stdout and stderr a terminal: `script`
-    /// runs it under a pseudo-terminal (its output: the terminal's).
+    /// runs it under a pseudo-terminal (its output: the terminal's). With
+    /// CRANE_TEST_INPUT among the extra variables, its keyboard types that
+    /// once the crash-report question is on the terminal (typed before it,
+    /// BSD script would hand the shell its end-of-input first).
     file_terminal,
 };
 
@@ -191,7 +194,7 @@ const Fixture = struct {
         try env.put("SHELL", "/bin/sh");
         for (extra_env) |kv| try env.put(kv[0], kv[1]);
         var argv: std.ArrayList([]const u8) = .empty;
-        switch (how) {
+        spawn: switch (how) {
             .file => try argv.appendSlice(f.a, &.{ "/bin/sh", fixtures.install_script }),
             // `curl ... | bash`: the script through a pipe on the shell's
             // stdin, its arguments after -s --.
@@ -202,21 +205,71 @@ const Fixture = struct {
             // script(1) differs by OS: BSD's takes the command after the
             // typescript file, util-linux's takes it as one -c string.
             .file_terminal => {
-                std.debug.assert(args.len == 0);
                 if (builtin.os.tag.isDarwin()) {
                     try argv.appendSlice(f.a, &.{ "script", "-q", "/dev/null", "/bin/sh", fixtures.install_script });
+                    try argv.appendSlice(f.a, args);
                 } else {
-                    try argv.appendSlice(f.a, &.{ "script", "-qec", try std.fmt.allocPrint(f.a, "/bin/sh '{s}'", .{fixtures.install_script}), "/dev/null" });
+                    var command: std.ArrayList(u8) = .empty;
+                    try command.print(f.a, "/bin/sh '{s}'", .{fixtures.install_script});
+                    for (args) |arg| try command.print(f.a, " '{s}'", .{arg});
+                    try argv.appendSlice(f.a, &.{ "script", "-qec", command.items, "/dev/null" });
                 }
+                const typed = env.get("CRANE_TEST_INPUT") orelse break :spawn;
+                return f.runTyping(argv.items, &env, typed);
             },
         }
-        try argv.appendSlice(f.a, args);
+        if (how != .file_terminal) try argv.appendSlice(f.a, args);
         const result = try std.process.run(f.a, testing.io, .{ .argv = argv.items, .environ_map = &env });
         const code: u8 = switch (result.term) {
             .exited => |c| c,
             else => 255,
         };
         return .{ .code = code, .stdout = result.stdout, .stderr = result.stderr };
+    }
+
+    /// Run `argv` (script(1) around the installer), typing `typed` on its
+    /// terminal once the crash-report question appears there - or nothing,
+    /// when it never does. The keyboard stays open until the answer has been
+    /// taken ("crash reports: ..." is on the terminal): BSD script turns the
+    /// end of its input into an end-of-file character on the terminal, which
+    /// must not reach the shell before the answer does.
+    fn runTyping(f: Fixture, argv: []const []const u8, env: *const std.process.Environ.Map, typed: []const u8) !Run {
+        var child = try std.process.spawn(testing.io, .{ .argv = argv, .environ_map = env, .stdin = .pipe, .stdout = .pipe, .stderr = .ignore });
+        const out_fd = child.stdout.?.handle;
+        var out: std.ArrayList(u8) = .empty;
+        var chunk: [4096]u8 = undefined;
+        var asked = false;
+        while (true) {
+            var fds = [_]std.c.pollfd{.{ .fd = out_fd, .events = std.c.POLL.IN, .revents = 0 }};
+            if (std.c.poll(&fds, 1, 30_000) <= 0) return error.TerminalTimedOut;
+            const n = std.c.read(out_fd, &chunk, chunk.len);
+            if (n <= 0) break;
+            try out.appendSlice(f.a, chunk[0..@intCast(n)]);
+            if (!asked and std.mem.indexOf(u8, out.items, crash_question) != null) {
+                asked = true;
+                var rest = typed;
+                while (rest.len > 0) {
+                    const w = std.c.write(child.stdin.?.handle, rest.ptr, rest.len);
+                    if (w <= 0) break;
+                    rest = rest[@intCast(w)..];
+                }
+            }
+            if (asked and child.stdin != null and std.mem.indexOf(u8, out.items, "crash reports: ") != null) {
+                child.stdin.?.close(testing.io);
+                child.stdin = null;
+            }
+        }
+        if (child.stdin) |in| {
+            in.close(testing.io);
+            child.stdin = null;
+        }
+        child.stdout.?.close(testing.io);
+        child.stdout = null;
+        const term = try child.wait(testing.io);
+        return .{ .code = switch (term) {
+            .exited => |c| c,
+            else => 255,
+        }, .stdout = out.items, .stderr = "" };
     }
 
     /// The curl calls the script made (CRANE_TEST_CURL_LOG), one line of
@@ -558,7 +611,8 @@ test "install: with stderr a terminal (as under curl | bash) the archive's downl
     var f: Fixture = try .init(arena.allocator());
     defer f.deinit();
     const nightly = try oneNightly(&f);
-    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file_terminal, &.{}, &.{.{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }});
+    // The crash-report question answered by its switch.
+    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file_terminal, &.{"--crash-reports=off"}, &.{.{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }});
     try expectOk(r);
     // The terminal's output: the script's stdout and stderr together.
     try expectContains(r.stdout, try std.fmt.allocPrint(f.a, "Downloading {s} ({s})", .{ nightly.asset, try f.sizeText(nightly.bytes) }));
@@ -594,6 +648,91 @@ test "install: a HEAD request that fails (a signed asset URL may refuse one) sti
     }
     try testing.expectEqual(@as(usize, 1), heads);
     try f.expectNoTemp();
+}
+
+/// The settings file the installer writes for the machine `s` (uname -s).
+fn settingsFile(f: Fixture, s: []const u8) []const u8 {
+    return if (std.mem.eql(u8, s, "Darwin")) f.path("home/Library/Application Support/Crane/settings") else f.path("home/.config/crane/settings");
+}
+
+fn readSettings(f: Fixture, s: []const u8) !?[]const u8 {
+    return std.Io.Dir.cwd().readFileAlloc(testing.io, settingsFile(f, s), f.a, .limited(1 << 16)) catch |err| switch (err) {
+        error.FileNotFound => return null,
+        else => return err,
+    };
+}
+
+const crash_question = "Send crash reports to the Crane developers? [y/N]";
+
+test "install: --crash-reports=on|off sets crash reports without asking, in the settings file every channel reads; its other lines are kept" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    {
+        var f: Fixture = try .init(arena.allocator());
+        defer f.deinit();
+        _ = try oneNightly(&f);
+        const linux: Machine = .{ .s = "Linux", .m = "x86_64" };
+        const on = try f.run(linux, .file, &.{"--crash-reports=on"}, &.{});
+        try expectOk(on);
+        try testing.expectEqualStrings("crash-reports=on\n", (try readSettings(f, "Linux")).?);
+        try testing.expect(std.mem.indexOf(u8, on.stderr, crash_question) == null);
+        try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = settingsFile(f, "Linux"), .data = "# mine\nother=1\ncrash-reports=on\n" });
+        const off = try f.run(linux, .file, &.{ "--crash-reports", "off" }, &.{});
+        try expectOk(off);
+        try testing.expectEqualStrings("# mine\nother=1\ncrash-reports=off\n", (try readSettings(f, "Linux")).?);
+        const st = try std.Io.Dir.cwd().statFile(testing.io, settingsFile(f, "Linux"), .{});
+        try testing.expectEqual(@as(u32, 0o600), @as(u32, @intCast(st.permissions.toMode() & 0o777)));
+    }
+    // macOS keeps it in Application Support.
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try f.listing(&.{"nightly-2026-12-03"});
+    try f.release("nightly-2026-12-03", &.{"macos-arm64"}, "crane-nightly");
+    try expectOk(try f.run(.{ .s = "Darwin", .m = "arm64" }, .file, &.{"--crash-reports=off"}, &.{}));
+    try testing.expectEqualStrings("crash-reports=off\n", (try readSettings(f, "Darwin")).?);
+    const bad = try f.run(.{ .s = "Darwin", .m = "arm64" }, .file, &.{"--crash-reports=maybe"}, &.{});
+    try testing.expect(bad.code != 0);
+    try expectContains(bad.stderr, "on or off");
+}
+
+test "install: with no terminal (CI, a log) nothing is asked and crash reports stay off" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    _ = try oneNightly(&f);
+    for ([_]How{ .file, .bash_stdin }) |how| {
+        const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, how, &.{}, &.{});
+        try expectOk(r);
+        try testing.expect(std.mem.indexOf(u8, r.stderr, crash_question) == null);
+        try testing.expect(std.mem.indexOf(u8, r.stdout, crash_question) == null);
+        try testing.expectEqual(@as(?[]const u8, null), try readSettings(f, "Linux"));
+    }
+}
+
+test "install: on a terminal it asks once, on the terminal: y turns crash reports on; n and an empty answer leave them off" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "y\n", "crash-reports=on\n" },
+        .{ "yes\n", "crash-reports=on\n" },
+        .{ "n\n", "crash-reports=off\n" },
+        .{ "\n", "crash-reports=off\n" },
+    };
+    for (cases) |case| {
+        var f: Fixture = try .init(arena.allocator());
+        defer f.deinit();
+        _ = try oneNightly(&f);
+        const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file_terminal, &.{}, &.{.{ "CRANE_TEST_INPUT", case[0] }});
+        try expectOk(r);
+        try expectContains(r.stdout, crash_question);
+        try testing.expectEqualStrings(case[1], (try readSettings(f, "Linux")).?);
+        // Asked once: the next install does not ask again, whatever is typed.
+        const again = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file_terminal, &.{}, &.{.{ "CRANE_TEST_INPUT", "y\n" }});
+        try expectOk(again);
+        try testing.expect(std.mem.indexOf(u8, again.stdout, crash_question) == null);
+        try testing.expectEqualStrings(case[1], (try readSettings(f, "Linux")).?);
+    }
 }
 
 test "install: shellcheck finds nothing (when shellcheck is installed)" {
