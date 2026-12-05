@@ -784,6 +784,9 @@ pub const Exchange = struct {
     transfer: ?*Transfer,
     in_multi: bool = false,
     head_published: bool = false,
+    /// Its destination was noted as speaking HTTP/2 (`noteVersion`): from
+    /// its connection's handshake, or from its response.
+    multiplex_noted: bool = false,
     /// The receiving state last applied to the handle.
     receiving: bool = true,
     ended: ?c_uint = null,
@@ -896,13 +899,17 @@ pub const Exchange = struct {
         if (self.network) |context| context.releaseConnectionSlot(self);
     }
 
-    /// The response came over `version`: an HTTP/2 destination shares one
-    /// connection among all its requests, so they take no slots from now on
-    /// (Chromium's HttpStreamFactory hands an existing SPDY session's streams
-    /// out without a socket).
+    /// The transfer's connection speaks `version`: an HTTP/2 destination
+    /// shares one connection among all its requests, so they take no slots
+    /// from now on, and its waiters start (Chromium's HttpStreamFactory hands
+    /// an existing SPDY session's streams out without a socket). Known as the
+    /// request goes out on a connection whose handshake chose h2
+    /// (`NetworkThread.publish`), and again from the response's head.
     fn noteVersion(self: *Exchange, version: backend.HttpVersion) void {
-        if (version != .http_2) return;
+        if (version != .http_2 or self.multiplex_noted) return;
+        self.multiplex_noted = true;
         const context = self.network orelse return;
+        if (traced) log.debug("{d} multiplexes {x} {s}", .{ traceMs(), @intFromPtr(self), self.destination() });
         context.noteMultiplexed(self.destination()) catch {};
     }
 };
@@ -1082,6 +1089,22 @@ pub const NetworkThread = struct {
             if (!ex.in_multi) {
                 if (ex.start_at_ns > now) continue;
                 const t = ex.transfer.?;
+                // A destination known to speak HTTP/2: the transfer waits for
+                // a connection that can carry it as one more stream - one
+                // still being made, or one that frees a stream - rather than
+                // open its own (kit_curl.multi.waitForMultiplexing). Chromium
+                // lets one job connect to a server it believes speaks HTTP/2
+                // and holds the others for that session
+                // (HttpStreamFactory::Job::ShouldThrottleConnectForSpdy), and
+                // queues streams past the session's limit
+                // (SpdySession::pending_create_stream_queues_). Without it
+                // curl opened a connection for every transfer added while the
+                // destination's connection was full or another was still
+                // connecting: 102 TLS connections for 300 images from one
+                // host (lane netpend1). A destination not known yet keeps
+                // opening up to six at once, as Chromium does for a server of
+                // unknown support.
+                if (ex.network) |context| if (context.multiplexes(ex.destination())) kit_curl.multi.waitForMultiplexing(t.handle);
                 if (!self.multi.add(t.handle)) {
                     ex.ended = kit_curl.multi.code_out_of_memory;
                     continue;
@@ -1127,6 +1150,9 @@ pub const NetworkThread = struct {
         while (i < self.driving.items.len) {
             const ex = self.driving.items[i];
             const result = self.publish(ex);
+            // Its destination speaks HTTP/2 from now on: its waiters start in
+            // this same turn.
+            if (result.multiplexed) freed = true;
             if (!result.over) {
                 if (result.news) ex.port.post(ex);
                 i += 1;
@@ -1150,11 +1176,26 @@ pub const NetworkThread = struct {
 
     /// `ex`'s news, published (the caller posts it): whether there is any,
     /// and whether the transfer is over.
-    fn publish(self: *NetworkThread, ex: *Exchange) struct { news: bool, over: bool } {
+    fn publish(self: *NetworkThread, ex: *Exchange) struct { news: bool, over: bool, multiplexed: bool = false } {
         _ = self;
         const t = ex.transfer orelse return .{ .news = false, .over = false };
         var news = false;
         var over = false;
+        // The request went out on a connection whose handshake chose h2: the
+        // destination speaks HTTP/2 from this moment - before any response,
+        // as Chromium's session exists from the handshake (HttpStreamFactory::
+        // Job builds it from the socket, CreateAvailableSessionFromSocketHandle,
+        // and SpdySessionPool::InsertSession hands it to every request waiting
+        // for that host, UpdatePendingRequests). Its waiters start in this
+        // same turn. From the response's head alone, six requests that had not
+        // been answered - a long poll, a slow server - held the destination's
+        // six slots and every other request to it waited for one of them to
+        // end (lane netpend1, GitHub #119).
+        var multiplexed = false;
+        if (!ex.multiplex_noted and t.connectionSpeaksHttp2()) {
+            ex.noteVersion(.http_2);
+            multiplexed = ex.network != null;
+        }
         if (ex.streamed) {
             if (!ex.head_published and (t.headersComplete() or ex.ended != null)) {
                 // A transfer that ended cleanly mid-header-block: the
@@ -1246,7 +1287,7 @@ pub const NetworkThread = struct {
             over = true;
             news = true;
         }
-        return .{ .news = news, .over = over };
+        return .{ .news = news, .over = over, .multiplexed = multiplexed };
     }
 
     /// How long the next wait may last: until the next emulated latency

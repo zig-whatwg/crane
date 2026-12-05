@@ -49,6 +49,7 @@ extern fn curl_multi_poll(multi_handle: ?*CURLM, extra_fds: [*c]WaitFd, extra_nf
 extern fn curl_multi_wakeup(multi_handle: ?*CURLM) c_int;
 extern fn curl_multi_info_read(multi_handle: ?*CURLM, msgs_in_queue: [*c]c_int) [*c]Msg;
 extern fn curl_easy_pause(handle: ?*CURL, bitmask: c_int) c_uint;
+extern fn curl_easy_setopt(handle: ?*CURL, option: c_uint, ...) c_uint;
 
 const CURLM_OK: c_int = 0;
 
@@ -59,6 +60,8 @@ pub const code_out_of_memory: c_uint = 27;
 const CURLMSG_DONE: c_uint = 1;
 const CURLPAUSE_RECV: c_int = 1 << 0;
 const CURLPAUSE_CONT: c_int = 0;
+/// CURLoption CURLOPT_PIPEWAIT (CURLOPTTYPE_LONG + 237).
+const CURLOPT_PIPEWAIT: c_uint = 237;
 
 /// A multi handle. Made, driven and ended on the network thread; `wakeup`
 /// from any thread.
@@ -132,4 +135,21 @@ pub const Multi = struct {
 /// transfer's callbacks inside a resume.
 pub fn setReceiving(easy: *anyopaque, receiving: bool) void {
     _ = curl_easy_pause(easy, if (receiving) CURLPAUSE_CONT else CURLPAUSE_RECV);
+}
+
+/// Have `easy`, not yet added to a multi handle, wait for a connection that
+/// may carry it as one more HTTP/2 stream - a connection still being made,
+/// whose handshake will say whether it multiplexes, or one that frees a
+/// stream - rather than open a connection of its own (CURLOPT_PIPEWAIT). For
+/// a destination known to speak HTTP/2: without it curl opens a new
+/// connection for every transfer added while the destination's connection
+/// carries its most streams or another is still connecting (lib/url.c
+/// url_match_multiplex_limits, url_match_fully_connected), which made 100
+/// and more TLS connections to one host (lane netpend1). Chromium likewise
+/// lets one job connect to a server it believes speaks HTTP/2 and holds the
+/// others for that session (net/http/http_stream_factory_job.cc,
+/// HttpStreamFactory::Job::ShouldThrottleConnectForSpdy). A transfer that
+/// cannot multiplex (HTTP/1.1 only) is not held by it.
+pub fn waitForMultiplexing(easy: *anyopaque) void {
+    _ = curl_easy_setopt(easy, CURLOPT_PIPEWAIT, @as(c_long, 1));
 }

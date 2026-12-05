@@ -482,6 +482,19 @@ pub const NetworkContext = struct {
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
         return self.slots.noteMultiplexed(self.allocator, destination);
     }
+
+    /// Whether `destination` is known to speak HTTP/2 (`noteMultiplexed`): a
+    /// transfer to it waits for a connection that can carry it as one more
+    /// stream rather than open one of its own (NetworkThread.attend), as
+    /// Chromium holds a request to a server it believes supports HTTP/2 for
+    /// the session being made (HttpStreamFactory::Job::
+    /// ShouldThrottleConnectForSpdy).
+    pub fn multiplexes(self: *NetworkContext, destination: []const u8) bool {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.mutex);
+        const group = self.slots.groups.get(destination) orelse return false;
+        return group.multiplexed;
+    }
 };
 
 /// How many HTTP/1.x connections a Browser opens to one destination at once.
