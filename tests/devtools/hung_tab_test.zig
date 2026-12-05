@@ -165,14 +165,17 @@ fn evaluateUntil(fx: *Fixture, session: []const u8, expression: []const u8, expe
     var params_buffer: [256]u8 = undefined;
     const params = try std.fmt.bufPrint(&params_buffer, "{{\"expression\":\"{s}\",\"returnByValue\":true}}", .{expression});
     const deadline = nowMs() + ms;
+    var last_buffer: [512]u8 = undefined;
+    var last: []const u8 = "no answer";
     while (true) {
         const id = try fx.sendOnly("Runtime.evaluate", params, session);
         if (try answerWithin(fx, id, @max(deadline - nowMs(), 1))) |answer| {
             defer answer.deinit();
             if (std.mem.eql(u8, cdp.stringAt(answer.value, "result.result.value") orelse "", expected)) return;
+            last = std.fmt.bufPrint(&last_buffer, "{f}", .{std.json.fmt(answer.value, .{})}) catch "an answer too long to show";
         }
         if (nowMs() >= deadline) {
-            std.debug.print("{s} never evaluated to {s} in {d} ms\n", .{ expression, expected, ms });
+            std.debug.print("{s} never evaluated to {s} in {d} ms; the last answer: {s}\n", .{ expression, expected, ms, last });
             return error.NeverEvaluated;
         }
         sleepMs(50);
@@ -500,6 +503,12 @@ test "hung tab 10: a terminateExecution that finds the tab inside a microtask ch
     opened_answer.deinit();
     try evaluateUntil(&fx, fx.page_session, "String(w.document.readyState)", "complete", 5000);
 
+    // With no abort, a job of A's that queues a reaction of B's has B run it.
+    const control = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"Promise.resolve().then(() => { w.Promise.resolve().then(new w.Function('window.ranControl = 1')); }); 'queued'\",\"returnByValue\":true}", fx.page_session);
+    const control_answer = try expectAnswer(&fx, control, 5000, "A's control script");
+    control_answer.deinit();
+    try evaluateUntil(&fx, fx.page_session, "String(w.ranControl)", "1", 3000);
+
     // A's job queues a reaction of B's, then runs 400 ms; the abort asked
     // meanwhile waits for the checkpoint, so B's reaction is not discarded
     // with the rest of the agent's queue.
@@ -509,7 +518,8 @@ test "hung tab 10: a terminateExecution that finds the tab inside a microtask ch
     const termed = try expectAnswer(&fx, term, 1000, "Runtime.terminateExecution");
     termed.deinit();
     const queued_answer = try expectAnswer(&fx, queued, 5000, "A's script");
-    queued_answer.deinit();
+    defer queued_answer.deinit();
+    try testing.expectEqualStrings("queued", cdp.stringAt(queued_answer.value, "result.result.value") orelse "");
     try evaluateUntil(&fx, fx.page_session, "String(w.ranB)", "1", 3000);
 }
 

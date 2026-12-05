@@ -21030,6 +21030,25 @@ void v8_Isolate_RequestInterrupt(Isolate* isolate, v8::InterruptCallback callbac
     if (isolate && callback) isolate->RequestInterrupt(callback, data);
 }
 
+// engine.abortInterruptedScript (lane cdpworker1, GH #130): the callback V8
+// runs once the outermost API call into script has returned (call depth back
+// at zero), as V8's inspector ends Runtime.terminateExecution
+// (src/inspector/v8-debugger.cc installTerminateExecutionCallbacks). V8 adds a
+// callback once; removing one not added does nothing.
+void v8_Isolate_AddCallCompletedCallback(Isolate* isolate, v8::CallCompletedCallback callback) {
+    if (isolate && callback) isolate->AddCallCompletedCallback(callback);
+}
+
+void v8_Isolate_RemoveCallCompletedCallback(Isolate* isolate, v8::CallCompletedCallback callback) {
+    if (isolate && callback) isolate->RemoveCallCompletedCallback(callback);
+}
+
+// engine.interruptedInMicrotask: the isolate's default microtask queue - the
+// one every Crane realm's context uses - is running a checkpoint.
+bool v8_Isolate_IsRunningMicrotasks(Isolate* isolate) {
+    return isolate && v8::MicrotasksScope::IsRunningMicrotasks(isolate);
+}
+
 } // extern "C"
 // ---- end lane: speed ----
 

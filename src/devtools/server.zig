@@ -172,6 +172,8 @@ pub const Server = struct {
     cancelled_tabs: std.ArrayList(CancelledTab) = .empty,
     /// Page.navigate's waits on its tab's running script (`watchNavigate`).
     navigate_watches: std.ArrayList(NavigateWatch) = .empty,
+    /// Aborts asked for a tab, renewed while undecided (`watchAbort`).
+    abort_watches: std.ArrayList(AbortWatch) = .empty,
 
     /// Start the server: its listener and/or pipe, the devtools thread, and
     /// the default browser context's record on its Browser. OWNED by the
@@ -271,6 +273,7 @@ pub const Server = struct {
         self.cancelled_tabs.deinit(self.allocator);
         for (self.navigate_watches.items) |w| w.marker.release();
         self.navigate_watches.deinit(self.allocator);
+        self.abort_watches.deinit(self.allocator);
         self.connections.deinit(self.allocator);
         self.allocator.destroy(self);
     }
@@ -384,6 +387,7 @@ pub const Server = struct {
             self.inbox.takeAll(&tasks, self.allocator) catch continue;
             for (tasks.items) |task| task.run(task.data);
             self.checkNavigateWatches();
+            self.checkAbortWatches();
         }
     }
 
@@ -425,11 +429,54 @@ pub const Server = struct {
         }) catch marker.release();
     }
 
-    /// The wait until the nearest navigation's deadline (null: none).
+    /// How often an abort the Browser's thread kept undecided - it found a
+    /// microtask checkpoint running (BrowserHost.ScriptAbort.Decision.wait)
+    /// - is asked again, and for how long at most: past the checkpoint bound
+    /// (ScriptAbort.microtask_bound_ns), after which a checkpoint still
+    /// running is aborted where it stands.
+    pub const abort_renew_ms: i64 = 50;
+    pub const abort_renew_for_ms: i64 = 3000;
+
+    /// Devtools thread: an abort was just asked for `tab` of `context`
+    /// (host_bridge.abortTabScript). Renew it every `abort_renew_ms` while
+    /// the Browser's thread keeps it undecided: the interrupt that finds a
+    /// checkpoint running waits instead of discarding every tab's queued
+    /// jobs, and cannot ask for itself again ([ruling cdpworker1-27]).
+    pub fn watchAbort(self: *Server, context: *targets.Context, tab: host_bridge.TabId) void {
+        const now = platform.monotonicMillis();
+        for (self.abort_watches.items) |*w| {
+            if (w.context != context or w.tab != tab) continue;
+            w.end_ms = now + abort_renew_for_ms;
+            return;
+        }
+        self.abort_watches.append(self.allocator, .{ .context = context, .tab = tab, .next_ms = now + abort_renew_ms, .end_ms = now + abort_renew_for_ms }) catch {};
+    }
+
+    fn checkAbortWatches(self: *Server) void {
+        const now = platform.monotonicMillis();
+        var i: usize = 0;
+        while (i < self.abort_watches.items.len) {
+            const w = &self.abort_watches.items[i];
+            if (now < w.next_ms) {
+                i += 1;
+                continue;
+            }
+            if (now >= w.end_ms or !host_bridge.renewTabAbort(w.context.side.host, w.tab)) {
+                _ = self.abort_watches.swapRemove(i);
+                continue;
+            }
+            w.next_ms = now + abort_renew_ms;
+            i += 1;
+        }
+    }
+
+    /// The wait until the nearest navigation's deadline or abort renewal
+    /// (null: none).
     fn nextWatchWaitNs(self: *Server) ?u64 {
-        if (self.navigate_watches.items.len == 0) return null;
+        if (self.navigate_watches.items.len == 0 and self.abort_watches.items.len == 0) return null;
         var nearest: i64 = std.math.maxInt(i64);
         for (self.navigate_watches.items) |w| nearest = @min(nearest, w.deadline_ms);
+        for (self.abort_watches.items) |w| nearest = @min(nearest, w.next_ms);
         const left = nearest - platform.monotonicMillis();
         return if (left <= 0) 0 else @as(u64, @intCast(left)) * std.time.ns_per_ms;
     }
@@ -449,13 +496,21 @@ pub const Server = struct {
                 continue;
             }
             host_bridge.abortTabScript(w.context.side.host, w.tab);
+            self.watchAbort(w.context, w.tab);
             w.marker.release();
             _ = self.navigate_watches.swapRemove(i);
         }
     }
 
-    /// `context` goes: its navigations' waits go with it.
+    /// `context` goes: its navigations' waits and its aborts' renewals go
+    /// with it.
     fn dropNavigateWatches(self: *Server, context: *targets.Context) void {
+        var a: usize = 0;
+        while (a < self.abort_watches.items.len) {
+            if (self.abort_watches.items[a].context == context) {
+                _ = self.abort_watches.swapRemove(a);
+            } else a += 1;
+        }
         var i: usize = 0;
         while (i < self.navigate_watches.items.len) {
             if (self.navigate_watches.items[i].context != context) {
@@ -1442,6 +1497,7 @@ pub const Server = struct {
         // the IO thread to a renderer whose script may never return; it
         // stops the tab's running script (domains/runtime.zig; GH #130).
         if (session.kind == .page and std.mem.eql(u8, command.method, protocol.Runtime.terminateExecution.method)) {
+            if (session.target) |t| self.watchAbort(t.context, t.tab);
             return dispatch.dispatch(RuntimeDevtoolsHandlers, session, arena, &command);
         }
         // Page.navigate: a script of the tab's that holds the Browser's
@@ -2406,6 +2462,15 @@ const CancelledTab = struct {
 };
 
 /// A Page.navigate's wait on its tab's running script (Server.watchNavigate).
+/// An abort asked for `tab`, renewed every `Server.abort_renew_ms` from
+/// `next_ms` while undecided, until `end_ms`.
+const AbortWatch = struct {
+    context: *targets.Context,
+    tab: host_bridge.TabId,
+    next_ms: i64,
+    end_ms: i64,
+};
+
 const NavigateWatch = struct {
     context: *targets.Context,
     tab: host_bridge.TabId,

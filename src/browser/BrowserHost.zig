@@ -654,6 +654,16 @@ pub const BrowserHost = struct {
         self.requestAbort(ScriptAbort.any_tab);
     }
 
+    /// Interrupt the running script again for `tab`'s abort, while that
+    /// abort is still undecided - one the interrupt found waiting for a
+    /// microtask checkpoint (`ScriptAbort.Decision.wait`). False, asking
+    /// nothing, once it is decided or settled: a renewal never asks anew.
+    /// Any thread; the requester renews it until then (DevTools'
+    /// Server.watchAbort).
+    pub fn renewTabAbort(self: *BrowserHost, tab: Browser.TabId) bool {
+        return self.script_abort.renew(tab, interrupted, self);
+    }
+
     fn requestAbort(self: *BrowserHost, tab: Browser.TabId) void {
         if (!self.script_abort.request(tab, interrupted, self)) return;
         // Behind whatever runs now: decides the request once the thread is
@@ -668,7 +678,16 @@ pub const BrowserHost = struct {
         // Whose script this is - read before the lock (ScriptAbort's order).
         const entry = engine.entryRealm();
         const tab: ?Browser.TabId = if (entry) |realm| Browser.tabOfRealm(realm) else null;
-        if (self.script_abort.take(agent, tab)) engine.abortRunningScript(agent);
+        const in_microtask = engine.interruptedInMicrotask(agent);
+        switch (self.script_abort.decide(agent, tab, in_microtask, ScriptAbort.nowNs())) {
+            .abort => engine.abortInterruptedScript(agent),
+            // Kept for the requester's renewal (`renewTabAbort`), never asked
+            // for again from here: V8 runs the interrupts queued while it
+            // runs them (Isolate::InvokeApiInterruptCallbacks pops until its
+            // queue is empty), so one asked for inside the callback would
+            // run again at once, and the script never move on.
+            .wait, .none => {},
+        }
     }
 
     /// The Browser's thread, between tasks: nothing runs, so no request still
@@ -842,12 +861,26 @@ pub const BrowserHost = struct {
 /// inspector/inspector_task_runner.cc; Chromium, BSD-3: the design, not the
 /// code). On the Browser's thread, inside that script, BrowserHost.
 /// interrupted reads its entry realm's tab and aborts it only when that tab
-/// was asked for. V8 ends the abort itself once the script has unwound past
-/// its outermost frame. A request the interrupt does not find running is
-/// dropped there, or by the settle task posted behind it, which runs once
-/// the thread is between tasks: an abort asked for an idle tab ends nothing
-/// later (Chrome 157: an idle Runtime.terminateExecution leaves the next
-/// evaluate alone, tmp/probes/hungtab/result-chrome-2.txt).
+/// was asked for (engine.abortInterruptedScript: the abort lasts only as
+/// long as the call it interrupted, so one that lands at the script's last
+/// interrupt check never ends the next script - another tab's). A request
+/// the interrupt does not find running is dropped there, or by the settle
+/// task posted behind it, which runs once the thread is between tasks: an
+/// abort asked for an idle tab ends nothing later (Chrome 157: an idle
+/// Runtime.terminateExecution leaves the next evaluate alone,
+/// tmp/probes/hungtab/result-chrome-2.txt).
+///
+/// Inside a microtask checkpoint the interrupt waits instead (`decide`:
+/// `.wait`), and the requester asks again while the request is undecided
+/// (`renewTabAbort`; DevTools' Server.watchAbort). Aborting a microtask
+/// ends the checkpoint and V8 discards the rest of the agent's queue - every
+/// tab's promise jobs with it (MicrotaskQueue::RunMicrotasks) - where
+/// Chrome's tabs on other sites have queues of their own in other
+/// renderers. So a request waits for the checkpoint while it runs, and only
+/// a checkpoint still running `microtask_bound_ns` after the request - a
+/// microtask chain that never ends, which holds every tab of the agent
+/// anyway - is aborted where it stands ([ruling cdpworker1-27]; a queue per
+/// tab, which would confine even that, is queue 229).
 ///
 /// Lock order: `lock` is a leaf. Under it, nothing is taken but the
 /// engine's own lock inside engine.requestInterrupt (V8's interrupt queue,
@@ -863,14 +896,34 @@ pub const ScriptAbort = struct {
     /// The tabs asked for and not yet decided (`any_tab`: whatever runs).
     /// Under `lock`.
     tabs: [max_requests]u64 = undefined,
+    /// When each of `tabs` was first asked for (monotonic ns). Under `lock`.
+    since: [max_requests]i64 = undefined,
     count: usize = 0,
 
     /// Whichever tab's script runs.
     pub const any_tab: u64 = 0;
     const max_requests = 16;
+    /// How long a request waits for the microtask checkpoint it found
+    /// running before it aborts the asked tab's microtask regardless.
+    pub const microtask_bound_ns: i64 = std.time.ns_per_s;
+
+    /// What the interrupt does with the script it found (`decide`).
+    pub const Decision = enum {
+        /// Abort it: its tab was asked for.
+        abort,
+        /// Keep the requests for the requester to renew: a checkpoint runs,
+        /// which the asked tab's microtask is in or may yet be.
+        wait,
+        /// Nothing: none of the asked tabs runs script now.
+        none,
+    };
 
     fn acquire(self: *ScriptAbort) void {
         std.Io.Threaded.mutexLockUncancelable(&self.lock);
+    }
+
+    fn nowNs() i64 {
+        return @intCast(platform.monotonicNow().ns);
     }
 
     fn release(self: *ScriptAbort) void {
@@ -908,9 +961,11 @@ pub const ScriptAbort = struct {
             // Full (16 tabs asked for at once): the oldest goes.
             if (self.count == max_requests) {
                 std.mem.copyForwards(u64, self.tabs[0 .. max_requests - 1], self.tabs[1..max_requests]);
+                std.mem.copyForwards(i64, self.since[0 .. max_requests - 1], self.since[1..max_requests]);
                 self.count -= 1;
             }
             self.tabs[self.count] = tab;
+            self.since[self.count] = nowNs();
             self.count += 1;
         }
         engine.requestInterrupt(agent, callback, data);
@@ -918,18 +973,44 @@ pub const ScriptAbort = struct {
     }
 
     /// The Browser's thread, inside the running script whose tab is `tab`
-    /// (null: none): whether to abort it. Every request goes either way -
-    /// one for another tab asked for a script that is not running now.
-    pub fn take(self: *ScriptAbort, agent: *engine.Agent, tab: ?u64) bool {
+    /// (null: none), a microtask when `in_microtask`, at `now_ns`: what to do
+    /// with it. An abort, or a script of a tab not asked for outside a
+    /// checkpoint, settles every request - one for another tab asked for a
+    /// script that is not running now; a wait keeps them all.
+    pub fn decide(self: *ScriptAbort, agent: *engine.Agent, tab: ?u64, in_microtask: bool, now_ns: i64) Decision {
         self.acquire();
         defer self.release();
-        if (self.agent != agent) return false;
-        var hit = false;
-        for (self.tabs[0..self.count]) |t| {
-            if (t == any_tab or (tab != null and t == tab.?)) hit = true;
+        if (self.agent != agent or self.count == 0) return .none;
+        var asked_since: ?i64 = null;
+        for (self.tabs[0..self.count], self.since[0..self.count]) |t, since| {
+            if (t == any_tab or (tab != null and t == tab.?)) asked_since = @min(asked_since orelse since, since);
         }
+        if (asked_since) |since| {
+            if (in_microtask and now_ns - since < microtask_bound_ns) return .wait;
+            self.count = 0;
+            return .abort;
+        }
+        // Another tab's microtask: the asked tab's may follow in the same
+        // checkpoint, before the thread is between tasks again.
+        if (in_microtask) return .wait;
         self.count = 0;
-        return hit;
+        return .none;
+    }
+
+    /// Any thread: interrupt the agent's script again for `tab`'s request,
+    /// if it is still pending - false, asking nothing, once it was decided
+    /// or settled (`BrowserHost.renewTabAbort`).
+    pub fn renew(self: *ScriptAbort, tab: u64, callback: engine.InterruptCallback, data: ?*anyopaque) bool {
+        if (comptime engine.capabilities.script_interrupt == .unsupported or engine.capabilities.script_abort == .unsupported) return false;
+        self.acquire();
+        defer self.release();
+        const agent = self.agent orelse return false;
+        for (self.tabs[0..self.count]) |t| {
+            if (t != tab) continue;
+            engine.requestInterrupt(agent, callback, data);
+            return true;
+        }
+        return false;
     }
 
     /// The Browser's thread, between tasks: every request still pending goes

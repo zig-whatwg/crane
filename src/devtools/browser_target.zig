@@ -435,6 +435,7 @@ pub const TargetDomain = struct {
         server.releaseBlockingHolds(target.context, target.tab);
         _ = host_bridge.answerUserPrompt(side.host, target.tab, false, "");
         host_bridge.abortTabScript(side.host, target.tab);
+        server.watchAbort(target.context, target.tab);
         CloseTabTask.post(side, target.tab);
         return .{ .success = true };
     }

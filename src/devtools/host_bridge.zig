@@ -69,6 +69,10 @@ const StubHost = struct {
     pub fn abortAnyScript(self: *StubHost) void {
         _ = self;
     }
+    pub fn renewTabAbort(self: *StubHost, tab: TabId) bool {
+        _ = .{ self, tab };
+        return false;
+    }
 };
 
 /// Post a page session's message to `host`'s Browser: inside the nested
@@ -111,6 +115,12 @@ pub fn reserveTabId() TabId {
 /// another tab's (BrowserHost.abortTabScript; GH #130).
 pub fn abortTabScript(host: *BrowserHost, tab: TabId) void {
     host.abortTabScript(tab);
+}
+
+/// Any thread: interrupt `tab`'s running script again while its abort is
+/// still undecided (BrowserHost.renewTabAbort): false once it is.
+pub fn renewTabAbort(host: *BrowserHost, tab: TabId) bool {
+    return host.renewTabAbort(tab);
 }
 
 /// Any thread: stop whatever script the Browser runs now - it is going

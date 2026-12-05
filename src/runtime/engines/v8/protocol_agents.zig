@@ -309,6 +309,16 @@ pub const AgentRecord = struct {
     /// when `runQueuedMicrotask` runs; any still left after `endAgent`'s final
     /// microtask checkpoints are freed before the isolate is disposed.
     pending_microtasks: ?*QueuedMicrotask = null,
+    /// `pending_microtasks` as it was when a checkpoint that execution
+    /// termination ended deleted V8's queue (`onMicrotasksCompleted`): this
+    /// record and every one after it were discarded with it, and an
+    /// interrupt's abort queues them again (`requeueDiscardedMicrotasks`).
+    /// Null otherwise. The agent's thread only.
+    discarded_microtasks: ?*QueuedMicrotask = null,
+    /// An interrupt's abort in force (engine.abortInterruptedScript), and
+    /// what ends it: the outermost clean up after running script, or the
+    /// end of the checkpoint it was made in. The agent's thread only.
+    interrupted_abort: InterruptedAbort = .none,
     /// Small L1-hot freelist of `.objects`-allocated `QueuedMicrotask` nodes
     /// (capped at `free_microtasks_cap`), avoiding per-microtask quarantine
     /// churn on tight microtask chains (`observers.mutation-deliver`). Every
@@ -865,9 +875,9 @@ pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_genera
         // The dispatcher is the process's (initializeEngine).
         ffi.v8_Isolate_SetProtocolPromiseRejectCallback(isolate);
     }
-    if (options.hooks.afterMicrotaskCheckpoint != null) {
-        ffi.v8_Isolate_AddMicrotasksCompletedCallback(isolate, onMicrotasksCompleted, record);
-    }
+    // Every agent's, hook or none: a checkpoint that termination ended
+    // marks the host microtasks it discarded (`onMicrotasksCompleted`).
+    ffi.v8_Isolate_AddMicrotasksCompletedCallback(isolate, onMicrotasksCompleted, record);
     // [code_generation_checks]: HostEnsureCanCompileStrings (with
     // HostGetCodeForEval) and HostEnsureCanCompileWasmBytes. The strings
     // check reaches the host only from realms made with code generation
@@ -1436,9 +1446,7 @@ pub fn forgetAgent(agent: *Agent) void {
     }
     // This isolate's tracker alone: the dispatcher is every agent's.
     if (record.hooks.promiseRejectionTracker != null) ffi.v8_Isolate_ClearProtocolPromiseRejectCallback(isolate);
-    if (record.hooks.afterMicrotaskCheckpoint != null) {
-        ffi.v8_Isolate_RemoveMicrotasksCompletedCallback(isolate, onMicrotasksCompleted, record);
-    }
+    ffi.v8_Isolate_RemoveMicrotasksCompletedCallback(isolate, onMicrotasksCompleted, record);
     // Its Window realms' map: every one has ended, so only its storage is
     // left - which a thread-local map kept after its thread had gone.
     if (record.window_realms.count() != 0) log.err("the agent ended with {d} Window realm(s) still alive; the host must destroy them first", .{record.window_realms.count()});
@@ -1629,8 +1637,17 @@ fn onWasmCodeGeneration(isolate: *ffi.Isolate, context: *ffi.Context) callconv(.
 /// HTML "perform a microtask checkpoint" step 5 - "notify about rejected
 /// promises" - after every checkpoint of the agent's queue: V8's automatic
 /// ones (kAuto) and explicit ones alike.
+///
+/// First, before anything else the checkpoint's end runs could queue: a
+/// checkpoint execution termination ended deleted V8's whole queue
+/// (MicrotaskQueue::RunMicrotasks: the ring goes when execution terminates,
+/// and V8 still calls this after), so every host microtask still listed was
+/// discarded with it - marked for `requeueDiscardedMicrotasks`.
 fn onMicrotasksCompleted(isolate: *ffi.Isolate, data: ?*anyopaque) callconv(.c) void {
     const record: *AgentRecord = @ptrCast(@alignCast(data orelse return));
+    if (record.pending_microtasks != null and ffi.v8_Isolate_IsExecutionTerminating(isolate)) {
+        record.discarded_microtasks = record.pending_microtasks;
+    }
     const after = record.hooks.afterMicrotaskCheckpoint orelse return;
     after(record.host, @ptrCast(isolate));
 }
@@ -1666,14 +1683,135 @@ pub fn requestInterrupt(agent: *Agent, callback: engine.InterruptCallback, data:
     ffi.v8_Isolate_RequestInterrupt(@ptrCast(@alignCast(agent)), @ptrCast(callback), data);
 }
 
-/// engine.interruptedInMicrotask. TODO(cdpworker1 red): not yet asked.
+/// What ends an interrupt's abort (`AgentRecord.interrupted_abort`).
+pub const InterruptedAbort = enum {
+    none,
+    /// Made in a script: the outermost "clean up after running script"
+    /// (`endInterruptedAbortAtCleanUp`), or V8's call-completed callback for
+    /// a call made outside one.
+    call,
+    /// Made in a microtask: the checkpoint's end.
+    checkpoint,
+};
+
+/// engine.interruptedInMicrotask: the isolate's default queue - every
+/// realm's - is running a checkpoint.
 pub fn interruptedInMicrotask(agent: *Agent) bool {
-    _ = agent;
-    return false;
+    return ffi.v8_Isolate_IsRunningMicrotasks(@ptrCast(@alignCast(agent)));
 }
 
-/// engine.abortInterruptedScript. TODO(cdpworker1 red): the plain abort,
-/// which outlives the interrupted call.
+/// engine.abortInterruptedScript: Isolate::TerminateExecution, ended by
+/// Isolate::CancelTerminateExecution at the first moment the interrupted
+/// script is over - V8's inspector's design for Runtime.terminateExecution
+/// (src/inspector/v8-debugger.cc V8Debugger::terminateExecution,
+/// installTerminateExecutionCallbacks and reportTermination; BSD-3,
+/// reproduced, not copied). V8 delivers a termination at the next stack check
+/// (stack-guard.cc HandleInterrupts fetches its flags once, TERMINATE before
+/// API_INTERRUPT), so one asked for at a script's last check would otherwise
+/// end whatever script runs next. Inside a microtask checkpoint, the moment is
+/// the checkpoint's end (`endInterruptedAbortAfterCheckpoint`). Elsewhere it
+/// is the outermost "clean up after running script"
+/// (`endInterruptedAbortAtCleanUp`): every script the host runs is called
+/// inside a SuppressMicrotaskExecutionScope (v8_RunWithMicrotasksSuppressed),
+/// which raises V8's call depth itself (api.cc), so the call-completed
+/// callback V8's inspector waits for never comes for it - that callback
+/// (`endInterruptedAbort`) ends only an abort made in a call outside one.
 pub fn abortInterruptedScript(agent: *Agent) void {
-    abortRunningScript(agent);
+    const isolate: *ffi.Isolate = @ptrCast(@alignCast(agent));
+    const record = callbackRecordOf(isolate);
+    if (ffi.v8_Isolate_IsRunningMicrotasks(isolate)) {
+        if (record) |r| r.interrupted_abort = .checkpoint;
+        ffi.v8_Isolate_AddMicrotasksCompletedCallback(isolate, endInterruptedAbortAfterCheckpoint, record);
+    } else {
+        if (record) |r| r.interrupted_abort = .call;
+        ffi.v8_Isolate_AddCallCompletedCallback(isolate, endInterruptedAbort);
+    }
+    ffi.v8_Isolate_TerminateExecution(isolate);
+}
+
+/// HTML "clean up after running script" emptied the agent's execution
+/// context stack (protocol_scripts.cleanUpAfterRunningScript), before its
+/// checkpoint: the script an interrupt's abort was made in is over. Its
+/// caller has read how it ended; a termination still pending - one that never
+/// reached the script, or one rethrown out of the call that the
+/// microtask-suppressing scope kept from call depth zero - is withdrawn now,
+/// so neither the checkpoint (which a pending termination ends at once,
+/// deleting every realm's queued jobs) nor the next script sees it.
+pub fn endInterruptedAbortAtCleanUp(record: *AgentRecord, isolate: *ffi.Isolate) void {
+    if (record.interrupted_abort != .call) return;
+    record.interrupted_abort = .none;
+    ffi.v8_Isolate_RemoveCallCompletedCallback(isolate, endInterruptedAbort);
+    ffi.v8_Isolate_CancelTerminateExecution(isolate);
+}
+
+/// A protocol message the host dispatched to the agent's inspector (or its
+/// console session) has been handled: an evaluation it ran is over. It ran
+/// inside the dispatch's NativeStepScope, which keeps V8's call depth from
+/// zero, so neither the call-completed callback nor a clean up after running
+/// script ends an interrupt's abort made in it - this does, unless the
+/// dispatch was nested in script (a session message run while the agent is
+/// paused inside one), whose own clean up ends it.
+pub fn endInterruptedAbortAfterDispatch(isolate: *ffi.Isolate) void {
+    const record = callbackRecordOf(isolate) orelse return;
+    if (record.interrupted_abort != .call) return;
+    if (record.prepared_scripts != 0 or ffi.v8_Isolate_HasJavaScriptOnStack(isolate)) return;
+    endInterruptedAbortAtCleanUp(record, isolate);
+}
+
+/// The outermost call an interrupt's abort was made in has returned. A
+/// termination that reached the script is unwinding still - the caller's
+/// TryCatch reads it (HasTerminated) and V8 ends it as that TryCatch goes
+/// at call depth zero, as for any abort - so it is left alone: cancelling it
+/// here would reset that TryCatch before the caller had read it. One that
+/// never reached the script (it returned before its next stack check) is
+/// only V8's pending request, which CancelTerminateExecution withdraws
+/// (StackGuard::ClearTerminateExecution).
+fn endInterruptedAbort(isolate: *ffi.Isolate) callconv(.c) void {
+    ffi.v8_Isolate_RemoveCallCompletedCallback(isolate, endInterruptedAbort);
+    const record = callbackRecordOf(isolate);
+    if (record) |r| {
+        if (r.interrupted_abort != .call) return;
+        r.interrupted_abort = .none;
+    }
+    if (ffi.v8_Isolate_IsExecutionTerminating(isolate)) return;
+    ffi.v8_Isolate_CancelTerminateExecution(isolate);
+}
+
+/// The checkpoint an interrupt's abort was made in has ended - after
+/// `onMicrotasksCompleted`, added before it was. The host microtasks the
+/// termination discarded go back in the queue; then the termination is
+/// withdrawn - unless the checkpoint ran inside script (a checkpoint the host
+/// performed from within a script's call), whose outermost call it ends with.
+fn endInterruptedAbortAfterCheckpoint(isolate: *ffi.Isolate, data: ?*anyopaque) callconv(.c) void {
+    ffi.v8_Isolate_RemoveMicrotasksCompletedCallback(isolate, endInterruptedAbortAfterCheckpoint, data);
+    const record: ?*AgentRecord = if (data) |raw| @ptrCast(@alignCast(raw)) else null;
+    if (record) |r| requeueDiscardedMicrotasks(isolate, r);
+    if (ffi.v8_Isolate_HasJavaScriptOnStack(isolate)) {
+        if (record) |r| r.interrupted_abort = .call;
+        ffi.v8_Isolate_AddCallCompletedCallback(isolate, endInterruptedAbort);
+        return;
+    }
+    if (record) |r| r.interrupted_abort = .none;
+    ffi.v8_Isolate_CancelTerminateExecution(isolate);
+}
+
+/// The host microtasks a terminated checkpoint discarded (from
+/// `record.discarded_microtasks` to the oldest), queued again in the order
+/// they were first queued: the agent's own bookkeeping - a mutation
+/// observer's notify, a custom element reaction's backup queue, a timer's
+/// nesting reset - each of which leaves its owner waiting on a flag until it
+/// runs. Each record is still listed in `pending_microtasks`, newest first;
+/// a record's `prev_link` is the `next` of the one queued after it.
+fn requeueDiscardedMicrotasks(isolate: *ffi.Isolate, record: *AgentRecord) void {
+    const newest = record.discarded_microtasks orelse return;
+    record.discarded_microtasks = null;
+    var oldest = newest;
+    while (oldest.next) |next| oldest = next;
+    var node = oldest;
+    while (true) {
+        ffi.v8_Isolate_EnqueueMicrotask(isolate, @ptrCast(&runQueuedMicrotask), node);
+        if (node == newest) break;
+        const link = node.prev_link orelse break;
+        node = @fieldParentPtr("next", link);
+    }
 }
