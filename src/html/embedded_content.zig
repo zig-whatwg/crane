@@ -1080,11 +1080,16 @@ fn inlineDisplayIsNone(allocator: std.mem.Allocator, style: []const u8) bool {
 }
 
 /// Whether `object` has a content navigable: one of its node document's
-/// child navigables has it as its container.
+/// child navigables has it as its container - in a shadow tree as well as in
+/// the document tree (dom.navigables.childNavigablesInAllTreesOf): an object
+/// element showing its content navigable is not showing its fallback content
+/// wherever it is. With the document-tree child navigables alone, an object
+/// in a shadow tree read as showing its fallback, and an embed inside it
+/// loaded (lane unload1; tests/html/unload1_shadow_frames_test.zig).
 fn showsNavigable(object: *runtime.Instance) bool {
     const document = (interfaces.Node.get_ownerDocument(object) catch null) orelse return false;
     const allocator = runtime.allocatorOf(document);
-    var children = dom.navigables.childNavigablesOf(document, allocator);
+    var children = dom.navigables.childNavigablesInAllTreesOf(document, allocator);
     defer children.deinit(allocator);
     for (children.items) |child| {
         if (child.container == object) return true;
