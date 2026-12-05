@@ -493,7 +493,13 @@ const Target = struct {
     window_realm: ?*const anyopaque = null,
     /// The Browser's scope, for either. Null: nothing to contend with.
     scope: ?*runtime.BrowserScope = null,
+    /// The LockManager's Window, for a Window's environment: the event's
+    /// task is a global task of it (runtime.CrossThreadTask.global) -
+    /// captured here, on the LockManager's own thread; copied, never
+    /// dereferenced, by the thread that posts. None for a worker's.
+    global: runtime.global_tasks.CrossThreadGlobal,
 
+    /// On the LockManager's own thread, as it is made.
     fn create(allocator: std.mem.Allocator, manager: *runtime.Instance, sink: ?*runtime.TaskSink) !*Target {
         const self = try allocator.create(Target);
         self.* = .{
@@ -501,6 +507,7 @@ const Target = struct {
             .manager = manager,
             .generation = runtime.SlabAllocator.generationOf(manager),
             .sink = if (sink) |s| s.retain() else null,
+            .global = runtime.global_tasks.crossThreadGlobal(manager),
         };
         return self;
     }
@@ -559,8 +566,10 @@ const Target = struct {
             return;
         };
         task.* = .{ .allocator = self.allocator, .manager = self.manager, .generation = self.generation, .event = event };
-        // A closed sink - its loop has ended - drops the task.
-        _ = sink.post(.{ .run = Task.run, .drop = Task.drop, .data = task, .source = .web_locks });
+        // A closed sink - its loop has ended - drops the task. A Window's
+        // names it: the window event loop runs it only while its Document is
+        // fully active (`Task.run`).
+        _ = sink.post(.{ .run = Task.run, .drop = Task.drop, .data = task, .source = .web_locks, .global = self.global.global, .global_generation = self.global.generation });
     }
 
     fn deinitCtx(ctx: *anyopaque) void {
@@ -583,7 +592,10 @@ const Task = struct {
         return self.manager;
     }
 
-    /// Never run: its loop has ended. Any thread; no engine.
+    /// Never run: its loop has ended, or the Window it names is gone - its
+    /// environment's end releases the lock it would have been told of
+    /// (web_locks: an ended client's held locks are released, its requests
+    /// removed). Any thread; no engine: memory only.
     fn drop(data: ?*anyopaque) void {
         const self: *Task = @ptrCast(@alignCast(data orelse return));
         self.allocator.destroy(self);
@@ -591,16 +603,16 @@ const Task = struct {
 
     /// The task, from the LockManager's event loop. The spec's "enqueue the
     /// following steps on callback's relevant settings object's responsible
-    /// event loop" for a Window: they reach its script, so while the
-    /// back/forward cache keeps its page they wait as a global task of the
-    /// Window - a grant to a cached page's request runs its callback once
-    /// the page is restored, after its pageshow, and is dropped with it at
-    /// its eviction (whose end releases the lock): a task posted through a
-    /// sink names no document, and would run in the cached page.
+    /// event loop" for a Window: they reach its script, so the task names
+    /// the Window (`Target.global`; runtime.CrossThreadTask.global, lane
+    /// queuetask1) and the window event loop runs it only while its Document
+    /// is fully active - a grant to a cached page's request runs its
+    /// callback once the page is restored, after its pageshow, and is
+    /// dropped with it at its eviction, or once the page is gone (whose end
+    /// releases the lock).
     fn run(data: ?*anyopaque) void {
         const self: *Task = @ptrCast(@alignCast(data orelse return));
         const manager = self.live() orelse return self.allocator.destroy(self);
-        if (dom.document_activity.queuedUntilFullyActive(manager, .web_locks, run, drop, self)) return;
         defer self.allocator.destroy(self);
         engine.runTaskInRealm(manager.ctx, steps, self) catch |err| {
             log.debug("lock event not run: {s}", .{@errorName(err)});
@@ -817,9 +829,11 @@ pub fn call_query(instance: *runtime.Instance) anyerror!runtime.JSValue {
         .generation = runtime.SlabAllocator.generationOf(instance),
         .id = query.id,
     };
-    // Dropped unrun - the loop ended - the query stays listed, and goes with
-    // this object.
-    _ = sink.post(.{ .run = QueryTask.run, .drop = QueryTask.drop, .data = task, .source = .web_locks });
+    // Dropped unrun - the loop ended, or the Window it names is gone - the
+    // query stays listed, and goes with this object. A Window's names it, as
+    // the event's task does (`Task.run`), captured here on its own thread.
+    const global = runtime.global_tasks.crossThreadGlobal(instance);
+    _ = sink.post(.{ .run = QueryTask.run, .drop = QueryTask.drop, .data = task, .source = .web_locks, .global = global.global, .global_generation = global.generation });
     // "6. Return promise."
     return result.take();
 }
@@ -859,11 +873,10 @@ const QueryTask = struct {
         self.allocator.destroy(self);
     }
 
-    /// Waits while the Window's page is cached, as `Task.run` does.
+    /// Run only while the Window's Document is fully active, as `Task.run`.
     fn run(data: ?*anyopaque) void {
         const self: *QueryTask = @ptrCast(@alignCast(data orelse return));
         const manager = self.live() orelse return self.allocator.destroy(self);
-        if (dom.document_activity.queuedUntilFullyActive(manager, .web_locks, run, drop, self)) return;
         defer self.allocator.destroy(self);
         engine.runTaskInRealm(manager.ctx, steps, self) catch |err| {
             log.debug("query answer not run: {s}", .{@errorName(err)});
