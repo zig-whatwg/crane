@@ -354,7 +354,17 @@ test "crash report: pending entries are sent once and recorded; one the log no l
     try expectPresent(server.request(0).head, &.{ "X-Sentry-Auth: Sentry sentry_version=7, sentry_key=testkey, sentry_client=crane/0.1.0", "Content-Type: application/x-sentry-envelope" });
     const sent = try dir.read(report.sent_file_name);
     defer testing.allocator.free(sent);
-    try testing.expectEqualStrings(two_keys, sent);
+    // Each sent key with its event's id; the missing one with none.
+    var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, sent, "\n"), '\n');
+    for ([_][]const u8{ "2026-12-04T10:00:00Z pid=11 event=", "2026-12-04T10:05:00Z pid=12 event=" }) |head| {
+        const line = lines.next().?;
+        try testing.expect(std.mem.startsWith(u8, line, head));
+        const id = line[head.len..];
+        try testing.expectEqual(@as(usize, 32), id.len);
+        try testing.expect(std.mem.indexOf(u8, server.request(0).body, id) != null or std.mem.indexOf(u8, server.request(1).body, id) != null);
+    }
+    try testing.expectEqualStrings("2026-12-04T09:00:00Z pid=10", lines.next().?);
+    try testing.expect(lines.next() == null);
 
     // Sent once: nothing is left.
     const second = try report.sendPending(testing.allocator, ctx);

@@ -36,7 +36,8 @@ const crash_handler = @import("crash_handler");
 /// Beside the crash log: the keys of the entries to send, one per line,
 /// appended by the crash handler (only while the user opted in)...
 pub const pending_file_name = "crashes.pending";
-/// ...and the keys Sentry took, appended by the reporter.
+/// ...and the keys Sentry took, each with its event's id ("<key>
+/// event=<id>"), appended by the reporter.
 pub const sent_file_name = "crashes.sent";
 /// In platform.defaultConfigDirectory(`settings_directory`).
 pub const settings_file_name = "settings";
@@ -642,7 +643,10 @@ pub fn unsentKeys(allocator: std.mem.Allocator, pending: []const u8, sent: []con
         const key = std.mem.trim(u8, raw, " \t\r");
         if (entryKey(key) == null) continue;
         var done = std.mem.splitScalar(u8, sent, '\n');
-        while (done.next()) |s| if (std.mem.eql(u8, std.mem.trim(u8, s, " \t\r"), key)) continue :outer;
+        while (done.next()) |s| {
+            const sent_key = entryKey(std.mem.trim(u8, s, " \t\r")) orelse continue;
+            if (std.mem.eql(u8, sent_key, key)) continue :outer;
+        }
         for (keys.items) |k| if (std.mem.eql(u8, k, key)) continue :outer;
         try keys.append(allocator, key);
     }
@@ -706,6 +710,9 @@ pub const Prepared = struct {
     url: []u8,
     auth: []u8,
     body: []u8,
+    /// The event's id: recorded beside its key once sent, so a person can
+    /// find the event (a bug report can name it).
+    event_id: [32]u8,
 
     pub fn deinit(p: *Prepared, allocator: std.mem.Allocator) void {
         allocator.free(p.url);
@@ -731,7 +738,7 @@ pub fn prepare(allocator: std.mem.Allocator, entry_text: []const u8, dsn_text: [
     errdefer allocator.free(url);
     const auth = try dsn.authHeader(allocator, client);
     errdefer allocator.free(auth);
-    return .{ .url = url, .auth = auth, .body = try envelope.toOwnedSlice() };
+    return .{ .url = url, .auth = auth, .body = try envelope.toOwnedSlice(), .event_id = id };
 }
 
 /// Post one prepared event: whether the server took it (a 2xx).
@@ -792,7 +799,7 @@ pub fn sendPending(allocator: std.mem.Allocator, ctx: Context) !Summary {
         defer prepared.deinit(allocator);
         if (post(allocator, prepared, ctx)) {
             summary.sent += 1;
-            try record.writer.print("{s}\n", .{key});
+            try record.writer.print("{s} event={s}\n", .{ key, prepared.event_id });
         } else {
             summary.failed += 1;
         }
