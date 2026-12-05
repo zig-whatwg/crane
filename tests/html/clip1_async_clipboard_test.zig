@@ -23,6 +23,7 @@ const testing = std.testing;
 const browser_mod = @import("browser");
 const html = @import("html");
 const platform = @import("platform");
+const permissions = @import("permissions");
 const loop_settle = @import("loop_settle.zig");
 
 const Browser = browser_mod.Browser;
@@ -179,11 +180,46 @@ test "writeText puts text/plain on the platform's clipboard" {
     try testing.expectEqualStrings("copied", back.text().?);
 }
 
-test "readText of an empty clipboard resolves the empty string" {
+test "readText of this origin's data with no text/plain resolves the empty string" {
     const browser = try open(secure_url);
     defer browser.deinit();
     activate(browser);
-    try expectSettled(browser, "navigator.clipboard.readText().then(t => globalThis.result = '[' + t + ']', e => globalThis.result = e.name);", "[]");
+    try expectSettled(browser,
+        \\navigator.clipboard.write([new ClipboardItem({'text/html': '<b>no text</b>'})])
+        \\  .then(() => navigator.clipboard.readText())
+        \\  .then(t => globalThis.result = '[' + t + ']', e => globalThis.result = e.name);
+    , "[]");
+}
+
+const read_both =
+    \\Promise.allSettled([navigator.clipboard.readText(), navigator.clipboard.read()])
+    \\  .then(r => globalThis.result = r.map(s => s.status + ':' + (s.status === 'rejected' ? s.reason.name :
+    \\    Array.isArray(s.value) ? s.value.length : '[' + s.value + ']')).join());
+;
+
+test "an empty clipboard is no origin's data: refused, unless the clipboard-read permission grants the read" {
+    const browser = try open(secure_url);
+    defer browser.deinit();
+    activate(browser);
+    // Firefox and Safari ask before reading data no document of the reader's
+    // origin wrote - none here - and headless cannot ask.
+    try expectSettled(browser, read_both, "rejected:NotAllowedError,rejected:NotAllowedError");
+    // A granted clipboard-read permission reads it: no text, no items.
+    const store = try browser.scope.of(permissions.BrowserStore);
+    const granted = try store.set("https://web-platform.test:8443", permissions.PermissionDescriptor.simple(.clipboard_read), .granted);
+    granted.release();
+    try expectSettled(browser, read_both, "fulfilled:[],fulfilled:0");
+}
+
+test "a denied clipboard-read permission refuses even this origin's data" {
+    const browser = try open(secure_url);
+    defer browser.deinit();
+    activate(browser);
+    try expectSettled(browser, "navigator.clipboard.writeText('mine').then(() => globalThis.result = 'done', e => globalThis.result = e.name);", "done");
+    const store = try browser.scope.of(permissions.BrowserStore);
+    const denied = try store.set("https://web-platform.test:8443", permissions.PermissionDescriptor.simple(.clipboard_read), .denied);
+    denied.release();
+    try expectSettled(browser, read_both, "rejected:NotAllowedError,rejected:NotAllowedError");
 }
 
 test "another origin's clipboard data is not read; the writer's own origin reads it" {
@@ -220,17 +256,12 @@ test "write then read: one ClipboardItem whose getType gives each representation
         \\    const item = items[0];
         \\    const plain = await item.getType('text/plain');
         \\    const markup = await item.getType('text/html');
+        \\    // Sanitized markup is a whole document, as Gecko's nsIParserUtils
+        \\    // gives it: the bold survives.
         \\    globalThis.result = [items.length, item instanceof ClipboardItem, item.types.join(' '),
-        \\      plain.type, await plain.text(), markup.type, await markup.text()].join('|');
+        \\      plain.type, await plain.text(), markup.type, (await markup.text()).includes('<b>bold</b>')].join('|');
         \\  }).catch(e => globalThis.result = e.name + ': ' + e.message);
-    , "1|true|text/plain text/html|text/plain|plain|text/html|<b>bold</b>");
-}
-
-test "read of an empty clipboard resolves no items" {
-    const browser = try open(secure_url);
-    defer browser.deinit();
-    activate(browser);
-    try expectSettled(browser, "navigator.clipboard.read().then(items => globalThis.result = items.length, e => globalThis.result = e.name);", "0");
+    , "1|true|text/plain text/html|text/plain|plain|text/html|true");
 }
 
 test "getType of a read item rejects InvalidStateError once the clipboard changed" {
