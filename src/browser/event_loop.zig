@@ -2698,6 +2698,64 @@ test "a task another thread posted joins the task queue at the next turn" {
     try testing.expect(!loop.hasPendingWork());
 }
 
+/// A posted task naming `document` as its global (runtime.CrossThreadTask
+/// .global), from the drain tests' documents.
+fn postNaming(loop: *EventLoop, ordered: *Ordered, document: ?*TestDocument) !void {
+    try testing.expect(loop.taskSink().post(.{ .run = &Ordered.run, .drop = &Ordered.drop, .data = ordered, .source = .internal, .global = document, .global_generation = 0 }));
+}
+
+test "a posted global task names its Window as the task's document when it is taken" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var document: TestDocument = .{ .activity = .inactive };
+    var a: Ordered = .{ .log = &log, .name = 'a' };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    try postNaming(&loop, &a, &document);
+    try postNaming(&loop, &b, null);
+    loop.takePosted();
+    try testing.expectEqual(@as(usize, 2), loop.tasks.items.len);
+    try testing.expectEqual(@as(?*anyopaque, &document), loop.tasks.items[0].document);
+    try testing.expectEqual(@as(?*anyopaque, null), loop.tasks.items[1].document);
+    // The drain classifies it as any task: kept while inactive, the
+    // global-less one runs.
+    _ = loop.drainTasks(TestDocument.classify, noCheckpoint);
+    try testing.expectEqualStrings("b", log.items);
+    document.activity = .fully_active;
+    _ = loop.drainTasks(TestDocument.classify, noCheckpoint);
+    try testing.expectEqualStrings("ba", log.items);
+}
+
+test "runPosted runs a fully active posted task in its place, keeps an inactive one queued and drops a gone one" {
+    var loop = try testLoop();
+    defer loop.deinit();
+    var log: std.ArrayListUnmanaged(u8) = .empty;
+    defer log.deinit(testing.allocator);
+    var active: TestDocument = .{};
+    var cached: TestDocument = .{ .activity = .inactive };
+    var gone: TestDocument = .{ .activity = .gone };
+    var a: Ordered = .{ .log = &log, .name = 'a' };
+    var b: Ordered = .{ .log = &log, .name = 'b' };
+    var c: Ordered = .{ .log = &log, .name = 'c' };
+    var d: Ordered = .{ .log = &log, .name = 'd' };
+    try postNaming(&loop, &a, &active);
+    try postNaming(&loop, &b, &cached);
+    try postNaming(&loop, &c, &gone);
+    try postNaming(&loop, &d, null);
+    try testing.expect(loop.runPostedWith(TestDocument.classify, noCheckpoint));
+    // In posting order, the inactive one left out and the gone one dropped.
+    try testing.expectEqualStrings("ad", log.items);
+    try testing.expect(c.dropped);
+    try testing.expect(!b.dropped);
+    // The inactive one waits in the task queue, naming its document.
+    try testing.expectEqual(@as(usize, 1), loop.tasks.items.len);
+    try testing.expectEqual(@as(?*anyopaque, &cached), loop.tasks.items[0].document);
+    cached.activity = .fully_active;
+    _ = loop.drainTasks(TestDocument.classify, noCheckpoint);
+    try testing.expectEqualStrings("adb", log.items);
+}
+
 test "a loop that owns a running worker is not idle, and its end drops what was posted" {
     var tally: Tally = .{};
     {
