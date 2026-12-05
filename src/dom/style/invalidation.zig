@@ -71,6 +71,7 @@ const interfaces = @import("interfaces");
 const selector = @import("selector");
 const NodeBase = @import("../node_base.zig").NodeBase;
 const instance_bridge = @import("../instance_bridge.zig");
+const element_data = @import("../element_data.zig");
 const refcount = @import("../refcount.zig");
 const element_style = @import("element_style.zig");
 const hooks = @import("hooks.zig");
@@ -83,7 +84,19 @@ pub const Relation = packed struct(u8) {
     any_siblings: bool = false,
     /// Not modelled: every style of the document is stale.
     document: bool = false,
-    _: u4 = 0,
+    /// A compound left of a descendant or child combinator, or a :host()
+    /// argument, names it: the element's descendants match on it (WebKit's
+    /// Parent and Ancestor relations), so their caches cannot outlive its
+    /// change even when its own style is unchanged.
+    ancestor: bool = false,
+    _: u3 = 0,
+
+    /// Whether the name reaches nothing but the element itself as a subject
+    /// (and, through inheritance, its descendants): the condition for an
+    /// invalidated element to keep its serial ([ruling stylerecalc1-2]).
+    fn subjectOnly(self: Relation) bool {
+        return !(self.ancestor or self.next_sibling or self.following_siblings or self.any_siblings or self.document);
+    }
 
     fn merge(a: Relation, b: Relation) Relation {
         return @bitCast(@as(u8, @bitCast(a)) | @as(u8, @bitCast(b)));
@@ -134,7 +147,7 @@ pub const Features = struct {
     /// The relation of a compound to the subject of the whole selector it is
     /// in, for a change on the element it matches (WebKit's
     /// computeNextRelation, reduced).
-    const Outer = enum { self, next, following, any };
+    const Outer = enum { self, ancestor, next, following, any };
 
     /// `complex`, whose subject relates to the whole selector's subject by
     /// `outer`. `combinators[i]` joins compound i+1 (its `compound`, on the
@@ -146,13 +159,13 @@ pub const Features = struct {
             // The compound left of combinator i; what joins it to the
             // compound on its right.
             const relation: Outer = switch (pair.combinator) {
-                .Descendant, .Child => .self,
+                .Descendant, .Child => .ancestor,
                 .NextSibling, .SubsequentSibling => blk: {
                     const lone_next = pair.combinator == .NextSibling;
                     if (i == 0) {
                         // Its right is this selector's subject.
                         if (outer == .any) break :blk .any;
-                        break :blk if (lone_next and outer == .self) .next else .following;
+                        break :blk if (lone_next and (outer == .self or outer == .ancestor)) .next else .following;
                     }
                     // Its right reaches the subject through a descendant
                     // or child combinator: only that sibling's subtree.
@@ -176,7 +189,8 @@ pub const Features = struct {
                 .Has => |list| try self.addList(list, relation, true),
                 // WebKit computeSubSelectorMatchElement: AnySibling.
                 .NthChild, .NthLastChild => |pattern| if (pattern.of) |list| try self.addList(list, .any, in_has),
-                .Host => |maybe| if (maybe) |list| try self.addList(list, relation, in_has),
+                // A :host() argument: the host's shadow tree matches on it.
+                .Host => |maybe| if (maybe) |list| try self.addList(list, .ancestor, in_has),
                 else => {},
             },
             .PseudoElement => |pseudo| if (pseudo.argument) |list| try self.addList(list, relation, in_has),
@@ -187,6 +201,7 @@ pub const Features = struct {
     fn note(self: *Features, kind: Kind, name: []const u8, relation: Outer, in_has: bool) Allocator.Error!void {
         const add: Relation = if (in_has) .{ .document = true } else switch (relation) {
             .self => return,
+            .ancestor => .{ .ancestor = true },
             .next => .{ .next_sibling = true },
             .following => .{ .following_siblings = true },
             .any => .{ .any_siblings = true },
@@ -224,24 +239,53 @@ fn keyOf(buffer: *[key_capacity]u8, kind: Kind, name: []const u8) ?[]const u8 {
 }
 
 /// The attributes whose every effect on a style is through selectors that
-/// name them, attr(), or (`style`) the element's own declarations: class
-/// and id (whose matching, Selectors 4 6.6 and 6.7, reads them), the style
-/// attribute, and the author's data-* (HTML 3.2.6.6: "intended to store
-/// custom data ... no more appropriate attributes or elements") and aria-*
-/// (no pseudo-class or hint reads them). Null for every other attribute.
-fn modelled(local_name: []const u8) ?enum { class, id, style, other } {
+/// name them, attr(), or the element's own declarations or presentational
+/// hint - an allowlist, whose default (null) is document-wide:
+/// - class and id (whose matching, Selectors 4 6.6 and 6.7, reads them) and
+///   the style attribute;
+/// - the author's data-* (HTML 3.2.6.6: "intended to store custom data ...
+///   no more appropriate attributes or elements") and aria-* (no
+///   pseudo-class or hint reads them);
+/// - [ruling stylerecalc1-2], each reviewed against the pseudo-classes
+///   (selector_matching.zig, html_pseudo_classes.zig, focus_matching.zig),
+///   the hints (html-hints.css, resource_loading, font_hints, svg_hints) and
+///   the UA rules (in `Features`): title, role, alt, src, srcset, sizes,
+///   nonce, loading, decoding, crossorigin, referrerpolicy, integrity,
+///   async, defer and http-equiv read by none of them - a style or link's
+///   title, a stylesheet link's crossorigin or integrity and a media src
+///   move the sheets or the media state by their owners' own paths; and
+///   width and height of an HTML element, whose only other effect is its own
+///   presentational hint (Blink's IsPresentationAttribute maps them onto the
+///   element's own style).
+/// Not: `content` (a meta element's color-scheme, which the next read pulls
+/// and which moves the generation mid-update), width and height of an SVG
+/// or MathML element (SVG presentation attributes, which a use element's
+/// instance follows), and every attribute not listed.
+const Modelled = enum { class, id, style, other };
+
+fn modelled(local_name: []const u8, element_namespace: ?[]const u8) ?Modelled {
     if (std.mem.eql(u8, local_name, "class")) return .class;
     if (std.mem.eql(u8, local_name, "id")) return .id;
     if (std.mem.eql(u8, local_name, "style")) return .style;
     if (std.mem.startsWith(u8, local_name, "data-") or std.mem.startsWith(u8, local_name, "aria-")) return .other;
+    for (inert_attributes) |name| if (std.mem.eql(u8, local_name, name)) return .other;
+    if (std.mem.eql(u8, local_name, "width") or std.mem.eql(u8, local_name, "height")) {
+        const ns = element_namespace orelse return null;
+        if (std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml")) return .other;
+    }
     return null;
 }
 
+const inert_attributes = [_][]const u8{
+    "title", "role",    "alt",        "src",         "srcset",         "sizes",
+    "nonce", "loading", "decoding",   "crossorigin", "referrerpolicy", "integrity",
+    "async", "defer",   "http-equiv",
+};
+
 /// What a change of `local_name` from `old` to `new` reaches, by the
 /// selectors of `features`.
-fn relationOf(features: *const Features, local_name: []const u8, old: ?[]const u8, new: ?[]const u8) Relation {
+fn relationOf(features: *const Features, which: Modelled, local_name: []const u8, old: ?[]const u8, new: ?[]const u8) Relation {
     var relation = features.lookup(.attribute, local_name);
-    const which = modelled(local_name) orelse return .{ .document = true };
     switch (which) {
         // Each class in one list and not the other (Blink's
         // ClassChangedForElement(old_classes, new_classes); WebKit's
@@ -286,13 +330,20 @@ fn hasToken(list: []const u8, token: []const u8) bool {
 /// for that walk up to the first already marked (WebKit
 /// markAncestorsForInvalidatedStyle). False when an ancestor has no style
 /// state to mark: the caller leaves the document's styles stale instead.
-fn invalidate(node: *NodeBase) bool {
+fn invalidate(node: *NodeBase, subject_only: bool) bool {
     const element = node.registeredInstance() orelse return false;
     const state = element_style.existingOf(element) orelse return true;
     // Nothing cached: the next read resolves it anyway, and no update since
     // the last one that resolved everything has (see engine.recalculateStyles).
     const cached = if (state.cached) |*c| c else return true;
+    // Its serial may be kept only while every change that invalidated it
+    // reached it as a subject alone (Cached.keep_serial).
+    cached.keep_serial = if (cached.invalidated) cached.keep_serial and subject_only else subject_only;
     cached.invalidated = true;
+    // Its pseudo-elements' styles too: a rule like `.a::before`, or an
+    // attr() in one, depends on its classes and attributes even when its own
+    // style does not, and they would otherwise stay valid under a kept serial.
+    for (state.pseudo.items) |*p| p.cached.invalidated = true;
     state.walk.subtree = true;
     var at = node;
     while (shadowIncludingParentElement(at)) |parent| {
@@ -343,7 +394,7 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // and before any lookup: script builds detached trees attribute by
     // attribute (tests/perf's dom.setter-loop, dom.class-list).
     if (!node.is_connected) return;
-    if (modelled(local_name) == null) return;
+    const which = modelled(local_name, if (element_data.of(element)) |data| data.namespaceSlice() else null) orelse return;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
     const engine = hooks.engineOf(document) orelse return;
     // A document whose style was never read has none cached: the move
@@ -375,18 +426,21 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     if (inUseShadowTree(node)) return;
     const features = (engine.invalidationFeatures() catch return) orelse return;
     if (features.opaque_selector) return;
-    const relation = relationOf(features, local_name, old, new);
+    const relation = relationOf(features, which, local_name, old, new);
     if (relation.document) return;
-    if (!invalidate(node)) return;
+    // A shadow host's shadow tree may read its attributes beyond selectors
+    // (a ::part rule's attr() reads the host: engine.attributeOrigin), so
+    // its descendants never keep their caches across its change.
+    if (!invalidate(node, relation.subjectOnly() and !node.is_shadow_host)) return;
     if (relation.any_siblings) {
         var at = elementSibling(node, false);
-        while (at) |sibling| : (at = elementSibling(sibling, false)) if (!invalidate(sibling)) return;
+        while (at) |sibling| : (at = elementSibling(sibling, false)) if (!invalidate(sibling, false)) return;
     }
     if (relation.any_siblings or relation.following_siblings) {
         var at = elementSibling(node, true);
-        while (at) |sibling| : (at = elementSibling(sibling, true)) if (!invalidate(sibling)) return;
+        while (at) |sibling| : (at = elementSibling(sibling, true)) if (!invalidate(sibling, false)) return;
     } else if (relation.next_sibling) {
-        if (elementSibling(node, true)) |sibling| if (!invalidate(sibling)) return;
+        if (elementSibling(node, true)) |sibling| if (!invalidate(sibling, false)) return;
     }
     engine.domChangeHandled();
 }

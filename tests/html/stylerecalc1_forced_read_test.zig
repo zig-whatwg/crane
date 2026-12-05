@@ -149,11 +149,12 @@ fn classChangeResolvesItsSubtree() !void {
         if (count == 0 or count > 48) std.debug.print("{s} resolved {d} styles\n", .{ change, count });
         try std.testing.expect(count > 0 and count <= 48);
     }
-    // An attribute whose effects the invalidation does not model (here a
-    // title, which no pseudo-class reads - but `hidden`, `disabled` or
-    // `href` do, and a presentational hint may): every style of the
-    // document, as before. The allowlist's default is the safe answer.
-    const unmodelled = try resolutionsDuring(page, "$('card5').title = 'x'; $('card20').clientHeight;");
+    // An attribute whose effects the invalidation does not model (here
+    // lang, which :lang() and the inherited language read; `hidden`,
+    // `disabled` and `href` are others, and a presentational hint may be):
+    // every style of the document, as before. The allowlist's default is
+    // the safe answer.
+    const unmodelled = try resolutionsDuring(page, "$('card5').lang = 'fr'; $('card20').clientHeight;");
     try std.testing.expect(unmodelled > 600);
 }
 
@@ -234,6 +235,9 @@ test "a subject-only class change that changes nothing keeps its element's subtr
 fn fullWalkResolvesPseudosOnlyWhereARuleCanMatch() !void {
     const page = try openCards(50);
     defer page.close();
+    // A ::before rule with no content: it styles a ::before a read asks
+    // for, and makes none.
+    try page.run("document.head.querySelector('style').textContent += '.card::before { color: rgb(1, 2, 3); }';");
     _ = try resolutionsDuring(page, "$('card3').clientHeight;");
     // A text node: a change the invalidation leaves document-wide, so the
     // next read walks every element - 605 here - and the pseudo-elements a
@@ -252,7 +256,14 @@ fn fullWalkResolvesPseudosOnlyWhereARuleCanMatch() !void {
     const title3 = dom.style.element_style.existingOf(try element(page, "title3")) orelse return error.NoStyleState;
     try std.testing.expect(title3.pseudoCached("before") != null);
     // A read of one still resolves it, wherever it is.
-    try page.run("if (getComputedStyle($('card3'), '::before').content !== 'normal') throw new Error('card3 ::before');");
+    try page.run("if (getComputedStyle($('card3'), '::before').color !== 'rgb(1, 2, 3)') throw new Error('card3 ::before: ' + getComputedStyle($('card3'), '::before').color);");
+    // A ::before and ::after rule without content - `*, *::before, *::after
+    // { box-sizing: border-box }`, on most sites - gives no element either.
+    try page.run("document.head.querySelector('style').textContent += '*, *::before, *::after { box-sizing: border-box; }'; $('card3').clientHeight;");
+    const universal = try resolutionsDuring(page, "document.body.append(''); $('card20').clientHeight;");
+    if (universal > 1040) std.debug.print("a full walk under *::before resolved {d} styles\n", .{universal});
+    try std.testing.expect(universal <= 1040);
+    try page.run("if (getComputedStyle($('card3'), '::after').boxSizing !== 'border-box') throw new Error('card3 ::after');");
 }
 
 test "a full style walk resolves ::before, ::after and ::marker only where a rule can match the element" {
