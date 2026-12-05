@@ -1,4 +1,4 @@
-# Engine: V8 skips its kAuto checkpoint after a terminated call, so the host must own the clean-up checkpoint
+# Architecture: V8 skips its kAuto checkpoint after a terminated call, so the host must own the clean-up checkpoint
 
 **Date**: 2026-12-05
 **Lesson**: Under V8's kAuto microtask policy, the checkpoint that HTML "clean up after running script" step 3 performs after a callback is V8's: it runs as the outermost call returns. V8 skips it when execution termination ended the call (`Isolate::FireCallCompletedCallbackInternal`: `!is_execution_terminating()`). It also runs it before any call-completed callback, so a termination still pending at the call's end is delivered inside it. A host that aborts scripts must perform that checkpoint itself, after withdrawing the abort, for callbacks as for scripts.

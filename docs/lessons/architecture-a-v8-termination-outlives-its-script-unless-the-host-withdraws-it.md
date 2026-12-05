@@ -1,4 +1,4 @@
-# Engine: A V8 termination outlives its script unless the host withdraws it
+# Architecture: A V8 termination outlives its script unless the host withdraws it
 
 **Date**: 2026-12-05
 **Lesson**: Isolate::TerminateExecution is not scoped to the script it was aimed at. It is delivered at the NEXT stack check, so one asked for at a script's last check is still pending when that script returns, and a microtask checkpoint run while a termination is in force deletes the whole microtask queue. A host that aborts one script must withdraw the termination itself, with CancelTerminateExecution, at the moment that script is over. In Crane that moment is the outermost clean up after running script (before its checkpoint), the end of an inspector dispatch, or the end of the checkpoint it was made in. V8's call-completed callback is not that moment.
