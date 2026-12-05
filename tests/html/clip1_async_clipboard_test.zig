@@ -292,7 +292,7 @@ test "write rejects more than one item, and a type no browser writes" {
     , "rejected:NotAllowedError,rejected:NotAllowedError,fulfilled:undefined");
 }
 
-test "text/html loses its scripts on the way through the clipboard" {
+test "text/html loses its scripts and handlers on the way through the clipboard, and keeps its images" {
     const browser = try open(secure_url);
     defer browser.deinit();
     activate(browser);
@@ -301,8 +301,8 @@ test "text/html loses its scripts on the way through the clipboard" {
         \\  .then(() => navigator.clipboard.read())
         \\  .then(items => items[0].getType('text/html'))
         \\  .then(b => b.text())
-        \\  .then(t => globalThis.result = [t.includes('kept'), t.includes('script'), t.includes('onerror')].join(), e => globalThis.result = e.name);
-    , "true,false,false");
+        \\  .then(t => globalThis.result = [t.includes('kept'), t.includes('script'), t.includes('onerror'), t.includes('<img src="x">')].join(), e => globalThis.result = e.name);
+    , "true,false,false,true");
 }
 
 // ---------------------------------------------------------------------------

@@ -1435,16 +1435,24 @@ fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
 // Sanitizing (10, and [ruling clip1-1] R6-R7)
 // ============================================================================
 
-/// `markup` with the HTML Sanitizer's safe default applied (HTML 8.6, as
-/// Document.parseHTML parses): scripts, event handler attributes and
-/// javascript: URLs gone. OWNED by `allocator`. Runs on the agent's thread
-/// (it builds a DOM in `realm`).
+/// `markup` with HTML 8.6's "remove unsafe" applied to a configuration that
+/// allows everything else (Safe's baseline: script, iframe, embed, object,
+/// frame, base, SVG script and use, event handler attributes and javascript:
+/// URLs gone) - the markup the browsers' clipboard sanitizers leave: Blink's
+/// CreateSanitizedMarkup, Gecko's nsIParserUtils::Sanitize and WebKit's
+/// sanitizeMarkup keep an img and its src, which the HTML Sanitizer's safe
+/// default would drop (all three pass async-navigator-clipboard-read-
+/// resource-load.https.html, which reads `<img src="https://example.com/oops">`
+/// back). Serialized as the whole document it parses into, as Gecko's
+/// sanitizer returns it. OWNED by `allocator`. Runs on the agent's thread (it
+/// builds a DOM in `realm`; the document is inert, so nothing loads).
 fn sanitizedMarkupBytes(realm: runtime.Context, allocator: Allocator, markup: []const u8) ![]u8 {
     const realm_allocator = realm.allocator;
-    var converted = sanitizer.Converted.defaultPreset(realm_allocator);
+    var converted: sanitizer.Converted = .{ .arena = .init(realm_allocator), .value = .{ .dictionary = .{} } };
     defer converted.deinit();
-    var config = try sanitizer.documentConfig(realm, &converted, true);
+    var config = try sanitizer.Config.fromConverted(realm_allocator, realm, &converted, true);
     defer config.deinit();
+    _ = try config.removeUnsafe();
     const filter: sanitizer.ParseFilter = .{ .data = &config.data, .allocator = realm_allocator };
     const document = dom_parser.parseHTML(realm_allocator, realm, markup, .{ .parser_sanitizer = filter.parserSanitizer() }) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
