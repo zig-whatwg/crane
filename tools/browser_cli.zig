@@ -166,6 +166,11 @@ pub const Options = struct {
     /// `--smoke-crash`: an intentional panic, to see the crash banner and
     /// the crash log's entry. Both front ends keep a crash log (lane cli2).
     smoke_crash: bool = false,
+    /// `--send-crash-report`: this process is the crash reporter (GitHub
+    /// #129) - it sends the pending crash-log entries and exits. Started by
+    /// the crash handler, or by a start that finds entries still pending;
+    /// not a switch for people.
+    send_crash_report: bool = false,
 
     // The console's own (Mode.repl).
     /// `--timeout=<ms>`: how long a load or an evaluation is waited for.
@@ -864,6 +869,10 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
             options.smoke_crash = true;
             continue;
         }
+        if (std.mem.eql(u8, arg, crash_report.reporter_switch)) {
+            options.send_crash_report = true;
+            continue;
+        }
 
         if (std.mem.eql(u8, arg, "--mcp")) {
             options.mcp = true;
@@ -1088,7 +1097,12 @@ pub fn writeMcpTokenLine(w: *std.Io.Writer, server_token: []const u8, source: Mc
 // ============================================================================
 
 const crash_handler = @import("crash_handler");
+/// Opt-in crash reports (GitHub #129), shared by both front ends.
+pub const crash_report = @import("crash_report");
 const crash_log = std.log.scoped(.crash_log);
+
+/// What a front end knows about crash reports (crash_report.Front).
+pub const CrashReports = crash_report.Front;
 
 /// The crash log of the release channel whose directories are named
 /// `names`: `crashes.log` in the platform's log directory for them (macOS
@@ -1110,7 +1124,14 @@ pub fn crashLogPath(allocator: std.mem.Allocator, names: @import("platform").Dat
 /// it opens a path it already holds. A failure leaves the log off and never
 /// stops the start. The CLI (tools/crane.zig) and the console
 /// (tools/repl.zig) both call it, after installing the crash handler.
-pub fn setUpCrashLog(allocator: std.mem.Allocator, names: @import("platform").DataDirectoryName) void {
+///
+/// Then the crash reports (GitHub #129): when the user opted in and the
+/// build has a DSN, arm the crash handler's reporter - this binary with
+/// `--send-crash-report`, its environment an allowlist
+/// (crash_report.reporter_environment) - and, when an earlier crash is still
+/// pending (its reporter could not start, or could not reach the server),
+/// start the reporter now, detached: the start's only part in sending.
+pub fn setUpCrashLog(allocator: std.mem.Allocator, names: @import("platform").DataDirectoryName, reports: CrashReports) void {
     const platform = @import("platform");
     const path = (crashLogPath(allocator, names) catch return) orelse return;
     defer allocator.free(path);
@@ -1121,6 +1142,117 @@ pub fn setUpCrashLog(allocator: std.mem.Allocator, names: @import("platform").Da
     };
     if (!crash_handler.setCrashLog(path)) return;
     trimCrashLog(allocator, path);
+    crash_report.armAtStart(allocator, dir, reports);
+}
+
+/// The reporter process (`--send-crash-report`): send what is pending, if
+/// crash reports are (still) on, and exit. It prints nothing - its stdout
+/// and stderr are /dev/null - and its status is 0 unless nothing could be
+/// tried.
+pub fn runCrashReporter(allocator: std.mem.Allocator, names: @import("platform").DataDirectoryName, reports: CrashReports) u8 {
+    const path = (crashLogPath(allocator, names) catch return 1) orelse return 1;
+    defer allocator.free(path);
+    return crash_report.runReporter(allocator, std.fs.path.dirname(path) orelse return 1, reports);
+}
+
+/// `crane crash-reports on|off|status|show`: turn the opt-in crash reports
+/// on or off (the settings file, for every channel), say what applies and
+/// why, or print exactly what would be sent - the pending entries, else the
+/// newest one.
+pub fn crashReportsCommand(allocator: std.mem.Allocator, out: *std.Io.Writer, err_out: *std.Io.Writer, program: []const u8, names: @import("platform").DataDirectoryName, reports: CrashReports, args: []const []const u8) !u8 {
+    const platform = @import("platform");
+    const verb = if (args.len == 1) args[0] else {
+        try err_out.print("usage: {s} crash-reports on|off|status|show\n", .{program});
+        return 2;
+    };
+    if (std.mem.eql(u8, verb, "on") or std.mem.eql(u8, verb, "off")) {
+        const on = std.mem.eql(u8, verb, "on");
+        const path = crash_report.writeSetting(allocator, on) catch |err| {
+            try err_out.print("{s}: crash-reports: the settings file could not be written: {t}\n", .{ program, err });
+            return 1;
+        };
+        defer allocator.free(path);
+        try out.print("crash reports turned {s} (in {s}, for every channel)\n", .{ verb, path });
+        const now = reports.decision(allocator);
+        if (on and now != .on) try out.print("note: they stay {s}\n", .{now.text()});
+        return 0;
+    }
+    const log_path = try crashLogPath(allocator, names);
+    defer if (log_path) |p| allocator.free(p);
+    if (std.mem.eql(u8, verb, "status")) {
+        try out.print("crash reports: {s}\n", .{reports.decision(allocator).text()});
+        const settings = try crash_report.settingsPath(allocator);
+        defer if (settings) |p| allocator.free(p);
+        if (settings) |p| try out.print("settings file: {s}\n", .{p});
+        if (log_path) |p| try out.print("crash log: {s}\n", .{p});
+        return 0;
+    }
+    if (std.mem.eql(u8, verb, "show")) {
+        const p = log_path orelse {
+            try out.writeAll("no crash log on this system\n");
+            return 0;
+        };
+        const dir = std.fs.path.dirname(p).?;
+        const log = platform.readFile(allocator, platform.Str.from(p), 64 << 20) catch {
+            try out.writeAll("no crash has been recorded\n");
+            return 0;
+        };
+        defer allocator.free(log);
+        var keys = try pendingKeys(allocator, dir);
+        defer keys.deinit(allocator);
+        const dsn = reports.sendsTo();
+        const shown_dsn = if (dsn.len != 0) dsn else "https://key@example.invalid/0";
+        if (keys.keys.len == 0) {
+            const newest = crash_report.newestEntry(log) orelse {
+                try out.writeAll("no crash has been recorded\n");
+                return 0;
+            };
+            try out.writeAll("nothing is pending; the newest crash would be sent as:\n");
+            try showOne(allocator, out, newest, shown_dsn, reports);
+            return 0;
+        }
+        for (keys.keys) |key| {
+            const entry = crash_report.findEntry(log, key) orelse continue;
+            try out.print("pending ({s}):\n", .{key});
+            try showOne(allocator, out, entry, shown_dsn, reports);
+        }
+        return 0;
+    }
+    try err_out.print("usage: {s} crash-reports on|off|status|show\n", .{program});
+    return 2;
+}
+
+fn showOne(allocator: std.mem.Allocator, out: *std.Io.Writer, entry: []const u8, dsn: []const u8, reports: CrashReports) !void {
+    var prepared = crash_report.prepare(allocator, entry, dsn, reports.channel, reports.client) catch |err| {
+        try out.print("  (this entry cannot be read, and is never sent: {t})\n", .{err});
+        return;
+    };
+    defer prepared.deinit(allocator);
+    try out.print("POST {s}\n{s}\n", .{ prepared.url, prepared.body });
+}
+
+const PendingKeys = struct {
+    pending: []u8,
+    keys: []const []const u8,
+
+    fn deinit(self: *PendingKeys, allocator: std.mem.Allocator) void {
+        allocator.free(self.keys);
+        allocator.free(self.pending);
+    }
+};
+
+/// The pending keys of the log in `dir` not yet sent.
+fn pendingKeys(allocator: std.mem.Allocator, dir: []const u8) !PendingKeys {
+    const platform = @import("platform");
+    const pending_path = try std.fs.path.join(allocator, &.{ dir, crash_report.pending_file_name });
+    defer allocator.free(pending_path);
+    const sent_path = try std.fs.path.join(allocator, &.{ dir, crash_report.sent_file_name });
+    defer allocator.free(sent_path);
+    const pending = platform.readFile(allocator, platform.Str.from(pending_path), 1 << 20) catch try allocator.dupe(u8, "");
+    errdefer allocator.free(pending);
+    const sent = platform.readFile(allocator, platform.Str.from(sent_path), 1 << 20) catch try allocator.dupe(u8, "");
+    defer allocator.free(sent);
+    return .{ .pending = pending, .keys = try crash_report.unsentKeys(allocator, pending, sent) };
 }
 
 /// Rewrite the crash log with its newest entries when it is over

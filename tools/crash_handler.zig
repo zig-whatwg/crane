@@ -10,6 +10,10 @@
 //!   appends one compact entry to that file, before the stderr banner, so a
 //!   crash whose stderr nobody keeps (an MCP client's pipe) still leaves a
 //!   record. `writeLogHeader` and `trimLog` are its pure parts.
+//! - `armReporter(setup)` -> opt-in crash reports (GitHub #129): when the
+//!   user opted in, a crash also records its entry's key in
+//!   crashes.pending and starts the reporter, a fresh process
+//!   (`spawnReporter`) that sends it (tools/crash_report.zig).
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -74,12 +78,45 @@ var command_len: std.atomic.Value(usize) = .init(0);
 // The crash log's path, NUL-terminated, chosen and its directory made at
 // startup (`setCrashLog`): a crash handler can only open a path it already
 // holds.
-// process-wide: init-once by setCrashLog in main before any thread; path_len publishes it (release/acquire); read only while crashing.
+// The reporter's command line and environment, prepared at start-up
+// (`armReporter`) for the same reason.
+// process-wide: init-once by setCrashLog and armReporter in main before any thread; path_len and reporter.armed publish them (release/acquire); read only while crashing.
 var crash_log: CrashLog = .{};
 
 const CrashLog = struct {
     path: [max_log_path_len + 1]u8 = undefined,
     path_len: std.atomic.Value(usize) = .init(0),
+    reporter: Reporter = .{},
+};
+
+/// The longest reporter executable path `armReporter` takes.
+pub const max_reporter_path_len = 1024;
+/// The reporter's environment: at most this many variables, in this many
+/// bytes ("NAME=value" each, NUL-terminated).
+pub const max_reporter_env = 16;
+pub const max_reporter_env_bytes = 8192;
+
+const is_darwin = builtin.os.tag.isDarwin();
+const is_linux = builtin.os.tag == .linux;
+
+/// What a crash needs to start the reporter, all of it made at start-up: a
+/// crash handler may neither allocate nor format a path.
+const Reporter = struct {
+    armed: std.atomic.Value(bool) = .init(false),
+    /// crashes.pending, NUL-terminated.
+    pending_path: [max_log_path_len + 1]u8 = undefined,
+    exe: [max_reporter_path_len + 1]u8 = undefined,
+    switch_arg: [64]u8 = undefined,
+    argv: [3]?[*:0]const u8 = .{ null, null, null },
+    env_text: [max_reporter_env_bytes]u8 = undefined,
+    envp: [max_reporter_env + 1]?[*:0]const u8 = @splat(null),
+    /// Linux: the descriptors to close when close_range(2) is missing (a
+    /// kernel before 5.9): every one below the soft RLIMIT_NOFILE.
+    max_fd: i32 = 1024,
+    /// macOS: posix_spawn's attributes and file actions (each allocated by
+    /// its init, so made here, at start-up).
+    attr: if (is_darwin) std.c.posix_spawnattr_t else void = undefined,
+    actions: if (is_darwin) std.c.posix_spawn_file_actions_t else void = undefined,
 };
 
 /// The longest crash-log path `setCrashLog` takes.
@@ -395,6 +432,164 @@ pub fn crashLogPath() ?[]const u8 {
     return crash_log.path[0..len];
 }
 
+/// What `armReporter` prepares: the reporter's executable (this binary),
+/// its one switch, its environment ("NAME=value" each: an allowlist, never
+/// the whole environment, which can hold secrets) and the pending file.
+pub const ReporterSetup = struct {
+    exe: []const u8,
+    switch_arg: []const u8,
+    env: []const []const u8,
+    pending_path: []const u8,
+};
+
+/// Arm the reporter (GitHub #129): from now on a crash records its entry's
+/// key in `setup.pending_path` and starts `setup.exe setup.switch_arg` in a
+/// session of its own (`spawnReporter`). Call once at startup, after
+/// `setCrashLog`, before any thread, and only when the user opted in. False
+/// (and not armed) when anything is too long or the spawn cannot be
+/// prepared.
+pub fn armReporter(setup: ReporterSetup) bool {
+    const r = &crash_log.reporter;
+    if (r.armed.load(.acquire)) return true;
+    if (setup.exe.len == 0 or setup.exe.len > max_reporter_path_len) return false;
+    if (setup.pending_path.len == 0 or setup.pending_path.len > max_log_path_len) return false;
+    if (setup.switch_arg.len + 1 > r.switch_arg.len) return false;
+    if (setup.env.len > max_reporter_env) return false;
+    @memcpy(r.exe[0..setup.exe.len], setup.exe);
+    r.exe[setup.exe.len] = 0;
+    @memcpy(r.pending_path[0..setup.pending_path.len], setup.pending_path);
+    r.pending_path[setup.pending_path.len] = 0;
+    @memcpy(r.switch_arg[0..setup.switch_arg.len], setup.switch_arg);
+    r.switch_arg[setup.switch_arg.len] = 0;
+    r.argv = .{ r.exe[0..setup.exe.len :0].ptr, r.switch_arg[0..setup.switch_arg.len :0].ptr, null };
+    var used: usize = 0;
+    for (setup.env, 0..) |pair, i| {
+        if (used + pair.len + 1 > r.env_text.len) return false;
+        @memcpy(r.env_text[used .. used + pair.len], pair);
+        r.env_text[used + pair.len] = 0;
+        r.envp[i] = r.env_text[used .. used + pair.len :0].ptr;
+        used += pair.len + 1;
+    }
+    r.envp[setup.env.len] = null;
+    if (comptime is_linux) {
+        var limit: std.os.linux.rlimit = undefined;
+        if (std.os.linux.errno(std.os.linux.getrlimit(.NOFILE, &limit)) == .SUCCESS) {
+            r.max_fd = @intCast(@min(limit.cur, 65536));
+        }
+    }
+    if (comptime is_darwin) {
+        if (!prepareDarwinSpawn(r)) return false;
+    }
+    r.armed.store(true, .release);
+    return true;
+}
+
+/// Whether `armReporter` armed the reporter.
+pub fn reporterArmed() bool {
+    return crash_log.reporter.armed.load(.acquire);
+}
+
+extern "c" fn posix_spawnattr_setsigmask(attr: *std.c.posix_spawnattr_t, mask: *const std.c.sigset_t) c_int;
+
+/// posix_spawn's attributes and file actions for the reporter: a session of
+/// its own (POSIX_SPAWN_SETSID), no signal blocked (the crashing thread's
+/// mask blocks the signal it is handling), no descriptor of the crashed
+/// process but /dev/null on 0, 1 and 2 (POSIX_SPAWN_CLOEXEC_DEFAULT: only
+/// what the file actions name is open) - so an MCP client's pipes close
+/// when the crashed process dies, and nothing waits on the reporter.
+fn prepareDarwinSpawn(r: *Reporter) bool {
+    if (std.c.posix_spawnattr_init(&r.attr) != 0) return false;
+    if (std.c.posix_spawn_file_actions_init(&r.actions) != 0) return false;
+    if (std.c.posix_spawnattr_setflags(&r.attr, .{ .SETSID = true, .CLOEXEC_DEFAULT = true, .SETSIGMASK = true }) != 0) return false;
+    const none: std.c.sigset_t = std.mem.zeroes(std.c.sigset_t);
+    if (posix_spawnattr_setsigmask(&r.attr, &none) != 0) return false;
+    const read_only: c_int = 0; // O_RDONLY
+    const write_only: c_int = 1; // O_WRONLY
+    if (std.c.posix_spawn_file_actions_addopen(&r.actions, 0, "/dev/null", read_only, 0) != 0) return false;
+    if (std.c.posix_spawn_file_actions_addopen(&r.actions, 1, "/dev/null", write_only, 0) != 0) return false;
+    if (std.c.posix_spawn_file_actions_addopen(&r.actions, 2, "/dev/null", write_only, 0) != 0) return false;
+    return true;
+}
+
+/// Start the armed reporter, detached: it runs in a session of its own, with
+/// /dev/null for stdin, stdout and stderr and no other descriptor of this
+/// process, and nothing ever waits for it. False when not armed or the
+/// start failed (the next start of a front end retries what is pending).
+/// Async-signal-safe: it is called from the crash handler.
+///
+/// Not libc's fork(): it runs the atfork handlers, and malloc's take the
+/// allocator's locks, which the crashing thread may hold - a deadlock in a
+/// process already dying. Breakpad's Linux handler forks with a raw clone
+/// system call for that reason (src/client/linux/handler/
+/// exception_handler.cc, GenerateDump: sys_clone).
+/// - Linux: the raw fork system call (no atfork handlers, no libc); the
+///   child makes only system calls - setsid, rt_sigprocmask, open, dup2,
+///   close_range (or close), execve, exit_group.
+/// - macOS: posix_spawn with the attributes and file actions made at
+///   start-up. It is not on POSIX's async-signal-safe list, but Apple's
+///   implementation is one system call here: xnu's libsyscall/wrappers/
+///   spawn/posix_spawn.c `posix_spawn` builds its argument descriptor on
+///   the stack (no malloc, no lock, no atfork handler) and calls
+///   __posix_spawn directly - unless the private posix_spawn_with_filter
+///   hook is set, which it is not on a customer install. The allocations
+///   (posix_spawnattr_init, posix_spawn_file_actions_init) happened at
+///   start-up.
+pub fn spawnReporter() bool {
+    const r = &crash_log.reporter;
+    if (!r.armed.load(.acquire)) return false;
+    const exe: [*:0]const u8 = @ptrCast(&r.exe);
+    const argv: [*:null]const ?[*:0]const u8 = @ptrCast(&r.argv);
+    const envp: [*:null]const ?[*:0]const u8 = @ptrCast(&r.envp);
+    if (comptime is_darwin) {
+        var pid: std.c.pid_t = 0;
+        return std.c.posix_spawn(&pid, exe, &r.actions, &r.attr, argv, envp) == 0;
+    } else if (comptime is_linux) {
+        const linux = std.os.linux;
+        const rc = linux.fork();
+        if (linux.errno(rc) != .SUCCESS) return false;
+        if (rc == 0) {
+            _ = linux.setsid();
+            const none = linux.sigemptyset();
+            _ = linux.sigprocmask(linux.SIG.SETMASK, &none, null);
+            const null_rc = linux.open("/dev/null", .{ .ACCMODE = .RDWR }, 0);
+            if (linux.errno(null_rc) == .SUCCESS) {
+                const fd: i32 = @intCast(null_rc);
+                _ = linux.dup2(fd, 0);
+                _ = linux.dup2(fd, 1);
+                _ = linux.dup2(fd, 2);
+            }
+            if (linux.errno(linux.close_range(3, std.math.maxInt(i32), .{ .UNSHARE = false, .CLOEXEC = false })) != .SUCCESS) {
+                var fd: i32 = 3;
+                while (fd < r.max_fd) : (fd += 1) _ = linux.close(fd);
+            }
+            _ = linux.execve(exe, argv, envp);
+            linux.exit_group(127);
+        }
+        return true;
+    } else return false;
+}
+
+/// Append `key` (an entry's "<time> pid=<n>") to crashes.pending: the entry
+/// the reporter is to send. Async-signal-safe, as appendCrashLog is.
+fn recordPending(key: []const u8) void {
+    const r = &crash_log.reporter;
+    if (!r.armed.load(.acquire)) return;
+    const path: [*:0]const u8 = @ptrCast(&r.pending_path);
+    const fd = std.c.open(path, .{ .ACCMODE = .WRONLY, .APPEND = true, .CREAT = true, .CLOEXEC = true, .NOFOLLOW = true }, @as(c_uint, 0o600));
+    if (fd < 0) return;
+    defer _ = std.c.close(fd);
+    writeAllFd(fd, key);
+    writeAllFd(fd, "\n");
+}
+
+/// After a crash's entry is on disk: when the user opted in, record it as
+/// pending and start the reporter. Async-signal-safe.
+fn reportCrash(key: []const u8) void {
+    if (key.len == 0 or !crash_log.reporter.armed.load(.acquire)) return;
+    recordPending(key);
+    _ = spawnReporter();
+}
+
 /// One crash-log entry's first line: the UTC time, the pid, the binary,
 /// its version and commit, the build mode, OS-arch, and what crashed:
 ///   2026-12-04T04:31:07Z pid=48211 crane 0.1.0 (4248b0462) ReleaseSafe macos-aarch64 panic: <message>
@@ -549,7 +744,7 @@ fn writeAllFd(fd: std.c.fd_t, bytes: []const u8) void {
 /// here on the stack; the trace is symbolized as the stderr banner's is.
 /// Called before the stderr banner: a crash whose stderr is a closed pipe
 /// still leaves its entry.
-fn appendCrashLog(info: BuildInfo, kind: CrashKind, trace: anytype) LogStatus {
+fn appendCrashLog(info: BuildInfo, kind: CrashKind, trace: anytype, key: *EntryKey) LogStatus {
     const len = crash_log.path_len.load(.acquire);
     if (len == 0) return .off;
     const path = crash_log.path[0..len :0];
@@ -570,6 +765,14 @@ fn appendCrashLog(info: BuildInfo, kind: CrashKind, trace: anytype) LogStatus {
         header.end = header_buffer.len;
     };
     writeAllFd(fd, header.buffered());
+    // The entry's key: its first two words ("<time> pid=<n>").
+    const line = header.buffered();
+    if (std.mem.indexOfScalarPos(u8, line, "YYYY-MM-DDTHH:MM:SSZ pid=".len, ' ')) |end| {
+        if (end <= key.bytes.len) {
+            @memcpy(key.bytes[0..end], line[0..end]);
+            key.len = end;
+        }
+    }
 
     var buffer: [4096]u8 = undefined;
     var log_writer: LogFileWriter = .init(fd, &buffer);
@@ -578,6 +781,16 @@ fn appendCrashLog(info: BuildInfo, kind: CrashKind, trace: anytype) LogStatus {
     writeAllFd(fd, if (log_writer.last == '\n') "\n" else "\n\n");
     return .{ .written = path };
 }
+
+/// An entry's key, kept for the reporter after its file is closed.
+const EntryKey = struct {
+    bytes: [64]u8 = undefined,
+    len: usize = 0,
+
+    fn slice(k: *const EntryKey) []const u8 {
+        return k.bytes[0..k.len];
+    }
+};
 
 /// A panic's traces, for the crash log: its error return trace when it has
 /// one, then the stack from `first_address`.
@@ -681,10 +894,13 @@ pub fn PanicHandler(comptime info: BuildInfo) type {
                     effective_info.command = recordedCommandLine();
                 }
                 // The log first: stderr may be a pipe nobody reads.
+                var key: EntryKey = .{};
                 effective_info.crash_log = appendCrashLog(effective_info, .{ .panic = msg }, PanicTrace{
                     .first_address = first_address,
                     .error_return_trace = @errorReturnTrace(),
-                });
+                }, &key);
+                // Then, if the user opted in, the reporter (GitHub #129).
+                if (effective_info.crash_log == .written) reportCrash(key.slice());
                 trace: {
                     const stderr = std.debug.lockStderr(&.{}).terminal();
                     defer std.debug.unlockStderr();
@@ -805,7 +1021,10 @@ fn handleCrashSignal(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuCont
         }
         const kind: CrashKind = .{ .signal = .{ .name = name, .addr = addr } };
         // The log first: stderr may be a pipe nobody reads.
-        effective_info.crash_log = appendCrashLog(effective_info, kind, SignalTrace{ .context = opt_ctx });
+        var key: EntryKey = .{};
+        effective_info.crash_log = appendCrashLog(effective_info, kind, SignalTrace{ .context = opt_ctx }, &key);
+        // Then, if the user opted in, the reporter (GitHub #129).
+        if (effective_info.crash_log == .written) reportCrash(key.slice());
         trace: {
             const stderr = std.debug.lockStderr(&.{}).terminal();
             defer std.debug.unlockStderr();

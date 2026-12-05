@@ -576,6 +576,25 @@ test "a destination that speaks HTTP/2 is not limited to six transfers" {
     try expectAllOk(&outcomes);
 }
 
+test "a destination is known to speak HTTP/2 once noted, and its transfers then wait for a connection that multiplexes" {
+    // NetworkThread.attend asks this before it adds a transfer: a
+    // destination noted as multiplexing (from its connection's handshake or
+    // a response) has its transfers wait for a connection that carries them
+    // as streams (CURLOPT_PIPEWAIT) instead of each opening one (lane
+    // netpend1: 102 TLS connections for 300 images from one host).
+    var context = network.NetworkContext.init(testing.allocator);
+    defer context.deinit();
+    var buf: [network.network_context.max_host_key]u8 = undefined;
+    const h2 = network.network_context.destinationOf(&buf, "https://h2.test/a.png").?;
+    var other_buf: [network.network_context.max_host_key]u8 = undefined;
+    const other = network.network_context.destinationOf(&other_buf, "https://h2.test:8443/a.png").?;
+    try testing.expect(!context.multiplexes(h2));
+    try context.noteMultiplexed(h2);
+    try testing.expect(context.multiplexes(h2));
+    try testing.expect(context.multiplexes("https://h2.test:443"));
+    try testing.expect(!context.multiplexes(other));
+}
+
 /// What a streamed transfer's client heard, in order.
 const StreamRecord = struct {
     status: u16 = 0,
