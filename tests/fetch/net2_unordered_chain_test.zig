@@ -151,25 +151,6 @@ test "two CAs that issued each other end the path untrusted, not in a loop" {
     try expectRefused(try verify(&.{ loop_leaf_pem, loop_b_pem, loop_a_pem }, root_pem));
 }
 
-test "Crane's copy of mbedTLS's x509_crt.c is based on the commit build.zig.zon pins" {
-    // src/platform/kit/curl/mbedtls/x509_crt.c (Mbed-TLS/mbedtls#11121) is
-    // upstream's file at one revision with Crane's patch; compiled with
-    // another revision's sources it would put that revision's x509_crt.c
-    // back to the old one. Its own #error checks the release number; this
-    // checks the commit. When the pin moves, re-base the file (or drop it).
-    const source = try std.Io.Dir.cwd().readFileAlloc(testing.io, "src/platform/kit/curl/mbedtls/x509_crt.c", testing.allocator, .limited(1 << 20));
-    defer testing.allocator.free(source);
-    const zon = try std.Io.Dir.cwd().readFileAlloc(testing.io, "build.zig.zon", testing.allocator, .limited(1 << 20));
-    defer testing.allocator.free(zon);
-    const base_marker = "base revision ";
-    const base_at = std.mem.indexOf(u8, source, base_marker) orelse return error.NoBaseRevision;
-    const base = source[base_at + base_marker.len ..][0..40];
-    const pin_marker = "codeload.github.com/Mbed-TLS/mbedtls/tar.gz/";
-    const pin_at = std.mem.indexOf(u8, zon, pin_marker) orelse return error.NoMbedtlsPin;
-    const pinned = zon[pin_at + pin_marker.len ..][0..40];
-    try testing.expectEqualStrings(pinned, base);
-}
-
 // The connection: a Browser's trust store and a loopback server.
 
 const Entry = platform.adapter.TrustEntry;

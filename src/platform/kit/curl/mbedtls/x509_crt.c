@@ -33,9 +33,10 @@
  *
  * Upstream issue: https://github.com/Mbed-TLS/mbedtls/issues/11121. Drop
  * this file once a release Crane pins has the fix. Every patched hunk is
- * marked "Crane patch (Mbed-TLS/mbedtls#11121)". When build.zig.zon's mbedTLS pin moves,
- * re-base this file on the new release's library/x509_crt.c: the #error below
- * and tests/fetch/net2_unordered_chain_test.zig fail until it is.
+ * marked "Crane patch (Mbed-TLS/mbedtls#11121)". When build.zig.zon's mbedTLS pin moves
+ * (from package N-V-__8AAJiVmgK8m52FlgB-3nQfNv4JiOPOA4rdnbtfFuq8), re-base this
+ * file on the new release's library/x509_crt.c: the build fails until it is
+ * (curl_build.zig patched_x509_crt_base, and the #error below).
  */
 /*
  *  X.509 certificate parsing and verification
