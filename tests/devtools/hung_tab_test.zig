@@ -453,3 +453,84 @@ test "hung tab 8: Target.closeTarget on a tab whose script waits in a synchronou
     const destroyed = (try eventWithin(&fx, "Target.targetDestroyed", "", fx.pageId(), 2000)) orelse return error.HeldTabNeverClosed;
     destroyed.deinit();
 }
+
+test "hung tab 9: an abort that reaches a tab's script at its last interrupt check never ends the next script - another tab's runs to completion" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+    var b = try createTab(&fx, "/other/page.html", null, 5000);
+    try b.attach(&fx, 5000);
+    try evaluateUntil(&fx, b.session(), "document.readyState", "complete", 5000);
+    const enabled = try fx.call("Page.enable", "{}", fx.page_session);
+    enabled.deinit();
+
+    for (0..3) |_| {
+        // A pauses on an alert, which runs nothing meanwhile; the
+        // terminateExecution asked then is due when A resumes, at the call
+        // right after the alert - A's last interrupt check, past which A
+        // returns with no check left for the abort to land on.
+        const a = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"alert('x'); (function () {})(); 'a'\",\"returnByValue\":true}", fx.page_session);
+        const opening = (try eventWithin(&fx, "Page.javascriptDialogOpening", fx.page_session, null, 5000)) orelse return error.NoDialog;
+        opening.deinit();
+        const term = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
+        const termed = try expectAnswer(&fx, term, 1000, "Runtime.terminateExecution");
+        termed.deinit();
+        const handled = try fx.call("Page.handleJavaScriptDialog", "{\"accept\":true}", fx.page_session);
+        handled.deinit();
+        const a_answer = try expectAnswer(&fx, a, 5000, "A's script");
+        defer a_answer.deinit();
+        try testing.expectEqualStrings("a", cdp.stringAt(a_answer.value, "result.result.value") orelse "");
+        // B's script, the agent's next: the abort ended with A's.
+        const b_id = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"(function () { return 'b'; })()\",\"returnByValue\":true}", b.session());
+        const b_answer = try expectAnswer(&fx, b_id, 5000, "B's script");
+        defer b_answer.deinit();
+        try testing.expectEqualStrings("b", cdp.stringAt(b_answer.value, "result.result.value") orelse "");
+    }
+}
+
+test "hung tab 10: a terminateExecution that finds the tab inside a microtask checkpoint waits for it - another tab's promise reactions queued in that checkpoint still run" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+    // B: a tab A opened, same-origin, on the same agent.
+    const opened = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"window.w = window.open('/page.html', 'b'); 'opened'\",\"returnByValue\":true,\"userGesture\":true}", fx.page_session);
+    const opened_answer = try expectAnswer(&fx, opened, 5000, "window.open");
+    opened_answer.deinit();
+    try evaluateUntil(&fx, fx.page_session, "String(w.document.readyState)", "complete", 5000);
+
+    // A's job queues a reaction of B's, then runs 400 ms; the abort asked
+    // meanwhile waits for the checkpoint, so B's reaction is not discarded
+    // with the rest of the agent's queue.
+    const queued = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"Promise.resolve().then(() => { w.Promise.resolve().then(new w.Function('window.ranB = 1')); const e = Date.now() + 400; while (Date.now() < e); }); 'queued'\",\"returnByValue\":true}", fx.page_session);
+    sleepMs(100);
+    const term = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
+    const termed = try expectAnswer(&fx, term, 1000, "Runtime.terminateExecution");
+    termed.deinit();
+    const queued_answer = try expectAnswer(&fx, queued, 5000, "A's script");
+    queued_answer.deinit();
+    try evaluateUntil(&fx, fx.page_session, "String(w.ranB)", "1", 3000);
+}
+
+test "hung tab 11: a microtask chain that never ends is stopped once the checkpoint has run about a second past the terminateExecution, and the tab runs script after" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+
+    const hung = try fx.sendOnly("Runtime.evaluate", "{\"expression\":\"Promise.resolve().then(() => { for (;;) {} }); 'queued'\",\"returnByValue\":true}", fx.page_session);
+    sleepMs(200);
+    const asked = nowMs();
+    const term = try fx.sendOnly("Runtime.terminateExecution", "{}", fx.page_session);
+    const termed = try expectAnswer(&fx, term, 1000, "Runtime.terminateExecution");
+    termed.deinit();
+    try evaluateUntil(&fx, fx.page_session, "String(3 + 3)", "6", 5000);
+    const stopped_after = nowMs() - asked;
+    // The checkpoint was given its bound before the abort ended it.
+    if (stopped_after < 900) {
+        std.debug.print("the hung checkpoint was stopped {d} ms after terminateExecution, inside the bound\n", .{stopped_after});
+        return error.StoppedInsideTheBound;
+    }
+    if (try answerWithin(&fx, hung, 100)) |answer| answer.deinit();
+}

@@ -920,6 +920,10 @@ pub fn abortRunningScript(_: *Agent) void {}
 pub fn resumeScripts(_: *Agent) void {}
 /// [script_interrupt] is unsupported: never reached (the protocol gates it).
 pub fn requestInterrupt(_: *Agent, _: engine.InterruptCallback, _: ?*anyopaque) void {}
+pub fn interruptedInMicrotask(_: *Agent) bool {
+    return false;
+}
+pub fn abortInterruptedScript(_: *Agent) void {}
 pub fn diagnosticCounters(_: Allocator) Error![]engine.Counter {
     return error.NotSupported;
 }

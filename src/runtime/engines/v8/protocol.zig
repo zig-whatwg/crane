@@ -1617,3 +1617,11 @@ pub fn resumeScripts(agent: *Agent) void {
 pub fn requestInterrupt(agent: *Agent, callback: engine.InterruptCallback, data: ?*anyopaque) void {
     protocol_agents.requestInterrupt(agent, callback, data);
 }
+
+pub fn interruptedInMicrotask(agent: *Agent) bool {
+    return protocol_agents.interruptedInMicrotask(agent);
+}
+
+pub fn abortInterruptedScript(agent: *Agent) void {
+    protocol_agents.abortInterruptedScript(agent);
+}

@@ -1665,3 +1665,15 @@ pub fn resumeScripts(agent: *Agent) void {
 pub fn requestInterrupt(agent: *Agent, callback: engine.InterruptCallback, data: ?*anyopaque) void {
     ffi.v8_Isolate_RequestInterrupt(@ptrCast(@alignCast(agent)), @ptrCast(callback), data);
 }
+
+/// engine.interruptedInMicrotask. TODO(cdpworker1 red): not yet asked.
+pub fn interruptedInMicrotask(agent: *Agent) bool {
+    _ = agent;
+    return false;
+}
+
+/// engine.abortInterruptedScript. TODO(cdpworker1 red): the plain abort,
+/// which outlives the interrupted call.
+pub fn abortInterruptedScript(agent: *Agent) void {
+    abortRunningScript(agent);
+}

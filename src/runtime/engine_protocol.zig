@@ -1518,8 +1518,9 @@ pub const InterruptCallback = *const fn (agent: *Agent, data: ?*anyopaque) callc
 /// The callback runs between two steps of the script, inside it: it must
 /// not run script, enter or leave a realm, or allocate on the engine's
 /// heap, and it must not wait for anything another thread holds while it
-/// waits on this one. It may read `entryRealm` and call
-/// `abortRunningScript`; nothing else of the protocol. It is how a host
+/// waits on this one. It may read `entryRealm`, call
+/// `abortInterruptedScript` and request another interrupt; nothing else of
+/// the protocol. It is how a host
 /// outside the agent's thread reaches script that will not return - CDP's
 /// Target.closeTarget, Page.navigate and Runtime.terminateExecution on a
 /// tab whose script never ends (GH #130) - as Blink's InspectorTaskRunner
@@ -1529,6 +1530,36 @@ pub const InterruptCallback = *const fn (agent: *Agent, data: ?*anyopaque) callc
 pub inline fn requestInterrupt(agent: *Agent, callback: InterruptCallback, data: ?*anyopaque) void {
     comptime gate(.script_interrupt, "requestInterrupt");
     impl.requestInterrupt(agent, callback, data);
+}
+
+/// From inside an interrupt callback (`requestInterrupt`) only: whether
+/// the script the interrupt is running in is a microtask - the agent is
+/// inside a microtask checkpoint, whose abort discards the rest of the
+/// agent's queue, every realm's jobs with it (V8 MicrotaskQueue::
+/// RunMicrotasks deletes its ring when execution terminates).
+pub inline fn interruptedInMicrotask(agent: *Agent) bool {
+    comptime gate(.script_interrupt, "interruptedInMicrotask");
+    return impl.interruptedInMicrotask(agent);
+}
+
+/// From inside an interrupt callback (`requestInterrupt`) only: abort the
+/// script the interrupt is running in - and nothing after it. The abort
+/// lasts until the outermost call it interrupted returns - for a microtask,
+/// until the checkpoint running it ends, or the outermost call around a
+/// checkpoint nested in script - and an abort that has not reached the
+/// script by then (it returned before its next interrupt check) is
+/// withdrawn, so it never ends the agent's next script, which may be
+/// another tab's. V8's inspector ends Runtime.terminateExecution the same
+/// way (src/inspector/v8-debugger.cc V8Debugger::terminateExecution and
+/// reportTermination: CancelTerminateExecution at the first call-completed
+/// or microtasks-completed callback after it; BSD-3, the design, not the
+/// code). The host's own microtasks (`queueMicrotask`) a checkpoint it ends
+/// discarded are queued again, in their order, for the next checkpoint:
+/// they are the agent's bookkeeping, not the aborted script's.
+/// `abortRunningScript` stays the abort that lasts until `resumeScripts`.
+pub inline fn abortInterruptedScript(agent: *Agent) void {
+    comptime gate(.script_interrupt, "abortInterruptedScript");
+    impl.abortInterruptedScript(agent);
 }
 
 // ============================================================================
