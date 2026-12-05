@@ -78,7 +78,7 @@ pub const Store = enum(u8) {
     local_storage,
 };
 
-const store_count = @typeInfo(Store).@"enum".fields.len;
+const store_count = std.meta.tags(Store).len;
 
 /// One piece of work for the sequence, embedded in what its owner hands over
 /// (`@fieldParentPtr` finds it again).
