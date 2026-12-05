@@ -3059,6 +3059,20 @@ pub const ClipboardEntry = extern struct {
 pub const ClipboardItems = extern struct {
     ptr: [*]const ClipboardEntry,
     len: usize,
+    /// On a read's delivery: the serialized origin of the document whose
+    /// write put these contents on the clipboard (the writer's
+    /// `Requester.origin`), empty when they came from outside the Browser or
+    /// the clipboard is empty - so Crane tells same-origin data from
+    /// another's, as Gecko's data principal (widget/nsBaseClipboard.cpp
+    /// GetDataSnapshot) and WebKit's pasteboard origin
+    /// (UIProcess/mac/WebViewImpl.mm requestDOMPasteAccess) do. Ignored on a
+    /// write: the platform takes the writer's origin from its Requester.
+    origin: Str = .{},
+    /// On a read's delivery: the clipboard change count (Clipboard API 4),
+    /// "a value that changes each time the system clipboard data is
+    /// modified" - NSPasteboard.changeCount, Windows'
+    /// GetClipboardSequenceNumber. Ignored on a write.
+    change_count: u64 = 0,
 };
 
 /// read()/readText() and a paste. The Async Clipboard API's permission rules

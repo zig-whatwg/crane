@@ -36,10 +36,13 @@ const platform_state = @import("../platform_state.zig");
 const log = std.log.scoped(.clipboard);
 
 /// A clipboard part: one representation of what was copied - a MIME type
-/// and its data.
+/// (the platform's name for its format) and its data.
 pub const Part = struct {
     mime_type: []const u8,
     data: []const u8,
+    /// Of a read: the index of the clipboard item it belongs to (a write
+    /// puts every part in one item).
+    item: usize = 0,
 };
 
 /// The parts a read delivered, OWNED.
@@ -47,6 +50,14 @@ pub const Contents = struct {
     allocator: std.mem.Allocator,
     /// Each part's two slices are owned.
     parts: std.ArrayList(Part) = .empty,
+    /// How many clipboard items the read delivered (an empty one included).
+    items: usize = 0,
+    /// The serialized origin of the document whose write put the contents
+    /// there, owned - empty when they came from outside the Browser
+    /// (platform.ClipboardItems.origin).
+    origin: []u8 = &.{},
+    /// The clipboard change count at the read (Clipboard API 4).
+    change_count: u64 = 0,
 
     pub fn init(allocator: std.mem.Allocator) Contents {
         return .{ .allocator = allocator };
@@ -58,6 +69,23 @@ pub const Contents = struct {
             self.allocator.free(part.data);
         }
         self.parts.deinit(self.allocator);
+        self.allocator.free(self.origin);
+        self.origin = &.{};
+    }
+
+    /// Copy what a read delivered (BORROWED for the call): every item's
+    /// representations, the origin and the change count. False when out of
+    /// memory, the contents then partly copied (the caller drops them).
+    pub fn copyFrom(self: *Contents, value: *const platform.ClipboardItems) bool {
+        for (value.ptr[0..value.len], 0..) |entry, index| {
+            for (entry.ptr[0..entry.len]) |representation| {
+                self.appendIn(index, representation.mime_type.slice(), representation.data.slice()) catch return false;
+            }
+        }
+        self.items = value.len;
+        self.origin = self.allocator.dupe(u8, value.origin.slice()) catch return false;
+        self.change_count = value.change_count;
+        return true;
     }
 
     /// The data of the first part of type `mime_type`, BORROWED.
@@ -69,11 +97,15 @@ pub const Contents = struct {
     }
 
     fn append(self: *Contents, mime_type: []const u8, data: []const u8) error{OutOfMemory}!void {
+        return self.appendIn(0, mime_type, data);
+    }
+
+    fn appendIn(self: *Contents, item: usize, mime_type: []const u8, data: []const u8) error{OutOfMemory}!void {
         const mime = try self.allocator.dupe(u8, mime_type);
         errdefer self.allocator.free(mime);
         const bytes = try self.allocator.dupe(u8, data);
         errdefer self.allocator.free(bytes);
-        try self.parts.append(self.allocator, .{ .mime_type = mime, .data = bytes });
+        try self.parts.append(self.allocator, .{ .mime_type = mime, .data = bytes, .item = item });
     }
 };
 
@@ -132,12 +164,7 @@ pub const ReadRequest = struct {
     }
 
     fn copyIn(self: *ReadRequest, value: *const platform.ClipboardItems) bool {
-        for (value.ptr[0..value.len]) |entry| {
-            for (entry.ptr[0..entry.len]) |representation| {
-                self.contents.append(representation.mime_type.slice(), representation.data.slice()) catch return false;
-            }
-        }
-        return true;
+        return self.contents.copyFrom(value);
     }
 
     /// Set the answer, wake the waiter, then let the Reply's reference go -
