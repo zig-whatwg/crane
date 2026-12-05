@@ -116,7 +116,7 @@ fn workerMessageInFlight(comptime hold_window: bool) !void {
     defer browser.deinit();
     // The worker posts as soon as it runs: its notification goes to the
     // page's loop (the outside port is enabled in the constructor).
-    try run(browser, frameScript(hold_window) ++
+    try run(browser, comptime frameScript(hold_window) ++
         "{ const w = new w0.Worker('data:text/javascript,postMessage(1)'); w.onmessage = () => { heard++; }; }" ++
         "w0 = null;");
     try waitForPost(browser);
@@ -154,7 +154,7 @@ fn workerStartFailureDropped() !void {
     // queues `error` as a global task of the frame's Window ("run a worker"
     // onComplete 1.1) - and the frame is removed in the same task: the task
     // is dropped with the document.
-    try run(browser, frameScript(true) ++
+    try run(browser, comptime frameScript(true) ++
         "{ const u = w0.URL.createObjectURL(new w0.Blob(['postMessage(1)']));" ++
         "  w0.URL.revokeObjectURL(u);" ++
         "  const w = new w0.Worker(u); w.onerror = () => { heard++; }; }" ++
@@ -178,7 +178,7 @@ test "kd1 RED: a removed frame's Worker whose start failure was dropped with the
 fn sharedWorkerOfRemovedFrame(comptime started_in_flight: bool) !void {
     const browser = try openPage();
     defer browser.deinit();
-    try run(browser, frameScript(true) ++
+    try run(browser, comptime frameScript(true) ++
         "{ const s = new w0.SharedWorker('data:text/javascript,onconnect = () => {};'); s.onerror = () => { heard++; }; }" ++
         "w0 = null;");
     if (started_in_flight) {
@@ -218,7 +218,7 @@ fn portMessageToRemovedFrame() !void {
     // port1 listens in the frame; the parent keeps port2 and posts through
     // it - the notification is posted to the page's loop - then removes the
     // frame in the same task.
-    try run(browser, frameScript(true) ++
+    try run(browser, comptime frameScript(true) ++
         "{ const ch = new w0.MessageChannel(); ch.port1.onmessage = () => { heard++; }; globalThis.p2 = ch.port2; }" ++
         "w0 = null; p2.postMessage(1); f.remove(); f = null;");
     try loop_settle.settle(browser);
@@ -236,9 +236,9 @@ fn errorReportToRemovedOwner() !void {
     const browser = try openPage();
     defer browser.deinit();
     try run(browser, "globalThis.pageErrors = 0; addEventListener('error', () => { pageErrors++; });" ++
-        frameScript(true) ++
-        "{ const w = new w0.Worker('data:text/javascript,throw new Error(\"kd1\")'); w.onerror = () => { heard++; }; }" ++
-        "w0 = null;");
+        comptime frameScript(true) ++
+            "{ const w = new w0.Worker('data:text/javascript,throw new Error(\"kd1\")'); w.onerror = () => { heard++; }; }" ++
+            "w0 = null;");
     // The worker's unhandled error is reported to its Worker's loop.
     try waitForPost(browser);
     try run(browser, "f.remove(); f = null;");
@@ -258,7 +258,7 @@ fn workerPostingWhileFrameGoes() !void {
     for (0..3) |_| {
         // The worker posts as fast as it can while its frame is removed: the
         // poster copies the Window it was handed and never reads it.
-        try run(browser, frameScript(false) ++
+        try run(browser, comptime frameScript(false) ++
             "{ const w = new w0.Worker('data:text/javascript,for (let i = 0; i < 2000; i++) postMessage(i); setInterval(() => postMessage(0), 0);');" ++
             "  w.onmessage = () => { heard++; }; }" ++
             "w0 = null;");
