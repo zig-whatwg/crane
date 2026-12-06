@@ -336,8 +336,8 @@ fn clipboardRead(browser: *platform.BrowserPlatform, requester: *const platform.
 }
 
 fn clipboardWrite(browser: *platform.BrowserPlatform, requester: *const platform.Requester, items: *const platform.ClipboardItems, reply: platform.Reply(platform.Unit)) void {
-    _ = requester;
-    State.of(browser).extra.clipboard.write(items, reply);
+    // The writer's origin goes with the contents: a read reports it.
+    State.of(browser).extra.clipboard.write(requester.origin.slice(), items, reply);
 }
 
 /// systemTrustAnchors: the Browser's fake trust store when a test set one

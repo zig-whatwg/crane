@@ -487,8 +487,20 @@ const nghttp2_sources = [_][]const u8{
 /// rsa_pss_rsae_* scheme it had offered (MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER,
 /// -0x6600; GitHub #122, Mbed-TLS/mbedtls#10668), fixed upstream by #10672,
 /// the 3.6 backport #10674, released in 3.6.7. The list is upstream's
-/// library/*.c at the pinned tag (3.6.8 has the same 109 files as 3.6.6);
-/// compare it with library/CMakeLists.txt when the pin moves.
+/// library/*.c at the pinned tag (3.6.8 has the same 109 files as 3.6.6) but
+/// x509_crt.c; compare it with library/CMakeLists.txt when the pin moves.
+///
+/// library/x509_crt.c is Crane's copy, src/platform/kit/curl/mbedtls/
+/// x509_crt.c (`patched_x509_crt`; ruling net2-1): upstream 3.6.8's with one
+/// patch, so that a server's chain verifies whatever the order of its
+/// intermediates (GitHub #135; RFC 8446 4.4.2; Mbed-TLS/mbedtls#11121 - its
+/// notice says what changed and why). It reads library/'s private headers
+/// (common.h, x509_internal.h), hence that include path. It refuses to
+/// compile against another release's headers (its #error on
+/// MBEDTLS_VERSION_NUMBER), and the build fails when build.zig.zon's pin is
+/// not the package it was based on (`patched_x509_crt_base`): re-base the file
+/// when the pin moves, or drop it (and put "x509_crt.c" back in the list)
+/// once a pinned release has the fix.
 fn buildMbedtls(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, sanitize_c: ?std.zig.SanitizeC) ?*std.Build.Step.Compile {
     const upstream = b.lazyDependency("mbedtls", .{}) orelse return null;
     const lib = b.addLibrary(.{
@@ -498,6 +510,13 @@ fn buildMbedtls(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     });
     lib.root_module.addIncludePath(upstream.path("include"));
     lib.root_module.addCSourceFiles(.{ .root = upstream.path("library"), .files = &mbedtls_sources });
+    lib.root_module.addIncludePath(upstream.path("library"));
+    lib.root_module.addCSourceFile(.{ .file = b.path(patched_x509_crt) });
+    // A pin that moved under Crane's copy would compile the old release's
+    // x509_crt.c into the new one: the build fails instead, saying what to do.
+    if (!std.mem.eql(u8, upstream.builder.pkg_hash, patched_x509_crt_base)) {
+        lib.step.dependOn(&b.addFail(b.fmt("{s} is mbedTLS's library/x509_crt.c of the package {s} (mbedtls-3.6.8) with Crane's patch (Mbed-TLS/mbedtls#11121), but build.zig.zon pins {s}: re-base it on the new release's file and set patched_x509_crt_base in src/platform/kit/curl/curl_build.zig, or drop it if that release has the fix", .{ patched_x509_crt, patched_x509_crt_base, upstream.builder.pkg_hash })).step);
+    }
     lib.root_module.addCMacro("MBEDTLS_THREADING_C", "");
     lib.root_module.addCMacro("MBEDTLS_THREADING_PTHREAD", "");
     // explicit_bzero is declared only with __BSD_VISIBLE there (the package's).
@@ -507,6 +526,15 @@ fn buildMbedtls(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     return lib;
 }
 
+/// Crane's copy of mbedTLS's library/x509_crt.c, compiled in place of
+/// upstream's (`buildMbedtls`).
+const patched_x509_crt = "src/platform/kit/curl/mbedtls/x509_crt.c";
+/// The build.zig.zon package hash of the mbedTLS release `patched_x509_crt` is
+/// based on (tag mbedtls-3.6.8, 82e69999f911); its notice names it too.
+const patched_x509_crt_base = "N-V-__8AAJiVmgK8m52FlgB-3nQfNv4JiOPOA4rdnbtfFuq8";
+
+/// Upstream's library/*.c at the pinned tag, but x509_crt.c
+/// (`patched_x509_crt`).
 const mbedtls_sources = [_][]const u8{
     "aes.c",                         "aesce.c",               "aesni.c",
     "aria.c",                        "asn1parse.c",           "asn1write.c",
@@ -542,7 +570,6 @@ const mbedtls_sources = [_][]const u8{
     "ssl_tls13_client.c",            "ssl_tls13_generic.c",   "ssl_tls13_keys.c",
     "ssl_tls13_server.c",            "threading.c",           "timing.c",
     "version_features.c",            "version.c",             "x509_create.c",
-    "x509_crl.c",                    "x509_crt.c",            "x509_csr.c",
-    "x509.c",                        "x509write_crt.c",       "x509write_csr.c",
-    "x509write.c",
+    "x509_crl.c",                    "x509_csr.c",            "x509.c",
+    "x509write_crt.c",               "x509write_csr.c",       "x509write.c",
 };

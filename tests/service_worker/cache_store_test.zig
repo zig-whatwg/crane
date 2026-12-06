@@ -317,3 +317,32 @@ test "a cache deleted while a Cache object held it is purged when the next Brows
     try testing.expectEqual(@as(usize, 1), names.len);
     try testing.expectEqualStrings("kept", names[0]);
 }
+
+test "a Browser's start purges nothing and makes no store on a profile with no Cache Storage" {
+    // The purge runs at every start of a Browser with a profile directory,
+    // on the storage sequence, ahead of what is posted after it. On a
+    // profile with no Cache Storage there is nothing to purge, and making
+    // its store there - a file, its WAL, its table, each synced - cost 11.6
+    // and 13.2 s under two builds and three fsync writers (queue 195).
+    // Chrome deletes the caches no index names when it loads the index, at
+    // the first Cache Storage operation (legacy_cache_storage.cc,
+    // SimpleCacheLoader::LoadIndex), not at the browser's start.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(base);
+    const directory = try std.fs.path.join(testing.allocator, &.{ base, "profile" });
+    defer testing.allocator.free(directory);
+    const no_events: platform.EventSink = .{ .context = null, .post = noEvent };
+    const browser = try platform.createBrowserPlatform(testing.allocator, &.{ .profile_dir = platform.Str.from(directory) }, no_events);
+    defer platform.destroyBrowserPlatform(browser);
+    var storage = Storage.init(testing.allocator);
+    defer storage.deinit();
+    try storage.purgeEarlierBrowsers(browser);
+    // store.zig's store_name: no store of that name was made.
+    try testing.expectError(error.NotFound, platform.openStore(browser, platform.Str.from("cache_storage"), .{ .create = false }));
+    // And the first Cache Storage operation makes it as before.
+    _ = try storage.openCache(browser, "k", "made");
+    const store = try platform.openStore(browser, platform.Str.from("cache_storage"), .{ .create = false });
+    platform.closeStore(store);
+}

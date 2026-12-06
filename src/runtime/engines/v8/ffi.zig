@@ -4380,6 +4380,17 @@ pub extern fn v8_Isolate_TerminateExecution(isolate: *Isolate) void;
 pub extern fn v8_Isolate_CancelTerminateExecution(isolate: *Isolate) void;
 /// Isolate::IsExecutionTerminating.
 pub extern fn v8_Isolate_IsExecutionTerminating(isolate: *Isolate) bool;
+/// Isolate::RequestInterrupt: any thread, no lock (engine.requestInterrupt).
+/// `callback` is V8's InterruptCallback: (Isolate*, void* data).
+pub extern fn v8_Isolate_RequestInterrupt(isolate: *Isolate, callback: *const fn (isolate: *Isolate, data: ?*anyopaque) callconv(.c) void, data: ?*anyopaque) void;
+/// Isolate::AddCallCompletedCallback / RemoveCallCompletedCallback: run
+/// `callback` each time the outermost API call into script returns
+/// (engine.abortInterruptedScript).
+pub extern fn v8_Isolate_AddCallCompletedCallback(isolate: *Isolate, callback: *const fn (isolate: *Isolate) callconv(.c) void) void;
+pub extern fn v8_Isolate_RemoveCallCompletedCallback(isolate: *Isolate, callback: *const fn (isolate: *Isolate) callconv(.c) void) void;
+/// MicrotasksScope::IsRunningMicrotasks: the default queue runs a checkpoint
+/// (engine.interruptedInMicrotask).
+pub extern fn v8_Isolate_IsRunningMicrotasks(isolate: *Isolate) bool;
 // ---- end lane: speed ----
 // ---- lane: cspenforce ----
 /// The code generation checks' strings dispatcher (v8_wrapper.cpp): 0

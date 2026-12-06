@@ -456,6 +456,7 @@ pub fn inspectorDispatch(opaque_session: *engine.InspectorSession, message: []co
     if (message.len == 0) return;
     const native = session.native orelse return;
     ffi.v8_InspectorSession_Dispatch(native, message.ptr, message.len);
+    protocol_agents.endInterruptedAbortAfterDispatch(session.inspector.isolate);
 }
 
 /// engine.inspectorCanDispatch.

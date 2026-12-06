@@ -41,6 +41,31 @@ fn repeat(comptime s: []const u8, comptime n: usize) *const [s.len * n:0]u8 {
     };
 }
 
+/// The clock a watchdog reads: the monotonic clock, unless its owner gives it
+/// another. A test gives it one it moves itself, so that what the test asserts
+/// - a run inside the limit is not ended, one past it is - is the watchdog's
+/// arithmetic on that clock, not how late the host wakes the test's threads
+/// (lane flakes9, queue 196: beside two builds and three fsync writers on
+/// server1, a test's 200 ms sleep ended 586 to 1,837 ms after it began, and
+/// the watchdog ended a run that had beaten in time by its own count; the
+/// pool's Macs run every test at utility QoS, which stretches sleeps too).
+/// Chromium's timers take a TickClock
+/// for the same reason (base/timer/timer.h, DelayTimerBase: "If |tick_clock|
+/// is provided, it is used instead of TimeTicks::Now()").
+pub const TickClock = struct {
+    context: ?*anyopaque = null,
+    now_ms: *const fn (context: ?*anyopaque) i64 = monotonic,
+
+    fn monotonic(_: ?*anyopaque) i64 {
+        return clock.monotonicMillis();
+    }
+
+    /// Milliseconds on this clock.
+    pub fn now(self: TickClock) i64 {
+        return self.now_ms(self.context);
+    }
+};
+
 /// The last time the journal was seen to grow.
 ///
 /// `size` is the byte length rather than a record count so that observing it
@@ -173,6 +198,9 @@ pub const Watchdog = struct {
     /// promptly, large enough that the stat is free next to the test run.
     /// The tests shorten it.
     poll_ms: u64 = 1_000,
+    /// What the stall limit is measured on (`TickClock`): the monotonic
+    /// clock; the tests give it their own.
+    tick_clock: TickClock = .{},
 
     pub fn start(self: *Watchdog) !void {
         if (self.stall_limit_ms == 0) return;
@@ -199,15 +227,15 @@ pub const Watchdog = struct {
         defer @import("signal_stack.zig").detach(signal_stack);
         var progress: Progress = .{
             .size = watchedSize(self.journal_path, self.heartbeat_path),
-            .at_ms = clock.monotonicMillis(),
+            .at_ms = self.tick_clock.now(),
         };
 
         while (!self.done.load(.acquire)) {
             clock.sleep(self.poll_ms * std.time.ns_per_ms);
             if (self.done.load(.acquire)) return;
 
-            progress = observe(progress, watchedSize(self.journal_path, self.heartbeat_path), clock.monotonicMillis());
-            if (!stalled(progress, clock.monotonicMillis(), self.stall_limit_ms)) continue;
+            progress = observe(progress, watchedSize(self.journal_path, self.heartbeat_path), self.tick_clock.now());
+            if (!stalled(progress, self.tick_clock.now(), self.stall_limit_ms)) continue;
 
             // Order matters: claim the kill before making it, so the owner
             // never reaps a killed child and reads `fired` as false.
@@ -247,6 +275,9 @@ pub const SelfWatchdog = struct {
     stall_limit_ms: u64,
     /// How often the thread looks. The tests shorten it.
     poll_ms: u64 = 1_000,
+    /// What the stall limit is measured on (`TickClock`): the monotonic
+    /// clock; the tests give it their own.
+    tick_clock: TickClock = .{},
     /// Run on the watchdog thread when the limit passes. It must not take a
     /// lock the stuck thread may hold - not the run's allocator, whose
     /// DebugAllocator mutex is held for the whole of a traced allocation.
@@ -306,14 +337,14 @@ pub const SelfWatchdog = struct {
         defer @import("signal_stack.zig").detach(signal_stack);
         var progress: Progress = .{
             .size = self.progress.load(.acquire),
-            .at_ms = clock.monotonicMillis(),
+            .at_ms = self.tick_clock.now(),
         };
         while (!self.done.load(.acquire)) {
             clock.sleep(self.poll_ms * std.time.ns_per_ms);
             if (self.done.load(.acquire)) return;
 
-            progress = observe(progress, self.progress.load(.acquire), clock.monotonicMillis());
-            if (!stalled(progress, clock.monotonicMillis(), self.stall_limit_ms)) continue;
+            progress = observe(progress, self.progress.load(.acquire), self.tick_clock.now());
+            if (!stalled(progress, self.tick_clock.now(), self.stall_limit_ms)) continue;
 
             self.fired.store(true, .release);
             self.on_stall(self);
@@ -448,19 +479,80 @@ const SeenStall = struct {
     }
 };
 
+/// The watchdogs' clock in these tests (`TickClock`): the test moves it, and
+/// it counts the watchdog's reads. A look reads it twice - `observe`, then
+/// `stalled` - after the stat or the progress load, so four reads after a
+/// moment hold one whole look begun after it, and its verdict: the verdict
+/// of a look comes before the next look's first read. The tests wait for
+/// looks and for verdicts, never for wall time, so what they assert is the
+/// watchdog's arithmetic on its clock. A 200 ms sleep against a real 500 ms
+/// limit failed 5 of 20 runs on server1 under two builds, three fsync
+/// writers and 32 busy loops (lane flakes9, queue 196), and in a gate.
+const TestClock = struct {
+    ms: std.atomic.Value(i64) = .init(1_000),
+    reads: std.atomic.Value(u64) = .init(0),
+
+    fn read(context: ?*anyopaque) i64 {
+        const self: *TestClock = @ptrCast(@alignCast(context.?));
+        // Counted first, then read (both sequentially consistent): a read
+        // counted after the test saw the count sees every move made before.
+        _ = self.reads.fetchAdd(1, .seq_cst);
+        return self.ms.load(.seq_cst);
+    }
+
+    fn tickClock(self: *TestClock) TickClock {
+        return .{ .context = self, .now_ms = read };
+    }
+
+    fn advance(self: *TestClock, ms: i64) void {
+        _ = self.ms.fetchAdd(ms, .seq_cst);
+    }
+
+    /// Until the watchdog has made one whole look since now and reached its
+    /// verdict - or fired, after which it looks no more. Real time is only
+    /// the guard against a watchdog that never looks.
+    fn awaitLook(self: *TestClock, fired: *const std.atomic.Value(bool)) !void {
+        const from = self.reads.load(.seq_cst);
+        const guard = clock.monotonicMillis() + 60_000;
+        while (self.reads.load(.seq_cst) < from + 4 and !fired.load(.acquire)) {
+            if (clock.monotonicMillis() > guard) return error.WatchdogNeverLooked;
+            clock.sleep(std.time.ns_per_ms);
+        }
+    }
+};
+
+/// Until `calls` is `n`: real time is only the guard against a watchdog that
+/// never fires.
+fn awaitCalls(calls: *const std.atomic.Value(u32), n: u32) !void {
+    const guard = clock.monotonicMillis() + 60_000;
+    while (calls.load(.acquire) < n) {
+        if (clock.monotonicMillis() > guard) return error.WatchdogNeverFired;
+        clock.sleep(std.time.ns_per_ms);
+    }
+}
+
 test "a run with no supervisor ends itself when no file finishes within the limit" {
     var seen: SeenStall = .{};
+    var tc: TestClock = .{};
     var w: SelfWatchdog = .{
         .stall_limit_ms = 50,
-        .poll_ms = 5,
+        .poll_ms = 1,
         .on_stall = SeenStall.action,
         .context = &seen,
+        .tick_clock = tc.tickClock(),
     };
     try w.start();
+    defer w.stop();
     w.mark(7, "dom/stuck-in-script.html");
+    try tc.awaitLook(&w.fired);
     // The owner never marks again - it is inside synchronous script. Nothing
-    // the owner does can end it; the deadline has to come from outside.
-    clock.sleep(400 * std.time.ns_per_ms);
+    // the owner does can end it; the deadline has to come from outside: not
+    // a millisecond before the limit, and at it.
+    tc.advance(49);
+    try tc.awaitLook(&w.fired);
+    try std.testing.expect(!w.fired.load(.acquire));
+    tc.advance(1);
+    try awaitCalls(&seen.calls, 1);
     w.stop();
 
     try std.testing.expectEqual(@as(u32, 1), seen.calls.load(.acquire));
@@ -473,20 +565,24 @@ test "a run with no supervisor ends itself when no file finishes within the limi
 
 test "a run that keeps finishing files is never ended" {
     var seen: SeenStall = .{};
+    var tc: TestClock = .{};
     var w: SelfWatchdog = .{
-        .stall_limit_ms = 1_000,
-        .poll_ms = 5,
+        .stall_limit_ms = 100,
+        .poll_ms = 1,
         .on_stall = SeenStall.action,
         .context = &seen,
+        .tick_clock = tc.tickClock(),
     };
     try w.start();
-    // 150 files of 10 ms: the run lasts longer than the limit, and no single
+    defer w.stop();
+    // 30 files of 10 ms: the run lasts three times the limit, and no single
     // file comes near it. The limit is per file, not per run.
-    var i: usize = 0;
-    while (i < 150) : (i += 1) {
+    for (0..30) |i| {
         w.mark(i, "fast.html");
-        clock.sleep(10 * std.time.ns_per_ms);
+        try tc.awaitLook(&w.fired);
+        tc.advance(10);
     }
+    try tc.awaitLook(&w.fired);
     w.stop();
     try std.testing.expectEqual(@as(u32, 0), seen.calls.load(.acquire));
     try std.testing.expect(!w.fired.load(.acquire));
@@ -597,34 +693,46 @@ test "a four-variant file whose runs each fit their ceiling is not killed; a sta
     const beat_path = try heartbeatPath(allocator, journal);
     defer allocator.free(beat_path);
 
-    // Scaled down: a 500 ms limit stands for 150 s, a 200 ms run for a 60 s
-    // variant. Four runs are 800 ms with no journal record - past the limit
-    // as a whole, inside it run by run, with 300 ms of room per run for a
-    // loaded machine's late wake-ups (the old 250/100 ms pair left 150 ms and
-    // failed at load ~8-10 on chat: feature-queue "FLAKY TEST stall_watchdog").
+    // Scaled down, on the watchdog's clock (TestClock): a 500 ms limit
+    // stands for 150 s, a 200 ms run for a 60 s variant. Four runs are 800 ms
+    // with no journal record - past the limit as a whole, inside it run by
+    // run. (On real time this raced a 200 ms sleep against the limit, and an
+    // earlier 250/100 ms pair failed at load ~8-10 on chat: feature-queue
+    // "FLAKY TEST stall_watchdog".)
     SeenKill.calls.store(0, .release);
+    var tc: TestClock = .{};
     var w: Watchdog = .{
         .journal_path = journal,
         .heartbeat_path = beat_path,
         .child_id = 0,
         .stall_limit_ms = 500,
-        .poll_ms = 5,
+        .poll_ms = 1,
         .on_stall = SeenKill.action,
+        .tick_clock = tc.tickClock(),
     };
     try w.start();
+    defer w.stop();
     var beat = Heartbeat.open(beat_path);
     defer beat.close();
     try std.testing.expect(beat.fd != null);
-    var run: usize = 0;
-    while (run < 4) : (run += 1) {
+    for (0..4) |_| {
+        // A run starts and beats; the watchdog sees it, and then the run's
+        // 200 ms.
         beat.beat();
-        clock.sleep(200 * std.time.ns_per_ms);
+        try tc.awaitLook(&w.fired);
+        tc.advance(200);
+        try tc.awaitLook(&w.fired);
     }
     try std.testing.expectEqual(@as(u32, 0), SeenKill.calls.load(.acquire));
     try std.testing.expect(!w.killedChild());
 
-    // The fifth run hangs: no beat, no record. The limit still ends it.
-    clock.sleep(2_000 * std.time.ns_per_ms);
+    // The fifth run hangs: no beat, no record. A millisecond short of the
+    // limit since the last beat it runs on; at the limit it is ended.
+    tc.advance(299);
+    try tc.awaitLook(&w.fired);
+    try std.testing.expect(!w.killedChild());
+    tc.advance(1);
+    try awaitCalls(&SeenKill.calls, 1);
     w.stop();
     try std.testing.expectEqual(@as(u32, 1), SeenKill.calls.load(.acquire));
     try std.testing.expect(w.killedChild());
@@ -639,17 +747,35 @@ test "without a heartbeat the same four runs are killed (the defect this fixes)"
     defer allocator.free(dir_path);
     const journal = try std.fs.path.join(allocator, &.{ dir_path, "journal.shard0.jsonl" });
     defer allocator.free(journal);
+    const beat_path = try heartbeatPath(allocator, journal);
+    defer allocator.free(beat_path);
 
+    // The same watchdog and the same four 200 ms runs, beating, but watched
+    // by the journal alone: with no record for 500 ms it ends the file in
+    // its third run.
     SeenKill.calls.store(0, .release);
+    var tc: TestClock = .{};
     var w: Watchdog = .{
         .journal_path = journal,
         .child_id = 0,
-        .stall_limit_ms = 250,
-        .poll_ms = 5,
+        .stall_limit_ms = 500,
+        .poll_ms = 1,
         .on_stall = SeenKill.action,
+        .tick_clock = tc.tickClock(),
     };
     try w.start();
-    clock.sleep(400 * std.time.ns_per_ms);
+    defer w.stop();
+    var beat = Heartbeat.open(beat_path);
+    defer beat.close();
+    try std.testing.expect(beat.fd != null);
+    for (0..4) |run| {
+        beat.beat();
+        try tc.awaitLook(&w.fired);
+        tc.advance(200);
+        try tc.awaitLook(&w.fired);
+        try std.testing.expectEqual(run >= 2, w.killedChild());
+    }
+    try awaitCalls(&SeenKill.calls, 1);
     w.stop();
     try std.testing.expectEqual(@as(u32, 1), SeenKill.calls.load(.acquire));
 }

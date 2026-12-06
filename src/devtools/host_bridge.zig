@@ -63,6 +63,16 @@ const StubHost = struct {
         _ = self;
         return false;
     }
+    pub fn abortTabScript(self: *StubHost, tab: TabId) void {
+        _ = .{ self, tab };
+    }
+    pub fn abortAnyScript(self: *StubHost) void {
+        _ = self;
+    }
+    pub fn renewTabAbort(self: *StubHost, tab: TabId) bool {
+        _ = .{ self, tab };
+        return false;
+    }
 };
 
 /// Post a page session's message to `host`'s Browser: inside the nested
@@ -82,14 +92,41 @@ pub const CreateTabOptions = struct {
     /// waitForDebuggerOnStart: the tab's first navigation waits for
     /// `releaseTab` (life1's hold_first_navigation).
     hold_first_navigation: bool = false,
+    /// The id the tab takes, reserved earlier (`reserveTabId`): its target
+    /// was made and announced before the tab (GH #130).
+    reserved_id: ?TabId = null,
 };
 
 /// Browser thread. A host-opened tab in a new browsing context group.
 pub fn createTab(b: *Browser, options: CreateTabOptions) !TabId {
     if (comptime @hasDecl(Browser, "createTab")) {
-        return b.createTab(.{ .url = options.url, .background = options.background, .hold_first_navigation = options.hold_first_navigation });
+        return b.createTab(.{ .url = options.url, .background = options.background, .hold_first_navigation = options.hold_first_navigation, .reserved_id = options.reserved_id });
     }
     return error.HostApiMissing;
+}
+
+/// Any thread: the id of a tab to be made later (`CreateTabOptions.
+/// reserved_id`) - a top-level traversable's, which names its page target.
+pub fn reserveTabId() TabId {
+    return @import("html").window.browsing_context.reserveContextId();
+}
+
+/// Any thread: stop the script `tab` runs now, if it runs one - never
+/// another tab's (BrowserHost.abortTabScript; GH #130).
+pub fn abortTabScript(host: *BrowserHost, tab: TabId) void {
+    host.abortTabScript(tab);
+}
+
+/// Any thread: interrupt `tab`'s running script again while its abort is
+/// still undecided (BrowserHost.renewTabAbort): false once it is.
+pub fn renewTabAbort(host: *BrowserHost, tab: TabId) bool {
+    return host.renewTabAbort(tab);
+}
+
+/// Any thread: stop whatever script the Browser runs now - it is going
+/// (BrowserHost.abortAnyScript).
+pub fn abortAnyScript(host: *BrowserHost) void {
+    host.abortAnyScript();
 }
 
 /// Browser thread. Close `tab`; with `prompt_unload` false nobody is asked
