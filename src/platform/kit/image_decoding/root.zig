@@ -59,6 +59,14 @@ pub fn decodeImage(allocator: std.mem.Allocator, mime: platform.Str, bytes: plat
     return error.UnsupportedFormat;
 }
 
+/// TODO(imgdecode1): each decoder's header phase; until then no header is
+/// read, which the agreement test (tests/platform/imgdecode1_metadata_test.zig)
+/// shows failing.
+pub fn decodeImageMetadata(mime: platform.Str, bytes: platform.Bytes, limits: platform.ImageLimits) platform.ImageError!platform.ImageMetadata {
+    _ = .{ mime, bytes, limits };
+    return error.NotSupported;
+}
+
 /// The type and subtype of a MIME type string, parameters and surrounding
 /// whitespace dropped (MIME Sniffing 4.1's essence, without the full parse:
 /// Crane passes a serialized MIME type).

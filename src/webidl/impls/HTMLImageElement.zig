@@ -1251,7 +1251,7 @@ fn performSynchronousLoad(instance: *runtime.Instance, selection: Selection, url
             // Check generation again after fetch (may have been cancelled during fetch)
             if (internal.load_generation != generation) return;
             break :blk switch (fetch_result) {
-                .response => |response| decodeResponse(allocator, response.internal),
+                .response => |response| decodeResponse(allocator, response.internal, instance),
                 .err => .broken,
             };
         },
@@ -1363,8 +1363,8 @@ fn queueImageTask(instance: *runtime.Instance, generation: u64, outcome: Outcome
 /// The response is the unfiltered one (AsyncFetch delivers it with its type
 /// set): an opaque response's body is still the image's - CORS-cross-origin
 /// image data, which a canvas may draw but not read.
-fn decodeResponse(allocator: std.mem.Allocator, response: *const fetch.internal.InternalResponse) Outcome {
-    const image = available_images.decodeResponse(allocator, response) orelse return .broken;
+fn decodeResponse(allocator: std.mem.Allocator, response: *const fetch.internal.InternalResponse, element: *runtime.Instance) Outcome {
+    const image = available_images.decodeResponse(allocator, response, runtime.BrowserScope.ofInstance(element)) orelse return .broken;
     return .{ .loaded = image };
 }
 
@@ -1439,7 +1439,7 @@ const ImageFetch = struct {
             var result = outcome catch break :blk .broken;
             defer result.deinit();
             if (superseded) break :blk .broken;
-            break :blk decodeResponse(self.element.ctx.allocator, result.response);
+            break :blk decodeResponse(self.element.ctx.allocator, result.response, self.element);
         };
         if (superseded) {
             decoded.deinit(self.element.ctx.allocator);

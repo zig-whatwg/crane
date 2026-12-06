@@ -9,6 +9,7 @@ const platform = @import("platform");
 const fetch = @import("fetch");
 const mimesniff = @import("mimesniff");
 const origin_record = @import("../origin_record.zig");
+const image_decodes = @import("../image_decodes.zig");
 const Allocator = std.mem.Allocator;
 
 /// Crane's existing per-image limits (platform decision 19): 32768 pixels
@@ -18,14 +19,14 @@ const image_limits: platform.ImageLimits = .{ .max_dimension = 1 << 15, .max_pix
 /// HTML image request data, through MIME Sniffing and the platform decoder.
 /// Status codes do not decide image validity. AsyncFetch's unfiltered body
 /// remains usable by a no-CORS image; its opaque type preserves canvas taint.
-pub fn decodeResponse(allocator: Allocator, response: *const fetch.internal.InternalResponse) ?*Image {
+pub fn decodeResponse(allocator: Allocator, response: *const fetch.internal.InternalResponse, scope: *runtime.BrowserScope) ?*Image {
     if (response.response_type == .@"error") return null;
     const body = response.body orelse return null;
     const cors_same_origin = response.response_type != .@"opaque" and response.response_type != .opaqueredirect;
-    return decodeBody(allocator, &response.header_list, body.getBytes(), cors_same_origin);
+    return decodeBody(allocator, &response.header_list, body.getBytes(), cors_same_origin, scope);
 }
 
-pub fn decodeBody(allocator: Allocator, headers: *const fetch.internal.HeaderList, body: []const u8, cors_same_origin: bool) ?*Image {
+pub fn decodeBody(allocator: Allocator, headers: *const fetch.internal.HeaderList, body: []const u8, cors_same_origin: bool, scope: *runtime.BrowserScope) ?*Image {
     if (platform.capabilities.image_decoding == .unsupported) return null;
     var supplied = fetch.internal.mime.extractMimeType(allocator, headers) catch return null;
     defer if (supplied) |*mime| mime.deinit();
@@ -37,6 +38,7 @@ pub fn decodeBody(allocator: Allocator, headers: *const fetch.internal.HeaderLis
     defer allocator.free(mime);
     // HTML update-image-data step 27: dimensions obtained means an image,
     // including a partial decode; see Image.decodingFails for decode().
+    image_decodes.noteAgentDecode(scope);
     const decoded = platform.decodeImage(allocator, platform.Str.from(mime), platform.Bytes.from(body), image_limits) catch return null;
     return Image.create(allocator, .{
         .width = decoded.width,
@@ -442,7 +444,7 @@ pub const Loader = struct {
         if (outcome) |result| {
             var owned = result;
             defer owned.deinit();
-            if (self.ownerLive()) decoded = decodeResponse(self.allocator, result.response);
+            if (self.ownerLive()) decoded = decodeResponse(self.allocator, result.response, runtime.BrowserScope.ofInstance(self.element));
         } else |_| {}
         if (!self.ownerLive()) {
             if (decoded) |image| image.release();
