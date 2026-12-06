@@ -431,6 +431,9 @@ pub const indexeddb_keys = @import("indexeddb_keys.zig");
 /// HTML media owner algorithms without an IDL member.
 pub const media_elements = @import("media_elements.zig");
 pub const image_sources = @import("image_sources.zig");
+/// A Browser's image decodes: the pixel decodes of its image resources and
+/// the thread that runs them ([ruling imgdecode1-1]).
+pub const image_decodes = @import("image_decodes.zig");
 /// HTML 8.11.2 / 4.12.5.3: ImageBitmap and OffscreenCanvas bitmaps and their transfer steps.
 pub const image_bitmaps = @import("image_bitmaps.zig");
 /// HTML 4.12.5.1 / 4.12.5.3.1: a 2D rendering context's state, shared by its mixins.

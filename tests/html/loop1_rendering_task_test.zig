@@ -24,9 +24,15 @@
 //! Before lane loop1 the frame ran as a timer callback in the turn's poll,
 //! ahead of every task the turn had queued, whenever it was queued.
 //!
-//! The scenarios run on the real clock: a message handler busy-waits past the
-//! next refresh moment (a frame is at most 1000/60 ms away), as a long task
-//! does in a page.
+//! The order behind and ahead of the refresh moment runs on the testing
+//! platform's virtual clock, which moves only when the loop is idle or the
+//! test moves it: a native task moves it past the next refresh moment, as a
+//! long task does in a page, and no further. On the real clock a busy-wait
+//! of 25 ms stood for that task, and a loaded host stretched the time since
+//! the last frame past the 100 ms starvation bound, which rightly raises the
+//! frame ahead of everything (the next test): 'raf m n' (lane flakes10,
+//! queue 253). The starved order runs on the real clock: a loaded host only
+//! starves the frame more.
 //!
 //! tests/html is one executable: the engine may already be started.
 
@@ -34,7 +40,14 @@ const std = @import("std");
 const testing = std.testing;
 const engine = @import("engine");
 const browser_mod = @import("browser");
+const html = @import("html");
+const platform = @import("platform");
 const loop_settle = @import("loop_settle.zig");
+
+/// The window event loop (Browser.event_loop's type).
+const EventLoop = std.meta.Child(std.meta.Child(@FieldType(browser_mod.Browser, "event_loop")));
+/// The tab's frame clock (src/browser/rendering.zig Frames), borrowed.
+const FramesPtr = std.meta.Child(@FieldType(@FieldType(EventLoop, "frame_clocks"), "items"));
 
 const page_url = "http://loop1-rendering.test/page.html";
 
@@ -45,10 +58,10 @@ fn truthy(browser: *browser_mod.Browser, source: []const u8) !bool {
     return engine.toBoolean(realm, held.borrow());
 }
 
-fn loadPage(browser: *browser_mod.Browser, html: []const u8) !void {
+fn loadPage(browser: *browser_mod.Browser, markup: []const u8) !void {
     try browser.navigateWithOptions(page_url, .window, .{ .skip_load = true });
     const context = browser.current_context orelse return error.NoPage;
-    try context.loadHTML(html, .{ .base_url = page_url });
+    try context.loadHTML(markup, .{ .base_url = page_url });
     try loop_settle.settle(browser);
 }
 
@@ -56,6 +69,28 @@ fn loadPage(browser: *browser_mod.Browser, html: []const u8) !void {
 fn logOf(browser: *browser_mod.Browser) ![]u8 {
     const page = browser.current_context orelse return error.NoPage;
     return page.evaluateScriptToString("log.join(' ')", testing.allocator);
+}
+
+fn framesOf(browser: *browser_mod.Browser) !FramesPtr {
+    const loop = browser.event_loop orelse return error.NoEventLoop;
+    if (loop.frame_clocks.items.len != 1) return error.NoFrameClock;
+    return loop.frame_clocks.items[0];
+}
+
+/// The virtual clock's now (ns).
+fn now(browser: *browser_mod.Browser) !i64 {
+    const frames = try framesOf(browser);
+    return @intCast(frames.clock.monotonicNow().ns);
+}
+
+/// Move the virtual clock to `at_ns` (the testing platform's advanceClock:
+/// nothing runs until the loop turns).
+fn moveClockTo(browser: *browser_mod.Browser, at_ns: i64) !void {
+    const current = try now(browser);
+    if (at_ns <= current) return error.ClockWouldGoBack;
+    const state = browser.scope.existing(html.platform_state.PlatformState) orelse return error.NoPlatformState;
+    const browser_platform = state.browser orelse return error.NoPlatformState;
+    platform.adapter.advanceClock(browser_platform, @intCast(at_ns - current));
 }
 
 /// Turn the loop until `condition` holds.
@@ -89,27 +124,81 @@ test "a rendering opportunity queues update the rendering as a task on the rende
     try testing.expect(queued_before_run);
 }
 
+/// The ordering test's two tasks, queued together: `ask` asks for the next
+/// frame and posts 'm' - queued before that frame's refresh moment; `pass`,
+/// the long task, moves the virtual clock 5 ms past the moment and posts
+/// 'n' - queued after it.
+const Scenario = struct {
+    browser: *browser_mod.Browser,
+    loop: *EventLoop,
+    failed: ?anyerror = null,
+
+    fn start(self: *Scenario) void {
+        self.loop.eventLoop().queueTask(.{ .callback = ask, .context = self, .source = .internal });
+        self.loop.eventLoop().queueTask(.{ .callback = pass, .context = self, .source = .internal });
+    }
+
+    fn ask(context: ?*anyopaque) void {
+        const self: *Scenario = @ptrCast(@alignCast(context.?));
+        self.askSteps() catch |err| {
+            self.failed = err;
+        };
+    }
+
+    fn askSteps(self: *Scenario) !void {
+        const page = self.browser.current_context orelse return error.NoPage;
+        try page.runScript("requestAnimationFrame(() => log.push('raf')); postMessage('m', '*');");
+    }
+
+    fn pass(context: ?*anyopaque) void {
+        const self: *Scenario = @ptrCast(@alignCast(context.?));
+        self.passSteps() catch |err| {
+            self.failed = err;
+        };
+    }
+
+    fn passSteps(self: *Scenario) !void {
+        if (self.failed != null) return;
+        const frames = try framesOf(self.browser);
+        if (frames.timer_id == null) return error.NoFrameArmed;
+        const passed = frames.timer_due_ns + 5 * std.time.ns_per_ms;
+        // The scenario's premise: the last frame is recent, so this one is
+        // not starved (the next test's order).
+        if (passed - self.loop.last_frame_end_ns >= EventLoop.rendering_starvation_ns) return error.ScenarioPremise;
+        try moveClockTo(self.browser, passed);
+        const page = self.browser.current_context orelse return error.NoPage;
+        try page.runScript("postMessage('n', '*');");
+    }
+};
+
 test "the rendering task runs behind the tasks queued before its refresh moment and ahead of those queued after it" {
-    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    if (comptime !std.mem.eql(u8, platform.name, "testing")) return error.SkipZigTest;
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "", .platform = .{ .virtual_clock = true } });
     defer browser.deinit();
-    // A frame first, so the next is not starved (100 ms). In it, two
-    // messages: 'a' asks for the next frame and posts 'm' - queued before
-    // the next refresh moment; 'b' busy-waits past that moment, then posts
-    // 'n' - queued after it.
     try loadPage(browser,
         \\<!doctype html><script>
         \\globalThis.log = [];
-        \\addEventListener('message', (e) => {
-        \\  if (e.data === 'a') { requestAnimationFrame(() => log.push('raf')); postMessage('m', '*'); }
-        \\  else if (e.data === 'b') { const t = performance.now(); while (performance.now() - t < 25) {} postMessage('n', '*'); }
-        \\  else log.push(e.data);
-        \\});
+        \\globalThis.framed = false;
+        \\addEventListener('message', (e) => log.push(e.data));
         \\</script>
     );
-    _ = try browser.evaluateScript("requestAnimationFrame(() => { postMessage('a', '*'); postMessage('b', '*'); });");
+    const loop = browser.event_loop orelse return error.NoEventLoop;
+    // A frame first, so the next is not starved (100 ms), one turn at a
+    // time: once it has run, the clock stands at it.
+    _ = try browser.evaluateScript("requestAnimationFrame(() => { framed = true; });");
+    var turns: usize = 0;
+    while (!try truthy(browser, "framed")) : (turns += 1) {
+        if (turns == 2000) return error.TimedOut;
+        _ = loop.runOnceBlocking(1);
+    }
+    var scenario: Scenario = .{ .browser = browser, .loop = loop };
+    scenario.start();
     try runUntil(browser, "log.length === 3");
+    if (scenario.failed) |err| return err;
     const log = try logOf(browser);
     defer testing.allocator.free(log);
+    // Chromium's BeginMainFrame, posted at the vsync, runs behind 'm' (posted
+    // before it) and ahead of 'n' (posted after).
     try testing.expectEqualStrings("m raf n", log);
 }
 

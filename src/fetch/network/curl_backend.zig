@@ -28,6 +28,7 @@ const curl_options = @import("curl_options");
 const curl_error = @import("curl_error.zig");
 const platform = @import("platform");
 const kit_curl = @import("kit_curl_share");
+const scheduler = @import("scheduler.zig");
 const content_coding = @import("../content_coding/root.zig");
 
 // =============================================================================
@@ -196,6 +197,19 @@ pub const LibcurlBackend = struct {
         /// The easy handle the callbacks read for, so the header callback
         /// can keep its connection from being reused (`noteHeaderLine`).
         easy: ?*anyopaque = null,
+        /// The network thread's record of the connection of each
+        /// destination that first carried an HTTP/2 request in its current
+        /// turn (`SessionRace`), this transfer's destination, and whether it
+        /// is making a connection of its own rather than waiting for a
+        /// session: `beforeEachRequest` holds back a request whose own new
+        /// connection lost that race (`join_session`). Set by the network
+        /// thread before it adds the transfer (`Transfer.raceFor`).
+        session_race: ?*scheduler.SessionRace = null,
+        destination: []const u8 = "",
+        racing: bool = false,
+        /// Held back to join its destination's session: the network thread
+        /// adds the transfer again, to wait for that connection.
+        join_session: bool = false,
         /// The request was a HEAD: its response's Content-Length describes a
         /// body that is not sent.
         head_request: bool = false,
@@ -768,6 +782,29 @@ pub const Transfer = struct {
     /// the transfer, between curl calls.
     pub fn connectionSpeaksHttp2(self: *const Transfer) bool {
         return self.ctx.connection_http2;
+    }
+
+    /// Before the network thread adds the transfer: its `race`, its
+    /// destination (BORROWED for as long as it is added) and whether it
+    /// makes a connection of its own (`CallbackContext.session_race`).
+    pub fn raceFor(self: *Transfer, race: *scheduler.SessionRace, destination: []const u8, racing: bool) void {
+        self.ctx.session_race = race;
+        self.ctx.destination = destination;
+        self.ctx.racing = racing;
+    }
+
+    /// Its request was held back to join its destination's session
+    /// (`CallbackContext.join_session`): it is to be added again.
+    pub fn joinsSession(self: *const Transfer) bool {
+        return self.ctx.join_session;
+    }
+
+    /// Ready to be added again after `joinsSession`: its next connection is
+    /// kept as any other.
+    pub fn rejoin(self: *Transfer) void {
+        self.ctx.join_session = false;
+        self.ctx.connection_http2 = false;
+        kit_curl.multi.setReuse(self.handle, true);
     }
 
     /// Release the handle and everything the transfer still holds. A
@@ -1445,7 +1482,24 @@ test "the reason-phrase is the status line after its code, whatever it holds" {
 fn beforeEachRequest(clientp: ?*anyopaque, _: [*c]u8, _: [*c]u8, _: c_int, _: c_int) callconv(.c) c_int {
     const ctx: *LibcurlBackend.CallbackContext = @ptrCast(@alignCast(clientp.?));
     ctx.connection_http2 = negotiatedHttp2(@ptrCast(ctx.easy.?));
-    const goes = !ctx.require_http2 or ctx.connection_http2;
+    // Two handshakes of a burst to one destination can finish in the same
+    // turn of the network thread, before it hears of either (scheduler.zig
+    // NetworkThread.joinSession runs after the turn): the first connection
+    // whose ALPN chose h2 carries the destination's requests, and a request
+    // about to go out on another new connection of the same race is held
+    // back - its connection not kept - to become a stream of the first.
+    // Chromium closes such a connection too (HttpStreamFactory::Job::
+    // OnSpdySessionAvailable: connection_->ResetAndCloseSocket()).
+    var joins = false;
+    if (ctx.connection_http2) if (ctx.session_race) |race| {
+        const connection = kit_curl.multi.connectionId(ctx.easy.?);
+        if (!race.claim(ctx.destination, connection) and ctx.racing) {
+            ctx.join_session = true;
+            kit_curl.multi.setReuse(ctx.easy.?, false);
+            joins = true;
+        }
+    };
+    const goes = !joins and (!ctx.require_http2 or ctx.connection_http2);
     if (goes) ctx.requests_sent +|= 1;
     return if (goes) curl.c.CURL_PREREQFUNC_OK else curl.c.CURL_PREREQFUNC_ABORT;
 }

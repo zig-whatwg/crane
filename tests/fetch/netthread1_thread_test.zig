@@ -23,6 +23,8 @@ const LoopbackListener = @import("loopback_listener").LoopbackListener;
 /// - `/big`: `big_len` bytes, written as fast as the client reads, counted
 ///   in `written`;
 /// - `/huge`: `huge_len` bytes, the same way;
+/// - `/stepped`: `huge_len` bytes, the same way, but only as far as the test
+///   allows (`allow`: `step_len` more at a time, waking the writer);
 /// - anything else: "ok".
 const Server = struct {
     listener: LoopbackListener,
@@ -32,10 +34,36 @@ const Server = struct {
     go_a: std.atomic.Value(bool) = .init(false),
     go_b: std.atomic.Value(bool) = .init(false),
     written: std.atomic.Value(u64) = .init(0),
+    /// The steps of `/stepped` the test has allowed: a futex word, so the
+    /// writer waits for the test's step, not a sleep of its own (a sleep's
+    /// end is late at a low QoS, and every step waited for one).
+    steps: std.atomic.Value(u32) = .init(0),
     stopping: std.atomic.Value(bool) = .init(false),
 
     const big_len: u64 = 8 * 1024 * 1024;
     const huge_len: u64 = 32 * 1024 * 1024;
+    const step_len: u64 = 256 * 1024;
+
+    /// Let `/stepped` write `step_len` more bytes.
+    fn allow(self: *Server) void {
+        _ = self.steps.fetchAdd(1, .release);
+        std.testing.io.futexWake(u32, &self.steps.raw, std.math.maxInt(u32));
+    }
+
+    /// Wait until `/stepped` may write up to `end`, or the server stops.
+    fn waitForStep(self: *Server, end: u64) bool {
+        while (true) {
+            if (self.stopping.load(.acquire)) return false;
+            const steps = self.steps.load(.acquire);
+            if (end <= @as(u64, steps) * step_len) return true;
+            // A spurious or missed wake is caught by the bound: the stop is
+            // seen within 50 ms.
+            std.testing.io.futexWaitTimeout(u32, &self.steps.raw, steps, .{ .duration = .{
+                .raw = .fromNanoseconds(50 * std.time.ns_per_ms),
+                .clock = .awake,
+            } }) catch {};
+        }
+    }
 
     fn start(self: *Server) !void {
         self.* = .{ .listener = try LoopbackListener.open(.{}) };
@@ -47,6 +75,7 @@ const Server = struct {
         self.stopping.store(true, .release);
         self.go_a.store(true, .release);
         self.go_b.store(true, .release);
+        std.testing.io.futexWake(u32, &self.steps.raw, std.math.maxInt(u32));
         self.listener.stop();
         if (self.accept_thread) |t| t.join();
         self.listener.close();
@@ -91,12 +120,13 @@ const Server = struct {
             const is_b = std.mem.eql(u8, path, "/b");
             const is_big = std.mem.eql(u8, path, "/big");
             const is_huge = std.mem.eql(u8, path, "/huge");
+            const is_stepped = std.mem.eql(u8, path, "/stepped");
             reader.interface.toss(end);
             _ = self.arrived.fetchAdd(1, .acq_rel);
             if (is_a) while (!self.go_a.load(.acquire)) clock.sleep(std.time.ns_per_ms / 2);
             if (is_b) while (!self.go_b.load(.acquire)) clock.sleep(std.time.ns_per_ms / 2);
-            if (is_big or is_huge) {
-                const len = if (is_huge) huge_len else big_len;
+            if (is_big or is_huge or is_stepped) {
+                const len = if (is_big) big_len else huge_len;
                 var head_buf: [128]u8 = undefined;
                 const h = std.fmt.bufPrint(&head_buf, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {d}\r\n\r\n", .{len}) catch return;
                 writer.interface.writeAll(h) catch return;
@@ -106,6 +136,7 @@ const Server = struct {
                 while (left > 0) {
                     if (self.stopping.load(.acquire)) return;
                     const n: usize = @intCast(@min(left, piece.len));
+                    if (is_stepped and !self.waitForStep(self.written.load(.acquire) + n)) return;
                     writer.interface.writeAll(piece[0..n]) catch return;
                     writer.interface.flush() catch return;
                     _ = self.written.fetchAdd(n, .acq_rel);
@@ -330,16 +361,34 @@ test "a streamed body crosses from the network thread to its agent without a cop
     defer scheduler.deinit();
     var agent_side: Counting = .{ .parent = testing.allocator };
 
-    var huge_buf: [64]u8 = undefined;
-    var huge = get(try server.url(&huge_buf, "/huge"));
-    huge.network = &context;
+    var stepped_buf: [64]u8 = undefined;
+    var stepped = get(try server.url(&stepped_buf, "/stepped"));
+    stepped.network = &context;
     var collect: Collect = .{};
-    _ = try scheduler.startStreaming(agent_side.allocator(), &huge, collect.client());
+    _ = try scheduler.startStreaming(agent_side.allocator(), &stepped, collect.client());
     // The job is made; from here on the agent's allocator sees nothing more.
     const agent_blocks = agent_side.blocks.load(.acquire);
     const thread_bytes = thread_side.bytes.load(.acquire);
+    // The server, the thread and the agent in step: the server writes its
+    // next 256 KiB only once the agent has been handed everything before it,
+    // by a pump that has returned, so the emptied buffers are back with the
+    // thread (`Exchange.recycle`) and the thread is never more than one step
+    // ahead of them. What it allocates is then the few buffers one step
+    // needs, however the host schedules the three threads: a timeline copy
+    // allocated 1.2-2.1 MiB in each of 60 runs, under the starvation load
+    // below and at utility QoS beside 4 busy loops (64 KiB steps allocated
+    // 233 KiB every run, but took up to 93 s there: 512 steps). Running free
+    // the count was the scheduler's: 4-19 MiB for this body under 2 cold
+    // builds, 2 writers and 4 busy loops, and 18 MiB on an idle host with
+    // the agent held 5 ms after each pump, in buffers grown inside one
+    // perform and freed past the spare cap (lane flakes10, queue 232) -
+    // churn the network thread really has when its agent is held up,
+    // queue 258. Starvation load: the launcher at background QoS beside 8
+    // busy loops, 2 cold builds and 2 writers.
     const deadline = clock.monotonicMillis() + 60_000;
     while (!collect.ended and clock.monotonicMillis() < deadline) {
+        const allowed = @as(u64, server.steps.load(.acquire)) * Server.step_len;
+        if (collect.bytes == allowed and allowed < Server.huge_len) server.allow();
         _ = scheduler.pump();
         scheduler.waitForSockets(5);
     }

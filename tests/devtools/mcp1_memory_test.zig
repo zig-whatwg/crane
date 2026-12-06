@@ -154,10 +154,17 @@ test "take_heapsnapshot: saves valid V8 snapshot, normalizes extension, enforces
     r = try h.tool("take_heapsnapshot", "{\"pageId\":1,\"filePath\":\"   \"}");
     try testing.expect(r.is_error);
 
-    // 8. Blocked by an open dialog, then succeeds once dismissed (an alert
-    // firing after evaluate_script's wait window stays open).
-    r = try h.tool("evaluate_script", "{\"pageId\":1,\"function\":\"() => { setTimeout(() => alert('hold'), 400); return 1; }\"}");
+    // 8. Blocked by an open dialog, then succeeds once dismissed. The alert
+    // opens after evaluate_script has returned, over the MCP server's own
+    // CDP session, so no tool's wait answers it: a timer of 400 ms set inside
+    // evaluate_script bet that the call's waits (100 ms for a navigation,
+    // then 100 ms of a quiet DOM) were over, and on a loaded host the alert
+    // came inside them, where evaluate_script's dialogAction accepted it
+    // (queue 259; the shape of mcp1_script_test's fix, lesson
+    // testing-an-event-that-must-come-after-a-calls-waits-is-ordered-after-the-call-not-timed-past-it).
+    r = try h.tool("evaluate_script", "{\"pageId\":1,\"function\":\"() => { window.hold = () => alert('hold'); return 1; }\"}");
     try testing.expect(!r.is_error);
+    try h.evaluateBetweenCalls("setTimeout(hold)");
     var tries: u32 = 0;
     while (tries < 100) : (tries += 1) {
         try h.settle(50);
