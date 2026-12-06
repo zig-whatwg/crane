@@ -8,7 +8,8 @@
 //! network request it hands over; the last ones send such a request through
 //! a Browser's network stack to a TLS server that records the field names in
 //! the order they arrive, so curl's own placement is pinned too: Host first
-//! on HTTP/1.1 (curl's), then the list in its order.
+//! on HTTP/1.1 (curl's), then the list in its order - but Connection last,
+//! curl's slot for it, until queue 248's HTTP/2 batch ([ruling net2-10]).
 //!
 //! Accept is Chrome's string listing only what this build decodes ([ruling
 //! net2-7] Q3): the testing platform's kit decoders take PNG/APNG and SVG but
@@ -146,6 +147,10 @@ test "a cross-site CORS preflight: the network service's own order, with Accept-
     defer request.deinit();
     try request.setMethod("PUT");
     request.mode = .cors;
+    // fetch()'s request: its unsafe-request flag makes main fetch take the
+    // CORS-with-preflight branch for a method or header CORS does not
+    // safelist (main fetch step 12).
+    request.unsafe_request = true;
     request.body = .{ .bytes = "{}" };
     try request.header_list.append("X-Custom", "1");
     try request.header_list.append("Content-Type", "application/json");
@@ -224,11 +229,17 @@ fn sendStylesheet(protocols: h2.Protocols, buffer: []u8) ![]const u8 {
     return buffer[0..arrived.len];
 }
 
-test "on HTTP/1.1 the server reads Host, then Connection, then the list in Chrome's order" {
+test "on HTTP/1.1 the server reads Host, then the list in Chrome's order - and Connection last, where curl writes it" {
     if (!kit.trust.enabled) return error.SkipZigTest;
     var buffer: [1024]u8 = undefined;
     const arrived = try sendStylesheet(.http1_only, &buffer);
-    try testing.expectEqualStrings("Host\nConnection\nsec-ch-ua-platform\nUser-Agent\nsec-ch-ua\nsec-ch-ua-mobile\nAccept\nSec-Fetch-Site\nSec-Fetch-Mode\nSec-Fetch-Dest\nReferer\nAccept-Encoding\nAccept-Language\n", arrived);
+    // KNOWN DIFFERENCE from Chrome ([ruling net2-10]): Chrome sends
+    // Connection second, after Host; curl 8.18 skips a custom Connection
+    // field in its custom headers and writes it in its own last slot,
+    // H1_HD_CONNECTION (lib/http.c http_add_connection_hd). Queue 248's
+    // HTTP/2 batch patches Crane's curl fork to send it in its list place,
+    // and flips this expectation to "Host\nConnection\n...".
+    try testing.expectEqualStrings("Host\nsec-ch-ua-platform\nUser-Agent\nsec-ch-ua\nsec-ch-ua-mobile\nAccept\nSec-Fetch-Site\nSec-Fetch-Mode\nSec-Fetch-Dest\nReferer\nAccept-Encoding\nAccept-Language\nConnection\n", arrived);
 }
 
 test "on HTTP/2 the fields follow curl's pseudo-header fields in the same order, lowercased, without Connection" {

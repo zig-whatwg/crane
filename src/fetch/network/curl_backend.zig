@@ -458,13 +458,17 @@ pub const LibcurlBackend = struct {
         // so on HTTP/1.1 curl writes `Host:` from the URL first, before every
         // listed line - where Chrome's BuildRequestHeaders puts it - and on
         // HTTP/2 turns it into :authority. Connection is Fetch's (step 8.20's
-        // `keep-alive`) and wire_order puts it first in the list, so it goes
-        // out second on HTTP/1.1; curl drops it, as a connection-specific
-        // field, on HTTP/2 (lib/http2.c). Were curl to add a field of its own
-        // between them (an `Accept: */*` for a list without Accept, a form
-        // Content-Type, `Expect`), the order would break:
-        // tests/html/net2_header_order_test.zig reads the bytes a server
-        // receives and fails on a Host out of place.
+        // `keep-alive`) and wire_order puts it first in the list, where
+        // Chrome sends it (second, after Host) - but curl 8.18 skips a custom
+        // Connection field among the custom headers and writes it in its
+        // last slot, H1_HD_CONNECTION (lib/http.c http_add_connection_hd):
+        // on HTTP/1.1 it goes out last, a known difference until queue 248's
+        // HTTP/2 batch patches Crane's curl fork ([ruling net2-10]); on
+        // HTTP/2 curl drops it as a connection-specific field. Were curl to
+        // add a field of its own among them (an `Accept: */*` for a list
+        // without Accept, a form Content-Type, `Expect`), the order would
+        // break: tests/fetch/net2_header_order_test.zig reads the field names
+        // a server receives, Host's place included.
         var has_content_type = false;
         var has_content_length = false;
         for (request.headers) |header| {

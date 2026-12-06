@@ -28,8 +28,10 @@
 //!      Accept-Language, then Cookie.
 //!
 //! Host is curl's, never Fetch's: curl writes it first on HTTP/1.1 and turns
-//! it into :authority on HTTP/2, where it also drops Connection (curl_backend
-//! says so at the call). A CORS preflight is built whole by the network
+//! it into :authority on HTTP/2, where it also drops Connection. On HTTP/1.1
+//! curl writes Connection last whatever its place in the list, until queue
+//! 248's HTTP/2 batch patches Crane's curl fork ([ruling net2-10];
+//! curl_backend says so at the call). A CORS preflight is built whole by the network
 //! service (services/network/cors/preflight_controller.cc), in one order of
 //! its own.
 
