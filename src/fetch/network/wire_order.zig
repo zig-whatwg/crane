@@ -69,10 +69,142 @@ pub const Facts = struct {
 /// Put `headers` (the header list's entries, then step 8's) in Chrome's order,
 /// in place. `Header` has a `name` field.
 pub fn order(allocator: std.mem.Allocator, comptime Header: type, headers: []Header, facts: Facts) !void {
-    // TODO(net2 247): the layers - the red run's stub leaves Fetch's order.
-    _ = allocator;
-    _ = headers;
-    _ = facts;
+    if (headers.len < 2) return;
+    const keys = try allocator.alloc(Key, headers.len);
+    defer allocator.free(keys);
+    if (facts.initiator == .preflight) {
+        for (headers, 0..) |h, i| keys[i] = .{ .layer = 0, .rank = preflightRank(h.name), .index = i };
+    } else {
+        // The renderer's map: the request's own fields in their order, then
+        // the hints, then User-Agent (header_map_order.zig says why this
+        // order). A navigation has no map: the browser builds its fields.
+        var map_names: std.ArrayListUnmanaged([]const u8) = .empty;
+        defer map_names.deinit(allocator);
+        var map_members: std.ArrayListUnmanaged(usize) = .empty;
+        defer map_members.deinit(allocator);
+        if (facts.initiator != .navigation) {
+            for (headers, 0..) |h, i| if (inMap(h.name, i, facts)) {
+                try map_names.append(allocator, h.name);
+                try map_members.append(allocator, i);
+            };
+            for (client_hint_names) |hint| for (headers, 0..) |h, i| {
+                if (i >= facts.list_len and std.ascii.eqlIgnoreCase(h.name, hint)) {
+                    try map_names.append(allocator, h.name);
+                    try map_members.append(allocator, i);
+                }
+            };
+            if (facts.initiator != .worker_script) for (headers, 0..) |h, i| {
+                if (i >= facts.list_len and std.ascii.eqlIgnoreCase(h.name, "user-agent")) {
+                    try map_names.append(allocator, h.name);
+                    try map_members.append(allocator, i);
+                }
+            };
+        }
+        for (headers, 0..) |h, i| keys[i] = classify(h.name, i, facts);
+        if (map_names.items.len > 0) {
+            const positions = try header_map_order.iterationOrder(allocator, map_names.items);
+            defer allocator.free(positions);
+            for (positions, 0..) |member, position| keys[map_members.items[member]] = .{ .layer = 1, .rank = @intCast(position), .index = map_members.items[member] };
+        }
+    }
+    std.mem.sort(Key, keys, {}, Key.lessThan);
+    const copy = try allocator.dupe(Header, headers);
+    defer allocator.free(copy);
+    for (keys, 0..) |key, i| headers[i] = copy[key.index];
+}
+
+const Key = struct {
+    layer: u8,
+    rank: u32,
+    /// Its place in Fetch's list: the tie-break that keeps the sort stable.
+    index: usize,
+
+    fn lessThan(_: void, a: Key, b: Key) bool {
+        if (a.layer != b.layer) return a.layer < b.layer;
+        if (a.rank != b.rank) return a.rank < b.rank;
+        return a.index < b.index;
+    }
+};
+
+/// Client Hints Infrastructure's low-entropy hints, in the order Chrome's
+/// renderer adds them.
+const client_hint_names = [_][]const u8{ "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform" };
+
+fn eql(a: []const u8, b: []const u8) bool {
+    return std.ascii.eqlIgnoreCase(a, b);
+}
+
+/// Whether header `i` is one of the request's own fields that a renderer
+/// keeps in its map: every field of the header list except Fetch's default
+/// Accept and Accept-Language, which Chrome appends outside it.
+fn inMap(name: []const u8, i: usize, facts: Facts) bool {
+    if (i >= facts.list_len) return false;
+    if (facts.accept_by_fetch and eql(name, "accept")) return false;
+    if (facts.accept_language_by_fetch and eql(name, "accept-language")) return false;
+    return true;
+}
+
+/// Every header's layer and rank but the map's members, which `order` ranks
+/// by the map's iteration order.
+fn classify(name: []const u8, i: usize, facts: Facts) Key {
+    const listed = i < facts.list_len;
+    const at = struct {
+        fn key(layer: u8, rank: u32, index: usize) Key {
+            return .{ .layer = layer, .rank = rank, .index = index };
+        }
+    }.key;
+    // L0: the transaction's own (BuildRequestHeaders).
+    if (eql(name, "connection")) return at(0, 0, i);
+    if (!listed) {
+        if (eql(name, "content-length") or eql(name, "transfer-encoding")) return at(0, 1, i);
+        if (eql(name, "pragma")) return at(0, 2, i);
+        if (eql(name, "cache-control")) return at(0, 3, i);
+        if (eql(name, "authorization")) return at(0, 4, i);
+        if (eql(name, "proxy-authorization")) return at(0, 5, i);
+    }
+    switch (facts.initiator) {
+        .navigation => {
+            // L1: NavigationRequest::Create.
+            for (client_hint_names, 0..) |hint, r| if (!listed and eql(name, hint)) return at(1, @intCast(r), i);
+            if (eql(name, "upgrade-insecure-requests")) return at(1, 3, i);
+            if (eql(name, "user-agent")) return at(1, 1000, i);
+            if (!listed and eql(name, "origin")) return at(1, 1001, i);
+            if (eql(name, "accept")) return at(1, 1002, i);
+            if (listed and !(facts.accept_language_by_fetch and eql(name, "accept-language"))) return at(1, 10, i);
+        },
+        .document, .worker, .worker_script => {
+            // L1's tail: the renderer's default Accept (members of the map are
+            // re-ranked by `order`).
+            if (eql(name, "accept")) return at(1, 1_000_000, i);
+            if (listed and !(facts.accept_language_by_fetch and eql(name, "accept-language"))) return at(1, 0, i);
+            if (!listed and eql(name, "origin")) return at(2, 0, i);
+            if (facts.initiator == .worker_script and eql(name, "user-agent")) return at(3, 1, i);
+        },
+        .preflight => unreachable,
+    }
+    // L2: the network service's Fetch Metadata.
+    if (eql(name, "sec-fetch-site")) return at(2, 1, i);
+    if (eql(name, "sec-fetch-mode")) return at(2, 2, i);
+    if (eql(name, "sec-fetch-user")) return at(2, 3, i);
+    if (eql(name, "sec-fetch-dest")) return at(2, 4, i);
+    if (eql(name, "sec-purpose")) return at(2, 5, i);
+    // L3: URLRequestHttpJob.
+    if (eql(name, "referer")) return at(3, 0, i);
+    if (eql(name, "accept-encoding")) return at(3, 2, i);
+    if (eql(name, "accept-language")) return at(3, 3, i);
+    if (eql(name, "cookie")) return at(3, 4, i);
+    // Anything else step 8 added (the cache's validators, ...) after them.
+    return at(4, 0, i);
+}
+
+/// services/network/cors/preflight_controller.cc's order, as Chrome 157 sent
+/// it: Connection, Accept, Access-Control-Request-Method and -Headers,
+/// Origin, User-Agent, Sec-Fetch-Mode, -Site, -Dest, Referer,
+/// Accept-Encoding, Accept-Language.
+fn preflightRank(name: []const u8) u32 {
+    const names = [_][]const u8{ "connection", "accept", "access-control-request-method", "access-control-request-headers", "origin", "user-agent", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-dest", "referer", "accept-encoding", "accept-language" };
+    for (names, 0..) |n, r| if (eql(name, n)) return @intCast(r);
+    return names.len;
 }
 
 // ---- tests: each kind's input is the list Crane's fetch assembles for it
