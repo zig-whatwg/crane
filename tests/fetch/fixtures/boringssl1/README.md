@@ -43,3 +43,24 @@ openssl x509 -req -in leaf.csr -CA inter-from-root.pem -CAkey inter.key -set_ser
 openssl x509 -req -in leaf.csr -CA root.pem -CAkey root.key -set_serial 202 -out leaf-sha1.pem -days $D -sha1 -extfile leaf.ext
 openssl x509 -req -in leaf.csr -CA root.pem -CAkey root.key -set_serial 203 -out leaf-sha256.pem -days $D -sha256 -extfile leaf.ext
 ```
+
+## The handshake server's certificate (step 6)
+
+| File | Subject | Issuer | Use |
+|---|---|---|---|
+| server-root.pem | O=Crane tests, CN=boringssl1 Server Root (ECDSA P-256, CA) | itself | the trust anchor the test's Browser adds |
+| server-leaf.pem, server-leaf.key | CN=boringssl1.test, SAN DNS:boringssl1.test (ECDSA P-256, serverAuth) | Server Root | tests/fetch/boringssl1_handshake_server.zig's certificate and key |
+
+The leaf's key protects nothing: it exists so the loopback server can sign its
+handshake. The root's key was not kept.
+
+```sh
+# leaf.ext: basicConstraints=critical,CA:FALSE; keyUsage=critical,digitalSignature;
+#           extendedKeyUsage=serverAuth; subjectAltName=DNS:boringssl1.test;
+#           subjectKeyIdentifier=hash; authorityKeyIdentifier=keyid
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout server-root.key -out server-root.pem -days 36500 \
+  -subj "/O=Crane tests/CN=boringssl1 Server Root" -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign" -addext "subjectKeyIdentifier=hash"
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout server-leaf.key -out server-leaf.csr -subj "/O=Crane tests/CN=boringssl1.test"
+openssl x509 -req -in server-leaf.csr -CA server-root.pem -CAkey server-root.key -set_serial 301 -out server-leaf.pem -days 36500 -sha256 -extfile leaf.ext
+```
