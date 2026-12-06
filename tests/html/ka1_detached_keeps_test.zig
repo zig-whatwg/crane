@@ -133,13 +133,24 @@ test "ka1 RED: CSSStyleSheet.replace() called on a removed frame's sheet is coll
     }.f);
 }
 
-test "ka1 RED: AbortSignal.timeout() made in a detached frame realm is collected once its timer fires - live AbortSignal 0 after gc, the frame's Window held" {
+test "ka1 RED: AbortSignal.timeout() made in a detached frame realm is collected - live AbortSignal 0 after gc, the frame's Window held" {
     try helpers.onFreshThread(struct {
         fn f() !void {
-            // The timer is the realm's (ctx.timer), which a detach leaves:
-            // it fires, and the signal's keep - taken in the detached realm
-            // - ends then.
+            // Its document is gone: HTML "run steps after a timeout" waits for
+            // a document fully active again, which never comes, so nothing is
+            // armed and nothing holds the signal ([ruling keepaudit1-7] (a)).
+            // At main a timer on the realm's own timer held it until it fired.
             try expectCollectedAfterDetach("AbortSignal", "fw.AbortSignal.timeout(0);");
+        }
+    }.f);
+}
+
+test "ka1 RED: AbortSignal.timeout(1e9) made in a frame just removed is collected, and the loop goes idle - live AbortSignal 0 after gc, the frame's Window held" {
+    try helpers.onFreshThread(struct {
+        fn f() !void {
+            // Called after the removal destroyed the document, before its
+            // realm's detach: no timer is armed, so the loop settles at once.
+            try expectCollected("AbortSignal", "", "w0.AbortSignal.timeout(1e9);");
         }
     }.f);
 }
@@ -325,6 +336,34 @@ test "ka1 GUARD: a worker's FileReader whose worker closes mid-read goes with th
             try collect(browser);
             try expectPage(browser, "heard", "1");
             try testing.expectEqual(@as(usize, 0), liveOf(browser, "FileReader"));
+        }
+    }.f);
+}
+
+test "ka1 GUARD: AbortSignal.timeout() in a dedicated worker still aborts" {
+    try helpers.onFreshThread(struct {
+        fn f() !void {
+            const browser = try openPage();
+            defer browser.deinit();
+            // A worker's global keeps its own timers (its realm's timer,
+            // whose clock stands still while the worker is suspended), not a
+            // Window's map: the signal still times out there.
+            try run(browser, "globalThis.heard = '';" ++
+                "{ const src = \"AbortSignal.timeout(10).onabort = (e) => postMessage(e.target.reason.name);\";" ++
+                "  const w = new Worker('data:text/javascript,' + encodeURIComponent(src)); w.onmessage = (e) => { heard = e.data; }; globalThis.w = w; }");
+            // Wait for the condition, not a time (a running worker keeps the
+            // loop from going idle): bounded by loop_settle's net.
+            const realm = browser.getRealm() orelse return error.NoRealm;
+            var waited_ms: u64 = 0;
+            while (waited_ms < loop_settle.bound_ms) : (waited_ms += 10) {
+                const text = try engine.evaluateClassicScriptToString(realm, .{ .utf8 = "heard" }, "", null, testing.allocator, .{ .report = logReporter });
+                defer testing.allocator.free(text);
+                if (text.len != 0) break;
+                _ = try browser.runEventLoopBlocking(10);
+            }
+            try expectPage(browser, "heard", "TimeoutError");
+            try run(browser, "w.terminate(); w = null;");
+            try loop_settle.settle(browser);
         }
     }.f);
 }
@@ -523,6 +562,15 @@ test "ka1 GUARD: AbortSignal.timeout() in a page the back/forward cache keeps st
     const timing = try bfEval(realm, "'aborted ' + (aborted > 0) + ', armed ' + armedAt + ', hidden ' + hidden + ', shown ' + shown + ', aborted at ' + aborted");
     defer testing.allocator.free(timing);
     if (!std.mem.startsWith(u8, timing, "aborted true")) {
+        std.debug.print("bfcache AbortSignal.timeout: {s}\n", .{timing});
+        return error.TestUnexpectedResult;
+    }
+    // HTML "run steps after a timeout" step 4.1: 300 ms of the document's
+    // fully active time, "not necessarily consecutively" - the 500 ms it
+    // spent cached do not count, and it aborted after it was shown again.
+    const fully_active = try bfEval(realm, "String(shown - hidden >= 500 && aborted > shown && (hidden - armedAt) + (aborted - shown) >= 300)");
+    defer testing.allocator.free(fully_active);
+    if (!std.mem.eql(u8, fully_active, "true")) {
         std.debug.print("bfcache AbortSignal.timeout: {s}\n", .{timing});
         return error.TestUnexpectedResult;
     }
