@@ -53,6 +53,16 @@ pub fn link(b: *std.Build, module: *std.Build.Module, resolved: *const Resolved,
     _ = request;
 }
 
+/// The C++ standard library a product of this engine holds (the protocol's
+/// `CxxLibrary`): none of its own - QuickJS is C. Never asked yet: the
+/// adapter resolves to unavailable, and the protocol asks only an engine that
+/// can be built.
+pub fn cxxLibrary(b: *std.Build, resolved: *const Resolved) ?engine_build.CxxLibrary {
+    _ = b;
+    _ = resolved;
+    return null;
+}
+
 /// No startup data: a program that runs this engine reads nothing beside
 /// itself (`facts.startup` is null, so the protocol never asks).
 pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.StartupRequest) ?*std.Build.Step {

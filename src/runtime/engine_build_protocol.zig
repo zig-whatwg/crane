@@ -23,6 +23,7 @@
 //!   pub const Resolved = struct { ... };      // what this build links
 //!   pub fn resolve(b: *std.Build, target: std.Build.ResolvedTarget, options: Options) Resolution(Resolved)
 //!   pub fn link(b: *std.Build, module: *std.Build.Module, resolved: *const Resolved, request: LinkRequest) void
+//!   pub fn cxxLibrary(b: *std.Build, resolved: *const Resolved) ?CxxLibrary
 //!   pub fn addStartupData(b: *std.Build, options: Options, request: StartupRequest) ?*std.Build.Step
 //!   pub const facts: Facts = .{ ... };
 //!
@@ -83,6 +84,36 @@ pub const LinkRequest = struct {
     /// Compile in the engine's live-handle accounting: for the one binary
     /// that reports it, never a product.
     handle_accounting: bool = false,
+};
+
+/// The C++ standard library a product that links the engine holds: the
+/// engine's own, whatever other C++ the product compiles. A binary holds ONE
+/// C++ library: two (each with its own runtime - operator new and delete,
+/// the __cxa_* functions, the exception type info) clash at link time, as a
+/// thread-sanitized build's two did over the __cxa_guard functions on Linux
+/// (engines/v8/engine_build.zig `addSource`). So every other C++ source the
+/// product compiles - the platform kit's network TLS library (kit/curl's
+/// BoringSSL, queue 276) - compiles against this one and links it, as
+/// Chromium compiles BoringSSL against the libc++ it links into Chrome
+/// (build/config/c++/BUILD.gn, use_custom_libcxx). What it is per engine:
+/// V8's archives bring Chromium's libc++ (std::__Cr), its headers and its
+/// archive; an engine of the system (JavaScriptCore on iOS and macOS) links
+/// the SDK's libc++ (libc++.tbd), whose headers are the SDK's own.
+/// docs/engine-protocol.md 7b.
+pub const CxxLibrary = struct {
+    /// What every C++ source compiled against the library is given: its
+    /// configuration's -D macros, and what keeps any other C++ library's
+    /// headers out (-nostdinc++).
+    flags: []const []const u8,
+    /// The library's headers, as -I directories before any other.
+    include_dirs: []const std.Build.LazyPath,
+    /// What an artifact that holds such C++ links for it: the library's
+    /// archives, or its shared libraries by path. An artifact that links the
+    /// engine links these already; one that does not (a test of the kit
+    /// alone) links them from here.
+    link_objects: []const std.Build.LazyPath,
+    /// System libraries an artifact links for it (the SDK's `c++`).
+    system_libraries: []const []const u8 = &.{},
 };
 
 /// How a set of artifacts links the build's engine: the engine, and what
@@ -304,6 +335,7 @@ fn checkAdapter(comptime name: []const u8, comptime A: type) void {
     conforms(who, A, "isDefaultFor", fn (std.Target) bool);
     conforms(who, A, "resolve", fn (*std.Build, std.Build.ResolvedTarget, A.Options) Resolution(A.Resolved));
     conforms(who, A, "link", fn (*std.Build, *std.Build.Module, *const A.Resolved, LinkRequest) void);
+    conforms(who, A, "cxxLibrary", fn (*std.Build, *const A.Resolved) ?CxxLibrary);
     conforms(who, A, "addStartupData", fn (*std.Build, A.Options, StartupRequest) ?*std.Build.Step);
     if (!@hasDecl(A, "facts") or @TypeOf(A.facts) != Facts) @compileError(who ++ " lacks `pub const facts: engine_build.Facts`");
 }
@@ -390,6 +422,7 @@ pub const Engine = struct {
     const VTable = struct {
         apply: *const fn (state: *const anyopaque, adapter_options: *std.Build.Step.Options) void,
         link: *const fn (state: *const anyopaque, b: *std.Build, module: *std.Build.Module, request: LinkRequest) void,
+        cxxLibrary: *const fn (state: *const anyopaque, b: *std.Build) ?CxxLibrary,
         addStartupData: *const fn (state: *const anyopaque, b: *std.Build, request: StartupRequest) ?*std.Build.Step,
     };
 
@@ -420,6 +453,15 @@ pub const Engine = struct {
         if (engine.unavailable != null) return engine.failModule(b, module);
         engine.vtable.link(engine.state, b, module, request);
         if (request.link) engine.linked.put(b.allocator, module, {}) catch @panic("OOM");
+    }
+
+    /// The C++ standard library the product holds (`CxxLibrary`): what any
+    /// other C++ the product compiles is compiled against and links. Null
+    /// when the engine cannot be built (whatever links it fails with the
+    /// adapter's reason, `link`) or brings no C++ library of its own.
+    pub fn cxxLibrary(engine: *const Engine, b: *std.Build) ?CxxLibrary {
+        if (engine.unavailable != null) return null;
+        return engine.vtable.cxxLibrary(engine.state, b);
     }
 
     /// The options module through which the adapter's own tests reach this
@@ -511,11 +553,19 @@ fn vtableOf(comptime A: type) *const Engine.VTable {
                 .unavailable => unreachable,
             }
         }
+        fn cxxLibrary(state: *const anyopaque, b: *std.Build) ?CxxLibrary {
+            const typed: *const State = @ptrCast(@alignCast(state));
+            return switch (typed.resolution) {
+                .ready => |*resolved| A.cxxLibrary(b, resolved),
+                // `Engine.cxxLibrary` asks only an engine that can be built.
+                .unavailable => unreachable,
+            };
+        }
         fn addStartupData(state: *const anyopaque, b: *std.Build, request: StartupRequest) ?*std.Build.Step {
             const typed: *const State = @ptrCast(@alignCast(state));
             return A.addStartupData(b, typed.options, request);
         }
-        const table: Engine.VTable = .{ .apply = apply, .link = link, .addStartupData = addStartupData };
+        const table: Engine.VTable = .{ .apply = apply, .link = link, .cxxLibrary = cxxLibrary, .addStartupData = addStartupData };
     };
     return &functions.table;
 }

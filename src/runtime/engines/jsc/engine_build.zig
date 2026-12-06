@@ -54,6 +54,19 @@ pub fn link(b: *std.Build, module: *std.Build.Module, resolved: *const Resolved,
     _ = request;
 }
 
+/// The C++ standard library a product of this engine holds (the protocol's
+/// `CxxLibrary`). TODO(JavaScriptCore adapter, when iOS builds resume): the
+/// SDK's libc++ - JavaScriptCore is the system's and links the SDK's libc++
+/// (libc++.tbd, system library "c++"), so other C++ in the product compiles
+/// against the SDK's own headers (usr/include/c++/v1 under the sysroot) and
+/// links `c++`. Never asked yet: the adapter resolves to unavailable, and the
+/// protocol asks only an engine that can be built.
+pub fn cxxLibrary(b: *std.Build, resolved: *const Resolved) ?engine_build.CxxLibrary {
+    _ = b;
+    _ = resolved;
+    return null;
+}
+
 /// No startup data: a program that runs this engine reads nothing beside
 /// itself (`facts.startup` is null, so the protocol never asks).
 pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.StartupRequest) ?*std.Build.Step {
