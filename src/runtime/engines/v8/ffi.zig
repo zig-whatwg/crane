@@ -2120,6 +2120,9 @@ pub extern fn v8_Global_DisposeCallbackValue(global: ?*Value) void;
 /// Tests: how many Globals carry a realm tag, and whether `global` does.
 pub extern fn v8_Debug_RealmTaggedHandleCount() usize;
 pub extern fn v8_Debug_IsRealmTagged(global: ?*Value) bool;
+/// How many weakened tagged handles a detached realm's store keeps,
+/// process-wide (v8_wrapper.cpp retainedTagHandles). For tests.
+pub extern fn v8_Debug_RetainedTagHandleCount() usize;
 /// The wrapper class id on a Global's node: the ledger's kind (low byte) and
 /// the map flags (0x8000 armed, 0x4000 realm-tagged). For tests.
 pub extern fn v8_Debug_HandleClassId(handle: ?*anyopaque) u16;
