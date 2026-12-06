@@ -78,10 +78,6 @@ pub const InternalState = struct {
     /// [[Detached]]: set by close(), and by the transfer steps.
     detached: bool = false,
 
-    /// A task that enables the end again once the port's page is fully
-    /// active waits in its realm's loop (`EnableWhenActive`).
-    enable_queued: bool = false,
-
     /// A port a cross-realm transform made (Streams 8.2, dom.message_ports
     /// `hidden`): what reaches it runs these native steps instead of firing
     /// `message` or `messageerror` - script never holds the port, so no
@@ -180,11 +176,13 @@ fn initWithEnd(
     // The receiver: this port, on its realm's event loop. A realm with no
     // loop to post to (none made it) leaves the end unbound: its messages
     // wait, as for a port whose queue is not enabled.
+    // Its tasks are global tasks of its relevant global (`Owner.global`).
     if (ctx.task_sink) |sink| end.bind(.{
         .sink = sink,
         .receiver = instance,
         .generation = runtime.SlabAllocator.generationOf(instance),
         .hooks = &port_hooks,
+        .global = runtime.global_tasks.crossThreadGlobal(instance),
     });
     // Its document's destruction disentangles it (`disentangleIn`): its
     // realm keeps it on its list of ports.
@@ -534,67 +532,23 @@ const Delivery = struct {
 
     fn steps(data: ?*anyopaque) void {
         const self: *Delivery = @ptrCast(@alignCast(data orelse return));
-        // The event loop runs no task whose document is not fully active;
-        // the message stays queued. Asked in the realm: the question reads
-        // its global. A page the back/forward cache keeps is fully active
-        // again when it is restored: the queue's task waits for that
-        // (`EnableWhenActive`), as Firefox and Safari keep a cached page's
-        // port messages, and Chrome re-posts them to the page's frozen task
-        // queue (MessagePort::Accept, kBackForwardCachePostedMessage) - all
-        // three deliver them once the page is shown. (Chrome evicts the page
+        // The event loop runs no task whose document is not fully active.
+        // The queue's task is a global task of the port's Window
+        // (port_channels.Owner.global), so the loop keeps it while the
+        // back/forward cache keeps the page and runs it once the page is
+        // restored - as Firefox and Safari keep a cached page's port
+        // messages, and Chrome re-posts them to the page's frozen task queue
+        // (MessagePort::Accept, kBackForwardCachePostedMessage): all three
+        // deliver them once the page is shown. (Chrome evicts the page
         // instead for a message to a SharedWorker's port,
         // "sharedworker-message"; Firefox and Safari queue that too, the
-        // majority.)
-        if (!documentIsFullyActive(self.port)) {
-            if (dom.document_activity.inactiveWindowOf(self.port) != null) EnableWhenActive.queue(self.port);
-            return;
-        }
+        // majority.) Asked again here, in the realm - the question reads its
+        // global: a task that runs anyway leaves the message queued for the
+        // next notification.
+        if (!documentIsFullyActive(self.port)) return;
         const message = self.delivery.next() orelse return;
         defer message.destroy();
         deliver(self.port, message);
-    }
-};
-
-/// A port message queue that waits for its page to be fully active again:
-/// a global task naming the port's Window enables the port's end once the
-/// event loop runs it - at the page's restore - and port_channels.End.enable
-/// notifies the port when messages wait. One at a time per port.
-const EnableWhenActive = struct {
-    port: *runtime.Instance,
-    generation: u64,
-    allocator: std.mem.Allocator,
-
-    fn queue(port: *runtime.Instance) void {
-        const internal = getInternal(port) orelse return;
-        if (internal.enable_queued) return;
-        const self = internal.allocator.create(EnableWhenActive) catch return;
-        self.* = .{ .port = port, .generation = runtime.SlabAllocator.generationOf(port), .allocator = internal.allocator };
-        if (!dom.document_activity.queuedUntilFullyActive(port, .internal, run, drop, self)) {
-            internal.allocator.destroy(self);
-            return;
-        }
-        internal.enable_queued = true;
-    }
-
-    fn run(data: ?*anyopaque) void {
-        const self: *EnableWhenActive = @ptrCast(@alignCast(data.?));
-        defer self.allocator.destroy(self);
-        if (runtime.SlabAllocator.generationOf(self.port) != self.generation) return;
-        const internal = getInternal(self.port) orelse return;
-        internal.enable_queued = false;
-        if (internal.end) |end| {
-            if (end.state().enabled) end.enable();
-        }
-    }
-
-    /// Never run: the page left the cache to be destroyed, or the loop
-    /// ended.
-    fn drop(data: ?*anyopaque) void {
-        const self: *EnableWhenActive = @ptrCast(@alignCast(data.?));
-        defer self.allocator.destroy(self);
-        if (runtime.SlabAllocator.generationOf(self.port) != self.generation) return;
-        const internal = getInternal(self.port) orelse return;
-        internal.enable_queued = false;
     }
 };
 
