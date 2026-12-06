@@ -64,6 +64,14 @@ pub const Server = struct {
     /// The last failed handshake's mbedTLS error (0: none), for a test's
     /// message.
     last_error: std.atomic.Value(i32) = .init(0),
+    /// The first request's header field names, in the order they arrived,
+    /// one per line (queue 247: Chrome's wire order). Written by the
+    /// connection that reads the first request before it counts it in
+    /// `requests` (release), so a test that has seen `requests` > 0
+    /// (acquire) reads it whole: `firstRequestNames`.
+    first_names: [4096]u8 = undefined,
+    first_names_len: usize = 0,
+    first_taken: std.atomic.Value(bool) = .init(false),
     thread: ?platform.Thread = null,
 
     pub const Options = struct {
@@ -110,6 +118,14 @@ pub const Server = struct {
     /// The URL of `path` on this server, by the name its certificate holds.
     pub fn url(self: *const Server, buffer: []u8, path: []const u8) ![]const u8 {
         return std.fmt.bufPrint(buffer, "https://localhost:{d}{s}", .{ self.port, path });
+    }
+
+    /// The first request's header field names in arrival order, one per
+    /// line ("" before a request arrives). HTTP/2's pseudo-header fields
+    /// are among them.
+    pub fn firstRequestNames(self: *const Server) []const u8 {
+        if (self.requests.load(.acquire) == 0) return "";
+        return self.first_names[0..self.first_names_len];
     }
 
     pub fn counts(self: *const Server) Counts {
@@ -201,6 +217,9 @@ const Connection = struct {
     pending: [256]i32 = undefined,
     pending_len: usize = 0,
     carried: bool = false,
+    /// On HTTP/2, the stream whose header names this connection records as
+    /// the server's first request (`Server.first_names`); 0 for none.
+    first_stream: i32 = 0,
 
     fn run(context: ?*anyopaque) callconv(.c) void {
         const self: *Connection = @ptrCast(@alignCast(context.?));
@@ -232,6 +251,7 @@ const Connection = struct {
         var callbacks: ?*ng.Callbacks = null;
         if (ng.nghttp2_session_callbacks_new(&callbacks) != 0) return;
         ng.nghttp2_session_callbacks_set_on_frame_recv_callback(callbacks.?, onFrameRecv);
+        ng.nghttp2_session_callbacks_set_on_header_callback(callbacks.?, onHeader);
         const made = ng.nghttp2_session_server_new(&self.session, callbacks.?, self);
         ng.nghttp2_session_callbacks_del(callbacks.?);
         if (made != 0) return;
@@ -274,6 +294,12 @@ const Connection = struct {
                 len += @intCast(r);
             }
             while (std.mem.indexOf(u8, buffer[0..len], "\r\n\r\n")) |end| {
+                if (self.claimFirst()) {
+                    // The request line, then one field per line: its name.
+                    var lines = std.mem.splitSequence(u8, buffer[0..end], "\r\n");
+                    _ = lines.next();
+                    while (lines.next()) |line| if (std.mem.indexOfScalar(u8, line, ':')) |colon| self.recordName(line[0..colon]);
+                }
                 self.noteRequest(0);
                 const rest = len - (end + 4);
                 std.mem.copyForwards(u8, buffer[0..rest], buffer[end + 4 .. len]);
@@ -309,6 +335,27 @@ const Connection = struct {
             at += @intCast(r);
         }
         return true;
+    }
+
+    /// Whether this request is the server's first (the first to ask wins).
+    fn claimFirst(self: *Connection) bool {
+        return self.server.first_taken.cmpxchgStrong(false, true, .acq_rel, .acquire) == null;
+    }
+
+    fn recordName(self: *Connection, name: []const u8) void {
+        const server = self.server;
+        if (server.first_names_len + name.len + 1 > server.first_names.len) return;
+        @memcpy(server.first_names[server.first_names_len..][0..name.len], name);
+        server.first_names[server.first_names_len + name.len] = '\n';
+        server.first_names_len += name.len + 1;
+    }
+
+    fn onHeader(_: *ng.Session, frame: *const ng.FrameHd, name: [*]const u8, namelen: usize, _: [*]const u8, _: usize, _: u8, user_data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Connection = @ptrCast(@alignCast(user_data.?));
+        // Only the first request's (its stream's HEADERS), as it arrives.
+        if (self.first_stream == 0 and self.claimFirst()) self.first_stream = frame.stream_id;
+        if (self.first_stream != 0 and frame.stream_id == self.first_stream) self.recordName(name[0..namelen]);
+        return 0;
     }
 
     fn onFrameRecv(_: *ng.Session, frame: *const ng.FrameHd, user_data: ?*anyopaque) callconv(.c) c_int {
