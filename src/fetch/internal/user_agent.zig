@@ -131,6 +131,32 @@ pub const sec_ch_ua_platform = "\"" ++ platform_name ++ "\"";
 pub const mobile = builtin.abi.isAndroid() or builtin.os.tag == .ios;
 pub const sec_ch_ua_mobile = if (mobile) "?1" else "?0";
 
+/// UA-CH's high-entropy values, as navigator.userAgentData's
+/// getHighEntropyValues states them ([ruling net2-7] Q1: "what Crane
+/// states"). Platform architecture and bitness as Chromium names them
+/// (user_agent_utils.cc GetCpuArchitecture / GetCpuBitness: "arm" or "x86",
+/// "64" or "32").
+pub const architecture = switch (builtin.cpu.arch) {
+    .aarch64, .aarch64_be, .arm, .armeb, .thumb, .thumbeb => "arm",
+    else => "x86",
+};
+pub const bitness = if (@bitSizeOf(usize) == 64) "64" else "32";
+/// The device model: empty off a phone (UA-CH 1.x's example, Chrome's on a
+/// desktop).
+pub const model = "";
+/// The form-factors (UA-CH 3.4): Chrome's "Desktop", "Mobile" on a phone.
+pub const form_factors = if (mobile) "Mobile" else "Desktop";
+/// WoW64-ness: a 32-bit build on 64-bit Windows only; Crane builds none.
+pub const wow64 = false;
+/// The user agent's full version (getHighEntropyValues' uaFullVersion):
+/// Crane's.
+pub const full_version = crane_full_version;
+/// UA-CH 3.10 "get the platform version": the empty string on Linux and
+/// Fuchsia. TODO(platform protocol): macOS, Windows, Android and iOS need the
+/// operating system's version, which no platform operation reports yet;
+/// until one does, Crane states none ("").
+pub const platform_version = "";
+
 test "the default User-Agent: Chrome 157's reduced user agent with Crane's product token appended" {
     const expected = switch (builtin.os.tag) {
         .macos => "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Crane/0.1",
