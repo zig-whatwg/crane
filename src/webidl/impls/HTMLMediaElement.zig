@@ -18,7 +18,7 @@ const same_object = @import("dom").same_object;
 const clock = @import("clock");
 const hooks = dom.media_elements;
 pub const State = interfaces.HTMLMediaElement.State;
-const Kind = enum(u16) { event, failure, read, next_source, release_delay, pause, track_event, select_tracks, track_change, progress_tick, stalled, fatal_network, fatal_decode, playing, resolve_play, reached_end, select };
+const Kind = enum(u16) { event, failure, read, next_source, release_delay, pause, track_event, select_tracks, track_change, progress_tick, stalled, fatal_network, fatal_decode, playing, resolve_play, reached_end, select, deferred_release };
 /// The task source of a media element's task of kind `kind`: HTML queues
 /// every one as a media element task - "queue a media element task", the
 /// media element event task source (4.8.11.1) - except `select`, the
@@ -101,6 +101,19 @@ pub const InternalState = struct {
     /// lazy check, until the next load algorithm (Blink's kFullMedia, reset
     /// by InvokeLoadAlgorithm).
     lazy_resumed: bool = false,
+    /// The preload attribute's none keyword no longer defers this element's
+    /// fetches (`defersFetch`): play() or an explicit load() asked for the
+    /// resource, until a new src starts a load the page did not ask for -
+    /// Blink's ignore_preload_none_, set by load() and play(), cleared when
+    /// the src attribute changes.
+    ignore_preload_none: bool = false,
+    /// While the fetch is deferred (LoadState.fetch_deferred): substep
+    /// 1.3's task has run (`Kind.deferred_release`) - substep 1.4 "wait for
+    /// the task to be run" is over - and a request for the resource
+    /// (`askForResource`) that came before it, which the task then honours
+    /// (Blink's kExecuteOnStopDelayingLoadEventTask). Set by each deferral.
+    deferred_released: bool = false,
+    deferred_asked: bool = false,
 
     fn queue(self: *InternalState, kind: Kind, target: ?*runtime.Instance, name: ?[]const u8) !void {
         return self.activity.queue(@backingInt(kind), self.load.generation, target, name);
@@ -395,6 +408,20 @@ pub const InternalState = struct {
             self.fail();
             return;
         }
+        // Step 6, "If mode is remote", substep 1: the optional deferral.
+        if (try defersFetch(self, instance) and self.load.deferFetch(self.load.generation)) {
+            self.deferred_released = false;
+            self.deferred_asked = false;
+            // Substep 1.2: queue suspend.
+            try self.event("suspend");
+            // Substep 1.3: queue the task that stops delaying the load event.
+            _ = try self.queue(.deferred_release, null, null);
+            return;
+        }
+        try self.startFetch(instance);
+    }
+    /// Step 6, substeps 2 on: the request, and the fetch.
+    fn startFetch(self: *InternalState, instance: *runtime.Instance) !void {
         var cors = try get_crossOrigin(instance);
         defer if (cors) |*value| value.deinit(instance.ctx.allocator);
         const setting = html.script_request.corsSettingFromAttribute(if (cors) |value| value.asSlice() else null);
@@ -409,6 +436,30 @@ pub const InternalState = struct {
         };
         try self.armProgress();
         try self.armStall();
+    }
+    /// Something asked for the resource of an element whose fetch is
+    /// deferred - play(), or its preload attribute leaving the None state:
+    /// substep 1.5's "implementation-defined event". The fetch starts now,
+    /// or, while substep 1.3's task has not run yet (substep 1.4), when it
+    /// runs. Nothing when no fetch is deferred.
+    fn askForResource(self: *InternalState) void {
+        if (self.load.phase != .fetch_deferred) return;
+        if (!self.deferred_released) {
+            self.deferred_asked = true;
+            return;
+        }
+        self.resumeDeferredFetch();
+    }
+    /// Substeps 1.6-1.7, then the fetch (substep 2 on).
+    fn resumeDeferredFetch(self: *InternalState) void {
+        const instance = self.activity.instance orelse return;
+        if (!self.load.resumeFetch(self.load.generation)) return;
+        self.register() catch {
+            self.cancel();
+            return;
+        };
+        self.syncDelay();
+        self.startFetch(instance) catch self.fail();
     }
     fn queueRead(context: *anyopaque) void {
         const self: *InternalState = @ptrCast(@alignCast(context));
@@ -1191,6 +1242,42 @@ fn automaticFeaturesSandboxed(instance: *runtime.Instance) bool {
     const document = common.documentOf(instance) orelse return false;
     return dom.document_scripts.activeSandboxingFlags(document).automatic_features;
 }
+/// Whether the resource fetch algorithm takes step 6's optional substep 1
+/// for this fetch ("If mode is remote"; the expected behaviour "if the user
+/// agent intends to not attempt to fetch the resource until the user requests
+/// it explicitly (e.g. as a way to implement the preload attribute's none
+/// keyword)"): the preload attribute is in the None state and nothing has
+/// asked for the resource. All three browsers take it, and agree on what
+/// asks (golden rule 2; read at chromium 14223f9c, firefox 0fc5992a, WebKit
+/// 3dc2cc4d):
+/// - Blink: HTMLMediaElement::LoadResource -> DeferLoad when
+///   EffectivePreloadType() is kPreloadNone; an autoplay element is
+///   kPreloadAuto there; load() and play() set ignore_preload_none_
+///   (SetIgnorePreloadNone), a new src clears it; SetPlayerPreload ->
+///   StartDeferredLoad when preload leaves none.
+/// - Gecko: HTMLMediaElement::UpdatePreloadAction -> SuspendLoad for
+///   PRELOAD_NONE; autoplay or a playing element is PRELOAD_ENOUGH, an
+///   explicit load() forces PRELOAD_METADATA (mIsDoingExplicitLoad), and a
+///   preload change resumes (ResumeLoad).
+/// - WebKit: m_preload None postpones prepareToPlay, which load() queues and
+///   playback calls.
+/// So an explicit load() fetches in all three (Gecko metadata only - Crane
+/// has no partial preload: it fetches the resource whole). A MediaSource's
+/// object URL is never deferred in Blink or Gecko; Crane's media element
+/// attaches no MediaSource. A lane beacon1 probe (2026-12-05,
+/// tmp/probes/beacon1/b2): Chrome 157, Firefox 161 and Safari 27.0.1 fire
+/// suspend at once for preload=none and do not delay the load event.
+fn defersFetch(self: *InternalState, instance: *runtime.Instance) !bool {
+    if (self.ignore_preload_none or !self.load.paused) return false;
+    var preload = try get_preload(instance);
+    defer preload.deinit(instance.ctx.allocator);
+    if (!std.mem.eql(u8, preload.asSlice(), "none")) return false;
+    // An element that will autoplay preloads as auto (Blink
+    // EffectivePreloadType, Gecko UpdatePreloadAction): the autoplay
+    // attribute, unless the sandbox stops autoplay (`autoplay`).
+    if (try interfaces.Element.call_hasAttribute(instance, .initInterned("autoplay"))) return automaticFeaturesSandboxed(instance);
+    return true;
+}
 fn delaysLoad(document: *runtime.Instance) bool {
     const registry = common.liveRegistry(document.ctx) orelse return false;
     for (registry.entries.toSlice()) |entry| {
@@ -1209,8 +1296,18 @@ fn attributeChanged(instance: *runtime.Instance, name: []const u8, old_value: ?[
         if (isLazyValue(old_value) and !isLazyValue(value)) resumeLazyLoad(instance);
         return;
     }
+    if (std.mem.eql(u8, name, "preload")) {
+        // A preload attribute leaving the None state asks for a deferred
+        // resource (Blink SetPlayerPreload -> StartDeferredLoad, Gecko
+        // UpdatePreloadAction -> ResumeLoad).
+        if (value == null or !std.ascii.eqlIgnoreCase(value.?, "none")) data(instance).askForResource();
+        return;
+    }
     if (!std.mem.eql(u8, name, "src") or value == null) return;
     const self = data(instance);
+    // A new src is a load nobody asked for: preload=none defers it again
+    // (Blink ParseAttribute: ignore_preload_none_ = false).
+    self.ignore_preload_none = false;
     const url = if (value.?.len != 0) html.encoding_parse.encodingParseAndSerialize(instance, value.?) catch null else null;
     if (self.src_url) |old| self.load.allocator.free(old);
     self.src_url = url;
@@ -1628,6 +1725,22 @@ fn runTask(context: *anyopaque, task: *common.Task) void {
             if (self.load.phase == .waiting and !self.activity.fetching) self.unregister();
             self.activity.sync();
         },
+        .deferred_release => {
+            // Resource fetch step 6, substep 1.3's task: the load event is no
+            // longer delayed. Substep 1.4 ends with it; a request for the
+            // resource that came meanwhile starts the fetch now. Otherwise
+            // the element waits (substep 1.5) with nothing in flight, out of
+            // the live registry, as a lazy one does.
+            if (self.load.phase != .fetch_deferred) return;
+            self.load.endLoadDelay(task.generation);
+            self.syncDelay();
+            self.deferred_released = true;
+            if (self.deferred_asked) {
+                self.deferred_asked = false;
+                self.resumeDeferredFetch();
+            } else if (!self.activity.playing) self.unregister();
+            self.activity.sync();
+        },
         .pause => {
             // Internal pause steps 2.3: timeupdate, pause, then the promises'
             // rejection - one task.
@@ -1673,6 +1786,8 @@ fn fire(instance: *runtime.Instance, name: []const u8) void {
 pub fn call_load(instance: *runtime.Instance) anyerror!void {
     const self = data(instance);
     self.lazy_pending = false;
+    // An explicit load() asks for the resource (`defersFetch`).
+    self.ignore_preload_none = true;
     try loadAlgorithm(instance);
 }
 
@@ -1761,6 +1876,10 @@ pub fn call_play(instance: *runtime.Instance) anyerror!runtime.JSValue {
     if (steps.notify_playing) self.notifyPlaying() catch self.cancel();
     if (steps.resolve_pending) self.activity.queueResolve(@backingInt(Kind.resolve_play), self.load.generation, null, &self.pending_play) catch self.cancel();
     if (steps.seek_to_start) self.seekInParallel() catch self.cancel();
+    // play() asks for the resource: a deferred fetch starts, and later loads
+    // are not deferred (Blink PlayInternal -> SetIgnorePreloadNone).
+    self.ignore_preload_none = true;
+    self.askForResource();
     self.syncClock();
     return result.take();
 }

@@ -741,6 +741,14 @@ INCLUDE = [
     ('web-locks/',                 'Web Locks'),
     ('compression/',               'Compression Streams'),
     ('permissions/',               'Permissions API'),
+    # Lane clip1 (GitHub #125, [ruling clip1-1], the integrator 2026-12-05): the
+    # Clipboard API and events - navigator.clipboard, Clipboard, ClipboardItem
+    # and the copy/cut/paste events. A W3C Working Draft all three browsers ship
+    # (wpt.fyi stable runs at 76f161bdd1, 2026-12-04: Chrome 158 237/253,
+    # Firefox 161 201/253, Safari 27.2 184/246 subtests over clipboard-apis/).
+    # Its .tentative. files stay out by the blanket rule; the -manual files are
+    # not testharness.
+    ('clipboard-apis/',            'Async Clipboard API, ClipboardItem and clipboard events'),
     # Lane geo1 (2026-11-26): W3C Geolocation API (CR 26 March 2026) + §12
     # emulation + CDP Emulation.setGeolocationOverride. All 24 testharness files
     # pass with 0 blockers: Crane 130/134 subtests (generation 240,
@@ -988,6 +996,11 @@ EXCLUDE = [
     # layout in 0.2; main's ruling smalls4-2). The DOMMatrix2DInit validate-and-fixup itself is pinned
     # through DOMMatrix by DOMMatrixInit-validate-fixup.html, which stays in.
     ('css/geometry/DOMMatrix2DInit-validate-fixup.html', 'every subtest calls CanvasRenderingContext2D setTransform/addPath: canvas is 0.2'),
+    # Permissions-Policy clipboard-read / clipboard-write: Chrome alone gates the
+    # Clipboard API on them (clipboard_promise.cc ValidatePreconditions), every
+    # file here is tentative - six spell it "-tentative." and escape the blanket
+    # pattern below - and the feature waits for queue 230 ([ruling clip1-1]).
+    ('clipboard-apis/permissions-policy/', 'tentative Permissions-Policy clipboard features (Chrome only); queue 230'),
     # Group a remains deferred. Exact-path INCLUDE entries above record the
     # user's approved exceptions; they bypass only these tentative patterns.
     ('/tentative/', 'tentative features await individual scope approval'),

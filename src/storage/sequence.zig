@@ -62,6 +62,24 @@ fn futexIo() std.Io {
     return std.Io.Threaded.global_single_threaded.io();
 }
 
+/// The store a job writes, for a read that must see one store's writes and
+/// no other's (`barrierFor`). Chrome gives each store a sequence of its own -
+/// DOM storage's database tasks run on its database's sequence
+/// (components/services/storage/dom_storage/async_dom_storage_database.cc,
+/// RunTaskOnDbSequenceAndRecordHistograms), Cache Storage's operations on its
+/// scheduler (content/browser/cache_storage/cache_storage_scheduler.h) - so a
+/// localStorage area's load never waits for a Cache Storage write. Crane's
+/// one sequence keeps every job in order; a store's barrier waits only for
+/// its own. A store with no reader that needs that waits on `barrier`.
+pub const Store = enum(u8) {
+    /// A job a store-specific barrier does not wait for.
+    other,
+    /// localStorage's commits and its store's deletion (profile.zig).
+    local_storage,
+};
+
+const store_count = std.meta.tags(Store).len;
+
 /// One piece of work for the sequence, embedded in what its owner hands over
 /// (`@fieldParentPtr` finds it again).
 pub const Job = struct {
@@ -72,6 +90,8 @@ pub const Job = struct {
     drop: *const fn (job: *Job) void,
     /// The queue's link; the sequence's while the job is queued.
     next: ?*Job = null,
+    /// The store it writes (`barrierFor`).
+    store: Store = .other,
 };
 
 /// A one-shot flag: a job sets it when its work is done, and another thread
@@ -109,6 +129,9 @@ pub const StorageSequence = struct {
     /// compares.
     posted: u64 = 0,
     finished: u64 = 0,
+    /// The same counts, store by store: what `barrierFor` compares.
+    posted_of: [store_count]u64 = @splat(0),
+    finished_of: [store_count]u64 = @splat(0),
     state: State = .idle,
     /// Bumped by every post and by `stop`: the word the thread waits on.
     work: std.atomic.Value(u32) = .init(0),
@@ -186,6 +209,7 @@ pub const StorageSequence = struct {
         if (self.tail) |tail| tail.next = job else self.head = job;
         self.tail = job;
         self.posted += 1;
+        self.posted_of[@backingInt(job.store)] += 1;
         unlock(&self.mutex);
         _ = self.work.fetchAdd(1, .release);
         futexIo().futexWake(u32, &self.work.raw, 1);
@@ -204,6 +228,27 @@ pub const StorageSequence = struct {
             const seen = self.progress.load(.acquire);
             lock(&self.mutex);
             const reached = self.finished >= target;
+            unlock(&self.mutex);
+            if (reached) return;
+            futexIo().futexWaitTimeout(u32, &self.progress.raw, seen, .none) catch {};
+        }
+    }
+
+    /// Wait until every job of `store` posted before this call has run, and
+    /// for no other store's: jobs run in the order posted, so its own last
+    /// one finishing means every earlier one of it has. At once when none is
+    /// pending. Never on the sequence's own thread.
+    pub fn barrierFor(self: *StorageSequence, store: Store) void {
+        std.debug.assert(!self.onSequence());
+        const i = @backingInt(store);
+        lock(&self.mutex);
+        const target = self.posted_of[i];
+        unlock(&self.mutex);
+        while (true) {
+            // The word first, as in `barrier`.
+            const seen = self.progress.load(.acquire);
+            lock(&self.mutex);
+            const reached = self.finished_of[i] >= target;
             unlock(&self.mutex);
             if (reached) return;
             futexIo().futexWaitTimeout(u32, &self.progress.raw, seen, .none) catch {};
@@ -247,9 +292,10 @@ pub const StorageSequence = struct {
         return job;
     }
 
-    fn finishOne(self: *StorageSequence) void {
+    fn finishOne(self: *StorageSequence, store: Store) void {
         lock(&self.mutex);
         self.finished += 1;
+        self.finished_of[@backingInt(store)] += 1;
         unlock(&self.mutex);
         _ = self.progress.fetchAdd(1, .release);
         futexIo().futexWake(u32, &self.progress.raw, std.math.maxInt(u32));
@@ -268,9 +314,11 @@ pub const StorageSequence = struct {
             const stopping = self.state == .stopping;
             unlock(&self.mutex);
             if (job) |next| {
-                // The job is its own once it runs: never touched after.
+                // The job is its own once it runs: never touched after, so
+                // its store is read first.
+                const store = next.store;
                 next.run(next);
-                self.finishOne();
+                self.finishOne(store);
                 continue;
             }
             if (stopping) return;
@@ -370,6 +418,49 @@ test "a barrier waits for the jobs posted before it, and only those" {
     platform.joinThread(thread);
     try testing.expect(waiter.passed.isSet());
     try testing.expectEqual(@as(usize, 1), log.ran.items.len);
+}
+
+test "a store's barrier waits for that store's jobs posted before it, and for no other store's" {
+    var sequence = StorageSequence.init(testing.allocator);
+    defer sequence.deinit();
+    try sequence.start();
+    var log: Recorded.Log = .{};
+    defer log.deinit();
+    // Another store's job holds the sequence.
+    var gate: Done = .{};
+    var other: Recorded = .{ .index = 0, .log = &log, .gate = &gate };
+    sequence.post(&other.job);
+    defer gate.set();
+    // No localStorage job is pending: its barrier waits for nothing.
+    sequence.barrierFor(.local_storage);
+    try testing.expectEqual(@as(usize, 0), log.ran.items.len);
+
+    // One is posted behind the held job: its barrier waits for it - and so,
+    // the sequence keeping the order posted, for the held job too.
+    var mine: Recorded = .{ .index = 1, .log = &log };
+    mine.job.store = .local_storage;
+    sequence.post(&mine.job);
+    const Waiter = struct {
+        sequence: *StorageSequence,
+        passed: Done = .{},
+        fn main(context: ?*anyopaque) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.sequence.barrierFor(.local_storage);
+            self.passed.set();
+        }
+    };
+    var waiter: Waiter = .{ .sequence = &sequence };
+    const thread = try platform.spawnThread(.{ .name = .from("store-barrier-test") }, Waiter.main, &waiter);
+    // The held job cannot have run: the barrier cannot have passed.
+    std.Io.sleep(testing.io, .fromMilliseconds(50), .awake) catch {};
+    try testing.expect(!waiter.passed.isSet());
+    gate.set();
+    platform.joinThread(thread);
+    try testing.expect(waiter.passed.isSet());
+    // Both ran, in the order posted, before the barrier passed.
+    try testing.expectEqual(@as(usize, 2), log.ran.items.len);
+    try testing.expectEqual(@as(usize, 0), log.ran.items[0]);
+    try testing.expectEqual(@as(usize, 1), log.ran.items[1]);
 }
 
 test "stop runs what is queued, then drops what is posted" {

@@ -127,6 +127,62 @@ pub const Target = struct {
     /// A worker's script is about to run or ran: it has its URL, and
     /// sessions auto-attach to it.
     started: bool = false,
+    /// A page target made before its tab (Target.createTarget while the
+    /// Browser's thread is busy: `PendingTab`). OWNED; null once the tab is
+    /// made, and for every other target.
+    pending: ?*PendingTab = null,
+};
+
+/// A page target made before its tab (GH #130, lane cdpworker1).
+/// Target.createTarget is answered at once - as Chrome's browser process
+/// answers it while a renderer is busy (tmp/probes/hungtab/
+/// result-chrome-2.txt: ~20 ms while another tab loops) - with the tab's id
+/// reserved (host_bridge.reserveTabId), and the Browser's thread makes the
+/// tab when it gets to it. Until the tab is made, its sessions' attaches and
+/// messages wait here, in the order they came, and go to the Browser's
+/// thread then (Server.tabArrived): a session message can run inside
+/// another tab's pause (a dialog, the debugger), ahead of the task that
+/// makes the tab. Other commands on the tab - its activation, its start
+/// hold's release, its close - are tasks behind that one, in order.
+/// Devtools thread only.
+pub const PendingTab = struct {
+    queue: std.ArrayListUnmanaged(Queued) = .empty,
+
+    pub const Queued = struct {
+        session: *Session,
+        /// Null: the session's attach. Else a message for its tab. OWNED.
+        raw: ?[]u8,
+    };
+
+    pub fn queueAttach(self: *PendingTab, allocator: Allocator, session: *Session) Allocator.Error!void {
+        try self.queue.append(allocator, .{ .session = session, .raw = null });
+    }
+
+    pub fn queueMessage(self: *PendingTab, allocator: Allocator, session: *Session, raw: []const u8) Allocator.Error!void {
+        const copy = try allocator.dupe(u8, raw);
+        errdefer allocator.free(copy);
+        try self.queue.append(allocator, .{ .session = session, .raw = copy });
+    }
+
+    /// `session` goes: what it queued goes with it.
+    pub fn forget(self: *PendingTab, allocator: Allocator, session: *Session) void {
+        var i: usize = 0;
+        while (i < self.queue.items.len) {
+            const q = self.queue.items[i];
+            if (q.session != session) {
+                i += 1;
+                continue;
+            }
+            if (q.raw) |raw| allocator.free(raw);
+            _ = self.queue.orderedRemove(i);
+        }
+    }
+
+    pub fn destroy(self: *PendingTab, allocator: Allocator) void {
+        for (self.queue.items) |q| if (q.raw) |raw| allocator.free(raw);
+        self.queue.deinit(allocator);
+        allocator.destroy(self);
+    }
 };
 
 /// Target.setAutoAttach's settings, per session.

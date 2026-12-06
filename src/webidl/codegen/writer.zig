@@ -3562,6 +3562,16 @@ fn writeOperationDelegate(
         if (std.mem.eql(u8, arg_type, "anyopaque")) {
             arg_type = "runtime.JSValue";
         }
+        // A typedef of a sequence (or a FrozenArray/ObservableArray) passes what the direct
+        // type passes: a runtime.JSValue the impl converts, as the return side does above. The
+        // typedef's own Zig type is a slice, which the binding reads as a variadic
+        // (engines/v8/interface.zig isVariadicParam): `write(ClipboardItems data)` converted
+        // its Array as one ClipboardItem and rejected every call (lane clip1, 2026-12-05).
+        if (!arg.variadic and type_kind != null and type_kind.? == .typedef) {
+            if (type_registry) |reg| if (reg.resolve(arg.idlType.type)) |info| {
+                if (info.aliases_array) arg_type = "runtime.JSValue";
+            };
+        }
 
         // Handle nullable parameters: T? becomes ?T (but not for variadic - slice handles null)
         if (arg.idlType.nullable and !arg.variadic) {

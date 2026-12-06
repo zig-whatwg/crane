@@ -404,7 +404,6 @@ const codegen_slow = [_][]const u8{
 /// lane tsanfix1, with the integrator's ruling).
 const html_tsan_skip = [_]DeclaredTest{
     .{ .name = "detplat1_virtual_time_test.test.virtual clock: a timer-heavy page runs far faster than real time (measured)", .reason = "the subject is real time: it measures how much faster than real time a virtual clock runs a timer-heavy page, and ThreadSanitizer's slowdown is that measurement" },
-    .{ .name = "rep2_worker_async_start_test.test.a worker starts while its owner's script still runs: its script is fetched in parallel", .reason = "the subject is real time: a worker must fetch and start its script inside its owner's 600 ms busy loop, at least 100 ms before it returns, and ThreadSanitizer's slowdown of a worker isolate's start is that measurement" },
 };
 
 const html_slow = [_][]const u8{

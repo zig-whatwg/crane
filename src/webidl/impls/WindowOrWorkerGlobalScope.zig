@@ -627,8 +627,10 @@ const FetchCall = struct {
     locally_aborted: bool = false,
     /// "Abort a document" canceled this call's fetch (`abortIn`).
     document_aborted: bool = false,
-    /// The request's keepalive flag: such a fetch outlives its document
-    /// (`abortIn` leaves it).
+    /// The request's keepalive flag: such a fetch outlives its document -
+    /// its destruction (`abortIn`) and a navigation's abort
+    /// (`prepareNavigationDocumentAbort`) leave it, and any other abort of
+    /// its document keeps its request going (`cancelForDocument`).
     keepalive: bool = false,
     /// Made while its document ran "unload a document" - by its pagehide or
     /// unload listeners, or the microtasks after them
@@ -1222,16 +1224,66 @@ const FetchCall = struct {
     /// Safari's behaviour; the integrator's ruling, 2026-11-14 8:53 PM ET.
     /// Stated deviation from HTML "abort a document" step 2 for fetch() only:
     /// the other fetch owners still make the document unsalvageable.
+    ///
+    /// A keepalive fetch() call is not cancelled at all: the navigation's
+    /// abort leaves it, it goes on while its document stands - its promise
+    /// settles with the response when the navigation leaves the page in place
+    /// (a 204) - and when the navigation commits, "destroy a document" leaves
+    /// it too (`abortIn`) and the agent keeps its fetch (dom.document_fetches
+    /// .abortAll's AgentFetches.terminateGroup, AsyncFetch.keep). Stated
+    /// deviation from HTML "abort a document" step 2, which cancels every
+    /// fetch in the document's context: Fetch exempts keepalive records from
+    /// a fetch group's termination (2.4 "terminated" step 1), but HTML never
+    /// terminates a fetch group, and its "abort a document" has no such
+    /// exemption (whatwg/html#4483, open since 2019, where the probe below
+    /// is posted). Golden rule 2 - no newer spec, and the browsers differ
+    /// from its text - a probe of the three (lane beacon1, 2026-12-05,
+    /// tmp/probes/beacon1/out/summary.txt; three runs a case, every run
+    /// alike; Chrome 157 and Firefox 161 headless, Safari 27.0.1 and its
+    /// WebKit): a keepalive fetch() a beforeunload listener starts, the
+    /// browser's UI or the page's script navigating away, is sent and
+    /// answered in all three, the browser never closing its connection; with
+    /// a 204 leaving the page in place its promise resolves with the response
+    /// in Chrome and Firefox and stays pending in Safari - the majority's
+    /// resolution, so it is not cancelled. The mechanisms, read at
+    /// chromium 14223f9c, firefox 0fc5992a and WebKit 3dc2cc4d:
+    /// - Blink: FrameLoader::StartNavigation stops nothing, and the commit's
+    ///   FrameLoader::DetachDocument -> ResourceFetcher::ClearContext ->
+    ///   StopFetching cancels with kExcludingKeepaliveLoaders; content's
+    ///   KeepAliveURLLoader goes on after its renderer lets go
+    ///   (ForwardingClient::OnDisconnected).
+    /// - Gecko: nsDocShell::InternalLoad's StopInternal(STOP_NETWORK) cancels
+    ///   the document's load group, and a main-thread keepalive fetch is not
+    ///   in it: dom/fetch/Fetch.cpp sends it through PFetch to the parent's
+    ///   FetchService, whose FetchInstance::Cancel spares a keepalive request
+    ///   unless the page aborted it.
+    /// - WebKit: FrameLoader::continueLoadAfterNavigationPolicy's
+    ///   stopAllLoaders cancels the page's loader, and the network process
+    ///   keeps a keepalive load whose response has not come
+    ///   (NetworkResourceLoader::abort: m_isKeptAlive, transferKeptAliveLoad)
+    ///   and ignores its response - hence Safari's pending promise.
+    /// Before, the navigation's abort cancelled it: the request reached the
+    /// server only when the network thread had sent it first (a page's own
+    /// navigation aborts in the very task that ran beforeunload, so it was
+    /// nearly always lost; the browser's navigation queues the abort, and
+    /// lane unload1 lost 2 runs in 30).
     fn prepareNavigationDocumentAbort(document: *runtime.Instance) bool {
-        _ = prepareDocumentAbort(document);
+        _ = markForDocumentAbort(document, .leave_keepalive);
         return false;
     }
 
     /// Mark all fetch() calls before XHR/script-owner abort callbacks run.
     fn prepareDocumentAbort(document: *runtime.Instance) bool {
+        return markForDocumentAbort(document, .every_call);
+    }
+
+    /// Mark `document`'s fetch() calls - every one, or each but the
+    /// keepalive ones - for `abortDocument`. Whether any was marked.
+    fn markForDocumentAbort(document: *runtime.Instance, which: enum { every_call, leave_keepalive }) bool {
         var marked = false;
         for (liveIn(document.ctx)) |call| {
             if (call.document_aborted) continue;
+            if (which == .leave_keepalive and call.keepalive) continue;
             const owner = call.document orelse continue;
             if (owner.instance != document or !owner.isLive()) continue;
             call.document_abort_pending = true;
@@ -1283,10 +1335,27 @@ const FetchCall = struct {
     /// TypeError in all three; a navigation's start, TypeError in Firefox and
     /// Safari (Chrome does not cancel then); a body still arriving at
     /// window.stop() or document.open(), TypeError in Chrome and Safari
-    /// (Firefox lets the body finish). A keepalive fetch at window.stop()
-    /// splits three ways (Chrome rejects with a TypeError, Firefox lets it
-    /// finish, Safari leaves it pending); Crane cancels it, as Chrome, with
-    /// the same TypeError.
+    /// (Firefox lets the body finish). A keepalive fetch's promise at
+    /// window.stop() splits three ways (Chrome rejects with a TypeError,
+    /// Firefox lets it finish, Safari leaves it pending); Crane rejects it, as
+    /// Chrome, with the same TypeError.
+    ///
+    /// But its REQUEST goes on, in all three (lane beacon1's probe,
+    /// 2026-12-05: window.stop() with a keepalive POST in flight, answered by
+    /// the server in Chrome 157, Firefox 161 and Safari 27.0.1, none closing
+    /// the connection): Chrome's renderer loader is cancelled while its
+    /// browser-side KeepAliveURLLoader carries on
+    /// (ForwardingClient::OnDisconnected), Firefox's FetchService spares a
+    /// keepalive request it is not told the page aborted, and WebKit's
+    /// network process keeps the load (NetworkResourceLoader::abort). So a
+    /// keepalive fetch whose response has not come is KEPT by its agent
+    /// (AsyncFetch.keep, as "terminated" step 1 keeps it when its group
+    /// ends): its response is dropped, and it ends when it is over, after the
+    /// agent's limit, or with the agent. Its body's bytes leave the fetch
+    /// group now (`releaseKeepalive`, below), as Blink's loader error does
+    /// (ResourceFetcher::HandleLoaderError). The integrator's ruling
+    /// beacon1-1. Before, it was terminated: the request reached the server
+    /// only when the network thread had sent it first.
     fn cancelForDocument(self: *Self, observable: bool) void {
         if (self.document_aborted) return;
         self.canceling += 1;
@@ -1336,10 +1405,16 @@ const FetchCall = struct {
         }
         if (self.in_flight) |f| {
             self.in_flight = null;
-            // An already exposed response body fails as the network failing
-            // would (a TypeError on read); a destroyed document's body is
-            // only ended.
-            f.terminateWith(.{ .kind = if (observable) .network else .aborted });
+            if (self.keepalive and f.outlivesClient()) {
+                // A keepalive request whose response has not come goes on
+                // without this call (above): from here it is the agent's.
+                f.keep(@import("platform").monotonicMillis());
+            } else {
+                // An already exposed response body fails as the network
+                // failing would (a TypeError on read); a destroyed
+                // document's body is only ended.
+                f.terminateWith(.{ .kind = if (observable) .network else .aborted });
+            }
             self.fetch_holds = false;
         }
         self.releaseKeepalive();

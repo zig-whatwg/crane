@@ -600,8 +600,25 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
     // and the three cldr tools).
     const snapshot_gen_exe = snapshotGenerator(b, b.graph.host, snapshot_generator_optimize, request);
 
+    // The generator every run here uses (queue 243): the products' one -
+    // `snapshot_gen_exe` itself in a native build, the target's under Rosetta
+    // 2 or qemu-user in a cross build of this machine's OS (`productGenerator`
+    // below) - and the host's only for a target of another OS, which runs
+    // nothing here. A generator built for the host still links the engine as
+    // the TARGET's executables link it (`request.link`: -Dv8-dir's archives,
+    // the kit's libraries built for -Dtarget), so in a cross build it cannot
+    // link at all ("invalid cpu architecture: x86_64" for every archive, the
+    // macos-x86_64 nightly of 2026-12-05); and a cross build's tests run the
+    // target's code, which restores the target's snapshot, never the host's.
+    // Since GitHub #105 every Run step that names an engine-linked artifact
+    // declares the tests' blob (build.zig declareStartupInputs) - the release
+    // binary's dsymutil among them - so a cross release build reaches the
+    // tests' generator too.
+    const product_gen_exe = productGenerator(b, snapshot_gen_exe, snapshot_generator_optimize, request);
+    const runs_gen_exe = product_gen_exe orelse snapshot_gen_exe;
+
     // Add run step for Snapshot Generator (manual use)
-    const run_snapshot_gen = engine_build.startupRun(b, snapshot_gen_exe, request);
+    const run_snapshot_gen = engine_build.startupRun(b, runs_gen_exe, request);
     run_snapshot_gen.addPassthruArgs();
 
     const snapshot_gen_step = b.step("snapshot-generator", "Run snapshot generator (use -- to pass output path)");
@@ -631,8 +648,7 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
     // nightlies of 2026-11-27 shipped without whatwg_snapshot.bin. A target
     // of another OS (an iOS phone) runs nothing here: no startup data is
     // installed for it, and its programs start V8 without one.
-    const product_gen_exe = productGenerator(b, snapshot_gen_exe, snapshot_generator_optimize, request);
-    const gen_snapshot = engine_build.startupRun(b, product_gen_exe orelse snapshot_gen_exe, request);
+    const gen_snapshot = engine_build.startupRun(b, runs_gen_exe, request);
     expectQuietSuccess(gen_snapshot);
     const product_blob = gen_snapshot.addOutputFileArg("whatwg_snapshot.bin");
     const install_snapshot = b.addInstallBinFile(product_blob, "whatwg_snapshot.bin");
@@ -645,7 +661,7 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
     // file argument, so the run is cached on the generator's hash), passed
     // to tests/v8 by path (`request.test_options`, which tests/v8 imports as
     // `facts.startup.test_import`).
-    const gen_test_snapshot = engine_build.startupRun(b, snapshot_gen_exe, request);
+    const gen_test_snapshot = engine_build.startupRun(b, runs_gen_exe, request);
     expectQuietSuccess(gen_test_snapshot);
     // Under -Dsanitize-thread the generator shares instrumented modules with
     // the tests: it runs with their suppressions (`request.prepare_run`, and

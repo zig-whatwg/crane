@@ -128,6 +128,15 @@ var next_context_id: u64 = 1;
 // process-wide: an id counter whose only property is uniqueness in the process; every Browser's thread draws from it with an atomic fetch-add, and it carries no state of any instance.
 var next_group_id: u64 = 1;
 
+/// A browsing context id drawn now, on any thread, for a context made later
+/// (`Navigables.reserved_id`): CDP's Target.createTarget names its tab -
+/// the page target's id is its main frame's - before the Browser's thread
+/// has made it (GH #130, lane cdpworker1; Chrome's browser process answers
+/// createTarget while the renderer is busy).
+pub fn reserveContextId() u64 {
+    return @atomicRmw(u64, &next_context_id, .Add, 1, .monotonic);
+}
+
 // ============================================================================
 // Sandboxing - HTML Standard §7.1.5
 // ============================================================================
@@ -147,6 +156,11 @@ pub const SandboxingFlagSet = @import("dom").sandboxing.SandboxingFlagSet;
 /// none, and its realm never asks.
 pub const Navigables = struct {
     allocator: Allocator,
+    /// The id the next browsing context made here takes instead of a new one
+    /// (`reserveContextId`): a tab the host made after naming it (Browser.
+    /// createTab's `reserved_id`). Set and taken on the Browser's thread, by
+    /// the next `BrowsingContext.init` - the tab's top-level one.
+    reserved_id: ?u64 = null,
     /// Every browsing context not yet freed, for `ofWindow` and `byId`.
     live: std.ArrayListUnmanaged(*BrowsingContext) = .empty,
     /// The Browser-end net, which must stay empty: a context is freed when
@@ -716,9 +730,11 @@ pub const BrowsingContext = struct {
         const ctx = try allocator.create(BrowsingContext);
         errdefer allocator.destroy(ctx);
         try navigables.add(ctx);
+        const reserved = navigables.reserved_id;
+        navigables.reserved_id = null;
         ctx.* = .{
             .allocator = allocator,
-            .id = @atomicRmw(u64, &next_context_id, .Add, 1, .monotonic),
+            .id = reserved orelse @atomicRmw(u64, &next_context_id, .Add, 1, .monotonic),
             .navigables = navigables,
             .opener = null,
             .disowned = false,

@@ -54,6 +54,21 @@ pub const FetchDevtoolsHandlers = struct {
 /// the devtools thread (domains/fetch.zig WorkerHandlers; lane cdpworker1
 /// F3c2a).
 const FetchWorkerHandlers = @import("domains/fetch.zig").WorkerHandlers;
+
+/// Runtime.terminateExecution on a page's session, answered on the devtools
+/// thread (domains/runtime.zig).
+const RuntimeDevtoolsHandlers = struct {
+    pub const Runtime = @import("domains/runtime.zig").DevtoolsThread;
+};
+
+/// How long a context's uninstall waits on a page's script before stopping
+/// it (browser_side.uninstallAndWaitAborting): a Browser the context owns
+/// ends with it, so at once; one it does not (the console's own, which runs
+/// on after the server's stop) only once its script has held the thread a
+/// second (GH #130).
+fn stopAbortAfterMs(context: *const targets.Context) u32 {
+    return if (context.owned) 0 else 1000;
+}
 const worker_fetch_observer = @import("worker_fetch_observer.zig");
 
 const log = std.log.scoped(.devtools);
@@ -151,6 +166,14 @@ pub const Server = struct {
     next_connection_id: u32 = 1,
     next_window_id: i64 = 1,
     default_context: ?*targets.Context = null,
+    /// Tabs reserved for a Target.createTarget whose target was closed before
+    /// the tab was made (GH #130): when made, the tab is closed and never
+    /// reported (`addTab`, browser_target CreatedTab).
+    cancelled_tabs: std.ArrayList(CancelledTab) = .empty,
+    /// Page.navigate's waits on its tab's running script (`watchNavigate`).
+    navigate_watches: std.ArrayList(NavigateWatch) = .empty,
+    /// Aborts asked for a tab, renewed while undecided (`watchAbort`).
+    abort_watches: std.ArrayList(AbortWatch) = .empty,
 
     /// Start the server: its listener and/or pipe, the devtools thread, and
     /// the default browser context's record on its Browser. OWNED by the
@@ -247,6 +270,10 @@ pub const Server = struct {
         self.sessions.deinit(self.allocator);
         for (self.contexts.items) |c| self.freeContext(c);
         self.contexts.deinit(self.allocator);
+        self.cancelled_tabs.deinit(self.allocator);
+        for (self.navigate_watches.items) |w| w.marker.release();
+        self.navigate_watches.deinit(self.allocator);
+        self.abort_watches.deinit(self.allocator);
         self.connections.deinit(self.allocator);
         self.allocator.destroy(self);
     }
@@ -354,10 +381,148 @@ pub const Server = struct {
         var tasks: std.ArrayList(runtime.CrossThreadTask) = .empty;
         defer tasks.deinit(self.allocator);
         while (self.devtools_done.load(.acquire) == 0) {
-            self.inbox.waitForWork(null);
+            // Until the next post - or a navigation's wait running out.
+            self.inbox.waitForWork(self.nextWatchWaitNs());
             tasks.clearRetainingCapacity();
             self.inbox.takeAll(&tasks, self.allocator) catch continue;
             for (tasks.items) |task| task.run(task.data);
+            self.checkNavigateWatches();
+            self.checkAbortWatches();
+        }
+    }
+
+    /// How long Page.navigate waits for its tab's running script before
+    /// stopping it. Chrome answers Page.navigate at once and loads a
+    /// cross-site page in a new renderer while the old one spins; a
+    /// same-site page waits for the hung renderer (tmp/probes/hungtab/
+    /// result-chrome-2.txt). Firefox cancels content script when the user
+    /// navigates away (dom.ipc.cancel_content_js_when_navigating). Every tab
+    /// of a Browser shares its thread, so a script that holds it this long
+    /// is stopped - never another tab's - and the navigation goes on (GH
+    /// #130). A stated timing difference: Crane answers Page.navigate once
+    /// the navigation starts on that thread, so at most this much later
+    /// than Chrome's immediate answer while a script holds it; at once
+    /// otherwise. Stopping at once instead hit the tab's next script - a
+    /// host script of the new document - whenever the tab was busy but not
+    /// hung (tests/devtools/fw2_navigate_holds_commands_test.zig).
+    pub const navigate_hang_ms: i64 = 1000;
+
+    /// Devtools thread: Page.navigate on `target`'s tab is on its way. A
+    /// marker goes ahead of it to the Browser's thread; if the marker has
+    /// not run by `navigate_hang_ms`, the thread is held, and the tab's
+    /// running script - if it is the one - is stopped
+    /// (host_bridge.abortTabScript).
+    fn watchNavigate(self: *Server, target: *targets.Target) void {
+        const marker = self.allocator.create(NavigateMarker) catch return;
+        marker.* = .{ .allocator = self.allocator };
+        const side = target.context.side;
+        if (!host_bridge.postSessionMessage(side.host, marker, NavigateMarker.run, NavigateMarker.drop)) {
+            // Dropped (its reference gone): the Browser has ended.
+            marker.release();
+            return;
+        }
+        self.navigate_watches.append(self.allocator, .{
+            .context = target.context,
+            .tab = target.tab,
+            .deadline_ms = platform.monotonicMillis() + navigate_hang_ms,
+            .marker = marker,
+        }) catch marker.release();
+    }
+
+    /// How often an abort the Browser's thread kept undecided - it found a
+    /// microtask checkpoint running (BrowserHost.ScriptAbort.Decision.wait)
+    /// - is asked again, and for how long at most: past the checkpoint bound
+    /// (ScriptAbort.microtask_bound_ns), after which a checkpoint still
+    /// running is aborted where it stands.
+    pub const abort_renew_ms: i64 = 50;
+    pub const abort_renew_for_ms: i64 = 3000;
+
+    /// Devtools thread: an abort was just asked for `tab` of `context`
+    /// (host_bridge.abortTabScript). Renew it every `abort_renew_ms` while
+    /// the Browser's thread keeps it undecided: the interrupt that finds a
+    /// checkpoint running waits instead of discarding every tab's queued
+    /// jobs ([ruling cdpworker1-27]), and cannot ask for itself again: V8
+    /// runs the interrupts queued while it runs them
+    /// (Isolate::InvokeApiInterruptCallbacks pops until its queue is
+    /// empty), so an interrupt that re-requests itself spins there and the
+    /// script never moves on - the renewal has to come from another thread.
+    pub fn watchAbort(self: *Server, context: *targets.Context, tab: host_bridge.TabId) void {
+        const now = platform.monotonicMillis();
+        for (self.abort_watches.items) |*w| {
+            if (w.context != context or w.tab != tab) continue;
+            w.end_ms = now + abort_renew_for_ms;
+            return;
+        }
+        self.abort_watches.append(self.allocator, .{ .context = context, .tab = tab, .next_ms = now + abort_renew_ms, .end_ms = now + abort_renew_for_ms }) catch {};
+    }
+
+    fn checkAbortWatches(self: *Server) void {
+        const now = platform.monotonicMillis();
+        var i: usize = 0;
+        while (i < self.abort_watches.items.len) {
+            const w = &self.abort_watches.items[i];
+            if (now < w.next_ms) {
+                i += 1;
+                continue;
+            }
+            if (now >= w.end_ms or !host_bridge.renewTabAbort(w.context.side.host, w.tab)) {
+                _ = self.abort_watches.swapRemove(i);
+                continue;
+            }
+            w.next_ms = now + abort_renew_ms;
+            i += 1;
+        }
+    }
+
+    /// The wait until the nearest navigation's deadline or abort renewal
+    /// (null: none).
+    fn nextWatchWaitNs(self: *Server) ?u64 {
+        if (self.navigate_watches.items.len == 0 and self.abort_watches.items.len == 0) return null;
+        var nearest: i64 = std.math.maxInt(i64);
+        for (self.navigate_watches.items) |w| nearest = @min(nearest, w.deadline_ms);
+        for (self.abort_watches.items) |w| nearest = @min(nearest, w.next_ms);
+        const left = nearest - platform.monotonicMillis();
+        return if (left <= 0) 0 else @as(u64, @intCast(left)) * std.time.ns_per_ms;
+    }
+
+    fn checkNavigateWatches(self: *Server) void {
+        const now = platform.monotonicMillis();
+        var i: usize = 0;
+        while (i < self.navigate_watches.items.len) {
+            const w = self.navigate_watches.items[i];
+            if (w.marker.started.load(.acquire)) {
+                w.marker.release();
+                _ = self.navigate_watches.swapRemove(i);
+                continue;
+            }
+            if (now < w.deadline_ms) {
+                i += 1;
+                continue;
+            }
+            host_bridge.abortTabScript(w.context.side.host, w.tab);
+            self.watchAbort(w.context, w.tab);
+            w.marker.release();
+            _ = self.navigate_watches.swapRemove(i);
+        }
+    }
+
+    /// `context` goes: its navigations' waits and its aborts' renewals go
+    /// with it.
+    fn dropNavigateWatches(self: *Server, context: *targets.Context) void {
+        var a: usize = 0;
+        while (a < self.abort_watches.items.len) {
+            if (self.abort_watches.items[a].context == context) {
+                _ = self.abort_watches.swapRemove(a);
+            } else a += 1;
+        }
+        var i: usize = 0;
+        while (i < self.navigate_watches.items.len) {
+            if (self.navigate_watches.items[i].context != context) {
+                i += 1;
+                continue;
+            }
+            self.navigate_watches.items[i].marker.release();
+            _ = self.navigate_watches.swapRemove(i);
         }
     }
 
@@ -403,7 +568,7 @@ pub const Server = struct {
         return null;
     }
 
-    fn contextOfSide(self: *Server, side: *BrowserSide) ?*targets.Context {
+    pub fn contextOfSide(self: *Server, side: *BrowserSide) ?*targets.Context {
         for (self.contexts.items) |c| if (c.side == side) return c;
         return null;
     }
@@ -430,15 +595,22 @@ pub const Server = struct {
         // them survives it (lane cdpr's G12: the backward walk read past the
         // list's end on Target.disposeBrowserContext).
         while (self.lastTargetOf(context)) |target| self.removeTarget(target, true);
-        browser_side.uninstallAndWait(context.side);
+        self.dropNavigateWatches(context);
+        browser_side.uninstallAndWaitAborting(context.side, stopAbortAfterMs(context));
         if (context.owned) context.host.stop();
     }
 
     fn freeContext(self: *Server, context: *targets.Context) void {
+        self.dropNavigateWatches(context);
+        // Its cancelled tabs went with its Browser.
+        var i: usize = 0;
+        while (i < self.cancelled_tabs.items.len) {
+            if (self.cancelled_tabs.items[i].context == context) _ = self.cancelled_tabs.swapRemove(i) else i += 1;
+        }
         context.door.close();
         if (!context.disposed) {
             context.disposed = true;
-            browser_side.uninstallAndWait(context.side);
+            browser_side.uninstallAndWaitAborting(context.side, stopAbortAfterMs(context));
             if (context.owned) context.host.stop();
         }
         context.side.destroy();
@@ -497,8 +669,18 @@ pub const Server = struct {
 
     /// A tab became known (host event tab_created): its tab and page
     /// targets, targetCreated for the discoverers, auto-attach.
-    fn addTab(self: *Server, context: *targets.Context, tab: host_bridge.TabId, opener_tab: ?host_bridge.TabId, opened_by_page: bool) void {
-        if (self.pageTargetOf(context, tab) != null) return;
+    ///
+    /// `pending`: made for Target.createTarget before its tab exists
+    /// (targets.PendingTab); the tab's own tab_created then finds it and
+    /// sends what waited (`tabArrived`).
+    pub fn addTab(self: *Server, context: *targets.Context, tab: host_bridge.TabId, opener_tab: ?host_bridge.TabId, opened_by_page: bool, pending: bool) void {
+        if (self.pageTargetOf(context, tab)) |existing| {
+            if (existing.pending != null) self.tabArrived(existing);
+            return;
+        }
+        // A tab made for a createTarget whose target was closed first: never
+        // reported (CreatedTab closes it).
+        if (self.isCancelledTab(context, tab)) return;
         const page = self.allocator.create(targets.Target) catch return;
         const tab_target = self.allocator.create(targets.Target) catch {
             self.allocator.destroy(page);
@@ -520,7 +702,9 @@ pub const Server = struct {
             .partner = tab_target,
             .window_id = window_id,
             .held = self.wouldWait(context),
+            .pending = if (pending) self.allocator.create(targets.PendingTab) catch null else null,
         };
+        if (page.pending) |p| p.* = .{};
         tab_target.* = .{
             .id = self.freshToken(),
             .type = .tab,
@@ -560,6 +744,85 @@ pub const Server = struct {
                 _ = self.attach(s, t, s.auto_attach.wait_for_debugger) catch continue;
             }
         }
+    }
+
+    /// The tab of pending page target `target` is made: its sessions'
+    /// attaches and messages go to the Browser's thread, in the order they
+    /// came (targets.PendingTab).
+    fn tabArrived(self: *Server, target: *targets.Target) void {
+        const pending = target.pending orelse return;
+        target.pending = null;
+        defer pending.destroy(self.allocator);
+        const side = target.context.side;
+        for (pending.queue.items) |q| {
+            const page = q.session.page orelse continue;
+            if (q.raw) |raw| {
+                browser_side.MessageTask.post(side, page, raw) catch {
+                    dispatch.sendError(q.session.link, self.messageId(raw), @backingInt(json_rpc.Code.server_error), "Target closed", null);
+                };
+            } else {
+                browser_side.AttachTask.post(side, page) catch {
+                    page.discard();
+                    q.session.page = null;
+                };
+            }
+        }
+    }
+
+    /// The id of the command `raw` is, for an error answer (null: none).
+    fn messageId(self: *Server, raw: []const u8) ?i64 {
+        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena_state.deinit();
+        const parsed = json_rpc.parse(arena_state.allocator(), raw) catch return null;
+        return switch (parsed) {
+            .command => |c| c.id,
+            .failure => |f| f.id,
+        };
+    }
+
+    /// Every hold a blocking fetch of `tab` waits in that its page sessions'
+    /// Fetch interception has, let go as a detach lets it go: the tab is
+    /// closing while its Browser's thread waits in it (GH #130).
+    pub fn releaseBlockingHolds(self: *Server, context: *targets.Context, tab: host_bridge.TabId) void {
+        for (self.sessions.items) |s| {
+            const page = s.page orelse continue;
+            const t = s.target orelse continue;
+            if (t.context != context or t.tab != tab or t.pending != null) continue;
+            fetch_interception.release(context.side, page, .blocking);
+        }
+    }
+
+    /// The page sessions of `tab` are closing: what they sent that the
+    /// Browser's thread has not run is dropped there (PageSession.closing).
+    pub fn markClosing(self: *Server, context: *targets.Context, tab: host_bridge.TabId) void {
+        for (self.sessions.items) |s| {
+            const page = s.page orelse continue;
+            const t = s.target orelse continue;
+            if (t.context != context or t.tab != tab or t.pending != null) continue;
+            page.closing.store(true, .release);
+        }
+    }
+
+    /// Target.closeTarget on a page or tab target whose tab is not made yet:
+    /// the making is cancelled - the tab, once made, is closed and never
+    /// reported - and both targets go now, their sessions detached.
+    pub fn cancelPendingTab(self: *Server, page: *targets.Target) void {
+        self.cancelled_tabs.append(self.allocator, .{ .context = page.context, .tab = page.tab }) catch {};
+        self.removeTarget(page, true);
+    }
+
+    pub fn isCancelledTab(self: *Server, context: *targets.Context, tab: host_bridge.TabId) bool {
+        for (self.cancelled_tabs.items) |c| if (c.context == context and c.tab == tab) return true;
+        return false;
+    }
+
+    /// The cancelled tab's making ended (made, or not): it is forgotten.
+    pub fn forgetCancelledTab(self: *Server, context: *targets.Context, tab: host_bridge.TabId) bool {
+        for (self.cancelled_tabs.items, 0..) |c, i| if (c.context == context and c.tab == tab) {
+            _ = self.cancelled_tabs.swapRemove(i);
+            return true;
+        };
+        return false;
     }
 
     fn contextVisibleTo(self: *Server, session: *targets.Session, context: *targets.Context) bool {
@@ -628,6 +891,7 @@ pub const Server = struct {
 
     fn freeTarget(self: *Server, target: *targets.Target) void {
         if (target.relay) |relay| relay.release();
+        if (target.pending) |pending| pending.destroy(self.allocator);
         self.allocator.free(target.url);
         self.allocator.free(target.display_url);
         self.allocator.free(target.title);
@@ -749,6 +1013,15 @@ pub const Server = struct {
 
     fn attachPage(self: *Server, session: *targets.Session, target: *targets.Target) void {
         const page = PageSession.allocate(self.allocator, session.link, target.tab, target.id) catch return;
+        // Its tab not made yet: the attach waits with the target's queue.
+        if (target.pending) |pending| {
+            pending.queueAttach(self.allocator, session) catch {
+                page.discard();
+                return;
+            };
+            session.page = page;
+            return;
+        }
         browser_side.AttachTask.post(target.context.side, page) catch {
             page.discard();
             return;
@@ -853,11 +1126,18 @@ pub const Server = struct {
         session.worker = null;
         if (session.page) |page| {
             if (session.target) |t| {
-                // A detach lets go of what the session holds (Chrome's
-                // interceptor Detach); a blocking fetch's hold here, as its
-                // Browser thread waits in it.
-                fetch_interception.release(t.context.side, page, .blocking);
-                browser_side.DetachTask.post(t.context.side, page);
+                if (t.pending) |pending| {
+                    // Its tab not made yet: its attach never went, and
+                    // neither did anything it sent.
+                    pending.forget(self.allocator, session);
+                    page.discard();
+                } else {
+                    // A detach lets go of what the session holds (Chrome's
+                    // interceptor Detach); a blocking fetch's hold here, as
+                    // its Browser thread waits in it.
+                    fetch_interception.release(t.context.side, page, .blocking);
+                    browser_side.DetachTask.post(t.context.side, page);
+                }
             } else page.discard();
             session.page = null;
         }
@@ -1217,9 +1497,30 @@ pub const Server = struct {
         if (std.mem.eql(u8, command.method, protocol.Fetch.disable.method)) {
             if (session.page) |page| if (session.target) |t| fetch_interception.release(t.context.side, page, .blocking);
         }
-        // A page session's message: to its Browser's thread.
+        // Runtime.terminateExecution: answered here, as Chrome sends it on
+        // the IO thread to a renderer whose script may never return; it
+        // stops the tab's running script (domains/runtime.zig; GH #130).
+        if (session.kind == .page and std.mem.eql(u8, command.method, protocol.Runtime.terminateExecution.method)) {
+            if (session.target) |t| self.watchAbort(t.context, t.tab);
+            return dispatch.dispatch(RuntimeDevtoolsHandlers, session, arena, &command);
+        }
+        // Page.navigate: a script of the tab's that holds the Browser's
+        // thread past `navigate_hang_ms` is stopped, or the navigation would
+        // wait behind it for good - every tab shares that thread
+        // (`watchNavigate`; GH #130).
+        if (session.kind == .page and std.mem.eql(u8, command.method, protocol.Page.navigate.method)) {
+            if (session.target) |t| if (t.pending == null) self.watchNavigate(t);
+        }
+        // A page session's message: to its Browser's thread - or, its tab
+        // not made yet, kept until it is (`Target.pending`).
         const page = session.page orelse return dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.server_error), "Target is closing", null);
         const target = session.target.?;
+        if (target.pending) |pending| {
+            pending.queueMessage(self.allocator, session, raw) catch {
+                dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.internal_error), "Out of memory", null);
+            };
+            return;
+        }
         browser_side.MessageTask.post(target.context.side, page, raw) catch {
             dispatch.sendError(session.link, command.id, @backingInt(json_rpc.Code.server_error), "Target closed", null);
         };
@@ -1259,7 +1560,7 @@ pub const Server = struct {
         const context = self.contextOfSide(side) orelse return;
         if (context.disposed) return;
         switch (event) {
-            .tab_created => |e| self.addTab(context, e.tab, e.opener, e.opened_by_page),
+            .tab_created => |e| self.addTab(context, e.tab, e.opener, e.opened_by_page, false),
             .tab_destroyed => |e| if (self.pageTargetOf(context, e.tab)) |t| self.removeTarget(t, true),
             // A commit: the new document's URL, its title not known yet (the
             // URL stands for it, Chrome's fallback); a same-document
@@ -1595,7 +1896,7 @@ const StopTask = struct {
             c.door.close();
             if (!c.disposed) {
                 c.disposed = true;
-                browser_side.uninstallAndWait(c.side);
+                browser_side.uninstallAndWaitAborting(c.side, stopAbortAfterMs(c));
                 if (c.owned) c.host.stop();
             }
         }
@@ -2154,5 +2455,55 @@ pub const Connection = struct {
                 .http => {},
             },
         }
+    }
+};
+
+/// A tab reserved for Target.createTarget whose target was closed before the
+/// tab was made (Server.cancelled_tabs).
+const CancelledTab = struct {
+    context: *targets.Context,
+    tab: host_bridge.TabId,
+};
+
+/// A Page.navigate's wait on its tab's running script (Server.watchNavigate).
+/// An abort asked for `tab`, renewed every `Server.abort_renew_ms` from
+/// `next_ms` while undecided, until `end_ms`.
+const AbortWatch = struct {
+    context: *targets.Context,
+    tab: host_bridge.TabId,
+    next_ms: i64,
+    end_ms: i64,
+};
+
+const NavigateWatch = struct {
+    context: *targets.Context,
+    tab: host_bridge.TabId,
+    deadline_ms: i64,
+    /// A reference.
+    marker: *NavigateMarker,
+};
+
+/// What goes ahead of a Page.navigate to the Browser's thread: run there,
+/// the navigation is not held behind a script. Two references - the
+/// watch's and the posted marker's - the last release frees it, on either
+/// thread.
+const NavigateMarker = struct {
+    allocator: Allocator,
+    refs: std.atomic.Value(u32) = .init(2),
+    started: std.atomic.Value(bool) = .init(false),
+
+    fn release(self: *NavigateMarker) void {
+        if (self.refs.fetchSub(1, .acq_rel) == 1) self.allocator.destroy(self);
+    }
+
+    fn run(context: ?*anyopaque, _: *host_bridge.Browser) void {
+        const self: *NavigateMarker = @ptrCast(@alignCast(context.?));
+        self.started.store(true, .release);
+        self.release();
+    }
+
+    fn drop(context: ?*anyopaque) void {
+        const self: *NavigateMarker = @ptrCast(@alignCast(context.?));
+        self.release();
     }
 };

@@ -47,6 +47,8 @@ pub const serialization = @import("serialization.zig");
 // The Editing spec's delete and forwardDelete commands (execCommand and the
 // Backspace/Delete keys), on the generated interfaces.
 pub const execcommand = @import("execcommand/root.zig");
+// Clipboard API and events 7: navigator.clipboard and ClipboardItem's steps.
+pub const async_clipboard = @import("async_clipboard.zig");
 
 // Re-export all of html_core via module import (not file import)
 // This ensures Zig sees html_core as one module, not two modules owning same files
