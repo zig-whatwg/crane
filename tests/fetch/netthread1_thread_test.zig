@@ -23,6 +23,8 @@ const LoopbackListener = @import("loopback_listener").LoopbackListener;
 /// - `/big`: `big_len` bytes, written as fast as the client reads, counted
 ///   in `written`;
 /// - `/huge`: `huge_len` bytes, the same way;
+/// - `/stepped`: `huge_len` bytes, the same way, but only as far as the test
+///   allows (`allowed`, a count of bytes, raised `step_len` at a time);
 /// - anything else: "ok".
 const Server = struct {
     listener: LoopbackListener,
@@ -32,10 +34,12 @@ const Server = struct {
     go_a: std.atomic.Value(bool) = .init(false),
     go_b: std.atomic.Value(bool) = .init(false),
     written: std.atomic.Value(u64) = .init(0),
+    allowed: std.atomic.Value(u64) = .init(0),
     stopping: std.atomic.Value(bool) = .init(false),
 
     const big_len: u64 = 8 * 1024 * 1024;
     const huge_len: u64 = 32 * 1024 * 1024;
+    const step_len: u64 = 64 * 1024;
 
     fn start(self: *Server) !void {
         self.* = .{ .listener = try LoopbackListener.open(.{}) };
@@ -91,12 +95,13 @@ const Server = struct {
             const is_b = std.mem.eql(u8, path, "/b");
             const is_big = std.mem.eql(u8, path, "/big");
             const is_huge = std.mem.eql(u8, path, "/huge");
+            const is_stepped = std.mem.eql(u8, path, "/stepped");
             reader.interface.toss(end);
             _ = self.arrived.fetchAdd(1, .acq_rel);
             if (is_a) while (!self.go_a.load(.acquire)) clock.sleep(std.time.ns_per_ms / 2);
             if (is_b) while (!self.go_b.load(.acquire)) clock.sleep(std.time.ns_per_ms / 2);
-            if (is_big or is_huge) {
-                const len = if (is_huge) huge_len else big_len;
+            if (is_big or is_huge or is_stepped) {
+                const len = if (is_big) big_len else huge_len;
                 var head_buf: [128]u8 = undefined;
                 const h = std.fmt.bufPrint(&head_buf, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {d}\r\n\r\n", .{len}) catch return;
                 writer.interface.writeAll(h) catch return;
@@ -106,6 +111,10 @@ const Server = struct {
                 while (left > 0) {
                     if (self.stopping.load(.acquire)) return;
                     const n: usize = @intCast(@min(left, piece.len));
+                    if (is_stepped) while (self.written.load(.acquire) + n > self.allowed.load(.acquire)) {
+                        if (self.stopping.load(.acquire)) return;
+                        clock.sleep(std.time.ns_per_ms / 2);
+                    };
                     writer.interface.writeAll(piece[0..n]) catch return;
                     writer.interface.flush() catch return;
                     _ = self.written.fetchAdd(n, .acq_rel);
@@ -330,22 +339,33 @@ test "a streamed body crosses from the network thread to its agent without a cop
     defer scheduler.deinit();
     var agent_side: Counting = .{ .parent = testing.allocator };
 
-    var huge_buf: [64]u8 = undefined;
-    var huge = get(try server.url(&huge_buf, "/huge"));
-    huge.network = &context;
+    var stepped_buf: [64]u8 = undefined;
+    var stepped = get(try server.url(&stepped_buf, "/stepped"));
+    stepped.network = &context;
     var collect: Collect = .{};
-    _ = try scheduler.startStreaming(agent_side.allocator(), &huge, collect.client());
+    _ = try scheduler.startStreaming(agent_side.allocator(), &stepped, collect.client());
     // The job is made; from here on the agent's allocator sees nothing more.
     const agent_blocks = agent_side.blocks.load(.acquire);
     const thread_bytes = thread_side.bytes.load(.acquire);
-    // The agent is held 5 ms after each pump, as a loaded host holds its
-    // thread (lane flakes10, queue 232: the gate's failure, 1 in 30 runs
-    // under 2 cold builds, 2 writers and 4 busy loops).
+    // The server, the thread and the agent in step: the server writes its
+    // next 64 KiB only once the agent has been handed everything before it,
+    // by a pump that has returned, so the emptied buffers are back with the
+    // thread (`Exchange.recycle`) and a perform brings one step at most. The
+    // thread then fills the buffers the agent gave back, however the host
+    // schedules the three threads (a scratch copy allocated the same 233 KiB
+    // with the agent held 20 ms after each pump as without). Running free
+    // the count was the scheduler's: 4-19 MiB for this body under 2 cold
+    // builds, 2 writers and 4 busy loops, and 18 MiB on an idle host with
+    // the agent held 5 ms after each pump, in buffers grown inside one
+    // perform and freed past the spare cap (lane flakes10, queue 232) -
+    // churn the network thread really has when its agent is held up,
+    // queue 258.
     const deadline = clock.monotonicMillis() + 60_000;
     while (!collect.ended and clock.monotonicMillis() < deadline) {
+        const allowed = server.allowed.load(.acquire);
+        if (collect.bytes == allowed and allowed < Server.huge_len) server.allowed.store(allowed + Server.step_len, .release);
         _ = scheduler.pump();
         scheduler.waitForSockets(5);
-        clock.sleep(5 * std.time.ns_per_ms);
     }
     try testing.expect(collect.ended);
     try testing.expectEqual(@as(?NetworkError, null), collect.err);
