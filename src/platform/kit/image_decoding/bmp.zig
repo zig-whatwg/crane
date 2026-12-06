@@ -103,6 +103,29 @@ pub fn hasSignature(bytes: []const u8) bool {
 
 /// Decode `bytes`, a whole BMP file. The pixels are OWNED by `allocator`.
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.ImageLimits) ImageError!platform.DecodedImage {
+    return decodeFile(.pixels, allocator, bytes, limits);
+}
+
+/// decodeImageMetadata's BMP ([ruling imgdecode1-1]): `decode`'s own walk
+/// through the headers, masks and colour table, ended where the pixel data
+/// begins - where the dimensions become known (the file comment) - so the
+/// two fail at exactly the same places. A PNG inside is read the same way,
+/// by png.zig's header walk. Nothing is allocated.
+pub fn metadata(bytes: []const u8, limits: platform.ImageLimits) ImageError!platform.ImageMetadata {
+    return decodeFile(.header, .failing, bytes, limits);
+}
+
+/// What a walk of the file makes: its pixels, or only its header.
+const Walk = enum { pixels, header };
+
+fn WalkResult(comptime walk: Walk) type {
+    return switch (walk) {
+        .pixels => platform.DecodedImage,
+        .header => platform.ImageMetadata,
+    };
+}
+
+fn decodeFile(comptime walk: Walk, allocator: std.mem.Allocator, bytes: []const u8, limits: platform.ImageLimits) ImageError!WalkResult(walk) {
     // The file header: "BM", or "BA" - a bitmap array, whose first entry's
     // own file header follows.
     var start: usize = 0;
@@ -126,6 +149,14 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.
     switch (info.compression) {
         .png => {
             if (data_offset == 0 or data_offset > bytes.len) return error.Corrupt;
+            if (walk == .header) {
+                const header = png.metadata(bytes[data_offset..], limits) catch |err| return switch (err) {
+                    error.OutOfMemory, error.TooLarge => err,
+                    else => error.Corrupt,
+                };
+                if (header.width != info.width or header.height != info.height) return error.Corrupt;
+                return header;
+            }
             const image = png.decode(allocator, bytes[data_offset..], limits) catch |err| return switch (err) {
                 error.OutOfMemory, error.TooLarge => err,
                 else => error.Corrupt,
@@ -160,6 +191,8 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.
         cursor += table_len;
     }
     if (data_offset != 0) cursor = data_offset;
+    // The pixel data begins: the dimensions are known.
+    if (walk == .header) return .{ .width = info.width, .height = info.height };
 
     const pixel_len = @as(usize, info.width) * info.height * 4;
     const pixels = allocator.alloc(u8, pixel_len) catch return error.OutOfMemory;
