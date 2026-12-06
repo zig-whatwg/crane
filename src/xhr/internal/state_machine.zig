@@ -217,6 +217,13 @@ pub const XMLHttpRequestState = struct {
     /// its traversable and cookie jar are borrowed.
     client: fetch.internal.RequestClient,
 
+    /// A blocking send's fetch: its agent's own fetch observer slot
+    /// (fetch.algorithms.AgentFetches.observer, BORROWED for the fetch) -
+    /// a worker's, whose DevTools hear of a synchronous request and whose
+    /// page's sessions may hold it (lane cdp2 F3c2b). Set by the WebIDL impl
+    /// as send() blocks; null asks the Browser's observer alone.
+    agent_observer: ?*const ?fetch.network.observer.Observer = null,
+
     /// Initialize state
     ///
     /// Spec: Constructor steps set initial values

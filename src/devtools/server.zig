@@ -544,11 +544,14 @@ pub const Server = struct {
         const context = try self.allocator.create(targets.Context);
         errdefer self.allocator.destroy(context);
         const id = self.freshToken();
+        // This Browser's half of every frame id (ids.zig).
+        const browser_token = self.freshToken().low() ^ self.token_high;
         // Its Browser's workers' door (worker_relay.zig), which the side
-        // installs on the Browser's scope with itself.
-        const door = try worker_relay.WorkerDoor.create(self.allocator, .{ .context = self, .post = postWorkerEvent });
+        // installs on the Browser's scope with itself. It knows the token:
+        // a dedicated worker's thread names its held requests' frame by it.
+        const door = try worker_relay.WorkerDoor.create(self.allocator, .{ .context = self, .post = postWorkerEvent }, browser_token);
         errdefer door.release();
-        const side = try BrowserSide.create(self.allocator, host, self.freshToken().low() ^ self.token_high, id.text, .{ .context = self, .post = postTargetEvent });
+        const side = try BrowserSide.create(self.allocator, host, browser_token, id.text, .{ .context = self, .post = postTargetEvent });
         errdefer side.destroy();
         side.worker_door = door.retain();
         context.* = .{ .id = id, .host = host, .side = side, .owned = owned, .door = door };
@@ -1133,8 +1136,12 @@ pub const Server = struct {
                     page.discard();
                 } else {
                     // A detach lets go of what the session holds (Chrome's
-                    // interceptor Detach); a blocking fetch's hold here, as
-                    // its Browser thread waits in it.
+                    // interceptor Detach): its patterns go first, so nothing
+                    // more is held for it, then its dedicated workers' holds
+                    // (F3c2b) and a blocking fetch's hold of its page here,
+                    // as the thread that made it waits in it. Its end on the
+                    // Browser's thread lets go of the rest.
+                    fetch_interception.disablePage(t.context.side, page);
                     fetch_interception.release(t.context.side, page, .blocking);
                     browser_side.DetachTask.post(t.context.side, page);
                 }
@@ -1492,10 +1499,15 @@ pub const Server = struct {
             return dispatch.dispatch(FetchDevtoolsHandlers, session, arena, &command);
         }
         // Fetch.disable: the session's blocking holds are let go here first
-        // (the Browser thread may be waiting in one); the message then
-        // disables the patterns on the Browser thread.
+        // (the Browser thread may be waiting in one), and its dedicated
+        // workers' holds (F3c2b: a worker's thread may wait in one while the
+        // Browser's is busy); the message then disables the patterns on the
+        // Browser thread, and lets go of what was held meanwhile.
         if (std.mem.eql(u8, command.method, protocol.Fetch.disable.method)) {
-            if (session.page) |page| if (session.target) |t| fetch_interception.release(t.context.side, page, .blocking);
+            if (session.page) |page| if (session.target) |t| {
+                fetch_interception.release(t.context.side, page, .blocking);
+                fetch_interception.letGoWorkerHolds(t.context.side, page);
+            };
         }
         // Runtime.terminateExecution: answered here, as Chrome sends it on
         // the IO thread to a renderer whose script may never return; it

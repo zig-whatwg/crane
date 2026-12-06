@@ -610,8 +610,12 @@ fn fetchAndCreate(env: *const Environment, url: []const u8, module_type: ModuleT
 
     // Step 13: fetch. A failure - transport, CORS, or main fetch step 19's MIME
     // type / nosniff block, which keys on the destination - comes back
-    // in-band as a network-error response.
-    var fetched = fetch.algorithms.fetch(env.allocator, request, .{}) catch return null;
+    // in-band as a network-error response. On a worker's thread (a module
+    // worker's static imports) its agent's own fetch observer hears it, and
+    // its page's sessions may hold it (lane cdp2 F3c2b, probe8 1b); a
+    // window's agent has none, and the Browser's observer is asked.
+    const agent_observer: ?*const ?fetch.network.observer.Observer = if (@import("dom").agent_fetches.of(env.context_instance.ctx)) |fetches| &fetches.observer else null;
+    var fetched = fetch.algorithms.fetch(env.allocator, request, .{ .agent_observer = agent_observer }) catch return null;
     defer fetched.timing_info.deinit();
     const response = fetched.response;
     defer response.deinit();

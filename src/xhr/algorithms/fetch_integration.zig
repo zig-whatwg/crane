@@ -70,7 +70,10 @@ pub fn fetch(
     // Firing these BEFORE the fetch would be a lie about ordering, so they run
     // in `processFetchResult`, once the request has actually gone out.
 
-    const result = fetch_mod.algorithms.fetch(allocator, request, .{});
+    // On a worker's thread its agent's own observer hears the fetch, and its
+    // page's sessions may hold it (Chrome pauses a dedicated worker's
+    // synchronous XHR on its page's session: lane cdp2 F3c2b, probe7 step 4).
+    const result = fetch_mod.algorithms.fetch(allocator, request, .{ .agent_observer = state.agent_observer });
     if (result) |_| {} else |err| {
         log.warn("fetch failed for {s}: {s}", .{ request.currentUrl(), @errorName(err) });
     }

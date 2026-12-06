@@ -1133,6 +1133,12 @@ pub fn call_send(instance: *runtime.Instance, body: webidl.Opt(?typedefs.Documen
         return;
     }
 
+    // A blocking fetch - a synchronous send, or a realm with no event loop -
+    // runs on this thread with its agent's own fetch observer: a worker's
+    // DevTools hear of it, and its page's sessions may hold it (lane cdp2
+    // F3c2b). A window's agent has none.
+    xhr_state.agent_observer = if (@import("dom").agent_fetches.of(instance.ctx)) |fetches| &fetches.observer else null;
+
     // Step 12: a sync request blocks here, which is what sync MEANS.
     if (xhr_state.synchronous_flag) {
         // Defensive against a future synchronous realm end (row 79 Q13):

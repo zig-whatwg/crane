@@ -5,8 +5,10 @@
 //! Chrome's FetchHandler is the model (content/browser/devtools/protocol/
 //! fetch_handler.cc, BSD-3; its messages): it lives in the browser process,
 //! below the page. Here Fetch.enable and Fetch.disable run on the page
-//! session (the Browser thread: they set the patterns its fetches are
-//! matched against), and the commands that answer a held request -
+//! session (the Browser thread: they set the patterns its fetches - and its
+//! dedicated workers' (lane cdp2 F3c2b) - are matched against, kept on its
+//! context's WorkerDoor: fetch_interception.PageInterceptor), and the
+//! commands that answer a held request -
 //! continueRequest, fulfillRequest, failRequest, continueResponse,
 //! continueWithAuth, getResponseBody - run on the DEVTOOLS thread
 //! (`DevtoolsThread`, dispatched by server.zig), so a page blocked in a
@@ -47,22 +49,11 @@ pub const Pattern = struct {
     stage: PatternStage,
 };
 
-/// Per-session state of the domain (the Browser thread's; the devtools
-/// thread reads only `PageSession.fetch_enabled`).
-pub const State = struct {
-    enabled: bool = false,
-    /// Fetch.enable's handleAuthRequests: Fetch.authRequired is raised.
-    handle_auth: bool = false,
-    patterns: std.ArrayList(Pattern) = .empty,
-};
-
-fn clearPatterns(session: *PageSession) void {
-    const state = &session.states.Fetch;
-    for (state.patterns.items) |p| session.allocator.free(p.url_pattern);
-    state.patterns.deinit(session.allocator);
-    state.* = .{};
-    session.fetch_enabled.store(false, .release);
-}
+/// Per-session state of the domain: none on the session. Its patterns and
+/// handleAuthRequests are its context's WorkerDoor's (ruling cdp2-2 (A):
+/// the one copy, which the Browser's thread and its dedicated workers'
+/// threads read); the devtools thread reads `PageSession.fetch_enabled`.
+pub const State = struct {};
 
 /// FetchHandler::Enable's patterns (ToInterceptionPatterns): none given is
 /// "*" at the request stage. OWNED by `allocator` (`freePatterns`).
@@ -99,26 +90,38 @@ const empty_with_auth = "Can't specify empty patterns with handleAuth set";
 /// the request stage; an empty list with handleAuthRequests is refused.
 pub fn enable(session: *PageSession, params: F.enable.Params) !F.enable.Result {
     if (emptyWithAuth(params)) return session.failWithCode(.invalid_params, empty_with_auth);
-    clearPatterns(session);
-    const state = &session.states.Fetch;
-    state.patterns = .fromOwnedSlice(try parsePatterns(session.allocator, params.patterns));
-    state.enabled = true;
-    state.handle_auth = params.handleAuthRequests orelse false;
+    const patterns = try parsePatterns(session.allocator, params.patterns);
+    // Taken whatever happens.
+    const side = session.side orelse {
+        freePatterns(session.allocator, patterns);
+        return session.fail("Target is closing");
+    };
+    fetch_interception.enablePage(side, session, patterns, params.handleAuthRequests orelse false);
     session.fetch_enabled.store(true, .release);
     return .{};
 }
 
 /// Fetch.disable: what the session holds goes on as it was (the
-/// interceptor's Detach: continued unchanged, an auth challenge defaulted).
+/// interceptor's Detach: continued unchanged, an auth challenge defaulted) -
+/// its pages' requests and its dedicated workers'.
 pub fn disable(session: *PageSession, _: F.disable.Params) !F.disable.Result {
-    if (session.side) |side| fetch_interception.release(side, session, .any);
-    clearPatterns(session);
+    endFetch(session);
     return .{};
 }
 
 pub fn sessionEnded(session: *PageSession) void {
-    if (session.side) |side| fetch_interception.release(side, session, .any);
-    clearPatterns(session);
+    endFetch(session);
+}
+
+/// The session's patterns go - no request is held for it from here on - and
+/// then what it holds is let go: its dedicated workers' holds
+/// (fetch_interception.disablePage) and its pages' (`release`).
+fn endFetch(session: *PageSession) void {
+    if (session.side) |side| {
+        fetch_interception.disablePage(side, session);
+        fetch_interception.release(side, session, .any);
+    }
+    session.fetch_enabled.store(false, .release);
 }
 
 /// Who holds a session's requests: a page (its Browser's table) or a shared
