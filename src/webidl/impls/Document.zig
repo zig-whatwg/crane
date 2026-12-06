@@ -500,6 +500,14 @@ fn renderBlockingTime(document: *runtime.Instance) f64 {
 /// active"), inactive (not fully active, and it may be again: its tasks
 /// wait), or gone (it never can be again: its tasks are dropped).
 ///
+/// The container chain is implied, not walked: every way a container
+/// document stops being fully active also ends or keeps its frames - a
+/// navigation away destroys the leaving document's descendants before the
+/// new document becomes active, removal discards them, and the
+/// back/forward cache keeps them with their page and is asked first
+/// (tests/html/shadowframe1_container_activity_test.zig pins it, lane
+/// shadowframe1 [ruling shadowframe1-2]).
+///
 /// Gone: a destroyed document (HTML "destroy" step 5 removes its tasks); one
 /// with no window (createHTMLDocument, DOMParser - never given a browsing
 /// context); one whose window is no navigable's active window any more, or
