@@ -1256,11 +1256,25 @@ pub const NetworkThread = struct {
     /// Whether any was taken off.
     fn endThrottles(self: *NetworkThread, now: u64) bool {
         var any = false;
-        for (self.driving.items) |ex| {
+        for (self.driving.items, 0..) |ex, index| {
             if (!ex.in_multi or !ex.waits_for_session or ex.throttle_over or ex.ended != null) continue;
             if (now -| ex.added_at_ns < session_wait_ns) continue;
             const t = ex.transfer orelse continue;
             if (t.requestsSent() != 0) {
+                ex.throttle_over = true;
+                continue;
+            }
+            // The first of its destination's waiters is the one whose
+            // connection the others wait on (curl gives a PIPEWAIT transfer
+            // that finds no connection a new one; `attend` adds them in this
+            // order): it keeps making it, as Chromium's blocking request
+            // does (SpdySessionPool::RequestSession's
+            // is_blocking_request_for_session).
+            const maker = for (self.driving.items[0..index]) |other| {
+                if (other.in_multi and other.waits_for_session and other.ended == null and other.network == ex.network and
+                    std.mem.eql(u8, other.destination(), ex.destination())) break false;
+            } else true;
+            if (maker) {
                 ex.throttle_over = true;
                 continue;
             }
