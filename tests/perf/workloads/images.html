@@ -57,18 +57,17 @@ async function loadAll(blob, n, decode) {
   try { await Promise.all(loads); } finally { for (const url of urls) URL.revokeObjectURL(url); }
 }
 
-for (const [kind, make] of [['png', pngBlob], ['jpeg', jpegBlob]]) {
-  perf.add('images.load-' + kind, {
+// One literal perf.add per row: perf_bench reads the names from the page.
+function imageRow(make, decode) {
+  return {
     ops: 50,
     async setup() { need('Image'); need('Blob'); this.blob = await make(); },
-    run(n) { return loadAll(this.blob, n, false); },
+    run(n) { return loadAll(this.blob, n, decode); },
     teardown() { this.blob = null; },
-  });
-  perf.add('images.decode-' + kind, {
-    ops: 50,
-    async setup() { need('Image'); need('Blob'); this.blob = await make(); },
-    run(n) { return loadAll(this.blob, n, true); },
-    teardown() { this.blob = null; },
-  });
+  };
 }
+perf.add('images.load-png', imageRow(pngBlob, false));
+perf.add('images.decode-png', imageRow(pngBlob, true));
+perf.add('images.load-jpeg', imageRow(jpegBlob, false));
+perf.add('images.decode-jpeg', imageRow(jpegBlob, true));
 </script>
