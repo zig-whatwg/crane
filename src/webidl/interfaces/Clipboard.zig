@@ -186,7 +186,7 @@ pub const Clipboard = struct {
         return try ClipboardImpl.call_read(instance, formats);
     }
 
-    pub fn call_write(instance: *runtime.Instance, data: ClipboardItems) anyerror!runtime.JSValue {
+    pub fn call_write(instance: *runtime.Instance, data: runtime.JSValue) anyerror!runtime.JSValue {
         return try ClipboardImpl.call_write(instance, data);
     }
 

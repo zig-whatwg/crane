@@ -41,9 +41,16 @@ pub fn get_keyboard(instance: *runtime.Instance) anyerror!*runtime.Instance {
 }
 
 /// Getter for clipboard
+/// Clipboard API 7.1.1: "The clipboard getter steps are to return this's
+/// clipboard object" - one Clipboard per Navigator, made in its relevant
+/// realm on first use; the generated getter keeps it (`cached_clipboard`,
+/// [SameObject]) and ties its wrapper to the Navigator's. [SecureContext]:
+/// the binding leaves the attribute out of an insecure realm. Lane clip1
+/// (GitHub #125): this was the codegen stub, whose NotImplemented a getter's
+/// binding reads as undefined - `navigator.clipboard` was undefined in every
+/// secure context.
 pub fn get_clipboard(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.Clipboard.init(instance.ctx.allocator, instance.ctx);
 }
 
 /// Getter for audioSession
