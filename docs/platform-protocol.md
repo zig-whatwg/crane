@@ -733,6 +733,16 @@ picker is dismissed with `cancel`). kit/headless, and so a platform built withou
 | `readClipboard` | `(browser, requester, types: []const Str, reply: Reply(ClipboardItems))` | Clipboard API read()/readText() and a paste; darwin reads NSPasteboard / UIPasteboard on the main queue, where iOS shows its own paste prompt. The Async Clipboard API's permission rules (clipboard-read, user activation) are Crane's, above. |
 | `writeClipboard` | `(browser, requester, items: *const ClipboardItems, reply: Reply(void))` | write()/writeText() and execCommand copy/cut (which do not wait for the reply). |
 
+A read's `ClipboardItems` also carries the contents' provenance (lane clip1, the integrator's ruling
+clip1-1, 2026-12-05): `origin`, the serialized origin of the document whose write put them there - the
+writer's `Requester.origin` - or empty when they came from outside the Browser; and `change_count`, the
+Clipboard API's "clipboard change count" (section 4), which every write moves (NSPasteboard.changeCount,
+GetClipboardSequenceNumber). Crane reads another origin's data only behind the paste confirmation
+Firefox and Safari show (none headless: refused) and same-origin data without one, as Gecko's data
+principal check (widget/nsBaseClipboard.cpp GetDataSnapshot) and WebKit's pasteboard origin check
+(UIProcess/mac/WebViewImpl.mm requestDOMPasteAccess) do; a ClipboardItem from read() fetches its data
+at getType() and rejects once the count moved (7.2.3). Both are ignored on a write.
+
 Unsupported: read and write reject with NotAllowedError. Every built-in platform - darwin, linux (D2,
 the user 2026-11-09) and testing - uses kit/memory_clipboard per Browser, as headless Chrome keeps an
 in-memory clipboard (components/headless/clipboard/headless_clipboard.cc, a ui::ClipboardNonBacked that

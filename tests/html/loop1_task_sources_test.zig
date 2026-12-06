@@ -45,6 +45,7 @@ const expected = [_][]const u8{
     "file_reading", // File API: the file reading task source
     "font_loading", // CSS Font Loading: the font loading task source
     "geolocation", // Geolocation: the geolocation task source
+    "clipboard", // Clipboard API and events: the clipboard task source (7.3)
     "idle_task", // requestIdleCallback: the idle-task task source
     "intersection_observer", // IntersectionObserver: the IntersectionObserver task source
     "permissions", // Permissions: the permissions task source

@@ -12,7 +12,7 @@ pub const LoadState = struct {
     pub const Ready = enum(u16) { nothing = 0, metadata = 1, current_data = 2, future_data = 3, enough_data = 4 };
     pub const ErrorCode = enum(u16) { aborted = 1, network = 2, decode = 3, source_not_supported = 4 };
     pub const Mode = enum { none, object, attribute, children };
-    pub const Phase = enum { idle, stable_state, selecting, fetching, next_candidate, waiting, failure_task, failed, lazy_deferred };
+    pub const Phase = enum { idle, stable_state, selecting, fetching, next_candidate, waiting, failure_task, failed, lazy_deferred, fetch_deferred };
 
     /// Presence is distinct from value: an empty src still beats source children.
     pub const Sources = struct {
@@ -243,6 +243,32 @@ pub const LoadState = struct {
         if (self.phase != .lazy_deferred) return null;
         self.phase = .stable_state;
         return self.generation;
+    }
+
+    /// The resource fetch algorithm, step 6 "If mode is remote", substep
+    /// 1.1: the user agent does not fetch the resource until it is asked to
+    /// (the preload attribute's none keyword) - "Set the networkState to
+    /// NETWORK_IDLE". The owner queues substep 1.2's suspend and 1.3's task
+    /// that clears the delaying-the-load-event flag (`endLoadDelay`), and
+    /// waits (substeps 1.4-1.5) until `resumeFetch`. False when this
+    /// generation's candidate is not the one about to be fetched.
+    pub fn deferFetch(self: *LoadState, generation: u64) bool {
+        if (generation != self.generation or self.phase != .fetching) return false;
+        self.set(.network, .idle);
+        self.phase = .fetch_deferred;
+        return true;
+    }
+
+    /// Substeps 1.6-1.7, once the implementation-defined event has come: the
+    /// load event is delayed again ("in case it hasn't been fired yet") and
+    /// the networkState is NETWORK_LOADING; the owner fetches the resource
+    /// (substep 2 on). False when this generation has no deferred fetch.
+    pub fn resumeFetch(self: *LoadState, generation: u64) bool {
+        if (generation != self.generation or self.phase != .fetch_deferred) return false;
+        self.delaying_load_event = true;
+        self.set(.network, .loading);
+        self.phase = .fetching;
+        return true;
     }
 
     /// Attribute steps 1–5 or children steps 2–9. Validation failures request
