@@ -118,7 +118,24 @@ fn readU16(bytes: []const u8, at: usize) u16 {
 
 /// Decode `bytes`, a GIF - whole, or as much of one as the fetch delivered.
 /// The pixels are OWNED by `allocator`.
-pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.ImageLimits) ImageError!platform.DecodedImage {
+/// What the datastream says up to its first image's descriptor: where the
+/// dimensions become known (the file comment). `decode` and `metadata`
+/// both read it, so they fail at exactly the same places.
+const Head = struct {
+    /// At the first frame's colour table or image data.
+    reader: Reader,
+    screen_width: u32,
+    screen_height: u32,
+    global: ?[]const u8,
+    transparent: ?u8,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    flags: u8,
+};
+
+fn readHead(bytes: []const u8, limits: platform.ImageLimits) ImageError!Head {
     var r: Reader = .{ .bytes = bytes };
 
     // 17. Header.
@@ -173,9 +190,35 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.
     }
     if (screen_width > limits.max_dimension or screen_height > limits.max_dimension or
         @as(u64, screen_width) * screen_height > limits.max_pixels) return error.TooLarge;
+    if (@as(u64, screen_width) * screen_height * 4 > std.math.maxInt(usize)) return error.TooLarge;
+    return .{
+        .reader = r,
+        .screen_width = screen_width,
+        .screen_height = screen_height,
+        .global = global,
+        .transparent = transparent,
+        .x = x,
+        .y = y,
+        .width = width,
+        .height = height,
+        .flags = flags,
+    };
+}
 
+/// decodeImageMetadata's GIF ([ruling imgdecode1-1]): the logical screen as
+/// the first image descriptor leaves it - `decode`'s own head, which
+/// allocates nothing.
+pub fn metadata(bytes: []const u8, limits: platform.ImageLimits) ImageError!platform.ImageMetadata {
+    const head = try readHead(bytes, limits);
+    return .{ .width = head.screen_width, .height = head.screen_height };
+}
+
+pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.ImageLimits) ImageError!platform.DecodedImage {
+    const head = try readHead(bytes, limits);
+    var r = head.reader;
+    const screen_width = head.screen_width;
+    const screen_height = head.screen_height;
     const pixel_len = @as(u64, screen_width) * screen_height * 4;
-    if (pixel_len > std.math.maxInt(usize)) return error.TooLarge;
     const pixels = allocator.alloc(u8, @intCast(pixel_len)) catch return error.OutOfMemory;
     errdefer allocator.free(pixels);
     // A transparent canvas.
@@ -187,15 +230,15 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.
         .pixels = pixels,
         .screen_width = screen_width,
         .screen_height = screen_height,
-        .x = x,
-        .y = y,
-        .width = width,
-        .height = height,
-        .interlaced = flags & 0x40 != 0,
+        .x = head.x,
+        .y = head.y,
+        .width = head.width,
+        .height = head.height,
+        .interlaced = head.flags & 0x40 != 0,
         .colors = &.{},
-        .transparent = transparent,
-        .rows_left = height,
-    }, global, flags, &any_pixel)) |_| .complete else |err| switch (err) {
+        .transparent = head.transparent,
+        .rows_left = head.height,
+    }, head.global, head.flags, &any_pixel)) |_| .complete else |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Truncated => .truncated,
         error.Invalid => .corrupt,

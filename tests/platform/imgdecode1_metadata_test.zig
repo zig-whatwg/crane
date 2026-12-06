@@ -58,26 +58,28 @@ const fixtures = [_]Fixture{
 
 /// The metadata and the decode of `bytes` agree: the same error, or the same
 /// size. `what` names the case when they do not.
-fn expectAgree(mime: []const u8, bytes: []const u8, with: platform.ImageLimits, what: anytype) !void {
+fn expectAgree(mime: []const u8, bytes: []const u8, with: platform.ImageLimits, comptime fmt: []const u8, args: anytype) !void {
+    var buffer: [256]u8 = undefined;
+    const what = std.fmt.bufPrint(&buffer, fmt, args) catch fmt;
     const decoded = platform.decodeImage(testing.allocator, platform.Str.from(mime), platform.Bytes.from(bytes), with);
     defer if (decoded) |image| testing.allocator.free(image.pixels.slice()) else |_| {};
     const metadata = platform.decodeImageMetadata(platform.Str.from(mime), platform.Bytes.from(bytes), with);
     if (decoded) |image| {
         const header = metadata catch |err| {
-            std.debug.print("{any}: decodeImage gave {d}x{d}, decodeImageMetadata {t}\n", .{ what, image.width, image.height, err });
+            std.debug.print("{s}: decodeImage gave {d}x{d}, decodeImageMetadata {t}\n", .{ what, image.width, image.height, err });
             return error.TestUnexpectedResult;
         };
         if (header.width != image.width or header.height != image.height) {
-            std.debug.print("{any}: decodeImage gave {d}x{d}, decodeImageMetadata {d}x{d}\n", .{ what, image.width, image.height, header.width, header.height });
+            std.debug.print("{s}: decodeImage gave {d}x{d}, decodeImageMetadata {d}x{d}\n", .{ what, image.width, image.height, header.width, header.height });
             return error.TestUnexpectedResult;
         }
     } else |want| {
         if (want == error.OutOfMemory) return;
         if (metadata) |header| {
-            std.debug.print("{any}: decodeImage failed {t}, decodeImageMetadata gave {d}x{d}\n", .{ what, want, header.width, header.height });
+            std.debug.print("{s}: decodeImage failed {t}, decodeImageMetadata gave {d}x{d}\n", .{ what, want, header.width, header.height });
             return error.TestUnexpectedResult;
         } else |got| if (got != want) {
-            std.debug.print("{any}: decodeImage failed {t}, decodeImageMetadata {t}\n", .{ what, want, got });
+            std.debug.print("{s}: decodeImage failed {t}, decodeImageMetadata {t}\n", .{ what, want, got });
             return error.TestUnexpectedResult;
         }
     }
@@ -92,10 +94,10 @@ test "metadata: every fixture agrees with its decode whole and at every cut" {
     for (fixtures) |fixture| {
         const bytes = try readWpt(fixture.path);
         defer testing.allocator.free(bytes);
-        try expectAgree(fixture.mime, bytes, limits, .{ fixture.path, "whole" });
+        try expectAgree(fixture.mime, bytes, limits, "{s} whole", .{fixture.path});
         var cut: usize = 0;
         while (cut < bytes.len) : (cut += if (cut < header_region) 1 else 7) {
-            try expectAgree(fixture.mime, bytes[0..cut], limits, .{ fixture.path, "cut", cut });
+            try expectAgree(fixture.mime, bytes[0..cut], limits, "{s} cut at {d}", .{ fixture.path, cut });
         }
     }
 }
@@ -112,7 +114,7 @@ test "metadata: every fixture agrees with its decode with any one header byte da
             // (a length or a dimension made huge).
             for ([_]u8{ 0xff, 0x80 }) |mask| {
                 copy[at] = bytes[at] ^ mask;
-                try expectAgree(fixture.mime, copy, limits, .{ fixture.path, "damaged", at, mask });
+                try expectAgree(fixture.mime, copy, limits, "{s} byte {d} xor 0x{x}", .{ fixture.path, at, mask });
             }
             copy[at] = bytes[at];
         }
@@ -128,7 +130,7 @@ test "metadata: every fixture agrees with its decode under limits that refuse it
             .{ .max_dimension = 1, .max_pixels = 1 << 24 },
             .{ .max_dimension = 16, .max_pixels = 1 << 24 },
             .{ .max_dimension = 1 << 15, .max_pixels = 100 },
-        }) |small| try expectAgree(fixture.mime, bytes, small, .{ fixture.path, "limits", small.max_dimension, small.max_pixels });
+        }) |small| try expectAgree(fixture.mime, bytes, small, "{s} limits {d}/{d}", .{ fixture.path, small.max_dimension, small.max_pixels });
     }
 }
 
@@ -145,7 +147,7 @@ test "metadata: PngSuite agrees with its decode at every cut" {
         files += 1;
         var cut: usize = 0;
         while (cut <= bytes.len) : (cut += if (cut < 256) 1 else 5) {
-            try expectAgree("image/png", bytes[0..cut], limits, .{ entry.name, "cut", cut });
+            try expectAgree("image/png", bytes[0..cut], limits, "{s} cut at {d}", .{ entry.name, cut });
         }
     }
     // PngSuite's images, as WPT carries them (177 files, 2026-12-05).
@@ -154,6 +156,6 @@ test "metadata: PngSuite agrees with its decode at every cut" {
 
 test "metadata: a type the platform does not decode is UnsupportedFormat on both sides" {
     if (platform.capabilities.image_decoding == .unsupported) return;
-    try expectAgree("image/x-unknown", "bytes", limits, "unknown type");
-    try expectAgree("image/webp", "RIFF\x00\x00\x00\x00WEBPVP8 ", limits, "webp");
+    try expectAgree("image/x-unknown", "bytes", limits, "unknown type", .{});
+    try expectAgree("image/webp", "RIFF\x00\x00\x00\x00WEBPVP8 ", limits, "webp", .{});
 }
