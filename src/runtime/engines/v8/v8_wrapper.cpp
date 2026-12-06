@@ -255,11 +255,11 @@ static constexpr uint16_t kRealmTaggedFlag = 0x4000;
 /// read - from one the cache holds strongly, which is not weak either
 /// (v8_WrapperCell_Detach, v8_WrapperCell_Disarm). V8 clears it with the node.
 static constexpr uint16_t kCellArmedFlag = 0x2000;
-/// `retainedTagHandles`: a realm-tagged handle a detached realm's weakening
-/// kept by an edge from the realm's retained store (v8_Object_WeakenTaggedHandles),
-/// set with the insert and cleared by every erase - an entry always has its
-/// flag - so a dispose of any other live handle skips that map
-/// (`releaseRetainedTag`; lane keepaudit1).
+/// `IsolateData::retained_tags`: a realm-tagged handle a detached realm's
+/// weakening kept by an edge from the realm's retained store
+/// (v8_Object_WeakenTaggedHandles), set with the insert and cleared by every
+/// erase - an entry always has its flag - so a dispose of any other live
+/// handle skips that table (`releaseRetainedTag`; lane keepaudit1).
 static constexpr uint16_t kRealmRetainedFlag = 0x1000;
 
 
@@ -360,92 +360,25 @@ static constexpr char kRetainedTagKey[] = "crane:retained-tagged";
 /// A detached realm's retained store as its weakened tagged handles see it: a
 /// weak clone of the store (`Global::SetWeak()`: reset when the realm is
 /// collected), shared by every handle one weakening kept and freed with the
-/// last of them (`std::shared_ptr`), or with its isolate (v8_Isolate_Dispose).
-/// Reset on the isolate's thread: the last handle's dispose, or the isolate's.
+/// last of them (`std::shared_ptr`), or with its isolate's table
+/// (IsolateData::retained_tags, cleared at v8_Isolate_Dispose). Reset on the
+/// isolate's thread: the last handle's dispose, or the isolate's end.
 class RetainedTagStore {
 public:
-    RetainedTagStore(Isolate* isolate, Local<Value> holder) : isolate_(isolate), holder_(isolate, holder) {
-        holder_.SetWeak();
-    }
+    RetainedTagStore(Isolate* isolate, Local<Value> holder) : holder_(isolate, holder) { holder_.SetWeak(); }
     ~RetainedTagStore() { holder_.Reset(); }
     RetainedTagStore(const RetainedTagStore&) = delete;
     RetainedTagStore& operator=(const RetainedTagStore&) = delete;
 
-    Isolate* isolate() const { return isolate_; }
     Global<Value>* holder() { return &holder_; }
 
 private:
-    Isolate* const isolate_;
     Global<Value> holder_;
 };
 
-static std::unordered_map<const void*, std::shared_ptr<RetainedTagStore>>& retainedTagHandles() {
-    // process-wide: the weakened tagged handles of every detached realm, by handle - a dispose names only its Global (fifty-odd delete sites), as for realmTaggedHandles(); under realmTagLock(), held for one insert, erase or scan, never across a call into V8.
-    static std::unordered_map<const void*, std::shared_ptr<RetainedTagStore>> map;
-    return map;
-}
-/// How many handles retainedTagHandles() holds, read without the lock so the
-/// dispose of an empty handle - which carries no flag - skips it when none is.
-static std::atomic<size_t>& retainedTagCount() {
-    // process-wide: the size of retainedTagHandles(), kept beside it so a dispose can skip realmTagLock() when no weakened handle exists.
-    static std::atomic<size_t> count{0};
-    return count;
-}
-
-/// `handle` is being disposed (before its Reset): if a detached realm's
-/// weakening kept its value in the realm's store, the store lets the value go,
-/// and the record goes with its last handle. A live handle without
-/// kRealmRetainedFlag has no entry: no lock, no lookup. Called on the handle's
-/// isolate's thread, which every dispose is.
-static void releaseRetainedTag(const void* handle) {
-    const bool empty = handleIsEmpty(handle);
-    if (!empty && !handleHasFlag(handle, kRealmRetainedFlag)) {
-        checkHandleFlag(handle, kRealmRetainedFlag, realmTagLock(), retainedTagHandles(), "realm-retained");
-        return;
-    }
-    if (retainedTagCount().load(std::memory_order_acquire) == 0) return;
-    std::shared_ptr<RetainedTagStore> store;
-    {
-        std::lock_guard<std::mutex> guard(realmTagLock());
-        auto& retained = retainedTagHandles();
-        auto it = retained.find(handle);
-        if (it == retained.end()) return;
-        store = std::move(it->second);
-        retained.erase(it);
-        retainedTagCount().fetch_sub(1, std::memory_order_release);
-        if (!empty) clearHandleFlag(handle, kRealmRetainedFlag);
-    }
-    // Outside the lock: the withdrawal calls into V8. A collected store (its
-    // realm went) or a collected value has nothing to withdraw.
-    if (!empty && !store->holder()->IsEmpty()) {
-        Global<Value>* value = const_cast<Global<Value>*>(static_cast<const Global<Value>*>(handle));
-        v8_Object_PrivateSetUpdate(store->holder(), kRetainedTagKey, static_cast<int>(sizeof(kRetainedTagKey) - 1), value, false);
-    }
-    // `store` goes here: the record with it, when this was its last handle.
-}
-
-/// `isolate` is being disposed: the records of its detached realms' weakened
-/// handles go now, while it lives - their stores' weak clones are its handles.
-/// A handle whose owner never disposed it is the owner's leak; its record is
-/// not one more.
-static void releaseRetainedTagsOf(Isolate* isolate) {
-    std::vector<std::shared_ptr<RetainedTagStore>> ending;
-    {
-        std::lock_guard<std::mutex> guard(realmTagLock());
-        auto& retained = retainedTagHandles();
-        for (auto it = retained.begin(); it != retained.end();) {
-            if (it->second->isolate() != isolate) {
-                ++it;
-                continue;
-            }
-            if (!handleIsEmpty(it->first)) clearHandleFlag(it->first, kRealmRetainedFlag);
-            ending.push_back(std::move(it->second));
-            it = retained.erase(it);
-            retainedTagCount().fetch_sub(1, std::memory_order_release);
-        }
-    }
-    // `ending` goes here, outside the lock: each last record resets its clone.
-}
+/// `handle` is being disposed: its value leaves its detached realm's store
+/// (defined with the isolate's record, IsolateData::retained_tags).
+static void releaseRetainedTag(const void* handle);
 
 static void untagRealmHandle(const void* handle) {
     // Kept by a detached realm's store since its weakening: let its value go.
@@ -4693,6 +4626,16 @@ struct IsolateData {
     /// (node_wrappers.zig `traceHolder`).
     void (*node_wrapper_trace_holder)(void* registry, void* instance, uint64_t generation, cppgc::Visitor* visitor) = nullptr;
 
+    /// This isolate's realm-tagged handles a detached realm's weakening kept
+    /// (v8_Object_WeakenTaggedHandles), by handle, each with its store's
+    /// record (RetainedTagStore, shared by the handles of one weakening): a
+    /// dispose of one withdraws its value from the store (releaseRetainedTag).
+    /// The isolate's own: read and written on its thread only, so no lock -
+    /// a dispose runs on the thread whose isolate holds the handle, and finds
+    /// the table through the current isolate. Cleared at v8_Isolate_Dispose,
+    /// while the isolate lives (each last record resets its store's clone).
+    std::unordered_map<const void*, std::shared_ptr<RetainedTagStore>> retained_tags;
+
 
     /// Take out the entry whose module is `module`, if any.
     SyntheticJsonExport* takeSyntheticExport(Local<Module> module) {
@@ -4721,6 +4664,33 @@ static void adoptCppHeap(IsolateData* record) {
 /// snapshot creator's).
 static IsolateData* isolateData(Isolate* isolate) {
     return isolate ? static_cast<IsolateData*>(isolate->GetData(kIsolateDataSlot)) : nullptr;
+}
+
+/// `handle` is being disposed (before its Reset): if a detached realm's
+/// weakening kept its value in the realm's store, the store lets the value go,
+/// and the record goes with its last handle. A live handle without
+/// kRealmRetainedFlag has no entry: one flag test. The table is the current
+/// isolate's (IsolateData::retained_tags): a dispose runs on the thread of the
+/// isolate that holds the handle, which has it entered; one that does not (no
+/// isolate current, or another's) finds nothing here, and the value stays
+/// kept until its isolate's end - the old, bounded behaviour, never a wrong
+/// release.
+static void releaseRetainedTag(const void* handle) {
+    const bool empty = handleIsEmpty(handle);
+    if (!empty && !handleHasFlag(handle, kRealmRetainedFlag)) return;
+    IsolateData* record = isolateData(Isolate::GetCurrent());
+    if (!record || record->retained_tags.empty()) return;
+    auto it = record->retained_tags.find(handle);
+    if (it == record->retained_tags.end()) return;
+    std::shared_ptr<RetainedTagStore> store = std::move(it->second);
+    record->retained_tags.erase(it);
+    if (empty) return;
+    clearHandleFlag(handle, kRealmRetainedFlag);
+    // A collected store (its realm went) has nothing to withdraw.
+    if (store->holder()->IsEmpty()) return;
+    Global<Value>* value = const_cast<Global<Value>*>(static_cast<const Global<Value>*>(handle));
+    v8_Object_PrivateSetUpdate(store->holder(), kRetainedTagKey, static_cast<int>(sizeof(kRetainedTagKey) - 1), value, false);
+    // `store` goes here: the record with it, when this was its last handle.
 }
 
 /// A collection begins: every first pass of the collections before it has run
@@ -8318,6 +8288,11 @@ void v8_Isolate_Dispose(Isolate* isolate) {
             record->finalizers_owed_mask = 0;
             record->fresh_owed_mask = 0;
             record->foreground_tasks->close();
+            // Its detached realms' weakened tagged handles: each last record
+            // resets its store's clone while the isolate lives. A handle an
+            // owner never disposed is the owner's leak; its record is not one
+            // more, and no handle is touched here.
+            record->retained_tags.clear();
             isolate->SetData(kIsolateDataSlot, nullptr);
             for (SyntheticJsonExport* entry : record->synthetic_json_exports) deleteSyntheticExport(entry);
             record->synthetic_json_exports.clear();
@@ -8342,10 +8317,6 @@ void v8_Isolate_Dispose(Isolate* isolate) {
                 }
             }
         }
-
-        // The records of its detached realms' weakened tagged handles: their
-        // stores' clones reset while it lives (releaseRetainedTagsOf).
-        releaseRetainedTagsOf(isolate);
 
         // DefaultPlatform keeps a foreground task runner per isolate, holding
         // what V8 posted for it; without this a later isolate at the same
@@ -21157,8 +21128,10 @@ int v8_Object_WeakenTaggedHandles(Global<Value>* holder, uintptr_t realm_key, co
     if (handles.empty()) return 0;
     // One record for every handle this weakening keeps, made in the store's
     // isolate (the current one: a realm's detach runs on its agent's thread).
+    Isolate* isolate = Isolate::GetCurrent();
+    IsolateData* record = isolateData(isolate);
     std::shared_ptr<RetainedTagStore> store;
-    if (Isolate* isolate = Isolate::GetCurrent()) {
+    if (record) {
         HandleScope handle_scope(isolate);
         store = std::make_shared<RetainedTagStore>(isolate, holder->Get(isolate));
     }
@@ -21167,10 +21140,8 @@ int v8_Object_WeakenTaggedHandles(Global<Value>* holder, uintptr_t realm_key, co
         if (global->IsEmpty()) continue;
         if (store) {
             v8_Object_PrivateSetUpdate(holder, kRetainedTagKey, static_cast<int>(sizeof(kRetainedTagKey) - 1), global, true);
-            std::lock_guard<std::mutex> guard(realmTagLock());
-            auto inserted = retainedTagHandles().insert_or_assign(h, store);
-            if (inserted.second) retainedTagCount().fetch_add(1, std::memory_order_release);
-            // With the entry, under the lock: an entry always has its flag.
+            record->retained_tags.insert_or_assign(h, store);
+            // With the entry: an entry always has its flag.
             setHandleFlag(h, kRealmRetainedFlag);
         } else {
             v8_Object_RetainInPrivateArray(holder, key, key_len, global);
@@ -21180,10 +21151,11 @@ int v8_Object_WeakenTaggedHandles(Global<Value>* holder, uintptr_t realm_key, co
     return static_cast<int>(handles.size());
 }
 
-/// How many weakened tagged handles a detached realm's store keeps, process-
-/// wide (`retainedTagHandles`). For tests.
+/// How many weakened tagged handles the current isolate's detached realms'
+/// stores keep (IsolateData::retained_tags). For tests.
 size_t v8_Debug_RetainedTagHandleCount() {
-    return retainedTagCount().load(std::memory_order_acquire);
+    IsolateData* record = isolateData(Isolate::GetCurrent());
+    return record ? record->retained_tags.size() : 0;
 }
 
 } // extern "C"

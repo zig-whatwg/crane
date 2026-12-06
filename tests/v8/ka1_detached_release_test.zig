@@ -319,8 +319,8 @@ const Tagged = struct {
     }
 };
 
-/// The process's count of weakened tagged handles kept by detached stores
-/// (v8_Debug_RetainedTagHandleCount), or null in a build before lane
+/// The count of weakened tagged handles kept by the detached stores
+/// of the current isolate (v8_Debug_RetainedTagHandleCount), or null in a build before lane
 /// keepaudit1 made the table - where the RED below is read by its collection
 /// alone.
 fn retainedTags() ?usize {
@@ -407,13 +407,13 @@ test "ka1 GUARD: a detached realm's weakened tagged value its owner still holds 
 
 /// One agent on a thread of its own: its own detached store keeps `count`
 /// tagged values of one record, which are then disposed while the other
-/// thread's agent does the same - the records of two isolates in the one
-/// process-wide table (retainedTagHandles, under realmTagLock), disposed at
-/// once. A record is shared only by the handles of one realm, so of one
-/// isolate, which only its own thread touches (Crane runs each isolate on its
-/// thread with no Locker); what races is the table. ThreadSanitizer sees the
-/// Zig side only (v8_wrapper.cpp is built apart, uninstrumented); the counts
-/// and the collections say whether every record and value went.
+/// thread's agent does the same: two isolates disposing at once, each with
+/// its own table (IsolateData::retained_tags), its records shared only by the
+/// handles of one realm of it. Crane runs each isolate on its own thread with
+/// no Locker, so nothing of one isolate's is another thread's. ThreadSanitizer
+/// sees the Zig side only (v8_wrapper.cpp is built apart, uninstrumented):
+/// the collections and each isolate's own count say whether every value and
+/// record went.
 const DisposeRace = struct {
     key: usize,
     ready: *std.atomic.Value(u32),
@@ -434,6 +434,8 @@ const DisposeRace = struct {
         var agent: test_process.TestAgent = .{};
         const isolate = try agent.open(.{});
         defer agent.close();
+        // The isolate's own table (its record's): read with it current.
+        const retained = retainedTags();
         const store_object = ffi.v8_Object_New(isolate) orelse return error.ObjectFailed;
         const store: *ffi.Value = @ptrCast(store_object);
         defer ffi.v8_Global_Dispose(store);
@@ -447,16 +449,16 @@ const DisposeRace = struct {
         for (&values) |*value| value.disposeHandle();
         ffi.v8_Isolate_RequestGarbageCollection(isolate);
         for (values) |value| if (!value.collected) return error.ValueKept;
+        // Every record of this isolate went with its last handle.
+        try expectRetained(retained, 0);
     }
 };
 
 test "ka1 RED: two agents' detached stores' tagged handles disposed at once on two threads - every value collected, every record freed" {
-    const retained = retainedTags();
     var ready: std.atomic.Value(u32) = .init(0);
     var races = [_]DisposeRace{ .{ .key = tag_key + 1, .ready = &ready }, .{ .key = tag_key + 2, .ready = &ready } };
     var threads: [2]std.Thread = undefined;
     for (&threads, &races) |*thread, *race| thread.* = try std.Thread.spawn(.{ .stack_size = 16 * 1024 * 1024 }, DisposeRace.run, .{race});
     for (threads) |thread| thread.join();
     for (races) |race| if (race.failure) |err| return err;
-    try expectRetained(retained, 0);
 }
