@@ -7,6 +7,8 @@
 //! are Zig").
 //!
 //!     crane_release nightly [--dry-run] [--targets=<t>,...]
+//!     crane_release nightly-hold
+//!     crane_release nightly-end
 //!     crane_release build-target <target> --tag=<tag> --sha=<short> --out=<dir> [--repo=<dir>]
 //!     crane_release prune [--dry-run]
 //!     crane_release install-units [--dry-run]
@@ -40,6 +42,19 @@
 //! checked and never which machine built it (tools/release/notes.zig), and prunes (tools/release/retention.zig:
 //! tonight's and the two nights before; a per-target Zig cache over its cap
 //! is deleted whole; the macOS host's dist/ is emptied after each copy).
+//!
+//! The nightly holds its place (lane infra1, queue 238, [ruling infra1-1];
+//! tools/release/nightly_hold.zig). From the unit's first step,
+//! `nightly-hold`, the window queue of each host it builds on is HELD: no
+//! lane window drains or starts there, a drain in progress goes back to the
+//! head of its queue, and builds run as usual. `nightly` takes the holds
+//! again and gives each back when its last build on that host ends, and on
+//! every return. A slot wait past an hour raises an ALERT on its host's
+//! window queue, naming why it waits. The unit's ExecStopPost,
+//! `nightly-end`, runs after every end systemd sees: it releases the holds
+//! and writes one line to server1's window-queue events, which the relay
+//! copies into held-files.md - a note when the nightly published, an ALERT
+//! for every other end (12-05's timeout was silent).
 //!
 //! `build-target`: one target, in the checkout `--repo` (default: the
 //! current directory; the nightly's is the root's src/), with the root's
@@ -100,6 +115,7 @@ const scan = @import("release_scan");
 const smoke = @import("release_smoke");
 const targets = @import("release_targets");
 const window_common = @import("window_common");
+const nightly_hold = @import("release_nightly_hold");
 const Channel = @import("crane_channel").Channel;
 
 const repo_slug = "zig-whatwg/crane";
@@ -174,9 +190,42 @@ const Context = struct {
     dry_run: bool = false,
 
     /// A pool build slot on this host for the build `name`, or the one this
-    /// run already holds (tools/release/pool_slot.zig).
+    /// run already holds (tools/release/pool_slot.zig). A wait past an hour
+    /// raises an ALERT on this host's window queue (`SlotLog`).
     fn slot(c: *Context, name: []const u8) !pool_slot.Held {
-        return pool_slot.claim(c.arena, c.io, .{ .home = c.paths.home }, c.env, name, c.log);
+        var log: SlotLog = .{ .c = c };
+        return pool_slot.claim(c.arena, c.io, .{ .home = c.paths.home }, c.env, name, &log);
+    }
+
+    /// `bash ~/crane-wq.sh <args...>` at `where`: this host's window queue,
+    /// or another host's over ssh (tools/release/nightly_hold.zig). Its
+    /// answer goes to the log; error.CommandFailed unless it exits 0.
+    fn keeper(c: *Context, where: nightly_hold.Where, args: []const []const u8) !void {
+        const argv = try nightly_hold.keeperArgv(c.arena, c.paths.home, where, args, remote_shell.shellQuote);
+        const at: []const u8 = switch (where) {
+            .here => "this host",
+            .host => |h| h,
+        };
+        const result = std.process.run(c.arena, c.io, .{ .argv = argv }) catch |err| {
+            c.log.line("window queue on {s}: {s}: {t}", .{ at, args[0], err });
+            return err;
+        };
+        const out = std.mem.trim(u8, result.stdout, " \t\r\n");
+        switch (result.term) {
+            .exited => |code| if (code == 0) {
+                c.log.line("window queue on {s}: {s}", .{ at, out });
+                return;
+            },
+            else => {},
+        }
+        c.log.line("window queue on {s}: {s} failed ({any}): {s}{s}", .{ at, args[0], result.term, out, std.mem.trim(u8, result.stderr, " \t\r\n") });
+        return error.CommandFailed;
+    }
+
+    /// An ALERT on this host's window queue, which the relay copies into
+    /// held-files.md; the log keeps it too when the queue cannot.
+    fn alert(c: *Context, text: []const u8) void {
+        c.keeper(.here, &nightly_hold.alertArgs(text)) catch c.log.line("ALERT (not delivered to the window queue): {s}", .{text});
     }
 
     fn releaseSlot(c: *Context, held: pool_slot.Held) void {
@@ -216,8 +265,25 @@ const Context = struct {
     }
 };
 
+/// The log a release build's slot claim writes to: `Log`'s lines, and the
+/// wait alert (pool_slot.claim) as an ALERT on this host's window queue.
+const SlotLog = struct {
+    c: *Context,
+
+    pub fn line(s: *SlotLog, comptime fmt: []const u8, args: anytype) void {
+        s.c.log.line(fmt, args);
+    }
+
+    pub fn waitAlert(s: *SlotLog, text: []const u8) void {
+        s.c.log.line("pool slot: ALERT: {s}", .{text});
+        s.c.alert(text);
+    }
+};
+
 const usage =
     \\usage: crane_release nightly [--dry-run] [--targets=<target>,...]
+    \\       crane_release nightly-hold
+    \\       crane_release nightly-end
     \\       crane_release build-target <target> --tag=<tag> --sha=<short sha> --out=<dir> [--repo=<dir>]
     \\       crane_release prune [--dry-run]
     \\       crane_release install-units [--dry-run]
@@ -265,6 +331,8 @@ pub fn main(init: std.process.Init) !u8 {
     if (std.mem.eql(u8, command, "slot-exec")) return slotExec(&c, args[2..]);
     if (std.mem.eql(u8, command, "ci-hook")) return ciHook(&c, if (args.len > 2) args[2] else "");
     if (std.mem.eql(u8, command, "scan")) return scanCommand(&c, args[2..]);
+    if (std.mem.eql(u8, command, "nightly-hold")) return nightlyHold(&c);
+    if (std.mem.eql(u8, command, "nightly-end")) return nightlyEnd(&c);
     var target_list: ?[]const u8 = null;
     var tag: ?[]const u8 = null;
     var sha: ?[]const u8 = null;
@@ -365,20 +433,38 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
         return 1;
     }
 
-    // Tonight's tag: the US Eastern date.
     const now = nowSeconds(io);
-    const local = now + window_common.easternOffsetHours(now) * 3600;
-    const es: std.time.epoch.EpochSeconds = .{ .secs = @intCast(local) };
-    const yd = es.getEpochDay().calculateYearDay();
-    const md = yd.calculateMonthDay();
-    var tag_buffer: [32]u8 = undefined;
-    const tag = try c.arena.dupe(u8, try retention.nightlyTag(&tag_buffer, yd.year, md.month.numeric(), md.day_index + 1));
+    const tag = try tonightTag(c);
 
     var stamp_buffer: [24]u8 = undefined;
     const log_path = try std.fmt.allocPrint(c.arena, "{s}/{s}-{s}.log", .{ c.paths.logs, tag, window_common.utcStamp(&stamp_buffer, now) });
     c.log.file = try Io.Dir.cwd().createFile(io, log_path, .{ .truncate = true });
     defer if (c.log.file) |f| f.close(io);
     c.log.line("=== Crane nightly {s} ({s}) ===", .{ tag, if (c.dry_run) "dry run: nothing is published or pruned on GitHub" else "publishing" });
+
+    var chosen: std.ArrayList(targets.Target) = .empty;
+    if (target_list) |list| {
+        var it = std.mem.splitScalar(u8, list, ',');
+        while (it.next()) |name| try chosen.append(c.arena, targets.byName(name) orelse {
+            c.log.line("crane_release: {s}: not a target", .{name});
+            return 2;
+        });
+    } else try chosen.appendSlice(c.arena, &targets.all);
+
+    // The window queues of the hosts it builds on, held from here to its
+    // last build on each (the unit's nightly-hold took them already; this
+    // renews them, and covers a run by hand). A dry run builds for real, so
+    // it holds them too. Given back on every return.
+    var macos_left: usize = 0;
+    var linux_left: usize = 0;
+    for (chosen.items) |t| switch (t.builder) {
+        .linux => linux_left += 1,
+        .macos => macos_left += 1,
+    };
+    var holds: Holds = .{};
+    holdQueues(c, tag, &holds, macos_left > 0);
+    const ended_note = try std.fmt.allocPrint(c.arena, "{s}: the run ended", .{tag});
+    defer releaseQueues(c, &holds, ended_note);
 
     // main, fetched into the neutral root's checkout.
     try prepareRoot(c);
@@ -395,15 +481,7 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
     Io.Dir.cwd().deleteTree(io, staging) catch {};
     try Io.Dir.cwd().createDirPath(io, staging);
 
-    var chosen: std.ArrayList(targets.Target) = .empty;
-    if (target_list) |list| {
-        var it = std.mem.splitScalar(u8, list, ',');
-        while (it.next()) |name| try chosen.append(c.arena, targets.byName(name) orelse {
-            c.log.line("crane_release: {s}: not a target", .{name});
-            return 2;
-        });
-    } else try chosen.appendSlice(c.arena, &targets.all);
-
+    const done_note = try std.fmt.allocPrint(c.arena, "{s}: done with this host", .{tag});
     var failed: usize = 0;
     // crane-lib as a dependent project fetches it (`package-check`), first:
     // a nightly whose package does not build for a consumer is not published.
@@ -424,6 +502,7 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
         };
         Io.Dir.cwd().deleteFile(io, source) catch {};
     }
+    if (linux_left == 0) releaseQueue(c, &holds.here, .here, done_note);
     for (chosen.items) |t| {
         const ok = switch (t.builder) {
             .linux => if (buildTarget(c, t, c.paths.repo, tag, short_sha, staging)) true else |err| fail: {
@@ -436,6 +515,17 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
             },
         };
         if (!ok) failed += 1;
+        // This host's last build: its window queue goes back now.
+        switch (t.builder) {
+            .linux => {
+                linux_left -= 1;
+                if (linux_left == 0) releaseQueue(c, &holds.here, .here, done_note);
+            },
+            .macos => {
+                macos_left -= 1;
+                if (macos_left == 0) releaseQueue(c, &holds.mac, .{ .host = c.mac_host }, done_note);
+            },
+        }
     }
     if (failed != 0) {
         c.log.line("=== {d} failed (of {d} targets and the package check): nothing is published; the assets that built are in {s} ===", .{ failed, chosen.items.len, staging });
@@ -476,6 +566,102 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
     try publish(c, tag, full_sha, final, chosen.items);
     try prune(c);
     c.log.line("=== DONE {s} ===", .{tag});
+    return 0;
+}
+
+/// Tonight's tag: the US Eastern date (retention.nightlyTag).
+fn tonightTag(c: *Context) ![]const u8 {
+    const now = nowSeconds(c.io);
+    const local = now + window_common.easternOffsetHours(now) * 3600;
+    const es: std.time.epoch.EpochSeconds = .{ .secs = @intCast(local) };
+    const yd = es.getEpochDay().calculateYearDay();
+    const md = yd.calculateMonthDay();
+    var tag_buffer: [32]u8 = undefined;
+    return c.arena.dupe(u8, try retention.nightlyTag(&tag_buffer, yd.year, md.month.numeric(), md.day_index + 1));
+}
+
+/// Which window queues this run holds: this host's (server1, the Linux
+/// targets and the package check) and the macOS host's.
+const Holds = struct { here: bool = false, mac: bool = false };
+
+/// Hold this host's window queue and, when `mac`, the macOS host's
+/// (tools/release/nightly_hold.zig). A queue that cannot be held - no
+/// keeper there, the host unreachable - never stops the nightly: an ALERT
+/// says a window may start in front of its builds there.
+fn holdQueues(c: *Context, tag: []const u8, holds: *Holds, mac: bool) void {
+    const args = nightly_hold.holdArgs(c.arena, tag) catch return;
+    if (c.keeper(.here, args)) |_| {
+        holds.here = true;
+    } else |err| c.alert(std.fmt.allocPrint(c.arena, "{s}: could not hold this host's window queue ({t}): a window may start in front of the nightly's builds here", .{ tag, err }) catch return);
+    if (!mac) return;
+    if (c.keeper(.{ .host = c.mac_host }, args)) |_| {
+        holds.mac = true;
+    } else |err| c.alert(std.fmt.allocPrint(c.arena, "{s}: could not hold {s}'s window queue ({t}): a window may start there in front of the macOS targets", .{ tag, c.mac_host, err }) catch return);
+}
+
+/// Give one window queue back, once (`held` is cleared either way: a
+/// failed release lapses at the hold's lease, and the keeper says so).
+fn releaseQueue(c: *Context, held: *bool, where: nightly_hold.Where, note: []const u8) void {
+    if (!held.*) return;
+    held.* = false;
+    c.keeper(where, &nightly_hold.unholdArgs(note)) catch {};
+}
+
+fn releaseQueues(c: *Context, holds: *Holds, note: []const u8) void {
+    releaseQueue(c, &holds.here, .here, note);
+    releaseQueue(c, &holds.mac, .{ .host = c.mac_host }, note);
+}
+
+/// `nightly-hold`: the unit's first step, before the fetch and the tool's
+/// own build (12-05's first wait was that build's slot). It holds this
+/// host's window queue and the macOS host's; it always exits 0 (the unit
+/// runs it with `-`), an ALERT naming a queue it could not hold.
+fn nightlyHold(c: *Context) !u8 {
+    const tag = try tonightTag(c);
+    c.log.line("nightly-hold: {s}: holding the window queues of this host and {s} for {d} min at most", .{ tag, c.mac_host, nightly_hold.lease_minutes });
+    var holds: Holds = .{};
+    holdQueues(c, tag, &holds, true);
+    return 0;
+}
+
+/// This run's log: the newest file in the logs directory, unless it is
+/// older than a hold's lease (then this run wrote none).
+fn newestLog(c: *Context) ?nightly_hold.LogSeen {
+    const io = c.io;
+    var dir = Io.Dir.cwd().openDir(io, c.paths.logs, .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+    var best: ?[]const u8 = null;
+    var best_ns: i96 = 0;
+    var it = dir.iterate();
+    while (it.next(io) catch return null) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".log")) continue;
+        const stat = dir.statFile(io, entry.name, .{}) catch continue;
+        if (best == null or stat.mtime.nanoseconds > best_ns) {
+            best = c.arena.dupe(u8, entry.name) catch return null;
+            best_ns = stat.mtime.nanoseconds;
+        }
+    }
+    const name = best orelse return null;
+    const age_s = nowSeconds(io) - @as(i64, @intCast(@divFloor(best_ns, std.time.ns_per_s)));
+    if (age_s > @as(i64, nightly_hold.lease_minutes) * 60) return null;
+    const text = dir.readFileAlloc(io, name, c.arena, .limited(16 << 20)) catch return null;
+    return .{ .text = text, .path_from_home = std.fmt.allocPrint(c.arena, "crane-release-assets/logs/{s}", .{name}) catch return null };
+}
+
+/// `nightly-end`: the unit's ExecStopPost, after every end systemd sees.
+/// The one line first (a note when it published, an ALERT otherwise), then
+/// both window queues back (idempotent: `nightly` gave them back already
+/// unless it was killed).
+fn nightlyEnd(c: *Context) !u8 {
+    const ending = nightly_hold.Ending.fromEnv(c.env);
+    const seen = newestLog(c);
+    const line = try nightly_hold.outcome(c.arena, ending, seen);
+    c.log.line("nightly-end: {s}{s}", .{ if (line.alert) "ALERT: " else "", line.text });
+    if (line.alert) c.alert(line.text) else c.keeper(.here, &nightly_hold.noteArgs(line.text)) catch {};
+    const tag = if (seen) |s| nightly_hold.tagOf(s.text) orelse "the nightly" else "the nightly";
+    const note = try std.fmt.allocPrint(c.arena, "{s} ended: systemd result {s}", .{ tag, ending.service_result orelse "unknown" });
+    var holds: Holds = .{ .here = true, .mac = true };
+    releaseQueues(c, &holds, note);
     return 0;
 }
 

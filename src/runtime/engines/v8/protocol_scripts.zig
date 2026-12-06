@@ -87,6 +87,9 @@ pub fn cleanUpAfterRunningScript(scope: ScriptScope) void {
     // handle scope stays open: an agent the host entered only for this has
     // no other, and the checkpoint's callbacks make handles.
     if (open == 0 and !ffi.v8_Isolate_HasJavaScriptOnStack(isolate)) {
+        // The script an interrupt's abort was made in is over: the abort is
+        // withdrawn before the checkpoint (engine.abortInterruptedScript).
+        if (scope.prepared) |count| protocol_agents.endInterruptedAbortAtCleanUp(@alignCast(@fieldParentPtr("prepared_scripts", count)), isolate);
         ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
     }
     ffi.v8_HandleScope_Dispose(scope.scope.handle_scope);

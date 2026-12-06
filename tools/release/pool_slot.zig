@@ -35,6 +35,25 @@ const Allocator = std.mem.Allocator;
 pub const default_max_jobs: u32 = 5;
 /// How often a waiter looks again (crane-remote.sh's 10 s).
 pub const poll_seconds = 10;
+/// After how long a wait, and how often after, a claim whose log can raise
+/// an ALERT raises one (lane infra1, queue 238, [ruling infra1-1]). On
+/// 2026-12-05 the nightly waited 3.8 h behind lane windows and nobody heard
+/// until systemd killed it.
+pub const wait_alert_every_s: i64 = 60 * 60;
+
+/// Whether a wait of `waited_s` raises the wait alert: once it reaches
+/// `every_s`, then each `every_s` after the last one (`last_s`, the wait's
+/// length when that one was raised).
+pub fn alertDue(waited_s: i64, last_s: ?i64, every_s: i64) bool {
+    return if (last_s) |last| waited_s - last >= every_s else waited_s >= every_s;
+}
+
+/// The wait alert: the build's holder name, its wait in whole minutes and
+/// the reason it waits (`Attempt.wait`, a timed window's close line among
+/// them, which names the window to cancel by hand).
+pub fn waitAlertText(arena: Allocator, name: []const u8, waited_s: i64, why: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(arena, "{s} has waited {d} min for a build slot here: {s}", .{ name, @divFloor(waited_s, 60), why });
+}
 
 /// The environment a build inherits a slot or a window through.
 pub const env_slot = "CRANE_POOL_SLOT";
@@ -331,6 +350,9 @@ fn nowSeconds(io: Io) i64 {
 /// Wait for and take a build slot named `name` (the holder's name, as a
 /// crane-remote job's mirror), unless one is inherited. `log` has
 /// `line(fmt, args)`; each change of the reason to wait is written there.
+/// A log that also has `waitAlert(text)` gets the wait alert
+/// (`wait_alert_every_s`); its type may declare `wait_alert_every_s` and
+/// `poll_seconds` of its own (the tests do).
 pub fn claim(arena: Allocator, io: Io, host: Host, env: *const std.process.Environ.Map, name: []const u8, log: anytype) !Held {
     return claimAs(arena, io, host, env, name, ownPid(), log);
 }
@@ -348,7 +370,16 @@ pub fn claimAs(arena: Allocator, io: Io, host: Host, env: *const std.process.Env
     const ticket = try std.fmt.allocPrint(arena, "{d}.{d}", .{ t0, pid });
     const ticket_path = try host.path(arena, &.{ "crane-slotq", ticket });
     defer Io.Dir.cwd().deleteFile(io, ticket_path) catch {};
+    const L = std.meta.Child(@TypeOf(log));
+    // hasdecl: L is the log's type - main.zig's SlotLog (pub waitAlert),
+    // its Log and the tests' logs (pub line; AlertingLog's pub
+    // wait_alert_every_s, poll_seconds and waitAlert): each optional member
+    // is declared pub where it is declared at all.
+    const alert_every: i64 = if (@hasDecl(L, "wait_alert_every_s")) L.wait_alert_every_s else wait_alert_every_s;
+    // hasdecl: as above - SlotLog, Log and the tests' logs; poll_seconds is pub in AlertingLog.
+    const poll: i64 = if (@hasDecl(L, "poll_seconds")) L.poll_seconds else poll_seconds;
     var said: []const u8 = "";
+    var alerted: ?i64 = null;
     while (true) {
         switch (try waitStep(arena, io, host, name, ticket, holder_pid, nowSeconds(io))) {
             .took => |slot| {
@@ -362,7 +393,15 @@ pub fn claimAs(arena: Allocator, io: Io, host: Host, env: *const std.process.Env
                     log.line("pool slot: {s} waits for a build slot - {s}", .{ name, why });
                     said = why;
                 }
-                try io.sleep(.fromSeconds(poll_seconds), .awake);
+                // hasdecl: as above - waitAlert is pub in SlotLog and AlertingLog.
+                if (@hasDecl(L, "waitAlert")) {
+                    const waited = nowSeconds(io) - t0;
+                    if (alertDue(waited, alerted, alert_every)) {
+                        alerted = waited;
+                        log.waitAlert(try waitAlertText(arena, name, waited, why));
+                    }
+                }
+                if (poll > 0) try io.sleep(.fromSeconds(poll), .awake);
             },
         }
     }

@@ -4,10 +4,15 @@
 //! Record under the caller's exception behavior.
 //!
 //! The call runs in the callback's associated realm - "prepare to run script"
-//! enters its context - and "clean up after running script" is V8's: the
-//! browser leaves the automatic microtask policy in place, so when this call
-//! is the outermost one the checkpoint runs as the call returns, before the
-//! completion is reported, in WebIDL's order.
+//! enters its context - and "clean up after running script" step 3, the
+//! microtask checkpoint when the call was the outermost script, is the
+//! host's own (`cleanUpAfterCallbackCall`), as it is for a script
+//! (protocol_scripts.cleanUpAfterRunningScript): it runs as the call
+//! returns, before the completion is reported, in WebIDL's order. V8's own
+//! (kAuto, as the outermost call returns) is held off for these calls
+//! (v8_Function_CallCatchingWithSite and its siblings): V8 skips it when
+//! execution termination ended the call, and runs it, ahead of anything the
+//! host could do, with a termination still pending.
 //!
 //! "Prepare to run a callback" pushes the callback's context - the
 //! incumbent realm recorded when the value was converted - onto the backup
@@ -33,6 +38,8 @@ const support = @import("protocol_support.zig");
 const protocol_realms = @import("protocol_realms.zig");
 const protocol_worlds = @import("protocol_worlds.zig");
 const protocol_agents = @import("protocol_agents.zig");
+const protocol_scripts = @import("protocol_scripts.zig");
+const isolate_templates = @import("isolate_templates.zig");
 const conv = @import("conversions.zig");
 const interface = @import("interface.zig");
 
@@ -452,17 +459,81 @@ fn finish(raw: Raw, context: *ffi.Context, realm: ?Context, behavior: engine.Exc
 }
 
 /// Call(`function`, `receiver`, `args`) in `context`, its completion caught
-/// - with where it was thrown, for "report an exception".
-fn callRaw(context: *ffi.Context, function: *ffi.Value, receiver: ?*ffi.Value, args: []const *ffi.Value) Error!Raw {
+/// - with where it was thrown, for "report an exception" - then the clean up
+/// after running script's checkpoint (`cleanUpAfterCallbackCall`).
+fn callRaw(isolate: *ffi.Isolate, context: *ffi.Context, function: *ffi.Value, receiver: ?*ffi.Value, args: []const *ffi.Value) Error!Raw {
     var threw = false;
     var site: ?*ffi.V8ErrorInfo = null;
     const result = ffi.v8_Function_CallCatchingWithSite(context, function, receiver, @intCast(args.len), if (args.len == 0) null else args.ptr, &threw, &site);
+    cleanUpAfterCallbackCall(isolate);
     // A terminating isolate has no value to hand back.
     const value = result orelse {
         ffi.v8_FreeErrorInfo(site);
         return error.OperationFailed;
     };
     return if (threw) .{ .thrown = .{ .value = value, .site = site } } else .{ .normal = value };
+}
+
+/// HTML "clean up after running script" step 3 for a call a callback
+/// invocation made into script (`callRaw`, `constructRaw`, the Get of a
+/// user object's operation): "If the JavaScript execution context stack is
+/// now empty, perform a microtask checkpoint" - the host's own, as
+/// protocol_scripts.cleanUpAfterRunningScript performs it for a script, an
+/// interrupt's abort made in the call withdrawn first
+/// (engine.abortInterruptedScript).
+///
+/// The call ran with V8's call depth held above zero
+/// (v8_Function_CallCatchingWithSite, ConstructCatchingWithSite,
+/// v8_Object_GetCatchingWithSite), so V8's kAuto policy performed no
+/// checkpoint as it returned. That one was skipped when execution
+/// termination ended the call (V8 9a99ed35076 isolate.cc
+/// Isolate::FireCallCompletedCallbackInternal: `!is_execution_terminating()`)
+/// - and with it HTML's "perform a microtask checkpoint" step 8, Long
+/// Animation Frames' "record timing info for microtask checkpoint", whose
+/// "finish the pending script" is the only end of the script entry point
+/// the call opened (LoAF ED "create script entry point" step 13 pushes
+/// "script" onto the frame's style and layout stack). A listener an abort
+/// ended inside update the rendering then left it there, and "queue a long
+/// animation frame entry" step 1 asserted at step 21 (GH #130: hung tab 13).
+/// And that one ran before any call-completed callback, with a termination
+/// asked at the call's last interrupt check still pending: the termination
+/// ended the checkpoint instead, and V8 deleted every realm's queued jobs
+/// (MicrotaskQueue::RunMicrotasks; hung tab 14).
+///
+/// The stack is empty when no checkpoint runs (a microtask's call ends in
+/// its own checkpoint), no host script is prepared, and no DOM algorithm is
+/// below this call: script reaches the DOM only through a binding, which
+/// counts as one (dom_algorithm.zig; this invocation counts one itself,
+/// protocol.zig). V8 performs no checkpoint anyway while a
+/// SuppressMicrotaskExecutionScope is open (a script's, a native step's).
+///
+/// Blink's model: its isolates run the scoped microtask policy, and the
+/// embedder decides where the checkpoint is - V8ScriptRunner::CallFunction
+/// opens a v8::MicrotasksScope(kRunMicrotasks) around the call, whose end
+/// at the outermost depth performs it
+/// (third_party/blink/renderer/bindings/core/v8/v8_script_runner.cc at
+/// Chromium 461c62b66d; BSD-3, the design, not the code). Its scope skips
+/// the checkpoint when an exception is pending (V8 MicrotasksScope::
+/// ~MicrotasksScope), and Blink's next one is at the task's end; Crane
+/// performs it here regardless, once the abort is withdrawn, because the
+/// rendering update has no task end before step 21 and Long Animation
+/// Frames' script entry ends at a checkpoint (the Editor's Draft, ruling
+/// R3 in dom.script_timing).
+fn cleanUpAfterCallbackCall(isolate: *ffi.Isolate) void {
+    if (!outermostCallbackCall(isolate)) return;
+    if (protocol_agents.callbackRecordOf(isolate)) |record| protocol_agents.endInterruptedAbortAtCleanUp(record, isolate);
+    ffi.v8_Isolate_PerformMicrotaskCheckpoint(isolate);
+}
+
+/// Whether the call a callback invocation made was the outermost script on
+/// its agent's stack (`cleanUpAfterCallbackCall`). An isolate with no
+/// deferred teardown queue (one createAgent did not make) asks V8's stack.
+fn outermostCallbackCall(isolate: *ffi.Isolate) bool {
+    if (ffi.v8_Isolate_IsRunningMicrotasks(isolate)) return false;
+    if (protocol_scripts.hasPreparedScript(isolate)) return false;
+    const storage = isolate_templates.getTemplateStorage(isolate) orelse return !ffi.v8_Isolate_HasJavaScriptOnStack(isolate);
+    const queue = storage.deferred_teardown orelse return !ffi.v8_Isolate_HasJavaScriptOnStack(isolate);
+    return queue.algorithm_depth <= 1;
 }
 
 /// HTML "prepare to run a callback" with `callback_context`, then `body.run()`,
@@ -547,7 +618,7 @@ pub fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: 
             // 11. Let callResult be Completion(Call(F, thisArg, jsArgs)).
             // 12. If callResult is an abrupt completion, set completion to
             //     callResult.
-            self.result = callRaw(self.context, self.function, self.receiver, self.js_args.slice());
+            self.result = callRaw(self.isolate, self.context, self.function, self.receiver, self.js_args.slice());
         }
     } = .{ .isolate = entered.isolate, .context = callback_realm.context, .function = function, .receiver = receiver.value, .args = args, .js_args = &js_args };
     // 9. Prepare to run a callback with stored settings; 14.1. clean up after
@@ -610,7 +681,7 @@ pub fn constructCallbackFunction(realm: Context, identifier: []const u8, callbac
             //     callResult.
             // 12. Set completion to callResult.[[Value]] (its conversion to
             //     the return type is the caller's).
-            self.result = constructRaw(self.context, self.function, self.js_args.slice());
+            self.result = constructRaw(self.isolate, self.context, self.function, self.js_args.slice());
         }
     } = .{ .isolate = entered.isolate, .context = callback_realm.context, .function = function, .args = args, .js_args = &js_args };
     // 8. Prepare to run a callback with stored settings; 13.1. clean up after
@@ -631,11 +702,12 @@ fn notAConstructor(entered: support.Entered) Error!Completion {
 }
 
 /// Construct(`function`, `args`) in `context`, its completion caught - with
-/// where it was thrown, as `callRaw` has it.
-fn constructRaw(context: *ffi.Context, function: *ffi.Value, args: []const *ffi.Value) Error!Raw {
+/// where it was thrown, as `callRaw` has it, and its clean up's checkpoint.
+fn constructRaw(isolate: *ffi.Isolate, context: *ffi.Context, function: *ffi.Value, args: []const *ffi.Value) Error!Raw {
     var threw = false;
     var site: ?*ffi.V8ErrorInfo = null;
     const result = ffi.v8_Function_ConstructCatchingWithSite(context, function, @intCast(args.len), if (args.len == 0) null else args.ptr, &threw, &site);
+    cleanUpAfterCallbackCall(isolate);
     // A terminating isolate has no value to hand back.
     const value = result orelse {
         ffi.v8_FreeErrorInfo(site);
@@ -699,6 +771,7 @@ pub fn callUserObjectOperation(realm: Context, identifier: []const u8, callback:
                 var threw = false;
                 var site: ?*ffi.V8ErrorInfo = null;
                 const get_result = ffi.v8_Object_GetCatchingWithSite(self.context, self.object, self.operation.ptr, @intCast(self.operation.len), &threw, &site);
+                cleanUpAfterCallbackCall(self.isolate);
                 // 2. If getResult is an abrupt completion, set completion to
                 //    getResult and jump to the step labeled return.
                 if (threw) {
@@ -730,7 +803,7 @@ pub fn callUserObjectOperation(realm: Context, identifier: []const u8, callback:
             //     callResult.
             // 14. Set completion to callResult.[[Value]] (its conversion is
             //     the caller's).
-            return callRaw(self.context, function, this_value, self.js_args.slice());
+            return callRaw(self.isolate, self.context, function, this_value, self.js_args.slice());
         }
     } = .{ .isolate = entered.isolate, .context = callback_realm.context, .object = object, .operation = operation, .receiver = receiver.value, .args = args, .js_args = &js_args, .callback_realm = &callback_realm, .identifier = identifier };
     defer if (body.got) |got| ffi.v8_Global_Dispose(got);
@@ -1017,7 +1090,7 @@ pub fn invokeCallbackFunctionAs(
                 return;
             };
             // 11-12. Call(F, thisArg, jsArgs).
-            const raw = callRaw(self.context, self.function, self.receiver, self.js_args.slice()) catch |err| {
+            const raw = callRaw(self.isolate, self.context, self.function, self.receiver, self.js_args.slice()) catch |err| {
                 self.result = err;
                 return;
             };
@@ -1108,7 +1181,7 @@ pub fn invokeCallbackFunctionToPromise(
                 return;
             };
             // 11-12. Call(F, thisArg, jsArgs).
-            const raw = callRaw(self.context, self.function, self.receiver, self.js_args.slice()) catch |err| {
+            const raw = callRaw(self.isolate, self.context, self.function, self.receiver, self.js_args.slice()) catch |err| {
                 self.result = err;
                 return;
             };
@@ -1231,7 +1304,7 @@ pub fn constructCallbackFunctionAs(
                 return;
             };
             // 10-11. Construct(F, jsArgs).
-            const raw = constructRaw(self.context, self.function, self.js_args.slice()) catch |err| {
+            const raw = constructRaw(self.isolate, self.context, self.function, self.js_args.slice()) catch |err| {
                 self.result = err;
                 return;
             };
@@ -1319,6 +1392,7 @@ pub fn callUserObjectOperationAs(
                 var threw = false;
                 var site: ?*ffi.V8ErrorInfo = null;
                 const get_result = ffi.v8_Object_GetCatchingWithSite(self.context, self.object, self.operation.ptr, @intCast(self.operation.len), &threw, &site);
+                cleanUpAfterCallbackCall(self.isolate);
                 if (threw) {
                     const value = get_result orelse {
                         ffi.v8_FreeErrorInfo(site);
@@ -1338,7 +1412,7 @@ pub fn callUserObjectOperationAs(
             // 11. Convert args to a JavaScript arguments list.
             try self.js_args.convertTuple(self.isolate, self.context, self.args);
             // 12-13. Call(X, thisArg, jsArgs).
-            const raw = try callRaw(self.context, function, this_value, self.js_args.slice());
+            const raw = try callRaw(self.isolate, self.context, function, this_value, self.js_args.slice());
             // 14. Convert normal return to R inside prepared scopes.
             return switch (raw) {
                 .thrown => |t| .{ .thrown = t },

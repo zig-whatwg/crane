@@ -91,9 +91,6 @@ pub const InternalState = struct {
     /// waits in a task of this loop (`startFailed`): the pending activity
     /// lasts until it has fired.
     error_queued: bool = false,
-    /// A task that enables the outside port once the Worker's page is fully
-    /// active again waits in its realm's loop (`EnableWhenActive`).
-    enable_queued: bool = false,
 
     pub fn deinit(self: *InternalState) void {
         // The owner lets go: a worker still running is terminated (it is no
@@ -131,9 +128,48 @@ pub fn installHooks() void {
 /// object lives in it is no longer actively needed: "terminate a worker"
 /// (HTML 10.2.3; Blink's DedicatedWorker::ContextDestroyed terminates its
 /// worker). Their ends reach `realm`'s loop, or are dropped with it.
+///
+/// And each Worker object of `realm` is done with: terminated, as by its
+/// terminate() - nothing the worker posted is delivered from now on, and its
+/// outside port's queue is emptied ("terminate a worker" step 4) - and its
+/// pending activity ends now, not when its worker's end and its last message
+/// would have reached it: a destroyed document's tasks never run (HTML
+/// "destroy a document" step 5), so a hold left to them outlived the
+/// document, and the realm's detach then kept the Worker from its global -
+/// lane keepdrop1, GitHub #136. The browsers do the same at the context's
+/// destruction: Blink's DedicatedWorker::ContextDestroyed calls terminate(),
+/// which sets the messaging proxy's asked_to_terminate_ at once
+/// (ThreadedMessagingProxyBase::TerminateGlobalScope), and
+/// DedicatedWorker::HasPendingActivity is !AskedToTerminate(); its
+/// ActiveScriptWrappableManager keeps no wrapper of a destroyed context
+/// whatever its pending activity (active_script_wrappable_manager.cc
+/// ScriptWrappableIsActive). WebKit's Worker::stop calls terminate()
+/// (m_wasTerminated), and its wrappers ask `!isContextStopped()` before
+/// hasPendingActivity() (Source/WebCore/workers/Worker.cpp; BSD-2).
 fn endWorkersOf(realm: runtime.Context) void {
-    const registry = html.WorkerRegistry.existingOf(realm) orelse return;
-    registry.terminateOwnedByRealm(realm);
+    if (html.WorkerRegistry.existingOf(realm)) |registry| registry.terminateOwnedByRealm(realm);
+    // Backwards: nothing here takes a Worker off the list, but stay safe if
+    // a release did.
+    const objects = realm.objects(.dedicated_workers);
+    var i = objects.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (i >= objects.items.len) continue;
+        ownerDestroyed(@ptrCast(@alignCast(objects.items[i])));
+    }
+}
+
+/// `worker`'s relevant global is discarded: it hears nothing more, and holds
+/// nothing for its worker (`endWorkersOf`).
+fn ownerDestroyed(worker: *runtime.Instance) void {
+    const internal = getInternal(worker) orelse return;
+    internal.terminated = true;
+    if (internal.outside) |end| {
+        end.clearQueue();
+        // A notification already posted finds nothing.
+        end.unbind();
+    }
+    releasePendingActivity(worker);
 }
 
 /// Initialize instance: a Worker is an EventTarget, so its EventTarget state
@@ -149,6 +185,7 @@ pub fn init(
 
 /// Deinitialize instance
 pub fn deinit(instance: *runtime.Instance) void {
+    instance.ctx.forgetObject(.dedicated_workers, instance);
     // Whatever pending-activity hold is left on it goes with it.
     releasePendingActivity(instance);
     const state = instance.getState(State);
@@ -306,6 +343,8 @@ pub fn call_constructor(instance: *runtime.Instance, scriptURL: typedefs.Trusted
     const internal = try ctx.allocator.create(InternalState);
     internal.* = .{ .allocator = ctx.allocator };
     instance.getState(State).own._internal = internal;
+    // Its realm's end reaches it (`endWorkersOf`); deinit takes it off.
+    try ctx.addObject(.dedicated_workers, instance);
 
     // 5-7. "Let outsidePort be a new MessagePort in outsideSettings's realm.
     // Set outsidePort's message event target to this. Set this's outside
@@ -319,11 +358,14 @@ pub fn call_constructor(instance: *runtime.Instance, scriptURL: typedefs.Trusted
     var inside_end: ?*End = channel.end(1);
     defer if (inside_end) |end| end.discard();
     if (ctx.task_sink) |sink| {
+        // Its tasks are global tasks of this object's relevant global
+        // (port_channels.Owner.global).
         channel.end(0).bind(.{
             .sink = sink,
             .receiver = instance,
             .generation = runtime.SlabAllocator.generationOf(instance),
             .hooks = &outside_port_hooks,
+            .global = runtime.global_tasks.crossThreadGlobal(instance),
         });
         // "Run a worker" step 11 enables the outside port's queue only after
         // the worker's script has run. Deviation, stated: every engine
@@ -366,6 +408,9 @@ pub fn call_constructor(instance: *runtime.Instance, scriptURL: typedefs.Trusted
         .instance = instance,
         .generation = runtime.SlabAllocator.generationOf(instance),
         .steps = &owner_steps,
+        // Captured here, on this object's thread: the worker's reports name
+        // this Window (worker_host.ErrorReport).
+        .global = runtime.global_tasks.crossThreadGlobal(instance),
     };
     var fetch_options: workers.script_fetch.WorkerScriptFetchOptions = .{
         .worker_type = worker_type,
@@ -565,6 +610,13 @@ fn liveReceiver(receiver: *anyopaque, generation: u64) ?*runtime.Instance {
 /// message steps' step 7 with this Worker as the message event target - a
 /// task of its realm (`runTaskInRealm`: a nested worker's Worker lives in a
 /// worker's realm, whose task has an end of its own).
+///
+/// The port message queue's task is a global task of the Worker's relevant
+/// global (port_channels.Owner.global): while that Window's Document is not
+/// fully active - the back/forward cache keeps the page, and the worker
+/// posted this before its suspension took effect - the event loop keeps it
+/// with the page and runs it at the page's restore, or drops it with the
+/// page.
 fn deliverHook(receiver: *anyopaque, generation: u64, delivery: *port_channels.Delivery) void {
     const worker = liveReceiver(receiver, generation) orelse return;
     const internal = getInternal(worker) orelse return;
@@ -572,68 +624,10 @@ fn deliverHook(receiver: *anyopaque, generation: u64, delivery: *port_channels.D
         if (delivery.next()) |message| message.destroy();
         return;
     }
-    // The port message queue's task is a task of the Worker's relevant
-    // global: while that Window's Document is not fully active - the
-    // back/forward cache keeps the page, and the worker posted this before
-    // its suspension took effect - it is not runnable. The message stays
-    // queued at the outside port, and a global task naming the Window
-    // enables the port again when it runs: at the page's restore, or never
-    // (dropped with the page).
-    if (dom.document_activity.inactiveWindowOf(worker) != null) return EnableWhenActive.queue(worker, internal);
     var task: Delivery = .{ .worker = worker, .delivery = delivery };
     engine.runTaskInRealm(worker.ctx, Delivery.steps, &task) catch {};
     // The last message of a worker that has ended: nothing is pending now.
     releaseWhenIdle(worker);
-}
-
-/// The outside port's queue waits while the Worker's page is not fully
-/// active: a global task naming its Window that enables the port again -
-/// port_channels.End.enable notifies the queue's owner when messages wait -
-/// once the event loop runs it, at the page's restore. One at a time per
-/// Worker; a message arriving meanwhile only waits behind it.
-const EnableWhenActive = struct {
-    worker: *runtime.Instance,
-    generation: u64,
-    allocator: std.mem.Allocator,
-
-    fn queue(worker: *runtime.Instance, internal: *InternalState) void {
-        if (internal.enable_queued) return;
-        const self = internal.allocator.create(EnableWhenActive) catch return;
-        self.* = .{ .worker = worker, .generation = runtime.SlabAllocator.generationOf(worker), .allocator = internal.allocator };
-        if (!dom.document_activity.queuedUntilFullyActive(worker, .internal, run, drop, self)) {
-            // Fully active after all (or no loop): enable now.
-            internal.allocator.destroy(self);
-            if (internal.outside) |end| enableIfEnabled(end);
-            return;
-        }
-        internal.enable_queued = true;
-    }
-
-    fn run(data: ?*anyopaque) void {
-        const self: *EnableWhenActive = @ptrCast(@alignCast(data.?));
-        defer self.allocator.destroy(self);
-        if (runtime.SlabAllocator.generationOf(self.worker) != self.generation) return;
-        const internal = getInternal(self.worker) orelse return;
-        internal.enable_queued = false;
-        if (internal.outside) |end| enableIfEnabled(end);
-    }
-
-    /// Never run: the page left the cache to be destroyed, or the loop
-    /// ended. The Worker, if it is still there, may queue another.
-    fn drop(data: ?*anyopaque) void {
-        const self: *EnableWhenActive = @ptrCast(@alignCast(data.?));
-        defer self.allocator.destroy(self);
-        if (runtime.SlabAllocator.generationOf(self.worker) != self.generation) return;
-        const internal = getInternal(self.worker) orelse return;
-        internal.enable_queued = false;
-    }
-};
-
-/// Notify the outside port again of what waits there - only once its queue
-/// is enabled ("run a worker" step 11 enables it): `End.enable` on a queue
-/// not yet enabled would enable it early.
-fn enableIfEnabled(end: *End) void {
-    if (end.state().enabled) end.enable();
 }
 
 const Delivery = struct {
