@@ -4,13 +4,24 @@
 //! response head read as the browsers read an HTTP/1 head, and the client's
 //! checks of it.
 //!
-//! The request carries the fields libcurl's upgrade sent (lib/ws.c
-//! Curl_ws_request, lib/http.c), so a server sees what it saw before the
-//! transport framed for itself: Host, User-Agent, `Accept: */*` (Fetch's
-//! "fetch" step 12 default), Upgrade, Connection, Sec-WebSocket-Version and
-//! Sec-WebSocket-Key, then the caller's fields (Origin, Sec-WebSocket-Protocol,
-//! Cookie: policy above the platform), then Basic credentials from the URL as
-//! libcurl sent them.
+//! The request's fields are the protocol's own - Host, Connection, Upgrade,
+//! Sec-WebSocket-Version, Sec-WebSocket-Key - with User-Agent, `Accept: */*`
+//! (Fetch's "fetch" step 12 default) and the caller's (Pragma, Cache-Control,
+//! Origin, Accept-Encoding, Accept-Language, Cookie, Sec-WebSocket-Extensions,
+//! Sec-WebSocket-Protocol: policy above the platform), then Basic credentials
+//! from the URL. They go out in Chrome 157's order (queue 247, [ruling
+//! net2-7]; measured: wpt-results/lanes/net2/probes/headers-247): Host,
+//! Connection, Pragma, Cache-Control, User-Agent, Upgrade, Origin,
+//! Sec-WebSocket-Version, Accept-Encoding, Accept-Language, Cookie,
+//! Sec-WebSocket-Key, Sec-WebSocket-Extensions, Sec-WebSocket-Protocol -
+//! net/http/http_network_transaction.cc BuildRequestHeaders (Host,
+//! Connection, the no-store Pragma / Cache-Control), the URLRequest's own
+//! fields, url_request_http_job.cc's Accept-Encoding, Accept-Language and
+//! Cookie, then websocket_basic_handshake_stream.cc and
+//! websocket_handshake_stream_base.cc AddVectorHeaders (Key, Extensions,
+//! Protocol). Chrome sends no Accept on the handshake; Firefox and Safari
+//! send `*/*` and so does Fetch ([ruling net2-8] b), here where Firefox puts
+//! it, after User-Agent.
 
 const std = @import("std");
 
@@ -75,16 +86,39 @@ fn writeAll(writer: *std.Io.Writer, target: Target, key: []const u8, user_agent:
     if (target.port) |port| {
         try writer.print("Host: {s}:{d}\r\n", .{ target.host, port });
     } else try writer.print("Host: {s}\r\n", .{target.host});
+    try writer.writeAll("Connection: Upgrade\r\n");
+    try writeFields(writer, fields, &.{ "Pragma", "Cache-Control" });
     if (user_agent) |value| try writer.print("User-Agent: {s}\r\n", .{value});
-    try writer.writeAll("Accept: */*\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n");
+    try writer.writeAll("Accept: */*\r\nUpgrade: websocket\r\n");
+    try writeFields(writer, fields, &.{"Origin"});
+    try writer.writeAll("Sec-WebSocket-Version: 13\r\n");
+    try writeFields(writer, fields, &.{ "Accept-Encoding", "Accept-Language", "Cookie" });
     try writer.print("Sec-WebSocket-Key: {s}\r\n", .{key});
+    try writeFields(writer, fields, &.{ "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol" });
+    // Any other field the caller gives, in its order.
     var has_authorization = false;
     for (fields) |field| {
         if (std.ascii.eqlIgnoreCase(field.name, "Authorization")) has_authorization = true;
+        if (isPlaced(field.name)) continue;
         try writer.print("{s}: {s}\r\n", .{ field.name, field.value });
     }
     if (authorization) |value| if (!has_authorization) try writer.print("Authorization: {s}\r\n", .{value});
     try writer.writeAll("\r\n");
+}
+
+/// The caller fields writeAll places by name.
+const placed = [_][]const u8{ "Pragma", "Cache-Control", "Origin", "Accept-Encoding", "Accept-Language", "Cookie", "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol" };
+
+fn isPlaced(name: []const u8) bool {
+    for (placed) |p| if (std.ascii.eqlIgnoreCase(name, p)) return true;
+    return false;
+}
+
+/// The caller's fields named `names`, in `names`' order.
+fn writeFields(writer: *std.Io.Writer, fields: []const Field, names: []const []const u8) std.Io.Writer.Error!void {
+    for (names) |name| for (fields) |field| {
+        if (std.ascii.eqlIgnoreCase(field.name, name)) try writer.print("{s}: {s}\r\n", .{ field.name, field.value });
+    };
 }
 
 /// Where the response head ends: the index just past its empty line, or
