@@ -117,6 +117,7 @@ pub const AbortAlgorithm = abort_algorithms.Algorithm;
 /// The hook other specifications reach these through (no IDL member adds an
 /// abort algorithm, so they cannot go through the interface).
 const abort_algorithms = @import("dom").abort_algorithms;
+const window_documents = @import("dom").window_documents;
 
 fn getInternal(instance: *runtime.Instance) ?*InternalState {
     const state = instance.stateAs(State) orelse return null;
@@ -168,48 +169,6 @@ fn removeListedAlgorithm(instance: *runtime.Instance, ctx: *anyopaque) bool {
 pub fn installHooks() void {
     // Nobody can hold a signal to add an algorithm to before one exists.
     abort_algorithms.install(.{ .add = addAlgorithm, .remove = removeAlgorithm, .remove_listed = removeListedAlgorithm, .create_dependent = createDependentAbortSignal, .signal_abort = signalAbortHook });
-    // A discarded global's timeout timers go with it (`endTimeoutsIn`).
-    @import("dom").unloading_cleanup.installGlobalTeardown(&endTimeoutsIn);
-}
-
-/// A global teardown step: `realm`'s global is discarded - its document
-/// destroyed, its worker ended - and each of its signals' timeout() timers is
-/// cancelled, with the pending activity it held. HTML "run steps after a
-/// timeout" (AbortSignal.timeout step 3) waits, for a Window, "until global's
-/// associated Document has been fully active for a further milliseconds
-/// milliseconds": a destroyed document never is again, so the steps never
-/// run, and nothing is left for the timer to do. Kept, the timer held the
-/// signal until it fired - a removed frame's AbortSignal.timeout(1e9) lived as
-/// long as script held the frame's Window (lane keepaudit1, queue 245,
-/// [ruling keepaudit1-6]). The global's end, not the document's unload: a page
-/// the back/forward cache keeps is not destroyed (its timer still fires once
-/// it is shown again, counting only its fully active time), and an initial
-/// about:blank whose Window the next document reuses keeps its global
-/// (dom.unloading_cleanup's global teardown kind). Blink: the delayed task is
-/// on the destroyed context's task runner, which never runs it, and its
-/// ActiveScriptWrappableManager keeps no wrapper of a destroyed context
-/// (ScriptWrappableIsActive). Nothing is observable: the realm runs no task
-/// any more, so the signal never aborted either way.
-fn endTimeoutsIn(realm: runtime.Context) void {
-    const signals = realm.objects(.abort_signal_timeouts);
-    // Backwards: each signal ended leaves the list (swapRemove moves the last
-    // entry, already visited, into the vacated slot).
-    var i = signals.items.len;
-    while (i > 0) {
-        i -= 1;
-        if (i >= signals.items.len) continue;
-        const signal: *runtime.Instance = @ptrCast(@alignCast(signals.items[i]));
-        realm.forgetObject(.abort_signal_timeouts, signal);
-        const internal = getInternal(signal) orelse continue;
-        const task = internal.timeout orelse continue;
-        internal.timeout = null;
-        task.cancel();
-    }
-}
-
-/// `signal`'s timeout() timer is no longer pending: off its realm's list.
-fn forgetTimeout(signal: *runtime.Instance) void {
-    signal.ctx.forgetObject(.abort_signal_timeouts, signal);
 }
 
 /// AbortSignal's own construction steps: the generated chain runs
@@ -236,8 +195,6 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
         // wrapper go; a collected one's went with the wrapper.
         if (internal.has_reason) engine.forgetTracedChild(instance, reason_slot);
         internal.has_reason = false;
-        // Its pending timer is cancelled by its deinit: off the realm's list.
-        if (internal.timeout != null) forgetTimeout(instance);
         internal.deinit(internal.allocator);
         state.own._internal = null;
     }
@@ -325,7 +282,6 @@ pub fn call_static_abort(instance: *runtime.Instance, reason: webidl.Opt(runtime
 /// it a collection freed the signal, and the timer found it gone.
 pub fn call_static_timeout(instance: *runtime.Instance, milliseconds: u64) anyerror!*runtime.Instance {
     const signal = try newSignal(instance.ctx);
-    const timer = signal.ctx.timer orelse return signal;
     const internal = getInternal(signal).?;
     // Before the binding wraps it: the hold is taken by the wrapper. Taken
     // before the timer is armed (lane traceerr1): a keep the engine could
@@ -339,37 +295,111 @@ pub fn call_static_timeout(instance: *runtime.Instance, milliseconds: u64) anyer
         signal.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(signal));
         return err;
     };
-    task.* = .{ .signal = SignalRef.of(signal), .allocator = internal.allocator, .timer = timer };
-    // Owned by the timer (TimeoutTask's comment says who frees it on every path); 0 also when the timer
-    // cannot promise the drop, and then the signal never times out, as with no timer at all.
+    task.* = .{ .signal = SignalRef.of(signal), .allocator = internal.allocator, .realm = signal.ctx };
+    // Step 3, given a Window: an entry of its map of active timers
+    // (dom.window_documents.startTimeoutSteps; browser/Context.zig
+    // StepTimer) - held while its document is not fully active, as step 4.1
+    // says, and cleared with the map when the document unloads or is
+    // destroyed ([ruling keepaudit1-7]).
+    switch (window_documents.startTimeoutSteps(signal.ctx, milliseconds, &TimeoutTask.window_steps, task)) {
+        .started => |key| {
+            task.key = key;
+            internal.timeout = task;
+            return signal;
+        },
+        // A Window whose document is gone: step 4.1 waits for a document
+        // fully active again, which never comes - nothing is armed, and
+        // nothing holds the signal for steps that never run (a timeout of
+        // 1e9 ms made in a removed frame would hold it that long otherwise).
+        .never => {
+            internal.allocator.destroy(task);
+            releasePendingActivity(signal);
+            return signal;
+        },
+        .elsewhere => {},
+    }
+    // Given a worker's global (or a realm with no map of its own): the
+    // realm's timer, whose clock stands still while the worker is suspended
+    // (html/worker_event_loop.zig SuspendClock: step 4.1's "the worker is
+    // not suspended"). Owned by the timer (TimeoutTask's comment says who
+    // frees it on every path); 0 also when the timer cannot promise the drop,
+    // and then the signal never times out, as with no timer at all.
+    const timer = signal.ctx.timer orelse {
+        internal.allocator.destroy(task);
+        releasePendingActivity(signal);
+        return signal;
+    };
+    task.timer = timer;
     task.id = timer.setTimeoutOwned(milliseconds, &TimeoutTask.fire, task, &TimeoutTask.drop);
     if (task.id == 0) {
         internal.allocator.destroy(task);
         releasePendingActivity(signal);
         return signal;
     }
-    // Where its global's end finds it (`endTimeoutsIn`). Not listed, the
-    // timer still fires and ends its hold, as before.
-    signal.ctx.addObject(.abort_signal_timeouts, signal) catch {};
     internal.timeout = task;
     return signal;
 }
 
 /// AbortSignal.timeout()'s timer data. Who frees it, on every path:
-/// - the timer fires: `fire`;
-/// - the signal goes first - collected, or its realm ended: `cancel`, from the signal's teardown, which
-///   clears the timer;
-/// - the timer manager ends with the timer armed - its event loop is gone, the timer never fires: `drop`,
-///   which the manager runs for a timer armed with the owned form. A realm ends before its loop's timers
-///   do (Browser.deinit ends the page's realms, then the loop; a worker's thread its realm, its agent,
-///   then its loop: WorkerThread.main steps c-e), so the signal has normally gone by then and `cancel`
-///   took this path first; `drop` is for a signal that did not (lane tl1;
-///   docs/lessons/architecture-a-task-queued-on-a-loop-that-never-runs-again-leaks-its-data.md).
+/// - given a Window, an entry of its map of active timers (`key`;
+///   dom.window_documents.TimeoutSteps): `completed` when its task runs,
+///   `cleared` when the map is cleared (its document unloads or is destroyed,
+///   its window ends: the hold ends then, while the realm stands), `dropped`
+///   when its task or timer is dropped (bytes only);
+/// - given a worker's global, its realm's timer (`timer`, `id`): `fire` when
+///   it fires, `drop` when the timer manager ends with it armed (its event
+///   loop is gone; lane tl1, docs/lessons/architecture-a-task-queued-on-a-
+///   loop-that-never-runs-again-leaks-its-data.md);
+/// - the signal goes first - collected, or its realm ended: `cancel`, from
+///   the signal's teardown. A realm ends before its loop's timers do
+///   (Browser.deinit ends the page's realms, then the loop; a worker's thread
+///   its realm, its agent, then its loop: WorkerThread.main steps c-e), so
+///   the signal has normally gone by then and `cancel` took this path first.
 const TimeoutTask = struct {
     signal: SignalRef,
     allocator: std.mem.Allocator,
-    timer: runtime.TimerInterface,
+    /// The signal's realm: its Window's map, or its timer.
+    realm: runtime.Context,
+    /// Given a Window: its map entry's key (0: none).
+    key: usize = 0,
+    /// Given a worker's global: the realm's timer and its id.
+    timer: ?runtime.TimerInterface = null,
     id: runtime.TimerId = 0,
+
+    const window_steps: window_documents.TimeoutSteps = .{ .completed = completed, .cleared = cleared, .dropped = dropped };
+
+    /// The window's map entry completed: its task runs (step 3's "queue a
+    /// global task on the timer task source given global"), with its realm's
+    /// document fully active.
+    fn completed(data: *anyopaque) void {
+        fire(data);
+    }
+
+    /// The window's map was cleared before the timeout completed - its
+    /// document unloaded or was destroyed, its window ended: HTML "run steps
+    /// after a timeout" never completes for a document that is not fully
+    /// active again, so the signal never aborts, and the timer's hold on it
+    /// ends now, while the realm stands (a removed frame's
+    /// AbortSignal.timeout(1e9) lived as long as script held the frame's
+    /// Window: lane keepaudit1, queue 245). Blink: the delayed task is on the
+    /// destroyed context's task runner, which never runs it, and its
+    /// ActiveScriptWrappableManager keeps no wrapper of a destroyed context
+    /// (ScriptWrappableIsActive).
+    fn cleared(data: *anyopaque) void {
+        const task: *TimeoutTask = @ptrCast(@alignCast(data));
+        defer task.allocator.destroy(task);
+        const signal = task.signal.get() orelse return;
+        if (getInternal(signal)) |internal| {
+            if (internal.timeout == task) internal.timeout = null;
+        }
+        releasePendingActivity(signal);
+    }
+
+    /// The window's map entry was dropped - its task or timer, with its
+    /// window gone or its loop ending: `drop`.
+    fn dropped(data: *anyopaque) void {
+        drop(data);
+    }
 
     fn fire(data: ?*anyopaque) void {
         const task: *TimeoutTask = @ptrCast(@alignCast(data orelse return));
@@ -377,7 +407,6 @@ const TimeoutTask = struct {
         const signal = task.signal.get() orelse return;
         const internal = getInternal(signal) orelse return;
         internal.timeout = null;
-        forgetTimeout(signal);
         // The timer's steps are the signal's last pending activity; they hold
         // it until they have run.
         defer releasePendingActivity(signal);
@@ -397,26 +426,30 @@ const TimeoutTask = struct {
         signalAbortWith(signal, reason.value);
     }
 
-    /// The timer manager ended with the timer armed: the steps never run. A signal still there is
-    /// detached - its later teardown must not `cancel` a task already freed, nor clear a timer whose
-    /// manager is gone. Frees memory and nothing else, as every drop does: the pending-activity hold is
-    /// the engine's, and no engine call is made from a loop's end (a worker's agent has ended by then);
-    /// the hold goes with the signal's wrapper at its realm's end.
+    /// The steps never run: a timer manager ended with the timer armed, or
+    /// the window's entry was dropped. A signal still there is detached - its
+    /// later teardown must not `cancel` a task already freed. Frees memory
+    /// and nothing else, as every drop does: the pending-activity hold is the
+    /// engine's, and no engine call is made from a loop's end (a worker's
+    /// agent has ended by then); the hold goes with the signal's wrapper at
+    /// its realm's end.
     fn drop(data: ?*anyopaque) void {
         const task: *TimeoutTask = @ptrCast(@alignCast(data orelse return));
         defer task.allocator.destroy(task);
         const signal = task.signal.get() orelse return;
         const internal = getInternal(signal) orelse return;
-        if (internal.timeout == task) {
-            internal.timeout = null;
-            forgetTimeout(signal);
-        }
+        if (internal.timeout == task) internal.timeout = null;
     }
 
     /// The signal is going: its timer must not fire into it, and nothing
-    /// holds it for the timer any more.
+    /// holds it for the timer any more. A window's entry that could not be
+    /// taken out has handed this to `dropped` already, which freed it.
     fn cancel(self: *TimeoutTask) void {
-        _ = self.timer.clearTimeout(self.id);
+        if (self.key != 0) {
+            if (!window_documents.cancelTimeoutSteps(self.realm, self.key)) return;
+        } else if (self.timer) |timer| {
+            _ = timer.clearTimeout(self.id);
+        }
         if (self.signal.get()) |signal| releasePendingActivity(signal);
         self.allocator.destroy(self);
     }
