@@ -360,7 +360,7 @@ test "ka1 RED: a detached realm's weakened tagged value is collected once its ow
     try expectRetained(retained, 0);
 }
 
-test "ka1 GUARD: a detached realm's weakened tagged values share one record, freed with the last handle" {
+test "ka1 RED: a detached realm's weakened tagged values share one record, freed with the last handle" {
     defer test_agent.close();
     try setup();
     const retained = retainedTags();
@@ -446,7 +446,7 @@ const DisposeRace = struct {
     }
 };
 
-test "ka1 GUARD: two agents' detached stores' tagged handles disposed at once on two threads - every value collected, every record freed" {
+test "ka1 RED: two agents' detached stores' tagged handles disposed at once on two threads - every value collected, every record freed" {
     const retained = retainedTags();
     var ready: std.atomic.Value(u32) = .init(0);
     var races = [_]DisposeRace{ .{ .key = tag_key + 1, .ready = &ready }, .{ .key = tag_key + 2, .ready = &ready } };
