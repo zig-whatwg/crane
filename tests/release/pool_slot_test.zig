@@ -337,7 +337,7 @@ const AlertingLog = struct {
     alerts: std.ArrayList([]const u8) = .empty,
     home: *Home,
     pub const wait_alert_every_s: i64 = 0;
-    pub const poll_seconds: u64 = 0;
+    pub const poll_seconds: i64 = 0;
     pub fn line(self: *AlertingLog, comptime fmt: []const u8, args: anytype) void {
         self.lines.line(fmt, args);
     }
