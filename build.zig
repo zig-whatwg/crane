@@ -1050,9 +1050,13 @@ fn checkCrossLinks(b: *std.Build, check: *std.Build.Step, roots: []const []const
                 .other_step => |linked| {
                     stack.append(b.allocator, &linked.step) catch @panic("OOM");
                     const other = linked.rootModuleTarget();
-                    if (other.cpu.arch == target.cpu.arch and other.os.tag == target.os.tag) continue;
+                    // An equality of the two targets' systems, never a branch
+                    // on one: read from the graph, as lint-build asks.
+                    const own_system = target.os;
+                    const linked_system = other.os;
+                    if (other.cpu.arch == target.cpu.arch and linked_system.tag == own_system.tag) continue;
                     count += 1;
-                    problems.print(b.allocator, "\n  {s} ({t}-{t}) links {s} ({t}-{t})", .{ compile.name, target.cpu.arch, target.os.tag, linked.name, other.cpu.arch, other.os.tag }) catch @panic("OOM");
+                    problems.print(b.allocator, "\n  {s} ({t}-{t}) links {s} ({t}-{t})", .{ compile.name, target.cpu.arch, own_system.tag, linked.name, other.cpu.arch, linked_system.tag }) catch @panic("OOM");
                 },
                 else => {},
             };
