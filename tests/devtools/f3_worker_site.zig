@@ -13,7 +13,10 @@ const LoopbackListener = @import("loopback_listener").LoopbackListener;
 /// A dedicated worker: it says it started, then answers its owner -
 /// `fetch|<url>` fetches, `post|<url>` POSTs 'hello worker', `loop|<url>` fetches it again and again (saying `looping`), `busy|<ms>` runs that long (saying so as it
 /// starts and ends), `ua` reports its navigator.userAgent, `nest` starts a
-/// nested worker whose messages it passes on, anything else is echoed as
+/// nested worker whose messages it passes on, `nestfetch` one that fetches
+/// /data.json?nested (`nested status <body>`), `import|<url>` runs
+/// importScripts (`imported yes` once /import.js ran), `sync|<url>` sends a
+/// synchronous XHR (`status <n> <body>`), anything else is echoed as
 /// `got <message>`.
 pub const dedicated_js =
     \\postMessage('started');
@@ -21,6 +24,14 @@ pub const dedicated_js =
     \\  const [op, arg] = String(e.data).split('|');
     \\  if (op === 'fetch') {
     \\    try { const r = await fetch(arg); postMessage('status ' + r.status); } catch (x) { postMessage('ERR ' + x.name); }
+    \\  } else if (op === 'import') {
+    \\    try { importScripts(arg); postMessage('imported ' + (self.imported ? 'yes' : 'no')); } catch (x) { postMessage('ERR ' + x.name); }
+    \\  } else if (op === 'sync') {
+    \\    try { const x = new XMLHttpRequest(); x.open('GET', arg, false); x.send(); postMessage('status ' + x.status + ' ' + x.responseText); } catch (x) { postMessage('ERR ' + x.name); }
+    \\  } else if (op === 'nestfetch') {
+    \\    const nested = new Worker('/nested-fetch.js');
+    \\    nested.onmessage = (m) => postMessage('nested ' + m.data);
+    \\    self.nested = nested;
     \\  } else if (op === 'loop') {
     \\    postMessage('looping');
     \\    for (;;) { try { await (await fetch(arg)).text(); } catch (x) {} }
@@ -46,6 +57,25 @@ pub const dedicated_js =
 pub const nested_js =
     \\postMessage('started');
 ;
+
+/// A nested worker that fetches /data.json?nested as it starts and says what
+/// came (`status <body>`, or `ERR <name>`).
+pub const nested_fetch_js =
+    \\fetch('/data.json?nested').then((r) => r.text()).then((t) => postMessage('status ' + t), (x) => postMessage('ERR ' + x.name));
+;
+
+/// A module worker: a static import (/static.js), then each message runs a
+/// dynamic import() of /dynamic.js and says both (`static S dynamic D`).
+pub const module_js =
+    \\import { s } from '/static.js';
+    \\postMessage('started');
+    \\onmessage = async () => {
+    \\  try { const { d } = await import('/dynamic.js'); postMessage('static ' + s + ' dynamic ' + d); } catch (x) { postMessage('ERR ' + x.name); }
+    \\};
+;
+
+pub const static_js = "export const s = 'S';";
+pub const dynamic_js = "export const d = 'D';";
 
 /// A shared worker: each connection hears `connected`, then its messages are
 /// fetched as URLs - but `busy|<ms>`, which runs that long (saying so as it
@@ -258,6 +288,14 @@ pub const Site = struct {
             .{ .body = dedicated_js }
         else if (std.mem.eql(u8, path, "/nested.js"))
             .{ .body = nested_js }
+        else if (std.mem.eql(u8, path, "/nested-fetch.js"))
+            .{ .body = nested_fetch_js }
+        else if (std.mem.eql(u8, path, "/module.js"))
+            .{ .body = module_js }
+        else if (std.mem.eql(u8, path, "/static.js"))
+            .{ .body = static_js }
+        else if (std.mem.eql(u8, path, "/dynamic.js"))
+            .{ .body = dynamic_js }
         else if (std.mem.eql(u8, path, "/shared.js"))
             .{ .body = shared_js }
         else if (std.mem.eql(u8, path, "/sw.js"))
