@@ -11,6 +11,7 @@ const mimesniff = @import("mimesniff");
 const origin_record = @import("../origin_record.zig");
 const image_decodes = @import("../image_decodes.zig");
 const Allocator = std.mem.Allocator;
+const log = std.log.scoped(.available_images);
 
 /// Crane's existing per-image limits (platform decision 19): 32768 pixels
 /// a side and 2^26 pixels (256 MiB RGBA8).
@@ -204,9 +205,14 @@ pub const Image = struct {
                 self.empty = image.empty;
             } else {
                 // decodeImageMetadata's contract is that the header's size
-                // is the decode's (tests/platform/imgdecode1_metadata_test.zig);
-                // pixels of another size would be read past their end, so a
-                // platform that broke it decodes nothing here.
+                // is the decode's, and pixels of another size would be read
+                // past their end: a platform that broke it decodes nothing
+                // here, and says so. No built-in decoder can: each one's
+                // metadata IS its decode's own header walk (kit/image_decoding,
+                // kit/image_codecs), which tests/platform/imgdecode1_metadata_test.zig
+                // pins at every cut of every fixture; only an adapter that
+                // links out to another decoder could reach this.
+                log.warn("an image decoded at {d}x{d} where its header said {d}x{d}: the platform broke decodeImageMetadata's contract; drawn as nothing", .{ image.width, image.height, self.width, self.height });
                 self.allocator.free(image.pixels.slice());
                 self.failed = true;
             }
