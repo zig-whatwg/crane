@@ -384,6 +384,7 @@ pub const protocol = struct {
     pub const closeMediaDecoder = media_decoding.closeMediaDecoder;
     pub const imageMimeTypeSupported = image_decoding.imageMimeTypeSupported;
     pub const decodeImage = image_decoding.decodeImage;
+    pub const decodeImageMetadata = image_decoding.decodeImageMetadata;
     pub const imageEncodingMimeTypeSupported = image_encoding.imageEncodingMimeTypeSupported;
     pub const encodeImage = image_encoding.encodeImage;
     pub const decodeFont = fonts.decodeFont;
