@@ -1,7 +1,7 @@
 # Architecture: A timeout counted in quiet slices never ends while events keep coming
 
 **Date**: 2026-12-06
-**Lesson**: A wait that adds 10 ms to its count only when a 10 ms receive comes back empty is no deadline. A message that arrives adds nothing to the count, so a peer that sends a steady stream of events (a page's console or network traffic) keeps the wait from ever ending. A timeout must be a deadline on the monotonic clock, checked after every message, and a "pump while messages come" helper must end at its own deadline too.
+**Lesson**: A wait that adds 10 ms to its count only when a 10 ms receive comes back empty is no deadline. A message that arrives adds nothing to the count, so a peer that sends a steady stream of events (a page's console or network traffic) keeps the wait from ever ending. A timeout must be a deadline on the monotonic clock, checked after every message, and a "pump while messages come" helper must end at its own deadline too. So must a "drain what is there" helper: "until the queue is empty" never ends when the peer sends faster than this side dispatches.
 
 **Why**: The built-in MCP server's CDP client (src/devtools/mcp/client.zig) waited for an answer with `while (waited_ms < timeout_ms) { receive(10 ms) orelse { waited_ms += 10; continue; } ... }`. Session.waitUntil did the same around `pump(10 ms)`, and pump itself looped `while (receive(wait_ns))`, so it returned only after a gap of `wait_ns` with no message. A page that logs at every timer turn (every 4 ms or so) never leaves a 10 ms gap. navigate_page's wait for the load event, which never comes on such a page, then never ends. Neither does any later call on that MCP session, which is single-threaded.
 
@@ -12,5 +12,6 @@
 2. `pump(wait)` dispatches what is there and what comes until `wait` has passed since the call, then returns even mid-stream. `pump(0)` still means "what is there now".
 3. `waitUntil` waits on a Deadline. goto, reload and history share one deadline over the protocol call and the load, as Puppeteer's LifecycleWatcher does.
 4. Red first: the same page in a test, an event stream plus a load that never completes. That shape is what made the old wait endless; a quiet page hides the bug.
+5. The second wait the gates found: `pump(0)`, a tool call's first step ("whatever came since the last call is recorded first"), dispatched until a receive came back empty. Under ThreadSanitizer and the test harness's stack-tracing DebugAllocator, the MCP thread dispatched console events more slowly than the page made them. The macOS TSan verify then timed out at 300 s: the page logged 157,000 ticks because the second call never sent its navigation (2984dc507). `pump(0)` now dispatches what an earlier time-bound pump left taken, then the server's queue as one receive takes it, and returns. Proved by 10 TSan runs on random seeds, all green.
 
-**Takeaway**: **Count a timeout on the clock, never in "nothing happened" slices: test every wait against a peer that never stops talking.**
+**Takeaway**: **Count a timeout on the clock, never in "nothing happened" slices, and make "drain what is there" a snapshot, never "until empty": test every wait against a peer that never stops talking, and once with a slow consumer (TSan finds that one).**
