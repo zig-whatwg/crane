@@ -903,6 +903,44 @@ test "an area's first read still waits for the localStorage writes posted before
     try testing.expectEqualStrings("written first", read.value orelse return error.NotRead);
 }
 
+test "a fresh profile's first localStorage read makes no store; the area's first commit makes it" {
+    // A profile with no localStorage store holds no items: the first read
+    // finds the area empty and makes nothing, as Firefox and Safari read a
+    // missing database (see readInto). Making the store inside the read - a
+    // file, its WAL and its table, each synced, on the window's thread -
+    // took 3.8-38.5 s under write load, and a C API evaluation that touched
+    // localStorage first passed its 30 s (lane flakes9, queue 195).
+    const testing = std.testing;
+    const standard = @import("standard.zig");
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(base);
+    const directory = try std.fs.path.join(testing.allocator, &.{ base, "profile" });
+    defer testing.allocator.free(directory);
+    const key = standard.StorageKey.initBorrowed("https://example.test", "https://example.test", false);
+    const browser = try platform.createBrowserPlatform(testing.allocator, &.{ .profile_dir = platform.Str.from(directory) }, no_events);
+    defer platform.destroyBrowserPlatform(browser);
+    var user_agent_storage = standard.UserAgentStorage.init(testing.allocator);
+    defer user_agent_storage.deinit();
+    var sequence = StorageSequence.init(testing.allocator);
+    defer sequence.deinit();
+    try sequence.start();
+    try user_agent_storage.attachProfile(browser, null, &sequence);
+    const map = (try standard.obtainLocalStorageBottleMap(&user_agent_storage, key, .localStorage)).?;
+    // Read, empty, and still the profile's: its writes go to the store.
+    try testing.expectEqual(@as(usize, 0), map.count());
+    try testing.expect(map.area != null);
+    try testing.expectError(error.NotFound, platform.openStore(browser, platform.Str.from(local_storage_store), .{ .create = false }));
+    // The first commit, on the storage sequence, makes the store.
+    try map.set("kept", "written");
+    user_agent_storage.flushProfile();
+    sequence.barrier();
+    const store = try platform.openStore(browser, platform.Str.from(local_storage_store), .{ .create = false });
+    platform.closeStore(store);
+    try testing.expectEqual(@as(usize, 1), try countRecords(browser));
+}
+
 test "the commit delay: Chrome's 5 s default, longer once the commit rate limit needs it" {
     var area: Area = .{
         .profile = undefined,
