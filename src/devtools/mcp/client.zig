@@ -119,26 +119,62 @@ pub const Client = struct {
     }
 
     /// Dispatch every message that is there or comes before `wait_ns` of
-    /// wall time has passed since the call (0: only what is there now), then
-    /// return - also while messages keep coming, so a caller waiting on a
-    /// condition or a deadline gets control back at least every `wait_ns`.
-    /// Whether any came.
+    /// wall time has passed since the call (0: only what is there now,
+    /// `pumpQueued`), then return - also while messages keep coming, so a
+    /// caller waiting on a condition or a deadline gets control back at least
+    /// every `wait_ns`. Whether any came.
     pub fn pump(self: *Client, wait_ns: u64) Error!bool {
+        if (wait_ns == 0) return self.pumpQueued();
         var any = false;
         const end_ns = nowNs() + wait_ns;
         var left_ns = wait_ns;
         while (self.link.receive(left_ns)) |text| {
             any = true;
-            if (try self.take(text, null)) |r| {
-                var stray = r;
-                stray.deinit();
-            }
-            if (wait_ns == 0) continue;
+            try self.dispatchStray(text);
             const now_ns = nowNs();
             if (now_ns >= end_ns) break;
             left_ns = end_ns - now_ns;
         }
         return any;
+    }
+
+    /// pump(0): what is there now, and no more - what an earlier, time-bound
+    /// pump left taken (LocalLink.pending), then the server's whole queue as
+    /// one receive takes it into `pending` once those are dispatched. Not
+    /// "until nothing is left": events that come faster than this thread
+    /// dispatches them (a page logging at every timer turn, under
+    /// ThreadSanitizer and a leak-checking allocator) would keep a tool
+    /// call's opening pump from ever ending (GH #120).
+    fn pumpQueued(self: *Client) Error!bool {
+        var any = false;
+        var left = self.link.pending.items.len;
+        var took = false;
+        while (true) {
+            if (left == 0) {
+                if (took) break;
+                took = true;
+                const text = self.link.receive(0) orelse break;
+                any = true;
+                try self.dispatchStray(text);
+                left = self.link.pending.items.len;
+                continue;
+            }
+            // A receive may skip what is no message: `left` bounds the loop
+            // whatever it counts.
+            const text = self.link.receive(0) orelse break;
+            left -= 1;
+            any = true;
+            try self.dispatchStray(text);
+        }
+        return any;
+    }
+
+    /// An event to the sink, or an answer nobody waits for dropped.
+    fn dispatchStray(self: *Client, text: []u8) Error!void {
+        if (try self.take(text, null)) |r| {
+            var stray = r;
+            stray.deinit();
+        }
     }
 
     /// Parse `text` (OWNED: freed here): the answer to `want` when it is
