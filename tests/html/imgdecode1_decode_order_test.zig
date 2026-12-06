@@ -34,6 +34,11 @@ fn evaluate(browser: *Browser, source: []const u8) ![]u8 {
     return current.evaluateScriptToString(source, browser.allocator);
 }
 
+/// Run `source` for its effects.
+fn run(browser: *Browser, source: []const u8) !void {
+    browser.allocator.free(try evaluate(browser, source));
+}
+
 fn waitFor(browser: *Browser, condition: []const u8) !void {
     var buffer: [512]u8 = undefined;
     const source = try std.fmt.bufPrint(&buffer, "({s}) ? 'yes' : 'no'", .{condition});
@@ -168,9 +173,9 @@ test "imgdecode1: a src change while a decode waits rejects it, and the new imag
     // the current request changes (update the image data step 20: a.png is
     // completely available, so b.png becomes the pending request, which
     // replaces the current request when it is in).
-    _ = try evaluate(fixture.browser, "decoded(img, 'first'); img.src = '/b.png'; 0");
+    try run(fixture.browser, "decoded(img, 'first'); img.src = '/b.png'; 0");
     try waitFor(fixture.browser, "order.length >= 3");
-    _ = try evaluate(fixture.browser, "decoded(img, 'second'); 0");
+    try run(fixture.browser, "decoded(img, 'second'); 0");
     try expectOrder(fixture.browser, 4, "img:load,first:EncodingError,img:load,second:decoded");
 }
 
@@ -192,7 +197,7 @@ test "imgdecode1: a page that navigates away with a decode in flight leaves noth
     try fixture.start(record ++ "<script>var img = new Image(); track(img, 'a'); img.src = '/a.png';</script>");
     defer fixture.stop();
     try expectOrder(fixture.browser, 1, "a:load");
-    _ = try evaluate(fixture.browser, "decoded(img, 'a'); 0");
+    try run(fixture.browser, "decoded(img, 'a'); 0");
     try fixture.browser.navigateWithOptions("http://imgorder.test/next.html", .window, .{ .skip_load = true });
     const current = fixture.browser.current_context orelse return error.NoPage;
     try current.loadHTML("<!doctype html><p>next", .{ .base_url = "http://imgorder.test/next.html" });
@@ -208,5 +213,5 @@ test "imgdecode1: a Browser that ends with decodes in flight joins its decode th
     try expectOrder(fixture.browser, 3, "load,load,load");
     // Three decodes asked for, and the Browser ends (`stop`) without
     // running another task.
-    _ = try evaluate(fixture.browser, "imgs.forEach(img => img.decode()); 0");
+    try run(fixture.browser, "imgs.forEach(img => img.decode()); 0");
 }

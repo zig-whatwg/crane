@@ -44,6 +44,11 @@ fn evaluate(browser: *Browser, source: []const u8) ![]u8 {
     return current.evaluateScriptToString(source, browser.allocator);
 }
 
+/// Run `source` for its effects.
+fn run(browser: *Browser, source: []const u8) !void {
+    browser.allocator.free(try evaluate(browser, source));
+}
+
 /// Run the loop until `condition` (a script expression) is true.
 fn waitFor(browser: *Browser, condition: []const u8) !void {
     var buffer: [512]u8 = undefined;
@@ -128,7 +133,7 @@ test "imgdecode1: decode() decodes on the Browser's image decode thread, an SVG 
     var fixture: Fixture = undefined;
     try fixture.start();
     defer fixture.stop();
-    _ = try evaluate(fixture.browser, "Promise.all([...document.images].map(i => i.decode())).then(() => order.push('decoded'), e => order.push('rejected ' + e.name))");
+    try run(fixture.browser, "Promise.all([...document.images].map(i => i.decode())).then(() => order.push('decoded'), e => order.push('rejected ' + e.name))");
     try waitFor(fixture.browser, "order.length >= 5");
     try expectEvaluates(fixture.browser, "order[4]", "decoded");
     // The PNG, the JPEG and the GIF; an SVG is a vector graphic, which
@@ -157,14 +162,14 @@ test "imgdecode1: a canvas draws a decoded image as it is and decodes an undecod
         \\  const g = c.getContext('2d'); g.drawImage(img, 0, 0); return [...g.getImageData(100, 75, 1, 1).data].join(); })
     ;
     // decode() first: the canvas draws the pixels it made.
-    _ = try evaluate(fixture.browser, "png.decode().then(() => order.push('decoded'))");
+    try run(fixture.browser, "png.decode().then(() => order.push('decoded'))");
     try waitFor(fixture.browser, "order.length >= 5");
     try expectEvaluates(fixture.browser, draw ++ "(png)", want);
     try testing.expectEqual(@as(u32, 0), fixture.decodes().probe.agent.load(.monotonic));
     // An image nothing decoded yet: drawing it decodes it, on the agent's
     // thread (Gecko's synchronous decode for a canvas, Blink's decode at
     // draw), once.
-    _ = try evaluate(fixture.browser, "var again = new Image(); again.onload = () => order.push('again'); again.src = '/smiley-again.png'");
+    try run(fixture.browser, "var again = new Image(); again.onload = () => order.push('again'); again.src = '/smiley-again.png'");
     try waitFor(fixture.browser, "order.length >= 6");
     try testing.expectEqual(@as(u32, 0), fixture.decodes().probe.agent.load(.monotonic));
     try expectEvaluates(fixture.browser, draw ++ "(again)", want);
