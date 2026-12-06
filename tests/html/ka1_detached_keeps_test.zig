@@ -203,6 +203,33 @@ test "ka1 RED: a removed frame's ViewTransition in flight is collected - live Vi
     }.f);
 }
 
+test "ka1 RED: a removed frame's ResizeObserver observing an element nothing reaches is collected - live ResizeObserver 0 after gc, the frame's Window held" {
+    try helpers.onFreshThread(struct {
+        fn f() !void {
+            try expectCollected("ResizeObserver", "new w0.ResizeObserver(() => {}).observe(w0.document.createElement('div'));", "");
+        }
+    }.f);
+}
+
+test "ka1 RED: a removed frame's ResizeObserver observing an element of the held frame document is collected - live ResizeObserver 0 after gc, the frame's Window held" {
+    try helpers.onFreshThread(struct {
+        fn f() !void {
+            try expectCollected("ResizeObserver", "new w0.ResizeObserver(() => {}).observe(w0.document.documentElement);", "");
+        }
+    }.f);
+}
+
+test "ka1 RED: a removed frame's ResizeObserver observing an element of the live parent document is collected - live ResizeObserver 0 after gc, the frame's Window held" {
+    try helpers.onFreshThread(struct {
+        fn f() !void {
+            // Its realm is gone: no document runs it again (the parent's
+            // runs the observers of its own realm), as Blink never delivers
+            // to an observer of a destroyed context.
+            try expectCollected("ResizeObserver", "new w0.ResizeObserver(() => {}).observe(document.body);", "");
+        }
+    }.f);
+}
+
 // ============================================================================
 // GUARDs: what an attached realm keeps is unchanged
 // ============================================================================
