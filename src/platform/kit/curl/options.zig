@@ -93,9 +93,10 @@ pub fn apply(handle: *anyopaque, allocator: Allocator, options: HandleOptions) A
         if (options.trust) |store| {
             // The Browser's trust store (trust.zig): the platform's trust
             // store and its extra bundle, less what the platform denies,
-            // parsed once for the Browser, handed to the connection's mbedTLS
-            // configuration before its handshake - curl itself loads no CA
-            // file or directory (build.zig, "ca-bundle"/"ca-path" "none").
+            // parsed once for the Browser, handed to the connection's TLS
+            // context (BoringSSL's SSL_CTX) before its handshake - curl
+            // itself loads no CA file or directory (curl_build.zig,
+            // "ca-bundle"/"ca-path" "none").
             // Parsed at the Browser's first handshake (trust.zig `attach`),
             // never here: a handle made for http: reads no trust store. A
             // handle that does not verify (WebDriver's acceptInsecureCerts)

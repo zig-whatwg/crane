@@ -19,30 +19,31 @@
 //! (`verifyDenied`), as Chrome's path builder refuses any path with a
 //! distrusted certificate on it.
 //!
-//! curl's mbedTLS backend parses its CA file and CA directory again for every
-//! connection (lib/vtls/mbedtls.c mbed_connect_step1:
-//! mbedtls_x509_crt_parse_file and _parse_path), and a native Linux build of
-//! the bundled curl compiled in both /etc/ssl/certs/ca-certificates.crt and
-//! the 357 entries of /etc/ssl/certs: ~100 ms of CPU per HTTPS connection on
-//! server1 (lane linux1). So curl is built with no CA file or directory of
-//! its own (build.zig, "ca-bundle" and "ca-path" "none"), and every handle
-//! gets the Browser's anchors through curl's SSL context callback (`attach`,
-//! which kit/curl's options set; the parse waits for the Browser's first
-//! handshake). Chrome loads its root store once and gives
-//! each network context its additional anchors beside it
-//! (net/cert/internal/system_trust_store.cc; services/cert_verifier's
-//! per-NetworkContext `additional_trust_anchors`); here the platform's
-//! anchors are the Browser's own copy - one parse per Browser instead of one
-//! per handshake, and no state outside an owner. mbedTLS only reads a
-//! trusted chain while it verifies (x509_crt_verify_chain), so one chain
-//! serves every concurrent handshake of the Browser, on any of its threads.
+//! The TLS library is BoringSSL, Chrome's (queue 276; curl's OpenSSL
+//! backend, kit/curl/boringssl_build.zig). curl is built with no CA file or
+//! directory of its own (curl_build.zig, "ca-bundle" and "ca-path" "none":
+//! with mbedTLS, which Crane's network spoke until queue 276, curl parsed
+//! both again for every connection - ~100 ms of CPU per HTTPS connection on
+//! server1, lane linux1), and every handle gets the Browser's anchors
+//! through curl's SSL context callback (`attach`, which kit/curl's options
+//! set; the parse waits for the Browser's first handshake). Chrome loads its
+//! root store once and gives each network context its additional anchors
+//! beside it (net/cert/internal/system_trust_store.cc; services/
+//! cert_verifier's per-NetworkContext `additional_trust_anchors`); here the
+//! platform's anchors are the Browser's own copy - one parse per Browser
+//! instead of one per handshake, and no state outside an owner. The anchors
+//! are one X509_STORE, reference counted, which every connection's SSL_CTX
+//! of the Browser holds (`SSL_CTX_set_cert_store`); BoringSSL only reads a
+//! store while it verifies, under the store's own lock, so one serves every
+//! concurrent handshake of the Browser, on any of its threads.
 //!
 //! These anchors are only the trusted end of a path. The certificates a
 //! server sends after its leaf are a pool of candidate issuers in any order,
-//! as every browser builds them (RFC 8446 4.4.2; GitHub #135): mbedTLS's own
-//! chain building looked only after each certificate in the server's list,
-//! so the copy of library/x509_crt.c Crane compiles (kit/curl/mbedtls/
-//! x509_crt.c, Mbed-TLS/mbedtls#11121) also searches the whole list.
+//! as every browser builds them (RFC 8446 4.4.2; GitHub #135): BoringSSL's
+//! X509 verifier takes each issuer from the whole pool by name
+//! (crypto/x509/x509_vfy.cc get_issuer over the untrusted stack).
+//! (Queue 276 step 4 puts Chrome's own verifier, BoringSSL's pki path
+//! builder, behind `verifyChain` and the handshake.)
 //!
 //! A system libcurl (-Dsystem-curl) keeps its own CA loading: there the
 //! Browser's extra bundle goes to CURLOPT_CAINFO (options.zig), as before.
@@ -50,19 +51,21 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-/// Whether this build's libcurl is the bundled one, over the mbedTLS this
-/// module parses with (build.zig, platformBinding).
-pub const enabled = @import("kit_curl_options").mbedtls_trust_store;
+/// Whether this build's libcurl is the bundled one, over the BoringSSL this
+/// module speaks (kit_build.zig, `bundled_tls`).
+pub const enabled = @import("kit_curl_options").bundled_tls;
 
-const c = if (enabled) @import("mbedtls_c") else struct {};
+const c = if (enabled) @import("boringssl_c") else struct {};
 
-/// mbedTLS as this module translates it (x509_crt.h, ssl.h, psa/crypto.h),
-/// for tests that verify a certificate against a chain.
-pub const mbedtls = c;
+/// BoringSSL as this module translates it (openssl/ssl.h, x509.h, pem.h,
+/// err.h): the network's TLS library.
+pub const boringssl = c;
 
-/// A parsed chain of trusted certificates (mbedtls_x509_crt), as curl's SSL
-/// context callback hands it to mbedTLS.
-pub const Chain = if (enabled) c.mbedtls_x509_crt else struct {};
+/// mbedTLS - no longer the network's TLS library (queue 276) but
+/// WebCrypto's and kit/posix's TLS server's - which the tests' TLS servers
+/// (tests/fetch/tls1_tls12_server.zig, net2_h2_server.zig) speak through
+/// this module.
+pub const mbedtls = if (enabled) @import("mbedtls_c") else struct {};
 
 /// Where a platform keeps its root certificates in a bundle file, first
 /// match wins: the files of the Linux distributions (Debian and Ubuntu,
@@ -89,14 +92,20 @@ pub const system_bundles: []const []const u8 = switch (builtin.os.tag) {
     else => &.{},
 };
 
-/// What a Browser's connections verify against: the trusted chain, and the
-/// certificates nothing may trust.
+/// BoringSSL's certificate store (X509_STORE), opaque here.
+const Store509 = if (enabled) c.X509_STORE else anyopaque;
+
+/// What a Browser's connections verify against: the trusted certificates,
+/// and the certificates nothing may trust.
 pub const Anchors = struct {
     allocator: std.mem.Allocator,
-    /// The trust anchors, as mbedTLS verifies a server's chain against them:
-    /// the platform's trusted certificates, then the Browser's extra anchors,
-    /// none of them denied.
-    chain: Chain,
+    /// The trust anchors, as BoringSSL verifies a server's chain against
+    /// them: the platform's trusted certificates, then the Browser's extra
+    /// anchors, none of them denied. Owned: one reference, which `destroy`
+    /// drops; each connection's SSL_CTX holds its own (`attach`).
+    store: *Store509,
+    /// How many certificates `store` trusts.
+    trusted: usize,
     /// The SHA-256 of each denied certificate's DER, sorted.
     denied: []const [32]u8,
 
@@ -106,8 +115,23 @@ pub const Anchors = struct {
         return containsDigest(self.denied, digestOf(der));
     }
 
-    fn destroy(self: *Anchors) void {
-        if (enabled) c.mbedtls_x509_crt_free(&self.chain);
+    /// Anchors made of the DER certificates `trusted`, less those in
+    /// `denied` (each DER): what a Browser's parse makes from its platform
+    /// and its extra anchors, for a caller that has the certificates in
+    /// hand (a test's fixtures). Null when none of `trusted` is left, or out
+    /// of memory. `destroy` ends it.
+    pub fn fromDer(allocator: std.mem.Allocator, trusted: []const []const u8, denied: []const []const u8) ?*Anchors {
+        if (!enabled) return null;
+        var collected: Collector = .{ .allocator = allocator };
+        defer collected.deinit();
+        for (trusted) |der| collected.add(.trusted, der);
+        for (denied) |der| collected.add(.denied, der);
+        if (collected.out_of_memory) return null;
+        return build(allocator, &collected, "");
+    }
+
+    pub fn destroy(self: *Anchors) void {
+        if (enabled) c.X509_STORE_free(self.store);
         self.allocator.free(self.denied);
         self.allocator.destroy(self);
     }
@@ -189,12 +213,6 @@ pub const Store = struct {
         return self.anchors;
     }
 
-    /// The trusted chain of `anchorsFor`.
-    pub fn chainFor(self: *Store, extra_bundle_path: ?[]const u8) ?*Chain {
-        const anchors = self.anchorsFor(extra_bundle_path) orelse return null;
-        return &anchors.chain;
-    }
-
     /// How many times the anchors were parsed (0 or 1).
     pub fn parseCount(self: *Store) u32 {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
@@ -274,29 +292,68 @@ pub const Collector = struct {
     }
 };
 
+/// A BoringSSL certificate (X509), opaque here.
+const Cert509 = if (enabled) c.X509 else anyopaque;
+
+/// The certificate in `der`, parsed (d2i_X509), or null. The caller frees it
+/// (X509_free).
+fn parseDer(der: []const u8) ?*Cert509 {
+    var at: [*c]const u8 = der.ptr;
+    return c.d2i_X509(null, &at, @intCast(der.len));
+}
+
+/// A certificate's DER encoding, as BoringSSL allocated it (`free`).
+const Der = struct {
+    bytes: []u8,
+
+    fn free(self: Der) void {
+        c.OPENSSL_free(self.bytes.ptr);
+    }
+};
+
+/// The DER encoding of `cert` (i2d_X509), or null.
+fn derOf(cert: *const Cert509) ?Der {
+    var der: [*c]u8 = null;
+    const len = c.i2d_X509(cert, &der);
+    if (len <= 0 or der == null) return null;
+    return .{ .bytes = der[0..@intCast(len)] };
+}
+
+/// The PEM or DER certificates of the file at `path`, each handed to
+/// `collector` as `kind`; how many. A bundle with some unparseable
+/// certificates keeps the rest, as curl's OpenSSL backend reads a CA file
+/// (X509_load_cert_crl_file: PEM_X509_INFO_read_bio skips no further than
+/// the bad entry; here each entry is tried on its own).
+fn collectFile(collector: *Collector, kind: AnchorKind, path: []const u8) ?usize {
+    var buffer: [std.Io.Dir.max_path_bytes:0]u8 = undefined;
+    if (path.len >= buffer.len) return null;
+    @memcpy(buffer[0..path.len], path);
+    buffer[path.len] = 0;
+    const bio = c.BIO_new_file(&buffer, "rb") orelse {
+        c.ERR_clear_error();
+        return null;
+    };
+    defer _ = c.BIO_free(bio);
+    var added: usize = 0;
+    while (c.PEM_read_bio_X509(bio, null, null, null)) |cert| {
+        defer c.X509_free(cert);
+        const der = derOf(cert) orelse continue;
+        defer der.free();
+        collector.add(kind, der.bytes);
+        added += 1;
+    }
+    // The end of the file is a "no start line" error on the queue.
+    c.ERR_clear_error();
+    return added;
+}
+
 /// A store with no `Source`: the certificates of the first system bundle
 /// file that has any, all trusted.
 fn readSystemBundle(collector: *Collector) void {
     for (system_bundles) |path| {
-        var file: Chain = undefined;
-        c.mbedtls_x509_crt_init(&file);
-        defer c.mbedtls_x509_crt_free(&file);
-        if (!parseFile(&file, path)) continue;
-        var at: ?*const Chain = &file;
-        while (at) |cert| : (at = cert.next) collector.add(.trusted, cert.raw.p[0..cert.raw.len]);
-        return;
+        const added = collectFile(collector, .trusted, path) orelse continue;
+        if (added != 0) return;
     }
-}
-
-/// Adds the PEM or DER certificates of the file at `path` to `chain`;
-/// whether any was added. A bundle with some unparseable certificates keeps
-/// the rest, as curl does (mbedtls_x509_crt_parse_file's positive answer).
-fn parseFile(chain: *Chain, path: []const u8) bool {
-    var buffer: [std.Io.Dir.max_path_bytes:0]u8 = undefined;
-    if (path.len >= buffer.len) return false;
-    @memcpy(buffer[0..path.len], path);
-    buffer[path.len] = 0;
-    return c.mbedtls_x509_crt_parse_file(chain, &buffer) >= 0 and count(chain) != 0;
 }
 
 fn parse(allocator: std.mem.Allocator, source: ?Source, extra: []const u8) ?*Anchors {
@@ -304,7 +361,12 @@ fn parse(allocator: std.mem.Allocator, source: ?Source, extra: []const u8) ?*Anc
     defer collected.deinit();
     if (source) |from| from.read(from.context, allocator, &collected) else readSystemBundle(&collected);
     if (collected.out_of_memory) log.warn("out of memory reading the platform's trust store; trusting what was read", .{});
+    return build(allocator, &collected, extra);
+}
 
+/// Anchors from what `collected` holds, with the extra anchors' file at
+/// `extra` (empty: none); null when nothing is trusted.
+fn build(allocator: std.mem.Allocator, collected: *Collector, extra: []const u8) ?*Anchors {
     // The denied, sorted, each once.
     std.mem.sort([32]u8, collected.denied.items, {}, digestLessThan);
     var unique: usize = 0;
@@ -315,57 +377,41 @@ fn parse(allocator: std.mem.Allocator, source: ?Source, extra: []const u8) ?*Anc
     }
     const denied = allocator.dupe([32]u8, collected.denied.items[0..unique]) catch return null;
 
-    const anchors = allocator.create(Anchors) catch {
+    const store = c.X509_STORE_new() orelse {
         allocator.free(denied);
         return null;
     };
-    anchors.* = .{ .allocator = allocator, .chain = undefined, .denied = denied };
-    c.mbedtls_x509_crt_init(&anchors.chain);
-    var trusted: usize = 0;
+    const anchors = allocator.create(Anchors) catch {
+        c.X509_STORE_free(store);
+        allocator.free(denied);
+        return null;
+    };
+    anchors.* = .{ .allocator = allocator, .store = store, .trusted = 0, .denied = denied };
     var refused: usize = 0;
+    if (extra.len != 0) {
+        if (collectFile(collected, .trusted, extra) == null)
+            log.warn("the extra trust anchors at {s} could not be read; trusting the system's alone", .{extra});
+    }
     for (collected.trusted.items) |der| {
         if (anchors.isDenied(der)) {
             refused += 1;
             continue;
         }
-        // A certificate mbedTLS cannot parse is skipped, as a bundle's
-        // unparseable entries are (mbedtls_x509_crt_parse_file).
-        if (c.mbedtls_x509_crt_parse_der(&anchors.chain, der.ptr, der.len) == 0) trusted += 1;
-    }
-    if (extra.len != 0) {
-        if (extraAnchors(anchors, extra, &refused)) |added| {
-            trusted += added;
-        } else log.warn("the extra trust anchors at {s} could not be read; trusting the system's alone", .{extra});
+        // A certificate BoringSSL cannot parse is skipped, as a bundle's
+        // unparseable entries are.
+        const cert = parseDer(der) orelse {
+            c.ERR_clear_error();
+            continue;
+        };
+        defer c.X509_free(cert);
+        if (c.X509_STORE_add_cert(store, cert) == 1) anchors.trusted += 1 else c.ERR_clear_error();
     }
     if (refused != 0) log.info("{d} certificate(s) the platform's trust store denies are not trusted", .{refused});
-    if (trusted == 0) {
+    if (anchors.trusted == 0) {
         anchors.destroy();
         return null;
     }
     return anchors;
-}
-
-/// Adds the PEM or DER certificates of the file at `path` to `anchors`'
-/// chain, but those the platform denies (counted in `refused`); how many
-/// were added, or null when the file gave none at all. A bundle with some
-/// unparseable certificates keeps the rest, as curl does
-/// (mbedtls_x509_crt_parse_file's positive answer).
-fn extraAnchors(anchors: *Anchors, path: []const u8, refused: *usize) ?usize {
-    var file: Chain = undefined;
-    c.mbedtls_x509_crt_init(&file);
-    defer c.mbedtls_x509_crt_free(&file);
-    if (!parseFile(&file, path)) return null;
-    var added: usize = 0;
-    var at: ?*const Chain = &file;
-    while (at) |cert| : (at = cert.next) {
-        const der = cert.raw.p[0..cert.raw.len];
-        if (anchors.isDenied(der)) {
-            refused.* += 1;
-            continue;
-        }
-        if (c.mbedtls_x509_crt_parse_der(&anchors.chain, der.ptr, der.len) == 0) added += 1;
-    }
-    return added;
 }
 
 fn digestOf(der: []const u8) [32]u8 {
@@ -392,69 +438,136 @@ fn containsDigest(sorted: []const [32]u8, digest: [32]u8) bool {
     return false;
 }
 
-/// How many certificates `chain` holds.
-pub fn count(chain: *const Chain) usize {
-    if (!enabled) return 0;
-    // An initialized, empty chain is one zeroed record: no raw certificate.
-    if (chain.raw.p == null) return 0;
-    var n: usize = 0;
-    var at: ?*const Chain = chain;
-    while (at) |cert| : (at = cert.next) n += 1;
-    return n;
+/// What `verifyChain` answered.
+pub const Verdict = enum {
+    /// A path from the server's certificate to a trust anchor, valid for the
+    /// name, with no denied certificate on it.
+    trusted,
+    /// No such path.
+    untrusted,
+    /// The path runs through a certificate the platform denies.
+    denied,
+    /// The server's certificate does not parse, or the verifier could not run.
+    malformed,
+};
+
+/// Whether the server certificates `presented` - DER, the server's own
+/// first, the rest a pool of candidate issuers in any order (RFC 8446
+/// 4.4.2) - are trusted for the name `host` against `anchors`, for a TLS
+/// server (the "ssl_server" purpose: the extended key usage serverAuth),
+/// at the current time. The verifier a Browser's handshakes use.
+pub fn verifyChain(anchors: *const Anchors, presented: []const []const u8, host: []const u8) Verdict {
+    if (!enabled or presented.len == 0) return .malformed;
+    const leaf = parseDer(presented[0]) orelse {
+        c.ERR_clear_error();
+        return .malformed;
+    };
+    defer c.X509_free(leaf);
+    const pool = c.OPENSSL_sk_new_null() orelse return .malformed;
+    defer {
+        var i: usize = 0;
+        while (i < c.OPENSSL_sk_num(pool)) : (i += 1) c.X509_free(@ptrCast(c.OPENSSL_sk_value(pool, i)));
+        c.OPENSSL_sk_free(pool);
+    }
+    for (presented[1..]) |der| {
+        const cert = parseDer(der) orelse {
+            c.ERR_clear_error();
+            continue;
+        };
+        if (c.OPENSSL_sk_push(pool, cert) == 0) {
+            c.X509_free(cert);
+            return .malformed;
+        }
+    }
+    const ctx = c.X509_STORE_CTX_new() orelse return .malformed;
+    defer c.X509_STORE_CTX_free(ctx);
+    if (c.X509_STORE_CTX_init(ctx, anchors.store, leaf, @ptrCast(pool)) != 1) return .malformed;
+    _ = c.X509_STORE_CTX_set_default(ctx, "ssl_server");
+    if (c.X509_VERIFY_PARAM_set1_host(c.X509_STORE_CTX_get0_param(ctx), host.ptr, host.len) != 1) return .malformed;
+    const verified = c.X509_verify_cert(ctx) == 1;
+    c.ERR_clear_error();
+    // A denied certificate anywhere on the built path refuses it, as the
+    // handshake's verify callback does (`verifyDenied`).
+    if (c.X509_STORE_CTX_get0_chain(ctx)) |chain| {
+        const stack: *c.OPENSSL_STACK = @ptrCast(chain);
+        var i: usize = 0;
+        while (i < c.OPENSSL_sk_num(stack)) : (i += 1) {
+            const cert: *const Cert509 = @ptrCast(c.OPENSSL_sk_value(stack, i) orelse continue);
+            if (deniedCert(anchors, cert)) return .denied;
+        }
+    }
+    return if (verified) .trusted else .untrusted;
+}
+
+/// Whether the platform denies `cert`.
+fn deniedCert(anchors: *const Anchors, cert: *const Cert509) bool {
+    if (anchors.denied.len == 0) return false;
+    const der = derOf(cert) orelse return false;
+    defer der.free();
+    return anchors.isDenied(der.bytes);
 }
 
 /// curl's SSL context callback (CURLOPT_SSL_CTX_FUNCTION): `ssl_ctx` is the
-/// connection's mbedtls_ssl_config, called before the handshake (lib/vtls/
-/// mbedtls.c mbed_connect_step1), and `data` the CURLOPT_SSL_CTX_DATA, the
-/// Browser's Store. The connection verifies against its anchors, parsed
-/// now if this is the Browser's first handshake (`Store.preparedAnchors`);
-/// with none, against nothing - the handshake fails verification, as with no
-/// CA file.
+/// connection's SSL_CTX, called after curl configured it and before the SSL
+/// is made from it (lib/vtls/openssl.c ossl_init_ctx), and `data` the
+/// CURLOPT_SSL_CTX_DATA, the Browser's Store. The connection verifies
+/// against its anchors, parsed now if this is the Browser's first handshake
+/// (`Store.preparedAnchors`): the context takes a reference to the
+/// Browser's X509_STORE in place of the empty one curl made
+/// (SSL_CTX_set_cert_store frees the one it replaces). With none, against
+/// nothing - curl's check after the handshake (Curl_ossl_check_peer_cert)
+/// fails it, as with no CA file.
 pub fn attach(curl: ?*anyopaque, ssl_ctx: ?*anyopaque, data: ?*anyopaque) callconv(.c) c_uint {
     _ = curl;
     if (!enabled) return 0;
-    const config: *c.mbedtls_ssl_config = @ptrCast(@alignCast(ssl_ctx orelse return 0));
+    const ctx: *c.SSL_CTX = @ptrCast(ssl_ctx orelse return 0);
     const store: *Store = @ptrCast(@alignCast(data orelse return 0));
     const anchors = store.preparedAnchors() orelse return 0; // CURLE_OK
-    c.mbedtls_ssl_conf_ca_chain(config, &anchors.chain, null);
+    if (c.X509_STORE_up_ref(anchors.store) != 1) return 0;
+    c.SSL_CTX_set_cert_store(ctx, anchors.store);
     return 0; // CURLE_OK
 }
 
 /// `attach`, for a handle that verifies the server's name too (curl's
 /// VERIFYHOST on, as VERIFYPEER): when the platform denies any certificate,
-/// every certificate on the path mbedTLS builds is checked against them
-/// (`verifyDenied`). That callback takes the place of curl's own
-/// (mbed_verify_cb), which with both checks on clears no flag and only
-/// writes its message; the handshake still fails as curl's would, with
-/// CURLE_PEER_FAILED_VERIFICATION (60). With nothing denied curl's stays.
+/// every certificate on the path BoringSSL builds is checked against them
+/// (`verifyDenied`), the context keeping the anchors where the callback
+/// finds them (its app data, ex index 0, which curl does not use; curl's
+/// own is the SSL's). The handshake then fails as curl's verification
+/// fails, with CURLE_PEER_FAILED_VERIFICATION (60). With nothing denied
+/// nothing more is set.
 pub fn attachVerifying(curl: ?*anyopaque, ssl_ctx: ?*anyopaque, data: ?*anyopaque) callconv(.c) c_uint {
     const result = attach(curl, ssl_ctx, data);
     if (!enabled) return result;
-    const config: *c.mbedtls_ssl_config = @ptrCast(@alignCast(ssl_ctx orelse return result));
+    const ctx: *c.SSL_CTX = @ptrCast(ssl_ctx orelse return result);
     const store: *Store = @ptrCast(@alignCast(data orelse return result));
     // Parsed by `attach` just now: the same anchors.
     const anchors = store.preparedAnchors() orelse return result;
-    if (anchors.denied.len != 0) c.mbedtls_ssl_conf_verify(config, verifyDenied, anchors);
+    if (anchors.denied.len != 0) {
+        _ = c.SSL_CTX_set_ex_data(ctx, 0, anchors);
+        c.SSL_CTX_set_verify(ctx, c.SSL_CTX_get_verify_mode(ctx), verifyDenied);
+    }
     return result;
 }
 
-/// mbedTLS's verify callback, once per certificate of the path it built
-/// (x509_crt_merge_flags_with_cb, from the trust anchor down to the
-/// server's): a certificate the platform denies is not trusted wherever it
-/// is on the path - a server's leaf, an intermediate it sent, an anchor -
-/// as Chrome refuses a path with a distrusted certificate
+/// BoringSSL's verify callback, once per certificate of the path it built
+/// (crypto/x509/x509_vfy.cc, from the trust anchor down to the server's): a
+/// certificate the platform denies is not trusted wherever it is on the
+/// path - a server's leaf, an intermediate it sent, an anchor - as Chrome
+/// refuses a path with a distrusted certificate
 /// (bssl::CertificateTrust::ForDistrusted; ruling tls1-3). The console says
 /// which.
-fn verifyDenied(context: ?*anyopaque, certificate: [*c]Chain, depth: c_int, flags: [*c]u32) callconv(.c) c_int {
-    const anchors: *const Anchors = @ptrCast(@alignCast(context orelse return 0));
-    if (certificate == null) return 0;
-    const cert: *const Chain = @ptrCast(certificate);
-    if (cert.raw.p == null) return 0;
-    if (!anchors.isDenied(cert.raw.p[0..cert.raw.len])) return 0;
-    flags.* |= c.MBEDTLS_X509_BADCERT_NOT_TRUSTED;
-    var name: [256]u8 = undefined;
-    const written = c.mbedtls_x509_dn_gets(&name, name.len, &cert.subject);
-    const subject: []const u8 = if (written > 0) name[0..@intCast(written)] else "(unnamed)";
-    log.warn("the platform's trust store denies \"{s}\" (depth {d} of the server's chain): not trusted", .{ subject, depth });
+fn verifyDenied(ok: c_int, store_ctx: ?*c.X509_STORE_CTX) callconv(.c) c_int {
+    const verifying = store_ctx orelse return ok;
+    const ssl: *c.SSL = @ptrCast(c.X509_STORE_CTX_get_ex_data(verifying, c.SSL_get_ex_data_X509_STORE_CTX_idx()) orelse return ok);
+    const ctx = c.SSL_get_SSL_CTX(ssl) orelse return ok;
+    const anchors: *const Anchors = @ptrCast(@alignCast(c.SSL_CTX_get_ex_data(ctx, 0) orelse return ok));
+    const cert = c.X509_STORE_CTX_get_current_cert(verifying) orelse return ok;
+    if (!deniedCert(anchors, cert)) return ok;
+    c.X509_STORE_CTX_set_error(verifying, c.X509_V_ERR_CERT_REJECTED);
+    var name: [256]u8 = @splat(0);
+    _ = c.X509_NAME_oneline(c.X509_get_subject_name(cert), &name, name.len);
+    const subject = std.mem.sliceTo(&name, 0);
+    log.warn("the platform's trust store denies \"{s}\" (on the server's chain): not trusted", .{subject});
     return 0;
 }

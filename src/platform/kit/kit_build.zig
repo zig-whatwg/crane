@@ -5,7 +5,7 @@
 //! root build.zig (the user, 2026-11-12: no engine or platform code in
 //! build.zig):
 //!
-//!   curl/curl_build.zig                  libcurl, with the mbedTLS, zlib and nghttp2 it links
+//!   curl/curl_build.zig                  libcurl, with the BoringSSL, zlib and nghttp2 it links; mbedTLS
 //!   curl/boringssl_build.zig             BoringSSL, Chrome's TLS library (the network's, queue 276)
 //!   brotli/brotli_build.zig              Brotli, the RFC 7932 codec
 //!   image_codecs/image_codecs_build.zig  the testing image codecs (libjpeg-turbo, Expat, NanoSVG)
@@ -129,9 +129,9 @@ pub const network_share_import = "kit_curl_share";
 pub const Libraries = struct {
     brotli: ?brotli.BrotliLibraries,
     image_codecs: ?*std.Build.Step.Compile,
-    /// The kit's libcurl and the mbedTLS it links; null with the system
-    /// library (Options.system_library) or when the lazy dependencies are
-    /// not fetched yet.
+    /// The kit's libcurl, the BoringSSL it links and the mbedTLS beside it;
+    /// null with the system library (Options.system_library) or when the
+    /// lazy dependencies are not fetched yet.
     static_libcurl: ?curl.StaticLibcurl,
     /// SQLite (sqlite/sqlite_build.zig), which a platform's kit/sqlite part
     /// links (platform_build_protocol.zig KitPart.kit_libraries); null when
@@ -142,9 +142,10 @@ pub const Libraries = struct {
     /// is fetched.
     boringssl: ?boringssl.Libraries,
 
-    /// The TLS library the kit's libcurl links - which WebCrypto and the
-    /// trust store share and the linked-versions test asks - or null.
-    pub fn linkedTls(self: Libraries) ?*std.Build.Step.Compile {
+    /// The mbedTLS the kit builds beside libcurl - WebCrypto's, kit/posix's
+    /// TLS server's and the tests' TLS servers' (libcurl speaks BoringSSL
+    /// since queue 276) - or null.
+    pub fn mbedtlsLibrary(self: Libraries) ?*std.Build.Step.Compile {
         return if (self.static_libcurl) |static| static.mbedtls else null;
     }
 };
@@ -166,8 +167,9 @@ pub const LibrariesRequest = struct {
 
 /// A graph's C libraries for `target`, in `mode` with `sanitize_c` (null:
 /// Zig's default for the mode), prepared for the target's C: Brotli, the
-/// image codecs, libcurl with its mbedTLS, zlib and nghttp2, SQLite and
-/// BoringSSL, in that order - every call builds artifacts of its own.
+/// image codecs, BoringSSL, libcurl with it, zlib and nghttp2 (and mbedTLS
+/// beside it), and SQLite, in that order - every call builds artifacts of
+/// its own.
 pub fn libraries(b: *std.Build, target: std.Build.ResolvedTarget, mode: std.builtin.OptimizeMode, sanitize_c: ?std.zig.SanitizeC, prepare: ?PrepareC, request: LibrariesRequest) Libraries {
     const brotli_libraries = brotli.buildBrotli(b, target, mode, sanitize_c, prepare);
     const codecs = image_codecs.buildImageCodecs(b, target, mode, sanitize_c, prepare);
@@ -178,9 +180,9 @@ pub fn libraries(b: *std.Build, target: std.Build.ResolvedTarget, mode: std.buil
     const brotli_enabled = for (request.without) |name| {
         if (std.mem.eql(u8, name, "brotli")) break false;
     } else true;
-    const static_libcurl: ?curl.StaticLibcurl = if (request.options.system_library) null else curl.buildStaticLibcurl(b, target, mode, request.options.http2, sanitize_c, if (brotli_enabled) brotli_libraries else null, prepare);
-    const sqlite_library = sqlite.buildSqlite(b, target, mode, sanitize_c, prepare);
     const boringssl_libraries: ?boringssl.Libraries = if (request.options.system_library) null else boringssl.build(b, target, mode, sanitize_c, request.cxx, prepare);
+    const static_libcurl: ?curl.StaticLibcurl = if (boringssl_libraries) |tls| curl.buildStaticLibcurl(b, target, mode, request.options.http2, sanitize_c, if (brotli_enabled) brotli_libraries else null, tls, prepare) else null;
+    const sqlite_library = sqlite.buildSqlite(b, target, mode, sanitize_c, prepare);
     return .{ .brotli = brotli_libraries, .image_codecs = codecs, .static_libcurl = static_libcurl, .sqlite = sqlite_library, .boringssl = boringssl_libraries };
 }
 
@@ -247,7 +249,8 @@ pub const versions_test = struct {
     pub const step_description = "Check the mbedTLS and zlib versions libcurl and WebCrypto link, the SQLite kit/sqlite links, and the kit's BoringSSL";
 
     /// The test's root module: built against the mbedTLS the kit's libcurl
-    /// links (curl_build.zig StaticLibcurl.mbedtls, `Libraries.linkedTls`),
+    /// builds beside libcurl (curl_build.zig StaticLibcurl.mbedtls,
+    /// `Libraries.mbedtlsLibrary`),
     /// with its version header translated, importing `fetch`, whose zlib it
     /// asks, and linked against the SQLite kit/sqlite links
     /// (`Libraries.sqlite`), whose version it asks, and against the graph's
@@ -255,7 +258,7 @@ pub const versions_test = struct {
     /// asks. Null when the graph has any of them from somewhere else
     /// (-Dsystem-curl) or not yet (a lazy dependency still to fetch).
     pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, prepare: ?PrepareC, built: Libraries, fetch: *std.Build.Module) ?*std.Build.Module {
-        const mbedtls_library = built.linkedTls() orelse return null;
+        const mbedtls_library = built.mbedtlsLibrary() orelse return null;
         const sqlite_library = built.sqlite orelse return null;
         const boringssl_libraries = built.boringssl orelse return null;
         const deps_test_mod = b.createModule(.{
@@ -291,9 +294,9 @@ pub const ModulesRequest = struct {
     /// -Dplatform-without: a codec compiled out links nothing.
     without: []const []const u8,
     /// The C libraries this binding's graph built (`libraries`). The
-    /// mbedTLS libcurl links (`Libraries.linkedTls`): kit/curl's trust store
-    /// parses certificates with it and hands curl's TLS configuration the
-    /// chain; null with a system libcurl, whose TLS library is its own.
+    /// BoringSSL libcurl links: kit/curl's trust store parses certificates
+    /// with it and hands curl's TLS configuration the anchors; null with a
+    /// system libcurl, whose TLS library is its own.
     libraries: Libraries,
     /// Today's bridges, which kit/posix wraps, and MIME Sniffing's parser,
     /// which kit/media_decoding parses a type with.
@@ -404,9 +407,9 @@ pub fn modules(b: *std.Build, target: std.Build.ResolvedTarget, prepare: ?Prepar
     // kit/posix's TLS server (tls_server.zig, devtools_transport capability)
     // shares the kit's bundled mbedTLS when libcurl is the bundled one.
     const kit_posix_options = b.addOptions();
-    kit_posix_options.addOption(bool, "mbedtls_tls_server", request.libraries.linkedTls() != null);
+    kit_posix_options.addOption(bool, "mbedtls_tls_server", request.libraries.mbedtlsLibrary() != null);
     kit_modules[0].addOptions("kit_posix_options", kit_posix_options);
-    if (request.libraries.linkedTls()) |mbedtls| {
+    if (request.libraries.mbedtlsLibrary()) |mbedtls| {
         kit_modules[0].linkLibrary(mbedtls);
         kit_modules[0].addImport("mbedtls_c", cImport(b, "mbedtls_posix_tls_c", target, prepare, .{
             .includes = &.{
@@ -435,16 +438,26 @@ pub fn modules(b: *std.Build, target: std.Build.ResolvedTarget, prepare: ?Prepar
         .link_libc = true,
     });
     kit_modules[3].addImport("kit_curl_share", kit_curl_share);
-    // Its trust store (trust.zig) parses with libcurl's own mbedTLS, when
-    // libcurl is the bundled one; a system libcurl keeps its own CA loading.
+    // Its trust store (trust.zig) and TLS session queries (tls_session.zig)
+    // speak libcurl's own BoringSSL, when libcurl is the bundled one; a
+    // system libcurl keeps its own CA loading.
     const kit_curl_options = b.addOptions();
-    kit_curl_options.addOption(bool, "mbedtls_trust_store", request.libraries.linkedTls() != null);
+    kit_curl_options.addOption(bool, "bundled_tls", request.libraries.static_libcurl != null);
     kit_curl_share.addOptions("kit_curl_options", kit_curl_options);
-    if (request.libraries.linkedTls()) |mbedtls| {
-        kit_curl_share.linkLibrary(mbedtls);
+    if (request.libraries.static_libcurl) |static| {
+        kit_curl_share.linkLibrary(static.tls.ssl);
+        kit_curl_share.linkLibrary(static.tls.crypto);
+        boringssl.linkRuntime(kit_curl_share, static.tls);
+        kit_curl_share.addImport("boringssl_c", cImport(b, "boringssl_trust_c", target, prepare, .{
+            .includes = &.{ "openssl/ssl.h", "openssl/x509.h", "openssl/pem.h", "openssl/err.h" },
+            .libs = &.{static.tls.crypto},
+        }));
+        // mbedTLS too, which the tests' TLS servers speak through this
+        // module (trust.zig `mbedtls`): no longer the network's.
+        kit_curl_share.linkLibrary(static.mbedtls);
         kit_curl_share.addImport("mbedtls_c", cImport(b, "mbedtls_trust_c", target, prepare, .{
             .includes = &.{ "mbedtls/x509_crt.h", "mbedtls/ssl.h", "psa/crypto.h" },
-            .libs = &.{mbedtls},
+            .libs = &.{static.mbedtls},
             .macros = &mbedtls_threading_macros,
         }));
         if (prepare) |p| p.module(kit_curl_share);
@@ -455,7 +468,7 @@ pub fn modules(b: *std.Build, target: std.Build.ResolvedTarget, prepare: ?Prepar
     const kit_curl_includes: []const []const u8 = &.{ "curl/curl.h", "curl/websockets.h", "curl/header.h" };
     if (request.libraries.static_libcurl) |static| {
         const libcurl = static.libcurl;
-        curl.linkStaticLibcurl(kit_modules[3], target, libcurl, prepare);
+        curl.linkStaticLibcurl(kit_modules[3], target, static, prepare);
         kit_modules[3].addImport("curl_c", cImport(b, "curl_c", target, prepare, .{ .includes = kit_curl_includes, .libs = &.{libcurl}, .macros = &.{.{ "CURL_STATICLIB", "1" }} }));
     } else {
         kit_modules[3].linkSystemLibrary("curl", .{});
@@ -490,8 +503,8 @@ pub const TransitionalLinks = struct {
 };
 
 /// fetch's own options module for its network layer (TRANSITIONAL, see
-/// TransitionalLinks): the network layer asks the vendored TLS library what
-/// ALPN chose, and tests that HTTP/2 is live when the build asked for it.
+/// TransitionalLinks): the network layer tests that HTTP/2 is live when the
+/// build asked for it (what ALPN chose it asks kit/curl's tls_session.zig).
 /// Its own options module: one options file imported as a module by two
 /// others in the same compilation is an error ("file exists in modules"),
 /// and build_options already is, by the engine adapter's module. Made where
@@ -499,7 +512,6 @@ pub const TransitionalLinks = struct {
 pub fn addFetchOptions(b: *std.Build, links: TransitionalLinks) void {
     const curl_options = b.addOptions();
     curl_options.addOption(bool, "http2", links.options.http2 and !links.options.system_library);
-    curl_options.addOption(bool, "mbedtls", curl.tls_backend == .mbedtls and !links.options.system_library);
     links.fetch.addOptions("curl_options", curl_options);
 }
 
@@ -514,15 +526,15 @@ pub fn linkTransitional(b: *std.Build, target: std.Build.ResolvedTarget, prepare
         fetch_mod.linkSystemLibrary("curl", .{});
         fetch_mod.addImport("curl_c", cImport(b, "curl_c", target, prepare, .{ .includes = &.{"curl/curl.h"}, .system_libs = &.{"curl"} }));
     } else if (links.libraries.static_libcurl) |static| {
-        // Production: the statically compiled libcurl with mbedTLS
-        curl.linkStaticLibcurl(fetch_mod, target, static.libcurl, prepare);
+        // Production: the statically compiled libcurl with BoringSSL
+        curl.linkStaticLibcurl(fetch_mod, target, static, prepare);
         fetch_mod.addImport("curl_c", cImport(b, "curl_c", target, prepare, .{ .includes = &.{"curl/curl.h"}, .libs = &.{static.libcurl}, .macros = &.{.{ "CURL_STATICLIB", "1" }} }));
     }
-    const linked_mbedtls = links.libraries.linkedTls();
+    const linked_mbedtls = links.libraries.mbedtlsLibrary();
 
-    // WebCrypto shares curl's exact mbedTLS artifact - build.zig.zon's
-    // `.mbedtls`, which buildStaticLibcurl links into libcurl - including its
-    // installed headers, translated with the library's threading macros.
+    // WebCrypto links the kit's one mbedTLS artifact - build.zig.zon's
+    // `.mbedtls`, which buildStaticLibcurl builds beside libcurl - including
+    // its installed headers, translated with the library's threading macros.
     if (linked_mbedtls) |library| {
         webcrypto_mod.linkLibrary(library);
         webcrypto_mod.addImport("mbedtls_c", cImport(b, "mbedtls_c", target, prepare, .{
@@ -532,7 +544,7 @@ pub fn linkTransitional(b: *std.Build, target: std.Build.ResolvedTarget, prepare
         }));
     }
     const webcrypto_options = b.addOptions();
-    webcrypto_options.addOption(bool, "mbedtls", curl.tls_backend == .mbedtls and !links.options.system_library);
+    webcrypto_options.addOption(bool, "mbedtls", linked_mbedtls != null);
     webcrypto_mod.addOptions("options", webcrypto_options);
     if (prepare) |p| p.module(webcrypto_mod);
 }

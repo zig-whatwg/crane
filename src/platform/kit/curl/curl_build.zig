@@ -1,10 +1,13 @@
 //! The build side of kit/curl (src/platform/kit/kit_build.zig): the static
-//! libcurl the kit's network and fetch link, with the mbedTLS, zlib and
-//! nghttp2 it links, each compiled from the version build.zig.zon pins.
-//! Moved whole from the root build.zig (build migration batch P2).
+//! libcurl the kit's network and fetch link, with the BoringSSL
+//! (boringssl_build.zig), zlib and nghttp2 it links, each compiled from the
+//! version build.zig.zon pins, and the mbedTLS WebCrypto, kit/posix's TLS
+//! server and the tests' TLS servers link. Moved whole from the root
+//! build.zig (build migration batch P2).
 const std = @import("std");
 const kit_build = @import("../kit_build.zig");
 const brotli_build = @import("../brotli/brotli_build.zig");
+const boringssl_build = @import("boringssl_build.zig");
 
 /// The words that name this part's libraries: what `zig build lint-build`
 /// looks for in the root build.zig (kit_build.lint_words).
@@ -23,14 +26,14 @@ fn findLibraryArtifact(dependency: *std.Build.Dependency, name: []const u8) ?*st
     return null;
 }
 
-/// The TLS library libcurl uses - chosen here and nowhere else. mbedTLS today.
-/// HTTP/3 (ngtcp2 + nghttp3) needs a QUIC-capable TLS library - BoringSSL or
-/// OpenSSL 3.5+ - so adding it means a new member here, the curl options
-/// derived from this in buildStaticLibcurl, and the ALPN query in
-/// src/fetch/network/curl_backend.zig (`negotiatedHttp2`), which knows each
-/// backend's session type.
-pub const TlsBackend = enum { mbedtls };
-pub const tls_backend: TlsBackend = .mbedtls;
+/// The TLS library libcurl uses - chosen here and nowhere else: BoringSSL,
+/// Chrome's (queue 276), through curl's OpenSSL backend (lib/vtls/openssl.c,
+/// OPENSSL_IS_BORINGSSL). A change of it means the curl options derived from
+/// this in buildStaticLibcurl, and the TLS session queries in kit/curl's
+/// tls_session.zig and trust.zig, which know the library's types. BoringSSL
+/// also has what HTTP/3 (ngtcp2's crypto_boringssl) needs.
+pub const TlsBackend = enum { boringssl };
+pub const tls_backend: TlsBackend = .boringssl;
 
 /// Configure statically-compiled libcurl for the fetch module
 ///
@@ -75,6 +78,7 @@ pub fn buildStaticLibcurl(
     enable_http2: bool,
     sanitize_c: ?std.zig.SanitizeC,
     brotli: ?brotli_build.BrotliLibraries,
+    tls: boringssl_build.Libraries,
     prepare: ?kit_build.PrepareC,
 ) ?StaticLibcurl {
     // Get the curl dependency with appropriate options
@@ -83,10 +87,14 @@ pub fn buildStaticLibcurl(
         .optimize = optimize,
         // Static linking
         .linkage = .static,
-        // TLS backend: `tls_backend` (cross-platform, no OpenSSL issues)
+        // TLS backend: `tls_backend`, BoringSSL through curl's OpenSSL
+        // backend. Not the package's `use-boringssl`, which links
+        // allyourcodebase/boringssl at another revision (0.20260526.0) and
+        // adds that package's include path: curl's `openssl` link entry is
+        // replaced with Crane's BoringSSL below (ruling boringssl1-1, D4).
         .@"enable-ssl" = true,
-        .@"use-openssl" = false,
-        .@"use-mbedtls" = tls_backend == .mbedtls,
+        .@"use-openssl" = true,
+        .@"use-mbedtls" = false,
         .@"use-schannel" = false,
         .@"use-wolfssl" = false,
         .@"use-gnutls" = false,
@@ -140,36 +148,45 @@ pub fn buildStaticLibcurl(
     undefineConfigHeaderValue(libcurl.root_module, "curl_config.h", "CURL_CA_BUNDLE");
     undefineConfigHeaderValue(libcurl.root_module, "curl_config.h", "CURL_CA_PATH");
 
-    // mbedTLS and zlib: the versions build.zig.zon pins, not the curl package's.
+    // The TLS library and zlib: the versions build.zig.zon pins, not the curl
+    // package's.
     //
-    // allyourcodebase/curl at c59c65cd - its newest commit; no newer pin exists -
-    // pins mbedTLS 3.6.4 and zlib 1.3.1 in its own build.zig.zon and links them
-    // with `linkLibrary(dependency.artifact("mbedtls"))` and `("z")`. Zig's
-    // package manager cannot override a transitive pin from build.zig.zon (the
-    // build runner's `--fork=<path>` is a command-line override with a local
+    // The curl package pins its own in its build.zig.zon (allyourcodebase/
+    // openssl 3.3.2 for `use-openssl`, zlib 1.3.1) and links them with
+    // `linkLibrary(dependency.artifact("openssl"))` and `("z")`. Zig's package
+    // manager cannot override a transitive pin from build.zig.zon (the build
+    // runner's `--fork=<path>` is a command-line override with a local
     // checkout, not a pin), so the override happens here, in the build graph:
-    // root's own mbedTLS (buildMbedtls, from the upstream release root pins) and
-    // `.zlib` (built with the arguments curl passes) take the place of libcurl's
-    // link entries for curl's copies. Nothing else reaches curl's copies: they
-    // are fetched (curl's build asks for them) but never compiled or linked.
-    // Root's are recipes too: this call compiles its own of each, in its mode
-    // and with its sanitizer (buildMbedtls, copyCLibrary), and never writes to
-    // a dependency's artifact, which every graph in this mode is given.
-    // tests/linked_libraries/versions_test.zig asks the linked code which versions it
-    // is, and replaceLinkedLibrary fails the build if a curl bump links either
-    // library some other way.
+    // root's own BoringSSL (boringssl_build.zig: libssl in curl's `openssl`
+    // entry, which carries its headers, then libcrypto) and `.zlib` (built
+    // with the arguments curl passes) take the place of libcurl's link entries
+    // for curl's copies. Nothing else reaches curl's copies: they are fetched
+    // (curl's build asks for them) but never compiled or linked. Root's are
+    // recipes too: this call compiles its own zlib, in its mode and with its
+    // sanitizer (copyCLibrary), and never writes to a dependency's artifact,
+    // which every graph in this mode is given.
+    // tests/linked_libraries/versions_test.zig asks the linked code which
+    // versions it is, and replaceLinkedLibrary fails the build if a curl bump
+    // links either library some other way.
     const zlib_dep = b.lazyDependency("zlib", .{
         .target = target,
         .optimize = optimize,
     }) orelse return null;
+    // The first configure of a tree whose curl package has not fetched its
+    // `openssl` package yet: curl's build linked nothing for it, and the
+    // build runner fetches it and configures again.
+    if (b.graph.needed_lazy_dependencies.count() != 0 and !linksArtifact(libcurl, "openssl")) return null;
+    // WebCrypto's, kit/posix's TLS server's and the tests' TLS servers' (not
+    // libcurl's since queue 276).
     const mbedtls = buildMbedtls(b, target, optimize, sanitize_c) orelse return null;
     const zlib = copyCLibrary(b, zlib_dep.artifact("z"), optimize, sanitize_c);
-    replaceLinkedLibrary(libcurl, "mbedtls", mbedtls);
+    replaceLinkedLibrary(libcurl, "openssl", tls.ssl);
+    libcurl.root_module.linkLibrary(tls.crypto);
     replaceLinkedLibrary(libcurl, "z", zlib);
-    // curl's build passes the version IT pins as MBEDTLS_VERSION - a CMake
-    // variable in upstream curl that no C source of curl or mbedTLS reads. Drop it
-    // rather than leave a false "3.6.4" on every libcurl compile line.
-    removeCMacro(libcurl.root_module, "MBEDTLS_VERSION");
+    // BoringSSL keeps no version string of its own (OpenSSL_version answers
+    // "BoringSSL"), so curl reports CURL_BORINGSSL_VERSION when it is defined
+    // (lib/vtls/openssl.c ossl_version): the pinned revision.
+    libcurl.root_module.addCMacro("CURL_BORINGSSL_VERSION", "\"" ++ boringssl_build.revision ++ "\"");
 
     // Turn Zig's C UBSan OFF for libcurl's own sources.
     //
@@ -214,6 +231,10 @@ pub fn buildStaticLibcurl(
         libcurl.root_module.linkLibrary(codec.decoder);
     }
 
+    // (Until queue 276 libcurl spoke mbedTLS, and libcurl's own compile then
+    // needed the two threading macros below: kit_build.mbedtls_threading_macros
+    // carries them to every translation of mbedTLS's headers since.)
+    //
     // buildMbedtls compiles the LIBRARY with these two macros (as the
     // allyourcodebase/mbedtls package did, its build.zig:30-33 under its
     // `threading` option, in the 3.6.4 and 3.6.6 packages) but they do not
@@ -237,13 +258,9 @@ pub fn buildStaticLibcurl(
     // carries no headers, so src/browser/navigation.zig:312 defaults the
     // content type to text/html and parses an empty document as a successful
     // page load.
-    if (tls_backend == .mbedtls) {
-        libcurl.root_module.addCMacro("MBEDTLS_THREADING_C", "");
-        libcurl.root_module.addCMacro("MBEDTLS_THREADING_PTHREAD", "");
-    }
 
     // The target's C preparation (iOS: the SDK paths) has to reach the
-    // DEPENDENCY's modules too, not just ours. zlib and mbedtls are artifacts
+    // DEPENDENCY's modules too, not just ours. zlib and BoringSSL are artifacts
     // of their own (root's, linked into libcurl above), which the preparation's
     // `graph` reaches through libcurl's link objects; pointing only the
     // top-level module at the SDK left them failing on <stdio.h> and
@@ -251,8 +268,8 @@ pub fn buildStaticLibcurl(
     // dependencies rather than an unresolved SDK.
     if (prepare) |p| p.graph(&libcurl.step);
 
-    // The mbedTLS libcurl links, for WebCrypto: one library, one PSA key store.
-    return .{ .libcurl = libcurl, .mbedtls = mbedtls };
+    if (prepare) |p| p.graph(&mbedtls.step);
+    return .{ .libcurl = libcurl, .mbedtls = mbedtls, .tls = tls };
 }
 
 /// libcurl's own C sanitizer, in every mode: off (buildStaticLibcurl says
@@ -322,20 +339,24 @@ fn copyConfigHeader(b: *std.Build, original: *std.Build.Step.ConfigHeader) *std.
     return copy;
 }
 
-/// libcurl and the mbedTLS it links, built by buildStaticLibcurl for one
-/// C-library set.
+/// libcurl, the BoringSSL it links, and the mbedTLS WebCrypto, kit/posix's
+/// TLS server and the tests' TLS servers link, built by buildStaticLibcurl
+/// for one C-library set.
 pub const StaticLibcurl = struct {
     libcurl: *std.Build.Step.Compile,
     mbedtls: *std.Build.Step.Compile,
+    tls: boringssl_build.Libraries,
 };
 
-/// Link the static libcurl into `module` (one module graph's fetch).
+/// Link the static libcurl into `module` (one module graph's fetch), with
+/// the C++ runtime its BoringSSL compiles against (`boringssl_build.linkRuntime`).
 pub fn linkStaticLibcurl(
     module: *std.Build.Module,
     target: std.Build.ResolvedTarget,
-    libcurl: *std.Build.Step.Compile,
+    static: StaticLibcurl,
     prepare: ?kit_build.PrepareC,
 ) void {
+    const libcurl = static.libcurl;
     // The importing module is prepared for the target's C too (its curl_c
     // translation gets the same from the C-header translation).
     if (prepare) |p| p.module(module);
@@ -345,6 +366,7 @@ pub fn linkStaticLibcurl(
 
     // Required macro for static linking
     module.addCMacro("CURL_STATICLIB", "1");
+    boringssl_build.linkRuntime(module, static.tls);
 
     // Platform-specific system libraries required by curl
     const os = target.result.os.tag;
@@ -358,7 +380,19 @@ pub fn linkStaticLibcurl(
         // Linux: pthread for threaded resolver
         module.linkSystemLibrary("pthread", .{});
     }
-    // macOS: No additional libraries needed with mbedTLS
+    // macOS: no additional libraries (BoringSSL reads entropy with
+    // getentropy there: crypto/rand/internal.h OPENSSL_RAND_GETENTROPY;
+    // CCRandomGenerateBytes is iOS's).
+}
+
+/// Whether `library` links an artifact named `name` (Module.linkLibrary's
+/// link entry).
+fn linksArtifact(library: *std.Build.Step.Compile, name: []const u8) bool {
+    for (library.root_module.link_objects.items) |object| switch (object) {
+        .other_step => |other| if (std.mem.eql(u8, other.name, name)) return true,
+        else => {},
+    };
+    return false;
 }
 
 /// Point `library` at `replacement` wherever it links the artifact named `name`:
@@ -396,7 +430,6 @@ fn replaceLinkedLibrary(library: *std.Build.Step.Compile, name: []const u8, repl
     _ = replacement.getEmittedBin();
 }
 
-/// Remove every `-D<name>=...` from `module`'s C macros.
 /// Leaves `name` undefined in `module`'s config header `include_path` (a
 /// ConfigHeader step a dependency made): for a value the dependency's build
 /// writes where its upstream leaves it unset. The build fails if the header or
@@ -411,16 +444,6 @@ fn undefineConfigHeaderValue(module: *std.Build.Module, include_path: []const u8
         else => {},
     };
     std.debug.panic("no config header {s} in the module", .{include_path});
-}
-
-fn removeCMacro(module: *std.Build.Module, name: []const u8) void {
-    const prefix = module.owner.fmt("-D{s}=", .{name});
-    var i: usize = 0;
-    while (i < module.c_macros.items.len) {
-        if (std.mem.startsWith(u8, module.c_macros.items[i], prefix)) {
-            _ = module.c_macros.orderedRemove(i);
-        } else i += 1;
-    }
 }
 
 /// nghttp2 - the HTTP/2 library libcurl speaks HTTP/2 through - compiled from

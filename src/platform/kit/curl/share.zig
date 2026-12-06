@@ -34,6 +34,10 @@ pub const multi = @import("multi.zig");
 /// parsed once per Browser (trust.zig).
 pub const trust = @import("trust.zig");
 
+/// What a connection's TLS handshake chose (ALPN), asked of the TLS library
+/// (tls_session.zig): fetch's HTTP/2 detection and the WebSocket transport.
+pub const tls_session = @import("tls_session.zig");
+
 /// RFC 6455 framing for the WebSocket transport (websocket.zig): the
 /// transport, not libcurl, speaks the WebSocket Protocol, over HTTP/1.1 and
 /// over an HTTP/2 extended CONNECT stream alike.

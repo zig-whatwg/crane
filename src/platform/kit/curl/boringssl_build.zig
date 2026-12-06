@@ -188,15 +188,22 @@ fn cxxFlags(b: *std.Build, cxx: ?kit_build.CxxLibrary, extra: []const []const u8
 }
 
 /// Link the three libraries into `module` - an artifact's module, or one
-/// that an artifact takes - with the C++ library's runtime they need
-/// (libpki's std::string and std::vector): an artifact that links the
-/// engine links it already, and a linker reads an archive's member once.
+/// that an artifact takes - with the C++ library's runtime (`linkRuntime`).
 pub fn linkInto(module: *std.Build.Module, libraries: Libraries) void {
     module.linkLibrary(libraries.pki);
     module.linkLibrary(libraries.ssl);
     module.linkLibrary(libraries.crypto);
-    if (libraries.cxx) |cxx| {
-        for (cxx.link_objects) |object| module.addObjectFile(object);
-        for (cxx.system_libraries) |name| module.linkSystemLibrary(name, .{});
-    }
+    linkRuntime(module, libraries);
+}
+
+/// The C++ library's runtime the libraries compile against, on `module`:
+/// libpki needs it (std::string, std::vector) and libcrypto and libssl may
+/// reach its out-of-line pieces (its hardening's assertion handler). An
+/// artifact that links the engine links it already, and a linker reads an
+/// archive's member once; one that links the kit's libcurl alone (a test of
+/// the network) gets it here.
+pub fn linkRuntime(module: *std.Build.Module, libraries: Libraries) void {
+    const cxx = libraries.cxx orelse return;
+    for (cxx.link_objects) |object| module.addObjectFile(object);
+    for (cxx.system_libraries) |name| module.linkSystemLibrary(name, .{});
 }

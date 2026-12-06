@@ -1506,32 +1506,13 @@ fn beforeEachRequest(clientp: ?*anyopaque, _: [*c]u8, _: [*c]u8, _: c_int, _: c_
 
 /// Whether `handle`'s connection negotiated HTTP/2: ALPN chose "h2" in its
 /// TLS handshake. curl does not report the version before a response
-/// arrives (CURLINFO_HTTP_VERSION reads the response's status line), so this
-/// asks the TLS library's own session, which curl hands out through
-/// CURLINFO_TLS_SSL_PTR - a session type per backend. The backends here are
-/// build.zig's `tls_backend`; any other fails closed, as does a connection
-/// with no TLS (it cannot be HTTP/2: there is no h2c here).
+/// arrives (CURLINFO_HTTP_VERSION reads the response's status line), so the
+/// TLS library's own session is asked - kit/curl's tls_session.zig, which
+/// knows the library's types (BoringSSL's since queue 276). A connection
+/// with no TLS cannot be HTTP/2: there is no h2c here.
 fn negotiatedHttp2(handle: *curl.CURL) bool {
-    var info: [*c]curl.c.struct_curl_tlssessioninfo = null;
-    if (curl.easy_getinfo(handle, curl.c.CURLINFO_TLS_SSL_PTR, &info) != curl.CURLE_OK) return false;
-    if (info == null) return false;
-    const session = info.*.internals orelse return false;
-    if (comptime curl_options.mbedtls) {
-        if (info.*.backend == curl.c.CURLSSLBACKEND_MBEDTLS) {
-            const alpn = mbedtls.mbedtls_ssl_get_alpn_protocol(session) orelse return false;
-            return std.mem.eql(u8, std.mem.span(alpn), "h2");
-        }
-    }
-    return false;
+    return kit_curl.tls_session.negotiatedHttp2(handle);
 }
-
-/// mbedTLS's ALPN query, for `negotiatedHttp2`: the protocol the handshake
-/// chose, or null. `ssl` is the mbedtls_ssl_context curl's mbedTLS backend
-/// hands out as CURLINFO_TLS_SSL_PTR. Declared here rather than @cImported:
-/// the vendored mbedTLS's headers are its package's, not ours.
-const mbedtls = struct {
-    extern fn mbedtls_ssl_get_alpn_protocol(ssl: *const anyopaque) ?[*:0]const u8;
-};
 
 test "libcurl speaks HTTP/2 when the build asked for it" {
     // build.zig's -Dhttp2 turns on USE_NGHTTP2 in a libcurl whose own

@@ -460,20 +460,11 @@ fn alpnChosen(clientp: ?*anyopaque, _: [*c]u8, _: [*c]u8, _: c_int, _: c_int) ca
 
 /// Whether ALPN chose "h2" (curl's own answer is its HTTP/2 layer, which a
 /// CONNECT_ONLY connection does not get: the TLS library is asked, through
-/// CURLINFO_TLS_SSL_PTR, as fetch's curl_backend negotiatedHttp2 does).
+/// CURLINFO_TLS_SSL_PTR, by kit/curl's tls_session.zig, as fetch's
+/// curl_backend negotiatedHttp2 asks it).
 fn negotiatedH2(easy: *c.CURL) bool {
-    if (comptime !share.trust.enabled) return false;
-    var info: [*c]c.struct_curl_tlssessioninfo = null;
-    if (c.curl_easy_getinfo(easy, c.CURLINFO_TLS_SSL_PTR, &info) != c.CURLE_OK or info == null) return false;
-    if (info.*.backend != c.CURLSSLBACKEND_MBEDTLS) return false;
-    const session = info.*.internals orelse return false;
-    const alpn = mbedtls.mbedtls_ssl_get_alpn_protocol(session) orelse return false;
-    return std.mem.eql(u8, std.mem.span(alpn), "h2");
+    return share.tls_session.negotiatedHttp2(easy);
 }
-
-const mbedtls = struct {
-    extern fn mbedtls_ssl_get_alpn_protocol(ssl: *const anyopaque) ?[*:0]const u8;
-};
 
 const PumpError = error{ OutOfMemory, ConnectionLost, NetworkError, ProtocolError };
 
