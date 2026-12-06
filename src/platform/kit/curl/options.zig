@@ -80,6 +80,13 @@ pub const HandleOptions = struct {
     /// handle's life. Null - a handle made outside a Browser - trusts the
     /// system bundle file, or `ca_bundle_path` alone, as curl's CA file.
     trust: ?*trust_store.Store = null,
+    /// Whether the handle's ALPN offers h2 (CURLOPT_HTTP_VERSION 2TLS or
+    /// 2_0, curl's default) - false for one that speaks HTTP/1.1 alone (a
+    /// WebSocket that does not offer h2): Chrome sends ALPS only for the
+    /// protocols its ALPN offers (SSLClientSocketImpl::Init's loop over
+    /// ssl_config_.alpn_protos; ConfigureAlpn's kHttp11Only), and BoringSSL
+    /// offers every ALPS protocol it was given.
+    offers_http2: bool = true,
 };
 
 /// Apply `options` to the curl easy handle `handle`.

@@ -59,11 +59,21 @@ const connections = 3;
 /// store), each on a handle of its own so each is a new connection. The
 /// server closes it after the ClientHello, so the transfer fails.
 fn connect(port: u16, store: *kit.trust.Store) !void {
+    return connectWith(port, store, .http2);
+}
+
+const Alpn = enum { http2, http11 };
+
+/// `connect`, for a handle that offers h2 (curl's default, a fetch) or
+/// speaks HTTP/1.1 alone (CURL_HTTP_VERSION_1_1: a WebSocket that does not
+/// offer h2).
+fn connectWith(port: u16, store: *kit.trust.Store, alpn: Alpn) !void {
     const handle = curl.easy_init() orelse return error.CurlInitFailed;
     defer curl.easy_cleanup(handle);
     var url_buffer: [64]u8 = undefined;
     const url = try std.fmt.bufPrintSentinel(&url_buffer, "https://localhost:{d}/", .{port}, 0);
-    try kit.options.apply(handle, testing.allocator, .{ .trust = store });
+    if (alpn == .http11) _ = curl.easy_setopt(handle, curl.c.CURLOPT_HTTP_VERSION, @as(c_long, curl.c.CURL_HTTP_VERSION_1_1));
+    try kit.options.apply(handle, testing.allocator, .{ .trust = store, .offers_http2 = alpn == .http2 });
     _ = curl.easy_setopt(handle, curl.c.CURLOPT_URL, url.ptr);
     _ = curl.easy_setopt(handle, curl.c.CURLOPT_PROXY, @as([*:0]const u8, ""));
     _ = curl.easy_setopt(handle, curl.c.CURLOPT_TIMEOUT_MS, @as(c_long, 20_000));
@@ -205,4 +215,28 @@ test "ALPN offers h2 then http/1.1, ALPS h2 on the new codepoint, certificate co
         // No pre_shared_key on a fresh connection.
         try testing.expectEqual(@as(?u16, null), hello.extensionLength(41));
     }
+}
+
+test "an HTTP/1.1-only connection offers ALPN http/1.1 alone and no ALPS, as Chrome's does" {
+    // Chrome adds ALPS only for the protocols its ALPN offers
+    // (SSLClientSocketImpl::Init), and a connection that may speak HTTP/1.1
+    // alone offers http/1.1 alone (connect_job_params_factory.cc
+    // ConfigureAlpn, kHttp11Only: a WebSocket that does not offer h2).
+    if (!kit.trust.enabled) return error.SkipZigTest;
+    try fetch.network.globalInit();
+    defer fetch.network.globalCleanup();
+    const srv = try server.Server.start(testing.allocator);
+    defer srv.deinit(testing.allocator);
+    var store = kit.trust.Store.init(testing.allocator);
+    defer store.deinit();
+    try connectWith(srv.port, &store, .http11);
+    var waited: usize = 0;
+    while (srv.count.load(.acquire) < 1 and waited < 2000) : (waited += 1) platform.sleepThread(5 * std.time.ns_per_ms);
+    try testing.expectEqual(@as(u32, 1), srv.count.load(.acquire));
+    const hello = &srv.hellos[0];
+    try testing.expect(hello.parsed);
+    try testing.expectEqual(@as(usize, 1), hello.alpn.len);
+    try testing.expectEqualStrings("http/1.1", hello.alpn.items[0].text());
+    try testing.expectEqual(@as(?u16, null), hello.extensionLength(17613));
+    try testing.expectEqual(@as(?u16, null), hello.extensionLength(17513));
 }
