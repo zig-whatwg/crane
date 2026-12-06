@@ -715,6 +715,14 @@ pub const InternalRequest = struct {
     /// 157 does (Blink `RequestContextType::FAVICON` / `InspectorPageAgent`).
     is_favicon: bool = false,
 
+    /// Fetch "fetch" step 12 appended this request's `Accept` (its value is
+    /// the user agent's default for the destination), and step 13 its
+    /// `Accept-Language`. Chrome sends a default it adds in another place
+    /// than one the page set, so the network request's wire order needs to
+    /// know which it is (network/wire_order.zig; queue 247).
+    accept_by_fetch: bool = false,
+    accept_language_by_fetch: bool = false,
+
     /// HTML 13.2.8 "speculative fetch": the request is the speculative HTML
     /// parser's, made "as if the element was processed normally" before the
     /// parser reaches the element. Its response goes into the document's
@@ -1207,6 +1215,8 @@ pub const InternalRequest = struct {
             .replaces_client_id = self.replaces_client_id,
             .traversable_for_user_prompts = self.traversable_for_user_prompts,
             .user_agent_client = self.user_agent_client,
+            .accept_by_fetch = self.accept_by_fetch,
+            .accept_language_by_fetch = self.accept_language_by_fetch,
             .keepalive = self.keepalive,
             .initiator_type = self.initiator_type,
             .service_workers_mode = self.service_workers_mode,

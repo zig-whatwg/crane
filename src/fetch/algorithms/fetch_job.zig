@@ -475,6 +475,7 @@ pub const FetchJob = struct {
         // request of a fetch event": Chrome, Firefox and Safari all pass).
         if (!self.request.header_list.contains("Accept")) {
             self.request.header_list.append("Accept", acceptValue(self.request)) catch return FetchError.OutOfMemory;
+            self.request.accept_by_fetch = true;
         }
 
         // TODO(step 13: WebDriver BiDi emulated language).
@@ -485,32 +486,12 @@ pub const FetchJob = struct {
         // with q-values as Chrome gives it (EmulationHandler::ApplyOverrides
         // and InspectorEmulationAgent::PrepareRequest send
         // GenerateAcceptLanguageHeader of the override as given).
-        if (!self.request.header_list.contains("Accept-Language")) if (http_fetch.userAgentOverrideOf(self.request).accept_language) |language| {
-            const value = generateAcceptLanguageHeader(self.allocator, language) catch return FetchError.OutOfMemory;
-            defer self.allocator.free(value);
-            if (value.len > 0) self.request.header_list.append("Accept-Language", value) catch return FetchError.OutOfMemory;
-        };
-        // Otherwise the platform's whole list with q-values, as the
-        // browsers' majority sends it: Chrome "en-US,en;q=0.9" and Safari
-        // "en-US,en;q=0.9" (Firefox "en-US,en;q=0.5") for an en-US user -
-        // the same list navigator.languages reports.
         if (!self.request.header_list.contains("Accept-Language")) {
-            const languages: ?[]platform.Str = platform.preferredLanguages(self.allocator) catch |err| switch (err) {
-                error.OutOfMemory => return FetchError.OutOfMemory,
-                else => null, // A platform without preferences may omit this default.
-            };
-            if (languages) |preferred| {
-                defer self.allocator.free(preferred);
-                defer for (preferred) |language| self.allocator.free(language.slice());
-                var list: std.ArrayList(u8) = .empty;
-                defer list.deinit(self.allocator);
-                for (preferred, 0..) |language, i| {
-                    if (i > 0) list.append(self.allocator, ',') catch return FetchError.OutOfMemory;
-                    list.appendSlice(self.allocator, language.slice()) catch return FetchError.OutOfMemory;
-                }
-                const value = generateAcceptLanguageHeader(self.allocator, list.items) catch return FetchError.OutOfMemory;
-                defer self.allocator.free(value);
-                if (value.len > 0) self.request.header_list.append("Accept-Language", value) catch return FetchError.OutOfMemory;
+            const value = defaultAcceptLanguage(self.allocator, http_fetch.userAgentOverrideOf(self.request).accept_language) catch return FetchError.OutOfMemory;
+            if (value) |v| {
+                defer self.allocator.free(v);
+                self.request.header_list.append("Accept-Language", v) catch return FetchError.OutOfMemory;
+                self.request.accept_language_by_fetch = true;
             }
         }
 
@@ -2024,8 +2005,41 @@ test "Accept-Language from a language list: Chrome's GenerateAcceptLanguageHeade
     }
 }
 
-/// Fetch: the document `Accept` header value.
-const document_accept_value = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+/// Fetch "fetch" step 14's default `Accept-Language` value, OWNED, or null
+/// for none. A tab's Accept-Language override (a host's emulation,
+/// http_fetch.userAgentOverrideOf) stands for the platform's list, with
+/// q-values as Chrome gives it (EmulationHandler::ApplyOverrides and
+/// InspectorEmulationAgent::PrepareRequest send GenerateAcceptLanguageHeader
+/// of the override as given). Otherwise the platform's whole list with
+/// q-values, as the browsers' majority sends it: Chrome "en-US,en;q=0.9" and
+/// Safari "en-US,en;q=0.9" (Firefox "en-US,en;q=0.5") for an en-US user -
+/// the same list navigator.languages reports. Also what a CORS preflight and
+/// a WebSocket handshake send (Chrome's network stack adds its default to
+/// every request: url_request_http_job.cc AddExtraHeaders; queue 247).
+pub fn defaultAcceptLanguage(allocator: std.mem.Allocator, override_language: ?[]const u8) error{OutOfMemory}!?[]u8 {
+    if (override_language) |language| {
+        const value = try generateAcceptLanguageHeader(allocator, language);
+        if (value.len > 0) return value;
+        allocator.free(value); // an empty override leaves the platform's list
+    }
+    const languages: ?[]platform.Str = platform.preferredLanguages(allocator) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => null, // A platform without preferences may omit this default.
+    };
+    const preferred = languages orelse return null;
+    defer allocator.free(preferred);
+    defer for (preferred) |language| allocator.free(language.slice());
+    var list: std.ArrayList(u8) = .empty;
+    defer list.deinit(allocator);
+    for (preferred, 0..) |language, i| {
+        if (i > 0) try list.append(allocator, ',');
+        try list.appendSlice(allocator, language.slice());
+    }
+    const value = try generateAcceptLanguageHeader(allocator, list.items);
+    if (value.len > 0) return value;
+    allocator.free(value);
+    return null;
+}
 
 /// The image formats an `Accept` value names, as far as this build decodes
 /// them (queue 247, [ruling net2-7] Q3).
@@ -2037,20 +2051,63 @@ pub const ImageFormats = struct {
     svg: bool = false,
 };
 
-/// The `Accept` value for `destination` (a prefetch counting as a document)
-/// given the image formats this build decodes. TODO(net2 247): the red run's
-/// stub keeps Fetch's suggested values.
+/// Fetch "fetch" steps 12.2-12.3's values ("user agents should set value to
+/// the first matching statement"): Chrome 157's strings, listing only the
+/// image formats this build decodes ([ruling net2-7] Q3: a server must never
+/// pick a format Crane cannot use). Chrome builds its own the same way, from
+/// the decoders it was built with (blink/common/loader/network_utils.cc
+/// ImageAcceptHeader, ENABLE_JXL_DECODER / ENABLE_DAV1D_DECODER), and with
+/// every one of them it is exactly Chrome's:
+///   document "text/html,application/xhtml+xml,application/xml;q=0.9,
+///             image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8"
+///             (Chrome's ends ",application/signed-exchange;v=b3;q=0.7":
+///             Crane has no signed exchanges, so it never says it takes one)
+///   image    "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,
+///             image/*,*/*;q=0.8"
+///   style, json, text: network_utils.cc kStylesheetAcceptHeader,
+///             kJsonAcceptHeader, kTextAcceptHeader - Fetch's own values.
 pub fn acceptFor(destination: internal_request.Destination, prefetch: bool, formats: ImageFormats) []const u8 {
-    _ = formats;
-    if (prefetch) return document_accept_value;
+    const index = @as(usize, @intFromBool(formats.jxl)) | @as(usize, @intFromBool(formats.avif)) << 1 |
+        @as(usize, @intFromBool(formats.webp)) << 2 | @as(usize, @intFromBool(formats.apng)) << 3 | @as(usize, @intFromBool(formats.svg)) << 4;
+    // 12.2. A prefetch: the document `Accept` header value.
+    if (prefetch) return accept_tables.document[index];
     return switch (destination) {
-        .document, .frame, .iframe => document_accept_value,
-        .image => "image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
+        .document, .frame, .iframe => accept_tables.document[index],
+        .image => accept_tables.image[index],
         .json => "application/json,*/*;q=0.5",
         .style => "text/css,*/*;q=0.1",
         .text => "text/plain,*/*;q=0.5",
         else => "*/*",
     };
+}
+
+/// acceptFor's document and image values for each of the 32 sets of image
+/// formats, made at compile time (bit 0 jxl, 1 avif, 2 webp, 3 apng, 4 svg).
+const accept_tables = blk: {
+    var document: [32][]const u8 = undefined;
+    var image: [32][]const u8 = undefined;
+    for (0..32) |index| {
+        var listed: []const u8 = "";
+        if (index & 1 != 0) listed = listed ++ "image/jxl,";
+        if (index & 2 != 0) listed = listed ++ "image/avif,";
+        if (index & 4 != 0) listed = listed ++ "image/webp,";
+        if (index & 8 != 0) listed = listed ++ "image/apng,";
+        document[index] = "text/html,application/xhtml+xml,application/xml;q=0.9," ++ listed ++ "*/*;q=0.8";
+        image[index] = listed ++ (if (index & 16 != 0) "image/svg+xml," else "") ++ "image/*,*/*;q=0.8";
+    }
+    break :blk .{ .document = document, .image = image };
+};
+
+/// The image formats this build's platform decodes (the image_decoding
+/// capability: its imageMimeTypeSupported), for acceptFor.
+fn decodableImageFormats() ImageFormats {
+    if (platform.capabilities.image_decoding == .unsupported) return .{};
+    const has = struct {
+        fn mime(essence: []const u8) bool {
+            return platform.imageMimeTypeSupported(.from(essence));
+        }
+    }.mime;
+    return .{ .jxl = has("image/jxl"), .avif = has("image/avif"), .webp = has("image/webp"), .apng = has("image/apng"), .svg = has("image/svg+xml") };
 }
 
 test "Accept: Chrome 157's strings when every image format decodes" {
@@ -2075,19 +2132,10 @@ test "Accept: only the image formats this build decodes, and never signed exchan
     try std.testing.expectEqualStrings("image/*,*/*;q=0.8", acceptFor(.image, false, .{}));
 }
 
-/// Fetch "fetch" steps 12.1-12.3: the `Accept` value for `request`.
+/// Fetch "fetch" steps 12.1-12.3: the `Accept` value for `request` - 12.2
+/// for a prefetch, 12.3 by destination, 12.1's `*/*` otherwise (acceptFor).
 fn acceptValue(request: *const InternalRequest) []const u8 {
-    // 12.2. A prefetch: the document `Accept` header value.
-    if (request.initiator == .prefetch) return document_accept_value;
-    // 12.3. By destination; 12.1 otherwise.
-    return switch (request.destination) {
-        .document, .frame, .iframe => document_accept_value,
-        .image => "image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
-        .json => "application/json,*/*;q=0.5",
-        .style => "text/css,*/*;q=0.1",
-        .text => "text/plain,*/*;q=0.5",
-        else => "*/*",
-    };
+    return acceptFor(request.destination, request.initiator == .prefetch, decodableImageFormats());
 }
 
 /// Extract scheme from URL string.

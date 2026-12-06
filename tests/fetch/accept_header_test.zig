@@ -13,7 +13,12 @@ const FetchJob = fetch.algorithms.FetchJob;
 const InternalRequest = fetch.internal.InternalRequest;
 const Destination = fetch.internal.Destination;
 
-const document_accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+/// Chrome 157's values listing only the image formats this platform decodes
+/// (queue 247, [ruling net2-7] Q3): the testing platform's kit decoders are
+/// PNG/APNG, BMP, GIF, JPEG and SVG - no JPEG XL, AVIF or WebP - and Crane
+/// takes no signed exchanges.
+const document_accept = "text/html,application/xhtml+xml,application/xml;q=0.9,image/apng,*/*;q=0.8";
+const image_accept = "image/apng,image/svg+xml,image/*,*/*;q=0.8";
 
 /// The `Accept` value fetch gives a request for `destination` (and
 /// `initiator`), read from its header list once fetch has started.
@@ -44,7 +49,7 @@ test "fetch step 12: document, frame and iframe destinations get the document Ac
 }
 
 test "fetch step 12: image, json and style destinations get their own values" {
-    try expectAccept("image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5", .image, .empty, null);
+    try expectAccept(image_accept, .image, .empty, null);
     try expectAccept("application/json,*/*;q=0.5", .json, .empty, null);
     try expectAccept("text/css,*/*;q=0.1", .style, .empty, null);
 }
@@ -63,4 +68,26 @@ test "fetch step 12.2: a prefetch gets the document Accept header value whatever
 test "fetch step 12: a request that has an Accept header keeps it" {
     try expectAccept("text/x-own", .document, .empty, "text/x-own");
     try expectAccept("application/x-own", .image, .prefetch, "application/x-own");
+}
+
+test "the request remembers whether fetch appended its Accept (the wire order places Chrome's default apart)" {
+    const request = try InternalRequest.init(testing.allocator, "http://a.test/x");
+    defer request.deinit();
+    try request.setOrigin("http://a.test");
+    request.destination = .image;
+    const job = try FetchJob.create(testing.allocator, request, false, .{});
+    defer job.destroy();
+    _ = try job.start();
+    try testing.expect(request.accept_by_fetch);
+
+    const own = try InternalRequest.init(testing.allocator, "http://a.test/x");
+    defer own.deinit();
+    try own.setOrigin("http://a.test");
+    try own.header_list.set("Accept", "text/x-own");
+    try own.header_list.set("Accept-Language", "fr");
+    const own_job = try FetchJob.create(testing.allocator, own, false, .{});
+    defer own_job.destroy();
+    _ = try own_job.start();
+    try testing.expect(!own.accept_by_fetch);
+    try testing.expect(!own.accept_language_by_fetch);
 }
