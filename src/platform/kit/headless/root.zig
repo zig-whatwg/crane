@@ -342,6 +342,12 @@ pub fn decodeImage(allocator: std.mem.Allocator, mime: Str, bytes: Bytes, limits
     return error.NotSupported;
 }
 
+/// No image decodes: no header is read either (HTML "update the image data").
+pub fn decodeImageMetadata(mime: Str, bytes: Bytes, limits: platform.ImageLimits) platform.ImageError!platform.ImageMetadata {
+    _ = .{ mime, bytes, limits };
+    return error.NotSupported;
+}
+
 /// This platform has no image encoder.
 pub fn imageEncodingMimeTypeSupported(essence: Str) bool {
     _ = essence;

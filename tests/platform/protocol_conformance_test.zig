@@ -104,8 +104,10 @@ test "conformance: the bound platform matches every operation" {
     // trust store, GitHub #132); 268 since lane cli3 added
     // defaultConfigDirectory (6.1: the CLI's settings file) and
     // hostRequestBlocking (6.7: the host's own requests), for the opt-in
-    // crash reports (#129).
-    try testing.expectEqual(@as(usize, 268), count);
+    // crash reports (#129); 269 since lane imgdecode1 added
+    // decodeImageMetadata (6.10: an image's header, without its pixels,
+    // [ruling imgdecode1-1]).
+    try testing.expectEqual(@as(usize, 269), count);
 }
 
 test "address space (6.11): this platform reserves, commits, decommits and releases" {
@@ -677,6 +679,11 @@ fn expectDecodes(essence: []const u8, bytes: []const u8, width: u32, height: u32
     try testing.expectEqual(height, image.height);
     try testing.expectEqual(@as(usize, width) * height * 4, image.pixels.slice().len);
     try testing.expect(!image.empty);
+    // The header alone gives the same size (decodeImageMetadata,
+    // [ruling imgdecode1-1]).
+    const header = try platform.decodeImageMetadata(platform.Str.from(essence), platform.Bytes.from(bytes), image_limits);
+    try testing.expectEqual(width, header.width);
+    try testing.expectEqual(height, header.height);
 }
 
 test "image decoding: PNG, JPEG, GIF, BMP and SVG decode through the bound platform, which says which types it takes" {
@@ -707,6 +714,7 @@ test "image decoding: PNG, JPEG, GIF, BMP and SVG decode through the bound platf
         try expectDecodes("image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='2' height='2'><rect width='2' height='2'/></svg>", 2, 2);
         // A type it does not take is UnsupportedFormat: the image is broken.
         try testing.expectError(error.UnsupportedFormat, platform.decodeImage(allocator, platform.Str.from("image/x-unknown"), platform.Bytes.from("bytes"), image_limits));
+        try testing.expectError(error.UnsupportedFormat, platform.decodeImageMetadata(platform.Str.from("image/x-unknown"), platform.Bytes.from("bytes"), image_limits));
     }
 }
 
