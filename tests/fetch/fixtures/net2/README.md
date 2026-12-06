@@ -54,3 +54,20 @@ openssl x509 -req -in loop-b.csr -CA loop-a.pem -CAkey loop-a.key -CAcreateseria
 openssl req -newkey rsa:2048 -nodes -keyout loop-leaf.key -out loop-leaf.csr -subj "/O=Crane tests/CN=tls1.test"
 openssl x509 -req -in loop-leaf.csr -CA loop-a.pem -CAkey loop-a.key -CAcreateserial -out loop-leaf.pem -days $D -sha256 -extfile leaf.ext
 ```
+
+## The HTTP/2 loopback server's certificate (queue 221, batch 2)
+
+| File | Subject | Issuer | Use |
+|---|---|---|---|
+| h2-root.pem | O=Crane tests, CN=net2 HTTP2 Test Root (CA) | itself | the trust anchor (the context's extra bundle) |
+| h2-localhost.pem, h2-localhost.key | CN=localhost, SAN DNS:localhost, IP:127.0.0.1 (serverAuth) | h2-root | tests/fetch/net2_h2_server.zig's certificate |
+
+```sh
+# leaf.ext: basicConstraints=critical,CA:FALSE; keyUsage=critical,digitalSignature,keyEncipherment;
+#           extendedKeyUsage=serverAuth; subjectAltName=DNS:localhost,IP:127.0.0.1
+openssl req -x509 -newkey rsa:2048 -nodes -keyout root.key -out h2-root.pem -days 36500 \
+  -subj "/O=Crane tests/CN=net2 HTTP2 Test Root" -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign"
+openssl req -newkey rsa:2048 -nodes -keyout h2-localhost.key -out leaf.csr -subj "/O=Crane tests/CN=localhost"
+openssl x509 -req -in leaf.csr -CA h2-root.pem -CAkey root.key -CAcreateserial -out h2-localhost.pem -days 36500 -sha256 -extfile leaf.ext
+```
