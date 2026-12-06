@@ -118,12 +118,17 @@ pub const InternalState = struct {
 /// The hooks this type owns (src/dom), installed once, at process start, by
 /// crane.Process through the generated interface.
 pub fn installHooks() void {
-    // A document's or a worker's end ends its readers' reads (`endReadsIn`).
-    @import("dom").unloading_cleanup.install(&endReadsIn);
+    // A discarded global - its document destroyed, its worker ended - ends
+    // its readers' reads (`endReadsIn`). A global teardown step, not a
+    // document step: the Window an initial about:blank hands to the next
+    // document keeps its readers, as Blink's reused LocalDOMWindow gets no
+    // ContextDestroyed (dom.unloading_cleanup), and a page the back/forward
+    // cache keeps is not discarded.
+    @import("dom").unloading_cleanup.installGlobalTeardown(&endReadsIn);
 }
 
-/// An unloading document cleanup step - and a worker's end's: `realm`'s
-/// environment ends, and each of its readers' reads in flight is terminated,
+/// A global teardown step - a document's destruction, a worker's end:
+/// `realm`'s global is discarded, and each of its readers' reads in flight is terminated,
 /// its state "done", its tasks doing nothing, and its hold on the reader
 /// (`ReadOperation.keep`) ended now. A destroyed document's tasks never run
 /// (HTML "destroy a document" step 5): the read's tasks, global tasks of the
