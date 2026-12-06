@@ -168,6 +168,48 @@ fn removeListedAlgorithm(instance: *runtime.Instance, ctx: *anyopaque) bool {
 pub fn installHooks() void {
     // Nobody can hold a signal to add an algorithm to before one exists.
     abort_algorithms.install(.{ .add = addAlgorithm, .remove = removeAlgorithm, .remove_listed = removeListedAlgorithm, .create_dependent = createDependentAbortSignal, .signal_abort = signalAbortHook });
+    // A discarded global's timeout timers go with it (`endTimeoutsIn`).
+    @import("dom").unloading_cleanup.installGlobalTeardown(&endTimeoutsIn);
+}
+
+/// A global teardown step: `realm`'s global is discarded - its document
+/// destroyed, its worker ended - and each of its signals' timeout() timers is
+/// cancelled, with the pending activity it held. HTML "run steps after a
+/// timeout" (AbortSignal.timeout step 3) waits, for a Window, "until global's
+/// associated Document has been fully active for a further milliseconds
+/// milliseconds": a destroyed document never is again, so the steps never
+/// run, and nothing is left for the timer to do. Kept, the timer held the
+/// signal until it fired - a removed frame's AbortSignal.timeout(1e9) lived as
+/// long as script held the frame's Window (lane keepaudit1, queue 245,
+/// [ruling keepaudit1-6]). The global's end, not the document's unload: a page
+/// the back/forward cache keeps is not destroyed (its timer still fires once
+/// it is shown again, counting only its fully active time), and an initial
+/// about:blank whose Window the next document reuses keeps its global
+/// (dom.unloading_cleanup's global teardown kind). Blink: the delayed task is
+/// on the destroyed context's task runner, which never runs it, and its
+/// ActiveScriptWrappableManager keeps no wrapper of a destroyed context
+/// (ScriptWrappableIsActive). Nothing is observable: the realm runs no task
+/// any more, so the signal never aborted either way.
+fn endTimeoutsIn(realm: runtime.Context) void {
+    const signals = realm.objects(.abort_signal_timeouts);
+    // Backwards: each signal ended leaves the list (swapRemove moves the last
+    // entry, already visited, into the vacated slot).
+    var i = signals.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (i >= signals.items.len) continue;
+        const signal: *runtime.Instance = @ptrCast(@alignCast(signals.items[i]));
+        realm.forgetObject(.abort_signal_timeouts, signal);
+        const internal = getInternal(signal) orelse continue;
+        const task = internal.timeout orelse continue;
+        internal.timeout = null;
+        task.cancel();
+    }
+}
+
+/// `signal`'s timeout() timer is no longer pending: off its realm's list.
+fn forgetTimeout(signal: *runtime.Instance) void {
+    signal.ctx.forgetObject(.abort_signal_timeouts, signal);
 }
 
 /// AbortSignal's own construction steps: the generated chain runs
@@ -194,6 +236,8 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
         // wrapper go; a collected one's went with the wrapper.
         if (internal.has_reason) engine.forgetTracedChild(instance, reason_slot);
         internal.has_reason = false;
+        // Its pending timer is cancelled by its deinit: off the realm's list.
+        if (internal.timeout != null) forgetTimeout(instance);
         internal.deinit(internal.allocator);
         state.own._internal = null;
     }
@@ -304,6 +348,9 @@ pub fn call_static_timeout(instance: *runtime.Instance, milliseconds: u64) anyer
         releasePendingActivity(signal);
         return signal;
     }
+    // Where its global's end finds it (`endTimeoutsIn`). Not listed, the
+    // timer still fires and ends its hold, as before.
+    signal.ctx.addObject(.abort_signal_timeouts, signal) catch {};
     internal.timeout = task;
     return signal;
 }
@@ -330,6 +377,7 @@ const TimeoutTask = struct {
         const signal = task.signal.get() orelse return;
         const internal = getInternal(signal) orelse return;
         internal.timeout = null;
+        forgetTimeout(signal);
         // The timer's steps are the signal's last pending activity; they hold
         // it until they have run.
         defer releasePendingActivity(signal);
@@ -359,7 +407,10 @@ const TimeoutTask = struct {
         defer task.allocator.destroy(task);
         const signal = task.signal.get() orelse return;
         const internal = getInternal(signal) orelse return;
-        if (internal.timeout == task) internal.timeout = null;
+        if (internal.timeout == task) {
+            internal.timeout = null;
+            forgetTimeout(signal);
+        }
     }
 
     /// The signal is going: its timer must not fire into it, and nothing

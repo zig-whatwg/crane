@@ -756,6 +756,10 @@ pub const RealmObjectKind = enum {
     /// read, from its first read to its end - its environment's end
     /// terminates the read in flight and ends its pending activity.
     file_reader_reads,
+    /// AbortSignal (webidl impl): every signal of the realm whose timeout()
+    /// timer is pending - its global's end cancels the timer and ends its
+    /// pending activity.
+    abort_signal_timeouts,
 };
 /// How many kinds of object list a realm keeps.
 const object_kind_count = @typeInfo(RealmObjectKind).@"enum".field_names.len;
