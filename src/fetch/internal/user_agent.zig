@@ -15,14 +15,33 @@ const builtin = @import("builtin");
 /// Crane's product token in the `User-Agent` value (the user, 2026-11-20).
 pub const product_token = "Crane/0.1";
 
-/// The default `User-Agent` value: implementation-defined, per platform -
-/// the platform's part, then Crane's product token.
-pub const default_user_agent = switch (builtin.os.tag) {
-    .macos => "Mozilla/5.0 (Macintosh; Intel Mac OS X) " ++ product_token,
-    .linux => "Mozilla/5.0 (X11; Linux x86_64) " ++ product_token,
-    .windows => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " ++ product_token,
-    else => "Mozilla/5.0 " ++ product_token,
+/// The Chrome major version Crane's user agent names: V8's Chrome branch
+/// (the V8 Crane builds is Chrome 157's). Chrome's reduced user agent and
+/// its Sec-CH-UA brand list are both built from it.
+pub const chrome_major = "157";
+
+/// Chrome's unified platform: frozen per OS in the reduced user agent
+/// (components/embedder_support/user_agent_utils.cc GetUnifiedPlatform at
+/// 157.0.8103.51) - macOS always "10_15_7", Linux always x86_64.
+const unified_platform = switch (builtin.os.tag) {
+    .macos => "Macintosh; Intel Mac OS X 10_15_7",
+    .linux => if (builtin.abi.isAndroid()) "Linux; Android 10; K" else "X11; Linux x86_64",
+    .windows => "Windows NT 10.0; Win64; x64",
+    .ios => "iPhone; CPU iPhone OS 14_0 like Mac OS X",
+    .fuchsia => "Fuchsia",
+    else => "X11; Linux x86_64",
 };
+
+/// Chrome's product: "Chrome/<major>.0.0.0", with " Mobile" on a phone.
+const chrome_product = "Chrome/" ++ chrome_major ++ ".0.0.0" ++ (if (builtin.abi.isAndroid()) " Mobile" else "");
+
+/// The default `User-Agent` value: implementation-defined (Fetch). Chrome
+/// 157's reduced user agent (user_agent_utils.cc
+/// BuildUserAgentFromOSAndProduct: "Mozilla/5.0 (%s) AppleWebKit/537.36
+/// (KHTML, like Gecko) %s Safari/537.36") with Crane's product token
+/// appended, as Edge appends "Edg/" (the user, 2026-12-05 5:56 PM ET; queue
+/// 247). navigator.vendor stays "Crane" (ruling 2026-11-21).
+pub const default_user_agent = "Mozilla/5.0 (" ++ unified_platform ++ ") AppleWebKit/537.36 (KHTML, like Gecko) " ++ chrome_product ++ " Safari/537.36 " ++ product_token;
 
 /// HTML's navigator.appVersion in the Chrome/WebKit compatibility mode (the
 /// mode productSub "20030107" names): the user agent string without its
@@ -39,16 +58,78 @@ pub fn appVersionOf(user_agent: []const u8) []const u8 {
     return user_agent["Mozilla/".len..];
 }
 
-// ---- queue 247 ([ruling net2-7]): the red run's stubs, replaced below.
+// ---- User-Agent Client Hints (WICG UA-CH; queue 247, [ruling net2-7]).
+
+/// One entry of a brand list (UA-CH 4.1.2 "create brands").
 pub const BrandVersion = struct { brand: []const u8, version: []const u8 };
-// Placeholders until the brand list exists (three entries, so the tests index them and fail).
-pub const brands: []const BrandVersion = &.{ .{ .brand = "", .version = "" }, .{ .brand = "", .version = "" }, .{ .brand = "", .version = "" } };
-pub const full_version_list: []const BrandVersion = brands;
-pub const sec_ch_ua = "";
-pub const platform_name = "";
-pub const sec_ch_ua_platform = "";
-pub const mobile = false;
-pub const sec_ch_ua_mobile = "";
+
+/// Crane's brand and its significant version (Crane 0.1's major: "0"), in
+/// Google Chrome's place - the Edge model the user chose for the user agent
+/// ([ruling net2-7] Q2).
+const crane_brand = "Crane";
+const crane_significant_version = "0";
+const crane_full_version = "0.1";
+
+/// UA-CH 4.1.3 "create arbitrary brand and version values", as Chromium
+/// makes it (user_agent_utils.cc GetGreasedUserAgentBrandVersion, seeded by
+/// the major version): "Not" GREASE-char "A" GREASE-char "Brand".
+const grease_chars = [_][]const u8{ " ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_" };
+const grease_versions = [_][]const u8{ "8", "99", "24" };
+const seed = std.fmt.parseInt(usize, chrome_major, 10) catch unreachable;
+const grease_brand = "Not" ++ grease_chars[seed % grease_chars.len] ++ "A" ++ grease_chars[(seed + 1) % grease_chars.len] ++ "Brand";
+const grease_version = grease_versions[seed % grease_versions.len];
+
+/// Chromium's stable shuffle of a three-brand list (user_agent_utils.cc
+/// GetRandomOrder and ShuffleBrandList): entry `i` of [GREASE, Chromium,
+/// brand] goes to position `order[i]`.
+fn shuffled(list: [3]BrandVersion) [3]BrandVersion {
+    const orders = [6][3]usize{ .{ 0, 1, 2 }, .{ 0, 2, 1 }, .{ 1, 0, 2 }, .{ 1, 2, 0 }, .{ 2, 0, 1 }, .{ 2, 1, 0 } };
+    const order = orders[seed % orders.len];
+    var out: [3]BrandVersion = undefined;
+    for (list, 0..) |entry, i| out[order[i]] = entry;
+    return out;
+}
+
+const brand_array = shuffled(.{
+    .{ .brand = grease_brand, .version = grease_version },
+    .{ .brand = "Chromium", .version = chrome_major },
+    .{ .brand = crane_brand, .version = crane_significant_version },
+});
+const full_version_array = shuffled(.{
+    .{ .brand = grease_brand, .version = grease_version ++ ".0.0.0" },
+    .{ .brand = "Chromium", .version = chrome_major ++ ".0.0.0" },
+    .{ .brand = crane_brand, .version = crane_full_version },
+});
+
+/// The user agent's brands (UA-CH 4.1.2): navigator.userAgentData.brands
+/// and Sec-CH-UA.
+pub const brands: []const BrandVersion = &brand_array;
+/// The full version list (Sec-CH-UA-Full-Version-List,
+/// getHighEntropyValues' fullVersionList): Chromium's reduced full version.
+pub const full_version_list: []const BrandVersion = &full_version_array;
+
+/// UA-CH 3.1 Sec-CH-UA: the brand list as a structured-field list of
+/// strings, each with its `v` parameter.
+pub const sec_ch_ua = blk: {
+    var value: []const u8 = "";
+    for (brand_array, 0..) |entry, i| value = value ++ (if (i > 0) ", " else "") ++ "\"" ++ entry.brand ++ "\";v=\"" ++ entry.version ++ "\"";
+    break :blk value;
+};
+
+/// UA-CH 3.9: the platform brand (Chromium's GetUserAgentPlatform names).
+pub const platform_name = switch (builtin.os.tag) {
+    .macos => "macOS",
+    .linux => if (builtin.abi.isAndroid()) "Android" else "Linux",
+    .windows => "Windows",
+    .ios => "iOS",
+    .fuchsia => "Fuchsia",
+    else => "Unknown",
+};
+pub const sec_ch_ua_platform = "\"" ++ platform_name ++ "\"";
+
+/// UA-CH 3.7: whether the user agent prefers a mobile experience.
+pub const mobile = builtin.abi.isAndroid() or builtin.os.tag == .ios;
+pub const sec_ch_ua_mobile = if (mobile) "?1" else "?0";
 
 test "the default User-Agent: Chrome 157's reduced user agent with Crane's product token appended" {
     const expected = switch (builtin.os.tag) {
