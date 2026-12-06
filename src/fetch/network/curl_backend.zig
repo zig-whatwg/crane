@@ -451,6 +451,20 @@ pub const LibcurlBackend = struct {
         // nothing after its colon is how it is told not to. A header whose
         // value is empty is sent as "Name;", curl's form for an empty value:
         // "Name:" would remove it instead.
+        //
+        // The list arrives in Chrome's wire order (wire_order.zig, queue 247)
+        // and curl sends CURLOPT_HTTPHEADER's lines in list order. Host is
+        // the one field curl places itself: request.headers never holds one,
+        // so on HTTP/1.1 curl writes `Host:` from the URL first, before every
+        // listed line - where Chrome's BuildRequestHeaders puts it - and on
+        // HTTP/2 turns it into :authority. Connection is Fetch's (step 8.20's
+        // `keep-alive`) and wire_order puts it first in the list, so it goes
+        // out second on HTTP/1.1; curl drops it, as a connection-specific
+        // field, on HTTP/2 (lib/http2.c). Were curl to add a field of its own
+        // between them (an `Accept: */*` for a list without Accept, a form
+        // Content-Type, `Expect`), the order would break:
+        // tests/html/net2_header_order_test.zig reads the bytes a server
+        // receives and fails on a Host out of place.
         var has_content_type = false;
         var has_content_length = false;
         for (request.headers) |header| {
