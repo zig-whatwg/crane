@@ -28,9 +28,10 @@ fn segfaultHandler(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuContex
     crash_handler.handleSegfault(addr, name, opt_ctx);
 }
 
-/// The pool tools' handler: Zig std's own, until queue 254 bounds it.
+/// The pool tools' handler: Zig std's own, bounded (queue 254), with a
+/// two-second deadline here.
 fn toolSegfault(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuContextPtr) noreturn {
-    std.debug.defaultHandleSegfault(addr, name, opt_ctx);
+    crash_handler.BoundedStdHandler(2).handleSegfault(addr, name, opt_ctx);
 }
 
 noinline fn triggerPanic() noreturn {
@@ -116,7 +117,7 @@ pub fn main(init: std.process.Init) !void {
     if (!tool_path) {
         var info = build_info;
         // A fatal path that hangs ends at its deadline: one second here.
-        if (comptime @hasField(crash_handler.BuildInfo, "fatal_deadline_s")) info.fatal_deadline_s = 1;
+        info.fatal_deadline_s = 1;
         crash_handler.installSignalHandlers(info);
     }
     crash_handler.recordCommandLine(args);

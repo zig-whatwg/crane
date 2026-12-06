@@ -5511,6 +5511,8 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "browser", .module = browser_mod },
                 .{ .name = "webidl", .module = webidl_mod },
                 .{ .name = "dictionaries", .module = dictionaries_mod },
+                // The bounded fatal path (lane infra1, queue 254).
+                .{ .name = "crash_handler", .module = b.createModule(.{ .root_source_file = b.path("tools/crash_handler.zig"), .target = target, .optimize = gc_bench_modes.root }) },
             },
         }),
     });
@@ -5975,6 +5977,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "site_card", .module = b.createModule(.{ .root_source_file = b.path("tools/wpt_site/card.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
             // window.zig's clock and checks, shared with wpt_ab.
             .{ .name = "window_common", .module = b.createModule(.{ .root_source_file = b.path("tools/window_common.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+            // The bounded fatal path (lane infra1, queue 254).
+            .{ .name = "crash_handler", .module = b.createModule(.{ .root_source_file = b.path("tools/crash_handler.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
         },
     });
     const perf_bench_exe = b.addExecutable(.{ .name = "perf_bench", .root_module = perf_bench_module });
@@ -7973,6 +7977,9 @@ fn addWptRunner(b: *std.Build, which: runner_build_mode.RunnerBuild, config: run
         // WebAuthn's WebDriver extension commands, for testdriver's virtual
         // authenticator commands (test_driver.zig; lane webauthn1).
         .{ .name = "credentials", .module = graph.credentials },
+        // The bounded fatal path (tools/crash_handler.zig BoundedStdHandler;
+        // lane infra1, queue 254).
+        .{ .name = "crash_handler", .module = b.createModule(.{ .root_source_file = b.path("tools/crash_handler.zig"), .target = ctx.target, .optimize = config.modes.root }) },
     }) catch @panic("OOM");
 
     const exe = b.addExecutable(.{
