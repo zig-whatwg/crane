@@ -3380,3 +3380,53 @@ test "HTTP-network fetch: a body whose file was never read is a network error, n
         else => return error.TestExpectedNetworkError,
     }
 }
+
+test "wire order: who builds a request, in Chrome's terms (queue 247)" {
+    const allocator = std.testing.allocator;
+    const request = try InternalRequest.init(allocator, "https://a.test/x");
+    defer request.deinit();
+    try std.testing.expectEqual(network.wire_order.Initiator.document, wireInitiator(request));
+    request.mode = .navigate;
+    try std.testing.expectEqual(network.wire_order.Initiator.navigation, wireInitiator(request));
+    request.mode = .same_origin;
+    for ([_]internal_request.Destination{ .worker, .sharedworker, .serviceworker }) |destination| {
+        request.destination = destination;
+        try std.testing.expectEqual(network.wire_order.Initiator.worker_script, wireInitiator(request));
+    }
+    request.destination = .empty;
+    // A worker global's request carries its user agent client (BORROWED;
+    // only its identity is read here).
+    var global_token: u8 = 0;
+    request.user_agent_client = &global_token;
+    try std.testing.expectEqual(network.wire_order.Initiator.worker, wireInitiator(request));
+}
+
+test "client hints: a document's secure request gets the three low-entropy hints, a worker's none ([ruling net2-7] Q1)" {
+    const allocator = std.testing.allocator;
+    const request = try InternalRequest.init(allocator, "https://a.test/x");
+    defer request.deinit();
+    try request.setOrigin("https://a.test");
+    var added: std.ArrayListUnmanaged(NetworkRequest.Header) = .empty;
+    defer {
+        for (added.items) |header| allocator.free(header.value);
+        added.deinit(allocator);
+    }
+    try httpRequestHeaders(allocator, request, &added);
+    var hints: usize = 0;
+    for (added.items) |header| {
+        if (std.mem.eql(u8, header.name, "sec-ch-ua")) {
+            hints += 1;
+            try std.testing.expectEqualStrings(user_agent.sec_ch_ua, header.value);
+        }
+        if (std.mem.eql(u8, header.name, "sec-ch-ua-mobile")) hints += 1;
+        if (std.mem.eql(u8, header.name, "sec-ch-ua-platform")) hints += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 3), hints);
+
+    for (added.items) |header| allocator.free(header.value);
+    added.clearRetainingCapacity();
+    var global_token: u8 = 0;
+    request.user_agent_client = &global_token;
+    try httpRequestHeaders(allocator, request, &added);
+    for (added.items) |header| try std.testing.expect(!std.mem.startsWith(u8, header.name, "sec-ch-ua"));
+}

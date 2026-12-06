@@ -139,6 +139,13 @@ Crane is MIT-licensed (see `LICENSE`). The following files contain code derived 
 - What was derived: the order ajv checks a JSON Schema's keywords in, where it stops, the data paths and the English messages of its errors (lane mcp4, [ruling mcp4-4]), translated into Zig.
 - License: MIT, text F below. Copyright line: Copyright (c) 2015-2017 Evgeny Poberezkin.
 
+### `src/fetch/network/header_map_order.zig` (`rapidhashFolded`; translated)
+
+- Upstream project: rapidhash, https://github.com/Nicoshev/rapidhash, as Chromium carries it
+- Revision: Chromium tag `157.0.8103.51`, `third_party/rapidhash/rapidhash.h` (`rapidhash_internal`, `rapid_mix`, `rapid_mul128`, `RAPID_SEED`, `rapid_secret`), read through Blink's `CaseFoldingHashReader<LChar>` (`third_party/blink/renderer/platform/wtf/text/case_folding_hash.h`, LGPL: its reading order reproduced, no code of it copied)
+- What was derived: the hash Blink's HTTPHeaderMap keys a header name by, so Crane can send a document's request fields in the order Chrome's renderer does (lane net2, queue 247), translated into Zig. The map's probing and growth (WTF `hash_table.h`, LGPL) are reproduced from their description, not copied.
+- License: BSD-2-Clause; the notice is reproduced in full at the translated block. Copyright line: Copyright (C) 2024 Nicolas De Carli (based on 'wyhash', by Wang Yi).
+
 ## Vendored and pinned dependencies
 
 These are listed here by reference. Their license texts are kept beside them:
