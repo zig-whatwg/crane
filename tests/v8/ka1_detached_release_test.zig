@@ -427,6 +427,10 @@ const DisposeRace = struct {
     }
 
     fn race(self: *DisposeRace) !void {
+        // The thread's own standalone runtime, ended with it: a thread the
+        // test makes starts with none, and must leave none behind.
+        const own = test_process.OwnRuntime.begin(std.heap.c_allocator);
+        defer own.end();
         var agent: test_process.TestAgent = .{};
         const isolate = try agent.open(.{});
         defer agent.close();
