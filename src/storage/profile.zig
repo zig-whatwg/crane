@@ -9,7 +9,9 @@
 //! kit/sqlite under the profile), one record per item, keyed by the
 //! area's storage key (StorageKey.serialize) ++ 0x00 ++ the item's key, so
 //! an area's items are one key range. An area is read from it when its
-//! shelf is first obtained (`load`), and its changes are written back in
+//! shelf is first obtained (`load`) - found empty, with nothing made, while
+//! the profile has no store, which the first commit makes (readInto, as
+//! Firefox and Safari do) - and its changes are written back in
 //! batches, as Chromium's storage service commits (BSD; reproduced, not
 //! copied - components/services/storage/dom_storage/storage_area_impl.cc
 //! and local_storage_impl.cc, Copyright 2016 The Chromium Authors):
@@ -530,7 +532,32 @@ pub const Profile = struct {
     fn readInto(self: *Profile, area: *const Area, map: *std.StringHashMap([]u8)) platform.StoreError!void {
         const upper = try area.upperBound();
         defer self.allocator.free(upper);
-        const store = try platform.openStore(self.browser, platform.Str.from(local_storage_store), .{});
+        // A profile with no localStorage store holds no items: the area
+        // reads as empty and nothing is made here; its first commit makes
+        // the store, on the storage sequence (CommitJob.write). Firefox and
+        // Safari do this. Gecko's PrepareDatastoreOp::DatabaseWork answers a
+        // missing database with an empty datastore (DatabaseNotAvailable),
+        // and Connection::EnsureStorageConnection makes it at the first
+        // flush (dom/localstorage/ActorsParent.cpp, mozilla-firefox/firefox
+        // 3e9b55ee9bf8). WebKit's SQLiteStorageArea reads through
+        // prepareDatabase(ShouldCreateIfNotExists::No) and makes the file at
+        // setItem (Source/WebKit/NetworkProcess/storage/SQLiteStorageArea.cpp,
+        // WebKit 427aea7bf7fd). Chrome makes it at the first connection
+        // instead: LocalStorageImpl::BindStorageArea -> RunWhenConnected ->
+        // InitiateConnection -> AsyncDomStorageDatabase::Open, whose
+        // sqlite::OpenDatabase creates a brand-new database's tables
+        // (components/services/storage/dom_storage/local_storage_impl.cc and
+        // sqlite/sqlite_database_utils.cc, chromium/src 42a796ac7ca3), on its
+        // database sequence while the renderer's first access waits. No page
+        // can tell the two apart; Crane follows the two browsers. Making the
+        // store here - a file, its WAL and its table, each synced, on the
+        // window's thread - took 3.8-38.5 s under write load, and a C API
+        // evaluation that touched localStorage first passed its 30 s (lane
+        // flakes9, queue 195).
+        const store = platform.openStore(self.browser, platform.Str.from(local_storage_store), .{ .create = false }) catch |err| switch (err) {
+            error.NotFound => return,
+            else => return err,
+        };
         defer platform.closeStore(store);
         const transaction = try platform.beginTransaction(store, .read);
         // A read transaction commits nothing: its end.
@@ -834,12 +861,11 @@ test "an area's first read waits for no other store's job on the storage sequenc
     defer sequence.deinit();
     try sequence.start();
     try user_agent_storage.attachProfile(browser, null, &sequence);
-    // The localStorage store exists before the sequence is held: another
-    // area's first read made it, so the read below makes no file. Making
-    // it - a file, its WAL and its table, each synced - took 19-21 s under
+    // The read below makes no file: a first read on a profile with no
+    // localStorage store finds the area empty (readInto). Making the store
+    // - a file, its WAL and its table, each synced - took 19-21 s under
     // write load, and a 10 s bound on the read failed in a gate on that
     // alone (queue 256).
-    _ = (try standard.obtainLocalStorageBottleMap(&user_agent_storage, standard.StorageKey.initBorrowed("https://made-first.test", "https://made-first.test", false), .localStorage)).?;
     // Another store's job holds the sequence (Held is no localStorage job).
     var held: Held = .{};
     sequence.post(&held.job);
