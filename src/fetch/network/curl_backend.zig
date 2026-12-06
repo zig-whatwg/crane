@@ -7,7 +7,7 @@
 //!
 //! Features:
 //! - HTTP/1.0, HTTP/1.1, HTTP/2 support
-//! - TLS with mbedTLS (certificate validation)
+//! - TLS with BoringSSL, as Chrome's (kit/curl: Chrome's ClientHello and verifier)
 //! - Proxy support with authentication
 //! - Connection and request timeouts
 //! - Response body and header collection
@@ -754,8 +754,9 @@ pub const Transfer = struct {
         // Give curl somewhere to explain itself.
         //
         // Without this a transport failure is a bare CURLcode, and
-        // `curl_easy_strerror` only names the category: an mbedTLS entropy
-        // failure and an expired certificate are both "SSL connect error". The
+        // `curl_easy_strerror` only names the category: a TLS library's
+        // internal failure and an expired certificate are both "SSL connect
+        // error". The
         // buffer is where "ssl_handshake returned: (-0x0034) CTR_DRBG - The
         // entropy source failed" comes from. It lives in the transfer, which
         // outlives the handle. curl never clears it, so each attempt zeroes the
@@ -1558,8 +1559,10 @@ fn progressCallback(
 ///
 /// RFC 9112 §6.3 case 7: a response carrying neither `Content-Length` nor
 /// `Transfer-Encoding: chunked` runs until the connection closes, and that
-/// close *is* the terminator rather than a failure. curl's mbedTLS backend
-/// surfaces the resulting EOF as `CURLE_RECV_ERROR` instead of a clean
+/// close *is* the terminator rather than a failure. curl's TLS backends - the
+/// mbedTLS one until queue 276, the OpenSSL one over BoringSSL since
+/// (lib/vtls/openssl.c ossl_recv: "Connection closed abruptly") - surface
+/// the resulting EOF as `CURLE_RECV_ERROR` instead of a clean
 /// end-of-stream, so a fully-received response comes back as a transport error.
 /// Only TLS connections are affected - the plain-HTTP path already reads such
 /// responses to completion - which is why `.https.` WPT tests failed against

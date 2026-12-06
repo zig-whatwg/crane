@@ -31,7 +31,7 @@ src/platform/adapters/testing/       the build machine's real OS services (darwi
 src/platform/kit/                    Crane's reusable implementations, one module per part, which
                                      any platform - built-in or third-party - may use:
     posix/      clocks, files, entropy, threads over libc
-    curl/       the network: libcurl + mbedTLS (moved from src/fetch/network, src/websocket)
+    curl/       the network: libcurl + BoringSSL (moved from src/fetch/network, src/websocket)
     sqlite/, memory_store/   storage engines (no LevelDB: the user's ruling 2026-11-21)
     crypto/     WebCrypto primitives: Zig std.crypto + mbedTLS
     headless/   every capability's "unsupported" answer, and the headless defaults
@@ -452,7 +452,7 @@ eviction are Crane's.
 
 The platform moves bytes; every Fetch algorithm (redirects - the transport never follows them -,
 cookies, CORS, caching, request bodies from streams) and the WebSocket protocol's state stay Crane's.
-kit/curl implements it (libcurl + mbedTLS; decision 5 keeps it on iOS for 0.1, URLSession later as an
+kit/curl implements it (libcurl + BoringSSL; decision 5 keeps it on iOS for 0.1, URLSession later as an
 `.emulated` alternative).
 
 **Transfers progress on the Browser's network thread** (lane netthread1, [ruling netthread1-1]): one
@@ -491,13 +491,18 @@ preference, timeouts, `require_http2`. `HttpResponseHead`: status, status messag
 order (1xx blocks apart), header byte count, remote address, connection reused, and the Resource Timing
 marks (DNS, connect, TLS, request start, first byte). `HttpError` keeps the native cause an allowlisted
 retry needs (docs/lessons/spec-compliance-a-network-error-may-need-a-native-cause.md). TLS verification
-is kit/curl's (mbedTLS) against the platform's trust anchors (`systemTrustAnchors`) plus
+is kit/curl's against the platform's trust anchors (`systemTrustAnchors`) plus
 `extra_trust_anchors_pem`, less what the platform denies - Chrome's shape: its own verifier over a
 platform trust store beside its root store, whose distrust wins (net/cert/internal/trust_store_mac.cc,
-system_trust_store.cc). On macOS the anchors are the trust settings domains' (GitHub #132: a root a
+system_trust_store.cc). Since queue 276 the TLS library is BoringSSL, Chrome's, at the revision Chrome
+157 pins, and the verifier is Chrome's: BoringSSL's pki path builder run as
+net/cert/cert_verify_proc_builtin.cc TryBuildPath runs it (kit/curl/boringssl/verify.cc), from the
+handshake's custom verify callback; every connection's ClientHello is Chrome 157's by construction
+(kit/curl/chrome_tls.zig: SSLClientSocketImpl::Init's settings, through Crane's curl fork's
+CURLOPT_SSL_FUNCTION). WebCrypto, kit/posix's TLS server and the tests' TLS servers stay on mbedTLS. On macOS the anchors are the trust settings domains' (GitHub #132: a root a
 TLS-inspecting agent, antivirus or a developer proxy installs in the Keychain is trusted; one marked
 "Never Trust" is refused, even a public one), as Chrome and Firefox (EnterpriseRoots.cpp) read them.
-Decision 6 named SecTrust over the chain in mbedTLS's verify callback; macOS takes the anchors instead
+Decision 6 named SecTrust over the chain in the TLS library's verify callback; macOS takes the anchors instead
 ([ruling tls1-5], 2026-12-04): SecTrustEvaluate can block on AIA and OCSP fetches inside the network
 thread curl drives every transfer of the Browser from. iOS has no trust settings API, so decision 6
 stays open there until iOS resumes.
@@ -931,7 +936,7 @@ clipboard-write, geolocation, and the rest.
 ## 9. The built-in platforms
 
 **darwin** (macOS and iOS), following its link plan (10.1): libSystem's clocks, entropy and threads
-(`mach_absolute_time`, `arc4random_buf`, pthreads with QoS); kit/curl with mbedTLS for the transport
+(`mach_absolute_time`, `arc4random_buf`, pthreads with QoS); kit/curl with BoringSSL for the transport
 (decision 5) and, for trust, macOS's trust settings domains (`systemTrustAnchors`; decision 6's SecTrust set aside on macOS, open for iOS); the system SQLite for storage on both macOS and iOS
 (today's macOS LevelDB comes from Homebrew, not the system, and cannot ship); the system zlib;
 CommonCrypto and SecKey where they cover an algorithm, kit/crypto for the rest; the clipboard, built in
@@ -948,7 +953,7 @@ Capabilities not built yet alias kit/headless.
 
 **linux**, following its link plan (10.2): glibc's clocks, entropy and threads; kit/curl (static: the
 distros' libcurl lacks or varies in WebSockets) with the system zlib and nghttp2; the system SQLite;
-OpenSSL 3 for TLS and crypto where its link plan accepts it, mbedTLS and kit/crypto otherwise; the
+BoringSSL for TLS (kit/curl, static, as on every platform since queue 276), mbedTLS and kit/crypto for WebCrypto; the
 distro CA bundle; the clipboard, built in today (kit/memory_clipboard per Browser, D2), and the system
 clipboard through X11 or Wayland when a display is present (loaded at run time) if the adapter links
 out later; image decoding, built in today (kit/image_decoding, D1); image encoding, built in today
@@ -1089,7 +1094,7 @@ line, `-- --update` is refused, and so is `tools/build_neutral_baseline.txt` if 
 |---|---|---|---|---|---|
 | clocks, entropy, threads, files, memory pressure, QoS | libSystem (`mach_absolute_time`, `arc4random_buf`, pthreads, `pthread_set_qos_class_self_np`, libdispatch memory-pressure sources) | both | yes - the OS itself; Apple requires libSystem dynamically | none | dynamic |
 | TLS trust | Security.framework trust settings (`SecTrustSettingsCopyCertificates`, `SecTrustSettingsCopyTrustSettings`, `SecCertificateCopyData` - macOS only) | macOS | yes - the system roots and the locally installed and MDM-installed ones, and their denials (`systemTrustAnchors`; SecTrust in the verify callback, decision 6, set aside on macOS by [ruling tls1-5]; iOS open) | kit/curl's anchor-file verification (`extra_trust_anchors_pem`) | dynamic |
-| TLS protocol | libboringssl.tbd (both SDKs, no public headers); Network.framework (both) | both | no for 0.1 - boringssl is private; Network.framework/URLSession do not expose what Fetch needs (raw header order, 1xx, HTTP/2-only refusal, transport timing) - decision 5 | mbedTLS (kit/curl) | static |
+| TLS protocol | libboringssl.tbd (both SDKs, no public headers); Network.framework (both) | both | no for 0.1 - boringssl is private; Network.framework/URLSession do not expose what Fetch needs (raw header order, 1xx, HTTP/2-only refusal, transport timing) - decision 5 | BoringSSL at Chrome 157's revision (kit/curl; queue 276) | static |
 | HTTP client | /usr/lib/libcurl.4.dylib, 8.7.1 (macOS SDK's curlver.h) | macOS only (no libcurl in the iOS SDK) | no - macOS's build has no WebSockets (`curl -V` lists no ws/wss), uses the deprecated SecureTransport/LibreSSL 3.3.6, and is pinned old | kit/curl | static |
 | HTTP/2 framing | nghttp2 (inside macOS's libcurl only; no libnghttp2 in either SDK) | - | no public library | static nghttp2 (build.zig `enable_http2`) | static |
 | zlib (Content-Encoding gzip/deflate, Compression Streams) | libz.tbd, zlib 1.2.12 (zlib.h in both SDKs) | both | yes - stable API; Apple's security backports to 1.2.12 UNVERIFIED | static zlib (today's) | dynamic |
@@ -1142,7 +1147,7 @@ RHEL and Arch are UNVERIFIED.
 | Item | System library | Available | Acceptable? | Static fallback | Default |
 |---|---|---|---|---|---|
 | clocks, entropy, threads, files | glibc (`clock_gettime`, `getrandom`, pthreads) | every glibc distro | yes | none (a musl build is fully static: `-Dplatform-static=all`) | dynamic |
-| TLS protocol and trust | OpenSSL 3: libssl3 3.0.22 (bookworm), libssl3t64 3.5.7 (trixie); 3.0.2 (22.04), 3.0.13 (24.04) | Debian, Ubuntu | yes - complete and trusted; kit/curl's ALPN read and verify hook are mbedTLS-specific today (src/fetch/network/curl_backend.zig:1131-1143), so this waits for kit/curl's OpenSSL backend | mbedTLS (kit/curl) | static until kit/curl supports OpenSSL, then dynamic |
+| TLS protocol and trust | OpenSSL 3: libssl3 3.0.22 (bookworm), libssl3t64 3.5.7 (trixie); 3.0.2 (22.04), 3.0.13 (24.04) | Debian, Ubuntu | no - complete and trusted, but Chrome's ClientHello and verifier need BoringSSL's API (ALPS, ECH GREASE, extension permutation, trust anchor IDs, the pki path builder), so kit/curl links BoringSSL on every platform (queue 276) | BoringSSL at Chrome 157's revision (kit/curl) | static |
 | CA certificates | the distro bundle file (/etc/ssl/certs/ca-certificates.crt on Debian and Ubuntu; Fedora and RHEL paths UNVERIFIED), read by `systemTrustAnchors`. Chrome on Linux reads NSS's ~/.pki/nssdb beside its root store and never the bundle (net/cert/internal/trust_store_nss.cc); Crane reads the bundle, the system's store, which carries update-ca-certificates' local roots - NSS's database holds what was imported into Chrome or NSS applications | - | data, not a library | `extra_trust_anchors_pem` | - |
 | HTTP client | libcurl4 7.88.1 (bookworm), libcurl4t64 8.14.1 (trixie); 7.81.0 (22.04), 8.5.0 (24.04), 8.18.0 (26.04) | all | no by default - WebSockets became official only in curl 8.11.0 (curl's 8.11.0 changelog), so bookworm, 22.04 and 24.04 lack it; whether trixie's and 26.04's builds enable WebSockets is UNVERIFIED. A build-time choice on distros that have it | kit/curl | static |
 | HTTP/2 framing | libnghttp2-14 1.52.0 (bookworm), 1.64.0 (trixie) | Debian (Ubuntu UNVERIFIED) | yes | static nghttp2 | dynamic |
@@ -1162,7 +1167,7 @@ RHEL and Arch are UNVERIFIED.
 **Crane's platform is an adapter, and the protocol is the only way to reach it.** Outside
 src/platform/: no OS API (`std.c`, `std.posix`, `std.os`, `std.process`, `std.Io.Dir/File/net/Clock`,
 `std.Thread.spawn`, `std.net`, `std.http.Client/Server`, `extern fn`, `getenv`, `builtin.os.tag`), no
-libcurl, mbedTLS, SQLite or LevelDB identifier, no OS framework call. Build-time tools, tests/, test
+libcurl, mbedTLS, BoringSSL, SQLite or LevelDB identifier, no OS framework call. Build-time tools, tests/, test
 declarations and src/webdriver/ (while it is a separate executable, decision 18) are exempt.
 Synchronisation primitives, allocators, `std.fs.path` and `std.time` constants are not OS access.
 

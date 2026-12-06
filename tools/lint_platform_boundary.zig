@@ -5,7 +5,7 @@
 //! docs/platform-protocol.md section 11: Crane's platform is an adapter, and
 //! the protocol (`@import("platform")`, src/platform/protocol.zig) is the only
 //! way to reach it. Outside src/platform/ there is no OS API, no libcurl,
-//! mbedTLS or SQLite identifier, and no OS framework call.
+//! mbedTLS, BoringSSL or SQLite identifier, and no OS framework call.
 //!
 //! What is counted, per file and per key (the method of
 //! tmp/plans/platform-inventory.md section 1, as lint-engine counts V8):
@@ -26,7 +26,9 @@
 //!   * the libraries the platform owns: `curl_easy_*`, `curl_multi_*`,
 //!     `curl_ws_*`, `curl_global_*`, `curl_slist_*`, `curl_share_*`, `CURL*`
 //!     and Crane's curl wrappers' members; `mbedtls_*`, `psa_*`, `MBEDTLS_*`,
-//!     `PSA_*`; `sqlite3_*`, `SQLITE_*`.
+//!     `PSA_*`; BoringSSL's `SSL_*`, `X509_*`, `EVP_*`, `BIO_*`, `PEM_*`,
+//!     `OPENSSL_*`, `CRYPTO_BUFFER_*`, `d2i_*`, `i2d_*` (the network's TLS
+//!     library since queue 276); `sqlite3_*`, `SQLITE_*`.
 //! Exempt: src/platform/ (the facade, the kit, the platforms), build-time code
 //! (tools/, src/webidl/codegen/, src/webidl/parser/, the snapshot generator,
 //! src/main.zig, and the build side of the engine protocol: its build file,
@@ -217,6 +219,7 @@ fn hasPrefix(ident: []const u8, prefixes: []const []const u8) bool {
 fn libraryOf(ident: []const u8) ?[]const u8 {
     if (hasPrefix(ident, &.{ "curl_easy_", "curl_multi_", "curl_ws_", "curl_global_", "curl_slist_", "curl_share_", "CURL" })) return "curl";
     if (hasPrefix(ident, &.{ "mbedtls_", "psa_", "MBEDTLS_", "PSA_" })) return "mbedtls";
+    if (hasPrefix(ident, &.{ "SSL_", "X509_", "EVP_", "BIO_", "PEM_", "OPENSSL_", "CRYPTO_BUFFER_", "d2i_", "i2d_" })) return "boringssl";
     if (hasPrefix(ident, &.{ "sqlite3_", "SQLITE_" })) return "sqlite";
     return null;
 }
@@ -861,6 +864,8 @@ test "the libraries the platform owns, and Crane's curl wrappers - and LevelDB i
         \\leveldb_put(db, o, k, kl, v, vl, &err);
         \\try curl_backend.globalInit();
         \\const not_curl = curly_brace;
+        \\SSL_get0_alpn_selected(ssl, &p, &n);
+        \\const ssl_like = Ssl_config;
     , &.{
         "2:curl.curl_easy_setopt",
         "2:curl.CURLOPT_URL",
@@ -868,6 +873,7 @@ test "the libraries the platform owns, and Crane's curl wrappers - and LevelDB i
         "4:sqlite.sqlite3_step",
         "4:sqlite.SQLITE_ROW",
         "6:curl-wrapper.curl_backend.globalInit",
+        "8:boringssl.SSL_get0_alpn_selected",
     });
 }
 

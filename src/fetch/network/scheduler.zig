@@ -993,7 +993,8 @@ pub const NetworkThread = struct {
     const session_wait_ns: u64 = 300 * std.time.ns_per_ms;
 
     /// The thread's stack (2 MiB of address space; pages only as touched):
-    /// curl's state machines and mbedTLS's handshakes run on it.
+    /// curl's state machines and BoringSSL's handshakes (with kit/curl's
+    /// verifier, Chrome's path builder) run on it.
     const stack_size: usize = 2 * 1024 * 1024;
 
     /// Start a network thread whose exchanges are made with `allocator`,

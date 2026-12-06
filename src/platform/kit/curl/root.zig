@@ -1,5 +1,6 @@
 //! kit/curl: the network behind the protocol (docs/platform-protocol.md 6.7) -
-//! libcurl + mbedTLS, for any platform to use.
+//! libcurl + BoringSSL (Chrome's TLS library, queue 276), for any platform
+//! to use.
 //!
 //! Step 0 of the platform protocol: the event-loop port is real (its wait
 //! blocks until the deadline or a wake from any thread, with no busy loop),

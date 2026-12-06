@@ -42,7 +42,7 @@ const inflate = @import("kit_inflate");
 const memory_store = @import("kit_memory_store");
 const curl = @import("kit_curl");
 /// The bundled libcurl is in the link, and with it the zlib build.zig.zon
-/// pins (kit/curl/trust.zig `enabled`: the bundled libcurl and its mbedTLS).
+/// pins (kit/curl/trust.zig `enabled`: the bundled libcurl and its BoringSSL).
 const bundled_zlib = curl.share.trust.enabled;
 const crypto = @import("kit_crypto");
 const browser_state = @import("kit_browser_state");

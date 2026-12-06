@@ -14,6 +14,6 @@ steps are [docs/platform-protocol-recipes.md](../../docs/platform-protocol-recip
 decisions are in tmp/plans/platform-decisions.md.
 
 - No new OS access outside `src/platform/` (std.fs, std.time clock reads, std.process, curl,
-  sqlite, mbedtls, getenv, randomness). **Checked by `zig build lint-platform`** (part of
+  sqlite, mbedtls, BoringSSL, getenv, randomness). **Checked by `zig build lint-platform`** (part of
   `zig build test`) against `tools/platform_boundary_baseline.txt`, which only goes down.
 - Old platform code stays until the migration step that replaces it retires it.
