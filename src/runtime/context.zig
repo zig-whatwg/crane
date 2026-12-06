@@ -752,6 +752,10 @@ pub const RealmObjectKind = enum {
     /// from its construction to its end - its global's end ends its pending
     /// activity.
     shared_workers,
+    /// FileReader (webidl impl): every FileReader of the realm that started a
+    /// read, from its first read to its end - its environment's end
+    /// terminates the read in flight and ends its pending activity.
+    file_reader_reads,
 };
 /// How many kinds of object list a realm keeps.
 const object_kind_count = @typeInfo(RealmObjectKind).@"enum".field_names.len;

@@ -59,6 +59,9 @@ pub const InternalState = struct {
     /// The read operation whose tasks are queued, from the read method until
     /// its last task runs or abort() terminates it.
     operation: ?*ReadOperation = null,
+    /// On its realm's `.file_reader_reads` list, from its first read to its
+    /// teardown: the realm's end reaches its read there (`endReadsIn`).
+    listed: bool = false,
 
     pub fn init(allocator: std.mem.Allocator) !*InternalState {
         const self = try allocator.create(InternalState);
@@ -112,6 +115,50 @@ pub const InternalState = struct {
     }
 };
 
+/// The hooks this type owns (src/dom), installed once, at process start, by
+/// crane.Process through the generated interface.
+pub fn installHooks() void {
+    // A document's or a worker's end ends its readers' reads (`endReadsIn`).
+    @import("dom").unloading_cleanup.install(&endReadsIn);
+}
+
+/// An unloading document cleanup step - and a worker's end's: `realm`'s
+/// environment ends, and each of its readers' reads in flight is terminated,
+/// its state "done", its tasks doing nothing, and its hold on the reader
+/// (`ReadOperation.keep`) ended now. A destroyed document's tasks never run
+/// (HTML "destroy a document" step 5): the read's tasks, global tasks of the
+/// reader's Window, are dropped, and a drop may not call the engine, so a
+/// hold left to them outlived the document - a removed frame's reader lived
+/// for as long as script held the frame's Window (lane keepaudit1, queue
+/// 245: +1 live per frame in gc_bench). The File API defines no step for it
+/// (its unloading cleanup steps remove blob URL entries alone); the browsers
+/// end the read at the context's destruction:
+/// - Blink FileReader::ContextDestroyed (core/fileapi/file_reader.cc):
+///   `task_state_ = nullptr; Terminate();` - Terminate cancels the loader
+///   and sets the state to DONE - and its ActiveScriptWrappableManager keeps
+///   no wrapper of a destroyed context (ScriptWrappableIsActive);
+/// - WebKit FileReader::stop() (Source/WebCore/fileapi/FileReader.cpp):
+///   clears the pending tasks, cancels the loader, `m_state = DONE`.
+/// No event fires: the realm runs no more script for it. The list is the
+/// realm's own, so a worker's end - on its own thread - reaches only its
+/// own readers.
+fn endReadsIn(realm: runtime.Context) void {
+    const readers = realm.objects(.file_reader_reads);
+    // Backwards: nothing here takes a reader off the list, but stay safe if
+    // a release did.
+    var i = readers.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (i >= readers.items.len) continue;
+        const reader: *runtime.Instance = @ptrCast(@alignCast(readers.items[i]));
+        const internal = getInternal(reader) orelse continue;
+        const op = internal.operation orelse continue;
+        internal.operation = null;
+        internal.state = .done;
+        op.terminate();
+    }
+}
+
 /// Get internal state from instance using shared accessor
 const Accessor = InternalStateAccessor(InternalState, State, *runtime.Instance);
 
@@ -124,6 +171,7 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
     const state = instance.getState(State);
     if (state.own._internal) |internal| {
         state.own._internal = null;
+        if (internal.listed) instance.ctx.forgetObject(.file_reader_reads, instance);
         internal.deinit();
     }
     // The event handlers and listeners go with EventTarget's state. GC layer
@@ -248,6 +296,12 @@ fn readOperation(instance: *runtime.Instance, blob: *runtime.Instance, read_type
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     // 1. If fr's state is "loading", throw an InvalidStateError DOMException.
     if (internal.state == .loading) return error.InvalidStateError;
+    // Where its realm's end finds it (`endReadsIn`) - before the read
+    // starts, so a reader that could not be listed reads nothing.
+    if (!internal.listed) {
+        try instance.ctx.addObject(.file_reader_reads, instance);
+        internal.listed = true;
+    }
 
     // 5-9, and 10's reading. "Let stream be the result of calling get stream
     // on blob", read chunk by chunk "in parallel", appending each to bytes.
