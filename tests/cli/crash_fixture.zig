@@ -3,6 +3,7 @@
 //! `strip = false`.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const crash_handler = @import("crash_handler");
 
 pub const build_info: crash_handler.BuildInfo = .{
@@ -13,8 +14,24 @@ pub const build_info: crash_handler.BuildInfo = .{
 pub const panic = crash_handler.PanicHandler(build_info);
 
 pub const debug = struct {
-    pub const handleSegfault = crash_handler.handleSegfault;
+    pub const handleSegfault = segfaultHandler;
 };
+
+/// The pool tools' fatal path (gc_bench, perf_bench, the WPT runners: Zig
+/// std's segfault handler) instead of the CLI's: the `tool-*` modes, which
+/// install no handler of Crane's own (queue 254).
+// process-wide: set once by main before the mode's crash, read by the handler.
+var tool_path = false;
+
+fn segfaultHandler(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuContextPtr) noreturn {
+    if (tool_path) toolSegfault(addr, name, opt_ctx);
+    crash_handler.handleSegfault(addr, name, opt_ctx);
+}
+
+/// The pool tools' handler: Zig std's own, until queue 254 bounds it.
+fn toolSegfault(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuContextPtr) noreturn {
+    std.debug.defaultHandleSegfault(addr, name, opt_ctx);
+}
 
 noinline fn triggerPanic() noreturn {
     @panic("intentional crash fixture panic");
@@ -36,6 +53,54 @@ noinline fn triggerIll() noreturn {
     unreachable;
 }
 
+/// A real illegal instruction, as a binary built for a newer CPU meets one:
+/// a synchronous SIGILL at its own address (raise(SIGILL) is a signal sent,
+/// not a fault).
+noinline fn triggerIllegalInstruction() noreturn {
+    switch (builtin.cpu.arch) {
+        .aarch64 => asm volatile ("udf #0"),
+        .x86_64 => asm volatile ("ud2"),
+        else => @compileError("no illegal-instruction fixture for this architecture"),
+    }
+    unreachable;
+}
+
+/// A fault with a bad frame pointer, as a corrupted stack leaves it: the
+/// handler's own unwinder reads the frame and faults again - inside the
+/// fatal path, on the same signal, which is blocked while its handler runs.
+/// On macOS that second fault stays pending and the thread re-executes the
+/// load forever (queue 254: gc_bench spun 3 h 28 min so, at 100% CPU).
+noinline fn triggerFaultWithBadFrame() noreturn {
+    switch (builtin.cpu.arch) {
+        .aarch64 => asm volatile ("mov x29, #0x18\nldr x0, [xzr, #0x10]" ::: .{ .memory = true }),
+        .x86_64 => asm volatile ("movq $0x18, %%rbp\nmovq 0x10, %%rax" ::: .{ .memory = true }),
+        else => @compileError("no bad-frame fixture for this architecture"),
+    }
+    unreachable;
+}
+
+/// Another thread holds stderr's lock for good, then this one faults: the
+/// fatal path waits for the lock forever unless it is bounded.
+fn faultWhileStderrIsHeld() noreturn {
+    var held = std.atomic.Value(bool).init(false);
+    const holder = std.Thread.spawn(.{}, holdStderr, .{&held}) catch @panic("thread");
+    holder.detach();
+    while (!held.load(.acquire)) std.atomic.spinLoopHint();
+    triggerNullRead();
+}
+
+fn holdStderr(held: *std.atomic.Value(bool)) void {
+    _ = std.debug.lockStderr(&.{});
+    held.store(true, .release);
+    while (true) std.Options.debug_io.sleep(.fromSeconds(60), .awake) catch {};
+}
+
+noinline fn triggerNullRead() noreturn {
+    const p: *allowzero volatile u8 = @ptrFromInt(0x10);
+    _ = p.*;
+    unreachable;
+}
+
 /// `--crash-log=<path>` anywhere after the mode: the crash log, as both
 /// front ends set it up at start (tools/browser_cli.zig setUpCrashLog).
 fn crashLogArgument(args: []const []const u8) ?[]const u8 {
@@ -46,8 +111,14 @@ fn crashLogArgument(args: []const []const u8) ?[]const u8 {
 }
 
 pub fn main(init: std.process.Init) !void {
-    crash_handler.installSignalHandlers(build_info);
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    tool_path = args.len >= 2 and std.mem.startsWith(u8, args[1], "tool-");
+    if (!tool_path) {
+        var info = build_info;
+        // A fatal path that hangs ends at its deadline: one second here.
+        if (comptime @hasField(crash_handler.BuildInfo, "fatal_deadline_s")) info.fatal_deadline_s = 1;
+        crash_handler.installSignalHandlers(info);
+    }
     crash_handler.recordCommandLine(args);
     if (args.len < 2) return;
     if (crashLogArgument(args[2..])) |path| {
@@ -72,5 +143,11 @@ pub fn main(init: std.process.Init) !void {
         triggerTrap();
     } else if (std.mem.eql(u8, args[1], "ill")) {
         triggerIll();
+    } else if (std.mem.eql(u8, args[1], "ill-instruction")) {
+        triggerIllegalInstruction();
+    } else if (std.mem.eql(u8, args[1], "fault-bad-frame") or std.mem.eql(u8, args[1], "tool-fault-bad-frame")) {
+        triggerFaultWithBadFrame();
+    } else if (std.mem.eql(u8, args[1], "hang-stderr") or std.mem.eql(u8, args[1], "tool-hang-stderr")) {
+        faultWhileStderrIsHeld();
     }
 }
