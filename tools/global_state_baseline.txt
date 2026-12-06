@@ -166,6 +166,7 @@ src/fetch/algorithms/scheme_fetch.zig blob_resolver 1 G H decl:485ae4e747cdbb77
 src/fetch/network/curl_backend.zig global_init_count 1 G P-res decl:3796f88280404836
 src/fetch/network/curl_backend.zig global_init_mutex 1 G P-res decl:ee0617868871b920
 src/hr_time/time_origin.zig process_estimated_epoch 1 G H decl:945b337a3b018270
+src/html/async_clipboard.zig item_steps 1 G H decl:4477c94f658a3032
 src/html/script_element.zig implementation 1 G H decl:45aced4b1dd40454
 src/html/style_sheet_loading.zig next_id 1 G I/engine decl:c14518b5d31b8ea0
 src/html/web_locks/lock_managers.zig implementation 1 G H decl:ff436fb405f84ffb
@@ -221,6 +222,8 @@ src/runtime/engines/v8/v8_wrapper.cpp pendingFinalizers.map 1 C++TL P-res decl:c
 src/runtime/engines/v8/v8_wrapper.cpp realmTagCount.count 1 C++G P-res decl:574b275d85715643
 src/runtime/engines/v8/v8_wrapper.cpp realmTagLock.lock 1 C++G P-res decl:563f7b01234ab878
 src/runtime/engines/v8/v8_wrapper.cpp realmTaggedHandles.map 1 C++G I/engine decl:2aab0d876a6579e1
+src/runtime/engines/v8/v8_wrapper.cpp retainedTagCount.count 1 C++G P-res decl:d438e73535805823
+src/runtime/engines/v8/v8_wrapper.cpp retainedTagHandles.map 1 C++G P-res decl:8d6b0633266f6695
 src/runtime/engines/v8/v8_wrapper.cpp t_protocol_resolver 1 C++TL C decl:0655992725e0c469
 src/runtime/engines/v8/v8_wrapper.cpp weakDataLock.lock 1 C++G P-res decl:e4340cacbab94ffb
 src/runtime/exception_text.zig pending 1 TL C decl:7928cdcaf39788f3
