@@ -1,6 +1,7 @@
 # Spec Compliance: A server's certificates are a pool of issuers, not an ordered list
 
 **Date**: 2026-12-05
+**Status**: 2026-12-06 - the network no longer verifies with mbedTLS: queue 276 (lane boringssl1) moved it to BoringSSL with Chrome's own path builder (pki CertPathBuilder, as net/cert/cert_verify_proc_builtin.cc TryBuildPath runs it), which builds from the pool and backtracks; the patched `x509_crt.c` was retired and the unordered-chain tests now run against `trust.verifyChain`. The takeaway stands.
 **Lesson**: Verify a TLS server's chain the way the browsers do. The certificates after its leaf are an unordered pool of candidate issuers, found by issuer name. When a TLS library reads them as a list in issuing order, fix its path builder, not the anchors and not a callback.
 
 **Why**: RFC 8446 4.4.2: "all implementations SHOULD be prepared to handle potentially extraneous certificates and arbitrary orderings from any TLS version, with the exception of the end-entity certificate which MUST be first." Every browser builds from a pool:

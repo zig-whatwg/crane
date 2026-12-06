@@ -15,9 +15,10 @@
 //! every other store (net/cert/internal/system_trust_store.cc; BoringSSL's
 //! pki TrustStoreCollection: a certificate any store distrusts is
 //! distrusted). A denied certificate is never an anchor - not even when the
-//! Browser's extra anchors hold it - and a server's chain through one fails
-//! (`verifyDenied`), as Chrome's path builder refuses any path with a
-//! distrusted certificate on it.
+//! Browser's extra anchors hold it - and no path may run through one: the
+//! verifier's store holds it as distrusted (CertificateTrust::ForDistrusted),
+//! as Chrome's path builder refuses any path with a distrusted certificate
+//! on it and goes on looking for another.
 //!
 //! The TLS library is BoringSSL, Chrome's (queue 276; curl's OpenSSL
 //! backend, kit/curl/boringssl_build.zig). curl is built with no CA file or
@@ -31,19 +32,20 @@
 //! beside it (net/cert/internal/system_trust_store.cc; services/
 //! cert_verifier's per-NetworkContext `additional_trust_anchors`); here the
 //! platform's anchors are the Browser's own copy - one parse per Browser
-//! instead of one per handshake, and no state outside an owner. The anchors
-//! are one X509_STORE, reference counted, which every connection's SSL_CTX
-//! of the Browser holds (`SSL_CTX_set_cert_store`); BoringSSL only reads a
-//! store while it verifies, under the store's own lock, so one serves every
-//! concurrent handshake of the Browser, on any of its threads.
+//! instead of one per handshake, and no state outside an owner.
 //!
-//! These anchors are only the trusted end of a path. The certificates a
-//! server sends after its leaf are a pool of candidate issuers in any order,
-//! as every browser builds them (RFC 8446 4.4.2; GitHub #135): BoringSSL's
-//! X509 verifier takes each issuer from the whole pool by name
-//! (crypto/x509/x509_vfy.cc get_issuer over the untrusted stack).
-//! (Queue 276 step 4 puts Chrome's own verifier, BoringSSL's pki path
-//! builder, behind `verifyChain` and the handshake.)
+//! The verifier is Chrome's (queue 276 step 4): BoringSSL's pki path builder
+//! run as net/cert/cert_verify_proc_builtin.cc TryBuildPath runs it
+//! (kit/curl/boringssl/verify.cc), from the TLS handshake's custom verify
+//! callback (SSL_CTX_set_custom_verify, as Chrome's SSLClientSocketImpl
+//! sets it), over the Browser's one in-memory trust store (`Anchors`),
+//! which is only read once built and so serves every concurrent handshake
+//! of the Browser, on any of its threads. The certificates a server sends
+//! after its leaf are a pool of candidate issuers in any order (RFC 8446
+//! 4.4.2; GitHub #135), and the builder backtracks past a candidate that
+//! leads nowhere. Names are matched as Chrome matches them since Chrome 58:
+//! the subjectAltName alone, never the common name, and no partial
+//! wildcard (`verifyChain`).
 //!
 //! A system libcurl (-Dsystem-curl) keeps its own CA loading: there the
 //! Browser's extra bundle goes to CURLOPT_CAINFO (options.zig), as before.
@@ -92,18 +94,22 @@ pub const system_bundles: []const []const u8 = switch (builtin.os.tag) {
     else => &.{},
 };
 
-/// BoringSSL's certificate store (X509_STORE), opaque here.
-const Store509 = if (enabled) c.X509_STORE else anyopaque;
+/// kit/curl's verifier's trust store (boringssl/verify.cc, a
+/// bssl::TrustStoreInMemory), opaque here.
+const PkiStore = opaque {};
+extern fn crane_trust_store_new() ?*PkiStore;
+extern fn crane_trust_store_free(store: ?*PkiStore) void;
+extern fn crane_trust_store_add(store: *PkiStore, der: [*]const u8, len: usize, distrusted: c_int) c_int;
+extern fn crane_verify_server_chain(store: *const PkiStore, ders: [*]const [*]const u8, lens: [*]const usize, count: usize, now: i64) c_int;
 
 /// What a Browser's connections verify against: the trusted certificates,
 /// and the certificates nothing may trust.
 pub const Anchors = struct {
     allocator: std.mem.Allocator,
-    /// The trust anchors, as BoringSSL verifies a server's chain against
-    /// them: the platform's trusted certificates, then the Browser's extra
-    /// anchors, none of them denied. Owned: one reference, which `destroy`
-    /// drops; each connection's SSL_CTX holds its own (`attach`).
-    store: *Store509,
+    /// The verifier's store: the platform's trusted certificates, then the
+    /// Browser's extra anchors, none of them denied, as trust anchors; the
+    /// denied as distrusted. OWNED.
+    store: *PkiStore,
     /// How many certificates `store` trusts.
     trusted: usize,
     /// The SHA-256 of each denied certificate's DER, sorted.
@@ -131,7 +137,7 @@ pub const Anchors = struct {
     }
 
     pub fn destroy(self: *Anchors) void {
-        if (enabled) c.X509_STORE_free(self.store);
+        if (enabled) crane_trust_store_free(self.store);
         self.allocator.free(self.denied);
         self.allocator.destroy(self);
     }
@@ -259,12 +265,13 @@ pub const Source = struct {
     read: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, collector: *Collector) void,
 };
 
-/// What the platform handed over: copies of the trusted certificates, the
-/// digests of the denied.
+/// What the platform handed over: copies of the trusted certificates, and
+/// of the denied with their digests.
 pub const Collector = struct {
     allocator: std.mem.Allocator,
     trusted: std.ArrayList([]u8) = .empty,
     denied: std.ArrayList([32]u8) = .empty,
+    denied_der: std.ArrayList([]u8) = .empty,
     out_of_memory: bool = false,
 
     /// One certificate of the platform's trust store, DER (BORROWED).
@@ -281,7 +288,13 @@ pub const Collector = struct {
                 errdefer self.allocator.free(copy);
                 try self.trusted.append(self.allocator, copy);
             },
-            .denied => try self.denied.append(self.allocator, digestOf(der)),
+            .denied => {
+                try self.denied.ensureUnusedCapacity(self.allocator, 1);
+                const copy = try self.allocator.dupe(u8, der);
+                errdefer self.allocator.free(copy);
+                try self.denied_der.append(self.allocator, copy);
+                self.denied.appendAssumeCapacity(digestOf(der));
+            },
         }
     }
 
@@ -289,6 +302,8 @@ pub const Collector = struct {
         for (self.trusted.items) |der| self.allocator.free(der);
         self.trusted.deinit(self.allocator);
         self.denied.deinit(self.allocator);
+        for (self.denied_der.items) |der| self.allocator.free(der);
+        self.denied_der.deinit(self.allocator);
     }
 };
 
@@ -377,12 +392,12 @@ fn build(allocator: std.mem.Allocator, collected: *Collector, extra: []const u8)
     }
     const denied = allocator.dupe([32]u8, collected.denied.items[0..unique]) catch return null;
 
-    const store = c.X509_STORE_new() orelse {
+    const store = crane_trust_store_new() orelse {
         allocator.free(denied);
         return null;
     };
     const anchors = allocator.create(Anchors) catch {
-        c.X509_STORE_free(store);
+        crane_trust_store_free(store);
         allocator.free(denied);
         return null;
     };
@@ -397,15 +412,13 @@ fn build(allocator: std.mem.Allocator, collected: *Collector, extra: []const u8)
             refused += 1;
             continue;
         }
-        // A certificate BoringSSL cannot parse is skipped, as a bundle's
-        // unparseable entries are.
-        const cert = parseDer(der) orelse {
-            c.ERR_clear_error();
-            continue;
-        };
-        defer c.X509_free(cert);
-        if (c.X509_STORE_add_cert(store, cert) == 1) anchors.trusted += 1 else c.ERR_clear_error();
+        // A certificate the verifier cannot parse is skipped, as a
+        // bundle's unparseable entries are.
+        if (crane_trust_store_add(store, der.ptr, der.len, 0) == 1) anchors.trusted += 1;
     }
+    // The denied, as distrusted: no path may use one (Chrome's
+    // TrustStoreCollection: a distrust anywhere wins).
+    for (collected.denied_der.items) |der| _ = crane_trust_store_add(store, der.ptr, der.len, 1);
     if (refused != 0) log.info("{d} certificate(s) the platform's trust store denies are not trusted", .{refused});
     if (anchors.trusted == 0) {
         anchors.destroy();
@@ -451,123 +464,143 @@ pub const Verdict = enum {
     malformed,
 };
 
+/// The most certificates a server's chain is read with: more is refused, as
+/// a chain no real server sends.
+const max_presented = 64;
+
 /// Whether the server certificates `presented` - DER, the server's own
 /// first, the rest a pool of candidate issuers in any order (RFC 8446
-/// 4.4.2) - are trusted for the name `host` against `anchors`, for a TLS
-/// server (the "ssl_server" purpose: the extended key usage serverAuth),
-/// at the current time. The verifier a Browser's handshakes use.
+/// 4.4.2) - are trusted for the name `host` against `anchors`, for TLS
+/// server authentication, now: Chrome's path builder (boringssl/verify.cc),
+/// then Chrome's name match (net/cert/x509_certificate.cc
+/// X509Certificate::VerifyHostname): the subjectAltName's DNS names and IP
+/// addresses only, never the common name (Chrome 58), a wildcard only as a
+/// whole leftmost label (X509_check_host with
+/// X509_CHECK_FLAG_NEVER_CHECK_SUBJECT and
+/// X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS). Chrome also refuses a wildcard
+/// over a registry-controlled domain ("*.co.uk"), which this does not. An
+/// empty `host` skips the name: curl's own check (Curl_ossl_check_peer_cert)
+/// matches it after the handshake. The verifier a Browser's handshakes use.
 pub fn verifyChain(anchors: *const Anchors, presented: []const []const u8, host: []const u8) Verdict {
-    if (!enabled or presented.len == 0) return .malformed;
+    if (comptime !enabled) return .malformed;
+    if (presented.len == 0) return .malformed;
+    if (presented.len > max_presented) return .untrusted;
+    var pointers: [max_presented][*]const u8 = undefined;
+    var lengths: [max_presented]usize = undefined;
+    for (presented, 0..) |der, i| {
+        pointers[i] = der.ptr;
+        lengths[i] = der.len;
+    }
+    const verdict: Verdict = switch (crane_verify_server_chain(anchors.store, &pointers, &lengths, presented.len, -1)) {
+        0 => .trusted,
+        1 => .untrusted,
+        2 => .denied,
+        else => .malformed,
+    };
+    if (verdict != .trusted or host.len == 0) return verdict;
     const leaf = parseDer(presented[0]) orelse {
         c.ERR_clear_error();
         return .malformed;
     };
     defer c.X509_free(leaf);
-    const pool = c.OPENSSL_sk_new_null() orelse return .malformed;
-    defer {
-        var i: usize = 0;
-        while (i < c.OPENSSL_sk_num(pool)) : (i += 1) c.X509_free(@ptrCast(c.OPENSSL_sk_value(pool, i)));
-        c.OPENSSL_sk_free(pool);
-    }
-    for (presented[1..]) |der| {
-        const cert = parseDer(der) orelse {
-            c.ERR_clear_error();
-            continue;
-        };
-        if (c.OPENSSL_sk_push(pool, cert) == 0) {
-            c.X509_free(cert);
-            return .malformed;
-        }
-    }
-    const ctx = c.X509_STORE_CTX_new() orelse return .malformed;
-    defer c.X509_STORE_CTX_free(ctx);
-    if (c.X509_STORE_CTX_init(ctx, anchors.store, leaf, @ptrCast(pool)) != 1) return .malformed;
-    _ = c.X509_STORE_CTX_set_default(ctx, "ssl_server");
-    if (c.X509_VERIFY_PARAM_set1_host(c.X509_STORE_CTX_get0_param(ctx), host.ptr, host.len) != 1) return .malformed;
-    const verified = c.X509_verify_cert(ctx) == 1;
+    const flags = c.X509_CHECK_FLAG_NEVER_CHECK_SUBJECT | c.X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS;
+    var matched = false;
+    if (isIpLiteral(host)) {
+        var address: [64:0]u8 = @splat(0);
+        if (host.len >= address.len) return .untrusted;
+        @memcpy(address[0..host.len], host);
+        matched = c.X509_check_ip_asc(leaf, &address, flags) == 1;
+    } else matched = c.X509_check_host(leaf, host.ptr, host.len, flags, null) == 1;
     c.ERR_clear_error();
-    // A denied certificate anywhere on the built path refuses it, as the
-    // handshake's verify callback does (`verifyDenied`).
-    if (c.X509_STORE_CTX_get0_chain(ctx)) |chain| {
-        const stack: *c.OPENSSL_STACK = @ptrCast(chain);
-        var i: usize = 0;
-        while (i < c.OPENSSL_sk_num(stack)) : (i += 1) {
-            const cert: *const Cert509 = @ptrCast(c.OPENSSL_sk_value(stack, i) orelse continue);
-            if (deniedCert(anchors, cert)) return .denied;
-        }
-    }
-    return if (verified) .trusted else .untrusted;
+    return if (matched) .trusted else .untrusted;
 }
 
-/// Whether the platform denies `cert`.
-fn deniedCert(anchors: *const Anchors, cert: *const Cert509) bool {
-    if (anchors.denied.len == 0) return false;
-    const der = derOf(cert) orelse return false;
-    defer der.free();
-    return anchors.isDenied(der.bytes);
+/// Whether `host` is an IPv4 or IPv6 address literal (no brackets).
+fn isIpLiteral(host: []const u8) bool {
+    if (std.mem.indexOfScalar(u8, host, ':') != null) return true;
+    for (host) |byte| if (!std.ascii.isDigit(byte) and byte != '.') return false;
+    return true;
 }
 
 /// curl's SSL context callback (CURLOPT_SSL_CTX_FUNCTION): `ssl_ctx` is the
 /// connection's SSL_CTX, called after curl configured it and before the SSL
 /// is made from it (lib/vtls/openssl.c ossl_init_ctx), and `data` the
-/// CURLOPT_SSL_CTX_DATA, the Browser's Store. The connection verifies
-/// against its anchors, parsed now if this is the Browser's first handshake
-/// (`Store.preparedAnchors`): the context takes a reference to the
-/// Browser's X509_STORE in place of the empty one curl made
-/// (SSL_CTX_set_cert_store frees the one it replaces). With none, against
-/// nothing - curl's check after the handshake (Curl_ossl_check_peer_cert)
-/// fails it, as with no CA file.
+/// CURLOPT_SSL_CTX_DATA, the Browser's Store. The connection's server is
+/// verified by Chrome's verifier against the Browser's anchors, parsed now
+/// if this is the Browser's first handshake (`Store.preparedAnchors`): the
+/// context's custom verify callback, in SSL_VERIFY_PEER mode, so a refused
+/// chain fails the handshake with an alert, as Chrome's
+/// SSLClientSocketImpl sets it (SSL_CTX_set_custom_verify,
+/// SSL_CTX_set_reverify_on_resume: a resumed session is verified again).
+/// curl reports the failure as CURLE_PEER_FAILED_VERIFICATION (60), as
+/// before (lib/vtls/openssl.c: SSL_R_CERTIFICATE_VERIFY_FAILED). The name
+/// is left to curl's own check after the handshake (`verifyPeerAnyName`).
+/// With no anchors at all, against nothing - curl's check after the
+/// handshake fails it, as with no CA file.
 pub fn attach(curl: ?*anyopaque, ssl_ctx: ?*anyopaque, data: ?*anyopaque) callconv(.c) c_uint {
-    _ = curl;
-    if (!enabled) return 0;
-    const ctx: *c.SSL_CTX = @ptrCast(ssl_ctx orelse return 0);
-    const store: *Store = @ptrCast(@alignCast(data orelse return 0));
-    const anchors = store.preparedAnchors() orelse return 0; // CURLE_OK
-    if (c.X509_STORE_up_ref(anchors.store) != 1) return 0;
-    c.SSL_CTX_set_cert_store(ctx, anchors.store);
-    return 0; // CURLE_OK
+    return attachWith(curl, ssl_ctx, data, &verifyPeerAnyName);
 }
 
 /// `attach`, for a handle that verifies the server's name too (curl's
-/// VERIFYHOST on, as VERIFYPEER): when the platform denies any certificate,
-/// every certificate on the path BoringSSL builds is checked against them
-/// (`verifyDenied`), the context keeping the anchors where the callback
-/// finds them (its app data, ex index 0, which curl does not use; curl's
-/// own is the SSL's). The handshake then fails as curl's verification
-/// fails, with CURLE_PEER_FAILED_VERIFICATION (60). With nothing denied
-/// nothing more is set.
+/// VERIFYHOST on, as VERIFYPEER): the callback also matches the name the
+/// connection sent in its server_name extension as Chrome matches names
+/// (`verifyChain`); curl's own check, after the handshake, still runs.
 pub fn attachVerifying(curl: ?*anyopaque, ssl_ctx: ?*anyopaque, data: ?*anyopaque) callconv(.c) c_uint {
-    const result = attach(curl, ssl_ctx, data);
-    if (!enabled) return result;
-    const ctx: *c.SSL_CTX = @ptrCast(ssl_ctx orelse return result);
-    const store: *Store = @ptrCast(@alignCast(data orelse return result));
-    // Parsed by `attach` just now: the same anchors.
-    const anchors = store.preparedAnchors() orelse return result;
-    if (anchors.denied.len != 0) {
-        _ = c.SSL_CTX_set_ex_data(ctx, 0, anchors);
-        c.SSL_CTX_set_verify(ctx, c.SSL_CTX_get_verify_mode(ctx), verifyDenied);
-    }
-    return result;
+    return attachWith(curl, ssl_ctx, data, &verifyPeerAndName);
 }
 
-/// BoringSSL's verify callback, once per certificate of the path it built
-/// (crypto/x509/x509_vfy.cc, from the trust anchor down to the server's): a
-/// certificate the platform denies is not trusted wherever it is on the
-/// path - a server's leaf, an intermediate it sent, an anchor - as Chrome
-/// refuses a path with a distrusted certificate
-/// (bssl::CertificateTrust::ForDistrusted; ruling tls1-3). The console says
-/// which.
-fn verifyDenied(ok: c_int, store_ctx: ?*c.X509_STORE_CTX) callconv(.c) c_int {
-    const verifying = store_ctx orelse return ok;
-    const ssl: *c.SSL = @ptrCast(c.X509_STORE_CTX_get_ex_data(verifying, c.SSL_get_ex_data_X509_STORE_CTX_idx()) orelse return ok);
-    const ctx = c.SSL_get_SSL_CTX(ssl) orelse return ok;
-    const anchors: *const Anchors = @ptrCast(@alignCast(c.SSL_CTX_get_ex_data(ctx, 0) orelse return ok));
-    const cert = c.X509_STORE_CTX_get_current_cert(verifying) orelse return ok;
-    if (!deniedCert(anchors, cert)) return ok;
-    c.X509_STORE_CTX_set_error(verifying, c.X509_V_ERR_CERT_REJECTED);
-    var name: [256]u8 = @splat(0);
-    _ = c.X509_NAME_oneline(c.X509_get_subject_name(cert), &name, name.len);
-    const subject = std.mem.sliceTo(&name, 0);
-    log.warn("the platform's trust store denies \"{s}\" (on the server's chain): not trusted", .{subject});
-    return 0;
+const VerifyCallback = fn (ssl: ?*c.SSL, out_alert: [*c]u8) callconv(.c) c.enum_ssl_verify_result_t;
+
+fn attachWith(curl: ?*anyopaque, ssl_ctx: ?*anyopaque, data: ?*anyopaque, callback: *const VerifyCallback) c_uint {
+    _ = curl;
+    if (comptime !enabled) return 0;
+    const ctx: *c.SSL_CTX = @ptrCast(ssl_ctx orelse return 0);
+    const store: *Store = @ptrCast(@alignCast(data orelse return 0));
+    const anchors = store.preparedAnchors() orelse return 0; // CURLE_OK
+    // The context's app data (ex index 0, which curl does not use; curl's
+    // own is the SSL's), where the callback finds the anchors: they outlive
+    // every connection of the Browser (Store).
+    _ = c.SSL_CTX_set_ex_data(ctx, 0, anchors);
+    c.SSL_CTX_set_custom_verify(ctx, c.SSL_VERIFY_PEER, callback);
+    c.SSL_CTX_set_reverify_on_resume(ctx, 1);
+    return 0; // CURLE_OK
+}
+
+fn verifyPeerAnyName(ssl: ?*c.SSL, out_alert: [*c]u8) callconv(.c) c.enum_ssl_verify_result_t {
+    return verifyPeer(ssl, out_alert, false);
+}
+
+fn verifyPeerAndName(ssl: ?*c.SSL, out_alert: [*c]u8) callconv(.c) c.enum_ssl_verify_result_t {
+    return verifyPeer(ssl, out_alert, true);
+}
+
+/// BoringSSL's custom verify callback, once the server's Certificate
+/// message is in: the server's certificates (SSL_get0_peer_certificates,
+/// its own first) through `verifyChain`. A refusal leaves BoringSSL's alert
+/// (certificate_unknown) and says why on the console.
+fn verifyPeer(ssl: ?*c.SSL, out_alert: [*c]u8, with_name: bool) c.enum_ssl_verify_result_t {
+    _ = out_alert;
+    const connection = ssl orelse return c.ssl_verify_invalid;
+    const ctx = c.SSL_get_SSL_CTX(connection) orelse return c.ssl_verify_invalid;
+    const anchors: *const Anchors = @ptrCast(@alignCast(c.SSL_CTX_get_ex_data(ctx, 0) orelse return c.ssl_verify_invalid));
+    const peer = c.SSL_get0_peer_certificates(connection) orelse return c.ssl_verify_invalid;
+    const stack: *const c.OPENSSL_STACK = @ptrCast(peer);
+    const count = c.OPENSSL_sk_num(stack);
+    if (count == 0 or count > max_presented) return c.ssl_verify_invalid;
+    var presented: [max_presented][]const u8 = undefined;
+    for (0..count) |i| {
+        const buffer: *const c.CRYPTO_BUFFER = @ptrCast(c.OPENSSL_sk_value(stack, i) orelse return c.ssl_verify_invalid);
+        presented[i] = c.CRYPTO_BUFFER_data(buffer)[0..c.CRYPTO_BUFFER_len(buffer)];
+    }
+    // The name the connection asked for (server_name; none for an address,
+    // which curl's own check matches against the iPAddress names).
+    const name = c.SSL_get_servername(connection, c.TLSEXT_NAMETYPE_host_name);
+    const host: []const u8 = if (with_name and name != null) std.mem.span(@as([*:0]const u8, @ptrCast(name))) else "";
+    const verdict = verifyChain(anchors, presented[0..count], host);
+    switch (verdict) {
+        .trusted => return c.ssl_verify_ok,
+        .denied => log.warn("the server's chain runs through a certificate the platform's trust store denies: not trusted", .{}),
+        .untrusted, .malformed => {},
+    }
+    return c.ssl_verify_invalid;
 }

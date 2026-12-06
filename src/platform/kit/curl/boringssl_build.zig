@@ -52,6 +52,9 @@ pub const Libraries = struct {
     crypto: *std.Build.Step.Compile,
     ssl: *std.Build.Step.Compile,
     pki: *std.Build.Step.Compile,
+    /// kit/curl's verifier (src/platform/kit/curl/boringssl/verify.cc):
+    /// Chrome's path building over libpki, which trust.zig calls.
+    verifier: *std.Build.Step.Compile,
     /// The C++ standard library they compile against and link (null: the
     /// build's engine names none, and every compile fails saying so).
     cxx: ?kit_build.CxxLibrary,
@@ -63,6 +66,10 @@ pub const Libraries = struct {
 pub const crypto_name = "boringssl_crypto";
 pub const ssl_name = "boringssl_ssl";
 pub const pki_name = "boringssl_pki";
+pub const verifier_name = "crane_tls_verifier";
+
+/// kit/curl's verifier, Crane's own C++ over libpki's internal headers.
+const verifier_source = "src/platform/kit/curl/boringssl/verify.cc";
 
 /// BoringSSL's three libraries for `target`, in `optimize` with `sanitize_c`
 /// (null: Zig's default for the mode), compiled against `cxx`, prepared for
@@ -110,15 +117,25 @@ pub fn build(
     pki.root_module.addCSourceFiles(.{ .root = upstream.path(""), .files = lists.pki.srcs, .flags = cxxFlags(b, cxx, pki_extra) });
     pki.root_module.linkLibrary(crypto);
 
+    // kit/curl's verifier: Crane's C++ over libpki's own headers (pki/*.h,
+    // which BoringSSL does not install: Chrome includes them from the
+    // source tree, as this does), compiled as libpki is.
+    const verifier = library(b, upstream, verifier_name, target, optimize, sanitize_c, cxx);
+    verifier.root_module.addIncludePath(upstream.path(""));
+    const verifier_flags = std.mem.concat(b.allocator, []const u8, &.{ if (cxx) |given| given.flags else &.{}, &.{"-std=c++17"}, pki_extra }) catch @panic("OOM");
+    verifier.root_module.addCSourceFile(.{ .file = b.path(verifier_source), .flags = verifier_flags });
+    verifier.root_module.linkLibrary(pki);
+    verifier.root_module.linkLibrary(crypto);
+
     for ([_]*std.Build.Step.Compile{ crypto, ssl }) |lib| lib.installHeadersDirectory(upstream.path("include/openssl"), "openssl", .{});
     if (cxx == null) {
         crypto.step.dependOn(&b.addFail("BoringSSL is C++ and compiles against the C++ standard library the product holds, which this build's engine does not name (the engine build protocol's cxxLibrary): its archive cannot be built").step);
     }
     if (prepare) |p| {
         p.graph(&ssl.step);
-        p.graph(&pki.step);
+        p.graph(&verifier.step);
     }
-    return .{ .crypto = crypto, .ssl = ssl, .pki = pki, .cxx = cxx };
+    return .{ .crypto = crypto, .ssl = ssl, .pki = pki, .verifier = verifier, .cxx = cxx };
 }
 
 /// One target's lists in gen/sources.json (others there - `hdrs`,
@@ -190,6 +207,7 @@ fn cxxFlags(b: *std.Build, cxx: ?kit_build.CxxLibrary, extra: []const []const u8
 /// Link the three libraries into `module` - an artifact's module, or one
 /// that an artifact takes - with the C++ library's runtime (`linkRuntime`).
 pub fn linkInto(module: *std.Build.Module, libraries: Libraries) void {
+    module.linkLibrary(libraries.verifier);
     module.linkLibrary(libraries.pki);
     module.linkLibrary(libraries.ssl);
     module.linkLibrary(libraries.crypto);

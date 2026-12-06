@@ -445,6 +445,8 @@ pub fn modules(b: *std.Build, target: std.Build.ResolvedTarget, prepare: ?Prepar
     kit_curl_options.addOption(bool, "bundled_tls", request.libraries.static_libcurl != null);
     kit_curl_share.addOptions("kit_curl_options", kit_curl_options);
     if (request.libraries.static_libcurl) |static| {
+        kit_curl_share.linkLibrary(static.tls.verifier);
+        kit_curl_share.linkLibrary(static.tls.pki);
         kit_curl_share.linkLibrary(static.tls.ssl);
         kit_curl_share.linkLibrary(static.tls.crypto);
         boringssl.linkRuntime(kit_curl_share, static.tls);
@@ -573,7 +575,7 @@ test "the lint's library keys are the kit parts' words, in the parts' order" {
 
 test "libcurl keeps its own C sanitizer, off in every mode; every other kit library takes its build's" {
     try testing.expectEqual(@as(?std.zig.SanitizeC, .off), expectedSanitizer("curl"));
-    for ([_][]const u8{ "mbedtls", "z", "nghttp2", boringssl.crypto_name, boringssl.ssl_name, boringssl.pki_name, "brotlicommon", "brotlidec", "brotlienc", "jpeg", "expat", "crane_image_codecs", "sqlite3" }) |name| {
+    for ([_][]const u8{ "mbedtls", "z", "nghttp2", boringssl.crypto_name, boringssl.ssl_name, boringssl.pki_name, boringssl.verifier_name, "brotlicommon", "brotlidec", "brotlienc", "jpeg", "expat", "crane_image_codecs", "sqlite3" }) |name| {
         try testing.expectEqual(@as(?std.zig.SanitizeC, null), expectedSanitizer(name));
     }
 }
