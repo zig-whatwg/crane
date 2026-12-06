@@ -114,6 +114,11 @@ pub const Anchors = struct {
     trusted: usize,
     /// The SHA-256 of each denied certificate's DER, sorted.
     denied: []const [32]u8,
+    /// The TLS trust anchor IDs of the trusted anchors the Chrome Root Store
+    /// names (chrome_trust_anchor_ids.zig), in its order, in wire format (each
+    /// one length-prefixed): what a ClientHello requests (chrome_tls.zig).
+    /// Empty: none matched. OWNED.
+    trust_anchor_ids: []const u8 = &.{},
 
     /// Whether the platform denies the certificate `der`.
     pub fn isDenied(self: *const Anchors, der: []const u8) bool {
@@ -139,6 +144,7 @@ pub const Anchors = struct {
     pub fn destroy(self: *Anchors) void {
         if (enabled) crane_trust_store_free(self.store);
         self.allocator.free(self.denied);
+        self.allocator.free(self.trust_anchor_ids);
         self.allocator.destroy(self);
     }
 };
@@ -419,12 +425,34 @@ fn build(allocator: std.mem.Allocator, collected: *Collector, extra: []const u8)
     // The denied, as distrusted: no path may use one (Chrome's
     // TrustStoreCollection: a distrust anywhere wins).
     for (collected.denied_der.items) |der| _ = crane_trust_store_add(store, der.ptr, der.len, 1);
+    anchors.trust_anchor_ids = trustAnchorIds(allocator, collected, anchors) catch &.{};
     if (refused != 0) log.info("{d} certificate(s) the platform's trust store denies are not trusted", .{refused});
     if (anchors.trusted == 0) {
         anchors.destroy();
         return null;
     }
     return anchors;
+}
+
+/// The wire-format list of the Chrome Root Store's trust anchor IDs whose
+/// certificate is among `collected`'s trusted and not denied.
+fn trustAnchorIds(allocator: std.mem.Allocator, collected: *const Collector, anchors: *const Anchors) error{OutOfMemory}![]const u8 {
+    const table = @import("chrome_trust_anchor_ids.zig").entries;
+    var trusted: std.ArrayList([32]u8) = .empty;
+    defer trusted.deinit(allocator);
+    for (collected.trusted.items) |der| {
+        if (anchors.isDenied(der)) continue;
+        try trusted.append(allocator, digestOf(der));
+    }
+    std.mem.sort([32]u8, trusted.items, {}, digestLessThan);
+    var ids: std.ArrayList(u8) = .empty;
+    errdefer ids.deinit(allocator);
+    for (table) |entry| {
+        if (!containsDigest(trusted.items, entry.sha256)) continue;
+        try ids.append(allocator, @intCast(entry.id.len));
+        try ids.appendSlice(allocator, entry.id);
+    }
+    return ids.toOwnedSlice(allocator);
 }
 
 fn digestOf(der: []const u8) [32]u8 {

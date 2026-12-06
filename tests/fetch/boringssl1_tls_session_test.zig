@@ -16,6 +16,11 @@ test "kit/curl's TLS session query uses curl.h's CURLINFO_TLS_SSL_PTR and backen
     try testing.expectEqual(@as(c_int, curl.c.CURLSSLBACKEND_OPENSSL), kit.tls_session.CURLSSLBACKEND_OPENSSL);
 }
 
+test "kit/curl's per-connection SSL callback option is the curl fork's CURLOPT_SSL_FUNCTION" {
+    if (!kit.trust.enabled) return error.SkipZigTest;
+    try testing.expectEqual(@as(c_uint, curl.c.CURLOPT_SSL_FUNCTION), kit.options.CURLOPT_SSL_FUNCTION);
+}
+
 test "the bundled libcurl's TLS backend is the one kit/curl's TLS session query reads" {
     if (!kit.trust.enabled) return error.SkipZigTest;
     try fetch.network.globalInit();

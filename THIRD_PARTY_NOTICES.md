@@ -146,6 +146,20 @@ Crane is MIT-licensed (see `LICENSE`). The following files contain code derived 
 - What was derived: how Chrome runs BoringSSL's pki path builder for a TLS server's certificates - the trust store, the server's certificates as an issuer source, KeyPurpose SERVER_AUTH, anyPolicy, an iteration limit of 20, a 1024-bit RSA floor, no SHA-1, serial numbers over 20 bytes accepted - reproduced in Crane's C++ over BoringSSL's pki (pinned, Apache-2.0; see below).
 - License: BSD-3-Clause, Chromium's `LICENSE`, text C below. Copyright lines: Copyright 2017 The Chromium Authors (`cert_verify_proc_builtin.cc`), Copyright 2012 The Chromium Authors (`x509_util.cc`).
 
+### `src/platform/kit/curl/chrome_tls.zig` (reproduced)
+
+- Upstream project: Chromium, https://chromium.googlesource.com/chromium/src, tag `157.0.8103.51`
+- Upstream files: `net/socket/ssl_client_socket_impl.cc` (`SSLContext::SSLContext`, `SSLClientSocketImpl::Init`, `kVerifyPrefs`, `ConfigureEch`), `net/ssl/cert_compression.cc` (`DecompressBrotliCert`, `ConfigureCertificateCompression`), `net/ssl/ssl_config_service.cc` (`ShouldAdvertiseTrustAnchorIDs`, `SelectAllTrustAnchorIDs`), `net/http/http_network_session.cc` (ALPS for HTTP/2 with empty data), `net/socket/connect_job_params_factory.cc` (the proxy hop's TLS)
+- What was derived: the BoringSSL settings Chrome gives each TLS connection - groups and key shares, the cipher list, the signature algorithm preferences, ALPS, OCSP and SCT requests, ECH GREASE, extension permutation, trust anchor IDs, GREASE, Brotli certificate decompression - reproduced in Zig over BoringSSL's API.
+- License: BSD-3-Clause, Chromium's `LICENSE`, text C below. Copyright lines: Copyright 2012 The Chromium Authors (`ssl_client_socket_impl.cc`, `ssl_config_service.cc`, `http_network_session.cc`), Copyright 2020 The Chromium Authors (`cert_compression.cc`), Copyright 2024 The Chromium Authors (`connect_job_params_factory.cc`).
+
+### `src/platform/kit/curl/chrome_trust_anchor_ids.zig` (copied data)
+
+- Upstream project: Chromium, https://chromium.googlesource.com/chromium/src, tag `157.0.8103.51`
+- Upstream file: `net/data/ssl/chrome_root_store/root_store.textproto` (version_major 42)
+- What was copied: the 28 `trust_anchor_id` values of its `trust_anchors` and `additional_certs` entries, with each entry's `sha256_hex`.
+- License: BSD-3-Clause, Chromium's `LICENSE`, text C below. Copyright line: Copyright The Chromium Authors.
+
 ## Vendored and pinned dependencies
 
 These are listed here by reference. Their license texts are kept beside them:
@@ -159,7 +173,7 @@ Versions and commits for the image codecs are in `src/platform/kit/image_codecs/
 
 - Chrome DevTools Protocol definitions (BSD-3-Clause, Copyright 2014 The Chromium Authors): `specs/devtools-protocol/browser_protocol.json` and `js_protocol.json`, from the `devtools-protocol` npm package 0.0.1717327, license text in `specs/devtools-protocol/LICENSE`, version and checksums in `specs/devtools-protocol/PIN.md`. The types generated from them (`src/devtools/protocol/`, by `tools/devtools_protocol_gen.zig`) carry their descriptions; `GET /json/protocol` serves the definitions.
 
-- curl (the curl license, MIT-style: `COPYING` in its tree), pinned in `build.zig.zon` as Crane's fork, https://github.com/zig-whatwg/curl branch `crane/8.18.0` at `8300fa889e5e2177068328fcf14eec240375cbc1`: curl 8.18.0 (tag `curl-8_18_0`) plus three commits - the Zig packaging of allyourcodebase/curl at `5184bb9ff29cb0878be7983734c6852602570ea5` (MIT License (Expat), Copyright (c) contributors; text in the fork's `zig/LICENSE-allyourcodebase-curl`), a CONNECT_ONLY connection left without curl's HTTP/2 filter, and `CURLOPT_HTTP_LENIENT`. The two curl changes are Crane's own code, drafted for upstream curl.
+- curl (the curl license, MIT-style: `COPYING` in its tree), pinned in `build.zig.zon` as Crane's fork, https://github.com/zig-whatwg/curl branch `crane/8.18.0-boringssl1` at `5d923a1bbcc6ed8ad20397aa78ba5c3aec75e2e4`: curl 8.18.0 (tag `curl-8_18_0`) plus four commits - the Zig packaging of allyourcodebase/curl at `5184bb9ff29cb0878be7983734c6852602570ea5` (MIT License (Expat), Copyright (c) contributors; text in the fork's `zig/LICENSE-allyourcodebase-curl`), a CONNECT_ONLY connection left without curl's HTTP/2 filter, `CURLOPT_HTTP_LENIENT`, and `CURLOPT_SSL_FUNCTION` (a per-connection SSL callback). The three curl changes are Crane's own code, drafted for upstream curl.
 
 - Mbed TLS 3.6.8 (Apache-2.0 OR GPL-2.0-or-later; Crane takes it under Apache-2.0: `LICENSE` in its tree), pinned in `build.zig.zon` as the upstream tag `mbedtls-3.6.8` (https://github.com/Mbed-TLS/mbedtls, commit `82e69999f91126589a28b70dd75b69fbcabe2711`) and compiled into Crane by `src/platform/kit/curl/curl_build.zig` (`buildMbedtls`), whose recipe is that of the allyourcodebase/mbedtls Zig package (MIT License (Expat), Copyright (c) contributors) Crane pinned until 3.6.6: WebCrypto's PSA, RSA and NIST key wrap, kit/posix's TLS server and the tests' TLS servers (and TLS for libcurl until queue 276, which moved the network to BoringSSL). Crane compiled a modified copy of its `library/x509_crt.c` from 2026-12-05 (GitHub #135, upstream issue https://github.com/Mbed-TLS/mbedtls/issues/11121) until queue 276 retired it: upstream's files are compiled unmodified.
 

@@ -71,13 +71,16 @@
         // libcurl - HTTP client library for Fetch network requests. Crane's
         // fork, zig-whatwg/curl branch crane/8.18.0: curl 8.18.0 with the Zig
         // packaging of allyourcodebase/curl 5184bb9 (building its own tree),
-        // CURLOPT_HTTP_LENIENT (HTTP/1 responses read as browsers read them)
-        // and a CONNECT_ONLY connection left raw when ALPN says h2 (the
-        // WebSocket transport speaks RFC 8441 itself). Both are drafted for
-        // upstream curl (THIRD_PARTY_NOTICES.md).
+        // CURLOPT_HTTP_LENIENT (HTTP/1 responses read as browsers read them),
+        // a CONNECT_ONLY connection left raw when ALPN says h2 (the
+        // WebSocket transport speaks RFC 8441 itself), and CURLOPT_SSL_FUNCTION
+        // (branch crane/8.18.0-boringssl1: a per-connection SSL callback,
+        // where kit/curl sets what only an SSL takes - ALPS, ECH GREASE,
+        // trust anchor IDs - as Chrome sets them). Drafted for upstream curl
+        // (THIRD_PARTY_NOTICES.md).
         .curl = .{
-            .url = "git+https://github.com/zig-whatwg/curl#8300fa889e5e2177068328fcf14eec240375cbc1",
-            .hash = "curl-8.18.0-mFDAWBgwYAB4EgZYstPNBgx259yfzbzdyxj4Ybex-lkT",
+            .url = "git+https://github.com/zig-whatwg/curl#5d923a1bbcc6ed8ad20397aa78ba5c3aec75e2e4",
+            .hash = "curl-8.18.0-mFDAWHQ3YACUj0QXUyCTa_BsoVRGb4dKAPM-w8ulyLdK",
             .lazy = true, // Only fetch when fetch module is used
         },
         // mbedTLS - TLS for libcurl, and WebCrypto's PSA/RSA/NIST-KW: the

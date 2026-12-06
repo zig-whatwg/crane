@@ -12,6 +12,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const trust_store = @import("trust.zig");
+const chrome_tls = @import("chrome_tls.zig");
 
 /// Declared with the types translate-c gives curl.h's (CURL is void, the
 /// option and the result C enums), so it is the same extern as `fetch`'s
@@ -34,6 +35,12 @@ const CURLOPT_FORBID_REUSE: c_uint = 75;
 /// them against curl.h).
 pub const CURLOPT_SSL_CTX_FUNCTION: c_uint = 20108;
 pub const CURLOPT_SSL_CTX_DATA: c_uint = 10109;
+/// CURLOPTTYPE_FUNCTIONPOINT + 340: the zig-whatwg/curl fork's per-connection
+/// SSL callback (Crane's curl fork, queue 276), which curl calls with the
+/// connection's SSL after its own setup of it and CURLOPT_SSL_CTX_DATA's
+/// pointer (tests/fetch/boringssl1_tls_session_test.zig checks it against
+/// curl.h). Only the bundled libcurl is the fork.
+pub const CURLOPT_SSL_FUNCTION: c_uint = 20340;
 /// CURLOPTTYPE_LONG + 329: the zig-whatwg/curl fork's CURLOPT_HTTP_LENIENT,
 /// with both of its bits, CURLHTTPLENIENT_NOCOLON (1 << 0) and
 /// CURLHTTPLENIENT_BADCLEN (1 << 1) - tests/fetch/net3_lenient_response_test
@@ -90,25 +97,30 @@ pub fn apply(handle: *anyopaque, allocator: Allocator, options: HandleOptions) A
     _ = curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, @as(c_long, if (options.verify_peer) 1 else 0));
     _ = curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, @as(c_long, if (options.verify_host) 2 else 0));
     if (trust_store.enabled) {
+        // Every TLS connection is configured as Chrome configures its own
+        // (chrome_tls.zig): the context when curl makes it, the connection's
+        // SSL after curl's own setup of it (the fork's CURLOPT_SSL_FUNCTION)
+        // - whether or not the handle verifies its server.
+        //
+        // The Browser's trust store (trust.zig): the platform's trust store
+        // and its extra bundle, less what the platform denies, parsed once
+        // for the Browser, verifying each connection's server with Chrome's
+        // verifier from its TLS context (BoringSSL's SSL_CTX) - curl itself
+        // loads no CA file or directory (curl_build.zig, "ca-bundle"/
+        // "ca-path" "none"). Parsed at the Browser's first handshake
+        // (trust.zig `attach`), never here: a handle made for http: reads no
+        // trust store. A handle that does not verify (WebDriver's
+        // acceptInsecureCerts) verifies against nothing, but its
+        // ClientHello still requests the anchors' trust anchor IDs, as
+        // Chrome's does. One that verifies the name too has it matched as
+        // Chrome matches it (`attachVerifying`).
+        const verifying = options.trust != null and options.verify_peer;
+        const context_callback = if (!verifying) &chrome_tls.contextOnly else if (options.verify_host) &chrome_tls.contextVerifyingName else &chrome_tls.contextVerifying;
+        _ = curl_easy_setopt(handle, CURLOPT_SSL_CTX_FUNCTION, @as(*const anyopaque, @ptrCast(context_callback)));
+        _ = curl_easy_setopt(handle, CURLOPT_SSL_FUNCTION, @as(*const anyopaque, @ptrCast(&chrome_tls.connection)));
         if (options.trust) |store| {
-            // The Browser's trust store (trust.zig): the platform's trust
-            // store and its extra bundle, less what the platform denies,
-            // parsed once for the Browser, handed to the connection's TLS
-            // context (BoringSSL's SSL_CTX) before its handshake - curl
-            // itself loads no CA file or directory (curl_build.zig,
-            // "ca-bundle"/"ca-path" "none").
-            // Parsed at the Browser's first handshake (trust.zig `attach`),
-            // never here: a handle made for http: reads no trust store. A
-            // handle that does not verify (WebDriver's acceptInsecureCerts)
-            // needs no anchors at all. One that verifies the name too also
-            // checks the server's chain against what the platform denies
-            // (`attachVerifying`).
-            if (options.verify_peer) {
-                store.prepare(options.ca_bundle_path);
-                const callback = if (options.verify_host) &trust_store.attachVerifying else &trust_store.attach;
-                _ = curl_easy_setopt(handle, CURLOPT_SSL_CTX_FUNCTION, @as(*const anyopaque, @ptrCast(callback)));
-                _ = curl_easy_setopt(handle, CURLOPT_SSL_CTX_DATA, @as(*anyopaque, @ptrCast(store)));
-            }
+            store.prepare(options.ca_bundle_path);
+            _ = curl_easy_setopt(handle, CURLOPT_SSL_CTX_DATA, @as(*anyopaque, @ptrCast(store)));
         } else if (options.ca_bundle_path orelse trust_store.systemBundle()) |path| {
             // No Browser: curl parses one CA file for the connection.
             try setString(handle, allocator, CURLOPT_CAINFO, path);

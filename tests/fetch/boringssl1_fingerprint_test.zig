@@ -45,8 +45,12 @@ const chrome_signature_algorithms = [_]u16{ 0x0904, 0x0905, 0x0906, 0x0403, 0x08
 /// Its supported_versions after GREASE.
 const chrome_versions = [_]u16{ 0x0304, 0x0303 };
 
-/// The length of its ECH GREASE extension on a fresh connection.
-const chrome_ech_grease_length = 186;
+/// The lengths an ECH GREASE extension takes (BoringSSL ssl/
+/// encrypted_client_hello.cc setup_ech_grease, Chrome's as Crane's): the
+/// outer type, cipher suite, config id and X25519 enc (42 bytes) and a
+/// random payload of 32 * random_size(4, 7) bytes plus the AEAD's 16-byte
+/// tag. chrome1.jsonl shows 186 three times and 250 once.
+const ech_grease_lengths = [_]u16{ 42 + 32 * 4 + 16, 42 + 32 * 5 + 16, 42 + 32 * 6 + 16, 42 + 32 * 7 + 16 };
 
 const connections = 3;
 
@@ -189,8 +193,9 @@ test "ALPN offers h2 then http/1.1, ALPS h2 on the new codepoint, certificate co
         try testing.expectEqualStrings("h2", hello.alps.items[0].text());
         // compress_certificate: brotli (2) alone (RFC 8879).
         try testing.expectEqualSlices(u16, &.{2}, hello.compress_certificate.slice());
-        // encrypted_client_hello GREASE, Chrome's length.
-        try testing.expectEqual(@as(?u16, chrome_ech_grease_length), hello.extensionLength(0xfe0d));
+        // encrypted_client_hello GREASE, at one of the lengths Chrome's sends.
+        const ech = hello.extensionLength(0xfe0d) orelse return error.NoEchGrease;
+        try testing.expect(std.mem.indexOfScalar(u16, &ech_grease_lengths, ech) != null);
         // status_request and signed_certificate_timestamp (RFC 6066 8,
         // RFC 6962 3.3.1), an empty session ticket, trust anchor IDs.
         try testing.expect(hello.extensionLength(5) != null);

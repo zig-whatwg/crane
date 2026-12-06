@@ -443,6 +443,16 @@ pub fn modules(b: *std.Build, target: std.Build.ResolvedTarget, prepare: ?Prepar
     // system libcurl keeps its own CA loading.
     const kit_curl_options = b.addOptions();
     kit_curl_options.addOption(bool, "bundled_tls", request.libraries.static_libcurl != null);
+    // Brotli certificate decompression (RFC 8879) for every TLS connection,
+    // as Chrome's (chrome_tls.zig): the kit's Brotli decoder, whatever the
+    // `brotli` capability says about Compression Streams.
+    const cert_compression = request.libraries.static_libcurl != null and request.libraries.brotli != null;
+    kit_curl_options.addOption(bool, "cert_compression", cert_compression);
+    if (cert_compression) {
+        const decoder = request.libraries.brotli.?.decoder;
+        kit_curl_share.linkLibrary(decoder);
+        kit_curl_share.addImport("brotli_decode_c", cImport(b, "brotli_decode_c", target, prepare, .{ .includes = &.{"brotli/decode.h"}, .libs = &.{decoder} }));
+    }
     kit_curl_share.addOptions("kit_curl_options", kit_curl_options);
     if (request.libraries.static_libcurl) |static| {
         kit_curl_share.linkLibrary(static.tls.verifier);
