@@ -55,7 +55,10 @@ test "every field the caller gives takes Chrome's place, whatever order it came 
         .{ .name = "Origin", .value = "https://a.test" },
         .{ .name = "Accept-Encoding", .value = "gzip, deflate, br, zstd" },
         .{ .name = "Cache-Control", .value = "no-cache" },
+        .{ .name = "Sec-Fetch-Dest", .value = "empty" },
         .{ .name = "Pragma", .value = "no-cache" },
+        .{ .name = "Sec-Fetch-Mode", .value = "websocket" },
+        .{ .name = "Sec-Fetch-Site", .value = "same-origin" },
     });
     try testing.expectEqualStrings("GET / HTTP/1.1\r\n" ++
         "Host: a.test\r\n" ++
@@ -67,6 +70,9 @@ test "every field the caller gives takes Chrome's place, whatever order it came 
         "Upgrade: websocket\r\n" ++
         "Origin: https://a.test\r\n" ++
         "Sec-WebSocket-Version: 13\r\n" ++
+        "Sec-Fetch-Site: same-origin\r\n" ++
+        "Sec-Fetch-Mode: websocket\r\n" ++
+        "Sec-Fetch-Dest: empty\r\n" ++
         "Accept-Encoding: gzip, deflate, br, zstd\r\n" ++
         "Accept-Language: en-US,en;q=0.9\r\n" ++
         "Cookie: c=1\r\n" ++

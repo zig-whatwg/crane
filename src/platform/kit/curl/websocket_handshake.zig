@@ -12,7 +12,8 @@
 //! from the URL. They go out in Chrome 157's order (queue 247, [ruling
 //! net2-7]; measured: wpt-results/lanes/net2/probes/headers-247): Host,
 //! Connection, Pragma, Cache-Control, User-Agent, Upgrade, Origin,
-//! Sec-WebSocket-Version, Accept-Encoding, Accept-Language, Cookie,
+//! Sec-WebSocket-Version, [Sec-Fetch-Site, -Mode, -Dest: [ruling net2-9]],
+//! Accept-Encoding, Accept-Language, Cookie,
 //! Sec-WebSocket-Key, Sec-WebSocket-Extensions, Sec-WebSocket-Protocol -
 //! net/http/http_network_transaction.cc BuildRequestHeaders (Host,
 //! Connection, the no-store Pragma / Cache-Control), the URLRequest's own
@@ -92,6 +93,10 @@ fn writeAll(writer: *std.Io.Writer, target: Target, key: []const u8, user_agent:
     try writer.writeAll("Accept: */*\r\nUpgrade: websocket\r\n");
     try writeFields(writer, fields, &.{"Origin"});
     try writer.writeAll("Sec-WebSocket-Version: 13\r\n");
+    // The network service's Fetch Metadata layer, before URLRequestHttpJob's
+    // (wire_order.zig's L2 and L3): Chrome sends none on a handshake, Firefox
+    // and Safari do ([ruling net2-9]).
+    try writeFields(writer, fields, &.{ "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest" });
     try writeFields(writer, fields, &.{ "Accept-Encoding", "Accept-Language", "Cookie" });
     try writer.print("Sec-WebSocket-Key: {s}\r\n", .{key});
     try writeFields(writer, fields, &.{ "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol" });
@@ -107,7 +112,7 @@ fn writeAll(writer: *std.Io.Writer, target: Target, key: []const u8, user_agent:
 }
 
 /// The caller fields writeAll places by name.
-const placed = [_][]const u8{ "Pragma", "Cache-Control", "Origin", "Accept-Encoding", "Accept-Language", "Cookie", "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol" };
+const placed = [_][]const u8{ "Pragma", "Cache-Control", "Origin", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Accept-Encoding", "Accept-Language", "Cookie", "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol" };
 
 fn isPlaced(name: []const u8) bool {
     for (placed) |p| if (std.ascii.eqlIgnoreCase(name, p)) return true;
