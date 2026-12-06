@@ -131,3 +131,23 @@ pub fn onNavigation(session: *PageSession, milestone: *const frames.Milestone) v
         else => {},
     }
 }
+
+/// Runtime.terminateExecution on a page's session, answered on the DEVTOOLS
+/// thread (server.zig): Chrome sends it "on IO" (held_commands.zig
+/// sent_on_io), so it reaches a renderer whose script never returns, and
+/// answers {} at once. The tab's running script, if it runs one now, is
+/// stopped - never another tab's, and nothing later when it runs none
+/// (host_bridge.abortTabScript). Its Runtime.evaluate then fails as V8's
+/// inspector reports a terminated one, -32000 "Execution was terminated".
+/// Chrome 157, tmp/probes/hungtab/result-chrome-2.txt (GH #130, lane
+/// cdpworker1).
+pub const DevtoolsThread = struct {
+    const targets = @import("../targets.zig");
+    const host_bridge = @import("../host_bridge.zig");
+
+    pub fn terminateExecution(session: *targets.Session, _: R.terminateExecution.Params) !R.terminateExecution.Result {
+        const target = session.target orelse return .{};
+        host_bridge.abortTabScript(target.context.side.host, target.tab);
+        return .{};
+    }
+};
