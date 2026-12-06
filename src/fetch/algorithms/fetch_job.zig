@@ -2027,6 +2027,54 @@ test "Accept-Language from a language list: Chrome's GenerateAcceptLanguageHeade
 /// Fetch: the document `Accept` header value.
 const document_accept_value = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
+/// The image formats an `Accept` value names, as far as this build decodes
+/// them (queue 247, [ruling net2-7] Q3).
+pub const ImageFormats = struct {
+    jxl: bool = false,
+    avif: bool = false,
+    webp: bool = false,
+    apng: bool = false,
+    svg: bool = false,
+};
+
+/// The `Accept` value for `destination` (a prefetch counting as a document)
+/// given the image formats this build decodes. TODO(net2 247): the red run's
+/// stub keeps Fetch's suggested values.
+pub fn acceptFor(destination: internal_request.Destination, prefetch: bool, formats: ImageFormats) []const u8 {
+    _ = formats;
+    if (prefetch) return document_accept_value;
+    return switch (destination) {
+        .document, .frame, .iframe => document_accept_value,
+        .image => "image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
+        .json => "application/json,*/*;q=0.5",
+        .style => "text/css,*/*;q=0.1",
+        .text => "text/plain,*/*;q=0.5",
+        else => "*/*",
+    };
+}
+
+test "Accept: Chrome 157's strings when every image format decodes" {
+    const all: ImageFormats = .{ .jxl = true, .avif = true, .webp = true, .apng = true, .svg = true };
+    const chrome_document = "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8";
+    try std.testing.expectEqualStrings(chrome_document, acceptFor(.document, false, all));
+    try std.testing.expectEqualStrings(chrome_document, acceptFor(.iframe, false, all));
+    try std.testing.expectEqualStrings(chrome_document, acceptFor(.empty, true, all));
+    try std.testing.expectEqualStrings("image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8", acceptFor(.image, false, all));
+    try std.testing.expectEqualStrings("text/css,*/*;q=0.1", acceptFor(.style, false, all));
+    try std.testing.expectEqualStrings("application/json,*/*;q=0.5", acceptFor(.json, false, all));
+    try std.testing.expectEqualStrings("text/plain,*/*;q=0.5", acceptFor(.text, false, all));
+    try std.testing.expectEqualStrings("*/*", acceptFor(.script, false, all));
+}
+
+test "Accept: only the image formats this build decodes, and never signed exchanges" {
+    // The kit's decoders today: PNG and APNG, BMP, GIF, JPEG, SVG - no JPEG XL, AVIF or WebP.
+    const kit: ImageFormats = .{ .apng = true, .svg = true };
+    try std.testing.expectEqualStrings("text/html,application/xhtml+xml,application/xml;q=0.9,image/apng,*/*;q=0.8", acceptFor(.document, false, kit));
+    try std.testing.expectEqualStrings("image/apng,image/svg+xml,image/*,*/*;q=0.8", acceptFor(.image, false, kit));
+    try std.testing.expectEqualStrings("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", acceptFor(.document, false, .{}));
+    try std.testing.expectEqualStrings("image/*,*/*;q=0.8", acceptFor(.image, false, .{}));
+}
+
 /// Fetch "fetch" steps 12.1-12.3: the `Accept` value for `request`.
 fn acceptValue(request: *const InternalRequest) []const u8 {
     // 12.2. A prefetch: the document `Accept` header value.
