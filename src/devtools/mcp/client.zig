@@ -9,6 +9,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const LocalLink = @import("../server.zig").LocalLink;
+const platform = @import("platform");
 
 /// A command's answer: the whole message, parsed. `deinit` frees it.
 pub const Response = struct {
@@ -49,14 +50,16 @@ pub const Client = struct {
 
     /// Send `method` with `params_json` (an object's text; "{}" when none)
     /// on `session_id` (empty: the browser session) and wait up to
-    /// `timeout_ms` for its answer, dispatching events as they come.
+    /// `timeout_ms` of wall time for its answer, dispatching events as they
+    /// come. The deadline is the clock's: events arriving never push it
+    /// back (GH #120 - a page that logged at every timer turn kept a wait
+    /// that counted only its quiet 10 ms slices from ever ending).
     pub fn call(self: *Client, method: []const u8, params_json: []const u8, session_id: []const u8, timeout_ms: u32) Error!Response {
         const id = try self.send(method, params_json, session_id);
-        var waited_ms: u32 = 0;
-        while (waited_ms < timeout_ms) {
-            const text = self.link.receive(10 * std.time.ns_per_ms) orelse {
+        const deadline = Deadline.after(timeout_ms);
+        while (deadline.leftNs()) |left_ns| {
+            const text = self.link.receive(@min(left_ns, slice_ns)) orelse {
                 if (self.link.closed) return error.Closed;
-                waited_ms += 10;
                 continue;
             };
             if (try self.take(text, id)) |response| return response;
@@ -64,19 +67,19 @@ pub const Client = struct {
         return error.Timeout;
     }
 
-    /// Like `call`, but stops waiting immediately and returns `error.Aborted`
+    /// Like `call` (the same wall-clock deadline), but stops waiting
+    /// immediately and returns `error.Aborted`
     /// once `abort.*` becomes true (e.g., an event such as
     /// `Page.javascriptDialogOpening` paused the Browser thread during an
     /// interactive action). Any reply that arrives later is ignored by `take`.
     pub fn callOrAbort(self: *Client, method: []const u8, params_json: []const u8, session_id: []const u8, timeout_ms: u32, abort: *const bool) (Error || error{Aborted})!Response {
         const id = try self.send(method, params_json, session_id);
-        var waited_ms: u32 = 0;
-        while (waited_ms < timeout_ms) {
+        const deadline = Deadline.after(timeout_ms);
+        while (deadline.leftNs()) |left_ns| {
             if (abort.*) return error.Aborted;
-            const text = self.link.receive(10 * std.time.ns_per_ms) orelse {
+            const text = self.link.receive(@min(left_ns, slice_ns)) orelse {
                 if (abort.*) return error.Aborted;
                 if (self.link.closed) return error.Closed;
-                waited_ms += 10;
                 continue;
             };
             if (try self.take(text, id)) |response| return response;
@@ -115,16 +118,25 @@ pub const Client = struct {
         return id;
     }
 
-    /// Dispatch every message that comes within `wait_ns` (0: only what is
-    /// there now). Whether any came.
+    /// Dispatch every message that is there or comes before `wait_ns` of
+    /// wall time has passed since the call (0: only what is there now), then
+    /// return - also while messages keep coming, so a caller waiting on a
+    /// condition or a deadline gets control back at least every `wait_ns`.
+    /// Whether any came.
     pub fn pump(self: *Client, wait_ns: u64) Error!bool {
         var any = false;
-        while (self.link.receive(wait_ns)) |text| {
+        const end_ns = nowNs() + wait_ns;
+        var left_ns = wait_ns;
+        while (self.link.receive(left_ns)) |text| {
             any = true;
             if (try self.take(text, null)) |r| {
                 var stray = r;
                 stray.deinit();
             }
+            if (wait_ns == 0) continue;
+            const now_ns = nowNs();
+            if (now_ns >= end_ns) break;
+            left_ns = end_ns - now_ns;
         }
         return any;
     }
@@ -154,6 +166,37 @@ pub const Client = struct {
         const session: []const u8 = if (object.get("sessionId")) |s| (if (s == .string) s.string else "") else "";
         if (self.sink) |sink| sink.on_event(sink.context, method.string, params, session);
         return null;
+    }
+};
+
+/// The longest single wait on the link: a call checks its deadline (and
+/// callOrAbort its abort flag) at least this often.
+const slice_ns: u64 = 10 * std.time.ns_per_ms;
+
+/// The monotonic clock, in ns (the platform's).
+fn nowNs() u64 {
+    return platform.monotonicNow().ns;
+}
+
+/// A wall-clock deadline `ms` from now.
+pub const Deadline = struct {
+    end_ns: u64,
+
+    pub fn after(ms: u32) Deadline {
+        return .{ .end_ns = nowNs() + @as(u64, ms) * std.time.ns_per_ms };
+    }
+
+    /// The time left, or null once it has passed.
+    pub fn leftNs(self: Deadline) ?u64 {
+        const now_ns = nowNs();
+        return if (now_ns < self.end_ns) self.end_ns - now_ns else null;
+    }
+
+    /// The time left in whole ms (0 once it has passed), for a wait that
+    /// takes a timeout in ms.
+    pub fn leftMs(self: Deadline) u32 {
+        const left_ns = self.leftNs() orelse return 0;
+        return @intCast(@min(std.math.divCeil(u64, left_ns, std.time.ns_per_ms) catch unreachable, std.math.maxInt(u32)));
     }
 };
 
