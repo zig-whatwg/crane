@@ -370,7 +370,9 @@ fn startConnection(socket: *Socket) platform.HttpError!void {
         (c.curl_easy_setopt(easy, c.CURLOPT_PREREQFUNCTION, alpnChosen) != c.CURLE_OK or
             c.curl_easy_setopt(easy, c.CURLOPT_PREREQDATA, @as(*anyopaque, @ptrCast(socket))) != c.CURLE_OK))
         return error.NetworkError;
-    try options.apply(easy, socket.allocator, socket.network.handleOptions());
+    var handle_options = socket.network.handleOptions();
+    handle_options.offers_http2 = socket.offer_h2;
+    try options.apply(easy, socket.allocator, handle_options);
     if (c.curl_multi_add_handle(socket.multi, easy) != c.CURLM_OK) return error.NetworkError;
     socket.easy = easy;
     socket.phase = .connecting;

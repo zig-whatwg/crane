@@ -124,7 +124,8 @@ pub fn apply(handle: *anyopaque, allocator: Allocator, options: HandleOptions) A
         const verifying = options.trust != null and options.verify_peer;
         const context_callback = if (!verifying) &chrome_tls.contextOnly else if (options.verify_host) &chrome_tls.contextVerifyingName else &chrome_tls.contextVerifying;
         _ = curl_easy_setopt(handle, CURLOPT_SSL_CTX_FUNCTION, @as(*const anyopaque, @ptrCast(context_callback)));
-        _ = curl_easy_setopt(handle, CURLOPT_SSL_FUNCTION, @as(*const anyopaque, @ptrCast(&chrome_tls.connection)));
+        const ssl_callback = if (options.offers_http2) &chrome_tls.connection else &chrome_tls.connectionHttp11;
+        _ = curl_easy_setopt(handle, CURLOPT_SSL_FUNCTION, @as(*const anyopaque, @ptrCast(ssl_callback)));
         if (options.trust) |store| {
             store.prepare(options.ca_bundle_path);
             _ = curl_easy_setopt(handle, CURLOPT_SSL_CTX_DATA, @as(*anyopaque, @ptrCast(store)));

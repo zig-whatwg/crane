@@ -87,10 +87,11 @@ pub fn configureContext(ctx: *c.SSL_CTX) void {
 }
 
 /// SSLClientSocketImpl::Init's settings on an SSL, in its order, after curl
-/// set the name (SNI) and ALPN. `trust_anchor_ids`: the Browser's
-/// (trust.Anchors), sent when not empty. False when BoringSSL refused one
-/// (Init's ERR_UNEXPECTED).
-pub fn configureConnection(ssl: *c.SSL, trust_anchor_ids: []const u8) bool {
+/// set the name (SNI) and ALPN. `offers_http2`: curl's ALPN offers h2 -
+/// ALPS goes only with an offered protocol (Init's loop over alpn_protos).
+/// `trust_anchor_ids`: the Browser's (trust.Anchors), sent when not empty.
+/// False when BoringSSL refused one (Init's ERR_UNEXPECTED).
+pub fn configureConnection(ssl: *c.SSL, offers_http2: bool, trust_anchor_ids: []const u8) bool {
     if (comptime !trust.enabled) return true;
     if (c.SSL_set1_group_ids(ssl, &supported_groups, supported_groups.len) != 1) return false;
     if (c.SSL_set1_client_key_shares(ssl, &key_shares, key_shares.len) != 1) return false;
@@ -103,8 +104,9 @@ pub fn configureConnection(ssl: *c.SSL, trust_anchor_ids: []const u8) bool {
     if (c.SSL_set_verify_algorithm_prefs(ssl, &verify_prefs, verify_prefs.len) != 1) return false;
     c.SSL_set_alps_use_new_codepoint(ssl, 1);
     // ALPS for HTTP/2 "with empty data" (HttpNetworkSession's
-    // application_settings_, kAlpsForHttp2); curl set ALPN to h2, http/1.1.
-    if (c.SSL_add_application_settings(ssl, "h2", 2, null, 0) != 1) return false;
+    // application_settings_, kAlpsForHttp2), when curl's ALPN offers h2
+    // (h2, http/1.1); an HTTP/1.1-only connection offers no ALPS.
+    if (offers_http2 and c.SSL_add_application_settings(ssl, "h2", 2, null, 0) != 1) return false;
     c.SSL_enable_signed_cert_timestamps(ssl);
     c.SSL_enable_ocsp_stapling(ssl);
     // Init sets ssl_renegotiate_explicit and puts back the default,
@@ -135,9 +137,19 @@ fn decompressBrotliCert(_: ?*c.SSL, out: [*c]?*c.CRYPTO_BUFFER, uncompressed_len
 }
 
 /// The SSL callback (Crane's curl fork's CURLOPT_SSL_FUNCTION, with
-/// CURLOPT_SSL_CTX_DATA): `ssl` is the connection's SSL, `data` the
-/// Browser's trust store or null (a handle outside a Browser).
+/// CURLOPT_SSL_CTX_DATA) for a handle whose ALPN offers h2: `ssl` is the
+/// connection's SSL, `data` the Browser's trust store or null (a handle
+/// outside a Browser).
 pub fn connection(curl: ?*anyopaque, ssl: ?*anyopaque, data: ?*anyopaque) callconv(.c) c_uint {
+    return connectionOffering(curl, ssl, data, true);
+}
+
+/// The same for a handle that speaks HTTP/1.1 alone.
+pub fn connectionHttp11(curl: ?*anyopaque, ssl: ?*anyopaque, data: ?*anyopaque) callconv(.c) c_uint {
+    return connectionOffering(curl, ssl, data, false);
+}
+
+fn connectionOffering(curl: ?*anyopaque, ssl: ?*anyopaque, data: ?*anyopaque, offers_http2: bool) c_uint {
     _ = curl;
     if (comptime !trust.enabled) return 0;
     const connection_ssl: *c.SSL = @ptrCast(ssl orelse return 0);
@@ -147,7 +159,7 @@ pub fn connection(curl: ?*anyopaque, ssl: ?*anyopaque, data: ?*anyopaque) callco
         break :blk anchors.trust_anchor_ids;
     };
     // CURLE_SSL_CONNECT_ERROR (35), as curl fails a context it cannot set up.
-    return if (configureConnection(connection_ssl, ids)) 0 else 35;
+    return if (configureConnection(connection_ssl, offers_http2, ids)) 0 else 35;
 }
 
 /// curl's SSL context callback (CURLOPT_SSL_CTX_FUNCTION) for a handle of a
