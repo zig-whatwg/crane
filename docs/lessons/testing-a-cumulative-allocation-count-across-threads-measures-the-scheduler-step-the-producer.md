@@ -14,7 +14,8 @@
 **Fix**:
 1. Find what the count really depends on. Record each block's size and thread, the frees, peak live bytes and the consumer's turns. Correlate the count with the consumer's turns.
 2. Reproduce the dependency without load: hold the consumer a few ms after each turn. That is the race point, and it makes the red deterministic on an idle host.
-3. Put the producer in step. The test server writes only as far as the test allows (`/stepped`). The test allows the next 64 KiB only once the agent has been handed every byte so far, by a pump that has returned, so the emptied buffers are back with the thread. The scratch copy then allocated 233 KiB in every run, with the agent held 20 ms after each pump as without. A copy design would still allocate the whole body and fail.
-4. File the churn the free-running stream showed as product behaviour (queue 258), so the stepped test does not hide it.
+3. Put the producer in step. The test server writes only as far as the test allows (`/stepped`). The test allows the next step only once the agent has been handed every byte so far, by a pump that has returned, so the emptied buffers are back with the thread. At 64 KiB steps the scratch copy allocated 233 KiB in every run, with the agent held 20 ms after each pump as without. A copy design would still allocate the whole body and fail.
+4. Run the stepped test itself under the starvation load before calling it green. Each step costs a round trip of three threads. At 64 KiB, 512 steps took 27-93 s at background QoS and ran out the test's 60 s, twice in 60 runs. 256 KiB steps on a futex-woken writer took 3.4-27 s, with 0 failures in 60 runs, and allocated 1.2-2.1 MiB. Choose the step by the starvation numbers: fewest failures first, then time.
+5. File the churn the free-running stream showed as product behaviour (queue 258), so the stepped test does not hide it.
 
-**Takeaway**: **A count summed over a run of several threads is a scheduling measure. Step the producer to the consumer before asserting it, and prove that by holding the consumer at the hand-off.**
+**Takeaway**: **A count summed over a run of several threads is a scheduling measure. Step the producer to the consumer before asserting it, prove that by holding the consumer at the hand-off, and size the step so the stepped test still fits its deadline under starvation.**
