@@ -43,15 +43,18 @@ const boringssl_pin = @import("boringssl_pin");
 /// openssl/base.h, as the kit's BoringSSL installs it.
 const boringssl_headers = @import("boringssl_version_c");
 
-test "libcurl links the mbedTLS and zlib that build.zig.zon pins" {
+test "libcurl links the BoringSSL and zlib that build.zig.zon pins" {
     const info = curl.curl_version_info(curl.CURLVERSION_NOW);
     try std.testing.expect(info != null);
-    // curl's mbedTLS backend formats ssl_version from mbedtls_version_get_number()
-    // (lib/vtls/mbedtls.c, MBEDTLS_VERSION_C is on): the library's own answer.
+    // curl's OpenSSL backend over BoringSSL formats ssl_version as
+    // "BoringSSL/" and CURL_BORINGSSL_VERSION (lib/vtls/openssl.c
+    // ossl_version), which curl_build.zig defines as the pinned revision -
+    // BoringSSL keeps no version string of its own (OpenSSL_version answers
+    // "BoringSSL"); the linked library itself is asked by the test below.
     const ssl = std.mem.span(info.*.ssl_version orelse return error.NoTlsBackend);
     const libz = std.mem.span(info.*.libz_version orelse return error.NoZlib);
     std.debug.print("linked: libcurl {s}, {s}, zlib {s}\n", .{ std.mem.span(info.*.version), ssl, libz });
-    try std.testing.expectEqualStrings("mbedTLS/" ++ expected_mbedtls, ssl);
+    try std.testing.expectEqualStrings("BoringSSL/" ++ boringssl_pin.revision, ssl);
     try std.testing.expectEqualStrings(expected_zlib, libz);
 }
 
